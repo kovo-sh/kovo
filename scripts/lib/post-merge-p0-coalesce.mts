@@ -18,7 +18,7 @@
  * the caller's env with its own resolver (`activeRegistryHolds`, `queuePath(env)`), never from the gate ledger dir.
  * The P0's own streams / branches (`fix-p0-<id>`, `-w`) never hold it: its own ownership is the claim's business.
  */
-import { spawnSync } from 'node:child_process'
+import { gitStepFault, trainGit } from './merge-infra-git.mts'
 import {
   type FoldedCoalesce,
   type FoldedFinding,
@@ -61,12 +61,13 @@ type ActiveRegistryHolds = (o: {
 
 /** Files a queued / in-flight ticket's diff touches (from its merge-base with local main), or a failure reason. */
 function ticketFiles(repo: string, sha: string): string[] | string {
-  const git = (args: string[]) =>
-    spawnSync('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 })
+  const git = (args: string[]) => trainGit(repo, args, process.env)
   const base = git(['merge-base', 'refs/heads/main', sha])
-  if (base.status !== 0) return `git merge-base main ${sha}: ${oneLine(base.stderr || '')}`
+  const baseFault = gitStepFault(base, `git merge-base main ${sha}`)
+  if (baseFault || base.kind !== 'exited') return oneLine(baseFault?.detail ?? 'git merge-base')
   const diff = git(['diff', '--name-only', '-z', base.stdout.trim(), sha])
-  if (diff.status !== 0) return `git diff ${sha}: ${oneLine(diff.stderr || '')}`
+  const diffFault = gitStepFault(diff, `git diff ${sha}`)
+  if (diffFault || diff.kind !== 'exited') return oneLine(diffFault?.detail ?? 'git diff')
   return diff.stdout.split('\0').filter(Boolean)
 }
 

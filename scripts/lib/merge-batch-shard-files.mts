@@ -1,7 +1,6 @@
 /**
- * A merge gate's reduced fast-test selection travels as a FILE, never as argv. An attested residual
- * (pre-enqueue-tree-attestation.mts `planAttestedGate`) or a FAST_IMPACT_P0 closure (post-merge-full-sweep.mts) runs
- * through `worker-gate.sh --shard 1/1 --shard-files-from <list>`: merge-batch-default-gate stages the list beside the
+ * A merge gate's reduced fast-test selection travels as a FILE, never as argv. A FAST_IMPACT_P0 closure
+ * (post-merge-full-sweep.mts) or a caller's own residual list runs through `worker-gate.sh --shard 1/1 --shard-files-from <list>`: merge-batch-default-gate stages the list beside the
  * gate, and a remote gate ships it with `pool-scheduler remote-gate --shard-files-from <list>` (scp into the remote
  * temp dir, like the tsc seeds). A list of any length keeps every argv string (`bash -c`, node, ssh) a few hundred
  * bytes, so there is no csv ceiling and no E2BIG (Linux MAX_ARG_STRLEN) for a large residual.

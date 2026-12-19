@@ -2,7 +2,7 @@
  * the compiler beside the gate's static ratchets AND (PRE-ENQUEUE-TESTS a, default on) the impacted fast suites
  * (fanned out when possible), so a branch that fails on its own bounces to its owner before it can break a merge-train
  * batch. A failing suite is a `fast-test` branch failure; an infra fault stays an infra verdict (deferred to the merge
- * gate). The clean pass's tree receipt records the suites it ran (`recordPreEnqueuePass`), read by the gate-tree cache.
+ * gate). Verdict reuse across gates is per unit (the gate unit cache, gate-unit-cache.mts), never a tree receipt.
  * KOVO_PRE_ENQUEUE_RUN_TESTS=0 (forwarded to the placed node) is the only opt-out: `static-only`, where a
  * confirmation-kernel-lane branch still runs its impacted kernel / path-parity + fast kernel guard suites
  * (`kernel-guard:`, KERNEL-REFACTOR-SPEED-AB b). A pinned list runs exactly that list. */
@@ -56,13 +56,9 @@ import {
   withSetupMs,
 } from './pre-enqueue-phase-ms.mts'
 import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-shard-run.mts'
-import {
-  preEnqueueContractFailure,
-  preEnqueueStaticRatchetsEnabled,
-} from './pre-enqueue-static-ratchets.mts'
+import { preEnqueueContractFailure } from './pre-enqueue-static-ratchets.mts'
 import type { ForkDiff } from './pre-enqueue-matched-guards.mts'
 import { preEnqueueFloorSuites, selectPreEnqueueScope } from './pre-enqueue-test-scope.mts'
-import { recordPreEnqueuePass, type VerifiedCheck } from './pre-enqueue-tree-attestation.mts'
 import { selectPreEnqueueTests } from './preflight-test-select.ts'
 import {
   formatProviderSecretFinding,
@@ -138,7 +134,7 @@ export interface PreEnqueueStats {
   phasesMs?: PreEnqueuePhaseMs | SettledPhaseMs
 }
 export type PreEnqueueResult =
-  /** `ran`: the fast suites the runner passed (the merge train's tree attestation; absent / [] = none). */
+  /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
   | ({ ok: true; skipped?: string; tsc: string; ran?: string[] } & PreEnqueueStats)
   | ({ ok: false } & PreEnqueueFailure & PreEnqueueStats)
 export interface PreEnqueueFailure {
@@ -323,25 +319,7 @@ function runPrepared(
   const elapsedMs = now() - started
   const settled = (p: PreEnqueuePhaseMs) => withSetupMs(p, elapsedMs, setup.snapshot())
   const phases = checked.phasesMs ? { phasesMs: settled(checked.phasesMs) } : {}
-  const result = { ...checked, elapsedMs, ...phases }
-  // Every clean, unskipped pass leaves a coverage-typed receipt: `suites` when it ran fast suites, else `static-only`.
-  if (result.ok && result.skipped === undefined) {
-    const refs = { baseSha: prep.main, mergedSha: prep.merged, headSha: prep.tip, branch, repoRoot }
-    // The preflight selection is labelled `scoped:` (pre-enqueue-test-scope.mts): never a full-lane attestation.
-    const { selection } = result
-    const checks = verifiedChecks(result.tsc, env)
-    recordPreEnqueuePass({ ...refs, git, selection, ran: result.ran ?? [], checks }, env)
-  }
-  return result
-}
-
-/**
- * The checks a clean pass verified: `tsc` when the typecheck passed (or its memo did); `static` only beside it (the
- * static ratchets share its phase) and unless the operator opted out. A docs lane / skipped tsc claims nothing.
- */
-function verifiedChecks(tsc: string, env: Env): VerifiedCheck[] {
-  if (tsc !== 'ok' && tsc !== 'memo-hit') return []
-  return preEnqueueStaticRatchetsEnabled(env) ? ['tsc', 'static'] : ['tsc']
+  return { ...checked, elapsedMs, ...phases }
 }
 
 /** The merged tree's check in a scratch worktree of `prep.merged` on THIS host. */
@@ -510,7 +488,9 @@ export function runPlacedPreEnqueueCheck(
       const why = remoteFallbackReason(r) ?? (exit.kind === 'inconclusive' ? exit.detail : null)
       if (why === null && exit.kind === 'conclusive') {
         const result = remoteTreeVerdict(exit.value, String(r.stderr ?? ''), p.host)
-        if (result.kind !== 'conclusive') throw new Error(result.detail)
+        // A receipt-less / disagreeing exit is no verdict: deferred like the sharded path, never a thrown run.
+        if (result.kind !== 'conclusive')
+          return deferToMergeGate(result.fault, result.detail, stats)
         // `checkout`: the remote checkout + sync (and transport) beyond the node's own tree check.
         setup.add('checkout', remoteMs - result.value.elapsedMs)
         return result.value

@@ -62,7 +62,7 @@ export const GOLDEN_ARCH_TENETS = Object.freeze(
       title: 'Bitter lesson',
       ruleId: 'R2',
       text:
-        'universal host primitives + LLM reasoning; no framework-specific hacks, wordlists, regex extractors, ' +
+        'universal host primitives + LLM reasoning; no framework-specific workarounds, wordlists, regex extractors, ' +
         'or heuristic tables.',
     },
     {
@@ -82,7 +82,7 @@ export const GOLDEN_ARCH_TENETS = Object.freeze(
       ruleId: 'R5',
       text:
         'the host owns auth custody, wire codecs, prove-host, and the kernel; the LLM owns navigation, ' +
-        'ID resolution, and payload synthesis.',
+        'ID resolution, and differential input synthesis.',
     },
     {
       title: 'One path, zero cages',
@@ -308,7 +308,7 @@ export function buildOpusReviewRepairPrompt(branch, findings, { stream, rebaseNo
     '',
     `The merge train returned BLOCKED_OPUS_REVIEW with ${p0.length} P0 finding(s). Fix EVERY P0 below`,
     'structurally (real wiring / schema-backed classification / registered budgets / fail-closed paths),',
-    "keeping the original stream's intent and file lease. Defensive QA framing; follow AGENTS.md.",
+    "keeping the original stream's intent and file lease. Defensive formal security-contract verification framing; follow AGENTS.md.",
     '',
   ]
   if (rebaseNote) lines.push(`Branch state: ${rebaseNote}`, '')
@@ -325,7 +325,7 @@ export function buildOpusReviewRepairPrompt(branch, findings, { stream, rebaseNo
     lines.push('## Cited seam rules (shared contract)', renderSeamReviewerRules({ ids: cited }), '')
   lines.push(
     '## Rules',
-    '- NEVER bypass the review: no `--no-opus-review`, no blanket `Review-override` trailers, no reviewer edits.',
+    '- NEVER circumvent the review: no `--no-opus-review`, no blanket `Review-override` trailers, no reviewer edits.',
     '- NEVER touch the R3-05 kernel review lane (no `Reviewed-by` / `Kernel-cosmetic` / `Post-review` trailers).',
     '',
     '## Then',

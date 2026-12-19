@@ -54,6 +54,7 @@
  *   node scripts/run-static-checks.ts --changed-only --base main  # worker run: skip file-local checks no changed
  *        # .ts/.mts file reaches (scripts/lib/changed-file-static-scope.mts; fails closed to full-repo; never in gate mode)
  *   node scripts/run-static-checks.ts --check-timeout-ms 60000  # per-check hard wall clock (exit 75 on timeout)
+ *   node scripts/run-static-checks.ts --no-cache   # bypass the per-file findings store (scripts/lib/static-check-file-cache.mts)
  *   node scripts/run-static-checks.ts --resolve-ci-base <sha|''> >> "$GITHUB_ENV"
  *        # CI: print `KOVO_GATE_BASE_REF=<sha>` (PR base / push `before`, else HEAD~1; exit 2 if neither
  *        # resolves) so `.github/workflows/verify.yml` runs this exact registry with an explicit base.
@@ -90,6 +91,7 @@ import {
   staticCheckShardIndices,
   type StaticCheckShard,
 } from './lib/static-check-lanes.mts'
+import { fileCacheStats, STATIC_CHECK_CACHE_ENV } from './lib/static-check-file-cache.mts'
 
 export { installSharedTypescript } from './lib/static-typescript-hook.mts'
 export type { ParseCacheOptions, ParseCacheStats } from './lib/static-typescript-hook.mts'
@@ -471,13 +473,16 @@ interface CliOptions {
   /** `--print-lanes <n>`: print each spec's lane of n and run nothing (the gate's lane plan). */
   printLanes?: number
   json: boolean
+  /** `--no-cache`: every check recomputes its pure per-file findings (`KOVO_STATIC_CHECK_CACHE=off`). */
+  noCache: boolean
   stats: boolean
   subprocess: boolean
 }
 
 function parseCli(argv: readonly string[]): CliOptions {
   const opts: CliOptions = {
-    checkTimeoutMs: DEFAULT_CHECK_TIMEOUT_MS, changedOnly: false, json: false, require: [], stats: false, subprocess: false,
+    checkTimeoutMs: DEFAULT_CHECK_TIMEOUT_MS, changedOnly: false, json: false, noCache: false, require: [], stats: false,
+    subprocess: false,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
@@ -511,13 +516,15 @@ function parseCli(argv: readonly string[]): CliOptions {
     else if (arg === '--print-lanes') opts.printLanes = parseStaticCheckShard(`1/${value()}`).n
     else if (arg === '--only') opts.only = new Set(value().split(',').map(s => s.trim()).filter(Boolean))
     else if (arg === '--json') opts.json = true
+    else if (arg === '--no-cache') opts.noCache = true
     else if (arg === '--stats') opts.stats = true
     else if (arg === '--subprocess') opts.subprocess = true
     else if (arg === '-h' || arg === '--help') {
       process.stdout.write(
         'Usage: node scripts/run-static-checks.ts [--specs <tsv> | --from-gate] [--log-dir <dir>]' +
           ' [--only id,id | --shard k/n | --print-lanes n]' +
-          ' [--require <cmd prefix>]... [--changed-only --base <ref>] [--parse-cache-mb N] [--check-timeout-ms N] [--json] [--stats] [--subprocess]' +
+          ' [--require <cmd prefix>]... [--changed-only --base <ref>] [--parse-cache-mb N] [--check-timeout-ms N]' +
+          ' [--json] [--stats] [--subprocess] [--no-cache]' +
           ' | --resolve-ci-base <sha|\'\'>\n',
       )
       process.exit(0)
@@ -626,6 +633,8 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
     process.stderr.write(`run-static-checks: FAIL [config] KOVO_STATIC_PARSE_CACHE_MB must be a non-negative number (got ${envMb})\n`)
     return { code: 2, abandoned: false }
   }
+  // Set before any check module loads (its store mode is read at import) and inherited by subprocess checks.
+  if (opts.noCache) process.env[STATIC_CHECK_CACHE_ENV] = 'off'
   // Loaded before the shim hook, so the per-tree cache (and every typed program) parses with the real compiler.
   const shared = opts.subprocess ? null : await sharedTreeContext(process.cwd())
   const restoreNames = new Map<ts.SourceFile, string>()
@@ -725,6 +734,12 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
     rssMb: Math.round(process.memoryUsage().rss / 1e6),
     spawns: results.reduce((sum, r) => sum + (r.spawns ?? 0), 0),
     parseKeyDivergence,
+    // In-process checks only: a subprocess check's store counters live and die in its own process.
+    fileCache: opts.subprocess ? null : fileCacheStats(),
+  }
+  if (summary.fileCache) {
+    const { hits, misses, corrupt, bypassed } = summary.fileCache
+    process.stderr.write(`STATIC_CHECK_CACHE hits=${hits} misses=${misses} corrupt=${corrupt} bypassed=${bypassed} elapsed_ms=${wallMs}\n`)
   }
   if (opts.json) {
     process.stdout.write(`${JSON.stringify({ ...summary, results: results.map(({ output, ...r }) => ({ ...r, outputBytes: output.length })) }, null, 2)}\n`)

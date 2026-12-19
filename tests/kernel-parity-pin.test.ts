@@ -44,6 +44,7 @@ import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
 import { hasTenancyPin, resolveTenancyPin, type TenancyPin } from './helpers/parity-tenancy-pin.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
+import { hasUniversalImpactPins, universalImpactPinVerdict, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
 
@@ -109,6 +110,8 @@ interface Case {
   tenancyPin?: unknown
   /** Self-describing intra-tenant RBAC pin (validated by `resolveIntraRbacPin`; never also in INTRA_RBAC_PINS). */
   intraRbacPin?: unknown
+  /** Self-describing universal-impact variants (`paths.universalImpact: true`; `parity-universal-impact-pin.ts`). */
+  c23Pins?: UniversalImpactPin[]
   /** Self-describing field-scope membership witness (auto-discovered; never listed in FIELD_SCOPE_PINS). */
   fieldScopeMembership?: { mints: { exchange: string; objectId: string }[] } & FieldScopeMembershipClaim['witness']
 }
@@ -3387,6 +3390,7 @@ function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: st
   if (isIntraRbacCase(c.id) || hasIntraRbacPin(c)) return intraRbacVerdict(c)
   if (isFieldScopeCase(c.id)) return fieldScopeVerdict(c)
   if (c.fieldScopeMembership) return fieldScopeMembershipVerdict(c)
+  if (hasUniversalImpactPins(c)) return universalImpactPinVerdict(c)
   if (c.paths.composite) return compositeVerdict(c)
   return proofReceiptVerdict(c)
 }
@@ -3401,6 +3405,7 @@ const needsHostMintedOracle = (c: Case): boolean => {
 const isPinnable = (c: Case): boolean =>
   c.side !== 'retest' && !needsHostMintedOracle(c) && Boolean(c.paths.composite || (c.paths.proofReceipt && c.proofReceipt))
     || isTenancyCase(c) || isIntraRbacCase(c.id) || hasIntraRbacPin(c) || isFieldScopeCase(c.id) || c.fieldScopeMembership !== undefined
+    || hasUniversalImpactPins(c)
 
 /**
  * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts,

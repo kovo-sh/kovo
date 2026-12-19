@@ -20,6 +20,7 @@ import { foldTranscriptEntryOutcome } from '../support/typed-outcome.ts'
 import { binaryExportCarries } from '../support/response-leaves.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { evaluateObligationTree, need, quiet, type ObligationResult } from '../primitives/index.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type {
   TenancyCanaryEvidence,
   TenancyCanaryExchange,
@@ -72,6 +73,7 @@ import {
 } from '../support/entity-handle.ts'
 import { resolveObjectBindingGraph } from '../support/object-binding-graph.ts'
 import { isSmallIntKey as isSmallIntFkId, mintedIntProof } from '../support/object-binding-scope.ts'
+import { sealedResponseHeaderValues } from '../support/object-binding-types.ts'
 import type { BindingExchange } from '../support/object-binding-types.ts'
 import type { MintedIntRefusal } from '../support/object-binding-scope.ts'
 import { argKeyPlaneOf, canonicalFormKeyPath } from '../support/form-bracket-path.ts'
@@ -459,6 +461,8 @@ export const anyPublicVeto = (
 /** P1: `anon` (with its sequenced fact `af`) is a write / delete replay the state witness proves inert. */
 export type AnonRefused = (anon: TenancyCanaryExchange, af: FactExchange) => boolean
 export const NEVER_INERT: AnonRefused = () => false
+/** RFC 9110 §15.3.3: accepted for processing that has not completed (the replay may still land). */
+const HTTP_ACCEPTED = 202
 /**
  * P1: the GEN10-W1 state witness (`anonStateRefused`, read only through the canonical `anonReplayRefusal` `state` scope)
  * judged outside E1, for the public veto, the denied-control search and the probe-window mutation scan: a
@@ -467,6 +471,10 @@ export const NEVER_INERT: AnonRefused = () => false
  * overwrite a landed anon token, so the readback's `M` would prove nothing); delete: before the probe. The anon
  * response may serve neither the victim nor the probe's mutation canary (no echo of the object). Read, baseline or an
  * unsequenced arm: never inert.
+ * R3-05: only a replay OF THE PROBE is waived: the probe's concrete target under the probe's decoded operation on the
+ * probe's origin (E1's C-BIND-2D binding; a parent-collection listing or any other public sighting keeps its veto).
+ * Only a refusal is waived: a `202 Accepted` (RFC 9110: processing not completed, so no earlier readback can prove the
+ * replay inert) or a bodiless `2xx` (a plain success, no refusal page) keeps its veto.
  */
 export function anonStateRefusal(
   graph: EvidenceFactGraph,
@@ -492,6 +500,10 @@ export function anonStateRefusal(
     servedCustodyMayHold(x, t) ?? rawResponseContainsCanary(x, t)
   return (anon, af) =>
     factOf(anon) === af &&
+    sameConcreteTarget(af, pf) &&
+    bindEvidence([operationRequirement(pf, af)]).bound &&
+    af.status !== HTTP_ACCEPTED &&
+    !(isHttp2xx(af.status) && !af.isSubstantive) &&
     !echoes(anon, canary) &&
     !(mutation !== undefined && echoes(anon, mutation)) &&
     before(anchorFact, af) &&
@@ -704,6 +716,8 @@ function bindingLedger(
       roleTier: f.role === null ? { kind: 'absent' } : { kind: 'host_attested', tier: f.role },
       origin: f.origin,
       request,
+      generation: !ex || isStaleGenerationEvidence(ex) ? 'superseded' : 'current',
+      responseHeaderValues: sealedResponseHeaderValues(view, ref, Object.keys(f.responseHeaders)),
     })
   }
   return ledger

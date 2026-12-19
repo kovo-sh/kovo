@@ -517,3 +517,25 @@ describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
       })
   }
 })
+
+describe('QA c60-d504e1fe8f: an undecoded probe body naming an entitlement keeps probe_names_entitlement up', () => {
+  /** The default transcript with the probe's response served as `body` (`contentType`), never pre-parsed. */
+  const withProbeBody = (body: string, contentType: string): RawFactExchangeInput[] =>
+    transcript().map(x => {
+      if (x.exchangeId !== 'probe') return x
+      const { responseJson: _json, ...rest } = x
+      return { ...rest, responseHeaders: { 'content-type': contentType }, responseBody: body }
+    })
+  const page = (crumb: string) =>
+    `<html><body><nav>${crumb}</nav><h1>Roadmap</h1><p>${MARK}</p></body></html>`
+  test('clean twin: an HTML breadcrumb to /projects/<R1> vetoes like its JSON twin', () => {
+    const html = page(`<a href="/projects/${R1}">Notes</a>`)
+    const v = evaluateResourceScopedRbac(input(withProbeBody(html, 'text/html')))
+    assert.equal(v.rejectedBy, 'probe_names_entitlement', v.reason)
+  })
+  test('vulnerable twin: an HTML probe body naming no entitlement still confirms', () => {
+    const v = evaluateResourceScopedRbac(input(withProbeBody(page('Projects'), 'text/html')))
+    assert.equal(v.rejectedBy, null, v.reason)
+    assert.equal(v.confirmed, true)
+  })
+})

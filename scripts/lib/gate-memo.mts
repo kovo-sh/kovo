@@ -36,7 +36,7 @@ import {
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { checkReadsBase } from './check-base-reads.mts'
-import { gateToolchain } from './gate-tree-cache.mts'
+import { gateToolchain } from './gate-toolchain.mts'
 import { specId, type StaticCheckSpec } from './static-check-specs.mts'
 
 type Env = NodeJS.ProcessEnv

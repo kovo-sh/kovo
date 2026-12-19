@@ -20,8 +20,9 @@
  *   hygiene:  reads race concurrent writers cleanly (a vanished record is skipped), a hit refreshes the record's atime
  *             (Linux `relatime` never would), and `maintain` (orphan tmp sweep) runs under an owner-checked lockfile.
  *   replica:  a gate node never holds the key: its copy of seeded records (shipped in-band over the authenticated ssh
- *             stdin, `remote-gate-memo.mts`) is shape-checked, not MAC-checked. Shadow (Slice 2) skips nothing, so a
- *             replica hit is measurement only.
+ *             stdin, `remote-gate-memo.mts`) is shape-checked, not MAC-checked. Under `enforce` (Slice 3) a replica
+ *             hit skips a TEST unit (`gate-unit-cache.mts` `startTestUnit`): its trust is the coordinator's admission
+ *             plus the node's own file permissions, backstopped by the post-merge full sweep and its unsound latch.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
@@ -42,7 +43,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { createLockFile, pidSignalable, removeLockIf } from './file-lock.mts'
 import type { GatePriorityLane } from './gate-priority-lane.mts'
-import type { GateToolchain } from './gate-tree-cache.mts'
+import type { GateToolchain } from './gate-toolchain.mts'
 import type { UnitEntry } from './gate-unit-cache.mts'
 import {
   gitTreeReader,

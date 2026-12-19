@@ -177,6 +177,19 @@ describe('gate-lease-aware ranking', () => {
     assert.ok(gate > plain, `${gate} > ${plain}`)
   })
 
+  it('placementRankPenalty adds live CPU pressure: max(psi some max(avg10, avg60) share, load1/nproc - 1)', () => {
+    const cpu = (avg10: number, avg60: number) => ({
+      cpu: { avg10, avg60, peak: Math.max(avg10, avg60) },
+    })
+    const pen = (o: Record<string, unknown>) =>
+      placementRankPenalty(node(W(0), o), 'coding-worker', undefined, 4)
+    assert.equal(pen({}), 0)
+    assert.equal(pen({ pressure: cpu(45, 30) }), 0.45)
+    assert.equal(pen({ pressure: cpu(10, 40) }), 0.4) // a stall that left avg10 still ranks the node down
+    assert.equal(pen({ load1: 48, load5: 48, nproc: 32 }), 0.5) // oversubscribed run queue, no PSI
+    assert.equal(pen({ load1: 16, load5: 16, nproc: 32 }), 0) // load within cores is already in headroom
+  })
+
   it('the shard floor pick prefers a gate-free node over a freer node holding a decayed gate lease', () => {
     const rows = [node(W(0)), node(W(1), { load1: 6, load5: 6 })]
     const inflight = leaseInflight([agedGateLease(W(0))], Date.now())

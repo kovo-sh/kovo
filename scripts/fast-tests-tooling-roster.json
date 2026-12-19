@@ -55,9 +55,6 @@
     "tests/kernel-evidence-firewall-ts7-parity.test.ts": [
       "spawns"
     ],
-    "tests/kernel-evidence-view-firewall.test.ts": [
-      "slow"
-    ],
     "tests/kernel-post-review-closure-diff-scope.test.ts": [
       "spawns"
     ],
@@ -116,9 +113,6 @@
     ],
     "tests/script-leaf-import-closure.test.ts": [],
     "tests/stale-revert-shrink-only-baseline.test.ts": [
-      "spawns"
-    ],
-    "tests/static-invariants-runner.test.ts": [
       "spawns"
     ],
     "tests/test-impact-graph-cache.test.ts": [

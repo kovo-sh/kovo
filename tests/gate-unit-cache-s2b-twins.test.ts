@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { gateToolchain } from '../scripts/lib/gate-tree-cache.mts'
+import { gateToolchain } from '../scripts/lib/gate-toolchain.mts'
 import {
   gateUnitCustodyDir,
   gateUnitRoleOfLane,
@@ -466,7 +466,10 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   )
   assert.equal(first.take(framed(nonceOf(first.seedLines), a.pulled[0]!)), true)
   assert.equal(first.take('unrelated'), false)
-  assert.equal(first.settle(0), 'GATE_UNIT_TRANSPORT role=merge run=run-a shipped=0 pulled=1')
+  assert.equal(
+    first.settle(0),
+    'GATE_UNIT_TRANSPORT role=merge run=run-a mode=shadow shipped=0 pulled=1',
+  )
 
   const second = open('pre-enqueue', 'run-b')
   assert.ok(second)

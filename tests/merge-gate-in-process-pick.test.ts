@@ -11,7 +11,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { receiptSuites } from '../scripts/lib/merge-gate-pass-receipt.mts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -74,19 +73,4 @@ test('real process: pickPoolHost places + leases in-process, releasePoolLease dr
   assert.equal(r.excluded.action, 'wait', 'the only remote excluded: no placement')
   assert.equal(r.excluded.host, '')
   assert.ok(readFileSync(ledger, 'utf8').length > 0)
-})
-
-test('receiptSuites: sharded gates receipt any planned lane, single-node gates only the full lane', () => {
-  const full = { lane: 'full' as const, files: ['tests/a.test.ts', 'tests/b.test.ts'] }
-  const scoped = { lane: 'scoped' as const, files: ['tests/a.test.ts'] }
-  assert.deepEqual(receiptSuites('sharded', full), full)
-  assert.deepEqual(receiptSuites('sharded', scoped), scoped)
-  assert.deepEqual(
-    receiptSuites('single_node', full),
-    full,
-    'a solo / unsharded full gate PASS receipts',
-  )
-  assert.equal(receiptSuites('single_node', scoped), null)
-  assert.equal(receiptSuites('single_node', null), null)
-  assert.equal(receiptSuites('sharded', null), null)
 })

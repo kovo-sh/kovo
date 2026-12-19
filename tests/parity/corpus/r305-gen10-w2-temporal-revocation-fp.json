@@ -2557,7 +2557,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_credential_binding_mismatch"
       },
       "oracle": "temporal_revocation"
     },

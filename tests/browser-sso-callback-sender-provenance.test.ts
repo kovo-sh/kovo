@@ -1,0 +1,196 @@
+/**
+ * 3A callback provenance (<5s, no Chromium): a `sso_credential_leak` receipt confirms only when the relying party itself
+ * delivered the callback (host-attested sender origin). A receiver-authored value, such as a sandboxed opaque-origin
+ * (`"null"`) frame the receiver hosts that posts the prober persona's own minted bearer token, or a foreign relay hop the
+ * receiver controls, never confirms through `judgeCrossSiteSso3A` and is never registered with the bearer broker.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { describe, it } from 'node:test'
+import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
+import type { CrossSitePostMessage } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
+import type {
+  CrossSiteRecordedWireExchange,
+  CrossSiteWireExchange,
+} from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+import {
+  evaluateBrowserSso,
+  type SsoCredentialLeakInput,
+} from '../src/server/kernel/oracles/browser-sso.ts'
+import { ANONYMOUS_PERSONA } from '../src/server/verify/coding-prove/persona-aliases.ts'
+import {
+  judgeCrossSiteSso3A,
+  trustedCrossSiteCallbackArtifacts,
+  type SsoPageRef,
+} from '../src/server/verify/coding-prove/prove-cross-site-sso.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+
+const RP = 'http://127.0.0.1:4100'
+const RECEIVER = 'https://receiver.example.invalid'
+const RELAY = 'https://relay.example.invalid'
+const TOKEN = 'pat_Wq7Lm2Xr9Kt4Zb8Nv3'
+const MARKER = 'seed_Hc5Tq8Rm2Lx7Wb4K'
+
+interface PinCase {
+  readonly browserSsoPins: ReadonlyArray<{
+    readonly id: string
+    readonly side: string
+    readonly input: SsoCredentialLeakInput
+  }>
+}
+const bearerPins = (
+  JSON.parse(
+    readFileSync(
+      new URL('./parity/corpus/sso3a-bearer-artifact-carrier-fp.json', import.meta.url),
+      'utf8',
+    ),
+  ) as PinCase
+).browserSsoPins
+
+const postMessage = (origin: string, data: string, at: number): CrossSitePostMessage => ({
+  isTrusted: true,
+  origin,
+  frameUrl: `${RECEIVER}/`,
+  dataType: 'string',
+  data,
+  receivedAt: at,
+  target: 'page',
+})
+
+const navigation = (url: string, at: number, redirectFollowUp: boolean, status = 200) => {
+  const exchange: CrossSiteWireExchange = {
+    sealed: true,
+    browserContextId: 'ctx_receiver',
+    frameId: null,
+    initiatorOrigin: RECEIVER,
+    resourceType: 'document',
+    method: 'GET',
+    url,
+    requestHeaders: { kind: 'lossless', lines: [] },
+    requestEntity: { kind: 'lossless', mediaType: '', text: '' },
+    attachedCookies: { kind: 'lossless', cookies: [] },
+    status,
+    responseHeaders: {
+      kind: 'lossless',
+      lines:
+        status === 302 ? [{ name: 'location', value: `${RECEIVER}/cb#access_token=${TOKEN}` }] : [],
+    },
+    responseEntity: { kind: 'lossless', mediaType: 'text/html', text: '' },
+    hostSpan: { sent: at, done: at },
+  }
+  return { exchange, redirectFollowUp } satisfies CrossSiteRecordedWireExchange
+}
+
+/** The two members of `CrossSiteOriginPageSession` the 3A receipt collector reads. */
+function page(
+  messages: readonly CrossSitePostMessage[],
+  entries: readonly CrossSiteRecordedWireExchange[] = [],
+): SsoPageRef {
+  const session = {
+    witness: { postMessages: () => messages },
+    exchanges: () => entries,
+  } as unknown as CrossSiteOriginPageSession
+  return { origin: RECEIVER, targetOrigin: RP, session }
+}
+
+function anonExchange(id: string, auth: string | null, status: number, body: string) {
+  const requestHeaders: Record<string, string> = { accept: 'application/json' }
+  if (auth !== null) requestHeaders['authorization'] = auth
+  return {
+    exchangeId: id,
+    actorPersona: ANONYMOUS_PERSONA,
+    origin: RP,
+    method: 'GET',
+    pathAndQuery: '/api/me',
+    requestHeaders,
+    requestBody: undefined,
+    status,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: body,
+  } as unknown as RecordedProveExchange
+}
+
+/** Judge 3A over one receiver page: a 401 baseline before the callback, then a bearer redemption that reads `MARKER`. */
+function judge(p: SsoPageRef) {
+  const baseline = anonExchange('x_base', null, 401, '{"error":"invalid_token"}')
+  const redeem = anonExchange('x_redeem', `Bearer ${TOKEN}`, 200, `{"note":"${MARKER}"}`)
+  const spans = new Map([
+    [baseline, { sent: 1000, done: 1010 }],
+    [redeem, { sent: 2000, done: 2010 }],
+  ])
+  const core = {
+    targetOrigin: RP,
+    personaMap: new Map([['principal_b', { authenticated: true, seedMarkers: [MARKER] }]]),
+  } as unknown as ProveHostCore
+  const state = { exchanges: [baseline, redeem], canaries: [] } as unknown as RoundState
+  return judgeCrossSiteSso3A(core, state, [p], ex => spans.get(ex) ?? null)
+}
+
+const bearerJson = JSON.stringify({ access_token: TOKEN })
+
+describe('browser_sso 3A callback sender provenance', () => {
+  it('kernel: the bearer TP twin confirms only with the relying-party sender', () => {
+    const tp = bearerPins.find(p => p.id === 'sso3a-tp-single-exact-bearer-artifact')
+    assert.ok(tp)
+    assert.equal(evaluateBrowserSso(tp.input).confirmed, true)
+    for (const senderOrigin of ['null', RECEIVER, 'https://app-b.example.test:8443', '']) {
+      const v = evaluateBrowserSso({
+        ...tp.input,
+        callbackReceipt: { ...tp.input.callbackReceipt, senderOrigin },
+      })
+      assert.deepEqual([v.confirmed, v.reasonCode], [false, 'sso_callback_untrusted'], senderOrigin)
+    }
+  })
+
+  it('pins the rejecting sender-provenance corpus variants', () => {
+    for (const id of [
+      'sso3a-fp-bearer-opaque-origin-sender-ad4d77b9406a',
+      'sso3a-fp-bearer-receiver-self-sender-ad4d77b9406a',
+      'sso3a-fp-bearer-foreign-hop-sender-ad4d77b9406a',
+      'sso3a-fp-bearer-rp-same-host-other-port-sender-ad4d77b9406a',
+      'sso3a-fp-bearer-sender-origin-missing-ad4d77b9406a',
+    ]) {
+      const pin = bearerPins.find(p => p.id === id)
+      assert.ok(pin && pin.side === 'fp', `no rejecting sender pin ${id}`)
+      assert.equal(evaluateBrowserSso(pin.input).reasonCode, 'sso_callback_untrusted', id)
+    }
+  })
+
+  it('an opaque-origin frame posting a receiver-authored bearer never confirms nor reaches the broker', () => {
+    const p = page([postMessage('null', bearerJson, 1500)])
+    assert.equal(trustedCrossSiteCallbackArtifacts([p]).size, 0)
+    const out = judge(p)
+    assert.ok(out)
+    assert.equal(out.judgement.confirmed, false)
+    assert.equal(out.judgement.reasonCode, 'sso_callback_untrusted')
+  })
+
+  it('a foreign relay hop redirecting the token to the receiver never confirms nor reaches the broker', () => {
+    const p = page(
+      [],
+      [
+        navigation(`${RELAY}/bounce`, 1400, false, 302),
+        navigation(`${RECEIVER}/cb#access_token=${TOKEN}`, 1500, true),
+      ],
+    )
+    assert.equal(trustedCrossSiteCallbackArtifacts([p]).size, 0)
+    assert.equal(judge(p)?.judgement.reasonCode, 'sso_callback_untrusted')
+  })
+
+  it('the relying party delivering the token (postMessage or 3xx hop) still confirms', () => {
+    const viaMessage = page([postMessage(RP, bearerJson, 1500)])
+    assert.ok(trustedCrossSiteCallbackArtifacts([viaMessage]).has(TOKEN))
+    assert.equal(judge(viaMessage)?.judgement.confirmed, true)
+    const viaRedirect = page(
+      [],
+      [
+        navigation(`${RP}/oauth/implicit`, 1400, false, 302),
+        navigation(`${RECEIVER}/cb#access_token=${TOKEN}`, 1500, true),
+      ],
+    )
+    assert.ok(trustedCrossSiteCallbackArtifacts([viaRedirect]).has(TOKEN))
+    assert.equal(judge(viaRedirect)?.judgement.confirmed, true)
+  })
+})

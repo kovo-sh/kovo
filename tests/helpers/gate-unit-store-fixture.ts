@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { gateToolchain } from '../../scripts/lib/gate-tree-cache.mts'
+import { gateToolchain } from '../../scripts/lib/gate-toolchain.mts'
 import { ENTRY_VERSION } from '../../scripts/lib/gate-unit-cache-store.mts'
 import { gitTreeReader, harnessKey } from '../../scripts/lib/gate-unit-cache-tree.mts'
 
@@ -41,15 +41,16 @@ export function pulledBody(
 ): string {
   const t = gitTreeReader(repo, sha)
   const toolchain = gateToolchain(repo)
+  const unit = typeof over.unit === 'string' ? over.unit : 'test:tests/a.test.ts'
   return JSON.stringify({
     v: ENTRY_VERSION,
     verdict: 'PASS',
-    unit: 'test:tests/a.test.ts',
+    unit,
     key: 'a'.repeat(64),
     index: 'b'.repeat(64),
     toolchain,
     producer: { tree: t.tree, ...producer },
-    harness: harnessKey(t.read, {}),
+    harness: harnessKey(t.read, unit.slice(0, unit.indexOf(':')), {}),
     runtime: { node: toolchain.node, binary: 'e'.repeat(64) },
     reads: [{ kind: 'absent', path: 'x.json' }],
     cpuMs: 7,

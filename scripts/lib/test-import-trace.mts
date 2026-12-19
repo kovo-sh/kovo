@@ -239,6 +239,8 @@ export interface UnitSegmentApi {
   }): void
   /** The unit's clean-exit handshake (`cpuMs`: its own CPU); lines until the next `open` are dropped. */
   close(cpuMs: number): void
+  /** The process already holds a taint (asked at boot: every unit it will run inherits the boot's taints). */
+  tainted(): boolean
 }
 
 function segmentApi(st: UnitState, boot: UnitStream): UnitSegmentApi {
@@ -278,6 +280,7 @@ function segmentApi(st: UnitState, boot: UnitStream): UnitSegmentApi {
       stream = null
       st.emit = () => {}
     },
+    tainted: () => st.taints.size > 0,
   }
 }
 

@@ -3,9 +3,13 @@
  * by the producer (its checkout) and the coordinator (`<targetSha>^{tree}`), so the coordinator never trusts a node's
  * claim about either.
  *
- *   harness:  the untraced runner side of a unit verdict: the fast-test / static-check runners, their preloads, the
- *             leak baseline, the tier tables and every in-tree module they import (transitively; `ts.preProcessFile`
- *             scanner, relative specifiers only: bare packages are the toolchain's `deps`), plus `KOVO_LEAK_DETECT`.
+ *   harness:  the untraced runner side of a unit verdict, per lane (`HARNESS_ROOTS`): a test unit is keyed on the
+ *             fast-test runner, the warm driver, the hermetic env / TAP judge and the unit-process preloads; a static
+ *             unit on the static-check runner. Each root's in-tree RUNTIME imports are followed transitively (one
+ *             `ts.createSourceFile` parse per file, no binder / typechecker; relative specifiers only: bare packages
+ *             are the toolchain's `deps`; an `import type` / `export type` is erased before it runs, so it is no
+ *             input), plus `KOVO_LEAK_DETECT`. Selection code (`test-tiers.ts`) is no input of a unit's execution, and
+ *             a file the unit itself reads after the tracer installs (`handle-leak-baseline.json`) is a traced read.
  *             `harnessKey` hashes each path's bytes (or `absent`) with the env values the entry carries verbatim.
  *   tree:     `gitTreeReader` lists `<sha>^{tree}` once and reads blobs through one `git cat-file --batch` per call.
  *   verify:   `verifyAgainstTree` re-derives an entry's producer tree, harness digest and every `blob` read digest from the
@@ -23,18 +27,43 @@ import type { Read } from './gate-unit-cache.mts'
 /** The checkout bytes of each requested path (null: absent or not a regular file). */
 export type BlobReader = (paths: readonly string[]) => ReadonlyMap<string, Buffer | null>
 
-/** The untraced runner files every unit verdict depends on (their in-tree imports are followed). */
-export const HARNESS_ROOTS: readonly string[] = [
-  'scripts/run-fast-tests.sh',
-  'scripts/lib/fast-test-runner-driver.mts',
-  'scripts/lib/fast-test-cpu-preload.mts',
-  'scripts/lib/leak-detector-preload.ts',
-  'scripts/handle-leak-baseline.json',
-  'scripts/runtime-profile.ts',
-  'scripts/test-tiers.ts',
-  'scripts/lib/static-program-cache.mts',
-  'scripts/run-static-checks.ts',
-]
+/** A gate lane with its own runner (the `<lane>` of a `<lane>:<name>` unit id). */
+export type HarnessLane = 'test' | 'static'
+
+/**
+ * The untraced runner files each lane's unit verdicts depend on (their in-tree runtime imports are followed):
+ *   test:   `run-fast-tests.sh` (scheduling + the verdict judge), the warm driver, `runtime-profile.ts` (hermetic argv /
+ *           env, TAP parser) and the preloads a unit process loads before the unit tracer installs (CPU probe, leak
+ *           detector, which hosts the tracer, and the repo-guard shared-program hook).
+ *   static: the static-check runner and its shared program cache.
+ */
+export const HARNESS_ROOTS: Readonly<Record<HarnessLane, readonly string[]>> = {
+  test: [
+    'scripts/run-fast-tests.sh',
+    'scripts/lib/fast-test-runner-driver.mts',
+    'scripts/runtime-profile.ts',
+    'scripts/lib/fast-test-cpu-preload.mts',
+    'scripts/lib/leak-detector-preload.ts',
+    'scripts/lib/fast-test-shared-program-hook.mts',
+  ],
+  static: ['scripts/run-static-checks.ts', 'scripts/lib/static-program-cache.mts'],
+}
+
+/**
+ * The harness roots of lane `lane`: its own runner's, or every lane's for any other lane (an ad-hoc / fixture lane is
+ * keyed on every runner, never on fewer files than a real lane).
+ */
+function harnessRoots(lane: string): readonly string[] {
+  if (lane === 'test' || lane === 'static') return HARNESS_ROOTS[lane]
+  return [...new Set([...HARNESS_ROOTS.test, ...HARNESS_ROOTS.static])]
+}
+
+/** The `<lane>` of unit id `<lane>:<name>` (`''` without one: every lane's roots). */
+const unitLane = (unit: string): string => {
+  const at = unit.indexOf(':')
+  return at < 0 ? '' : unit.slice(0, at)
+}
+
 /** Runner env the harness reads (never a traced unit read: it shapes the runner, not the unit). */
 export const HARNESS_ENV: readonly string[] = ['KOVO_LEAK_DETECT']
 
@@ -51,28 +80,52 @@ const TREE_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 
 const sha256 = (b: string | Buffer): string => createHash('sha256').update(b).digest('hex')
 
-type PreProcess = (
-  text: string,
-  readImports: boolean,
-  detectJs: boolean,
-) => {
-  readonly importedFiles: readonly { readonly fileName: string }[]
-}
-let preProcess: PreProcess | null = null
-/** The scanner-only pre-processor (no AST, no typechecker), loaded on first harness key. */
-function importSpecifiers(text: string): string[] {
-  preProcess ??= (createRequire(import.meta.url)('typescript-v6') as { preProcessFile: PreProcess })
-    .preProcessFile
-  return preProcess(text, true, true).importedFiles.map(f => f.fileName)
+type Ts = typeof import('typescript-v6')
+let tsMod: Ts | null = null
+/**
+ * The module specifiers `text` loads at runtime: static imports and re-exports (not `import type` / `export type`,
+ * which are erased before the module runs; an inline `{ type X }` import still loads its module), `import x =
+ * require(...)`, and literal `import(...)` / `require(...)` calls. One syntax-only parse, loaded on first harness key.
+ */
+function runtimeSpecifiers(path: string, text: string): string[] {
+  const ts = (tsMod ??= createRequire(import.meta.url)('typescript-v6') as Ts)
+  const out: string[] = []
+  const visit = (n: import('typescript-v6').Node): void => {
+    if (ts.isImportDeclaration(n)) {
+      if (!n.importClause?.isTypeOnly && ts.isStringLiteral(n.moduleSpecifier))
+        out.push(n.moduleSpecifier.text)
+    } else if (ts.isExportDeclaration(n)) {
+      if (!n.isTypeOnly && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier))
+        out.push(n.moduleSpecifier.text)
+    } else if (ts.isImportEqualsDeclaration(n)) {
+      const ref = n.moduleReference
+      if (!n.isTypeOnly && ts.isExternalModuleReference(ref) && ts.isStringLiteral(ref.expression))
+        out.push(ref.expression.text)
+    } else if (ts.isCallExpression(n)) {
+      const [arg] = n.arguments
+      const callee = n.expression
+      const loads =
+        callee.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(callee) && callee.text === 'require')
+      if (loads && arg !== undefined && ts.isStringLiteralLike(arg)) out.push(arg.text)
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false))
+  return out
 }
 
-/** The harness key of the checkout `read` sees under `env` (transitive in-tree imports of `HARNESS_ROOTS`). */
+/**
+ * The harness key of lane `lane` in the checkout `read` sees under `env` (its `harnessRoots` and their transitive
+ * in-tree runtime imports).
+ */
 export function harnessKey(
   read: BlobReader,
+  lane: string,
   env: Readonly<Record<string, string | null | undefined>>,
 ): HarnessKey {
   const seen = new Map<string, string>()
-  let level = [...HARNESS_ROOTS]
+  let level = [...harnessRoots(lane)]
   while (level.length > 0) {
     const bytes = read(level)
     const next: string[] = []
@@ -80,7 +133,7 @@ export function harnessKey(
       const buf = bytes.get(path) ?? null
       seen.set(path, buf === null ? 'absent' : sha256(buf))
       if (buf === null || !SCANNED_EXT.test(path)) continue
-      for (const spec of importSpecifiers(buf.toString('utf8'))) {
+      for (const spec of runtimeSpecifiers(path, buf.toString('utf8'))) {
         const clean = spec.replace(/[?#].*$/, '')
         if (!clean.startsWith('./') && !clean.startsWith('../')) continue
         const target = posix.normalize(posix.join(posix.dirname(path), clean))
@@ -280,7 +333,7 @@ export function verifyAgainstTree(
   const manifest = t.read([KERNEL_MANIFEST]).get(KERNEL_MANIFEST) ?? null
   const kernel = kernelBedrockRead(kernelMembers(manifest?.toString('utf8') ?? null), entry.reads)
   if (kernel !== null) return { reason: 'bedrock', detail: `kernel_read:${kernel}` }
-  const harness = harnessKey(t.read, entry.harness.env)
+  const harness = harnessKey(t.read, unitLane(entry.unit), entry.harness.env)
   if (harness.digest !== entry.harness.digest)
     return { reason: 'harness', detail: `claimed=${entry.harness.digest.slice(0, 12)}` }
   const blobs = entry.reads.filter(r => r.kind === 'blob')

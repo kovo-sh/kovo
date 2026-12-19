@@ -8,7 +8,7 @@
  * `trainNormalizedCommit` is the tree the check attests: the merged commit with every train-owned generated JSON the
  * branch triggers reset to main and rebuilt by the SAME `normalizeGeneratedTip` merge-batch `buildTip` runs last
  * (timing seed, kernel manifest, ratchet baselines), so a one-branch batch on an unmoved main gates exactly the
- * attested tree (`GATE_TREE_CACHE_HIT`) instead of a seed-only delta.
+ * checked tree (its gate units read the same blobs) instead of a seed-only delta.
  */
 import { identityEnv } from './merge-batch-landing.mts'
 import { gateVerdict, type InfraFault } from './merge-infra-verdict.mts'

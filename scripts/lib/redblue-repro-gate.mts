@@ -16,6 +16,8 @@
  */
 import { existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
+import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
 import {
   childVerdict,
   closeExit,
@@ -58,14 +60,13 @@ export type ReproGateInput = {
   readonly logDir: string
   readonly round: number
   readonly env: NodeJS.ProcessEnv
+  /** Bound of the host's own `git ls-tree` base probe (the caller's registered git step timeout). */
   readonly gitTimeoutMs: number
 }
 export type ReproGateResult = {
   readonly verdict: ParsedVerdict
   /** Repros executed (HEAD + base runs). */
   readonly runs: number
-  /** `git worktree remove` failure of the base tree, null when clean or unused. */
-  readonly cleanupFailure: string | null
 }
 
 const tail = (s: string): string =>
@@ -143,35 +144,32 @@ export async function gateRepros(
   input: ReproGateInput,
 ): Promise<ReproGateResult> {
   const { run, worktree, base, logDir, round, env, gitTimeoutMs } = input
-  const git = (args: string[], cwd = worktree) =>
-    run('git', args, { cwd, env, timeoutMs: gitTimeoutMs })
   let tree: BaseTree | null = null
-  const baseRoot = join(logDir, `base-r${round}`)
-  const baseTree = async (): Promise<BaseTree> => {
+  /**
+   * The detached `base` tree, through the shared temp-worktree helper (merge-infra-temp-worktree.mts): a failed or
+   * killed `worktree add` is removed there (it may be partly registered), and an owner-pid lock lets a later sweep reap
+   * a tree this process never closed.
+   */
+  const baseTree = (): BaseTree => {
     if (tree) return tree
-    const res = await git(['worktree', 'add', '--detach', baseRoot, base])
-    tree =
-      res.code === 0 && res.timedOut !== true
-        ? { kind: 'ready', root: baseRoot }
-        : {
-            kind: 'unavailable',
-            detail: `git worktree add ${base} exited ${res.code}: ${tail(res.output)}`,
-          }
+    const opened = openTempWorktree(worktree, base, `kovo-redblue-base-r${round}-`, env)
+    tree = opened.ok
+      ? { kind: 'ready', root: opened.wt }
+      : { kind: 'unavailable', detail: `git worktree add ${base}: ${tail(opened.err)}` }
     const modules = join(worktree, 'node_modules')
     if (
       tree.kind === 'ready' &&
       existsSync(modules) &&
-      existsSync(baseRoot) &&
-      !existsSync(join(baseRoot, 'node_modules'))
-    ) {
-      symlinkSync(realpathSync(modules), join(baseRoot, 'node_modules'))
-    }
+      !existsSync(join(tree.root, 'node_modules'))
+    )
+      symlinkSync(realpathSync(modules), join(tree.root, 'node_modules'))
     return tree
   }
-  /** true = present at base, false = absent (new in the diff), null = unknown (git failed). */
-  const existsAtBase = async (file: string): Promise<boolean | null> => {
-    const res = await git(['ls-tree', '--name-only', base, '--', file])
-    return res.code === 0 && res.timedOut !== true ? res.output.trim() !== '' : null
+  /** true = present at base, false = absent (new in the diff: a listing that exited 0), null = unknown (git fault). */
+  const existsAtBase = (file: string): boolean | null => {
+    const ls = trainGit(worktree, ['ls-tree', '--name-only', base, '--', file], env, gitTimeoutMs)
+    const v = gitVerdict(ls, `git ls-tree ${base}`, [0])
+    return v.kind === 'verdict' ? v.stdout.trim() !== '' : null
   }
 
   let runs = 0
@@ -194,14 +192,14 @@ export async function gateRepros(
         reproPath,
         detail: `HEAD: confirmed; ${detail}`,
       })
-    if (f.file !== null && (await existsAtBase(f.file)) === false) {
+    if (f.file !== null && existsAtBase(f.file) === false) {
       return reclassify(f, 'new_oracle_fp', {
         kind: 'repro_verified',
         reproPath,
         detail: `HEAD: confirmed; ${f.file} is new in ${base}..HEAD`,
       })
     }
-    const bt = await baseTree()
+    const bt = baseTree()
     if (bt.kind === 'unavailable') return verified(`base unavailable (${bt.detail})`)
     runs++
     const atBase = await runRepro(run, reproPath, bt.root, env)
@@ -216,21 +214,13 @@ export async function gateRepros(
   }
 
   const all = [...verdict.findings, ...verdict.advisories].sort((a, b) => a.index - b.index)
-  /** Remove the detached base tree (if one was added); the failure text, or null. */
-  const cleanup = async (): Promise<string | null> => {
-    const used = tree as BaseTree | null
-    if (used?.kind !== 'ready') return null
-    const res = await git(['worktree', 'remove', '--force', baseRoot])
-    return res.code === 0 && res.timedOut !== true
-      ? null
-      : `git worktree remove exited ${res.code}: ${tail(res.output)}`
-  }
   const gated: RedblueFinding[] = []
   try {
     for (const f of all) gated.push(await gateOne(f))
-  } catch (err) {
-    await cleanup()
-    throw err
+  } finally {
+    // A base tree that was added is removed (closeTempWorktree reports anything left behind on stderr).
+    const used = tree as BaseTree | null
+    if (used?.kind === 'ready') closeTempWorktree(worktree, used.root, env)
   }
-  return { verdict: withFindings(verdict, gated), runs, cleanupFailure: await cleanup() }
+  return { verdict: withFindings(verdict, gated), runs }
 }

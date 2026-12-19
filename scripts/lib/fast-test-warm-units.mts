@@ -12,9 +12,12 @@
  *   - Key: the unit's argv (driver flags + driver + file) and out-of-band inputs: the ordered list of files this
  *     process ran before it and its affinity, so a would-hit needs the same history.
  *   - Recycle: a unit that leaves its process tainted or holding a kernel read (`carriesResidue`) would hand that on
- *     to every later unit, so the process is retired after it. A fresh process's first unit never recycles it: its
- *     residue may be the boot's own, which a fresh process would only repeat.
- * Every would-hit still runs (shadow only) and is checked by the session's trace-diff falsifier.
+ *     to every later unit, so the process is retired after it, its first unit included: the driver's `ready` reports
+ *     whether its traced boot already holds a taint (`UnitSegmentApi.tainted`), and only a boot-tainted process is
+ *     kept (its residue is the boot's own, which a fresh process would only repeat).
+ * Under `shadow` every would-hit still runs and is checked by the session's trace-diff falsifier. Under `enforce`
+ * (Slice 3) a hit on a coordinator-seeded entry is skipped (`skip`): the file never reaches the process, and the
+ * process's history does not grow, so its next file keys exactly as if the skipped one was never scheduled there.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -46,7 +49,10 @@ export type WarmGateUnit =
       pass(warm: WarmFileResult): boolean
     }
 
-/** One warm process's unit history: the files it ran (in order) and whether the last one left it residue-free. */
+/**
+ * One warm process's unit history: the files it ran (in order) and whether it is residue-free before its next file
+ * (set from the boot's taint on `ready`, then by each finished unit).
+ */
 export interface WarmUnitHistory {
   readonly prior: string[]
   clean: boolean
@@ -88,12 +94,16 @@ export interface WarmSegment {
 }
 
 export interface WarmUnitRun {
+  readonly kind: 'run'
   /** The file's whole env: its hermetic env plus the unit's tracer plumbing minus the root token (segment-borne). */
   readonly env: NodeJS.ProcessEnv
   readonly segment: WarmSegment | null
   /** Classify / log / record the finished file; true when its process must be retired before its next file. */
   finish(warm: WarmFileResult): boolean
 }
+
+/** A warm file's start: run it on the process, or skip it on an enforced gate unit cache hit (`entry`: its key). */
+export type WarmUnitStart = WarmUnitRun | { readonly kind: 'skip'; readonly entry: string }
 
 /**
  * Begin `file`'s unit on the warm process `proc` (its argv key: the driver's own command line plus the file; `env`:
@@ -109,20 +119,23 @@ export function beginWarmUnit(
   file: string,
   fileEnv: NodeJS.ProcessEnv,
   tempRoots: readonly string[],
-): WarmUnitRun {
+): WarmUnitStart {
   const history = proc.history
   if (gate.kind === 'untraced') {
     history.prior.push(file)
-    return { env: fileEnv, segment: null, finish: () => false }
+    return { kind: 'run', env: fileEnv, segment: null, finish: () => false }
   }
-  const unit = gate.session.begin({
+  const spec = {
     name: gate.name,
     argv: [...proc.argv, file],
     env: fileEnv,
     tempRoots: [...tempRoots, ...gate.tempRoots],
     inputs: [`warm-affinity:${proc.key}`, `warm-prior:${JSON.stringify(history.prior)}`],
     runs: [],
-  })
+  }
+  const start = gate.session.startTestUnit(spec, 'first')
+  if (start.kind === 'skip') return start
+  const unit = start.unit
   const { [UNIT_TOKEN_ENV]: token, ...plumbing } = unit.env
   const dir = plumbing[UNIT_TRACE_DIR_ENV]
   const roots = plumbing[UNIT_TEMP_ROOTS_ENV]
@@ -132,6 +145,7 @@ export function beginWarmUnit(
     )
   history.prior.push(file)
   return {
+    kind: 'run',
     env: { ...fileEnv, ...plumbing },
     segment: { dir, token, tempRoots: JSON.parse(roots) as string[] },
     finish(warm) {

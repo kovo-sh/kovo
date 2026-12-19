@@ -83,6 +83,7 @@ import { ensureCachedGitBundle } from './lib/git-bundle-cache.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
 import { formatPlaceScores, scoreGatePlacement } from './lib/pool-coordinator-reserve.mts'
+import { formatCpuPressureRank } from './lib/pool-cpu-pressure-rank.mts'
 import { formatGateRank, idlePreferredGateNodes, rankGateRemotes } from './lib/pool-gate-rank.mts'
 import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import { POOL_GUARDIAN_ROOT_VAR, resolveExternalMirrorDir } from './lib/pool-remote-worktree.mts'
@@ -1532,7 +1533,8 @@ export const USAGE = `Usage:
       [--branch <ref>] [--sha <sha>] [--base-sha <sha>] [--base-ref <ref>] [--gate-cmd <cmd>] [--full]
       [--shard-files-from <file>] [--node-name <name>] [--gate-role pre-enqueue|speculative|merge|sweep] [--json]
       (--shard-files-from: scp the test list into the remote temp dir; the gate runs --shard 1/1 over it)
-      (--gate-role: dispatch-ledger the run and shadow the gate unit cache: KOVO_GATE_UNIT_CACHE=shadow, seed + pull)
+      (--gate-role: dispatch-ledger the run + the gate unit cache: KOVO_GATE_UNIT_CACHE=shadow, or enforce when this
+       coordinator runs with KOVO_GATE_UNIT_CACHE=enforce; seed + pull)
   node scripts/pool-scheduler.mjs remote-exec --host <host> (--cmd <cmd> | --cmd-file <file>) [--repo <dir>] [--remote-repo <dir>]
       [--branch <ref>] [--base-ref <ref>] [--extra-ref <ref>]... [--attach <file>]... [--job-name <name>] [--job-kind <kind>]
       [--node-name <name>] [--json]
@@ -1795,6 +1797,9 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     const res = transactPlacement({ select, lease, jobKind: job, journal: !dryRun, trackGateDemand, ...leaseOpts,
       ...(store ? { store } : {}), now })
     const scoreLines = [...formatPlaceScores(res.decision, job), ...formatGateRank(res.decision, job)]
+    // Live CPU-pressure rank term per candidate (lib/pool-cpu-pressure-rank.mts); null on an unpressured fleet.
+    const cpuRank = formatCpuPressureRank(job, open, res.decision)
+    if (cpuRank) scoreLines.push(cpuRank)
     // c89 E3 counters (pool-admission-order): every gate-class pick reports static-check/merge-gate overlap.
     if (workloadClass !== 'worker') {
       const counters = placementTelemetry(res.decision, workloadClass, seen)

@@ -6,13 +6,16 @@
  * - 3A (`sso_credential_leak`): callback receipts come strictly from host-witnessed isolated-world `postMessage`
  *   events sent by a foreign origin, or sealed CDP cross-site redirects / foreign-initiated navigations (including
  *   form_post and redirect `#fragment` parameters) landing on the virtual cross-site origin — never a self-origin
- *   navigation or script-forged message. Anonymous baseline + redemption come from recorded anonymous round exchanges.
+ *   navigation or script-forged message. Each receipt carries its host-attested sender origin; the kernel (and the
+ *   bearer broker registration) admits only callbacks the relying party itself delivered. Anonymous baseline +
+ *   redemption come from recorded anonymous round exchanges.
  * - 3B (`sso_login_csrf`): pairs an attacker-minted relying-party callback URL (from an authenticated page or
  *   authenticated round exchange `Location`) with an unauthenticated victim context's bracketed readbacks and a
  *   disjoint unauthenticated negative-control context replaying a tampered callback of the same endpoint.
  */
 import {
   evaluateBrowserSso,
+  ssoCallbackFromRelyingParty,
   type PreCallbackSetCookies,
   type SsoCallbackReceipt,
   type SsoCredentialLeakInput,
@@ -175,13 +178,16 @@ function hostCanariesOf(core: ProveHostCore, state: RoundState): readonly string
   return [...out]
 }
 
-/** Find a prior sealed 3xx hop on a foreign origin whose `Location` resolves to `dest` on `receiverOrigin`. */
+/**
+ * Find a prior sealed 3xx hop on a foreign origin whose `Location` resolves to `dest` on `receiverOrigin`: the resolved
+ * `Location` and the hop's origin (the callback's sender).
+ */
 function foreignRedirectLocationFor(
   entries: readonly CrossSiteRecordedWireExchange[],
   index: number,
   receiverOrigin: string,
   dest: URL,
-): URL | null {
+): { readonly location: URL; readonly senderOrigin: string } | null {
   for (let j = index - 1; j >= 0; j--) {
     const hop = entries[j]!.exchange
     if (!hop.sealed || hop.status < 300 || hop.status >= 400) continue
@@ -194,7 +200,7 @@ function foreignRedirectLocationFor(
         resolved.origin === receiverOrigin &&
         resolved.pathname === dest.pathname
       ) {
-        return resolved
+        return { location: resolved, senderOrigin: hopUrl.origin }
       }
     }
   }
@@ -206,6 +212,7 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
   const push = (
     isTrusted: boolean,
     receiverOrigin: string,
+    senderOrigin: string,
     artifacts: ReadonlySet<string>,
     atMs: number,
   ): void => {
@@ -214,6 +221,7 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
         world: 'isolated',
         isTrusted,
         receiverOrigin,
+        senderOrigin,
         artifact,
         hostSpan: { sent: atMs, done: atMs },
       })
@@ -230,7 +238,7 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
       if (artifacts.size === 0 && msg.data.trim().length >= MIN_ARTIFACT_CHARS) {
         artifacts.add(msg.data.trim())
       }
-      push(msg.isTrusted, receiverOrigin, artifacts, msg.receivedAt)
+      push(msg.isTrusted, receiverOrigin, msg.origin, artifacts, msg.receivedAt)
     }
 
     const entries = page.session.exchanges()
@@ -242,34 +250,42 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
       if (exUrl === null || exUrl.origin !== page.origin) continue
 
       const artifacts = new Set<string>()
+      let senderOrigin: string
       if (entry.redirectFollowUp) {
-        const hopLoc = foreignRedirectLocationFor(entries, i, page.origin, exUrl)
-        if (hopLoc === null) continue
-        collectUrlArtifacts(hopLoc, artifacts)
+        const hop = foreignRedirectLocationFor(entries, i, page.origin, exUrl)
+        if (hop === null) continue
+        senderOrigin = hop.senderOrigin
+        collectUrlArtifacts(hop.location, artifacts)
         collectUrlArtifacts(exUrl, artifacts)
       } else {
         if (ex.initiatorOrigin === '' || ex.initiatorOrigin === page.origin) continue
+        senderOrigin = ex.initiatorOrigin
         collectUrlArtifacts(exUrl, artifacts)
       }
       if (ex.requestEntity.kind === 'lossless' && ex.requestEntity.text.length > 0) {
         collectStructuredText(ex.requestEntity.text, artifacts)
       }
-      push(true, page.origin, artifacts, ex.hostSpan.sent)
+      push(true, page.origin, senderOrigin, artifacts, ex.hostSpan.sent)
     }
   }
   return receipts
 }
 
 /**
- * The host-witnessed artifacts of every trusted 3A callback receipt (a foreign-origin isolated-world `postMessage`, a
- * sealed foreign redirect / navigation `#fragment` / query / form_post parameter landing on the cross-site origin):
- * the exact candidate set the 3A judge reads, never a script-forged (`isTrusted: false`) or self-origin message.
+ * The host-witnessed artifacts of every trusted 3A callback receipt the relying party itself delivered (an
+ * isolated-world `postMessage` sent by the target origin, a sealed target-origin redirect / navigation `#fragment` /
+ * query / form_post parameter landing on the cross-site origin): the exact candidate set the 3A judge can confirm,
+ * never a script-forged (`isTrusted: false`), self-origin, opaque-origin (`"null"`) or foreign-sender message.
  */
 export function trustedCrossSiteCallbackArtifacts(
   pages: readonly SsoPageRef[],
 ): ReadonlySet<string> {
   const out = new Set<string>()
-  for (const r of collect3ACallbackReceipts(pages)) if (r.isTrusted) out.add(r.artifact)
+  for (const page of pages) {
+    for (const r of collect3ACallbackReceipts([page])) {
+      if (r.isTrusted && ssoCallbackFromRelyingParty(r, page.targetOrigin)) out.add(r.artifact)
+    }
+  }
   return out
 }
 

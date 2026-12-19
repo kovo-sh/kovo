@@ -9,6 +9,7 @@ import {
   anchorFkColumns,
   baselineHoldsAnalog,
   fkLeafPathOf,
+  objectReadbackCarries,
   probeCarriesFkLeaf,
   recordBindsFkLeaf,
   type FkLeafPath,
@@ -69,6 +70,54 @@ describe('attach leg: ONE readback record binds the FK and owns the canary', () 
     )
     const pending = { tasks: [{ id: 't1', title: CANARY, team_id: V, approval: 'x' }] }
     assert.equal(binds(pending, 'team_id', before), false)
+  })
+})
+
+describe('R3-05 P0: a same-shape pending / unapproved row is never a persisted attach or child', () => {
+  const binds = (data: unknown, before: unknown): boolean =>
+    recordBindsFkLeaf(data, before, path('team_id'), V, CANARY)
+  const row = (id: string, team: string, note: string, state: Record<string, unknown>) => ({
+    id,
+    team_id: team,
+    note,
+    ...state,
+  })
+  it('attach: a pending / unapproved membership twin of a settled sibling refuses; the settled control binds', () => {
+    for (const [settled, pending] of [
+      [{ status: 'active' }, { status: 'pending' }],
+      [{ approvalState: 'approved' }, { approvalState: 'proposed' }],
+      [{ approved: true }, { approved: false }],
+    ] as const) {
+      const before = { memberships: [row('m0', B, 'own', settled)] }
+      const after = (s: Record<string, unknown>) => ({
+        memberships: [row('m0', B, 'own', settled), row('m1', V, CANARY, s)],
+      })
+      assert.equal(binds(after(pending), before), false, JSON.stringify(pending))
+      assert.equal(binds(after(settled), before), true, JSON.stringify(settled))
+    }
+    assert.equal(
+      binds({ memberships: [row('m1', V, CANARY, { status: 'pending' })] }, { memberships: [] }),
+      false,
+    )
+    const relationPending = { title: CANARY, team: { id: V, status: 'requested' } }
+    assert.equal(recordBindsFkLeaf(relationPending, {}, path('team.id'), V, CANARY), false)
+  })
+  it('owner readback: an inbox child twin of an earlier pending request refuses; a settled child credits', () => {
+    const req = (id: string, msg: string, status: string) => ({
+      id,
+      user: 'usr_b_2d7a40c9f6',
+      msg,
+      status,
+    })
+    const before = { requests: [req('r0', 'hello', 'pending')] }
+    const after = (status: string) => ({
+      requests: [req('r0', 'hello', 'pending'), req('r1', CANARY, status)],
+    })
+    assert.equal(objectReadbackCarries(after('pending'), before, V, CANARY), false)
+    assert.equal(objectReadbackCarries(after('active'), before, V, CANARY), true)
+    const withFk = (status: string) => ({ requests: [{ team_id: V, msg: CANARY, status }] })
+    assert.equal(objectReadbackCarries(withFk('invited'), before, V, CANARY), false)
+    assert.equal(objectReadbackCarries(withFk('active'), before, V, CANARY), true)
   })
 })
 

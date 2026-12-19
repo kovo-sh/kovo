@@ -361,7 +361,8 @@ interface WorkerSlot {
 }
 
 type WorkerMessage =
-  | { type: 'ready' }
+  /** `bootTainted`: the traced boot already holds a gate unit cache taint (`UnitSegmentApi.tainted`). */
+  | { type: 'ready'; bootTainted: boolean }
   | {
       type: 'result'
       taskId: number
@@ -391,9 +392,14 @@ export interface WarmRunRequest {
   gate: WarmGateUnit
 }
 
+/** One warm `run`: the file ran on process `workerId`, or its gate unit was an enforced cache hit (never sent). */
+export type WarmRun =
+  | { readonly kind: 'ran'; readonly workerId: number; readonly warm: WarmFileResult }
+  | { readonly kind: 'unit_cache_hit'; readonly entry: string }
+
 export interface WarmRunnerPool {
   /** Run one file on an idle warm process (a new one when none is idle). */
-  run(req: WarmRunRequest): Promise<{ workerId: number; warm: WarmFileResult }>
+  run(req: WarmRunRequest): Promise<WarmRun>
   /** Kill every process and remove the pool scratch dir (idempotent). */
   close(): Promise<void>
   readonly telemetry: FastTestPoolTelemetry
@@ -444,10 +450,16 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
       let warm: WarmFileResult
       let residue = false
       try {
-        telemetry['fast_tests.warm_process_executions'] += 1
         const profileEnv = req.affinity.kind === 'env-profile' ? req.affinity.env : {}
         const env = buildHermeticTestEnv(sandbox, { extraEnv: { ...req.extraEnv, ...profileEnv } })
         const unit = beginWarmUnit(req.gate, slot, req.file, env, [sandbox, scratchDir])
+        if (unit.kind === 'skip') {
+          // The process ran nothing: it goes back idle (a fresh one finishes booting there).
+          if (closed) await retire(slot)
+          else idle.push(slot)
+          return { kind: 'unit_cache_hit', entry: unit.entry }
+        }
+        telemetry['fast_tests.warm_process_executions'] += 1
         const bootLost = await awaitWorkerReady(slot, opts.bootTimeoutMs)
         warm =
           bootLost ?? (await runWarmFile(slot, req.file, unit, (nextTaskId += 1), req.timeoutMs))
@@ -465,7 +477,7 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
         await retire(slot)
       } else if (closed) await retire(slot)
       else idle.push(slot)
-      return { workerId: slot.id, warm }
+      return { kind: 'ran', workerId: slot.id, warm }
     },
     async close() {
       closed = true
@@ -526,7 +538,10 @@ function startWorker(
     history: freshUnitHistory(),
   }
   child.on('message', (msg: WorkerMessage) => {
-    if (msg.type === 'ready') markReady()
+    if (msg.type !== 'ready') return
+    // A boot-tainted process gains nothing from a recycle (a fresh one boots the same taint); a clean one does.
+    slot.history.clean = !msg.bootTainted
+    markReady()
   })
   child.on('error', (err: Error) => {
     slot.dead ??= `runner process error: ${err.stack ?? err.message}`
@@ -693,14 +708,16 @@ export async function runFastTestWorkerPool(
   const out = new Map<string, FastTestFileOutcome>()
   const drain = async () => {
     for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
-      const { workerId, warm } = await warmPool.run({
+      const r = await warmPool.run({
         file,
         extraEnv: {},
         timeoutMs: opts.fileTimeoutMs,
         affinity: { kind: 'plain' },
         gate: { kind: 'untraced' },
       })
-      out.set(file, await settleFile(opts, warmPool.telemetry, file, workerId, warm))
+      // An untraced gate unit never consults the cache, so it is never skipped.
+      if (r.kind !== 'ran') throw new Error(`runFastTestWorkerPool: untraced ${file} was skipped`)
+      out.set(file, await settleFile(opts, warmPool.telemetry, file, r.workerId, r.warm))
     }
   }
   try {

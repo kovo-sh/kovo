@@ -52,6 +52,7 @@ function branchPathsManifest(repo: string, sha: string): DeliverableManifest {
   return {
     must_exist: kept.map(path => ({ kind: 'file', path }) as const),
     must_not_exist: deleted.map(path => ({ kind: 'file', path }) as const),
+    exit_commands: [],
   }
 }
 

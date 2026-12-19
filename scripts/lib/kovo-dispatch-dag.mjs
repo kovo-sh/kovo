@@ -104,6 +104,7 @@ import { SOFT_DEPENDS_ON_KEY, nodeReadiness, parseOrderEdges } from './kovo-disp
 import { branchLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
 import { defaultTargetRequeueDeps, requeueTargetHeadsSafely } from './kovo-dispatch-dag-requeue.mts'
 import { onDagNodeFailed } from './dag-runner.mts'
+import { HANDOFF_OVERRIDE_DETAIL } from './gate-override.mts'
 import { spawnGitRun } from './landed-on-main.mts'
 import {
   BOUNDED_REPAIR_MODEL,
@@ -169,6 +170,8 @@ export {
 
 export const DAG_SKIPPED = 'skipped-upstream-failed'
 export const DAG_ABORTED = 'skipped-aborted'
+/** A node whose job settled `handoff_override` (gate-override.mts): exit 0, preserved for review, never landed. */
+const DAG_HANDOFF_OVERRIDE = 'handoff_override'
 /** runAutoRepair deferred on a red main: no attempt started; the node waits for green, never fails its dependents. */
 const REPAIR_DEFERRED_RED_MAIN = 'repair-deferred-red-main'
 /** Row details whose node waits (bounded) for main-red.lock to clear and re-merges instead of failing. */
@@ -463,7 +466,14 @@ export function runDag(nodes, options) {
           .then(r => {
             running--
             const exit = Number.isInteger(r?.exit) ? r.exit : 1
-            results.set(n.id, { ...r, exit, status: exit === 0 ? 'ok' : 'failed' })
+            // handoff_override never landed: strict `dependsOn` dependents skip, `leaseWait` ones are released.
+            const status =
+              exit !== 0
+                ? 'failed'
+                : r?.detail === HANDOFF_OVERRIDE_DETAIL
+                  ? DAG_HANDOFF_OVERRIDE
+                  : 'ok'
+            results.set(n.id, { ...r, exit, status })
             say(`[kovo-dispatch] DAG_DONE id=${n.id} exit=${exit}`)
             pump() // publishes the terminal state before the drainer re-reads it
             signalDrainerWake({ reason: `dag-node-done:${n.id}`, env })
@@ -492,7 +502,8 @@ export function formatDagSummary(nodes, results, exitCode) {
   const count = s => rows.filter(x => x.r.status === s).length
   const lines = [
     `[kovo-dispatch] DAG_DONE exit=${exitCode} jobs=${nodes.length} ok=${count('ok')} ` +
-      `failed=${count('failed')} skipped=${count(DAG_SKIPPED) + count(DAG_ABORTED)}`,
+      `handoff_override=${count(DAG_HANDOFF_OVERRIDE)} failed=${count('failed')} ` +
+      `skipped=${count(DAG_SKIPPED) + count(DAG_ABORTED)}`,
     'ID | KIND | STATUS | EXIT | REPAIRED | DETAIL',
   ]
   for (const { n, r } of rows) {
@@ -1382,6 +1393,9 @@ export async function runDagDispatch(opts, host) {
     }
     stdout.write(formatSummary(rows, exitCode))
     let detail = rows[0]?.detail ?? null
+    // handoff_override (gate-override.mts): nothing landed, so no promotion and no lease audit.
+    if (exitCode === 0 && detail === HANDOFF_OVERRIDE_DETAIL)
+      return { exit: 0, detail, early: null }
     if (ownTarget && nodeOpts.promoteMain) {
       // promoteTargetToMain relays a red node's code unchanged; a changed code is the promotion's own outcome
       const promoted = await host.nodeTarget.promote(nodeOpts, exitCode)

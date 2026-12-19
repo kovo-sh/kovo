@@ -1,0 +1,193 @@
+/**
+ * Content-addressed per-file findings cache for pure per-file static scans (`HIGH-LEVERAGE-REST: e`).
+ *
+ * A ratchet check splits into (1) a PURE per-file scan, `scan(rel, text) -> findings`, whose output depends only on the
+ * file's repo-relative path, its bytes and the rule's own code, and (2) a cross-file aggregation (baseline totals,
+ * move-ledger aliases, allowlists, import graphs). Only (1) is ever served from this cache; (2) re-runs fresh over the
+ * full file list on every invocation, so a cross-file violation can never hide behind a hit.
+ *
+ * Key: `sha256(rel \0 text \0 scanId \0 ruleDigest \0 runtime)`, where
+ *   - `ruleDigest` hashes the rule module and every local module it transitively imports (static imports, re-exports
+ *     and string-literal dynamic imports, resolved on disk). A non-literal dynamic import or a third-party package
+ *     import anywhere in that closure throws: the digest could not see the code it would run (fail closed).
+ *   - `runtime` pins the cache schema, the TypeScript version and the Node version.
+ * Any edit to the file, to the rule or a helper it imports, or a TypeScript/Node bump is a different key: an entry is
+ * never invalidated, it simply stops being addressed. There is no size, entry-count or TTL ceiling (Tenet 6).
+ *
+ * Store: one JSON entry per key under `$KOVO_STATIC_CHECK_CACHE_DIR` (default `~/.cache/kovo/static-check-cache/`),
+ * published with a same-directory rename (`atomicWriteJsonSync`), so concurrent lanes and worktrees share it race-free.
+ * An entry whose embedded key differs, or that does not parse, is recomputed and rewritten (counted as `corrupt`).
+ * `KOVO_STATIC_CHECK_CACHE=off` (`run-static-checks.ts --no-cache`) bypasses the store entirely.
+ *
+ * With the store on, a miss returns the JSON round-trip of the scan's result, i.e. exactly what a later hit returns,
+ * so warm and cold runs hand the aggregation byte-identical findings.
+ */
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import ts from 'typescript-v6'
+import { atomicWriteJsonSync } from './atomic-json.mts'
+
+/** Bumped whenever the entry layout or key derivation changes. */
+const CACHE_SCHEMA = 1
+export const STATIC_CHECK_CACHE_ENV = 'KOVO_STATIC_CHECK_CACHE'
+const STATIC_CHECK_CACHE_DIR_ENV = 'KOVO_STATIC_CHECK_CACHE_DIR'
+
+export type FileCacheMode = { readonly kind: 'on'; readonly dir: string } | { readonly kind: 'off' }
+
+/** The store mode from the environment; an unknown `KOVO_STATIC_CHECK_CACHE` value throws (fail closed). */
+export function fileCacheMode(env: NodeJS.ProcessEnv = process.env): FileCacheMode {
+  const raw = (env[STATIC_CHECK_CACHE_ENV] ?? '').trim()
+  if (raw === 'off') return { kind: 'off' }
+  if (raw !== '' && raw !== 'on')
+    throw new Error(`${STATIC_CHECK_CACHE_ENV} must be 'on' or 'off' (got '${raw}')`)
+  const dir = env[STATIC_CHECK_CACHE_DIR_ENV]?.trim()
+  return {
+    kind: 'on',
+    dir: resolve(dir || join(homedir(), '.cache', 'kovo', 'static-check-cache')),
+  }
+}
+
+export interface FileCacheStats {
+  hits: number
+  misses: number
+  corrupt: number
+  bypassed: number
+}
+
+const stats: FileCacheStats = { hits: 0, misses: 0, corrupt: 0, bypassed: 0 }
+
+/** Process-wide counters (one static-check run per process); `run-static-checks.ts` prints them. */
+export function fileCacheStats(): Readonly<FileCacheStats> {
+  return { ...stats }
+}
+
+const RUNTIME = `schema=${CACHE_SCHEMA} ts=${ts.version} node=${process.versions.node}`
+const LOCAL_CANDIDATES = ['', '.ts', '.mts', '.js', '.mjs', '/index.ts', '/index.mts']
+
+function resolveLocal(fromAbs: string, spec: string): string {
+  const base = resolve(dirname(fromAbs), spec)
+  for (const suffix of LOCAL_CANDIDATES)
+    if (statSync(base + suffix, { throwIfNoEntry: false })?.isFile()) return base + suffix
+  throw new Error(`static-check-file-cache: cannot resolve '${spec}' imported by ${fromAbs}`)
+}
+
+/** Local specifiers of one module; a non-literal dynamic import or a third-party package import throws. */
+function localSpecifiers(abs: string, text: string): string[] {
+  const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
+  const out: string[] = []
+  const take = (spec: string, typeOnly: boolean): void => {
+    if (spec.startsWith('.')) out.push(spec)
+    else if (!typeOnly && !spec.startsWith('node:') && spec !== 'typescript-v6')
+      throw new Error(
+        `static-check-file-cache: ${abs} imports package '${spec}', which the rule digest cannot pin`,
+      )
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      // A type-only package import is erased at runtime; a local one is still hashed (over-invalidation only).
+      const typeOnly = ts.isImportDeclaration(node)
+        ? node.importClause?.isTypeOnly === true
+        : node.isTypeOnly
+      if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier))
+        take(node.moduleSpecifier.text, typeOnly)
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const arg = node.arguments[0]
+      if (!arg || !ts.isStringLiteralLike(arg))
+        throw new Error(
+          `static-check-file-cache: ${abs} has a non-literal dynamic import the rule digest cannot follow`,
+        )
+      take(arg.text, false)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return out
+}
+
+/** sha256 over the rule module's transitive local import closure (paths relative to the entry module). */
+export function ruleModuleDigest(entryAbs: string): string {
+  const texts = new Map<string, string>()
+  const stack = [resolve(entryAbs)]
+  while (stack.length > 0) {
+    const abs = stack.pop()!
+    if (texts.has(abs)) continue
+    const text = readFileSync(abs, 'utf8')
+    texts.set(abs, text)
+    for (const spec of localSpecifiers(abs, text)) stack.push(resolveLocal(abs, spec))
+  }
+  const h = createHash('sha256')
+  const root = dirname(resolve(entryAbs))
+  for (const abs of [...texts.keys()].sort())
+    h.update(`${relative(root, abs)}\0${texts.get(abs)!}\0`)
+  return h.digest('hex')
+}
+
+interface Entry {
+  readonly key: string
+  readonly value: unknown
+}
+
+export interface PerFileFindingsCache {
+  /**
+   * `scan(rel, text)` served from the store. `scan` MUST be pure in `(rel, text)` and the rule module's code: no file
+   * reads, no ledger/baseline/options captured from the caller (those belong in the fresh aggregation step).
+   */
+  findings<T>(scanId: string, rel: string, text: string, scan: (rel: string, text: string) => T): T
+}
+
+/**
+ * The per-file findings cache of the rule module at `ruleModuleUrl` (pass `import.meta.url`). The rule digest is
+ * computed lazily on the first lookup, once per instance; `mode` defaults to the environment.
+ */
+export function perFileFindingsCache(
+  ruleModuleUrl: string,
+  mode: FileCacheMode = fileCacheMode(),
+): PerFileFindingsCache {
+  let digest: string | null = null
+  return {
+    findings<T>(
+      scanId: string,
+      rel: string,
+      text: string,
+      scan: (rel: string, text: string) => T,
+    ): T {
+      if (mode.kind === 'off') {
+        stats.bypassed += 1
+        return scan(rel, text)
+      }
+      digest ??= ruleModuleDigest(fileURLToPath(ruleModuleUrl))
+      const key = createHash('sha256')
+        .update(`${rel}\0${text}\0${scanId}\0${digest}\0${RUNTIME}`)
+        .digest('hex')
+      const path = join(mode.dir, key.slice(0, 2), `${key}.json`)
+      let raw: string | null = null
+      try {
+        raw = readFileSync(path, 'utf8')
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      }
+      if (raw !== null) {
+        let entry: Entry | null = null
+        try {
+          entry = JSON.parse(raw) as Entry
+        } catch {
+          entry = null // a torn or foreign file: recompute and overwrite below, counted as corrupt
+        }
+        if (entry !== null && entry.key === key) {
+          stats.hits += 1
+          return entry.value as T
+        }
+        stats.corrupt += 1
+      }
+      stats.misses += 1
+      const json = JSON.stringify({ key, value: scan(rel, text) })
+      mkdirSync(dirname(path), { recursive: true })
+      const entry = JSON.parse(json) as Entry
+      atomicWriteJsonSync(path, entry, 0)
+      return entry.value as T
+    },
+  }
+}

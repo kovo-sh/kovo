@@ -33,7 +33,7 @@
     },
     {
       "file": "src/server/kernel/oracles/tenancy-canary.ts",
-      "maxLines": 1935,
+      "maxLines": 1588,
       "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts)",
       "sunsetTicket": "C95-S4"
     },

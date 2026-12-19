@@ -44,6 +44,8 @@ const FILES: Record<string, string> = {
   // An untraced shell child: the unit (and its process from then on) is tainted.
   'c.test.mjs': `import { test } from 'node:test'\nimport { execSync } from 'node:child_process'\ntest('c', () => { execSync('true') })\n`,
   'a.txt': 'a',
+  'd.test.mjs': `import { test } from 'node:test'\nimport { readFileSync } from 'node:fs'\ntest('d', () => readFileSync(new URL('./d.txt', import.meta.url)))\n`,
+  'd.txt': 'd',
 }
 for (const [name, text] of Object.entries(FILES)) writeFileSync(join(fixtures, name), text)
 
@@ -67,7 +69,7 @@ async function warmRun(cache: string, order: readonly string[]) {
   try {
     for (const f of order) {
       const file = join(fixtures, f)
-      const { workerId, warm } = await pool.run({
+      const r = await pool.run({
         file,
         extraEnv: {},
         timeoutMs: 60_000,
@@ -81,6 +83,8 @@ async function warmRun(cache: string, order: readonly string[]) {
           pass: w => w.kind === 'completed' && w.ok,
         },
       })
+      assert.equal(r.kind, 'ran', 'a shadow warm unit always runs')
+      const { workerId, warm } = r as Extract<typeof r, { kind: 'ran' }>
       assert.equal(warm.kind === 'completed' && warm.ok, true, JSON.stringify(warm))
       workers.push(workerId)
     }
@@ -151,6 +155,32 @@ test('warm-pool file units: real cpu_ms, inherited reads, ordered-prior key, rec
   assert.match(t[2]!, / would=miss reason=no_entry /)
   assert.equal(tainted.recycles, 1)
   assert.notEqual(tainted.workers[2], tainted.workers[1])
+})
+
+test('a tainting FIRST unit recycles its clean-boot process: the next file is recorded, re-hits, misses on a changed read', async () => {
+  const cache = join(scratch, 'cache-first-taint')
+  const first = await warmRun(cache, ['c.test.mjs', 'd.test.mjs'])
+  const u = unitLines(first.lines)
+  assert.match(u[0]!, / would=uncacheable reason=untraced_child:sh /, first.lines.join('\n'))
+  // Before: the boot might own the residue, so the process was kept and d inherited c's taint (never recorded).
+  assert.match(u[1]!, / would=miss reason=no_entry /, first.lines.join('\n'))
+  assert.equal(first.recycles, 1)
+  assert.notEqual(first.workers[1], first.workers[0], 'd ran on a fresh process')
+  const dFile = relative(REPO, join(fixtures, 'd.test.mjs'))
+  assert.deepEqual(
+    storeEntries(cache).map(e => e.unit),
+    [`test:${dFile}`],
+  )
+  const again = await warmRun(cache, ['d.test.mjs'])
+  assert.match(unitLines(again.lines)[0]!, / would=hit /, again.lines.join('\n'))
+  // 0 unsafe reuse: a changed traced read of the recorded unit is a miss.
+  const dTxt = relative(REPO, join(fixtures, 'd.txt'))
+  writeFileSync(join(fixtures, 'd.txt'), 'd-edited')
+  const changed = await warmRun(cache, ['d.test.mjs'])
+  assert.ok(
+    unitLines(changed.lines)[0]!.includes(` would=miss reason=read_changed:${dTxt} `),
+    changed.lines.join('\n'),
+  )
 })
 
 test('runner-owned /dev/shm temp root is the unit own under its realpath; a foreign /dev/shm path still taints', t => {
