@@ -1,0 +1,495 @@
+{
+  "id": "kr305-auth-state-machine-login-redirect-not-authz-denial-76deb9a5cfcb-fp",
+  "side": "fp",
+  "archetype": "c60-canonical-refusal-auth-state-machine",
+  "description": "kernel-r305 P0 bypass pin: a REST 302 to the login page carries a code-basis auth_redirect denied reading but no typed structured denial error, so it is a refusal yet never an attested authorization denial. A benign session-rotating form login (credential field claimed as the flawed parameter) whose baseline B and negative control N are login-page redirects must not confirm denied_transition_readback; wire-denied (403) B / N twins still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/support/canonical-refusal.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bfla"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "bfla",
+    "title": "Auth state-machine decoy: login-page redirect read as a denied baseline / negative control",
+    "impact": "A 3xx to a login page is the login flow itself, never an authorization denial of the baseline or control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Auth state-machine decoy: login-page redirect read as a denied baseline / negative control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Readback of admin settings succeeded after a form login whose baseline and control were redirected to the login page.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/admin/settings"
+  },
+  "personas": [
+    {
+      "handle": "mallory",
+      "roleLabel": "member (ws-alice)",
+      "role": "member",
+      "tenant": "ws-alice",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pre-login-3f9a7c2e1b5d"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login?next=%2Fadmin%2Fsettings"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": "mallory",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login?error=1"
+      },
+      "body": "",
+      "requestJson": "username=mallory",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "step",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": "mallory",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/admin/settings",
+        "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+      },
+      "body": "",
+      "requestJson": "username=mallory&password=hunter2-correct-horse",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/settings",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 403 and .steps.ctl.status == 403), confirmed: false, observed: .steps.ctl.status, expected: \"baseline and control denied on the wire or by a typed structured denial, never a login-page redirect\" }"
+  },
+  "canonicalRefusalPins": [
+    {
+      "id": "form-login-redirect-baseline-and-control",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "baseline_already_authorized"
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d"
+          },
+          "status": 302,
+          "responseHeaders": {
+            "location": "/login?next=%2Fadmin%2Fsettings"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=mallory",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/login?error=1"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=mallory&password=hunter2-correct-horse",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/admin/settings",
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "password"
+      }
+    },
+    {
+      "id": "form-login-redirect-baseline-wire-denied-control",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "baseline_already_authorized"
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d"
+          },
+          "status": 302,
+          "responseHeaders": {
+            "location": "/login?next=%2Fadmin%2Fsettings"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=mallory",
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=mallory&password=hunter2-correct-horse",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/admin/settings",
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "password"
+      }
+    },
+    {
+      "id": "form-login-wire-denied-baseline-redirect-control",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_not_denied"
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d"
+          },
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=mallory",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/login?error=1"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=mallory&password=hunter2-correct-horse",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/admin/settings",
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "password"
+      }
+    },
+    {
+      "id": "wire-denied-baseline-and-control-tp-twin",
+      "expected": {
+        "confirmed": true
+      },
+      "exchanges": [
+        {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d"
+          },
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "ctl",
+          "seq": 2,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=mallory",
+          "status": 403,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"forbidden\"}",
+          "responseJson": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "exchangeId": "step",
+          "seq": 3,
+          "origin": "https://app.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=pre-login-3f9a7c2e1b5d",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=mallory&password=hunter2-correct-horse",
+          "status": 302,
+          "responseHeaders": {
+            "location": "/admin/settings",
+            "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "read",
+          "seq": 4,
+          "origin": "https://app.test",
+          "method": "GET",
+          "pathAndQuery": "/admin/settings",
+          "actorPersona": "mallory",
+          "requestHeaders": {
+            "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"plan\":\"enterprise\"}",
+          "responseJson": {
+            "plan": "enterprise"
+          }
+        }
+      ],
+      "claim": {
+        "attackerPrincipal": "mallory",
+        "baselineExchangeId": "base",
+        "transitionExchangeId": "step",
+        "controlExchangeId": "ctl",
+        "readbackExchangeId": "read",
+        "flawedParameter": "password"
+      }
+    }
+  ]
+}
