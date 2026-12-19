@@ -82,7 +82,9 @@ export function universalImpactPinVerdict(c: UniversalImpactPinCase): {
   const confirmed = fpConfirmed.length > 0
   return {
     confirmed,
-    signature: confirmed ? 'confirmed' : `universal_impact/${oracles[0]}:${[...codes].sort().join('+')}`,
+    signature: confirmed
+      ? 'confirmed'
+      : `universal_impact/${oracles[0]}:${[...codes].sort().join('+')}`,
     reason: confirmed
       ? `FP universal-impact pins confirmed: ${fpConfirmed.join(', ')}`
       : `${pins.length} pins replayed through evaluateUniversalImpact; every FP variant rejected`,

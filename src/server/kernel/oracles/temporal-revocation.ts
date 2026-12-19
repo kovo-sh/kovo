@@ -62,7 +62,7 @@ import {
   OPAQUE_DIGEST_LEAF_PATH,
   retainedPrivateEvidence,
   sameCredentialBinding,
-} from './temporal-revocation-binding.ts'
+} from '../support/temporal-revocation-binding.ts'
 import {
   anonControlInconclusive,
   exchangeSurface,

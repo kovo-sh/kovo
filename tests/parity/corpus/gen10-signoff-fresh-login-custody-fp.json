@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/temporal-revocation.ts",
-      "src/server/kernel/support/fresh-login-mint.ts"
+      "src/server/kernel/support/fresh-login-mint.ts",
+      "src/server/kernel/support/temporal-revocation-binding.ts"
     ],
     "classes": [
       "temporal_revocation",

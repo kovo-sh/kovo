@@ -91,8 +91,8 @@ export function scrubbedPlaneCustodyGap<R extends string>(
     if (role === partition.sibling) continue
     const group: BindingGroup =
       partition.loginPair.includes(role) && hostAttestedLoginArm(fact)
-      ? { kind: 'login_pair' }
-      : { kind: 'persona', persona: arm.actorPersona ?? '' }
+        ? { kind: 'login_pair' }
+        : { kind: 'persona', persona: arm.actorPersona ?? '' }
     const entry = groups.get(groupKey(group)) ?? { group, keys: new Set<string>() }
     entry.keys.add(bindingKey(fact!.wireAuthCustody!.wireCredentialAtoms))
     groups.set(groupKey(group), entry)

@@ -16,9 +16,9 @@ import { createHash } from 'node:crypto'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import { witnessedBodyCustody } from '../evidence-view/seal.ts'
 import { custodyTextRead } from '../evidence-view/wire-body-custody.ts'
-import { sealWireAuthCustody } from '../support/evidence-binding-types.ts'
-import * as mint from '../support/fresh-login-mint.ts'
-import { REDACTED_PLACEHOLDER_RE } from '../support/signed-url-parse.ts'
+import { sealWireAuthCustody } from './evidence-binding-types.ts'
+import * as mint from './fresh-login-mint.ts'
+import { REDACTED_PLACEHOLDER_RE } from './signed-url-parse.ts'
 import {
   privateWireLeaves,
   requestHeaderValues,
@@ -120,7 +120,8 @@ export function retainedPrivateEvidence(
   anon: WitnessedWireExchange,
 ): RetainedEvidence {
   const digest = opaqueBodyDigest(base)
-  const opaque = digest !== null && opaqueBodyDigest(replay) === digest && opaqueBodyDigest(anon) !== digest
+  const opaque =
+    digest !== null && opaqueBodyDigest(replay) === digest && opaqueBodyDigest(anon) !== digest
   const miss = (rejectedBy: string): RetainedEvidence => ({
     rejectedBy,
     leaves: [],

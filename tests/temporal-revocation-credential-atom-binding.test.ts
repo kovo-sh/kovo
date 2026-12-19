@@ -140,7 +140,11 @@ describe('replay / effect / login-pair bindings compare broker-sealed HMAC atoms
   it('forgery: custody swapped onto a sealed replay (digest transplanted) never validates', () => {
     const sealed = brandWitnessed(clone(RESET_TP)) as unknown as TemporalRevocationInput
     const same = transplant(sealed.postRevokeReplay, {})
-    assert.equal(witnessedExchangeError(same, 'replay'), null, 'control: the transplant itself seals')
+    assert.equal(
+      witnessedExchangeError(same, 'replay'),
+      null,
+      'control: the transplant itself seals',
+    )
     const forged = transplant(sealed.postRevokeReplay, {
       wireAuthCustody: frozenPlane([atom('sid', 'b')]),
     })
@@ -154,7 +158,7 @@ describe('replay / effect / login-pair bindings compare broker-sealed HMAC atoms
 /** Token revocation of a disposable API key carried on `x-api-key` (vault-scrubbed text, broker header atom). */
 function apiKeyRevocation(opts: { replayKey?: string; custody?: boolean } = {}) {
   const i = clone(RESET_TP) as Json & Record<string, Json>
-  i.revocationKind = 'token_revoke'
+  Object.assign(i, { revocationKind: 'token_revoke' })
   delete i.freshLoginDenied
   i.revocationEvent!.path = '/api/keys/current/revoke'
   const keyed = (x: Json, key: string) => {
@@ -193,10 +197,15 @@ type Body = { readonly bytes: Buffer; readonly truncated?: boolean }
 /** Logout of a plaintext session whose surface serves an opaque document; `anon` overrides the control body. */
 function opaqueLogout(base: Body, replay: Body, anon?: Body) {
   const i = clone(RESET_TP) as Json & Record<string, Json>
-  i.revocationKind = 'logout'
+  Object.assign(i, { revocationKind: 'logout' })
   delete i.freshLoginDenied
   i.revocationEvent!.path = '/api/session/logout'
-  for (const x of [i.baselineAuthRead!, i.revocationEvent!, i.postRevokeReplay!, ...effectArms(i)]) {
+  for (const x of [
+    i.baselineAuthRead!,
+    i.revocationEvent!,
+    i.postRevokeReplay!,
+    ...effectArms(i),
+  ]) {
     x.requestHeaders = { cookie: 'sid=plain-member-session-a1' }
     delete x.wireAuthCustody
   }
