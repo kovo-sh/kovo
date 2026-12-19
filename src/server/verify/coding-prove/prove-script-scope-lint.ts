@@ -31,6 +31,8 @@ import {
 import { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { renderKovoSdkDts } from './kovo-sdk-dts.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
+import { ARRAY_SLOTS, CONTROL_SLOT, HOST_CONTROL_TAGS } from './prove-explicit-binding-keys.ts'
+import { KOVO_SDK_ORACLE_DOCS_DIR } from './kovo-sdk-oracle-docs.ts'
 
 /** One script-text finding (1-based line / column in the caller's script). */
 export interface ScopeLintFinding {
@@ -356,6 +358,17 @@ function sureLeafMisuse(
   return ts.isExpression(leaf) && isLiteralComposed(leaf)
 }
 
+const BIND_MEMBER = 'bind'
+/**
+ * `kovo.bind` key misuse fix, from the binder's own key tables: the mode's slot names live in its oracle doc, any
+ * denied control (a host control tag included) binds as `control` / `controls`, and a teardown is never a slot.
+ */
+const KOVO_BIND_FIX =
+  `kovo.bind keys: the mode's slot names ("Slots" in /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md); ` +
+  `a denied control (${[...HOST_CONTROL_TAGS].filter(t => t !== CONTROL_SLOT).join(' / ')} too) binds as ` +
+  `${CONTROL_SLOT}: res or ${[...ARRAY_SLOTS].flatMap(([k, tag]) => (tag === CONTROL_SLOT ? [`${k}: [..]`] : [])).join(' / ')}; ` +
+  'undo writes with afterEach(fn), never a kovo.bind key'
+
 /** The `kovo.d.ts` contract of one `kovo.<member>` call, for the fix line (`kovo.mint` names its kind's options). */
 function callShapeFix(call: ts.CallExpression, member: string): string {
   const kind = call.arguments[0]
@@ -369,6 +382,7 @@ function callShapeFix(call: ts.CallExpression, member: string): string {
     return `kovo.mint(${JSON.stringify(kind.text)}, opts) takes opts ${mints[kind.text]!.opts}`
   if (member === HTTP_REQUEST_MEMBER)
     return `kovo.${member} options take only: ${[...KOVO_HTTP_OPTION_KEYS].join(', ')} (slots: kovo.diff arms or kovo.bind)`
+  if (member === BIND_MEMBER) return KOVO_BIND_FIX
   return `match the kovo.${member} signature in kovo-sdk/kovo.d.ts (rg -n '${member}' kovo-sdk/kovo.d.ts)`
 }
 
