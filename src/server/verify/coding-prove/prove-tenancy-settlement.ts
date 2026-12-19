@@ -264,7 +264,12 @@ export async function settleTenancy(
   const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)
   // CT-A no-mint baseline custody: a confirmed verdict is re-judged, it never confirms.
   const noMintBaseline = seedMint || victimMint ? null : baseline
-  const veto = await vetoConfirmedTenancy(core, state, { result, probe, noMintBaseline }, pathTemplate)
+  const veto = await vetoConfirmedTenancy(
+    core,
+    state,
+    { result, probe, noMintBaseline },
+    pathTemplate,
+  )
   if (veto !== null) return veto
   // Host auto-armers (grant-veto re-anchor, B10a third-tenant control): the kernel re-judges; it never confirms itself.
   const rejection = {

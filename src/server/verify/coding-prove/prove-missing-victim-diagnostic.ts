@@ -181,16 +181,16 @@ function missingVictimHop(
       (formatted.length > 0 && mode !== 'read'
         ? `A formatted victimCanary never binds in ${mode} mode: ${strictFieldAdvice(mode)}.`
         : formatted.length > 0
-        ? 'A formatted (slug/email/uuid) victimCanary binds as a baseline object id (read mode only) once the ' +
-          "tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (role: 'victimSetup') " +
-          "and reads the object back (role: 'beforeRead'); the role: 'probe' cross-tenant exchange must then target " +
-          'it in its path, query, or JSON body.'
-        : mode === 'write'
-          ? `Recipe (no canary): ${WRITE_RECIPE}.`
-          : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
-            "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant " +
-            "(role: 'probe'). Read mode without a mint: target the object id the owner's authenticated 2xx response " +
-            "returned from the role: 'probe' exchange; the host binds it by firstSight (it never guesses ids)."),
+          ? 'A formatted (slug/email/uuid) victimCanary binds as a baseline object id (read mode only) once the ' +
+            "tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (role: 'victimSetup') " +
+            "and reads the object back (role: 'beforeRead'); the role: 'probe' cross-tenant exchange must then target " +
+            'it in its path, query, or JSON body.'
+          : mode === 'write'
+            ? `Recipe (no canary): ${WRITE_RECIPE}.`
+            : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
+              "text field of an object it owns in a 2xx setup (role: 'victimSetup'), then probe that object cross-tenant " +
+              "(role: 'probe'). Read mode without a mint: target the object id the owner's authenticated 2xx response " +
+              "returned from the role: 'probe' exchange; the host binds it by firstSight (it never guesses ids)."),
   }
 }
 
