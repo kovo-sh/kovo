@@ -15,14 +15,25 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { leaseInflight, selectShardFloorNode } from '../scripts/lib/pool-headroom.mjs'
 import { placementRankPenalty } from '../scripts/lib/pool-placement-spread.mts'
 import {
   defaultShardedGateDeps,
   poolLibs,
   type ShardNode,
 } from '../scripts/lib/remote-sharded-gate.mts'
-import { selectNode } from '../scripts/pool-scheduler.mjs'
+
+type Inflight = Record<string, unknown>
+type Picked = { action: string; node: string }
+// Untyped .mjs modules (no allowJs): typed dynamic imports.
+const { leaseInflight, selectShardFloorNode } = (await import(
+  '../scripts/lib/pool-headroom.mjs' as string
+)) as {
+  leaseInflight: (leases: readonly object[], now: number) => Inflight
+  selectShardFloorNode: (nodes: readonly object[], inflight: Inflight, o: object) => Picked
+}
+const { selectNode } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
+  selectNode: (nodes: readonly object[], job: string, inflight: Inflight, o: object) => Picked
+}
 
 // Hermetic gate-health state (drainUnhealthyGateNodes reads `<state>/gate`): never the runner host's.
 const STATE = mkdtempSync(join(tmpdir(), 'gate-shard-spread-'))
@@ -58,9 +69,17 @@ const node = (name: string, extra: Record<string, unknown> = {}): Row => ({
   activeEphemeralContainers: 0,
   ...extra,
 })
-const FLEET = (): Row[] => [0, 1, 2, 3].map(i => node(W(i))).concat(node(W(4), { gateDisabled: true }))
+const FLEET = (): Row[] =>
+  [0, 1, 2, 3].map(i => node(W(i))).concat(node(W(4), { gateDisabled: true }))
 
-type Lease = { id: string; node: string; jobKind: string; cores: number; ramGb: number; startedAt: number }
+type Lease = {
+  id: string
+  node: string
+  jobKind: string
+  cores: number
+  ramGb: number
+  startedAt: number
+}
 const agedGateLease = (on: string, id = `seed-${on}`): Lease => ({
   id,
   node: on,
@@ -87,19 +106,28 @@ function hermeticLib(rows: Row[], leases: Lease[]): Lib {
     },
     transactPlacement: ({ select, lease }) => {
       const now = Date.now()
-      const decision = select({ leases, inflightByNode: leaseInflight(leases, now), lastPlacedAt: {} }) as {
+      const decision = select({
+        leases,
+        inflightByNode: leaseInflight(leases, now),
+        lastPlacedAt: {},
+      }) as {
         action: string
         node?: string
       }
       if (decision.action !== 'place') return { decision, lease: null }
-      const rec = { ...(lease() as Lease), id: `L${++seq}`, node: String(decision.node), startedAt: now - AGED_MS }
+      const rec = {
+        ...(lease() as Lease),
+        id: `L${++seq}`,
+        node: String(decision.node),
+        startedAt: now - AGED_MS,
+      }
       leases.push(rec)
       return { decision, lease: rec }
     },
   } as Lib
 }
-const place = async (lib: Lib, limit: number): Promise<ShardNode[]> =>
-  (await defaultShardedGateDeps(async () => lib).placeNodes('fast', limit, [])).nodes
+const place = async (lib: Lib, limit: number): Promise<readonly ShardNode[]> =>
+  (await defaultShardedGateDeps(async () => lib).placeNodes('graph', limit, [])).nodes
 
 describe('concurrent sharded merge gates spread across idle gate-capable nodes', () => {
   it('a second gate spreads onto idle nodes instead of piling onto the first gate (after launch decay)', async () => {
@@ -122,12 +150,9 @@ describe('concurrent sharded merge gates spread across idle gate-capable nodes',
     const rows = FLEET()
     // kovo-worker-3 slightly busier than its idle siblings: the role preference alone puts it first.
     rows[3] = node(W(3), { load1: 2, load5: 2 })
-    const idle = selectNode(rows, 'merge-gate', {}, {}) as { action: string; node: string }
+    const idle = selectNode(rows, 'merge-gate', {}, {})
     assert.equal(idle.node, W(3))
-    const busy = selectNode(rows, 'merge-gate', leaseInflight([agedGateLease(W(3))], Date.now()), {}) as {
-      action: string
-      node: string
-    }
+    const busy = selectNode(rows, 'merge-gate', leaseInflight([agedGateLease(W(3))], Date.now()), {})
     assert.equal(busy.action, 'place')
     assert.ok([W(0), W(1), W(2)].includes(busy.node), busy.node)
   })
@@ -150,10 +175,10 @@ describe('gate-lease-aware ranking', () => {
   it('the shard floor pick prefers a gate-free node over a freer node holding a decayed gate lease', () => {
     const rows = [node(W(0)), node(W(1), { load1: 6, load5: 6 })]
     const inflight = leaseInflight([agedGateLease(W(0))], Date.now())
-    const d = selectShardFloorNode(rows, inflight, {}) as { action: string; node: string }
+    const d = selectShardFloorNode(rows, inflight, {})
     assert.equal(d.action, 'place')
     assert.equal(d.node, W(1))
     // Without live gate leases the freer node still wins.
-    assert.equal((selectShardFloorNode(rows, {}, {}) as { node: string }).node, W(0))
+    assert.equal(selectShardFloorNode(rows, {}, {}).node, W(0))
   })
 })
