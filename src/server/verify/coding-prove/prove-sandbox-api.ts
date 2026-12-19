@@ -663,7 +663,17 @@ function createRealmMembrane(
       const copy = Array.isArray(v) ? tk.newArray() : tk.newObject()
       seen.set(v, copy)
       for (const key of Object.keys(v)) {
-        ;(copy as Record<string, unknown>)[key] = toRealm((v as Record<string, unknown>)[key])
+        const get = Object.getOwnPropertyDescriptor(v, key)?.get
+        if (get === undefined) {
+          ;(copy as Record<string, unknown>)[key] = toRealm((v as Record<string, unknown>)[key])
+          continue
+        }
+        // A lazy host accessor (`kovo.users.disposableUser`) stays lazy: read (and copied) on the script's first read.
+        let read: { readonly value: unknown } | null = null
+        Object.defineProperty(copy, key, {
+          enumerable: true,
+          get: () => (read ??= { value: toRealm(Reflect.apply(get, v, [])) }).value,
+        })
       }
       // A host record's coercion guard (structured mints) and fetch-`Headers` iterator cross as wrapped realm arrows.
       for (const sym of [Symbol.toPrimitive, Symbol.iterator]) {

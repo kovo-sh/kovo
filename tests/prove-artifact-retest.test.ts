@@ -271,7 +271,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   const fixed = await retestProveScript(artifact, deps)
   assert.equal(fixed.verdict, 'fixed', JSON.stringify(fixed))
   assert.equal(fixed.settled?.confirmed, false)
-  assert.match(fixed.reasonCode, /^kernel_refuted:/)
+  assert.equal(fixed.reasonCode, 'kernel_refuted:true_not_baseline_equivalent')
   assert.equal(counters.get('retest.prove_script.settled'), 2)
 
   // Fail closed: a tampered script seal or drifted persona binding is inconclusive, never `fixed`.
@@ -442,7 +442,8 @@ test('retest: a 503 victim setup settles inconclusive (glue), never `fixed`; cle
   target.state.setupStatus = 201
   const fixed = await retestProveScript(artifact, deps)
   assert.equal(fixed.verdict, 'fixed', JSON.stringify(fixed))
-  assert.match(fixed.reasonCode, /^kernel_refuted:/)
+  assert.equal(fixed.settled?.confirmed, false)
+  assert.equal(fixed.reasonCode, 'kernel_refuted:probe_not_ok_or_empty_data')
 })
 
 test('every prove-host setup / canary-plumbing / transport settlement code is glue, never a refutation', () => {

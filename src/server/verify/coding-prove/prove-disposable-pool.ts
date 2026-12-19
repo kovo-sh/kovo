@@ -24,7 +24,8 @@
  * RSR P1 #5a, the vault pool (`kovo.users.disposableUser`): a closed-registration target cannot sign up a fresh
  * account, so the operator pre-provisions vault personas with `lifecycle: 'round_owned_disposable'`. Their credentials
  * stay in vault custody exactly like a shared persona's (the broker injects them; the script only holds a `KovoUser`
- * handle). Every round allocates the first `unused` pool persona (run persona order) at round open: Round 1 holds pool
+ * handle). A round allocates the first `unused` pool persona (run persona order) on its first `disposableUser` read (a
+ * round that never reads it holds no slot): Round 1 holds pool
  * user 1, Round 2 rotates to pool user 2, and round end retires the held user for the run, so a retired account is
  * NEVER re-issued; an empty pool (or none configured) yields `undefined`. A pool persona is visible (`kovo.http`, ws,
  * `kovo.browser`, `loginAs`) only to the round holding it (`disposableUserVisible`). FP-2: a pinned (rate-limit) proof's
@@ -238,8 +239,11 @@ export interface RoundDisposablePool {
   readonly account: () => DisposableAccount
   /** One external-flow hop as sent (placeholders substituted) and its status: a `429` excludes the leases it carried. */
   readonly observeHop: (sent: RuntimeHttpRequest, status: number) => void
-  /** `kovo.users.disposableUser`: the vault pool persona id this round holds (`undefined`: pool empty / none). */
-  readonly vaultUser: string | undefined
+  /**
+   * `kovo.users.disposableUser`: the vault pool persona id this round holds (`undefined`: pool empty / none, or the
+   * round already ended). Allocated on the first read, so a round that never reads it holds (and drains) no pool slot.
+   */
+  readonly vaultUser: () => string | undefined
 }
 
 const placeholderOf = (): string => `kovo-secret-${randomBytes(12).toString('hex')}`
@@ -279,8 +283,17 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
   for (const [placeholder, entry] of deps.run.retired) deps.placeholders.set(placeholder, entry)
   let current: { readonly lease: DisposableLease; readonly account: DisposableAccount } | null =
     null
-  // Held for the whole round: a `429` never rotates it mid-round (a stable `KovoUser` handle), only round end does.
-  const vaultUser = allocateVaultUser(deps)
+  // Held from its first read to round end: a `429` never rotates it mid-round (a stable `KovoUser` handle).
+  let vault: { readonly kind: 'unread' } | { readonly kind: 'read'; readonly id: string | undefined } = {
+    kind: 'unread',
+  }
+  let ended = false
+  const vaultUser = (): string | undefined => {
+    if (vault.kind === 'read') return vault.id
+    if (ended) return undefined
+    vault = { kind: 'read', id: allocateVaultUser(deps) }
+    return vault.id
+  }
   const retire = (lease: DisposableLease, reason: DisposableRetirement): void => {
     if (lease.state.kind === 'retired') return
     lease.state = { kind: 'retired', reason }
@@ -289,7 +302,8 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
     )
   }
   deps.atRoundEnd(() => {
-    if (vaultUser !== undefined) endVaultUser(deps, vaultUser)
+    ended = true
+    if (vault.kind === 'read' && vault.id !== undefined) endVaultUser(deps, vault.id)
     switch (rotation.kind) {
       case 'rotating':
         for (const lease of leases) retire(lease, 'round_ended')
