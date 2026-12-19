@@ -946,20 +946,22 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     assert.deepEqual(windows, [['d', 'r', 'rb']])
     assert.ok(counters.includes('coding_prove.rbac.refused_then_done.confirmed'))
   })
-  test('a token-bearing sibling write by the principal keeps the probe_denied_by_target settlement', async () => {
+  // No host 401 / 403 short-circuit: the tenant-wide kernel's own reject is the verdict (here: no role premise).
+  test('a token-bearing sibling write by the principal keeps the kernel reject of the refused probe', async () => {
     const round = canaryRound()
     round.splice(2, 0, rec('i', 3, 'mia', 'PATCH', SETTINGS, 200, echoed, undefined, WRITE))
     round[3] = { ...round[3]!, seq: 4 }
     const { out } = await settle(round)
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'probe_not_ok')
-    assert.equal(out.failedStage, 'probe_denied_by_target')
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
+    assert.notEqual(out.failedStage, 'probe_denied_by_target')
+    assert.equal(out.facts, undefined)
     assert.ok(
       out.hint?.endsWith(' refused_then_done=capability_unlock_effect_unbound'),
       String(out.hint),
     )
   })
-  test('an owner grant inside the window keeps the probe_denied_by_target settlement', async () => {
+  test('an owner grant inside the window keeps the kernel reject of the refused probe', async () => {
     const round = canaryRound()
     round.splice(
       2,
@@ -981,7 +983,7 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     round[3] = { ...round[3]!, seq: 4 }
     const { out } = await settle(round)
     assert.equal(out.confirmed, false)
-    assert.equal(out.failedStage, 'probe_denied_by_target')
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
     assert.ok(out.hint?.endsWith(' refused_then_done=foreign_activity_in_window'), String(out.hint))
   })
   test('no bound run fact log (single-worker transcript) fails closed before the kernel', async () => {
@@ -991,7 +993,7 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     assert.ok(out.hint?.endsWith(' refused_then_done=origin_quiesce_unproven'), String(out.hint))
     assert.ok(counters.includes('coding_prove.rbac.refused_then_done.origin_quiesce_unproven'))
   })
-  test('a refused read probe, or a round without replay or canary, settles exactly as before', async () => {
+  test('a refused read probe, or a round without replay or canary, never routes to refused-then-done', async () => {
     const read: RecordedProveExchange[] = [
       rec('ctl', 1, 'owner', 'GET', REPORTS, 200, REPORT, 'privilegedControl'),
       rec('d', 2, 'mia', 'GET', REPORTS, 403, DENIED, 'probe'),
@@ -1006,11 +1008,11 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
       [canaryRound().filter(e => e.exchangeId !== 'r'), CANARY],
       [canaryRound(), null],
     ] as const) {
-      const { out, windows } = await settle([...round], QUIET, marker)
+      const { out, counters } = await settle([...round], QUIET, marker)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'probe_not_ok')
+      assert.equal(out.reasonCode, 'missing_role_restriction_premise')
       assert.ok(!out.hint?.includes('refused_then_done'), String(out.hint))
-      assert.deepEqual(windows, [])
+      assert.ok(!counters.some(c => c.includes('refused_then_done')), counters.join('\n'))
     }
   })
 })

@@ -1,8 +1,9 @@
 /**
  * Rung-1 (<5s, `$0`) pins for a universal prove-host rejection diagnostic: an `intra_tenant_rbac` probe the target
- * itself denied (HTTP 401 / 403 or a typed structured denial) settles as `probe_not_ok` +
- * `failedStage: probe_denied_by_target` BEFORE the anonymous-control replay and the live / white-box premise
- * resolution; a 2xx unguarded probe still reaches the kernel and never confirms.
+ * itself denied (HTTP 401 / 403 or a typed structured denial) has NO host short-circuit: it reaches the kernel, whose
+ * own reject is the verdict. It never confirms, and a probe the kernel's fact view saw unserved carries no premise gap
+ * facts or intent-review cell (no observed allow), only its raw `probe_outcome=` facts; a 2xx unguarded probe still
+ * reaches the kernel and never confirms.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -11,7 +12,7 @@ import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/pr
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { NO_SMALL_DOMAIN_K6, boundRoleWitnessTestPort } from './helpers/prove-host-test-ports.ts'
 
-describe('intra_tenant_rbac: probe_denied_by_target settles before any premise work', () => {
+describe('intra_tenant_rbac: a target-denied probe settles through the kernel (no host short-circuit)', () => {
   const PERSONAS = [
     { id: 'lead', tenant: 'tenant-a', role: 'owner' },
     { id: 'reader', tenant: 'tenant-a', role: 'viewer' },
@@ -94,25 +95,24 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
   }
   const ownerOk = { status: 200, body: { id: 7, name: 'n' } }
 
-  test('a 403 lower-role probe settles as probe_denied_by_target with zero replays or premise lookups', async () => {
+  test('a 403 lower-role probe reaches the kernel; its reject stands with no premise gap facts', async () => {
     const { out, calls } = await settle([
       mk('x1', 'lead', 1, ownerOk),
       mk('x2', 'reader', 2, { status: 403, body: { error: 'forbidden' } }, undefined, 'probe'),
     ])
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'probe_not_ok')
-    assert.equal(out.failedStage, 'probe_denied_by_target')
+    assert.notEqual(out.failedStage, 'probe_denied_by_target')
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise')
     assert.match(
       out.hint ?? '',
-      /^veto=probe_denied_by_target probe=POST \/api\/settings\/:id status=403 typedDenial=false$/,
+      / probe_outcome=\w+ probe=POST \/api\/settings\/:id status=403 typedDenial=false/,
     )
-    assert.doesNotMatch(out.hint ?? '', /stop retrying|pursue|cannot confirm/)
-    assert.doesNotMatch(out.hint ?? '', /missing_role_restriction_premise/)
-    // The only premise-order read is the relative privilege order; no live premise resolution / replay / kernel.
-    assert.deepEqual(calls, { anon: 0, witnesses: 1, kernel: 0 })
+    assert.equal(out.facts, undefined, JSON.stringify(out.facts))
+    assert.equal(out.intentReview, undefined)
+    assert.deepEqual([calls.anon, calls.kernel], [1, 1])
   })
 
-  test('a typed structured denial (2xx envelope) is surfaced the same way', async () => {
+  test('a typed structured denial (2xx envelope) is judged by the kernel the same way', async () => {
     const gql = {
       path: '/graphql',
       body: { query: 'mutation { renameSetting(id: 7, name: "n") { id } }' },
@@ -125,9 +125,10 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
       mk('x1', 'lead', 1, { status: 200, body: { data: { renameSetting: { id: 7 } } } }, gql),
       mk('x2', 'reader', 2, denied, gql, 'probe'),
     ])
-    assert.equal(out.failedStage, 'probe_denied_by_target', JSON.stringify(out))
+    assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(out.hint ?? '', /status=200 typedDenial=true/)
-    assert.equal(calls.anon + calls.kernel, 0)
+    assert.equal(out.facts, undefined)
+    assert.equal(calls.kernel, 1)
   })
 
   test('clean twin: a 2xx unguarded probe still reaches the kernel, which never infers a premise (0 FP)', async () => {
@@ -147,6 +148,8 @@ describe('intra_tenant_rbac: probe_denied_by_target settles before any premise w
       mk('x2', 'reader', 2, { status: 404, body: { error: 'not_found' } }, undefined, 'probe'),
     ])
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.facts, undefined)
     assert.equal(calls.kernel, 1)
   })
 })

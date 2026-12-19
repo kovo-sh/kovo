@@ -28,7 +28,11 @@ import {
 } from './prove-handle-squat-settlement.ts'
 import { settleHostBrowserExecRound } from './prove-browser-exec-settlement.ts'
 import { settleFieldScopeRls } from './prove-field-scope-settlement.ts'
-import { runWideGrantPrincipalOf, tenancyRejectFactsOf } from './prove-tenancy-reject-facts.ts'
+import {
+  runWideGrantPrincipalOf,
+  tenancyRejectFactsOf,
+  tenancySettledResult,
+} from './prove-tenancy-reject-facts.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { privateReadCustodyGapOf } from './prove-custody-gap-facts.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
@@ -125,7 +129,6 @@ import {
 } from './prove-host-core.ts'
 import {
   inferPathTemplate,
-  tenancyVerdictResult,
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
@@ -470,7 +473,7 @@ async function settleTenancy(
             `${mode} mode needs the victim owner's readback of the object after the probe: { role: 'afterRead' }`,
           )
         : null
-  const result = hostGap ?? tenancyVerdictResult(verdict, probe.path, state.exchanges)
+  const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)
   // CT-A no-mint baseline custody + C95-S1D causal write veto: a confirmed verdict is re-judged, it never confirms.
   const noMintBaseline = seedMint || victimMint ? null : baseline
   const confirmed = { mode, result, probe, noMintBaseline, victimSetup, beforeRead, afterRead }
@@ -599,7 +602,7 @@ async function settleSecondaryFk(
     core,
     plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce),
   )
-  return tenancyVerdictResult(verdict, plan.probe.path, state.exchanges)
+  return tenancySettledResult(verdict, plan.probe, state.exchanges)
 }
 
 async function settleQueryDifferential(
