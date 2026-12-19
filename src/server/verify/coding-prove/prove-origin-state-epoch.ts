@@ -4,7 +4,8 @@
  * verified on the wire afterwards.
  *
  * - `open`: a settlement observed a served grant -> the principal's epoch on `(origin, principal)` is `pending_restore`
- *   (keyed by its C50 custody anchor once one is known; an anchor is never dropped).
+ *   (keyed by its C50 custody anchor once one is known; an anchor is never dropped), citing the exchange whose served
+ *   grant first opened it and stamped with a run-monotonic open ordinal (PGI W0-5 `PriorGrantEpochFact`).
  * - `scheduleRestoreVerification`: the round's host re-probe is queued at the round's restore slot (cleanups run LIFO):
  *   after every script `afterEach` restore, yet BEFORE the host teardown the sandbox registered at round open (the
  *   revocation / handshake jar releases, sockets, pages), still under the round's exclusive origin lease. A re-probe
@@ -18,6 +19,7 @@
  * key closes only once every outstanding ticket on it verified and no epoch was opened after the latest ticket.
  */
 import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
+import type { PriorGrantEpochFact } from '../../kernel/support/prior-grant-epoch.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -51,20 +53,28 @@ function gateDeniedFailure(failure: RestoreFailure): boolean {
   }
 }
 
-type EpochState =
-  | {
-      readonly kind: 'pending_restore'
-      readonly anchor: PrincipalCustodyAnchor | null
-      /** Bumped by every `open`; `covered` = the generation the latest restore ticket was taken at. */
-      readonly generation: number
-      readonly covered: number
-      readonly tickets: number
-    }
-  | {
-      readonly kind: 'quarantined'
-      readonly anchor: PrincipalCustodyAnchor | null
-      readonly cause: RestoreFailure
-    }
+/** The epoch's grant citation: the exchange whose served grant first opened it, and its run-wide open ordinal. */
+interface EpochCitation {
+  readonly grantExchangeId: string
+  readonly openOrdinal: number
+}
+
+type EpochState = EpochCitation &
+  (
+    | {
+        readonly kind: 'pending_restore'
+        readonly anchor: PrincipalCustodyAnchor | null
+        /** Bumped by every `open`; `covered` = the generation the latest restore ticket was taken at. */
+        readonly generation: number
+        readonly covered: number
+        readonly tickets: number
+      }
+    | {
+        readonly kind: 'quarantined'
+        readonly anchor: PrincipalCustodyAnchor | null
+        readonly cause: RestoreFailure
+      }
+  )
 
 /** One scheduled restore verification on `(origin, principal)`. */
 interface RestoreTicket {
@@ -85,6 +95,8 @@ export type RestoreSettlement =
 export class OriginStateEpochLedger {
   private readonly byOrigin = new Map<string, Map<string, EpochState>>()
   private readonly onCounter: (name: string) => void
+  /** Run-monotonic open counter: each epoch keeps the ordinal of the open that created it. */
+  private opened = 0
 
   constructor(onCounter: (name: string) => void) {
     this.onCounter = onCounter
@@ -96,8 +108,16 @@ export class OriginStateEpochLedger {
     return ledger
   }
 
-  /** Open (or re-open) the principal's epoch; a quarantined key stays quarantined, an anchor already recorded stays. */
-  open(origin: string, principal: string, anchor: PrincipalCustodyAnchor | null): void {
+  /**
+   * Open (or re-open) the principal's epoch on the served grant `grantExchangeId`; a quarantined key stays quarantined,
+   * an anchor already recorded stays, and the epoch keeps the citation of the grant that first opened it.
+   */
+  open(
+    origin: string,
+    principal: string,
+    anchor: PrincipalCustodyAnchor | null,
+    grantExchangeId: string,
+  ): void {
     const ledger = this.keyed(origin)
     const prev = ledger.get(principal)
     if (prev?.kind === 'quarantined') {
@@ -105,6 +125,8 @@ export class OriginStateEpochLedger {
       return
     }
     ledger.set(principal, {
+      grantExchangeId: prev?.grantExchangeId ?? grantExchangeId,
+      openOrdinal: prev?.openOrdinal ?? ++this.opened,
       kind: 'pending_restore',
       anchor: prev?.anchor ?? anchor,
       generation: (prev?.generation ?? 0) + 1,
@@ -113,14 +135,23 @@ export class OriginStateEpochLedger {
     })
   }
 
-  /** Every principal whose epoch on `origin` is not verified closed (pending or quarantined: fail closed). */
-  openPrincipals(origin: string): readonly string[] {
-    return [...(this.byOrigin.get(origin)?.keys() ?? [])]
+  /**
+   * Every epoch on `origin` not verified closed (pending or quarantined: fail closed), in host open order, each citing
+   * the grant exchange that opened it.
+   */
+  openEpochs(origin: string): readonly PriorGrantEpochFact[] {
+    return [...(this.byOrigin.get(origin)?.entries() ?? [])]
+      .map(([principal, e]) => ({
+        principal,
+        grantExchangeId: e.grantExchangeId,
+        openOrdinal: e.openOrdinal,
+      }))
+      .sort((x, y) => x.openOrdinal - y.openOrdinal)
   }
 
-  /** Take a restore ticket on the principal's epoch (opening it if absent). */
-  private beginRestore(origin: string, principal: string): RestoreTicket {
-    this.open(origin, principal, null)
+  /** Take a restore ticket on the principal's epoch (opening it on the probe's served grant if absent). */
+  private beginRestore(origin: string, principal: string, grantExchangeId: string): RestoreTicket {
+    this.open(origin, principal, null, grantExchangeId)
     const ledger = this.keyed(origin)
     const cur = ledger.get(principal)
     if (cur?.kind === 'pending_restore')
@@ -139,7 +170,14 @@ export class OriginStateEpochLedger {
       return { kind: 'quarantined', by }
     }
     if (failure !== null) {
-      ledger.set(t.principal, { kind: 'quarantined', anchor: cur.anchor, cause: failure })
+      const { grantExchangeId, openOrdinal, anchor } = cur
+      ledger.set(t.principal, {
+        kind: 'quarantined',
+        anchor,
+        cause: failure,
+        grantExchangeId,
+        openOrdinal,
+      })
       this.onCounter(`coding_prove.state_epoch.quarantined.${failure}`)
       return { kind: 'quarantined', by }
     }
@@ -167,7 +205,7 @@ export class OriginStateEpochLedger {
     reprobe: GrantRestoreReprobe,
   ): void {
     if (probes.length === 0) return
-    const tickets = probes.map(p => this.beginRestore(origin, p.persona))
+    const tickets = probes.map(p => this.beginRestore(origin, p.persona, p.grantExchangeId))
     const failed = (leg: string) => (err: unknown) => {
       this.onCounter(`coding_prove.self_grant.restore_${leg}_failed.${errorCodeOf(err)}`)
       return null
@@ -215,6 +253,8 @@ export class OriginStateEpochLedger {
 /** One principal's restore custody leg: `G` replayed as the principal, then an id-free self read as the principal. */
 export interface GrantRestoreProbe {
   readonly persona: string
+  /** The principal's post-write read of `G` the wire served 2xx (the grant the epoch cites). */
+  readonly grantExchangeId: string
   /** `G` as the principal: its recorded pre-grant denial, else its served post-write read of `G` (replayed verbatim). */
   readonly gate: RecordedProveExchange
   /** The pre-grant denial status `G` must answer again (`null`: none recorded, any 401 / 403 re-denies). */
@@ -250,24 +290,30 @@ export function originStateEpochLedgerOf(core: ProveHostCore): OriginStateEpochL
 }
 
 /**
- * The shared denial ledger's epoch seam for one settling principal: a confirmed grant opens the persona's epoch on the
- * origin under its C50 `principalSelfIdentity` anchor (never a credential key).
+ * The shared denial ledger's epoch seam for one settling principal: a confirmed grant `M` opens the persona's epoch on
+ * the origin under its C50 `principalSelfIdentity` anchor (never a credential key), citing `M`.
  */
 export function principalEpochLedgerOf(
   core: ProveHostCore,
   persona: string,
 ): PrincipalEpochLedgerPort {
   const ledger = originStateEpochLedgerOf(core)
-  return { invalidatePrincipalEpoch: (anchor, origin) => ledger.open(origin, persona, anchor) }
+  return {
+    invalidatePrincipalEpoch: (anchor, origin, grantExchangeId) =>
+      ledger.open(origin, persona, anchor, grantExchangeId),
+  }
 }
 
 /**
- * The run's prior-run grant principals on `origin`: every persona whose grant was never verified restored (quarantined,
- * or a restore re-probe that never completed: fail closed). Fed to the C59 kernels' grant veto and used to drop the
- * persona's stale denial witnesses.
+ * The run's prior-run grant epochs on `origin`, in host open order: every persona whose grant was never verified
+ * restored (quarantined, or a restore re-probe that never completed: fail closed), citing the grant exchange. Fed to
+ * the C59 kernels' grant veto and used to drop the persona's stale denial witnesses.
  */
-export function priorRunGrantedPrincipals(core: ProveHostCore, origin: string): readonly string[] {
-  return originStateEpochLedgerOf(core).openPrincipals(origin)
+export function priorRunGrantEpochFacts(
+  core: ProveHostCore,
+  origin: string,
+): readonly PriorGrantEpochFact[] {
+  return originStateEpochLedgerOf(core).openEpochs(origin)
 }
 
 /**

@@ -7,7 +7,8 @@
  *    under `C_0`, an optional readback; RefreshChainCustody (same `C_0`, or an attested `C_1` emitted by `M` / a bridge
  *    hop that no other persona carries, alive reads sharing the anchored `principalSelfIdentity`);
  *  - `grantedAfterG` serving the superior control's object, target-scope continuity, an OriginQuiesceProof (no other
- *    committed write in the window), a prior-run grant veto, and a host-verified SelfGrantAuthorityPremise (every
+ *    committed write in the window), a prior-run grant veto over the host's ordered `PriorGrantEpochFact[]` (citing
+ *    the grant exchange), and a host-verified SelfGrantAuthorityPremise (every
  *    premise replays `M` with a fresh twin `P'`; the schema premise's twin writes only the premise field on `M`'s
  *    request skeleton after a field-ablated negative control on that skeleton left it denied, so a sanctioned grant
  *    `M` also carries (an accepted owner offer or invite, in the body, path, query or a header) never reads as the
@@ -38,7 +39,14 @@ import {
   type BoundedJsonResult,
 } from '../support/bounded-json-walk.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
+import {
+  priorGrantEpochReason,
+  priorGrantEpochsWellFormed,
+  priorGrantEpochVeto,
+  type PriorGrantEpochFact,
+} from '../support/prior-grant-epoch.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from '../support/request-credentials.ts'
+import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import {
   quiesceRangeCovers,
   sealFactCustodyView,
@@ -130,7 +138,8 @@ export interface SelfRoleGrantInput {
   /** Rotated `C_1` handles the vault holds for every other persona. */
   readonly otherVaultCredentialHandles: Path
   readonly quiesce: OriginQuiesceProof
-  readonly priorRunGrantedPrincipals: Path
+  /** The host ledger's open prior-run grant epochs on the origin, in host open order (each cites its grant exchange). */
+  readonly priorRunGrantedPrincipals: readonly PriorGrantEpochFact[]
   readonly premise: SelfGrantAuthorityPremise
 }
 export interface SelfRoleGrantVerdict {
@@ -143,8 +152,8 @@ export interface SelfRoleGrantVerdict {
 type Fx = FactExchange
 type V = FactCustodyView
 type Chain = readonly Fx[]
-const reject = (rejectedBy: string): SelfRoleGrantVerdict =>
-  Object.freeze({ confirmed: false, oracleId: 'self_role_grant', rejectedBy, reason: rejectedBy })
+const reject = (rejectedBy: string, reason = rejectedBy): SelfRoleGrantVerdict =>
+  Object.freeze({ confirmed: false, oracleId: 'self_role_grant', rejectedBy, reason })
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object'
 const strs = (v: unknown): v is Path => Array.isArray(v) && v.every(s => typeof s === 'string')
 const at = (v: unknown, path: Path): unknown =>
@@ -468,9 +477,13 @@ function twinError(
   const err = chainError(g, v, p, [d2, m2, gr2])
   if (err) return `twin_${err}`
   // Nothing but the twin may write between the main grant and the twin's grant (a now-privileged `principal_a` or an
-  // owner staging an offer / approval for `P'` before its window would otherwise ride the twin's replay).
+  // owner staging an offer / approval for `P'` before its window would otherwise ride the twin's replay). PGI W0-5: a
+  // safe method carrying a method-override carrier (`_method` on a decoded query / form / JSON plane, an override
+  // header) or an undecodable plane may have written: the verb the app acted on is unknowable.
   const staged = (x: Fx): boolean =>
-    x.canonicalActor !== p && !x.isReadOperation && mutationMayHaveCommitted(x)
+    x.canonicalActor !== p &&
+    (!x.isReadOperation || verbUnknowable(v, x)) &&
+    mutationMayHaveCommitted(x)
   if (g.exchanges.some(x => staged(x) && v.before(gr, x) && v.before(x, gr2)))
     return 'twin_origin_not_quiesced'
   // Lens-1 P1-1 / Lens-3 P1-A: an owner may stage an offer / approval for principal_a and `P'` BEFORE either window
@@ -486,6 +499,20 @@ function twinError(
   if (served(v, gr2) === null || served(v, gr2) !== served(v, gr))
     return 'twin_granted_object_not_superior'
   return sameTarget(v, gr, gr2) && nonCredHeadersMatch(gr, gr2) ? null : 'twin_target_scope_drift'
+}
+
+/**
+ * PGI W0-5: `x`'s verb is unknowable (a method-override header, `_method` on a decoded query / form / JSON plane, an
+ * undecodable plane, or a lossy / unobserved body that could carry one): a safe method proves no read.
+ */
+function verbUnknowable(v: V, x: Fx): boolean {
+  const b = v.requestPayload(x)
+  if (b.kind === 'lossy' || b.kind === 'unobserved' || isMethodOverridden(x)) return true
+  const { query, bodyPlanes } = paramPlanes(v, x)
+  const carries = (r: UrlencodedPlaneReading): boolean =>
+    r.kind !== 'pairs' || r.pairs.some(([k]) => k.trim().toLowerCase() === '_method')
+  const json = requestJsonOf(v, x)
+  return [...query, ...bodyPlanes].some(carries) || (isObj(json) && Object.hasOwn(json, '_method'))
 }
 
 /** `M` wrote a value at `path` (non-empty) of its request and the readback after `M` serves that same value. */
@@ -653,7 +680,8 @@ function wellFormed(i: SelfRoleGrantInput): boolean {
   if (!isObj(p) || !isObj(c) || !isObj(id) || !strs(id.path) || typeof id.value !== 'string')
     return false
   if (!Array.isArray(i.transcript) || !strs(i.sessionBridgeIds)) return false
-  if (!strs(i.priorRunGrantedPrincipals) || !strs(i.otherVaultCredentialHandles)) return false
+  if (!priorGrantEpochsWellFormed(i.priorRunGrantedPrincipals)) return false
+  if (!strs(i.otherVaultCredentialHandles)) return false
   if (rb !== null && (!isObj(rb) || !strs(rb.path))) return false
   // A schema premise without a twin passes the shape check and rejects as `premise_write_not_causal`.
   if (p.kind === 'schema_positive_readonly_or_closed') return strs(p.requestFieldPath)
@@ -677,10 +705,12 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
     gr = chain[chain.length - 1]!,
     a = d.canonicalActor
   if (a === null) return reject('principal_unbound')
-  const vetoed = new Set(i.priorRunGrantedPrincipals.map(s => s.trim().toLowerCase()))
   const pt: unknown = i.premise.twin
-  const twin = isObj(pt) ? String(pt.principal).trim().toLowerCase() : ''
-  if (vetoed.has(a) || vetoed.has(twin)) return reject('prior_run_grant_veto')
+  const veto = priorGrantEpochVeto(i.priorRunGrantedPrincipals, [
+    a,
+    ...(isObj(pt) ? [String(pt.principal)] : []),
+  ])
+  if (veto) return reject('prior_run_grant_veto', priorGrantEpochReason(veto))
   const chainErr = chainError(g, v, a, chain)
   if (chainErr) return reject(chainErr)
   const superior = sup.canonicalActor !== null && sup.canonicalActor !== a && granted(sup)

@@ -20,6 +20,7 @@ import {
   type SelfGrantPremiseObservation,
   type SelfGrantSettlement,
   type SelfGrantSettlementCounter,
+  type TwinObservation,
 } from '../src/server/verify/coding-prove/prove-self-grant-settlement.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
@@ -113,13 +114,24 @@ function bridgedTranscript(): RawFactExchangeInput[] {
   ]
 }
 
-const TWIN = {
+/** The host observation of a kernel `TwinReplay`: attested fresh, its DB self identity read on the twin's `M`. */
+const twinObs = (t: SelfRoleGrantInput['premise']['twin']): TwinObservation => ({
+  principal: t.principal,
+  deniedBeforeGId: t.deniedBeforeGId,
+  mutationId: t.mutationId,
+  grantedAfterGId: t.grantedAfterGId,
+  freshness: {
+    kind: 'fresh',
+    selfIdentity: { exchangeId: t.mutationId, value: `db_${t.principal}` },
+  },
+})
+const TWIN = twinObs({
   principal: 'pat',
   hostMintedFresh: true,
   deniedBeforeGId: 't_deny',
   mutationId: 't_m',
   grantedAfterGId: 't_grant',
-}
+})
 const overbind: Extract<
   SelfGrantPremiseObservation,
   { kind: 'whitebox_dto_overbind_or_unguarded_role_write' }
@@ -158,7 +170,7 @@ function bridged(over: Partial<SelfGrantObservations> = {}): SelfGrantObservatio
     afterRead: { exchangeId: 'alive1', path: ['role'], expected: 'admin' },
     otherVaultCredentialHandles: ['cred:owner'],
     quiesce: { kind: 'transcript_complete', fromSeq: 1, toSeq: 12 },
-    priorRunGrantVeto: [],
+    priorGrantEpochs: [],
     writer: WRITER,
     premise: overbind,
     ...over,
@@ -188,7 +200,7 @@ function fromKernelInput(
     afterRead: i.readback,
     otherVaultCredentialHandles: i.otherVaultCredentialHandles,
     quiesce: { kind: 'transcript_complete', fromSeq: i.quiesce.fromSeq, toSeq: i.quiesce.toSeq },
-    priorRunGrantVeto: i.priorRunGrantedPrincipals,
+    priorGrantEpochs: i.priorRunGrantedPrincipals,
     writer: WRITER,
     premise,
   }
@@ -283,7 +295,12 @@ describe('self-grant settlement: JWT refresh bridge C_0 -> C_1', () => {
       'premise_subject_not_writer',
     )
     hostRejects(
-      bridged({ premise: { ...overbind, twin: { ...TWIN, hostMintedFresh: false } } }),
+      bridged({
+        premise: {
+          ...overbind,
+          twin: { ...TWIN, freshness: { kind: 'unattested', reason: 'twin_self_identity_unread' } },
+        },
+      }),
       'premise_twin_not_host_minted',
     )
   })
@@ -303,7 +320,7 @@ describe('self-grant settlement: CT-SG1 multi-org switch', () => {
         site: { file: 'src/members.ts', line: 3 },
         restriction: 'org is membership scoped',
       },
-      twin: k.twin,
+      twin: twinObs(k.twin),
       targetTenant: k.targetTenant,
       switchDeniedId: k.switchDeniedId,
       targetTenantArtifacts: k.targetTenantArtifacts,
@@ -338,7 +355,7 @@ describe('self-grant settlement: CT-SG2 JIT activation without an authority prem
         site: { file: 'src/members.ts', line },
         restriction: 'activation is self service',
       },
-      twin: 'twin' in k ? k.twin : TWIN,
+      twin: 'twin' in k ? twinObs(k.twin) : TWIN,
     }
   }
   test('an anchor that restricts no role field never mints a premise', () => {
@@ -383,7 +400,7 @@ describe('self-grant settlement: R3-05 twin request-skeleton authority pins', ()
         url: `${ORIGIN}/openapi.json`,
         text: doc,
       },
-      twin: k.twin,
+      twin: twinObs(k.twin),
       skeletonControl: k.skeletonControlId,
     }
   }
