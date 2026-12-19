@@ -220,7 +220,10 @@ const caseRow = (name: string, error: string) => [
 ]
 const CANCELLED = "error: 'test did not finish before its parent and was cancelled'"
 const cascade = (n: number) => caseRow(`Te cached case ${n}`, CANCELLED)
-const TIMED_OUT_CASE = caseRow('Worker gate scoping and typecheck cache', "error: 'test timed out after 25000ms'")
+const TIMED_OUT_CASE = caseRow(
+  'Worker gate scoping and typecheck cache',
+  "error: 'test timed out after 25000ms'",
+)
 
 test('live case: node:test case timeouts + cancelled cascades + a wall-cap kill, all pass elsewhere: host_cleared', async t => {
   const lines = liveLog([...cascade(1), ...TIMED_OUT_CASE, ...cascade(2), ...cascade(3)])
@@ -233,7 +236,10 @@ test('live case: node:test case timeouts + cancelled cascades + a wall-cap kill,
 })
 
 test('live case with one assertion failure among the cases: fail_stands', async t => {
-  const assertion = caseRow('Te asserts', 'AssertionError [ERR_ASSERTION]: Expected values to be strictly equal')
+  const assertion = caseRow(
+    'Te asserts',
+    'AssertionError [ERR_ASSERTION]: Expected values to be strictly equal',
+  )
   const lines = liveLog([...cascade(1), ...TIMED_OUT_CASE, ...cascade(2), ...assertion])
   const { r, log } = await gate(t, { 'kovo-worker-1': { lines } })
   assert.deepEqual([r?.ok, r?.unavailable], [false, false])
