@@ -402,6 +402,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
             : null,
         ...{ personaHandle, sessionHeaders, hostCustody: this.hopHostCustody(s, req, grant) },
         sharedPrincipalIds: this.authCustody.selfPrincipals.attestedPrincipalIds(runKey),
+        roundGenerations: isolatedKey
+          ? [...(grant.personas?.keys() ?? [])]
+              .filter(handle => handle !== personaHandle)
+              .flatMap(handle => {
+                const g = this.isolatedSessions.generationOf(runKey, isolatedKey, handle, s.initialOrigin)
+                return g === null ? [] : [g]
+              })
+          : [],
       })
     const shared = this.authCustody.selfPrincipals.sharedPrincipalAddressedBy(
       runKey,
