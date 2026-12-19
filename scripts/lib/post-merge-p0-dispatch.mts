@@ -61,7 +61,7 @@
  * already-owned fix-forward stops being superseded even though no new `p0_claimed` follows. Absent file = no rules; a
  * malformed file fails closed to no rules with one warning; a rule past its `until` does not apply.
  */
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import {
   appendFileSync,
   existsSync,
@@ -81,6 +81,7 @@ import {
 } from './post-merge-review-p0.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { VERBOSE_ENV } from './kovo-dispatch-compact-output.mts'
+import { gitOut } from './merge-infra-git.mts'
 import { safeKillGroupNote } from './merge-infra-safe-kill.mts'
 import { appendMergeLogClock } from './merge-log-clock.mts'
 import {
@@ -750,15 +751,10 @@ export function closeLandedFixes(
   },
   say: (m: string) => void,
 ): Array<{ id: string; by: string }> {
-  const r = spawnSync('git', ['log', '--format=%H%x1f%B%x1e', `${baseSha}..${headSha}`], {
-    cwd: repo,
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-  })
-  if (r.status !== 0)
-    throw new Error(`git log ${baseSha}..${headSha} failed: ${oneLine(r.stderr || '')}`)
+  // A failed log throws (MergeInfraFault, its fault kind kept): never read as "no claimed P0s".
+  const log = gitOut(repo, ['log', '--format=%H%x1f%B%x1e', `${baseSha}..${headSha}`], process.env)
   const bindings = new Map<string, { by: string; via: CloseVia }>()
-  for (const entry of r.stdout.split('\x1e')) {
+  for (const entry of log.split('\x1e')) {
     const [sha, body] = entry.trim().split('\x1f')
     if (!sha || !body) continue
     for (const id of claimedP0IdsOfMessage(body))

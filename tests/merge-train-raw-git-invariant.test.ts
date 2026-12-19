@@ -34,18 +34,25 @@ test('a raw spawnSync of git in a merge-train module is a violation naming the f
   assert.match(v[0]!, /^scripts\/lib\/merge-train-sibling-rebase\.mts:3: raw `spawnSync\('git'/)
 })
 
-test('every scripts/lib/merge-train-*.mts is guarded (a new module too); other files are not', t => {
+test('every guarded prefix family under scripts/lib is guarded (a new module too); other files are not', t => {
   const raw = "spawnSync('git', ['status'])\n"
   const v = check(t, {
     'scripts/lib/merge-train-brand-new.mts': raw,
     'scripts/lib/merge-train-queue.mjs': raw,
     'scripts/lib/merge-batch.mts': raw,
     'scripts/merge-train-cli.mts': raw,
+    'scripts/lib/post-merge-p0-brand-new.mts': raw,
+    'scripts/lib/ratchet-base-compare.ts': raw,
+    'scripts/lib/redblue-repro-gate.mts': raw,
+    'scripts/lib/post-merge-review-ledger.mts': raw,
+    'scripts/lib/pre-enqueue-check.mts': raw,
   })
-  assert.deepEqual(
-    v.map(x => x.split(':')[0]),
-    ['scripts/lib/merge-train-brand-new.mts'],
-  )
+  assert.deepEqual(v.map(x => x.split(':')[0]).sort(), [
+    'scripts/lib/merge-train-brand-new.mts',
+    'scripts/lib/post-merge-p0-brand-new.mts',
+    'scripts/lib/ratchet-base-compare.ts',
+    'scripts/lib/redblue-repro-gate.mts',
+  ])
 })
 
 test('the runner and a non-git spawn pass', t => {

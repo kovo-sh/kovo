@@ -1,24 +1,32 @@
 /**
- * Every scripts/lib/merge-train-*.mts module runs git only through scripts/lib/merge-infra-git.mts (`trainGit`,
+ * Every guarded merge-infra module (scripts/lib/merge-train-*, post-merge-p0-*, ratchet-base-compare*,
+ * redblue-repro-gate* as `.mts` / `.ts`) runs git only through scripts/lib/merge-infra-git.mts (`trainGit`,
  * `gitVerdict`, `gitOut`, `gitStepFault`, `blobAt`): a typed `exited | fault` run where only the exit codes git
  * documents as a verdict for that command are read as one. A raw `spawnSync('git', …)` / `execFileSync('git', …)` /
  * `spawn('git', …)` in a merge-train module is the bug class of four QA bug hunts in a row: any non-zero exit (missing
  * object, ENOBUFS, stale index.lock, a killed child) read as a conflict / violation / "base lacks the file" / "not an
- * ancestor" verdict. AST check on string-literal `'git'`.
+ * ancestor" verdict; the same class recurred in the ratchet base read, the P0-stall progress read and the red-blue base
+ * tree. AST check on string-literal `'git'`.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
 const LIB = 'scripts/lib'
-const PREFIX = 'merge-train-'
-const EXT = '.mts'
+/** Guarded module-name prefixes under scripts/lib (each auto-discovers its family, so a new module is covered). */
+const PREFIXES: readonly string[] = [
+  'merge-train-',
+  'post-merge-p0-',
+  'ratchet-base-compare',
+  'redblue-repro-gate',
+]
+const EXTS: readonly string[] = ['.mts', '.ts']
 
-/** Every guarded module: scripts/lib/merge-train-*.mts (auto-discovered, so a new module is covered on creation). */
+/** Every guarded module: scripts/lib/<prefix>*.{mts,ts} (auto-discovered, so a new module is covered on creation). */
 const guarded = (ctx: { exists(rel: string): boolean; list(dirRel: string): readonly string[] }) =>
   ctx.exists(LIB)
     ? ctx
         .list(LIB)
-        .filter(name => name.startsWith(PREFIX) && name.endsWith(EXT))
+        .filter(name => PREFIXES.some(p => name.startsWith(p)) && EXTS.some(e => name.endsWith(e)))
         .map(name => `${LIB}/${name}`)
     : []
 
@@ -74,7 +82,7 @@ const VIOLATING = [
 export const invariant: RepoInvariant = {
   id: 'merge-train-raw-git',
   description:
-    'scripts/lib/merge-train-*.mts run git only through scripts/lib/merge-infra-git.mts (no raw spawnSync / execFileSync / spawn of git)',
+    'scripts/lib/{merge-train-,post-merge-p0-,ratchet-base-compare,redblue-repro-gate}* run git only through scripts/lib/merge-infra-git.mts (no raw spawnSync / execFileSync / spawn of git)',
   check(ctx) {
     const out: string[] = []
     for (const file of guarded(ctx)) {
