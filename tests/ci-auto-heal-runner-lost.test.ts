@@ -51,7 +51,12 @@ function sandbox(t: TestContext, jobs: object) {
     attempt: 1,
   }
   // `--log-failed` prints nothing (the runner wrote no log); `run rerun … --failed` succeeds.
-  const replies = { list: JSON.stringify([run]), jobs: JSON.stringify(jobs), '--log-failed': '', '--failed': '' }
+  const replies = {
+    list: JSON.stringify([run]),
+    jobs: JSON.stringify(jobs),
+    '--log-failed': '',
+    '--failed': '',
+  }
   const gh = join(dir, 'fake-gh')
   const ghLog = join(dir, 'gh.log')
   writeFileSync(
@@ -74,13 +79,21 @@ function sandbox(t: TestContext, jobs: object) {
     KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
   }
   const heal = () => {
-    const r = spawnSync(process.execPath, [CI_HEAL, '--root', root, '--heal', '--max-attempts', '1', '--json'], {
-      env,
-      encoding: 'utf8',
-      timeout: 15_000,
-    })
+    const r = spawnSync(
+      process.execPath,
+      [CI_HEAL, '--root', root, '--heal', '--max-attempts', '1', '--json'],
+      {
+        env,
+        encoding: 'utf8',
+        timeout: 15_000,
+      },
+    )
     assert.equal(r.error, undefined)
-    return { code: r.status, stderr: r.stderr, json: JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}') }
+    return {
+      code: r.status,
+      stderr: r.stderr,
+      json: JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '{}'),
+    }
   }
   const events = (type: string) => {
     const log = join(state, 'ci-heal-log.jsonl')
@@ -92,15 +105,27 @@ function sandbox(t: TestContext, jobs: object) {
       .filter(e => e.type === type)
   }
   const reruns = () =>
-    (existsSync(ghLog) ? readFileSync(ghLog, 'utf8').trim().split('\n') : []).filter(a => a.startsWith('run rerun'))
-  return { heal, events, reruns, lockFile: join(state, 'main-red.lock'), dispatched: () => existsSync(dispatchLog) }
+    (existsSync(ghLog) ? readFileSync(ghLog, 'utf8').trim().split('\n') : []).filter(a =>
+      a.startsWith('run rerun'),
+    )
+  return {
+    heal,
+    events,
+    reruns,
+    lockFile: join(state, 'main-red.lock'),
+    dispatched: () => existsSync(dispatchLog),
+  }
 }
 
 it('an empty log of a lost runner yields runner_lost: one rerun, alert-only, no lock, no heal', t => {
   const sb = sandbox(t, { jobs: [{ name: 'test', conclusion: 'failure', steps: [] }] })
   const r = sb.heal()
   assert.equal(r.code, 0, r.stderr)
-  assert.deepEqual([r.json.status, r.json.reason], ['RERUN_TRANSIENT', 'runner_lost'], JSON.stringify(r.json))
+  assert.deepEqual(
+    [r.json.status, r.json.reason],
+    ['RERUN_TRANSIENT', 'runner_lost'],
+    JSON.stringify(r.json),
+  )
   assert.equal(sb.reruns().length, 1)
   assert.deepEqual(
     sb.events('rerun_transient').map(e => e.reason),

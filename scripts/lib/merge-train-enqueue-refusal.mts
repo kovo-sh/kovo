@@ -61,8 +61,17 @@ export async function settleEnqueueRefusal<O>(
     case 'same_sha_landed':
       return deps.outcome(branch, MERGE_STATUS.NOOP, 0, `sha already landed via ${refusal.holder}`)
     case 'refused':
-      await recordRepairEnqueueRefusal(deps.env, { branch, sha, stream, message: refusal.message }, deps.say)
-      return deps.outcome(branch, MERGE_STATUS.DROPPED, 1, `repair enqueue refused: ${refusal.message}`)
+      await recordRepairEnqueueRefusal(
+        deps.env,
+        { branch, sha, stream, message: refusal.message },
+        deps.say,
+      )
+      return deps.outcome(
+        branch,
+        MERGE_STATUS.DROPPED,
+        1,
+        `repair enqueue refused: ${refusal.message}`,
+      )
     default:
       return assertNever(refusal)
   }

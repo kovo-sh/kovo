@@ -108,7 +108,10 @@ test('a first enqueue of a SHA in flight on another ticket keeps and follows the
   setTimeout(() => q.markLanded(HOLDER, f.sha, { file: f.file, landedSha: f.sha }), 100)
   const r = await pending
   assert.deepEqual([r.status, r.exit], ['MERGED', 0], says.join('\n'))
-  assert.ok(says.some(l => l.includes(`MERGE_SAME_SHA_LIVE`) && l.includes(HOLDER)), says.join('\n'))
+  assert.ok(
+    says.some(l => l.includes(`MERGE_SAME_SHA_LIVE`) && l.includes(HOLDER)),
+    says.join('\n'),
+  )
   assert.equal(ticketOf(f, BRANCH), undefined, 'no second ticket for the same commit')
   assert.equal(ticketOf(f, HOLDER).state, 'landed')
   assert.deepEqual(refusals(f.env), [])
@@ -146,7 +149,17 @@ test('the enqueue CLI: a SHA already landed on another ticket exits 0 with no le
   q.dequeueReadyBatch({ file: f.file, soloSlots: 16 })
   q.markLanded(HOLDER, f.sha, { file: f.file, landedSha: f.sha })
   const cli = join(LIB, 'merge-train-queue.mjs')
-  const args = [cli, 'enqueue', '--branch', BRANCH, '--sha', f.sha, '--skip-check', '--repo', f.repo]
+  const args = [
+    cli,
+    'enqueue',
+    '--branch',
+    BRANCH,
+    '--sha',
+    f.sha,
+    '--skip-check',
+    '--repo',
+    f.repo,
+  ]
   const r = spawnSync(process.execPath, args, {
     cwd: f.repo,
     env: { ...f.env, ...GIT_ENV },
