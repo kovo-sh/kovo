@@ -1,8 +1,9 @@
 /**
  * Rung-1 guard (<5s) for two tenancy settlement diagnostic classes:
- *   a) write / delete hints never advise a formatted `victimCanary` (formatted mints bind only in read mode): write
- *      hints name the canary-less recipe (never a required canary), delete keeps the verbatim `kovo_tc_` seed pair, and
- *      read mode keeps the `{ format }` strict-field advice;
+ *   a) CFVC: a 128-bit formatted (slug) `victimCanary` binds in every mode; only a uuid (below the 128-bit seed bar)
+ *      stays read-only, so write / delete hints never advise a uuid: write hints name the canary-less recipe (never a
+ *      required canary), delete names the seed pair with slug / email / httpsUrl strict formats, and read mode keeps
+ *      the `{ format }` strict-field advice;
  *   b) a minted `mutationCanary` sent on a non-probe exchange is named hop-by-hop, the kernel rejection intact (0 FP);
  *   d) a `mutationCanary` planted on `victimSetup` with no `victimCanary` names the `kind: 'owner'` fix, and a
  *      `canary_reflected_from_request` rejection carries its two-line recovery (the kernel rejection intact).
@@ -106,20 +107,26 @@ const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   ...over,
 })
 
+const UUID = '3f9a1c7e-5b2d-4086-a1e9-c3b75d20f4e8'
+const UUID_ADVICE = /format:\s*["']uuid/
+
 describe('a) formatted victimCanary hints follow the settlement mode', () => {
-  it('write / delete never advise { format }; read keeps it', () => {
+  it('write / delete never advise a uuid (below the seed bar); read keeps { format }', () => {
     const formatted: ProveCanaryMint[] = [
-      { handle: 'abc-slug', kind: 'victimCanary', plaintext: 'abc-slug', format: 'slug' },
+      { handle: UUID, kind: 'victimCanary', plaintext: UUID, format: 'uuid' },
     ]
-    const sent = [ex({ roleTag: 'victimSetup', usedHandles: ['abc-slug'] })]
+    const sent = [ex({ roleTag: 'victimSetup', usedHandles: [UUID] })]
     for (const mode of ['write', 'delete'] as const) {
       const out = missingVictimCanaryDiagnostic(formatted, sent, mode)
       assert.equal(out.reasonCode, 'missing_host_victim_canary', mode)
-      assert.doesNotMatch(out.hint, FORMAT_ADVICE, mode)
-      assert.match(out.hint, new RegExp(`formatted victimCanary never binds in ${mode} mode`))
-      const seedPair = /verbatim kovo\.mint\("victimCanary"\) \/ kovo\.mint\("mutationCanary"\)/
-      if (mode === 'delete') assert.match(out.hint, seedPair)
-      else {
+      assert.doesNotMatch(out.hint, UUID_ADVICE, mode)
+      assert.match(out.hint, new RegExp(`uuid victimCanary never binds in ${mode} mode`))
+      const seedPair = /kovo\.mint\("victimCanary"\) \/ kovo\.mint\("mutationCanary"\)/
+      if (mode === 'delete') {
+        assert.match(out.hint, seedPair)
+        assert.match(out.hint, /\{ format: "slug" \| "email" \| "httpsUrl" \}/)
+      } else {
+        assert.doesNotMatch(out.hint, FORMAT_ADVICE, mode)
         assert.doesNotMatch(out.hint, seedPair)
         assert.match(
           out.hint,
@@ -136,12 +143,12 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
     for (const exchanges of [unsent, rejected]) {
       const w = missingVictimCanaryDiagnostic(seed, exchanges, 'write')
       assert.doesNotMatch(w.hint, FORMAT_ADVICE, w.reasonCode)
-      assert.match(w.hint, /formatted \{ format \} mints are read-only/, w.reasonCode)
+      assert.match(w.hint, /write-mode proofs need no canary/, w.reasonCode)
       assert.match(missingVictimCanaryDiagnostic(seed, exchanges, 'read').hint, FORMAT_ADVICE)
     }
   })
 
-  it('loopback: a 2xx write with a formatted mint gets the read-only diagnostic, not a hint loop', async () => {
+  it('loopback: a 2xx write with a formatted slug binds it as the seed: only the mutationCanary is left', async () => {
     const { prove } = await harness()
     const script = `
       const slug = kovo.mint('victimCanary', { format: 'slug' });
@@ -150,7 +157,7 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
     `
     const out = await prove(script, 'write')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_mutation_canary', JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', FORMAT_ADVICE)
   })
 })

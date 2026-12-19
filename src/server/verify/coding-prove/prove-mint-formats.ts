@@ -10,14 +10,17 @@
  *   - `uuid`  — the secret laid out as an RFC 9562 v4 UUID (the version + variant nibbles fix 6 bits: 122 random);
  *   - `httpsUrl` / `url` — `https://<hex>.kovo-mint.invalid/cb` (a reserved, never-resolvable host).
  * Formatted mints are self-substituting (handle === plaintext), so the value the script sends is byte-identical to the
- * value a readback echoes (exact leaf equality holds). They carry no kernel seed prefix, so tenancy settlement binds a
- * formatted victimCanary only as an explicit `victim_baseline_id` host mint (`formattedVictimBinding`), never as a
- * `victim_seed` entry.
+ * value a readback echoes (exact leaf equality holds). They carry no kernel seed prefix: a formatted mint's ledger
+ * record carries its host draw ({@link formattedDrawOf}) instead, so a 128-bit slug / email / httpsUrl victimCanary
+ * settles as a `victim_seed` in every mode ({@link isSeedVictimMint}); a v4 uuid stays a read-mode baseline id.
  */
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import {
+  admitsSeedCanary,
+  formattedCanaryFormatOf,
   formattedDrawRandomBits,
   MINT_DOMAIN,
+  type HostCanaryDraw,
 } from '../../kernel/support/formatted-canary-custody.ts'
 import {
   FORMATTED_CANARY_ENTROPY_BAR_BITS,
@@ -148,4 +151,33 @@ export function shapeCanaryFormat(format: ProveCanaryFormat, hex: string): strin
       throw new Error(`unhandled canary format ${String(unreachable)}`)
     }
   }
+}
+
+/** The mint fields a ledger draw reads (`ProveCanaryMint`; structural, so this module imports no choreography type). */
+interface CanaryMintDrawFields {
+  readonly kind: string
+  readonly plaintext: string
+  readonly format?: ProveCanaryFormat
+}
+
+/** CFVC: the host draw a formatted mint's ledger record attests (its exact layout); a default seed carries none. */
+export function formattedDrawOf(c: CanaryMintDrawFields): HostCanaryDraw | null {
+  const format = c.format ? formattedCanaryFormatOf(c.plaintext) : null
+  return format ? { kind: 'formatted_mint', format } : null
+}
+
+/**
+ * A victim mint that settles as a `victim_seed` in every mode: a default `kovo_tc_` seed (the kernel judges its entropy
+ * verbatim), or a formatted mint whose host draw clears the kernel's own seed bar (`admitsSeedCanary`: a 128-bit
+ * `slug` / `email` / `httpsUrl`). A v4 `uuid` (122 random bits) never does, so it binds only as a read-mode baseline id
+ * (`formattedVictimBinding`).
+ */
+export function isSeedVictimMint(c: CanaryMintDrawFields): boolean {
+  if (c.kind !== 'victimCanary') return false
+  if (c.format === undefined) return true
+  const draw = formattedDrawOf(c)
+  return (
+    draw !== null &&
+    admitsSeedCanary(c.plaintext, { canary: c.plaintext, purpose: 'victim_seed', draw })
+  )
 }

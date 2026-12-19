@@ -90,10 +90,10 @@ function kernelExchange(
   }
 }
 
-/** The ONE unformatted host victim mint a plant's wire request used (none or several: unbound). */
+/** The ONE host victim mint (default seed or formatted secret) a plant's wire request used (none or several: unbound). */
 function plantCanaryOf(state: RoundState, plant: RecordedProveExchange): Bound<string> {
   const used = state.canaries.filter(
-    c => c.kind === 'victimCanary' && !c.format && plant.usedHandles.includes(c.handle),
+    c => c.kind === 'victimCanary' && plant.usedHandles.includes(c.handle),
   )
   if (used.length !== 1)
     return gap(

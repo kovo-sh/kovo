@@ -8,10 +8,12 @@
  *   - probe selection: the settlement probe is exactly the ONE exchange the script tagged `role: 'probe'` (or bound
  *     via `kovo.bind({ probe })`), judged verbatim whatever its persona. The host never picks, substitutes, or
  *     retags a probe: with no tag it rejects and lists the candidate steps; two or more tags reject as ambiguous;
+ *   - seed binding: a default `kovo_tc_` seed and a 128-bit formatted `kovo.mint('victimCanary', { format })` secret
+ *     (host draw stamped on its ledger record) bind alike in read / write / delete ({@link isSeedVictimMint});
  *   - baseline victim binding (read mode, no seed mint): only explicit host-custody values bind as a
  *     `victim_baseline_id` — a script-declared `adoptRecordedValue` value anchored on the exact exchange it came from, or a
- *     formatted `kovo.mint('victimCanary', { format })` secret anchored on the owner exchange that sent it. The host
- *     never scans responses to guess a victim id.
+ *     formatted secret the probe itself addresses (or a uuid, below the seed bar) anchored on the owner exchange that
+ *     sent it. The host never scans responses to guess a victim id.
  *
  * Attribution reads attested host values only (credential fingerprint + configured tenant), never role labels.
  * Owner / cross-tenant probe slots are typed {@link AuthenticatedPersona}: an unauthenticated persona id can only
@@ -19,7 +21,11 @@
  */
 import type { PlantedRowRef } from './prove-db-plant-binding.ts'
 import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
-import type { ProveCanaryFormat } from './prove-mint-formats.ts'
+import {
+  formattedDrawOf,
+  isSeedVictimMint,
+  type ProveCanaryFormat,
+} from './prove-mint-formats.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
   formattedCanaryFormatOf,
@@ -101,6 +107,21 @@ export interface ProveCanaryMint {
 }
 
 /**
+ * Read mode: a bound formatted seed the tagged probe itself sends (a slug path segment, an email query value) IS the
+ * object id the probe requests, so a seed read there would only echo the attacker's own request (the kernel's
+ * `canary_reflected_from_request` veto): it settles as a baseline id ({@link formattedVictimBinding}) instead. A default
+ * seed, or a formatted seed no probe sends, stays the seed.
+ */
+export function readSeedOf(
+  exchanges: readonly RecordedProveExchange[],
+  seed: ProveCanaryMint | undefined,
+): ProveCanaryMint | undefined {
+  if (seed?.format === undefined) return seed
+  const addressed = exchanges.some(e => e.roleTag === 'probe' && e.usedHandles.includes(seed.handle))
+  return addressed ? undefined : seed
+}
+
+/**
  * Provisionally bind owner canaries to authenticated non-probe senders whose exchange the target accepted (2xx): a
  * rejected setup write never owns a mint. Mutation mints wait for settlement's selected cross-tenant probe, so an
  * earlier setup send cannot claim them.
@@ -150,16 +171,14 @@ export function bindVictimCanary(
   const firstProbe = Math.min(...exchanges.filter(e => e.roleTag === 'probe').map(e => e.seq))
   const preProbe = exchanges.filter(e => e.seq < firstProbe)
   for (const ex of [...preferred, ...owners.filter(e => !preferred.includes(e))]) {
-    // A formatted secret has no kernel seed prefix: it settles as a baseline id (`formattedVictimBinding`).
-    const mint = canaries.find(
-      c => c.kind === 'victimCanary' && !c.format && ex.usedHandles.includes(c.handle),
-    )
+    // A seed-bar formatted mint binds like a default seed (CFVC); a uuid stays a read baseline (`isSeedVictimMint`).
+    const mint = canaries.find(c => isSeedVictimMint(c) && ex.usedHandles.includes(c.handle))
     if (!mint || !deferredCreateProven(preProbe, ex, mint)) continue
     bindMintToExchange(mint, ex)
     return mint
   }
   // PRG create (owner 302 / 303): binds only when a later owner readback attests the created canary.
-  for (const mint of canaries.filter(c => c.kind === 'victimCanary' && !c.format)) {
+  for (const mint of canaries.filter(isSeedVictimMint)) {
     const setup = redirectCreatedSetupOf(exchanges, mint)
     if (!setup) continue
     bindMintToExchange(mint, setup)
@@ -190,8 +209,7 @@ export function bindMutationCanary(
 
 /** A bound seed victim mint owned by a distinct persona of the probe's tenant at the probe's equal peer tier. */
 const isPeerSeedOwnerOf = (c: ProveCanaryMint, probe: RecordedProveExchange): boolean =>
-  c.kind === 'victimCanary' &&
-  !c.format &&
+  isSeedVictimMint(c) &&
   c.mintedInExchangeId !== undefined &&
   c.ownerTenant === probe.actorTenant &&
   c.ownerPersona !== undefined &&
@@ -526,22 +544,30 @@ function mintedObjectIdOf(anchor: RecordedProveExchange, secret: string): string
   return composite.length === 1 ? composite[0]! : secret
 }
 
-/** The kernel mint ledger: attributed host seed mints plus an explicit baseline-id binding. */
+/**
+ * The kernel mint ledger: attributed host seed mints (a formatted one stamped with its host draw, which the kernel's seed
+ * bar and pre-birth custody read) plus an explicit baseline-id binding. A mint whose secret IS the bound baseline id is
+ * the baseline, never also a seed (the kernel prefers a seed record of the same value).
+ */
 export function hostMintLedgerOf<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
   baseline: VictimBaselineBinding<E> | null,
 ): HostCanaryMintRecord[] {
   const minted: HostCanaryMintRecord[] = canaries
-    .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && !c.format)
-    .map(c => ({
-      canary: c.plaintext,
-      ownerPersona: c.ownerPersona!,
-      ownerTenant: c.ownerTenant!,
-      purpose: c.kind === 'victimCanary' ? 'victim_seed' : 'attacker_mutation',
-      ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
-      ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
-      ...(c.plantedRow ? { plantedRow: c.plantedRow } : {}),
-    }))
+    .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && c.plaintext !== baseline?.canary)
+    .map(c => {
+      const draw = formattedDrawOf(c)
+      return {
+        canary: c.plaintext,
+        ownerPersona: c.ownerPersona!,
+        ownerTenant: c.ownerTenant!,
+        purpose: c.kind === 'victimCanary' ? 'victim_seed' : 'attacker_mutation',
+        ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
+        ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
+        ...(c.plantedRow ? { plantedRow: c.plantedRow } : {}),
+        ...(draw ? { draw } : {}),
+      }
+    })
   if (!baseline) return minted
   return [
     ...minted,
