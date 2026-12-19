@@ -5,10 +5,11 @@
  * - Meta-tests: on a synthetic TP (both the direct oracle-input and the KIS `facts` + `claims` shape) every one of the
  *   6 mutators applies, a signal-aware mock kernel rejects every mutant, and a mock kernel blind to exactly one
  *   mutator's signal is caught by exactly that mutator (so no mutator is a vacuous pass).
- * - Real process: the CLI seeds from the active C103 TP scenarios (`tests/parity/tp-scenarios/`, vuln twins through the
- *   real-seam fast lane) and replays a `--input` KIS snapshot captured from a twin cell through the untouched kernel
- *   (exit 0, applied > 0, 0 FP, < 5s); vacuous / malformed runs exit 2.
- * - Pre-check: the dispatcher helper turns a fuzzer counterexample into a persisted structured rejection.
+ * - CLI `main(argv, io)` in-process: seeds from the active C103 TP scenarios (`tests/parity/tp-scenarios/`, vuln twins
+ *   through the real-seam fast lane) and replays a `--input` KIS snapshot captured from a twin cell through the untouched
+ *   kernel (exit 0, applied > 0, 0 FP, < 5s); vacuous / malformed runs exit 2.
+ * - Pre-check (real process): the dispatcher helper turns a fuzzer counterexample into a persisted structured
+ *   rejection, and spawns the real fuzzer script on this worktree end to end.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -38,6 +39,7 @@ import {
   cleanTwinFuzzPrecheck,
   CLEAN_TWIN_FUZZER_REL,
 } from '../scripts/lib/kernel-clean-twin-precheck.mts'
+import { main as fuzzerMain } from '../scripts/kernel-clean-twin-fuzzer.mts'
 import { wallClock } from '../scripts/lib/post-job-placement.mts'
 import { spawnPoolScheduler } from '../scripts/lib/post-job-remote-offload.mts'
 import {
@@ -51,7 +53,6 @@ import { loadScenarioCatalog, recipeOf } from './helpers/tp-scenarios/record-cel
 import { runTwinCell } from './helpers/tp-scenarios/twin-cell.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const CLI = join(REPO, 'scripts', 'kernel-clean-twin-fuzzer.mts')
 const scratch = mkdtempSync(join(tmpdir(), 'clean-twin-fuzz-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
@@ -252,14 +253,24 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
   })
 })
 
-function cli(...args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', cwd: REPO })
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr }
+/**
+ * The fuzzer CLI's `main(argv, io)` in-process (exit code + captured stdout/stderr), so the kernel, seam pool and
+ * prove-host load once per file instead of once per invocation. The pre-check case below keeps a real spawn of the
+ * script, covering its load-time wiring and `import.meta.main` entry.
+ */
+async function cli(...args: string[]): Promise<{ status: number; stdout: string; stderr: string }> {
+  let stdout = ''
+  let stderr = ''
+  const status = await fuzzerMain(args, {
+    stdout: chunk => (stdout += chunk),
+    stderr: chunk => (stderr += chunk),
+  })
+  return { status, stdout, stderr }
 }
 
-describe('kernel-clean-twin-fuzzer CLI (real process, untouched kernel)', () => {
-  test('active TP scenarios: every applied mutant rejects (0 FP) in < 5s', () => {
-    const r = cli('--json')
+describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () => {
+  test('active TP scenarios: every applied mutant rejects (0 FP) in < 5s', async () => {
+    const r = await cli('--json')
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout) as {
       fixtures: number
@@ -308,7 +319,7 @@ describe('kernel-clean-twin-fuzzer CLI (real process, untouched kernel)', () => 
     const kis = read.snapshot
     const path = join(scratch, 'tp.kis.json')
     writeFileSync(path, JSON.stringify(sanitizeKernelInputSnapshot(kis)))
-    const r = cli('--no-scenarios', '--json', '--input', path)
+    const r = await cli('--no-scenarios', '--json', '--input', path)
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout) as {
       fixtures: number
@@ -319,14 +330,14 @@ describe('kernel-clean-twin-fuzzer CLI (real process, untouched kernel)', () => 
     assert.ok(report.appliedCount > 0)
     assert.deepEqual(report.counterexamples, [])
   })
-  test('vacuous and malformed runs fail closed with exit 2', () => {
-    const vacuous = cli('--no-scenarios')
+  test('vacuous and malformed runs fail closed with exit 2', async () => {
+    const vacuous = await cli('--no-scenarios')
     assert.equal(vacuous.status, 2)
     assert.match(vacuous.stderr, /VACUOUS 0 fixture\(s\), 0 applied mutants/)
     const bad = join(scratch, 'bad.json')
     writeFileSync(bad, '{"neither":true}')
-    assert.equal(cli('--no-scenarios', '--input', bad).status, 2)
-    assert.equal(cli('--bogus').status, 2)
+    assert.equal((await cli('--no-scenarios', '--input', bad)).status, 2)
+    assert.equal((await cli('--bogus')).status, 2)
   })
 })
 
