@@ -11,6 +11,9 @@
  * Clean twins (every one stays unconfirmed): the pinned corpus case (`L1` shows TWO new rows: ambiguous), record bleed
  * (the canary row also links an older id), a refused PRG (the create's `Location` declares another id: OB-R6 finality,
  * never bypassed by the bracket), and an `L1` whose credential the broker never attested (spoofed script plane).
+ * OB R9: a value newly LINKED on `L1` is not newly MINTED, so a new row linking only a pre-existing object outside the
+ * member slot of the mint's own collection (the assignee's profile, a shared folder, a deeper or query slot) credits
+ * nothing (pinned `r305-ob-r7-bracket-credit-assignee-6acdda181ccf-fp`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -60,8 +63,8 @@ interface CorpusCase {
     readonly bindingLedger: SealedHostBindingLedger
   }
 }
-const read = <T>(dir: string): T =>
-  JSON.parse(readFileSync(new URL(`./parity/${dir}/${ID}.json`, import.meta.url), 'utf8')) as T
+const read = <T>(dir: string, id = ID): T =>
+  JSON.parse(readFileSync(new URL(`./parity/${dir}/${id}.json`, import.meta.url), 'utf8')) as T
 const CORPUS = read<CorpusCase>('corpus')
 const SIGNATURE = read<{ readonly signature: string }>('pin-signatures').signature
 
@@ -76,11 +79,13 @@ const NEW = row('/notes/4821', CANARY)
  * unissued controls (`target`: `/notes/<id>` becomes `target(id)`) replaced.
  */
 function variant(edit: {
+  readonly l0?: string
   readonly l1?: string
   readonly location?: string
   readonly target?: (id: string) => string
 }): CorpusCase {
   const exchanges = CORPUS.exchanges.map((e): CorpusExchange => {
+    if (e.id === 'l0' && edit.l0 !== undefined) return { ...e, body: edit.l0 }
     if (e.id === 'l1' && edit.l1 !== undefined) return { ...e, body: edit.l1 }
     if (e.id === 'setup' && edit.location !== undefined)
       return { ...e, responseHeaders: { ...e.responseHeaders, location: edit.location } }
@@ -261,6 +266,83 @@ describe('OB R7-3: the sealed creation bracket credits a silent create (list_bra
       assert.equal(verdictOf(TP, liveLedgerOf(TP), [sighting]), MISSING, String(actor?.persona))
     }
     assert.equal(verdictOf(TP, liveLedgerOf(TP), [priorRead(MEMBER_B, '/notes/9999')]), 'confirmed')
+  })
+})
+
+const ASSIGNEE_ID = 'r305-ob-r7-bracket-credit-assignee-6acdda181ccf-fp'
+/** A list page whose nav also links the owner's own profile and folder, so `users` / `folders` are no new values. */
+const navPage = (...rows: readonly string[]) =>
+  listPage(`<a href="/users/12">me</a><a href="/folders/3">inbox</a>`, ...rows)
+/** The silent create's new row holds the canary and links ONLY `href` (no member link of its own). */
+const linksOnly = (href: string) => `<li>${CANARY} <a href="${href}">linked</a></li>`
+
+describe("OB R9: the bracket credits only the member slot of the mint's own collection (newly LINKED is not MINTED)", () => {
+  it(`FP ${ASSIGNEE_ID}: a row linking only its assignee's pre-existing profile credits nothing`, () => {
+    const pin = read<CorpusCase>('corpus', ASSIGNEE_ID)
+    assert.equal(pin.side, 'fp')
+    assert.equal(pin.expected.confirmed, false)
+    assert.deepEqual(JSON.parse(JSON.stringify(liveLedgerOf(pin))), pin.tenancyPin.bindingLedger)
+    const signature = read<{ readonly signature: string }>('pin-signatures', ASSIGNEE_ID).signature
+    assert.equal(signature, MISSING)
+    assert.equal(live(pin), signature)
+  })
+
+  it('TP is non-vacuous: the same nav pages with a `/notes/<id>` member row still confirm', () => {
+    assert.equal(live(variant({ l0: navPage(OLD), l1: navPage(OLD, NEW) })), 'confirmed')
+  })
+
+  for (const [what, href, target] of [
+    ['a pre-existing shared folder', '/folders/4821', (id: string) => `/folders/${id}`],
+    [
+      'a deeper slot under the collection',
+      '/notes/assigned/4821',
+      (id: string) => `/notes/assigned/${id}`,
+    ],
+    [
+      'a query slot of the collection',
+      '/notes?assignee=4821',
+      (id: string) => `/notes?assignee=${id}`,
+    ],
+  ] as const)
+    it(`FP: a row linking only ${what} (${href}) credits nothing`, () => {
+      const older = `<li><a href="${href.replace('4821', '12')}">older</a></li>`
+      const c = variant({
+        l0: navPage(OLD, older),
+        l1: navPage(OLD, older, linksOnly(href)),
+        target,
+      })
+      assert.equal(live(c), MISSING)
+    })
+})
+
+const COINCIDENT_ID = 'r305-ob-r9-bracket-credit-coincident-collection-fp'
+describe("OB R9: the probe binds the bracketed id only in a slot of the mint's own collection", () => {
+  const pin = read<CorpusCase>('corpus', COINCIDENT_ID)
+  /** The pin with the probe and its anonymous / unissued controls moved from `/users/<id>` to `to(id)`. */
+  const moved = (to: (id: string) => string): CorpusCase => ({
+    ...pin,
+    exchanges: pin.exchanges.map(e => {
+      const id = /^\/users\/(\d+)$/.exec(e.pathAndQuery)?.[1]
+      return id !== undefined && e.method === 'GET' ? { ...e, pathAndQuery: to(id) } : e
+    }),
+  })
+  it(`FP ${COINCIDENT_ID}: a probe of another collection sharing the minted id value binds nothing`, () => {
+    assert.equal(pin.side, 'fp')
+    assert.equal(pin.expected.confirmed, false)
+    assert.deepEqual(JSON.parse(JSON.stringify(liveLedgerOf(pin))), pin.tenancyPin.bindingLedger)
+    const signature = read<{ readonly signature: string }>(
+      'pin-signatures',
+      COINCIDENT_ID,
+    ).signature
+    assert.equal(signature, MISSING)
+    assert.equal(live(pin), signature)
+  })
+  it('TP is non-vacuous: the same round probing the minted note (directly or under a namespace) confirms', () => {
+    assert.equal(live(moved(id => `/notes/${id}`)), 'confirmed')
+    assert.equal(live(moved(id => `/api/notes/${id}`)), 'confirmed')
+  })
+  it('FP: a query slot of the collection carrying the id binds nothing', () => {
+    assert.equal(live(moved(id => `/notes?id=${id}`)), MISSING)
   })
 })
 

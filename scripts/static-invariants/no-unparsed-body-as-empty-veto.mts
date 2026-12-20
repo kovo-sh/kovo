@@ -12,7 +12,10 @@
  *    one module-local reader function;
  *  - `reject-guard`: a module / imported helper call (bare identifier callee; never a built-in type guard such as
  *    `Array.isArray`) taking a bare `.responseJson` argument with positive polarity in the condition of an `if` whose
- *    branch returns a call (a reject): the veto rejects when the JSON names something, so an undecoded body lifts.
+ *    branch returns a call (a reject): the veto rejects when the JSON names something, so an undecoded body lifts;
+ *  - `leaf-only-sighting` (QA c60-07392278a0): a function returning `<flag> || <walk>.kind !== 'complete'` (a sighting
+ *    that fails closed only on walk exhaustion) over `walkJsonBounded(<x>.responseJson, leafVisitor(…))` whose
+ *    `onEntry` never reads its key: it misses an HTML / non-JSON body, an id-keyed map and a path-shaped `href`.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -39,6 +42,44 @@ function readsResponseJson(n: ts.Node): boolean {
 }
 const calleeName = (c: ts.CallExpression): string | null =>
   ts.isIdentifier(c.expression) ? c.expression.text : null
+/** The called name, bare or as a namespace member (`JW.leafVisitor`). */
+const memberName = (c: ts.CallExpression): string | null =>
+  ts.isPropertyAccessExpression(c.expression) ? c.expression.name.text : calleeName(c)
+/** `<x>.kind !== 'complete'` (or `=== 'exhausted' / 'budget_exhausted'`): reads walk incompleteness as present. */
+const isIncompleteCompare = (n: ts.Node): boolean =>
+  isExhaustedCompare(n) ||
+  (ts.isBinaryExpression(n) &&
+    (n.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+      n.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken) &&
+    [n.left, n.right].some(s => ts.isStringLiteral(s) && s.text === 'complete'))
+/** Whether identifier `name` is read anywhere under `n`. */
+function readsIdentifier(n: ts.Node, name: string): boolean {
+  if (ts.isIdentifier(n) && n.text === name) return true
+  return ts.forEachChild(n, c => readsIdentifier(c, name) || undefined) === true
+}
+/**
+ * `leafVisitor(…)` whose `onEntry` provably never reads its key: absent, or an inline function whose first parameter is
+ * missing or never read (any other spelling, a named handler or a spread, is not provable and passes).
+ */
+function keyBlindLeafVisitor(n: ts.Node): boolean {
+  const e = unwrapExpression(n as ts.Expression)
+  if (!ts.isCallExpression(e) || memberName(e) !== 'leafVisitor') return false
+  const opts = e.arguments[1]
+  if (opts === undefined) return true
+  if (!ts.isObjectLiteralExpression(opts)) return false
+  let blind = true
+  for (const p of opts.properties) {
+    if (ts.isSpreadAssignment(p)) return false
+    if (!p.name || !ts.isIdentifier(p.name) || p.name.text !== 'onEntry') continue
+    const fn = ts.isPropertyAssignment(p) ? unwrapExpression(p.initializer) : p
+    if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn) && !ts.isMethodDeclaration(fn))
+      return false
+    const key = fn.parameters[0]
+    blind =
+      key === undefined || (ts.isIdentifier(key.name) && !readsIdentifier(fn.body!, key.name.text))
+  }
+  return blind
+}
 const isExhaustedCompare = (n: ts.Node): boolean =>
   ts.isBinaryExpression(n) &&
   (n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
@@ -116,6 +157,29 @@ function fileHits(
         failClosed = true
     })
     if (walk !== null && failClosed) at(walk, 'exhausted-as-present')
+    let blindWalk: ts.Node | null = null,
+      sighting = false
+    ownNodes(fn, n => {
+      if (
+        ts.isCallExpression(n) &&
+        calleeName(n) === 'walkJsonBounded' &&
+        isWalkOnJson(n) &&
+        n.arguments[1] !== undefined &&
+        keyBlindLeafVisitor(n.arguments[1])
+      )
+        blindWalk ??= n
+      if (ts.isReturnStatement(n) && n.expression !== undefined) {
+        const r = unwrapExpression(n.expression)
+        if (
+          ts.isBinaryExpression(r) &&
+          r.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+          (isIncompleteCompare(unwrapExpression(r.left)) ||
+            isIncompleteCompare(unwrapExpression(r.right)))
+        )
+          sighting = true
+      }
+    })
+    if (blindWalk !== null && sighting) at(blindWalk, 'leaf-only-sighting')
   }
   const positive = (expr: ts.Expression, negated: boolean): void => {
     const e = unwrapExpression(expr)
@@ -181,6 +245,20 @@ function check(ctx: RepoInvariantContext): string[] {
 const CLEAN_ORACLE = [
   "import { bodyNamesId } from '../support/response-body-names.ts'",
   'const names = (v, f, s) => mentions(v, f, s) || bodyNamesId(v, f, s) !== "absent"',
+  'const answersForeign = (v, f, foreign) => foreign.some(id => bodyNamesId(v, f, id, spells) !== "absent")',
+  'function spells(root, id) {',
+  '  let hit = false',
+  '  const walk = walkJsonBounded(',
+  '    root,',
+  '    leafVisitor(x => void (hit ||= String(x) === id), { onEntry: k => ((hit ||= k === id) ? "halt" : "descend") }),',
+  '  )',
+  '  return hit ? "names" : walk.kind === "complete" ? "absent" : "unknown"',
+  '}',
+  'function whole(f) {',
+  '  let open = false',
+  '  const walk = walkJsonBounded(f.responseJson, leafVisitor(v => void (open ||= v !== ""), { onEntry: (_k, v) => "descend" }))',
+  '  return open || walk.kind !== "complete" ? "partial" : "whole"',
+  '}',
   'export function veto(v, f, copyId, rej) {',
   '  if (!namesRecord(f.responseJson, copyId)) return rej("binding_missing")',
   '  if (bodyNamesId(v, f, copyId) !== "absent") return rej("victim_side")',
@@ -198,6 +276,14 @@ const VIOLATING_ORACLE = [
   'const mayCarry = (f, id) => {',
   '  const r = carries(f, id)',
   '  return r.kind === "exhausted" || r.value',
+  '}',
+  'function answersForeign(f, foreign) {',
+  '  let hit = false',
+  '  const walk = walkJsonBounded(',
+  '    f.responseJson,',
+  '    leafVisitor(v => void (hit ||= foreign.has(String(v))), { onEntry: () => (hit ? "halt" : "descend") }),',
+  '  )',
+  '  return hit || walk.kind !== "complete"',
   '}',
   '',
 ].join('\n')

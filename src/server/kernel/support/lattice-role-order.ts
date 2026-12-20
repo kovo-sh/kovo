@@ -13,8 +13,10 @@
  * Callers fail closed on `refuted` and `unobserved`; only `dominated` is a behavioral `below` witness.
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
+import type { FactCustodyView } from '../evidence-view/custody-view.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { basePath, queryValues } from './resource-identity.ts'
+import { bodyNamesId, type BodyNaming } from './response-body-names.ts'
 import {
   assessCapabilityCounter,
   assessCapabilityDominance,
@@ -22,9 +24,9 @@ import {
   classifyCapabilityOutcome,
   exactKey,
   unobservedCapabilityLattice,
-  type CapabilityFact,
   type CapabilityLattice,
   type CapabilityLatticeOverflow,
+  type SealedCapabilityFact,
 } from './capability-lattice.ts'
 
 export type LatticeRoleOrder =
@@ -97,37 +99,67 @@ function addressTokens(pathAndQuery: string, side: 'cell' | 'probe'): ReadonlySe
   return out
 }
 
+/** Whitespace between the runs of one JSON string. */
+const RUN_SPLIT_RE = /\s+/ // @syntactic-regex: whitespace run delimiter
+
 /**
- * WRU-K4c r2: whether served `f` answers about an object its request addresses that the probe never addresses: some
- * address value of `f` absent from `probeAddress` is spelled back exactly by a scalar response leaf (a walk that could
- * not see the whole body counts: fail closed). The inferior's denial on such a cell may be that unrelated object's own
- * ACL (a per-user inbox served to its holder alone), never a role boundary over the probe.
+ * c60-07392278a0: a JSON scalar or object key spells `id` when its trimmed text is `id`, or when `id` is an address
+ * token ({@link addressTokens}, over-inclusive `cell` side) of one of its path-shaped runs (whitespace-free, holding
+ * `/`): a HAL `href` `/api/users/u-1`, a `self` URL, raw and percent-decoded.
  */
-function answersForeignObject(f: CapabilityFact, probeAddress: ReadonlySet<string>): boolean {
-  const foreign = new Set(
-    [...addressTokens(f.pathAndQuery, 'cell')].filter(v => !probeAddress.has(v)),
-  )
-  if (foreign.size === 0) return false
+function spellsId(text: string, id: string): boolean {
+  const t = text.trim()
+  if (t === id) return true
+  for (const run of t.split(RUN_SPLIT_RE))
+    if (run.includes('/') && addressTokens(run, 'cell').has(id)) return true
+  return false
+}
+
+/**
+ * c60-07392278a0: `bodyNamesId`'s decoded-JSON reader for a foreign address value: a scalar leaf or an object key (an
+ * id-keyed map) spelling it; a walk past the registered ceiling is `unknown`.
+ */
+function jsonSpellsId(root: unknown, id: string): BodyNaming {
   let hit = false
   const walk = walkJsonBounded(
-    f.responseJson,
-    leafVisitor(v => void (hit ||= typeof v !== 'boolean' && foreign.has(String(v).trim())), {
-      onEntry: () => (hit ? 'halt' : 'descend'),
+    root,
+    leafVisitor(v => void (hit ||= typeof v !== 'boolean' && spellsId(String(v), id)), {
+      onEntry: k => ((hit ||= spellsId(k, id)) ? 'halt' : 'descend'),
     }),
   )
-  return hit || walk.kind !== 'complete'
+  return hit ? 'names' : walk.kind === 'complete' ? 'absent' : 'unknown'
+}
+
+/**
+ * WRU-K4c r2: whether served `f` answers about an object its request addresses that the probe never addresses: some
+ * address value of `f` absent from `probeAddress` is named by its response body on any plane (c60-07392278a0: read
+ * through `bodyNamesId` over custody view `cv`: a decoded JSON leaf, object key or path-shaped href token, or the
+ * complete sealed raw text of an HTML / non-JSON body). Anything short of a proven `absent` (a cut, lossy or unsealed
+ * body, a walk past the ceiling, no custody view) counts: fail closed. The inferior's denial on such a cell may be that
+ * unrelated object's own ACL (a per-user inbox served to its holder alone), never a role boundary over the probe.
+ */
+function answersForeignObject(
+  f: SealedCapabilityFact,
+  probeAddress: ReadonlySet<string>,
+  cv: FactCustodyView | null,
+): boolean {
+  const foreign = [...addressTokens(f.pathAndQuery, 'cell')].filter(v => !probeAddress.has(v))
+  if (foreign.length === 0) return false
+  return cv === null || foreign.some(v => bodyNamesId(cv, f, v, jsonSpellsId) !== 'absent')
 }
 
 /**
  * WRU-K4c r2: the capability lattice that may ORDER roles for the request at `probePathAndQuery` (positive polarity):
  * every exact-request cell some served principal answered about an object the probe never addresses is dropped
- * (`answersForeignObject`), so an unrelated object's ACL never ranks two roles; object-free cells and cells on the
- * probe's own object stay. Callers credit a `below` only on an edge present in BOTH this lattice and the full one
- * (dropping cells may lift an operation-wide impurity); every veto keeps reading the full lattice.
+ * (`answersForeignObject`, read over the sealed custody view `cv` of `facts`), so an unrelated object's ACL never ranks
+ * two roles; object-free cells and cells on the probe's own object stay. Callers credit a `below` only on an edge present
+ * in BOTH this lattice and the full one (dropping cells may lift an operation-wide impurity); every veto keeps reading the
+ * full lattice.
  */
 export function roleOrderLattice(
-  facts: readonly CapabilityFact[],
+  facts: readonly SealedCapabilityFact[],
   probePathAndQuery: string,
+  cv: FactCustodyView | null,
 ): CapabilityLattice {
   const probeAddress = addressTokens(probePathAndQuery, 'probe')
   const scoped = new Set<string>()
@@ -136,7 +168,7 @@ export function roleOrderLattice(
     if (
       k !== null &&
       classifyCapabilityOutcome(f) === 'success' &&
-      answersForeignObject(f, probeAddress)
+      answersForeignObject(f, probeAddress, cv)
     )
       scoped.add(k)
   }

@@ -374,7 +374,9 @@ describe('PGT-E1: planted_row anchor + run-wide prior grants -> live kernel.eval
       !json.includes('sibling-worker-credential'),
       'run-wide credential headers are fingerprinted',
     )
-    assert.ok(!json.includes('sid='), 'run-wide session cookies are fingerprinted')
+    // Cookie names stay verbatim (guest-jar custody reads them); every cookie value is fingerprinted.
+    assert.ok(json.includes('sid=kis-fp-'), 'run-wide session cookies keep their names')
+    assert.ok(!/sid=(?!kis-fp-)/.test(json), 'run-wide session cookie values are fingerprinted')
     const parsed = parseKernelInputSnapshot(json)
     assert.ok(parsed?.causal !== undefined, 'the sanitized capsule passes its structural gate')
     const replay = evaluateSnapshot(parsed)

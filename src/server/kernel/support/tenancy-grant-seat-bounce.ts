@@ -3,8 +3,9 @@
  * frozen `tenancy-grant-scope-helpers.ts`. Pure, sync, zero-I/O kernel support over the caller's sealed `ScopeCustody`.
  *
  *   - {@link sessionlessRedirect}: an unattributed safe read bounced by a single-`Location` 3xx minting no session, sent
- *     either with no credential header at all, or with only broker-stamped guest-jar cookies when the bounce is a
- *     deferred login challenge echoing the request's own path ({@link deferredLoginTarget}).
+ *     either with no credential header on a recorded header plane, or with only broker-stamped guest-jar cookies / a
+ *     broker-attested empty plane when the bounce is a deferred login challenge echoing the request's own non-action
+ *     path ({@link deferredLoginTarget}).
  *   - {@link freshSeat}: a named third tenant's, or an attributed non-prober owner-tenant principal's, REST collection
  *     `POST` that provisions a FRESH login the prober never carried.
  *
@@ -140,9 +141,10 @@ function deferredLoginTarget(f: FactExchange, location: string): boolean {
  * override), answered by a single-`Location` 3xx minting no `Set-Cookie`, seats no principal and commits no grant. R3-05
  * review: no capability to redeem: EVERY path segment (an all-digit / letters-only invite token is one) is route
  * vocabulary an attributed owner-tenant non-prober request also sent. DJ-RG S1: a header plane carrying only a
- * broker-stamped guest jar ({@link guestJarOnly}) qualifies only when the bounce is a deferred login challenge
- * ({@link deferredLoginTarget}); an empty header plane is recorded only under broker `unbound` custody with zero
- * credential atoms (an unattested `{}` stays unrecorded). Anything unreadable fails closed (stays a grant).
+ * broker-stamped guest jar ({@link guestJarOnly}), or a broker-attested empty one (`unbound` custody, zero credential
+ * atoms; an unattested `{}` stays unrecorded), qualifies only when the bounce is a deferred login challenge
+ * ({@link deferredLoginTarget}) of a route with no action-verb segment (`ACTION_SEG_RE`: a `GET .../user/7/add/` may
+ * commit before it bounces). Anything unreadable fails closed (stays a grant).
  */
 export function sessionlessRedirect(
   ex: OracleExchangeLike,
@@ -162,15 +164,19 @@ export function sessionlessRedirect(
           !ctx.proberLike.includes(x) &&
           segsOf(x.path).includes(s),
       ),
-    open = (v: string | null | undefined) => !normStr(v) || PUBLIC_TENANTS.has(normStr(v))
+    open = (v: string | null | undefined) => !normStr(v) || PUBLIC_TENANTS.has(normStr(v)),
+    loginBounce = (): boolean =>
+      location?.length === 1 &&
+      !segsOf(ex.path).some(s => ACTION_SEG_RE.test(s)) &&
+      deferredLoginTarget(f, location[0]!)
   return (
     open(ex.actorPersona) &&
     open(ex.actorTenant) &&
     !ex.credentialFingerprint &&
-    (!f.hasAuthHeaders ||
-      (guestJarOnly(ex, f) && location?.length === 1 && deferredLoginTarget(f, location[0]!))) &&
+    (!f.hasAuthHeaders || (guestJarOnly(ex, f) && loginBounce())) &&
     !wireHeaderValues(f.requestHeaders).malformed &&
-    (Object.keys(f.requestHeaders).length > 0 || brokerAttestedEmptyUnbound(ex, f)) &&
+    (Object.keys(f.requestHeaders).length > 0 ||
+      (brokerAttestedEmptyUnbound(ex, f) && loginBounce())) &&
     isReplaySafeReadMethod(f.method) &&
     !isMethodOverridden(f) &&
     outcomeIsRedirect(foldStatus(f.status)) &&

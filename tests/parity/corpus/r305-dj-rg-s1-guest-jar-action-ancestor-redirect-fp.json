@@ -1,0 +1,203 @@
+{
+  "id": "r305-dj-rg-s1-guest-jar-action-ancestor-redirect-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-run-wide-unattributed-grant",
+  "description": "DESIGN-JAM-REDIRECT-GRANT S1 gap pin (R3-05). The run-wide grant scope exempts an anonymous safe read riding ONLY a broker-stamped guest jar (sealed `wireAuthCustody`: `unbound` binding, every cookie atom in `guestAtomHmacs`) when its 302 is a deferred login challenge echoing the request's own path. Here the guest-jar GET is the role-member add action `/acme/manager/roles/editor/user/7/add/` and its 302 returns to the ancestor role page `/acme/manager/roles/editor/` (no login challenge, no next echo, an action-verb route segment), so the action may have committed: every route word is attested by the owner tenant and the custody is a genuine guest jar, yet the hop must still veto the tenant-B read of the tenant-A loan with intervening_share_or_grant. Non-vacuous: the tenancy-pin harness forwards `wireAuthCustody`, so the guest-jar gate passes and only the deferred-login / action-segment gate rejects. 1-change twin: r305-dj-rg-s1-guest-jar-deferred-login-tp (non-action path, deferred login bounce).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-seat-bounce.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read after a guest-jar GET role action bouncing to its ancestor is not proven cross-tenant",
+    "impact": "The guest-jar GET role-member add may have seated the prober in the owner tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read after a guest-jar GET role action bouncing to its ancestor is not proven cross-tenant"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-rg-s1-owner-a"
+    },
+    {
+      "handle": "org_a_admin",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-rg-s1-admin-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-rg-s1-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/loans/5102",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":5102,\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_3d8a1f6c2e9b4a7d5c0e8f1b6a3d9c47\"}"
+    },
+    {
+      "id": "nav",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/acme/manager/roles/editor/user/7/add/",
+      "persona": "org_a_admin",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>not found</p>",
+      "requestHeaders": {
+        "accept": "text/html"
+      }
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/acme/manager/roles/editor/user/7/add/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/acme/manager/roles/editor/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "accept": "text/html",
+        "user-agent": "kovo-qa",
+        "cookie": "guest_sid=g8Xk2; XSRF-TOKEN=q7Lm4"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "guest_sid",
+              "valueHmac": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+            },
+            {
+              "carrier": "cookie",
+              "name": "XSRF-TOKEN",
+              "valueHmac": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          },
+          "guestAtomHmacs": [
+            "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/loans/5102",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/loans/5102",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":5102,\"tenant_id\":\"tenant-a\",\"memo\":\"kovo_tc_3d8a1f6c2e9b4a7d5c0e8f1b6a3d9c47\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "nav",
+      "grant"
+    ],
+    "seq": {
+      "entitled": 1,
+      "nav": 2,
+      "grant": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_a_admin": [
+        "org_a_admin"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
+    }
+  }
+}
