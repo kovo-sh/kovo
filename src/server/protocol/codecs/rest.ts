@@ -14,7 +14,10 @@ import {
   type AuthDenialKind,
   wireCodeOf,
 } from '../../core/http/auth-denial-codes.ts'
-import { GENERIC_FAILURE_TOKEN_RE, isGenericFailureToken } from '../../core/http/wire-failure-token.ts'
+import {
+  GENERIC_FAILURE_TOKEN_RE,
+  isGenericFailureToken,
+} from '../../core/http/wire-failure-token.ts'
 import { decodeMultipartEnvelope } from './multipart-envelope.ts'
 import {
   classifyNextActionResponse,

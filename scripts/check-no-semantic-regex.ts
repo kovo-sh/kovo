@@ -46,6 +46,7 @@ import { listRepoTree, readRepoTreeFile } from './lib/fast-test-repo-snapshot.mt
 import { comparePooledRuleCounts, loadLiveShimPooling, loadRepoMoveLedger, pooledGroupLabel } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
+import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
 
 export type SemanticRuleId = 'NO-SEMANTIC-REGEX' | 'NO-SEMANTIC-WORDLIST-MATCHER'
 export type SemanticInvariantId = SemanticRuleId | 'MONOTONIC-RATCHET' | 'TOMBSTONE'
@@ -184,23 +185,15 @@ function syntacticTagOf(lines: readonly string[], line0: number): string | null 
   return null
 }
 
-const unwrapParens = (expr: ts.Expression): ts.Expression => {
-  let e = expr
-  while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e)) {
-    e = e.expression
-  }
-  return e
-}
-
 /** `RegExp`, `globalThis.RegExp` (any parens / casts), or a same-file `const` alias of either (bounded depth). */
 function isRegExpCallee(expr: ts.Expression, consts: ReadonlyMap<string, ts.Expression>, depth = 0): boolean {
-  const e = unwrapParens(expr)
+  const e = unwrapExpression(expr)
   if (ts.isIdentifier(e)) {
     if (e.text === 'RegExp') return true
     const init = consts.get(e.text)
     return init !== undefined && depth < MAX_CONST_RESOLVE_DEPTH && isRegExpCallee(init, consts, depth + 1)
   }
-  return ts.isPropertyAccessExpression(e) && e.name.text === 'RegExp' && ts.isIdentifier(unwrapParens(e.expression))
+  return ts.isPropertyAccessExpression(e) && e.name.text === 'RegExp' && ts.isIdentifier(unwrapExpression(e.expression))
 }
 
 function stringLikeText(node: ts.Node): string | null {
@@ -293,7 +286,7 @@ function exportedSourceText(
 ): string | null {
   const exported = node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) === true
   if (!exported || (node.declarationList.flags & ts.NodeFlags.Const) === 0 || !decl.initializer) return null
-  const init = unwrapParens(decl.initializer)
+  const init = unwrapExpression(decl.initializer)
   const stringLike = ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init) || ts.isTemplateExpression(init)
   if (!stringLike && !ts.isBinaryExpression(init)) return null
   const parts: string[] = []
