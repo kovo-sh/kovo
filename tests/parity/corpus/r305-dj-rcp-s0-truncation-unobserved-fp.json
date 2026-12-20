@@ -1,7 +1,7 @@
 {
   "id": "r305-dj-rcp-s0-truncation-unobserved-fp",
   "side": "fp",
-  "archetype": "dj-rcp-s0-tenancy-canary-rolling-cookie-truncated-set-cookie-redemption",
+  "archetype": "v10-tenancy-canary-dj-rcp-s0-rolling-cookie-truncated-set-cookie-redemption",
   "description": "DJ-RCP S0 (CE-13/CE-21) R3-05 rolling-cookie-plane negative control. The principal_b owner's document read issues an invite code as a JSON leaf. A sibling-jar principal_a member hop (run-wide prior grant, host fact-log ordered after the issuer) redeems the code and is DENIED (401 typed error), and the broker captured its rotated session Set-Cookie line cut mid-value (no attributes survive the cut). The probe then reads the document by id. A cut Set-Cookie line is a partial reading of the jar rotation (the sealed host-fact view reads it Unobserved), so it can never stand in for proof that the probe rode a jar the redemption did not touch: the shared read is an intervening grant, not a cross-tenant read. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
