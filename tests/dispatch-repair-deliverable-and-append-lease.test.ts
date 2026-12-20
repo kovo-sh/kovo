@@ -51,11 +51,23 @@ const REPAIR_PROMPT = '# Auto-repair attempt 1/2\n\nThe merge gate failed: fix t
 
 /** Real `check-cutover-manifest.mts` process: the same CLI worker-self-check runs on the dispatched brief. */
 function checkManifest(brief: string, stream: string, repo: string) {
-  const r = spawnSync(NODE, [join(ROOT, 'scripts/check-cutover-manifest.mts'), '--brief', brief, '--repo', repo, '--stream', stream], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    env: { ...process.env, NODE_TEST_CONTEXT: undefined },
-  })
+  const r = spawnSync(
+    NODE,
+    [
+      join(ROOT, 'scripts/check-cutover-manifest.mts'),
+      '--brief',
+      brief,
+      '--repo',
+      repo,
+      '--stream',
+      stream,
+    ],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+    },
+  )
   return { status: r.status, out: `${r.stdout}${r.stderr}` }
 }
 
@@ -68,14 +80,20 @@ describe('auto-repair brief carries the original Deliverable Check', () => {
     assert.equal(c.kind, 'carried')
     assert.ok(c.kind === 'carried' && c.prompt.startsWith(REPAIR_PROMPT.trimEnd()))
     assert.ok(c.kind === 'carried' && c.prompt.trimEnd().endsWith(section!))
-    assert.match(c.kind === 'carried' ? c.prompt : '', /copied verbatim from the original brief \(ob\.md\)/)
+    assert.match(
+      c.kind === 'carried' ? c.prompt : '',
+      /copied verbatim from the original brief \(ob\.md\)/,
+    )
   })
 
   it('is a no-op when the original has none or the repair brief already carries one; unreadable is surfaced', () => {
-    assert.deepEqual(carryDeliverableCheck(REPAIR_PROMPT, '/b.md', () => '# Plain brief\n'), {
-      kind: 'none',
-      prompt: REPAIR_PROMPT,
-    })
+    assert.deepEqual(
+      carryDeliverableCheck(REPAIR_PROMPT, '/b.md', () => '# Plain brief\n'),
+      {
+        kind: 'none',
+        prompt: REPAIR_PROMPT,
+      },
+    )
     const already = `${REPAIR_PROMPT}\n${deliverableCheckSection(ORIGINAL_BRIEF)}\n`
     assert.equal(carryDeliverableCheck(already, '/b.md', () => ORIGINAL_BRIEF).kind, 'none')
     const missing = carryDeliverableCheck(REPAIR_PROMPT, '/nonexistent/kd-brief.md')
@@ -133,7 +151,13 @@ async function widenOnce(t: TestContext, node: Omit<Node, 'job'>) {
   writeFileSync(promptFile, 'Appended brief.\n')
   const job: Job = { stream: node.id, promptFile, mode: 'implement' }
   const produced = noCommitsResult({ kind: 'blocked_lease', requestedPaths: ['scripts/lib/b.mts'] })
-  const row: Row = { stream: node.id, mode: 'implement', exit: produced.exit, detail: produced.detail, log: '/l' }
+  const row: Row = {
+    stream: node.id,
+    mode: 'implement',
+    exit: produced.exit,
+    detail: produced.detail,
+    log: '/l',
+  }
   const reruns: Opts[] = []
   await retryLeaseWiden([row], { jobs: [job], dag: [{ ...node, job }] } as Opts, {
     repo: join(dir, 'repo'),
@@ -158,7 +182,11 @@ describe('lease-widened retry of a lease-less (appended) DAG node', () => {
     assert.deepEqual(retried.lease, ['scripts/lib/b.mts'])
     assert.deepEqual(retried.leaseOrigin, { kind: 'owner' })
     // The plan job buildDispatchPlan builds from this node (lease + leaseOrigin) -> the merge-train ticket.
-    const facts = nodeTicketFacts({ stream: retried.id, lease: retried.lease, leaseOrigin: retried.leaseOrigin })
+    const facts = nodeTicketFacts({
+      stream: retried.id,
+      lease: retried.lease,
+      leaseOrigin: retried.leaseOrigin,
+    })
     assert.equal(facts.lease?.kind, 'owner')
     assert.deepEqual(facts.lease?.globs, ['scripts/lib/b.mts'])
     assert.throws(
