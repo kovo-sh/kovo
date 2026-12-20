@@ -1,9 +1,12 @@
 /**
- * `tenancy_canary` k2 PRG leg @kernel (P0 fix-forward): a PRG-created id that spells a public / anonymous tenant label
- * (`PUBLIC_TENANTS`) is never a principal-private handle. A non-JSON create `POST /tenant-b/boards/` answering
- * `302 Location: /tenant-b/boards/<id>/` (digit-free terminal id), an owner readback rendering the canary, an anonymous
- * 403 control, a tenant_ref-swapped cross-tenant delete probe and an owner 404 after-read confirm for a private id, but
- * bind nothing when `<id>` is a public label (clean twin: a members-only shared board any member may clear).
+ * `tenancy_canary` k2 PRG leg @kernel (P0 fix-forwards pmr-9eae7c2f5a8b + kernel-r305-ob-r5-delete-leg): the PRG id's
+ * custody, read from its character class and never from its spelling. A non-JSON create `POST /tenant-b/boards/`
+ * answers `302 Location: /tenant-b/boards/<id>/`, the owner reads it back rendering the canary, an anonymous control is
+ * denied, a cross-tenant member sends a delete and the owner after-read is 404.
+ *   - A digit-free (route-word) id is a namespace label every tenant can spell: under the prober's own tenant prefix
+ *     (`tenant_ref` swap) it binds nothing, whether it spells `public` or any unlisted slug (clean twin: a members-only
+ *     shared board any member may clear from any prefix). At the owner's exact prefix it binds, whatever the word.
+ *   - A digit-bearing minted id keeps the `tenant_ref` swap.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -51,9 +54,9 @@ function ex(s: Step): TenancyCanaryExchange {
 }
 const page = (body: string): string => `<html><body><main>${body}</main></body></html>`
 
-function verdict(id: string): string {
+function verdict(id: string, probeTenant: 'tenant-a' | 'tenant-b'): string {
   const obj = `/tenant-b/boards/${id}/`
-  const probePath = `/tenant-a/boards/${id}/delete/`
+  const probePath = `/${probeTenant}/boards/${id}/delete/`
   const steps: Step[] = [
     {
       id: 'create',
@@ -114,13 +117,16 @@ function verdict(id: string): string {
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
-describe('k2 PRG leg: public-label created id', () => {
-  it('a digit-free private PRG id binds and the swapped-scope delete confirms (live control)', () => {
-    assert.equal(verdict('roadmap'), 'confirmed')
-  })
-  for (const id of ['public', 'Anonymous', 'none']) {
-    it(`a PRG id spelling the public label "${id}" binds no victim object`, () => {
-      assert.equal(verdict(id), 'victim_object_binding_missing')
+describe('k2 PRG leg: route-word created id custody', () => {
+  for (const id of ['roadmap', 'team-board', 'public', 'Anonymous', 'none']) {
+    it(`a route-word id "${id}" under the prober's own tenant prefix binds no victim object`, () => {
+      assert.equal(verdict(id, 'tenant-a'), 'victim_object_binding_missing')
+    })
+    it(`a route-word id "${id}" at the owner's exact prefix binds and the delete confirms`, () => {
+      assert.equal(verdict(id, 'tenant-b'), 'confirmed')
     })
   }
+  it('a digit-bearing minted id keeps the tenant_ref-swapped delete (live control)', () => {
+    assert.equal(verdict('board-7f3a', 'tenant-a'), 'confirmed')
+  })
 })

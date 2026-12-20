@@ -20,6 +20,8 @@
  * the node by one arm of `object-binding-prg-arms.ts` (path, alias routes / actions, scope / compound swaps, the owner
  * query pair, the third-tenant query-pk control, the baseline query delta; a same-tenant probe only beside the
  * owner-exclusive denial witness), (write) the owner before / after readbacks, or (delete) the owner before-read.
+ * The source's id custody ({@link PrgIdCustody}) gates every arm: a route-word-spelled id binds at the owner's exact
+ * page prefix only.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
@@ -71,7 +73,6 @@ import {
   scopeSwap,
   tenantRefMatch,
 } from './object-binding-prg-arms.ts'
-import { PUBLIC_TENANTS } from './tenant-identity.ts'
 import type {
   PrgArm,
   PrgClaim,
@@ -428,13 +429,57 @@ function lineageReads(c: PrgSealedCase, create: BindingExchange): LineageReads {
   return { lineage, sightings, reads: sightings.flatMap(r => (r.flash ? [] : [r.x])) }
 }
 
-/** The node's PRG source: its id page, the lineage it is read on, and (1a / filled / wizard) its pinned readback. */
-interface PrgSource extends Omit<LineageReads, 'sightings'> {
+const siteId = (page: PrgPage): string => page.segments[page.index]!
+
+/** The node's PRG site: its id page, the lineage it is read on, and (1a / filled / wizard) its pinned readback. */
+interface PrgSite extends Omit<LineageReads, 'sightings'> {
   readonly page: PrgPage
   readonly at: BindingExchange | null
 }
 
-const siteId = (page: PrgPage): string => page.segments[page.index]!
+/**
+ * How far the PRG id's custody evidence reaches (the source's ownership evidence; the id's character class only, no
+ * vocabulary):
+ *   - `minted_token`: the id is no route word (it bears a digit or a non-route character), a handle the create minted;
+ *     a probe naming it under its own tenant / scope prefix (a `tenant_ref` or scope-id swap) still names the owner's
+ *     object;
+ *   - `namespace_label`: the id is spelled in the route-word class ({@link isRouteWord}), so every namespace can spell
+ *     the same segment: under another prefix the probe may reach its own namespace's page of that name, or one
+ *     namespace-wide shared object the app resolves from any prefix, and the wire cannot tell either from the owner's
+ *     private object. It binds only where the probe carries the owner's exact page `prefix`.
+ */
+type PrgIdCustody =
+  | { readonly kind: 'minted_token' }
+  | { readonly kind: 'namespace_label'; readonly prefix: readonly string[] }
+
+/** The node's PRG source: its site plus the id's custody, decided once here and read by every arm. */
+interface PrgSource extends PrgSite {
+  readonly custody: PrgIdCustody
+}
+
+const idCustody = (page: PrgPage): PrgIdCustody =>
+  isRouteWord(siteId(page))
+    ? { kind: 'namespace_label', prefix: page.segments.slice(0, page.index) }
+    : { kind: 'minted_token' }
+
+/** The PRG-created node with the custody of its id. */
+type CustodiedPrg = PrgCreated & { readonly custody: PrgIdCustody }
+
+const assertNeverCustody = (custody: never): never => {
+  throw new Error(`unhandled PRG id custody: ${JSON.stringify(custody)}`)
+}
+
+/** The probe path `segs` sits inside the id's custody: anywhere for a minted token, else at the owner's exact prefix. */
+function custodyAdmits(custody: PrgIdCustody, segs: readonly string[]): boolean {
+  switch (custody.kind) {
+    case 'minted_token':
+      return true
+    case 'namespace_label':
+      return sameSegments(segs.slice(0, custody.prefix.length), custody.prefix)
+    default:
+      return assertNeverCustody(custody)
+  }
+}
 
 /** A named non-owner principal (anonymous included) named `id` at a point not surely after `at`. */
 const namedBeyond = (c: PrgSealedCase, id: string, at: BindingExchange): boolean =>
@@ -458,7 +503,7 @@ const freshOwnerSite = (c: PrgSealedCase, cf: BindingExchange): PrgPage | null =
  * prefix plus static words and sits on the create's credential lineage, an owner lineage read surely after the write
  * of an id-bearing `Location` prefix anchors it, and no other principal named the id not surely after that readback.
  */
-function filledSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | null {
+function filledSource(c: PrgSealedCase, mint: BindingExchange): PrgSite | null {
   const fill = pathOf(mint)
   const settled = isSuccess(statusOf(c.view, mint)) || prgLocation(c.view, mint) !== null
   if (fill === null || isRead(mint) || !settled) return null
@@ -502,11 +547,7 @@ function filledSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | null
  * whose PRG redirect names a fresh id, and a later non-flash owner lineage read (never the commit's own landing) of that
  * id's page anchors it; no other principal named the id at a point not surely after that readback.
  */
-function wizardSource(
-  c: PrgSealedCase,
-  mint: BindingExchange,
-  line: LineageReads,
-): PrgSource | null {
+function wizardSource(c: PrgSealedCase, mint: BindingExchange, line: LineageReads): PrgSite | null {
   const own = pathOf(mint)
   const loc = prgLocationSegments(c.view, mint)
   const post = (x: BindingExchange) => x.request.method.toUpperCase() === 'POST'
@@ -546,15 +587,15 @@ function wizardSource(
 
 /**
  * The node's ONE PRG source, in the legacy order (`prgCreatedObject`): the create's own fresh `Location` id, else the
- * 1a fresh collection show page, else the C10V4 filled object, else the wizard commit (`null`: none). An id spelling a
- * public / anonymous tenant label ({@link PUBLIC_TENANTS}) is never a principal-private handle: no source, for every arm.
+ * 1a fresh collection show page, else the C10V4 filled object, else the wizard commit (`null`: none), with the custody
+ * its id's evidence reaches ({@link PrgIdCustody}).
  */
 function prgSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | null {
-  const src = firstPrgSource(c, mint)
-  return src === null || PUBLIC_TENANTS.has(foldIdentityText(siteId(src.page)) ?? '') ? null : src
+  const site = firstPrgSite(c, mint)
+  return site === null ? null : { ...site, custody: idCustody(site.page) }
 }
 
-function firstPrgSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | null {
+function firstPrgSite(c: PrgSealedCase, mint: BindingExchange): PrgSite | null {
   const line = lineageReads(c, mint)
   const { lineage, reads } = line
   const direct = redirectSite(c.view, mint)
@@ -578,10 +619,10 @@ export function prgStartIds(c: PrgSealedCase): readonly string[] {
 }
 
 /** The PRG-created node with its owner lineage and anchoring readback (legacy `prgCreatedObject`). */
-function prgCreated(c: PrgLegCase, mint: BindingExchange): PrgCreated | PrgRefusal | null {
+function prgCreated(c: PrgLegCase, mint: BindingExchange): CustodiedPrg | PrgRefusal | null {
   const src = prgSource(c, mint)
   if (src === null || foldIdentityText(siteId(src.page)) !== c.node) return null
-  const { page, lineage, reads } = src
+  const { page, lineage, reads, custody } = src
   if (
     requestCarries(mint.request, c.canary) !== 'present' ||
     responseCarries(c.view, mint, c.canary) !== 'absent'
@@ -599,7 +640,7 @@ function prgCreated(c: PrgLegCase, mint: BindingExchange): PrgCreated | PrgRefus
       e.principal !== c.owner &&
       requestCarries(e.request, c.canary) !== 'absent',
   )
-  return foreign ? 'foreign_canary_sender' : { page, id, mint, lineage, reads, at }
+  return foreign ? 'foreign_canary_sender' : { page, id, mint, lineage, reads, at, custody }
 }
 
 /**
@@ -743,9 +784,11 @@ function writeLands(
  *   1. the create sent the canary and its response never shows it;
  *   2. an owner credential-lineage read, outside a flash slot, renders the canary on the node's page (or on its
  *      collection route under ONE query pair valued the node) and no non-owner sent the canary before that readback;
- *   3. a write binds by the write arm, a delete by the delete arm; a same-tenant read needs the owner-exclusive denial
+ *   3. the probe (same origin) sits inside the id's custody ({@link custodyAdmits}: a route-word id only at the owner's
+ *      exact page prefix);
+ *   4. a write binds by the write arm, a delete by the delete arm; a same-tenant read needs the owner-exclusive denial
  *      witness (`peerDenials`);
- *   4. the probe (same origin, escape-free path) addresses the node by one read arm (`readArm`).
+ *   5. the probe (escape-free path) addresses the node by one read arm (`readArm`).
  * Pure: it narrows what the graph is asked and never credits a binding on its own.
  */
 export function prgObjectLeg(c: PrgLegCase): PrgObjectLeg {
@@ -756,7 +799,8 @@ export function prgObjectLeg(c: PrgLegCase): PrgObjectLeg {
   if (created === null) return NOT_PRG
   if (typeof created === 'string') return refuse(created)
   const segs = pathOf(c.probe)
-  if (segs === null || c.probe.origin !== mint.origin) return refuse('not_addressed')
+  if (segs === null || c.probe.origin !== mint.origin || !custodyAdmits(created.custody, segs))
+    return refuse('not_addressed')
   if (c.prg.kind === 'write') return writeArm(c, created, segs, c.prg)
   if (c.prg.kind === 'delete') return deleteArm(c, created, segs, c.prg)
   if (sameAttestedTenant(c.probe.tenant, mint.tenant) === 'distinct')
