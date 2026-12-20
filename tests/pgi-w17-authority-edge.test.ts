@@ -382,14 +382,8 @@ describe('W1.7 (2) seal epoch split: an unstamped prior-run `seq` is never compa
     )
     const prior = { priorRunExchangeIds: new Set(['late']) }
     assert.deepEqual(verdictOf(isolate(run)), ['control:clean_refusal', 'late:sent_after_probe'])
-    // W1.8 (d): the unstamped prior-run arm never sits in the window: only the residual filter clears it.
-    assert.deepEqual(verdictOf(isolate(run, prior)), [
-      'control:clean_refusal',
-      'late:residual_heuristic_debt',
-    ])
-    assert.deepEqual(verdictOf(isolate(run, { ...prior, grantShapeOf: () => EFFECTIVE })), [
-      'authority_undischarged_exchange',
-    ])
+    // The unstamped prior-run arm is unordered against the anchor: it stays in the window (fail closed).
+    assert.deepEqual(verdictOf(isolate(run, prior)), ['authority_undischarged_exchange'])
     assert.deepEqual(verdictOf(isolate(run, { ...prior, unstampedAxis: 'single_timeline' })), [
       'control:clean_refusal',
       'late:sent_after_probe',
