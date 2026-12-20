@@ -49,7 +49,6 @@ import {
   type ReadSlotReads,
   type SlotActor,
   siblingReadSlotToken,
-  wireJson,
 } from '../support/tenancy-sibling-read-slot.ts'
 import { priorRoundIdSlot } from '../support/tenancy-prior-round-id-slot.ts'
 import {
@@ -993,6 +992,15 @@ function isEmptyCollectionRead(cx: Custody, ex: TenancyCanaryExchange, f: FactEx
     arrays > 0
   )
 }
+/** R3-05 review: the JSON of a hop's own sealed response wire text, never its pre-parsed record (a body kept only pre-parsed is
+ * blind, and a host decode of a framed non-JSON body may drop what the wire answered). Blind / empty / non-JSON => `undefined`. */
+function wireJson(raw: string | null): unknown {
+  try {
+    return raw ? (JSON.parse(raw) as unknown) : undefined
+  } catch {
+    return undefined
+  }
+}
 /** FIX-C10V16-P0-1 (R3-05): the schema terms of a victim {@link isSafeRead} issuer (an exploratory projection / sort read such
  * as `?fields=id,displayName`): tokens of the member NAMES of its own complete sealed wire JSON response (bounded walk) that
  * the response never returns as a value or header value. The read stored nothing and the server answered such a term only as
@@ -1216,6 +1224,11 @@ function siblingSlotToken(
     toks: t => toks(t),
     unesc,
     bodyNamesShort,
+    deniedOrNotFound: g => isDeniedOrNotFoundFact(g),
+    jsonContainer: t => {
+      const p = wireJson(t)
+      return !!p && typeof p === 'object'
+    },
   }
   return siblingReadSlotToken(
     reads,

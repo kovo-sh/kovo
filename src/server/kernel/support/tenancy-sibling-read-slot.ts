@@ -18,7 +18,6 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
-import { isDeniedOrNotFoundFact } from './tenancy-visibility-helpers.ts'
 import { respHdr } from './tenancy-static-media.ts'
 import { foldStatus, outcomeIsOk } from './typed-outcome.ts'
 
@@ -58,6 +57,10 @@ export interface ReadSlotReads {
   readonly unesc: (s: string) => string
   /** A short `n` as a bare token of a body (its wire text, or its JSON serialization). */
   readonly bodyNamesShort: (json: unknown, raw: string, n: string) => boolean
+  /** The exchange answered a denial / not-found (the caller's refusal reading). */
+  readonly deniedOrNotFound: (f: FactExchange) => boolean
+  /** `s` parses as a JSON object or array (a stringified JSON container). */
+  readonly jsonContainer: (s: string) => boolean
 }
 
 const isDecimal = (s: string): boolean => s.length > 0 && [...s].every(c => c >= '0' && c <= '9')
@@ -86,20 +89,14 @@ const scalarMatchesDecimal = (v: unknown, t: string, exact?: string): boolean =>
   return s === t || (isDecimal(s) && isDecimal(t) && BigInt(s) === BigInt(t))
 }
 
-/** R3-05 review: the JSON of a hop's own sealed response wire text, never its pre-parsed record (a body kept only pre-parsed is
- * blind, and a host decode of a framed non-JSON body may drop what the wire answered). Blind / empty / non-JSON => `undefined`. */
-export function wireJson(raw: string | null): unknown {
-  try {
-    return raw ? (JSON.parse(raw) as unknown) : undefined
-  } catch {
-    return undefined
-  }
-}
-
 /** A sealed wire JSON body served object `x`: complete, unambiguous (zero duplicate keys anywhere via `parseWireJsonText`)
  * single JSON object holding `x`, never `vid` (incl. zero-padded or exact 64-bit spellings), as a direct scalar member.
  * Non-JSON (HTML / text / XSSI-prefixed / clipped), duplicate keys, lists, or records naming `vid` fail closed (`null`). */
-export function servedRoot(raw: string, x: string, vid: string): readonly [string, unknown][] | null {
+function servedRoot(
+  raw: string,
+  x: string,
+  vid: string,
+): readonly [string, unknown][] | null {
   const wj = parseWireJsonText(raw)
   if (wj.kind !== 'unique') return null
   const root = wj.value
@@ -115,7 +112,8 @@ export function servedRoot(raw: string, x: string, vid: string): readonly [strin
 /** Object `x` owns every canary mark (`canaryMarked`): never a non-short `vid` (`vidMarked`) anywhere (including direct
  * string members), never a JSON key, never a stringified JSON container, never a header, never nested, and each direct
  * canary string spelled once verbatim on the wire. */
-export function marksOwnedBy(
+function marksOwnedBy(
+  reads: ReadSlotReads,
   f: FactExchange,
   raw: string,
   own: readonly [string, unknown][],
@@ -127,12 +125,8 @@ export function marksOwnedBy(
     return false
   if (Object.values(f.responseHeaders).some(anyMarked)) return false
   if (own.some(([k]) => anyMarked(k))) return false
-  const isJsonContainer = (s: string) => {
-    const p = wireJson(s)
-    return !!p && typeof p === 'object'
-  }
   const mine = (v: unknown) =>
-    typeof v === 'string' && canaryMarked(v) && !vidMarked(v) && !isJsonContainer(v)
+    typeof v === 'string' && canaryMarked(v) && !vidMarked(v) && !reads.jsonContainer(v)
   const lits = own.flatMap(([, v]) => (mine(v) ? [JSON.stringify(v)] : []))
   return (
     !anyMarked(safeSerialize(Object.fromEntries(own.filter(([, v]) => !mine(v))))) &&
@@ -160,15 +154,28 @@ export function siblingReadSlotToken(
   const vidMarked = (s: string) => !short && vid !== '' && reads.toks(reads.unesc(s)).includes(vid)
   const raw = reads.resp(f),
     dec = isDecimal(vid)
-  if (!sameSlotProber(hop, probe, ownBound) || raw === null || reads.respLossy(f) || (!dec && !role))
+  if (
+    !sameSlotProber(hop, probe, ownBound) ||
+    raw === null ||
+    reads.respLossy(f) ||
+    (!dec && !role)
+  )
     return null
   if (hop.shareOrGrant === 'share_or_grant' || f.transport !== 'rest' || pf.transport !== 'rest')
     return null
-  if (!reads.plainRead(f, hop.path) || !reads.plainRead(pf, probe.path) || !Number.isInteger(f.status))
+  if (
+    !reads.plainRead(f, hop.path) ||
+    !reads.plainRead(pf, probe.path) ||
+    !Number.isInteger(f.status)
+  )
     return null
-  if ([f.pathAndQuery, hop.path, pf.pathAndQuery, probe.path].some(p => p.includes('#') || p.includes(';')))
+  if (
+    [f.pathAndQuery, hop.path, pf.pathAndQuery, probe.path].some(
+      p => p.includes('#') || p.includes(';'),
+    )
+  )
     return null
-  if (!outcomeIsOk(foldStatus(f.status)) || f.hasTypedDenialError || isDeniedOrNotFoundFact(f))
+  if (!outcomeIsOk(foldStatus(f.status)) || f.hasTypedDenialError || reads.deniedOrNotFound(f))
     return null
   if (['set-cookie', 'authorization', 'location', 'refresh'].some(n => respHdr(f, n).length))
     return null
@@ -194,5 +201,5 @@ export function siblingReadSlotToken(
   )
     return null
   const own = servedRoot(raw, x, vid)
-  return own !== null && marksOwnedBy(f, raw, own, canaryMarked, vidMarked) ? x : null
+  return own !== null && marksOwnedBy(reads, f, raw, own, canaryMarked, vidMarked) ? x : null
 }

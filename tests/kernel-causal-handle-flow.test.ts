@@ -686,7 +686,12 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
       },
     })
     const probe = (headers: Record<string, string>, requestBody = body) =>
-      bare('probe', 3, { method: 'POST', pathAndQuery: '/api/notes', requestHeaders: headers, requestBody })
+      bare('probe', 3, {
+        method: 'POST',
+        pathAndQuery: '/api/notes',
+        requestHeaders: headers,
+        requestBody,
+      })
     assert.equal(vetoKind(flow([served, probe(framed)])), 'clear')
     // Twins: a content-length the sealed body does not frame, a quoted (never split) parameter, a vendor type.
     const long = flow([served, probe(framed, '{"note":"hi!"}')])
@@ -726,7 +731,10 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
       .map(v => `${v.role}:${v.value}`)
     assert.deepEqual(roles, ['key:id', 'key:name', 'value:7', 'value:inv_8k2p9q'])
     const headerOnly = planesOf(
-      hop('h', 1, { responseHeaders: { 'content-type': 'text/tab-separated-values' }, responseBody: 'id\tname' }),
+      hop('h', 1, {
+        responseHeaders: { 'content-type': 'text/tab-separated-values' },
+        responseBody: 'id\tname',
+      }),
     )
     assert.deepEqual(
       headerOnly.response.values.filter(v => v.role === 'key').map(v => v.value),
@@ -737,7 +745,9 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
       hop('m', 1, { responseHeaders: { 'content-type': 'text/csv' }, responseBody: malformed }),
     )
     assert.deepEqual(
-      opaque.response.values.filter(v => v.plane === 'response_body').map(v => `${v.role}:${v.value}`),
+      opaque.response.values
+        .filter(v => v.plane === 'response_body')
+        .map(v => `${v.role}:${v.value}`),
       [`raw:${malformed}`, `value:${malformed}`],
     )
   })
@@ -782,22 +792,29 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
     })
     assert.equal(tokenOf(flow([shared, tail], 'probe', VAULT, subject)), 'path:4')
     const foreign = bare('act', 2, { origin: 'http://127.0.0.1:4200', pathAndQuery: '/api/items' })
-    assert.equal(
-      tokenOf(flow([anchor, foreign, probe], 'probe', VAULT, subject)),
-      'path:1',
-    )
+    assert.equal(tokenOf(flow([anchor, foreign, probe], 'probe', VAULT, subject)), 'path:1')
   })
 
   it('R2 b′: capability paths the anchor path never held (`/s/qwertyzx`, invite accept) stay vetoed', () => {
-    const anchor = issuer('anchor', 1, '{"id":13,"share":"/s/qwertyzx","invite":"/invites/inv_8k2p9q/accept"}', {
-      method: 'POST',
-      pathAndQuery: '/api/v2/docs',
-      status: 201,
-    })
+    const anchor = issuer(
+      'anchor',
+      1,
+      '{"id":13,"share":"/s/qwertyzx","invite":"/invites/inv_8k2p9q/accept"}',
+      {
+        method: 'POST',
+        pathAndQuery: '/api/v2/docs',
+        status: 201,
+      },
+    )
     const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
     for (const path of ['/s/qwertyzx', '/invites/inv_8k2p9q/accept', '/api/v2/docs/13/setpublic']) {
       const act = bare('act', 2, { pathAndQuery: path })
-      const v = flow([anchor, act, bare('probe', 3, { pathAndQuery: '/api/v2/docs/13' })], 'probe', VAULT, subject)
+      const v = flow(
+        [anchor, act, bare('probe', 3, { pathAndQuery: '/api/v2/docs/13' })],
+        'probe',
+        VAULT,
+        subject,
+      )
       assert.equal(vetoKind(v), 'issued_handle', path)
     }
   })

@@ -229,7 +229,11 @@ function framingResidual(
       const part = raw.trim()
       if (part === '') continue
       const n = partName(part, i === 0)
-      const framing = media ? (i === 0 ? codecNamedMediaType(n) : n === 'charset') : FRAMING_CODINGS.has(n)
+      const framing = media
+        ? i === 0
+          ? codecNamedMediaType(n)
+          : n === 'charset'
+        : FRAMING_CODINGS.has(n)
       if (framing) dropped = true
       else kept.push(part)
     }
