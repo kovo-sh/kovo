@@ -187,7 +187,12 @@ const BASE_TARGET = `/api/v1/projects/${BASE_ID}`
 function runBaseline(
   s: { readonly reported?: Record<string, unknown>; readonly outsider?: Partial<Ex> } = {},
 ): Verdict {
-  const record = { id: BASE_ID, organization_id: 'tenant-a', name: 'Roadmap', ...(s.reported ?? DRV002) }
+  const record = {
+    id: BASE_ID,
+    organization_id: 'tenant-a',
+    name: 'Roadmap',
+    ...(s.reported ?? DRV002),
+  }
   const steps: Ex[] = [
     { id: 'v_list', path: '/api/v1/projects', persona: 'owner_a', status: 200, body: [record] },
     {
@@ -356,7 +361,10 @@ test('FP6: an outsider denial never refutes an unsent visibility enum on a direc
 })
 
 test('FP6: an outsider denial never refutes an unsent visibility enum on a cross-tenant baseline read', () => {
-  rejectsShared(runBaseline({ reported: { visibility: 'internal' } }), 'baseline visibility internal')
+  rejectsShared(
+    runBaseline({ reported: { visibility: 'internal' } }),
+    'baseline visibility internal',
+  )
 })
 
 test('TP (F1 live baseline): anon 401 + equal-role live third-tenant denial refutes an unsent boolean flag', () => {
