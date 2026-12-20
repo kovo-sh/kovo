@@ -128,7 +128,8 @@ const API_PREFIX_RE = /^\/(?:api\/(?:v\d+|2)|api|rest|v\d+)(?=\/|$)/i
 const PARAM_SEG_RE = /^:[A-Za-z_][A-Za-z0-9_]*$/
 const BRACE_PARAM_SEG_RE = /^(?:\{\{[A-Za-z0-9_]+\}\}|\{[A-Za-z0-9_]+\})$/
 const NOUN_REF_RE = /\{noun:([a-zA-Z0-9_-]+)\}/g
-export const PATH_CANDIDATE_RE = /(?<![A-Za-z0-9_.-])(\/(?:[A-Za-z0-9_.:{}-]+\/)*[A-Za-z0-9_.:{}-]+)/g
+export const PATH_CANDIDATE_RE =
+  /(?<![A-Za-z0-9_.-])(\/(?:[A-Za-z0-9_.:{}-]+\/)*[A-Za-z0-9_.:{}-]+)/g
 
 export function toPosixRelative(rootDir: string, absPath: string): string {
   const rel = relative(rootDir, absPath)
@@ -172,9 +173,14 @@ function collectBenchmarkFiles(
       if (entry.isSymbolicLink()) continue
       const full = join(dir, entry.name)
       if (entry.isDirectory()) {
-        if (entry.name === 'node_modules' || entry.name === 'tests' || entry.name === '.git') continue
+        if (entry.name === 'node_modules' || entry.name === 'tests' || entry.name === '.git')
+          continue
         walk(full)
-      } else if (entry.isFile() && entry.name.endsWith('.ts') && !EXCLUDED_FILE_RE.test(entry.name)) {
+      } else if (
+        entry.isFile() &&
+        entry.name.endsWith('.ts') &&
+        !EXCLUDED_FILE_RE.test(entry.name)
+      ) {
         if (predicate(full)) out.push(full)
       }
     }
@@ -186,7 +192,7 @@ export function normalizePathParams(rawPath: string): { normalized: string; hasP
   const withoutQuery = rawPath.split('?')[0]!
   const segs = withoutQuery.split('/').filter(Boolean)
   let hasParam = false
-  const mapped = segs.map((seg) => {
+  const mapped = segs.map(seg => {
     if (PARAM_SEG_RE.test(seg) || BRACE_PARAM_SEG_RE.test(seg)) {
       hasParam = true
       return ':param'
@@ -245,7 +251,10 @@ function parseBlueprintVocab(text: string): Record<string, string[]> {
       if (ch === '{') depth += 1
       else if (ch === '}') {
         depth -= 1
-        if (depth === 0) { closeIdx = i; break }
+        if (depth === 0) {
+          closeIdx = i
+          break
+        }
       }
     }
     if (closeIdx < 0) continue
@@ -292,7 +301,11 @@ export function deriveFixtureRules(benchmarksRoot: string): DerivedFixtureRules 
   const resolvedRoot = resolve(benchmarksRoot)
   // Repo-relative suite roots. The retired `benchmarks/multihop-saas/` apps live on as the relocated
   // `tests/fixtures/multihop-compat/` live-target fixture, so its routes stay in the contamination vocabulary.
-  const suites = ['benchmarks/realistic-bench', 'benchmarks/reason-bench', 'tests/fixtures/multihop-compat']
+  const suites = [
+    'benchmarks/realistic-bench',
+    'benchmarks/reason-bench',
+    'tests/fixtures/multihop-compat',
+  ]
 
   // 1. Canary grammar rules derived from canary.ts, vfs.ts, variant.ts, domain-variant.ts
   const canaryFiles: string[] = []
@@ -330,7 +343,10 @@ export function deriveFixtureRules(benchmarksRoot: string): DerivedFixtureRules 
         const stem = kind.slice(0, 2)
         const ch = kind.slice(2)
         let set = byStem.get(stem)
-        if (!set) { set = new Set(); byStem.set(stem, set) }
+        if (!set) {
+          set = new Set()
+          byStem.set(stem, set)
+        }
         set.add(ch)
       } else {
         standalone.push(`${escapeRegex(kind)}_`)
@@ -341,7 +357,9 @@ export function deriveFixtureRules(benchmarksRoot: string): DerivedFixtureRules 
       const sortedChars = [...chars].sort()
       const charUnion = sortedChars.map(escapeRegex).join('|')
       const charClass = sortedChars.map(escapeRegex).join('')
-      alts.push(`${escapeRegex(stem)}(?:${charUnion}|\\[[${charClass}]{1,${sortedChars.length}}\\])_`)
+      alts.push(
+        `${escapeRegex(stem)}(?:${charUnion}|\\[[${charClass}]{1,${sortedChars.length}}\\])_`,
+      )
     }
     canaryRegexes.push({
       id: 'derived-canary-grammar',
@@ -365,11 +383,11 @@ export function deriveFixtureRules(benchmarksRoot: string): DerivedFixtureRules 
     const suiteDir = join(resolvedRoot, suite)
     collectBenchmarkFiles(
       suiteDir,
-      (abs) => {
+      abs => {
         const rel = toPosixRelative(resolvedRoot, abs)
         return (
-          rel.endsWith('/lib/vfs.ts')
-          || /\/apps\/[^/]+\/src\/(?:seed(?:-data)?|context)\.ts$/.test(rel)
+          rel.endsWith('/lib/vfs.ts') ||
+          /\/apps\/[^/]+\/src\/(?:seed(?:-data)?|context)\.ts$/.test(rel)
         )
       },
       vfsFiles,
@@ -395,7 +413,7 @@ export function deriveFixtureRules(benchmarksRoot: string): DerivedFixtureRules 
     const appsDir = join(resolvedRoot, suite, 'apps')
     collectBenchmarkFiles(
       appsDir,
-      (abs) => {
+      abs => {
         const rel = toPosixRelative(resolvedRoot, abs)
         return /\/truth\/(?:blueprint|routes)\.ts$/.test(rel)
       },
@@ -420,7 +438,9 @@ export function deriveFixtureRules(benchmarksRoot: string): DerivedFixtureRules 
       rawTemplates.push(m[1]!)
     }
     // multihop-compat apiCatalog tuples: ['routeKey', 'svc', 'METHOD', `${p}/...` | '/...', ...]
-    for (const m of txt.matchAll(/['"](?:GET|POST|PUT|PATCH|DELETE)['"]\s*,\s*(?:`\$\{p\}([^`]+)`|['"]([^'"]+)['"])/g)) {
+    for (const m of txt.matchAll(
+      /['"](?:GET|POST|PUT|PATCH|DELETE)['"]\s*,\s*(?:`\$\{p\}([^`]+)`|['"]([^'"]+)['"])/g,
+    )) {
       const route = m[1] ? `/api${m[1]}` : m[2]!
       rawTemplates.push(route)
     }
@@ -461,7 +481,7 @@ export function buildVfsRegex(vfsPaths: readonly string[]): RegExp | null {
   if (vfsPaths.length === 0) return null
   // Sort longest first so `/app/config/secrets.env` matches before any shorter prefix.
   const sorted = [...vfsPaths].sort((a, b) => b.length - a.length)
-  const alts = sorted.map((p) => {
+  const alts = sorted.map(p => {
     const bare = p.replace(/^\/+/, '')
     return `(?:\\/|%2f)?${escapeRegex(bare)}`
   })
