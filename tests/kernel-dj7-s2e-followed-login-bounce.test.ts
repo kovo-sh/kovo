@@ -121,10 +121,7 @@ describe('DJ-7 S2e followedLoginBounce: redirect, divergence and landing legs', 
   it('credits a same-origin bounce to a sealed standalone login form (the vulnerable shape)', () => {
     const r = read(pool(bounce('/admin/login'), landing(LOGIN)))
     assert.equal(r.kind, 'bounce')
-    assert.deepEqual(r.kind === 'bounce' ? [r.target, r.landingIds] : null, [
-      `${ORIGIN}/admin/login`,
-      ['landing#4'],
-    ])
+    assert.deepEqual(r.kind === 'bounce' ? r.landingIds : null, ['landing#4'])
   })
 
   it('not_redirect: a 401, a 200 or a substantive 302 is no followed bounce (typed 3xx fold)', () => {
@@ -421,7 +418,12 @@ const stateScope = (anonFact: FactExchange): AnonRefusalScope => ({
     anonFact: { ...anonFact, exchangeId: 'not-this-arm' },
   } as unknown as AnonStateRefusalInput,
 })
-const STATUS = { kind: 'refused', basis: 'status' }
+/** pmr-210d3d4f2a8d: a refusal resting on the followed bounce names the landing exchange(s) it rests on. */
+const VIA_LANDING = (...landingIds: readonly string[]) => ({
+  kind: 'refused',
+  basis: 'followed_bounce',
+  landingIds,
+})
 const NOT_REFUSED = { kind: 'not_refused', cause: 'not_refused' }
 
 // DJ-7 S2f: a server-rendered custom-element form wrapper (a valid custom element name declaring `method="post"` and an
@@ -547,7 +549,11 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
     for (const target of ['/admin/login', '/en/123/789-login/']) {
       const w = world(pool(bounce(target), landing(LOGIN, { path: target })))
       assert.equal(w.fact('denied').isReadOperation, false)
-      assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), STATUS, target)
+      assert.deepEqual(
+        anonReplayRefusal(armOf(w, true), DENIED, false),
+        VIA_LANDING('landing#4'),
+        target,
+      )
     }
   })
 
@@ -567,8 +573,11 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
     const get = (e: Ex): Ex => ({ ...e, method: 'GET' })
     const w = world([get(OWNER), get(PROBE), get(bounce('/admin/login')), landing(LOGIN)])
     assert.equal(w.fact('denied').isReadOperation, true)
-    assert.deepEqual(anonReplayRefusal(armOf(w, true), stateScope(w.fact('denied')), false), STATUS)
-    assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), STATUS)
+    assert.deepEqual(
+      anonReplayRefusal(armOf(w, true), stateScope(w.fact('denied')), false),
+      VIA_LANDING('landing#4'),
+    )
+    assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), VIA_LANDING('landing#4'))
     const post = world(pool(bounce('/admin/login'), landing(LOGIN)))
     assert.deepEqual(
       anonReplayRefusal(armOf(post, true), stateScope(post.fact('denied')), false),
@@ -618,10 +627,19 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
     const g = bounce('/portal/gate', { extra: { wireAuthCustody: custody } })
     const w = world(pool(g, landing(LOGIN, { path: '/portal/gate' })))
     assert.equal(anonIdentityOf(armOf(w, true)), 'guest_bound')
-    assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), STATUS)
+    assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), VIA_LANDING('landing#4'))
+    // A guest POST state arm still needs the state witness: the followed bounce credits only a READ state arm.
+    assert.deepEqual(
+      anonReplayRefusal(armOf(w, true), stateScope(w.fact('denied')), false),
+      NOT_REFUSED,
+    )
     assert.deepEqual(anonReplayRefusal(armOf(w, false), DENIED, false), NOT_REFUSED)
+    // pmr-210d3d4f2a8d: a guest arm's failed followed reading names its own typed gap.
     const twin = world(pool(g, landing(LOGIN, { path: '/portal/gate', persona: 'owner_a' })))
-    assert.deepEqual(anonReplayRefusal(armOf(twin, true), DENIED, false), NOT_REFUSED)
+    assert.deepEqual(anonReplayRefusal(armOf(twin, true), DENIED, false), {
+      kind: 'not_refused',
+      cause: 'no_anon_landing',
+    })
   })
 
   it('absent graph: the arm reads exactly as HEAD did (no graph key, no followed credit)', () => {

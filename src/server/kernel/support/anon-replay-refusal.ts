@@ -24,7 +24,8 @@
  *   - DJ-7 S2e followed login bounce (`followed-login-bounce.ts`, only when the arm carries its sealed fact graph): a
  *     same-origin anonymous redirect whose followed anonymous landing is a standalone single-credential login form,
  *     while a credentialed principal got `2xx` on the same request, is auth-shaped for a `guest_bound` arm and credits
- *     `denied_or_not_found` (any method) and a READ `state` arm (a write / delete still needs the state witness).
+ *     `denied_or_not_found` (any method) and a READ `state` arm (a write / delete still needs the state witness). Every
+ *     refusal resting on it names its landings (`landingIds`) for the caller to bind; a failed reading names its gap.
  *   - Leak: the caller's own canary reader decides `leaks` for every scope and mode (a refusal that serves the principal_b
  *     canary is a leak, never a control).
  *
@@ -37,7 +38,7 @@ import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { anonStateRefused, type AnonStateRefusalInput } from './anon-refusal-witness.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from './clean-wire-refusal.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
-import { followedLoginBounce } from './followed-login-bounce.ts'
+import { followedLoginBounce, type FollowedBounceGap } from './followed-login-bounce.ts'
 import { credentialHeaderEntries, exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import {
   isMethodOverridden,
@@ -79,16 +80,30 @@ export type AnonRefusalScope =
   | { readonly kind: 'write_protected'; readonly ambientFree: boolean }
   | { readonly kind: 'state'; readonly witness: AnonStateRefusalInput }
 
-/** Why an anonymous replay is no refusal control. */
+/**
+ * Why an anonymous replay is no refusal control. A `guest_bound` arm with no auth-shaped status whose followed
+ * login-bounce reading failed names that reading's own {@link FollowedBounceGap}.
+ */
 export type AnonReplayGap =
   | 'not_credential_free'
   | 'method_overridden'
   | 'leaks'
   | 'not_refused'
   | 'server_error_anchor_ungated'
+  | FollowedBounceGap
 
+/**
+ * `status` / `state`: the arm's own wire reading or the state witness. `followed_bounce` (DJ-7 S2e): the credit rests on
+ * a followed login bounce (the guest auth-shape gate or the refusal reading itself) and names its landing exchanges; the
+ * caller binds them (the boundary witness requires each landing sent after the redirect completed).
+ */
 export type AnonReplayRefusal =
   | { readonly kind: 'refused'; readonly basis: 'status' | 'state' }
+  | {
+      readonly kind: 'refused'
+      readonly basis: 'followed_bounce'
+      readonly landingIds: readonly string[]
+    }
   | { readonly kind: 'not_refused'; readonly cause: AnonReplayGap }
 
 const STATUS: AnonReplayRefusal = Object.freeze({ kind: 'refused', basis: 'status' })
@@ -163,9 +178,9 @@ function cookieOnlyHeaderPlane(
 export const isCredentialFreeAnon = (a: AnonReplayArm): boolean =>
   anonIdentityOf(a) === 'credential_free'
 
-/** A guest-bound arm's only creditable refusal: wire `401`, a login / IdP bounce, or a wire-proven followed one. */
-const authShapedRefusal = (f: FactExchange, followed: boolean): boolean =>
-  foldStatus(f.status).kind === 'unauthenticated' || isLoginBounce(f) || followed
+/** A guest-bound arm's own auth-shaped refusal: wire `401` or a login / IdP bounce (else only a followed bounce credits). */
+const authShapedRefusal = (f: FactExchange): boolean =>
+  foldStatus(f.status).kind === 'unauthenticated' || isLoginBounce(f)
 
 /** DJ-7 S2e: a followed landing is anonymous when its own wire identity is credential-free or guest-bound. */
 const anonLanding = (g: FactExchange): boolean =>
@@ -252,29 +267,42 @@ export function anonReplayRefusal(
   if (id === 'credentialed') return gap('not_credential_free')
   if (isMethodOverridden(f)) return gap('method_overridden')
   if (leaks) return gap('leaks')
-  const isFollowedBounce =
-    arm.graph !== undefined && followedLoginBounce(f, arm.graph, anonLanding).kind === 'bounce'
-  if (id === 'guest_bound' && !authShapedRefusal(f, isFollowedBounce)) return gap('not_refused')
+  const followed = arm.graph === undefined ? null : followedLoginBounce(f, arm.graph, anonLanding)
+  const landings = followed?.kind === 'bounce' ? followed.landingIds : null
+  // A guest arm with no auth-shaped status of its own rests EVERY credit on the followed bounce's landings.
+  const guestViaBounce = id === 'guest_bound' && !authShapedRefusal(f)
+  if (guestViaBounce && landings === null)
+    return gap(followed?.kind === 'none' ? followed.gap : 'not_refused')
+  const refused = (basis: 'status' | 'state', viaBounce: boolean): AnonReplayRefusal =>
+    landings !== null && (viaBounce || guestViaBounce)
+      ? Object.freeze({ kind: 'refused', basis: 'followed_bounce', landingIds: landings })
+      : basis === 'status'
+        ? STATUS
+        : STATE
   switch (scope.kind) {
     case 'auth_denied':
-      return isAuthDenied(f) && isRefusedExchange(f) ? STATUS : gap('not_refused')
+      return isAuthDenied(f) && isRefusedExchange(f) ? refused('status', false) : gap('not_refused')
     case 'unauthenticated':
       if (id !== 'credential_free') return gap('not_credential_free')
-      return foldStatus(f.status).kind === 'unauthenticated' ? STATUS : gap('not_refused')
+      return foldStatus(f.status).kind === 'unauthenticated'
+        ? refused('status', false)
+        : gap('not_refused')
     case 'denied_or_not_found':
-      return deniedOrNotFound(f) || isFollowedBounce ? STATUS : gap('not_refused')
+      if (deniedOrNotFound(f)) return refused('status', false)
+      return landings !== null ? refused('status', true) : gap('not_refused')
     case 'write_protected': {
       const k = foldStatus(f.status).kind
       return k === 'unauthenticated' || (k === 'forbidden' && scope.ambientFree)
-        ? STATUS
+        ? refused('status', false)
         : gap('not_refused')
     }
     case 'state': {
-      if (deniedOrNotFound(f) || (f.isReadOperation && isFollowedBounce)) return STATUS
+      if (deniedOrNotFound(f)) return refused('status', false)
+      if (f.isReadOperation && landings !== null) return refused('status', true)
       const w = scope.witness
       if (w.anonFact.exchangeId !== f.exchangeId || !anonStateRefused(w)) return gap('not_refused')
       return foldStatus(f.status).kind !== 'error' || anchorAuthGated(w)
-        ? STATE
+        ? refused('state', false)
         : gap('server_error_anchor_ungated')
     }
     default: {
@@ -284,9 +312,15 @@ export function anonReplayRefusal(
   }
 }
 
-/** Whether `arm` is a refused anonymous replay under `scope` (see {@link anonReplayRefusal}). */
+/**
+ * Whether `arm` is a refused anonymous replay under `scope` (see {@link anonReplayRefusal}). A `followed_bounce` refusal
+ * never credits here: a boolean reader cannot bind its landings (read {@link anonReplayRefusal} and bind them instead).
+ */
 export const isAnonReplayRefused = (
   arm: AnonReplayArm,
   scope: AnonRefusalScope,
   leaks: boolean,
-): boolean => anonReplayRefusal(arm, scope, leaks).kind === 'refused'
+): boolean => {
+  const r = anonReplayRefusal(arm, scope, leaks)
+  return r.kind === 'refused' && r.basis !== 'followed_bounce'
+}
