@@ -916,7 +916,7 @@ describe('ABN R8 kernel: live-seam custody-atoms-only anonymous cookie (no Cooki
     confirmed(v)
   })
 
-  test('clean twin (P0): an invite GET on another route signed the caller in and minted the custody cookie -> REJECTED probe_not_anonymous', () => {
+  test('clean twin (P0): an invite GET on another route signed the caller in (custody cookie) -> REJECTED probe_not_anonymous', () => {
     for (const w of [null, jsonWitness(INVITE_SESS)]) {
       const v = jsonVerdict({
         minted: minter('ex-invite', '/app/invites/c41f9e2a7b6d0853e1a4', INVITE_SESS, 302),
