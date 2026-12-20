@@ -117,11 +117,14 @@ export function replayChildCommand(
     route,
   }
   const argv = [KERNEL_POST_REVIEW_SCRIPT, ...reviewChildArgv(child)]
+  // The kernel child reads and writes its ledger at the `gate` location of its env (resolveStateDir), never its argv
+  // `--state-dir` (the dispatch-lock root): pin it to the replay's explicit state dir, which holds the claim this
+  // replay ledgers (kovo-state-dir.mts: an explicit `--state-dir` is passed on, never re-derived).
   return {
     kind: 'kernel',
     argv,
     log,
-    env: reviewer.env,
+    env: { ...reviewer.env, KOVO_GATE_STATE_DIR: t.stateDir },
     backstopSec: KERNEL_BACKSTOP_SEC,
     reviewer: route,
   }
