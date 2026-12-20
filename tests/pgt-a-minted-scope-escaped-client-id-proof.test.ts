@@ -166,7 +166,11 @@ describe('P0 c60-b762a60a5a: a client-chosen scope id never mints a minted_scope
   })
   it('a binary or undeclared scope create body is never read as omitting the id', () => {
     for (const contentType of ['application/octet-stream', null])
-      assert.notEqual(swapVerdict({ body: 'name=team', contentType }), 'confirmed', `${contentType}`)
+      assert.notEqual(
+        swapVerdict({ body: 'name=team', contentType }),
+        'confirmed',
+        `${contentType}`,
+      )
   })
 })
 
@@ -219,11 +223,7 @@ describe('P1 c60-2e2d1e4408: the HTML-anchor freshness floor fails closed on a n
   })
   it('a UTF-8-valid binary create body (protobuf varint id) never reads as fresh', () => {
     for (const contentType of ['application/x-protobuf', 'application/octet-stream', null])
-      assert.notEqual(
-        anchorVerdict({ body: PROTOBUF, contentType }),
-        'confirmed',
-        `${contentType}`,
-      )
+      assert.notEqual(anchorVerdict({ body: PROTOBUF, contentType }), 'confirmed', `${contentType}`)
   })
   it('a percent-escaped or JSON-escaped client id in the create body never reads as fresh', () => {
     assert.notEqual(anchorVerdict({ body: `title=${CANARY}&ref=%34%32` }), 'confirmed')
