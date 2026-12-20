@@ -140,8 +140,9 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
       )
       const seedPair = /kovo\.mint\("victimCanary"\) \/ kovo\.mint\("mutationCanary"\)/
       if (mode === 'delete') {
-        assert.match(out.hint, seedPair)
-        assert.match(out.hint, /\{ format: "slug" \| "email" \| "httpsUrl" \}/)
+        assert.doesNotMatch(out.hint, seedPair)
+        assert.match(out.hint, /a bodiless DELETE needs no mutationCanary/)
+        assert.match(out.hint, /\{ format: "slug" \| "email" \| "httpsUrl" \| "uuid" \}/)
       } else {
         assert.doesNotMatch(out.hint, FORMAT_ADVICE, mode)
         assert.doesNotMatch(out.hint, seedPair)
