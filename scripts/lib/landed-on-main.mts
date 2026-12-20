@@ -26,8 +26,9 @@
  * when a live commit on ANY of the caller's main refs undoes its WHOLE change: the merge train's range trailer
  * `Revert-of: <pre>..<post>` covering it (merge-train-red-revert buildRevert reverts that whole range), or a commit
  * naming it (git's `This reverts commit <sha>` line / a full-sha `Revert-of: <sha>` trailer) whose own diff carries
- * the exact inverse of every file the landing changed. A partial revert (a gate repair or P0 fix-forward undoing a
- * subset of the files) leaves the landing landed. A revert that a later commit undid the same way (a reapply) is
+ * the exact inverse of every file the landing changed, or a series of such commits (`git revert <c_n> … <c_1>`) that
+ * each name landing commits and together invert its whole first-parent chain (`undoneBySeries`). A partial revert (a
+ * gate repair or P0 fix-forward undoing a subset of the files or commits) leaves the landing landed. A revert that a later commit undid the same way (a reapply) is
  * no longer live. A commit subject alone never counts.
  * A merge subject or a stream-name match alone never counts (a reused stream name re-cut from main carries the old
  * subject but a different tip). An absent ref is `missing` unless the caller witnessed its tip earlier.
@@ -253,6 +254,19 @@ function gitPorcelain(git: GitRun) {
       return sha ? [{ sha, parents: parents.split(' ').filter(Boolean), body }] : []
     })
   }
+  /**
+   * `base..tip`'s first-parent chain, oldest first, each commit with its first parent ('' = a root commit): the commits
+   * a landing stacked one on another, so each one's change (`parent` -> `sha`) composes into the landing's.
+   */
+  const firstParentChain = memo((range: string): readonly Undoable[] =>
+    must(['rev-list', '--first-parent', '--reverse', '--parents', range, '--'])
+      .split('\n')
+      .filter(Boolean)
+      .map(line => {
+        const [sha = '', base = ''] = line.split(' ')
+        return { sha, base }
+      }),
+  )
   /** First parent of `sha` ('' = a root commit). */
   const firstParent = memo(
     (sha: string): string =>
@@ -310,6 +324,7 @@ function gitPorcelain(git: GitRun) {
     commitTime,
     revertLog,
     firstParent,
+    firstParentChain,
     revList,
     anyCommit,
     fileChanges,
@@ -628,10 +643,55 @@ function unlessReverted(g: Porcelain, mains: readonly MainHead[], v: LandedOnMai
   const after = (r: IndexedRevert) => x.base === '' || !g.isAncestor(r.commit.sha, x.base)
   for (const main of mains) {
     const ix = revertIndex(g, main)
-    if (ix.live.some(r => undoes(g, ix.changes, r, x, xCommits) && after(r)))
+    const whole = ix.live.some(r => undoes(g, ix.changes, r, x, xCommits) && after(r))
+    if (whole || undoneBySeries(g, ix, x, xCommits, after))
       return { kind: 'pending', tip: v.tip, reason: 'reverted_on_mainline' }
   }
   return v
+}
+
+/**
+ * Whether live reverts on ONE main head, each naming commits of the landing, jointly undo its whole change (QA: a
+ * multi-commit landing undone by `git revert <c_n> … <c_1>`, one revert per commit, read as landed because no single
+ * revert inverts the whole landing). The landing's change is the composition of its first-parent chain `x.base..x.sha`
+ * (oldest first; its oldest commit must sit directly on `x.base`, else the chain carries more than the landing, e.g. a
+ * merge of a newer main, and nothing is judged). A revert naming chain commits covers the segment from its oldest named
+ * commit's parent to its newest named commit when its own diff is the exact inverse of that segment's change
+ * (`invertsWhole`, the single-revert test applied to the segment); the landing is undone when covered segments tile
+ * the chain from `x.base` to `x.sha`. Git cost: no read unless >= 2 live reverts name the landing's commits, then one
+ * chain read, and per such revert one ancestry read (`after`) and one segment diff (its own diff is the index's).
+ * Residuals (read as landed): a landing judged by the main merge that brought it in (`landingChange` with no `base`;
+ * its first-parent chain is that one merge), and a chain commit whose empty change no revert can name.
+ */
+function undoneBySeries(
+  g: Porcelain,
+  ix: RevertIndex,
+  x: Undoable,
+  xCommits: () => ReadonlySet<string>,
+  after: (r: IndexedRevert) => boolean,
+): boolean {
+  if (x.base === '') return false
+  const names = (r: IndexedRevert) =>
+    r.claims.some(c => c.kind === 'commit' && xCommits().has(c.sha))
+  const named = ix.live.filter(names)
+  if (named.length < 2) return false
+  const chain = g.firstParentChain(`${x.base}..${x.sha}`)
+  if (chain[0]?.base !== x.base || chain.at(-1)?.sha !== x.sha) return false
+  const at = new Map(chain.map((c, i) => [c.sha, i]))
+  /** `[i, j)`: one revert undoes the change of chain[i..j). */
+  const covers: Array<readonly [number, number]> = []
+  for (const r of named) {
+    const idx = r.claims.flatMap(c => (c.kind === 'commit' ? (at.get(c.sha) ?? []) : []))
+    if (!idx.length || !after(r)) continue
+    const lo = Math.min(...idx)
+    const hi = Math.max(...idx)
+    const segment = { sha: chain[hi]!.sha, base: chain[lo]!.base }
+    if (invertsWhole(g, ix.changes, r.commit, segment)) covers.push([lo, hi + 1])
+  }
+  /** `i` in `reach`: the change of chain[0..i) is undone (0: nothing to undo yet). */
+  const reach = new Set([0])
+  for (const [from, to] of covers.sort((a, b) => a[0] - b[0])) if (reach.has(from)) reach.add(to)
+  return reach.has(chain.length)
 }
 
 /**

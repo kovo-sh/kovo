@@ -3,7 +3,8 @@
  *
  * Every consumer tick (merge-train-queue.mjs `dequeueReadyBatch`, under the queue flock) settles each hold:
  *   - release (`HOLD_AUTO_RELEASED branch=… reason=…`): its `untilLanded` target has a landed ticket or, with no live
- *     ticket and no live `kovo-dispatch` declaring it, its branch tip is already on main (`until_landed`); the held branch's own ticket landed (`held_landed`),
+ *     ticket and no live `kovo-dispatch` declaring it, its branch tip has landed on main (`gitTipOnMain`, the
+ *     revert-aware landed-on-main primitive; `until_landed`); the held branch's own ticket landed (`held_landed`),
  *     was dropped / superseded (`held_dropped`), settled strictly after the hold's `at`. A hold set before its held branch has a ticket (`hold --until-landed`
  *     ahead of enqueue) is kept until its target lands or it expires, so the branch cannot land first once it queues.
  *   - stale (`HOLD_STALE branch=… age_h=…`, merge-queue-daemon `--status`): older than HOLD_STALE_MS while its target
@@ -11,7 +12,7 @@
  *   - expire (`HOLD_EXPIRED branch=… age_h=…`): a stale hold older than HOLD_EXPIRE_MS is dropped. A hold whose
  *     target is still queued, in flight, or declared by a live dispatcher is never expired.
  */
-import { gitVerdict, trainGit } from './merge-infra-git.mts'
+import { LandedOnMainGitError, landedOnMain, spawnGitRun } from './landed-on-main.mts'
 import type { OperatorHold } from './merge-train-operator.mts'
 import {
   liveDispatchDeclares,
@@ -41,7 +42,7 @@ interface HoldTicket {
 /** The host facts a hold verdict reads; the queue supplies git / process-table backed ones. */
 export interface HoldFacts {
   readonly nowMs: number
-  /** The branch's tip is already contained in main (git); false when unknown. */
+  /** The branch's tip has landed on main (`gitTipOnMain`: revert-aware, own commits proven); false when unknown. */
   readonly tipOnMain: (branch: string) => boolean
   /** A live `kovo-dispatch` serving this queue declares the branch's stream. */
   readonly liveDispatcher: (branch: string) => boolean
@@ -126,28 +127,42 @@ export function liveDispatcherProbe(
   }
 }
 
-/** `ref`'s commit; null when absent (exit 1) or git named no verdict (a fault never reads as a landing). */
-const revParse = (repo: string, ref: string): string | null => {
-  const run = trainGit(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], process.env)
-  const r = gitVerdict(run, 'git rev-parse', [0, 1])
-  return r.kind === 'verdict' && r.code === 0 ? r.stdout.trim() : null
-}
-
 /**
- * Is local `branch`'s tip strictly behind local `main` (contained, not equal)? A tip equal to main's is a branch cut
- * from main with no commits yet (a dispatcher that has not started), never a landing; unknown refs are false. Once
- * main moves, such a cut is strictly behind it too: `holdVerdict` reads this only with no live dispatcher on it.
+ * Has local `branch` LANDED on local `main`, per the ONE revert-aware landed-on-main primitive (landed-on-main.mts)
+ * bound to its current tip: a merge, or a fast-forward whose reflog proves own commits, that no live revert (or revert
+ * series) on main undid. Bare ancestry is not a landing: a branch cut from main with no commits yet is `no_own_commits`
+ * however far main moved, and a reverted landing is `pending`. An absent ref or a git fault is false (it keeps the
+ * hold, which still expires by age); the repo's shared GitRun reuses one revert index per main head across ticks.
  */
 export function gitTipOnMain(repo: string): (branch: string) => boolean {
-  let main: string | null | undefined
+  const run = spawnGitRun(repo)
   return branch => {
-    main = main === undefined ? revParse(repo, 'refs/heads/main') : main
-    const tip = revParse(repo, `refs/heads/${branch}`)
-    if (!main || !tip || tip === main) return false
-    const run = trainGit(repo, ['merge-base', '--is-ancestor', tip, main], process.env)
-    // 0 contained, 1 not; any other end is unknown: false keeps the hold (it still expires by age).
-    const r = gitVerdict(run, 'git merge-base --is-ancestor', [0, 1])
-    return r.kind === 'verdict' && r.code === 0
+    const tipRef = `refs/heads/${branch}`
+    try {
+      const tip = run([
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        '--end-of-options',
+        `${tipRef}^{commit}`,
+      ])
+      if (tip.status !== 0) return false
+      const v = landedOnMain(
+        {
+          branch,
+          tipRefs: [tipRef],
+          mainRefs: ['refs/heads/main'],
+          landingRecords: [],
+          witnessedTip: null,
+          freshness: { kind: 'exact-tip', tip: tip.stdout.trim() },
+        },
+        run,
+      )
+      return v.kind === 'landed'
+    } catch (err) {
+      if (err instanceof LandedOnMainGitError) return false // a failed git read is never a landing
+      throw err
+    }
   }
 }
 

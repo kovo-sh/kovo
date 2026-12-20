@@ -152,7 +152,7 @@ function gitRepo(t: TestContext) {
   return { repo, state, env, git, commit }
 }
 
-test('gitTipOnMain: a tip behind main is on main; a fresh tip at main or an unmerged / unknown tip is not', t => {
+test('gitTipOnMain: a merged tip is landed; a fresh cut at main or an unmerged / unknown tip is not', t => {
   const { repo, git, commit } = gitRepo(t)
   git('branch', 'agents/fresh')
   git('checkout', '-q', '-b', 'agents/landed')
@@ -165,8 +165,10 @@ test('gitTipOnMain: a tip behind main is on main; a fresh tip at main or an unme
   assert.equal(onMain('agents/landed'), true)
   assert.equal(onMain('agents/open'), false)
   assert.equal(onMain('agents/missing'), false)
-  git('branch', '-f', 'agents/fresh', 'main')
-  assert.equal(onMain('agents/fresh'), false) // cut from main, no commits yet: never a landing
+  // Re-cut from main (a fresh ref, as wt-new.sh makes it): no commits yet, never a landing.
+  git('branch', '-D', 'agents/fresh')
+  git('branch', 'agents/fresh', 'main')
+  assert.equal(onMain('agents/fresh'), false)
 })
 
 test('merge-queue-daemon --status (real process) prints HOLD_STALE for a 30 h dead-target hold only', t => {
