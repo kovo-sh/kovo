@@ -1,20 +1,12 @@
 /**
- * DJ-LOGS S1 Wave-0: the log-only sanitizer, the SQL literal tokenizer, the target log readers (server / Postgres /
- * MySQL / SQLite / attach / loopback ring), the bounded engine tail and the SANDBOX-RULE `logs` grammar. Every redaction
- * pin is paired with a positive control (the benign text survives) and every fail-closed pin names its typed reason.
+ * DJ-LOGS S1: the log-only sanitizer, the SQL literal tokenizer, the redacted lab boot-failure excerpts and the
+ * SANDBOX-RULE `logs` grammar. Every redaction pin is paired with a positive control (the benign text survives) and
+ * every fail-closed pin names its typed reason.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { LogSanitizerPort } from '../src/server/core/ports/kovo-scan-runtime-logs.ts'
-import {
-  runEngineArgvTail,
-  type EngineArgvTail,
-} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import { resolveAdminDbConnection } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import {
   withLabContainerExitDiagnostics,
   withLabSidecarExitDiagnostics,
@@ -29,12 +21,6 @@ import {
   type TargetLogSecretSources,
 } from '../src/server/runtime/lab/log-sanitizer.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import {
-  createLoopbackLogRing,
-  createTargetLogReader,
-  resolveAttachContainersByOrigin,
-  type TargetLogEngine,
-} from '../src/server/runtime/lab/target-log-reader.ts'
 
 const PASSWORD = "Pa'ss-w0rd-Alpha-9137"
 const COOKIE = 'sid-s3cr3tCookieValue-8812xq'
@@ -44,7 +30,6 @@ const CANARY = 'kovo_tc_9f3a2b71c4d8'
 const PRINCIPAL_B_EMAIL = 'principal_b@example.test'
 const PG_PASSWORD = 'pgpass-Secret-4471'
 const MYSQL_APP_PASSWORD = 'appPass-7781xQ'
-const MYSQL_ROOT_PASSWORD = 'rootPw-Secret-9921'
 
 const pgConn: DbConnection = {
   engine: 'postgres',
@@ -89,29 +74,6 @@ function assertNoSecretBytes(text: string, values: readonly string[]): void {
     for (const form of SECRET_FORMS(value))
       assert.ok(!text.includes(form), `leaked ${JSON.stringify(form)} in ${JSON.stringify(text)}`)
 }
-
-/** Hermetic engine: every argv must pass SANDBOX-RULE (role `lab`) before the handler sees it. */
-function mockEngine(handler: (argv: readonly string[]) => string | EngineArgvTail): {
-  engine: TargetLogEngine
-  calls: string[][]
-} {
-  const calls: string[][] = []
-  return {
-    calls,
-    engine: {
-      run: async argv => {
-        assertSandboxRuleArgv(argv, 'lab')
-        calls.push([...argv])
-        const out = handler(argv)
-        if (typeof out !== 'string') return out
-        const bytes = Buffer.from(out, 'utf8')
-        return { bytes, truncated: false, totalBytes: bytes.length }
-      },
-    },
-  }
-}
-
-const stamp = (offsetMs: number): string => new Date(Date.now() + offsetMs).toISOString()
 
 describe('(a) log-only sanitizer: registered secrets never survive in any spelling', () => {
   const sanitizer = createTargetLogSanitizer(sources())
@@ -270,365 +232,24 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
     assert.equal(broken.sanitizeSqlStatement(`SELECT '${PASSWORD}'`), '[redacted:sanitizer_error]')
     assert.match(createTargetLogSanitizer(sources()).sanitizeServerChunk(raw), /^GET \/x \S/)
   })
-
-  it('negative control: a reader without a sanitizer is sanitizer_unavailable and never touches the engine', async () => {
-    const { engine, calls } = mockEngine(() => `${stamp(0)} hello`)
-    const reader = createTargetLogReader({
-      sanitizer: undefined,
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
-      engine,
-    })
-    assert.deepEqual(await reader.read({ source: 'all' }), {
-      available: false,
-      source: 'all',
-      reason: 'sanitizer_unavailable',
-    })
-    assert.equal(calls.length, 0)
-    const ring = createLoopbackLogRing(undefined)
-    ring.append('server', 'x', Date.now())
-    assert.deepEqual(await ring.read({}), {
-      available: false,
-      source: 'server',
-      reason: 'sanitizer_unavailable',
-    })
-    const twin = createTargetLogReader({
-      sanitizer: createTargetLogSanitizer(sources()),
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
-      engine,
-    })
-    const ok = await twin.read({})
-    assert.equal(ok.available, true)
-  })
-})
-
-describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
-  const sanitizer = createTargetLogSanitizer(sources())
-
-  it('server: timestamped tail, sanitized, cursor / grep / inline window, log_driver_none', async () => {
-    let total = 2
-    let driver = 'json-file'
-    const { engine, calls } = mockEngine(argv => {
-      if (argv[0] === 'inspect') return `${driver}\n`
-      const lines: string[] = []
-      for (let i = 1; i <= total; i += 1)
-        lines.push(
-          `2026-12-20T10:00:${String(i).padStart(2, '0')}.000000${i}Z GET /api/Accounts/${i} cookie=${COOKIE}`,
-        )
-      return `${lines.join('\n')}\n`
-    })
-    const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
-      engine,
-    })
-    const first = await reader.read({ source: 'server' })
-    assert.ok(first.available)
-    assert.equal(first.lines.length, 2)
-    assertNoSecretBytes(first.lines.join('\n'), [COOKIE])
-    assert.deepEqual(calls.at(-1), ['logs', '--timestamps', '--tail', '40', 'web'])
-    total = 3
-    const next = await reader.read({ source: 'server', cursor: first.cursor })
-    assert.ok(next.available)
-    assert.deepEqual(next.lines.length, 1)
-    assert.match(next.lines[0]!, /\/api\/Accounts\/3 /)
-    const grepped = await reader.read({ grep: 'accounts/2' })
-    assert.ok(grepped.available && grepped.lines.length === 1)
-    const probe = await reader.read({ grep: COOKIE })
-    assert.ok(probe.available && probe.lines.length === 0, 'grep never matches a redacted value')
-    total = 60
-    const wide = await reader.read({ tail: 60 })
-    assert.ok(wide.available)
-    assert.equal(wide.lines.length, 40)
-    assert.equal(wide.truncated, true)
-    assert.equal(wide.spillBytes?.split('\n').length, 60)
-    driver = 'none'
-    assert.deepEqual(await reader.read({}), {
-      available: false,
-      source: 'server',
-      reason: 'log_driver_none',
-    })
-  })
-
-  it('postgres: two-exec arm as kovo, statement lines masked, RESET + reload on dispose', async () => {
-    const { engine, calls } = mockEngine(argv => {
-      const cmd =
-        argv.find(a => a.startsWith('--command=') && !a.includes("log_statement = 'none'")) ?? ''
-      if (cmd === '--command=SHOW logging_collector') return 'off\n'
-      if (argv[0] === 'inspect') return 'json-file\n'
-      if (argv[0] === 'logs')
-        return [
-          `${stamp(-60_000)} LOG:  database system is ready`,
-          `${stamp(5_000)} LOG:  statement: SELECT * FROM acct_ledger WHERE id = '42' AND owner = '${PRINCIPAL_B_EMAIL}'`,
-          `${stamp(5_001)} DETAIL:  parameters: $1 = '${CANARY}'`,
-          '',
-        ].join('\n')
-      return ''
-    })
-    const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [pgConn],
-      target: { kind: 'lab', serverContainer: 'web' },
-      engine,
-    })
-    const first = await reader.read({ source: 'sql' })
-    assert.ok(first.available)
-    assert.equal(first.sqlStatus, 'armed_now')
-    assert.deepEqual(
-      first.lines.map(l => l.slice(l.indexOf(' ') + 1)),
-      [
-        'LOG:  statement: SELECT * FROM acct_ledger WHERE id = ? AND owner = ?',
-        'DETAIL:  parameters: $1 = ?',
-      ],
-      'pre-arm server lines are not query-log lines',
-    )
-    const psql = calls.filter(c => c.includes('psql'))
-    assert.deepEqual(
-      psql.map(c => c.at(-1)),
-      [
-        '--command=SHOW logging_collector',
-        "--command=ALTER SYSTEM SET log_statement = 'all'",
-        '--command=SELECT pg_reload_conf()',
-      ],
-    )
-    for (const c of psql) {
-      assert.ok(c.includes('PGAPPNAME=kovo') && c.includes("--command=SET log_statement = 'none'"))
-      assert.ok(c.includes(`PGPASSWORD=${PG_PASSWORD}`))
-    }
-    const second = await reader.read({ source: 'all', cursor: first.cursor })
-    assert.ok(second.available)
-    assert.equal(second.sqlStatus, 'live')
-    calls.length = 0
-    await reader.dispose()
-    assert.deepEqual(
-      calls.map(c => c.at(-1)),
-      ['--command=ALTER SYSTEM RESET log_statement', '--command=SELECT pg_reload_conf()'],
-    )
-    await reader.dispose()
-    assert.equal(calls.length, 2, 'dispose is idempotent')
-  })
-
-  it('mysql: root-first admin, prior settings saved, Kovo session unlogged, restore + truncate', async () => {
-    const statement = `SELECT * FROM acct_ledger WHERE id = 42 AND email = '${PRINCIPAL_B_EMAIL}'`
-    const { engine, calls } = mockEngine(argv => {
-      if (argv[0] === 'inspect')
-        return JSON.stringify([
-          '/db-my',
-          [`MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}`, 'MYSQL_DATABASE=app'],
-          '/',
-          [],
-          {},
-        ])
-      const sql = argv.find(a => a.startsWith('--execute=')) ?? ''
-      if (sql.includes('@@GLOBAL.general_log')) return '0\tFILE\n'
-      if (sql.includes('FROM mysql.general_log')) {
-        const us = BigInt(Date.now() + 5_000) * 1000n
-        return `${us}\t${Buffer.from(statement, 'utf8').toString('hex').toUpperCase()}\n`
-      }
-      return ''
-    })
-    const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [mysqlConn],
-      target: { kind: 'lab', serverContainer: 'web' },
-      engine,
-    })
-    const first = await reader.read({ source: 'sql' })
-    assert.ok(first.available)
-    assert.equal(first.sqlStatus, 'armed_now')
-    assert.equal(first.lines.length, 1)
-    assert.match(first.lines[0]!, /SELECT \* FROM acct_ledger WHERE id = 42 AND email = \?$/)
-    const clients = calls.filter(c => c.includes('mysql'))
-    for (const c of clients) {
-      assert.ok(c.includes('--user=root') && c.includes(`MYSQL_PWD=${MYSQL_ROOT_PASSWORD}`))
-      assert.ok(c.at(-1)!.startsWith('--execute=SET SESSION sql_log_off = 1; '))
-    }
-    assert.ok(
-      clients.some(c =>
-        c.at(-1)!.includes("SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 'ON'"),
-      ),
-    )
-    calls.length = 0
-    await reader.dispose()
-    assert.equal(
-      calls[0]!.at(-1),
-      "--execute=SET SESSION sql_log_off = 1; SET GLOBAL general_log = 0; SET GLOBAL log_output = 'FILE'; " +
-        'TRUNCATE TABLE mysql.general_log',
-    )
-  })
-
-  it('resolveAdminDbConnection keeps the app login when no root secret exists (negative control)', async () => {
-    const exec = {
-      run: async () => JSON.stringify(['/db-my', ['MYSQL_DATABASE=app'], '/', [], {}]),
-    }
-    const admin = await resolveAdminDbConnection(mysqlConn, exec, AbortSignal.timeout(1_000))
-    assert.deepEqual(admin, { kind: 'admin', conn: mysqlConn })
-  })
-
-  it('sqlite: sql_log_unavailable for source sql, typed sqlite_no_server_query_log for source all', async () => {
-    const { engine } = mockEngine(argv =>
-      argv[0] === 'inspect' ? 'json-file' : `${stamp(0)} up\n`,
-    )
-    const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [{ engine: 'sqlite', container: 'web', file: '/data/app.db' }],
-      target: { kind: 'lab', serverContainer: 'web' },
-      engine,
-    })
-    assert.deepEqual(await reader.read({ source: 'sql' }), {
-      available: false,
-      source: 'sql',
-      reason: 'sql_log_unavailable',
-    })
-    const all = await reader.read({ source: 'all' })
-    assert.ok(all.available)
-    assert.equal(all.sqlStatus, 'unavailable')
-    assert.equal(all.sqlUnavailableReason, 'sqlite_no_server_query_log')
-    assert.equal(all.lines.length, 1)
-  })
-
-  it('an engine failure is read_error, never raw text', async () => {
-    const { engine } = mockEngine(() => {
-      throw new Error(`Docker command failed (logs): ${PASSWORD}`)
-    })
-    const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
-      engine,
-    })
-    assert.deepEqual(await reader.read({}), {
-      available: false,
-      source: 'server',
-      reason: 'read_error',
-    })
-  })
-
-  it('attach: the single loopback port holder and its compose project; ambiguity is unresolved', async () => {
-    const inspectLines = (holders: string[]) =>
-      holders
-        .map(id =>
-          JSON.stringify([
-            id,
-            { '8080/tcp': [{ HostIp: '0.0.0.0', HostPort: id === 'other' ? '9999' : '18080' }] },
-            { 'com.docker.compose.project': 'app-a' },
-          ]),
-        )
-        .join('\n')
-    let holders = ['web-a', 'other']
-    const exec = {
-      run: async (argv: readonly string[]) => {
-        assertSandboxRuleArgv(argv, 'lab')
-        return argv[0] === 'ps' ? holders.join('\n') : inspectLines(holders)
-      },
-    }
-    const signal = AbortSignal.timeout(1_000)
-    assert.deepEqual(
-      await resolveAttachContainersByOrigin(exec, 'http://127.0.0.1:18080', signal),
-      {
-        kind: 'resolved',
-        server: 'web-a',
-        project: 'app-a',
-      },
-    )
-    holders = ['web-a', 'web-b']
-    const ambiguous = await resolveAttachContainersByOrigin(exec, 'http://127.0.0.1:18080', signal)
-    assert.equal(ambiguous.kind, 'unresolved')
-    const remote = await resolveAttachContainersByOrigin(exec, 'http://10.0.0.5:18080', signal)
-    assert.deepEqual(remote, { kind: 'unresolved', detail: 'origin host is not loopback' })
-  })
-
-  it('loopback ring: no_lab_target until a line is appended, then sanitized merged reads', async () => {
-    const ring = createLoopbackLogRing(sanitizer)
-    assert.deepEqual(await ring.read({ source: 'all' }), {
-      available: false,
-      source: 'all',
-      reason: 'no_lab_target',
-    })
-    const now = Date.now()
-    ring.append('server', `POST /login ok ${PASSWORD}`, now)
-    ring.append('sql', `SELECT * FROM notes WHERE owner = '${PRINCIPAL_B_EMAIL}'`, now + 1)
-    const all = await ring.read({ source: 'all' })
-    assert.ok(all.available)
-    assert.equal(all.lines.length, 2)
-    assertNoSecretBytes(all.lines.join('\n'), [PASSWORD])
-    assert.equal(all.lines[1], 'SELECT * FROM notes WHERE owner = ?')
-    const after = await ring.read({ source: 'all', cursor: all.cursor })
-    assert.ok(after.available && after.lines.length === 0)
-  })
-})
-
-describe('(e2) bounded engine tail (real spawned PATH shim)', () => {
-  it('keeps only the newest bytes and reports the cut; the line stream drops the partial head', async t => {
-    const shimDir = mkdtempSync(join(tmpdir(), 'kovo-djlogs-shim-'))
-    t.after(() => rmSync(shimDir, { recursive: true, force: true }))
-    writeFileSync(
-      join(shimDir, 'docker'),
-      [
-        '#!/bin/sh',
-        'i=0',
-        'while [ $i -lt 400 ]; do echo "line $i payload"; i=$((i+1)); done',
-        '',
-      ].join('\n'),
-    )
-    chmodSync(join(shimDir, 'docker'), 0o755)
-    const env = {
-      PATH: `${shimDir}:/usr/bin:/bin`,
-      DOCKER_HOST: 'unix:///run/kovo-test/docker.sock',
-    }
-    const out = await runEngineArgvTail(
-      ['logs', '--timestamps', '--tail', '400', 'web'],
-      undefined,
-      'lab',
-      env,
-      256,
-    )
-    assert.equal(out.truncated, true)
-    assert.equal(out.bytes.length, 256)
-    assert.ok(out.totalBytes > 256)
-    const stream = createLogLineStream(line => line, { headTruncated: true })
-    const lines = [...stream.push(out.bytes), ...stream.end(false)]
-    assert.equal(lines.at(-1), 'line 399 payload')
-    assert.ok(lines.every(l => /^line \d+ payload$/.test(l)))
-    const whole = await runEngineArgvTail(
-      ['logs', '--tail', '400', 'web'],
-      undefined,
-      'lab',
-      env,
-      1 << 20,
-    )
-    assert.equal(whole.truncated, false)
-  })
 })
 
 describe('(f) SANDBOX-RULE logs grammar', () => {
-  it('admits --timestamps with a bounded --tail', () => {
-    assert.equal(
-      assertSandboxRuleArgv(['logs', '--timestamps', '--tail', '40', 'ctr'], 'lab'),
-      'logs',
-    )
-    assert.equal(assertSandboxRuleArgv(['logs', '-t', '--tail=40', 'ctr'], 'lab'), 'logs')
+  it('admits a bounded --tail log read of a lab container', () => {
+    assert.equal(assertSandboxRuleArgv(['logs', '--tail', '40', 'ctr'], 'lab'), 'logs')
   })
 
-  it('negative control: refuses --follow, --since, relay role and a missing --tail', () => {
+  it('negative control: refuses --timestamps, --follow, --since, relay role and a missing --tail', () => {
+    for (const flag of [['--timestamps'], ['--follow'], ['--since', '1m']])
+      assert.throws(
+        () => assertSandboxRuleArgv(['logs', ...flag, '--tail', '40', 'ctr'], 'lab'),
+        /flag_not_allowlisted/,
+      )
     assert.throws(
-      () => assertSandboxRuleArgv(['logs', '--follow', '--tail', '40', 'ctr'], 'lab'),
-      /flag_not_allowlisted/,
-    )
-    assert.throws(
-      () => assertSandboxRuleArgv(['logs', '--since', '1m', '--tail', '40', 'ctr'], 'lab'),
-      /flag_not_allowlisted/,
-    )
-    assert.throws(
-      () => assertSandboxRuleArgv(['logs', '--timestamps', '--tail', '40', 'ctr'], 'relay'),
+      () => assertSandboxRuleArgv(['logs', '--tail', '40', 'ctr'], 'relay'),
       /forbidden_value/,
     )
-    assert.throws(
-      () => assertSandboxRuleArgv(['logs', '--timestamps', 'ctr'], 'lab'),
-      /missing_required/,
-    )
+    assert.throws(() => assertSandboxRuleArgv(['logs', 'ctr'], 'lab'), /missing_required/)
   })
 })
 

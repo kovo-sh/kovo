@@ -1,6 +1,6 @@
 /**
  * Log-only secret sanitizer (`layer: runtime`): the ONE redaction path for target server / SQL log lines leaving the
- * host (`target-log-reader.ts`, lab boot-failure excerpts in `lab-runner-base.ts`).
+ * host (lab boot-failure excerpts in `lab-runner-base.ts`).
  *
  * A dedicated `EgressSanitizer` per reader is compiled from dynamic resolvers (the run's current secrets, the broker's
  * registered session secrets, planted canary markers / DB plant ledger values, the lab DB login passwords and the lab

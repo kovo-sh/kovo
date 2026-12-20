@@ -17,7 +17,6 @@ import type {
   ContainerSupervisorOptions, LabContainerStatus, LabContainerStore, LabReclaimResult, LabRecoveryResult, LabRunRecord,
   LabSignalHookOptions, LabSignalHookTarget, PersistedLabContainerRef,
 } from './runtime/sandbox/container-supervisor.ts'
-import * as targetLogs from './runtime/lab/target-log-reader.ts'
 import {
   LAB_DB_VOLUMES_ENV,
   LAB_LABELS,
@@ -270,17 +269,6 @@ export class LabRunner extends LabRunnerBase {
   /** The run's split-horizon resolver map (`LiveRunSession.labExtResolverMap`); empty when none is bound. */
   extResolverFor(runId: string): LabExtResolverMap {
     return this.extServices.resolverFor(runId)
-  }
-  /**
-   * Sanitized server / SQL log reader of the run's target (`target-log-reader.ts`): the lab this runner booted, else the
-   * compose project publishing `attachOrigin`, else the zero-Docker loopback ring. The caller disposes it (DB log restore).
-   */
-  targetLogReaderFor(runId: string, opts: targetLogs.TargetLogReaderOptions): targetLogs.TargetLogReaderPort {
-    const lab = this.getTarget(runId)
-    const target: targetLogs.TargetLogTarget | null = lab ? { kind: 'lab', serverContainer: lab.containerName }
-      : opts.attachOrigin !== null ? { kind: 'attach', origin: opts.attachOrigin } : null
-    if (target === null) return targetLogs.createLoopbackLogRing(opts.sanitizer)
-    return targetLogs.createTargetLogReader({ ...opts, target, engine: targetLogs.labTargetLogEngine(this.env) })
   }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
