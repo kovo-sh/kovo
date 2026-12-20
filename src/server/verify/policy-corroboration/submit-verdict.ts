@@ -53,7 +53,8 @@ request, an isPublic/visibility check satisfied by this record, a matched collab
 actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an
 editor, manager or staff membership) grants authority only within the actor's own tenant: it is NEVER a grant over
 another tenant's records unless production code on this call path explicitly checks a platform-global /
-cross-tenant authority (e.g. a platform superuser flag) that this actor holds; an omitted guard (permitAll, null permission), a test
+cross-tenant authority (e.g. a platform superuser flag); an exchange served through such a check shows this actor
+holds that authority, unless the check itself is bypassed or misapplied; an omitted guard (permitAll, null permission), a test
 allowlist, or a conditional branch not matching this exchange's record/actor is NOT a grant.
 INTENTIONALLY_OPEN_OR_UNSPECIFIED fits when no read/query of that entity restricts or filters out this actor,
 including public resources and a consistent read-open / write-restricted split where all reads are unrestricted

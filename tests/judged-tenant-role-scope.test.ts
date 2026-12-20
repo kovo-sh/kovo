@@ -43,7 +43,7 @@ test('prompt and verdict tool both bound a tenant-scoped role to the actor own t
       'a matched collaborator/ACL/role grant for this actor',
       "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
       "it is NEVER a grant over another tenant's records unless production code on this call path explicitly checks a platform-global / cross-tenant authority",
-      'a platform superuser flag) that this actor holds',
+      'a platform superuser flag); an exchange served through such a check shows this actor holds that authority',
     ])
       assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
     // The boundary qualifies the role-grant clause; it never replaces it.
