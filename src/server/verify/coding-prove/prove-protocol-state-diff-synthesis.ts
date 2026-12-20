@@ -20,8 +20,9 @@
  *    `controlAliveBefore` re-sent verbatim on its own jar with broker auto re-auth disabled (a re-minted session never
  *    answers it), strictly after `victimAfter`.
  *
- * A hook sends only a role its mode row declares a host role (`hostRoles`, the registry contract the `--dry-run`
- * checklist reads too). Never a verdict, never a forged or re-labelled script exchange: each leg is a fresh host-recorded exchange under its
+ * Every leg is planned and sent by the ONE negative-control planner (`prove-neg-control-planner.ts`, family
+ * `protocol_state_diff`): it arms only a role its mode row declares a host role (`hostRoles`, the registry contract the
+ * `--dry-run` checklist and auto-armer gate print too); this module never sends on its own. Never a verdict, never a forged or re-labelled script exchange: each leg is a fresh host-recorded exchange under its
  * host-owned role tag, and the untouched kernel judges it like any script-bound arm (a refused leg rejects there).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -30,17 +31,12 @@ import type { AnonControlPlan } from './prove-arm-plan.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { causalRoleReceipts } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import {
-  dispatchPreparedExchange,
-  prepareExchange,
-  sendRoleAnonControl,
-} from './prove-host-dispatch.ts'
+import { armPlannedNegControls, type HostRoleSend } from './prove-neg-control-planner.ts'
 import { roleTagsWithSynonyms } from './prove-oracle-routing.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { redeemedSecretOf } from './prove-redemption-leaf-paths.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
 
 /**
@@ -52,9 +48,15 @@ const AFTER_ANCHOR: AnonControlPlan = Object.freeze({ placement: 'after_probe', 
 const counter = (mode: string, leg: string): string =>
   `coding_prove.protocol_state.diff.${mode}.${leg}`
 
-/** The registry declares `role` a host role of the mode (`hostRoles`): the only roles a hook ever sends. */
-const hostOwns = (contract: OracleModeSpec, role: string): boolean =>
-  contract.hostRoles.includes(role)
+/** Plans `role`'s host leg through the negative-control planner (armed only for a registry host role). */
+const armHostRoleLeg = (
+  core: ProveHostCore,
+  state: RoundState,
+  contract: OracleModeSpec,
+  role: string,
+  send: HostRoleSend,
+): Promise<void> =>
+  armPlannedNegControls(core, state, { family: 'protocol_state_diff', contract, role, send })
 
 /** True when the round binds `role`, or one of its registry synonyms, to any exchange. */
 function roundBindsRole(
@@ -77,8 +79,8 @@ function receiptOf(
 }
 
 /**
- * The isolated anonymous replay of `anchor` bound to `role` (`unauthControl`), sent unless the round already binds
- * that role. Counted once per send decision.
+ * The isolated anonymous replay of `anchor` bound to `role` (`unauthControl`), planned unless the round already binds
+ * that role.
  */
 export async function armRoleAnonReplay(
   core: ProveHostCore,
@@ -87,10 +89,12 @@ export async function armRoleAnonReplay(
   anchor: RecordedProveExchange | undefined,
   role: string,
 ): Promise<void> {
-  if (state.explore || anchor === undefined || !hostOwns(contract, role)) return
-  if (roundBindsRole(state, contract, role)) return
-  core.onCounter?.(counter(contract.mode, `host_${role}`))
-  await sendRoleAnonControl(core, state, anchor, AFTER_ANCHOR, role)
+  if (state.explore || anchor === undefined || roundBindsRole(state, contract, role)) return
+  await armHostRoleLeg(core, state, contract, role, {
+    kind: 'anon_replay',
+    anchor,
+    plan: AFTER_ANCHOR,
+  })
 }
 
 /** Hook 2 of `csrf_bypass` / `jwt_oauth_bypass`: the anonymous replay of `anchorRole`'s receipt as `unauthControl`. */
@@ -103,56 +107,30 @@ export const anonReplayOfRole =
 
 /**
  * Hook 2 of `forced_session_invalidation`: the bystander's `controlAliveBefore` re-sent verbatim on its own jar (auto
- * re-auth disabled) as `controlAfter`, only once `victimAfter` is recorded and no `controlAfter` is bound. A transport
- * failure sends nothing (counted): the kernel judges the missing arm fail closed.
+ * re-auth disabled) as `controlAfter`, only once `victimAfter` is recorded and no `controlAfter` is bound.
  */
 export async function armOrderedControlAfter(
   core: ProveHostCore,
   state: RoundState,
   contract: OracleModeSpec,
 ): Promise<void> {
-  if (state.explore || !hostOwns(contract, 'controlAfter')) return
-  if (roundBindsRole(state, contract, 'controlAfter')) return
+  if (state.explore || roundBindsRole(state, contract, 'controlAfter')) return
   const src = receiptOf(state, contract, 'controlAliveBefore')
   const victimAfter = receiptOf(state, contract, 'victimAfter')
   // Only a replay-safe read is re-sent (the kernel's alive reads are reads): a script write is never replayed.
   if (src === undefined || victimAfter === undefined || !isReplaySafeReadMethod(src.method)) return
-  core.onCounter?.(counter(contract.mode, 'host_controlAfter'))
-  const request = {
-    method: src.method,
-    url: src.rawRequestUrl,
-    headers: src.rawRequestHeaders,
-    body: src.rawRequestBody,
-    ...replayProveWireBody(src),
-    role: 'controlAfter',
-  }
-  try {
-    const prepared = await prepareExchange(core, state, src.actorPersona, request, false)
-    await dispatchPreparedExchange(core, state, { ...prepared, disableAutoReauth: true })
-  } catch (err) {
-    if (!(err instanceof ProveHttpTransportError)) throw err
-    core.onCounter?.(counter(contract.mode, `host_controlAfter_failed.${err.reasonCode}`))
-  }
-}
-
-/** One host persona send of `request` under `role` on the round jar; a transport failure is counted, never thrown. */
-async function sendRoleRequest(
-  core: ProveHostCore,
-  state: RoundState,
-  persona: string,
-  request: Parameters<typeof prepareExchange>[3],
-  leg: string,
-): Promise<void> {
-  try {
-    await dispatchPreparedExchange(
-      core,
-      state,
-      await prepareExchange(core, state, persona, request, false),
-    )
-  } catch (err) {
-    if (!(err instanceof ProveHttpTransportError)) throw err
-    core.onCounter?.(`coding_prove.protocol_state.diff.${leg}_failed.${err.reasonCode}`)
-  }
+  await armHostRoleLeg(core, state, contract, 'controlAfter', {
+    kind: 'persona_replay',
+    persona: src.actorPersona,
+    request: {
+      method: src.method,
+      url: src.rawRequestUrl,
+      headers: src.rawRequestHeaders,
+      body: src.rawRequestBody,
+      ...replayProveWireBody(src),
+    },
+    disableAutoReauth: true,
+  })
 }
 
 /** A host-random value of `secret`'s length that differs from it (hex; never a value the target served). */
@@ -179,40 +157,40 @@ export async function armRedemptionControls(
   await armRoleAnonReplay(core, state, contract, ownProbe, 'anonControl')
   const leak = receiptOf(state, contract, 'leakWrite')
   if (leak === undefined) return
-  if (
-    hostOwns(contract, 'actorBaselineDenied') &&
-    !roundBindsRole(state, contract, 'actorBaselineDenied')
-  ) {
-    core.onCounter?.(counter(contract.mode, 'host_actorBaselineDenied'))
-    const request = {
-      method: ownProbe.method,
-      url: ownProbe.rawRequestUrl,
-      headers: probeAnonReplayHeaders(core, ownProbe).headers,
-      body: ownProbe.rawRequestBody,
-      ...replayProveWireBody(ownProbe),
-      role: 'actorBaselineDenied',
-    }
-    await sendRoleRequest(core, state, leak.actorPersona, request, 'actorBaselineDenied')
+  if (!roundBindsRole(state, contract, 'actorBaselineDenied')) {
+    await armHostRoleLeg(core, state, contract, 'actorBaselineDenied', {
+      kind: 'persona_replay',
+      persona: leak.actorPersona,
+      request: {
+        method: ownProbe.method,
+        url: ownProbe.rawRequestUrl,
+        headers: probeAnonReplayHeaders(core, ownProbe).headers,
+        body: ownProbe.rawRequestBody,
+        ...replayProveWireBody(ownProbe),
+      },
+      disableAutoReauth: false,
+    })
   }
   const redeem = receiptOf(state, contract, 'redeem')
   if (redeem === undefined || declaredSecretLeafPath === null) return
-  if (!hostOwns(contract, 'wrongSecretControl')) return
   if (roundBindsRole(state, contract, 'wrongSecretControl')) return
   const secret = redeemedSecretOf(leak, redeem, declaredSecretLeafPath)
   if (secret === null) {
     core.onCounter?.(counter(contract.mode, 'host_wrongSecretControl_unresolved'))
     return
   }
-  core.onCounter?.(counter(contract.mode, 'host_wrongSecretControl'))
   const wrong = wrongSecretOf(secret)
   const swap = (t: string): string => t.replaceAll(secret, wrong)
-  const request = {
-    method: redeem.method,
-    url: swap(redeem.rawRequestUrl),
-    headers: redeem.rawRequestHeaders,
-    body: redeem.rawRequestBody === undefined ? undefined : swap(redeem.rawRequestBody),
-    ...replayProveWireBody(redeem, swap),
-    role: 'wrongSecretControl',
-  }
-  await sendRoleRequest(core, state, redeem.actorPersona, request, 'wrongSecretControl')
+  await armHostRoleLeg(core, state, contract, 'wrongSecretControl', {
+    kind: 'persona_replay',
+    persona: redeem.actorPersona,
+    request: {
+      method: redeem.method,
+      url: swap(redeem.rawRequestUrl),
+      headers: redeem.rawRequestHeaders,
+      body: redeem.rawRequestBody === undefined ? undefined : swap(redeem.rawRequestBody),
+      ...replayProveWireBody(redeem, swap),
+    },
+    disableAutoReauth: false,
+  })
 }

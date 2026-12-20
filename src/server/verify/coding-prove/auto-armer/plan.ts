@@ -7,6 +7,7 @@
  * compute expression, query differential) never receives one; a `+anon` call on an arm outside `HOST_ANON_REPLAY_ARMS`
  * (or an unrouted one) reads its script-bound control, so the host never claims to arm it.
  */
+import { assertNever } from '../../../run-status.ts'
 import type { OracleModeSpec } from '../oracle-spec-registry.ts'
 import {
   describeOracles,
@@ -40,14 +41,18 @@ function anonControlGateOf(
     describeOracles().some(
       r => r.kernelVulnClass === route.kernelVulnClass && r.spec.modes.includes(m),
     )
-  const modes = oracleModeContractsOf(oracle, mode)
-    .filter(m => m.requiresAnonControl && judgedBy(m))
-    .map(m => m.mode)
-  if (modes.length === 0) return { kind: 'declined', reason: 'kernel_consumes_no_anon_control' }
+  const anon = oracleModeContractsOf(oracle, mode).filter(m => m.requiresAnonControl && judgedBy(m))
+  if (anon.length === 0) return { kind: 'declined', reason: 'kernel_consumes_no_anon_control' }
   const hostReplays: readonly string[] = HOST_ANON_REPLAY_ARMS
-  return hostReplays.includes(route.settlement)
-    ? { kind: 'armed', modes }
-    : { kind: 'declined', reason: 'script_binds_anon_control' }
+  if (hostReplays.includes(route.settlement)) return { kind: 'armed', modes: anon.map(m => m.mode) }
+  // A `kovo.diff` round's registry host roles are the planner's `protocol_state_diff` legs (never an `anon_replay`).
+  const legs = anon.filter(m => m.hostRoles.length > 0)
+  if (legs.length === 0) return { kind: 'declined', reason: 'script_binds_anon_control' }
+  return {
+    kind: 'host_role_legs',
+    modes: legs.map(m => m.mode),
+    roles: [...new Set(legs.flatMap(m => m.hostRoles))],
+  }
 }
 
 /** A declared proof call as the anonymous-control gate reads it (its oracle and optional `--mode`). */
@@ -80,5 +85,14 @@ export function resolveAutoArmerPlan(
   return { kind: 'resolved', route: resolved, mode: call.mode, anonControl }
 }
 
-const anonGateTag = (g: AnonControlGate): string =>
-  g.kind === 'armed' ? 'armed' : `declined.${g.reason}`
+function anonGateTag(g: AnonControlGate): string {
+  switch (g.kind) {
+    case 'armed':
+    case 'host_role_legs':
+      return g.kind
+    case 'declined':
+      return `declined.${g.reason}`
+    default:
+      return assertNever(g)
+  }
+}
