@@ -1,0 +1,358 @@
+/**
+ * Log-only secret sanitizer (`layer: runtime`): the ONE redaction path for target server / SQL log lines leaving the
+ * host (`target-log-reader.ts`, lab boot-failure excerpts in `lab-runner-base.ts`).
+ *
+ * A dedicated `EgressSanitizer` per reader is compiled from dynamic resolvers (the run's current secrets, the broker's
+ * registered session secrets, planted canary markers / DB plant ledger values, the lab DB login passwords and the lab
+ * container env values that pass `isAcceptableSecretNeedle`), so the shared run sanitizer is never mutated. Every
+ * registered value is also matched in its SQL-escaped spellings (`'` -> `''`, `'` -> `\'`) on top of the matcher's own
+ * encoding variants. Wire syntax only, no regex `replace`:
+ *   - `maskSqlLiterals`: a state-machine tokenizer masks every SQL string / hex / dollar-quoted literal to `?`; a literal
+ *     is masked under BOTH backslash conventions (standard-conforming and MySQL escapes) so neither can leak a value;
+ *   - DSN userinfo (`scheme://user:pass@`) becomes `scheme://[redacted:dsn]@`;
+ *   - a head-truncated chunk drops its partial first line; a line past `MAX_EXACT_SECRET_CHARS` (the matcher's needle
+ *     prefix bound) is clipped and masked as a preview (a secret straddling the cut is masked from its first char).
+ * Fail closed: a throwing resolver or matcher yields only `[redacted:sanitizer_error]`, never the raw text.
+ */
+import { createEgressSanitizer, type EgressSanitizer } from '../../boundary/egress/sanitizer.ts'
+import { isAcceptableSecretNeedle } from '../../boundary/custody/vault-secret-needles.ts'
+import { MAX_EXACT_SECRET_CHARS, type NamedSecret } from '../../redact.ts'
+import type { LogSanitizerPort } from '../../core/ports/kovo-scan-runtime-logs.ts'
+import type { DbConnection } from './db-plant.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
+
+const SANITIZER_ERROR_PLACEHOLDER = '[redacted:sanitizer_error]'
+const DSN_PLACEHOLDER = '[redacted:dsn]'
+const CLIPPED_LINE_NOTE = ' [line clipped]'
+
+/** Every source of values a log line must never carry; each resolver is read on every sanitize call (live sets). */
+export interface TargetLogSecretSources {
+  /** The run's current secrets (`currentSecrets`: persona passwords, cookies, CSRF, minted tokens). */
+  readonly runSecrets: () => readonly NamedSecret[]
+  /** The broker's registered session secrets (`broker.getRegisteredSecrets`). */
+  readonly brokerSecrets: () => readonly NamedSecret[]
+  /** Planted canary markers and DB plant ledger values. */
+  readonly canaryValues: () => readonly string[]
+  /** Lab DB logins: every `password_env` password is a secret. */
+  readonly dbConnections: () => readonly DbConnection[]
+  /** Lab container env values (only those passing `isAcceptableSecretNeedle` become needles). */
+  readonly containerEnvValues: () => readonly string[]
+}
+
+/** The secret sources of a lab container outside any run (a boot-failure excerpt): its own env values only. */
+export function labEnvSecretSources(env: readonly string[]): TargetLogSecretSources {
+  const none = (): readonly never[] => []
+  return {
+    runSecrets: none,
+    brokerSecrets: none,
+    canaryValues: none,
+    dbConnections: none,
+    containerEnvValues: () => env,
+  }
+}
+
+/** The SQL-escaped spellings of `value` a query log may print (`''` standard, `\'` MySQL / Postgres `E''`). */
+function sqlEscapedVariants(value: string): string[] {
+  if (!value.includes("'")) return []
+  return [value.replaceAll("'", "''"), value.replaceAll("'", "\\'")]
+}
+
+function collectSecrets(sources: TargetLogSecretSources): NamedSecret[] {
+  const out: NamedSecret[] = []
+  const add = (value: string, placeholder: string): void => {
+    if (value.length === 0) return
+    out.push({ value, placeholder })
+    for (const variant of sqlEscapedVariants(value)) out.push({ value: variant, placeholder })
+  }
+  for (const s of sources.runSecrets()) add(s.value, s.placeholder)
+  for (const s of sources.brokerSecrets()) add(s.value, s.placeholder)
+  for (const v of sources.canaryValues()) add(v, '[redacted:canary]')
+  for (const conn of sources.dbConnections())
+    if (conn.engine !== 'sqlite' && conn.auth.kind === 'password_env')
+      add(conn.auth.password, '[redacted:db_password]')
+  for (const v of sources.containerEnvValues())
+    if (isAcceptableSecretNeedle(v)) add(v.trim(), '[redacted:lab_env]')
+  return out
+}
+
+// ------------------------------------------------------------------------------------------------ SQL literals
+
+const isIdentChar = (ch: string | undefined): boolean =>
+  ch !== undefined &&
+  ((ch >= 'a' && ch <= 'z') ||
+    (ch >= 'A' && ch <= 'Z') ||
+    (ch >= '0' && ch <= '9') ||
+    ch === '_' ||
+    ch === '$')
+
+const isHexDigit = (ch: string | undefined): boolean =>
+  ch !== undefined &&
+  ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))
+
+/** Prefix letters of a quoted literal: `E'..'` (escapes), `X'..'` / `B'..'` (bit strings), `N'..'` (national). */
+const LITERAL_PREFIXES = 'EeXxBbNn'
+
+interface Span {
+  readonly start: number
+  readonly end: number
+}
+
+/** End (exclusive) of the quoted literal whose opening `'` is at `open`; an unterminated one ends the record. */
+function quotedEnd(sql: string, open: number, backslashEscapes: boolean): number {
+  let j = open + 1
+  while (j < sql.length) {
+    const ch = sql[j]
+    if (ch === '\\' && backslashEscapes) j += 2
+    else if (ch === "'" && sql[j + 1] === "'") j += 2
+    else if (ch === "'") return j + 1
+    else j += 1
+  }
+  return sql.length
+}
+
+/** Literal spans of `sql` under one backslash convention. */
+function literalSpans(sql: string, backslashEscapes: boolean): Span[] {
+  const spans: Span[] = []
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i]!
+    const boundary = !isIdentChar(sql[i - 1])
+    if (ch === "'") {
+      const end = quotedEnd(sql, i, backslashEscapes)
+      spans.push({ start: i, end })
+      i = end
+    } else if (boundary && LITERAL_PREFIXES.includes(ch) && sql[i + 1] === "'") {
+      const end = quotedEnd(sql, i + 1, backslashEscapes || ch === 'E' || ch === 'e')
+      spans.push({ start: i, end })
+      i = end
+    } else if (
+      boundary &&
+      ch === '0' &&
+      (sql[i + 1] === 'x' || sql[i + 1] === 'X') &&
+      isHexDigit(sql[i + 2])
+    ) {
+      let j = i + 2
+      while (isHexDigit(sql[j])) j += 1
+      spans.push({ start: i, end: j })
+      i = j
+    } else if (boundary && ch === '$' && !(sql[i + 1]! >= '0' && sql[i + 1]! <= '9')) {
+      let k = i + 1
+      while (k < sql.length && isIdentChar(sql[k]) && sql[k] !== '$') k += 1
+      if (sql[k] !== '$') {
+        i = k
+        continue
+      }
+      const tag = sql.slice(i, k + 1)
+      const close = sql.indexOf(tag, k + 1)
+      const end = close === -1 ? sql.length : close + tag.length
+      spans.push({ start: i, end })
+      i = end
+    } else i += 1
+  }
+  return spans
+}
+
+/**
+ * `rawSql` with every literal value replaced by `?`: `'..'` (`''` escapes), `E'..'` (`\'` escapes), `X'..'` / `B'..'` /
+ * `N'..'`, `0x..`, `$tag$..$tag$` and the quoted values of a Postgres `DETAIL: parameters: $1 = '..'` record. Spans are
+ * the union of both backslash conventions (fail closed); an unterminated literal masks to the end of the record.
+ */
+export function maskSqlLiterals(rawSql: string): string {
+  const spans = [...literalSpans(rawSql, false), ...literalSpans(rawSql, true)].sort(
+    (a, b) => a.start - b.start,
+  )
+  let out = ''
+  let from = 0
+  let i = 0
+  while (i < spans.length) {
+    const start = spans[i]!.start
+    let end = spans[i]!.end
+    i += 1
+    while (i < spans.length && spans[i]!.start < end) {
+      end = Math.max(end, spans[i]!.end)
+      i += 1
+    }
+    out += `${rawSql.slice(from, start)}?`
+    from = end
+  }
+  return out + rawSql.slice(from)
+}
+
+// ------------------------------------------------------------------------------------------------ DSN userinfo
+
+const isSchemeChar = (ch: string | undefined): boolean =>
+  ch !== undefined && (isIdentChar(ch) || ch === '+' || ch === '.' || ch === '-')
+
+const AUTHORITY_STOP = '/?#"\'<>`'
+
+const isAuthorityStop = (ch: string): boolean => AUTHORITY_STOP.includes(ch) || ch.trim() === ''
+
+/** `scheme://user:pass@host` -> `scheme://[redacted:dsn]@host` (RFC 3986 authority syntax; last `@` wins). */
+export function maskDsnUserinfo(text: string): string {
+  let out = ''
+  let from = 0
+  let at = text.indexOf('://')
+  while (at !== -1) {
+    const authStart = at + 3
+    let end = authStart
+    let lastAt = -1
+    while (end < text.length && !isAuthorityStop(text[end]!)) {
+      if (text[end] === '@') lastAt = end
+      end += 1
+    }
+    if (isSchemeChar(text[at - 1]) && lastAt > authStart) {
+      out += `${text.slice(from, authStart)}${DSN_PLACEHOLDER}`
+      from = lastAt
+    }
+    at = text.indexOf('://', Math.max(end, authStart))
+  }
+  return out + text.slice(from)
+}
+
+// ------------------------------------------------------------------------------------------------ sanitizer
+
+function guarded(fn: () => string): string {
+  try {
+    return fn()
+  } catch {
+    // Fail closed: a resolver or matcher fault never lets the raw line through.
+    return SANITIZER_ERROR_PLACEHOLDER
+  }
+}
+
+/** One line: DSN userinfo masked, then exact + heuristic redaction; past the needle bound it is a clipped preview. */
+function redactLine(egress: EgressSanitizer, line: string, clipped: boolean): string {
+  const masked = maskDsnUserinfo(line)
+  if (masked.length > MAX_EXACT_SECRET_CHARS)
+    return egress.redactPreview(masked.slice(0, MAX_EXACT_SECRET_CHARS), true) + CLIPPED_LINE_NOTE
+  return egress.redactPreview(masked, clipped)
+}
+
+/** The log-only sanitizer over `sources` (its own matcher; the shared run sanitizer is never touched). */
+export function createTargetLogSanitizer(sources: TargetLogSecretSources): LogSanitizerPort {
+  const egress = createEgressSanitizer({
+    secrets: () => collectSecrets(sources),
+    minSecretLength: 4,
+  })
+  return {
+    sanitizeServerChunk: (raw, opts) =>
+      guarded(() => {
+        let text = raw
+        if (opts?.headTruncated === true) {
+          const nl = text.indexOf('\n')
+          text = nl === -1 ? '' : text.slice(nl + 1)
+        }
+        const lines = text.split('\n')
+        const last = lines.length - 1
+        return lines
+          .map((line, i) => redactLine(egress, line, opts?.tailTruncated === true && i === last))
+          .join('\n')
+      }),
+    sanitizeSqlStatement: rawSql =>
+      guarded(() => redactLine(egress, maskSqlLiterals(rawSql), false)),
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ line streams
+
+/** Sanitizes one complete (or clipped) line. */
+export type LogLineSanitize = (line: string, clipped: boolean) => string
+
+export interface LogLineStream {
+  /** Sanitized complete lines of `chunk` (a line split across chunks or a multi-byte char is carried). */
+  push(chunk: Uint8Array): string[]
+  /** Sanitized final partial line (`tailTruncated`: masked as a cut preview). */
+  end(tailTruncated: boolean): string[]
+}
+
+/**
+ * Streaming byte -> sanitized-line decoder (`TextDecoder` stream mode). `headTruncated` drops through the first
+ * newline (a cut line may start mid-secret); a carry past `MAX_EXACT_SECRET_CHARS` is flushed as a clipped preview and
+ * the rest of that line is dropped, so carry memory stays bounded and no secret suffix escapes.
+ */
+export function createLogLineStream(
+  sanitize: LogLineSanitize,
+  opts: { readonly headTruncated: boolean },
+): LogLineStream {
+  const decoder = new TextDecoder('utf-8')
+  let carry = ''
+  let dropping = opts.headTruncated
+  const feed = (text: string): string[] => {
+    const out: string[] = []
+    let start = 0
+    for (let nl = text.indexOf('\n'); nl !== -1; nl = text.indexOf('\n', start)) {
+      const piece = text.slice(start, nl)
+      start = nl + 1
+      if (dropping) {
+        dropping = false
+        carry = ''
+        continue
+      }
+      const line = carry + piece
+      carry = ''
+      out.push(sanitize(line.endsWith('\r') ? line.slice(0, -1) : line, false))
+    }
+    if (dropping) return out
+    carry += text.slice(start)
+    if (carry.length > MAX_EXACT_SECRET_CHARS) {
+      out.push(sanitize(carry, true))
+      carry = ''
+      dropping = true
+    }
+    return out
+  }
+  return {
+    push: chunk => feed(decoder.decode(chunk, { stream: true })),
+    end: tailTruncated => {
+      const out = feed(decoder.decode())
+      if (!dropping && carry.length > 0) out.push(sanitize(carry, tailTruncated))
+      carry = ''
+      return out
+    },
+  }
+}
+
+/** Per-line server sanitize through the port (`clipped`: masked as a cut preview). */
+export const serverLineSanitize =
+  (sanitizer: LogSanitizerPort): LogLineSanitize =>
+  (line, clipped) =>
+    sanitizer.sanitizeServerChunk(line, { tailTruncated: clipped })
+
+/**
+ * The newest `maxBytes` of `raw`, newline-aligned (a cut partial first line is dropped) and sanitized line by line;
+ * `premask` runs on each line before redaction (`maskSqlLiterals` for DB-shaped output, identity otherwise).
+ */
+export function redactedLogTail(
+  raw: string,
+  maxBytes: number,
+  sanitizer: LogSanitizerPort,
+  premask: (line: string) => string,
+): { readonly text: string; readonly truncated: boolean; readonly totalBytes: number } {
+  const bytes = Buffer.from(raw, 'utf8')
+  const truncated = bytes.length > maxBytes
+  const sanitize = serverLineSanitize(sanitizer)
+  const stream = createLogLineStream((line, clipped) => sanitize(premask(line), clipped), {
+    headTruncated: truncated,
+  })
+  const kept = truncated ? bytes.subarray(bytes.length - maxBytes) : bytes
+  const lines = [...stream.push(kept), ...stream.end(false)]
+  return { text: lines.join('\n'), truncated, totalBytes: bytes.length }
+}
+
+/**
+ * The env values of `container` (`inspect {{json .Config.Env}}`; a null / non-list env is empty), the lab-env secret
+ * source of a boot-failure excerpt. Throws when the engine cannot answer: the caller withholds the logs.
+ */
+export async function labContainerEnvValues(
+  docker: DockerRunner,
+  container: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const raw = JSON.parse(
+    (await docker(['inspect', '--format', '{{json .Config.Env}}', container], signal)).trim(),
+  ) as unknown
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((kv): kv is string => typeof kv === 'string' && kv.includes('='))
+    .map(kv => kv.slice(kv.indexOf('=') + 1))
+}

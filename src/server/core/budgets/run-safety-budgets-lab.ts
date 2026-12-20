@@ -53,3 +53,31 @@ export const DB_PLANT_READ_SQL_MAX_BYTES = 127 * KIB
  */
 // kovo-cap: physical:SEED_NEED_EXCERPT_MAX_BYTES (per-turn context + SEEDING_NEEDS.md size bound)
 export const SEED_NEED_EXCERPT_MAX_BYTES = 1_024
+
+// ---- lab exit diagnostics (`runtime/lab/lab-runner-base.ts`: boot-failure container excerpts) ----
+/** Physical bound on the container-state excerpt folded into a boot failure (healthcheck output can be large). */
+// kovo-cap: physical:LAB_EXIT_DIAGNOSTIC (boot-failure message size bound)
+export const LAB_EXIT_DIAGNOSTIC_BYTES = 4_096
+/** Wall-clock bound on each post-failure `docker inspect` / `docker logs` (the boot signal may already be spent). */
+// kovo-cap: physical:LAB_EXIT_INSPECT (post-failure engine call wall clock)
+export const LAB_EXIT_INSPECT_TIMEOUT_MS = 5_000
+/** Bound on the exit-log excerpt folded into a boot failure: newest bytes kept, newline-aligned, cut stated. */
+// kovo-cap: physical:LAB_EXIT_LOG (boot-failure message size bound)
+export const LAB_EXIT_LOG_BYTES = 4_096
+
+// ---- target server / SQL log reads (`runtime/lab/target-log-reader.ts`) ----
+/** Inline bytes of one sanitized log read returned to the model context; the rest spills (`spillBytes`). */
+// kovo-cap: physical:TARGET_LOG_INLINE_BYTES (per-turn model context bound)
+export const TARGET_LOG_INLINE_MAX_BYTES = 4_096
+/** Inline lines of one sanitized log read (newest kept); the read reports `truncated` past it. */
+// kovo-cap: physical:TARGET_LOG_INLINE_LINES (per-turn model context bound)
+export const TARGET_LOG_INLINE_MAX_LINES = 40
+/** Engine output bytes kept per log read (tail-keep ring: the newest bytes survive, the head cut is newline-aligned). */
+// kovo-cap: physical:TARGET_LOG_SPILL_BYTES (host memory bound per engine log read)
+export const TARGET_LOG_SPILL_MAX_BYTES = 131_072
+/** Wall clock of one engine log / SQL-log exec; past it the read is the typed `read_timeout`. */
+// kovo-cap: physical:TARGET_LOG_READ_TIMEOUT (engine exec wall clock)
+export const TARGET_LOG_READ_TIMEOUT_MS = 5_000
+/** Rows of one `mysql.general_log` read (newest first, reversed host-side); the read reports `truncated` at it. */
+// kovo-cap: physical:TARGET_SQL_LOG_ROWS (in-container client output bound)
+export const TARGET_SQL_LOG_MAX_ROWS = 200
