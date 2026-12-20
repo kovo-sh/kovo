@@ -30,7 +30,9 @@ export function renderSummary(r: NextCouncilSummaryInput): string {
   const lines = [`next-council-gate: ${r.action} (${r.reason})`]
   if (r.action === 'REFRESH_DATA_FIRST') {
     lines.push(`  stale: ${r.staleReasons!.join(', ')}`)
-    lines.push(`  refresh: ${r.refreshPlan!.map(p => `${p.app}@${p.node ?? 'any_node'}`).join(' ')}`)
+    lines.push(
+      `  refresh: ${r.refreshPlan!.map(p => `${p.app}@${p.node ?? 'any_node'}`).join(' ')}`,
+    )
   }
   const staleLaunched = r.signals?.staleLaunchedCouncils ?? []
   if (staleLaunched.length)
