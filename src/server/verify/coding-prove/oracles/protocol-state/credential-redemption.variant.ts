@@ -2,7 +2,8 @@
  * `protocol_state` variant `credential_redemption` (`layer: verify`): the C104a session-lifecycle shape
  * (`prove-protocol-session-lifecycle.ts`) over host-timed arms, the writer persona's declared privilege and the
  * sub-oracle's registry contract (each arm is its role's causal receipt). A tag-free `kovo.diff` round's control is
- * the own-credential `ownProbe`; its pre-probe controls are the host's (`prove-protocol-state-diff-synthesis.ts`).
+ * the own-credential `ownProbe`; its pre-probe controls are the host's (`prove-protocol-state-diff-synthesis.ts`), and its
+ * untagged leak / redemption arms are wire-derived from that `ownProbe` (`redemptionLineageOf`).
  */
 import { personaInfoOf } from '../../prove-host-core.ts'
 import { declaredPersonaPrivilege } from '../../prove-persona-privilege.ts'
@@ -50,6 +51,7 @@ export const variant: ProtocolVariant = {
         contractOf('credential_redemption'),
         control,
         declared,
+        ex => timedArmOf(core, state, ex),
       )
     },
     beforeSettle: NO_DIFF_HOOKS.beforeSettle,

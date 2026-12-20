@@ -13,11 +13,26 @@
  * several candidate leaves refuse with the candidates named (fail closed, never "the first match wins"). Leaves are
  * read off the raw wire bodies: a JSON or form body with a repeated key has no single reading and yields no candidate.
  * The kernel still judges every leaf.
+ *
+ * The same wire reading names the untagged redemption LINEAGE of a tag-free `kovo.diff` round
+ * ({@link redemptionLineageOf}), rooted at the bound own-credential `ownProbe` (the round's `control`):
+ *
+ *   ownRedeem = the ONE credential-free exchange whose response serves a value the `ownProbe` request presents;
+ *   leakWrite = the ONE authenticated exchange whose response serves a value `ownRedeem` presents AND another value
+ *               the ONE `redeem` presents, where
+ *   redeem    = a credential-free exchange (not `ownRedeem`) that presents that other value and is served a value back.
+ *
+ * Only untagged exchanges recorded before `ownProbe` are candidates; zero or several candidates refuse with their
+ * exchange ids named (fail closed). The kernel re-judges every arm (anonymity, order, leak, twin operation).
  */
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import { hasDuplicateJsonKey } from '../../core/ports/recorded-exchange.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import { requestCarries } from '../../kernel/oracles/protocol-state-helpers.ts'
+import {
+  fingerprint,
+  principal,
+  requestCarries,
+} from '../../kernel/oracles/protocol-state-helpers.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
 import { MIN_REDEEMED_SECRET_CHARS } from '../../kernel/oracles/protocol-state-reauth.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -173,4 +188,90 @@ export function redeemedSecretOf(
   if (path.kind === 'refused') return null
   const at = leaves.filter(l => pathKey(l.path) === pathKey(path.path) && secretSized(l))
   return at.length === 1 ? at[0]!.value : null
+}
+
+/** The `credential_redemption` roles a tag-free round leaves to {@link redemptionLineageOf}. */
+export const REDEMPTION_LINEAGE_ROLES = ['leakWrite', 'redeem', 'ownRedeem'] as const
+export type RedemptionLineageRole = (typeof REDEMPTION_LINEAGE_ROLES)[number]
+
+/** The derived lineage receipts, or the first role the wire cannot name exactly one exchange for. */
+export type RedemptionLineage<E extends RecordedProveExchange> =
+  | {
+      readonly kind: 'derived'
+      readonly leakWrite: E
+      readonly redeem: E
+      readonly ownRedeem: E
+    }
+  | {
+      readonly kind: 'refused'
+      readonly role: RedemptionLineageRole
+      readonly refusal: RedemptionPathRefusal
+      readonly candidates: readonly string[]
+    }
+
+/** The distinct exchanges of `xs` in recorded order. */
+const distinctExchanges = <E extends RecordedProveExchange>(xs: readonly E[]): E[] =>
+  [...new Set(xs)].sort((a, b) => a.seq - b.seq)
+
+function lineageRefusal<E extends RecordedProveExchange>(
+  role: RedemptionLineageRole,
+  found: readonly E[],
+): Extract<RedemptionLineage<E>, { kind: 'refused' }> {
+  const refusal = found.length === 0 ? 'no_wire_candidate' : 'ambiguous_wire_candidates'
+  return { kind: 'refused', role, refusal, candidates: found.map(e => e.exchangeId) }
+}
+
+/** Derive the untagged lineage of a round whose bound own-credential probe is `ownProbe` (module doc). */
+export function redemptionLineageOf<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  ownProbe: E,
+  armOf: (ex: E) => ProtocolReadArm,
+): RedemptionLineage<E> {
+  const earlier = exchanges.filter(e => e.roleTag === undefined && e.seq < ownProbe.seq)
+  const arms = new Map(earlier.map(e => [e, armOf(e)] as const))
+  const served = new Map(
+    earlier.map(e => [
+      e,
+      jsonBodyLeaves(e.responseBody)
+        .filter(secretSized)
+        .map(l => l.value),
+    ]),
+  )
+  const carries = (e: E, v: string): boolean => requestCarries(arms.get(e)!, v)
+  const anonymous = earlier.filter(e => !principal(arms.get(e)!) && !fingerprint(arms.get(e)!))
+  const probeArm = armOf(ownProbe)
+  const owns = anonymous.filter(e => served.get(e)!.some(v => requestCarries(probeArm, v)))
+  if (owns.length !== 1) return lineageRefusal('ownRedeem', owns)
+  const own = owns[0]!
+  const pairs: (readonly [E, E])[] = []
+  for (const w of earlier) {
+    if (w.seq >= own.seq || !principal(arms.get(w)!)) continue
+    const leaked = served.get(w)!
+    if (!leaked.some(v => carries(own, v))) continue
+    const foreign = leaked.filter(v => !carries(own, v))
+    for (const x of anonymous) {
+      if (x === own || x.seq <= w.seq || served.get(x)!.length === 0) continue
+      if (foreign.some(v => carries(x, v))) pairs.push([w, x])
+    }
+  }
+  const writes = distinctExchanges(pairs.map(([w]) => w))
+  if (writes.length !== 1) return lineageRefusal('leakWrite', writes)
+  const redeems = distinctExchanges(pairs.map(([, x]) => x))
+  if (redeems.length !== 1) return lineageRefusal('redeem', redeems)
+  return { kind: 'derived', leakWrite: writes[0]!, redeem: redeems[0]!, ownRedeem: own }
+}
+
+/** The settlement hint of a refused lineage (exchange ids only, never values). */
+export function redemptionLineageGap(
+  r: Extract<RedemptionLineage<RecordedProveExchange>, { kind: 'refused' }>,
+): string {
+  const listed = r.candidates.length === 0 ? '' : ` (${r.candidates.join(', ')})`
+  const found =
+    r.refusal === 'no_wire_candidate'
+      ? 'no untagged exchange before the own-credential control fits it'
+      : `${r.candidates.length} untagged exchanges fit it${listed}`
+  return (
+    `credential_redemption ${r.role}: ${found} on the wire; send exactly one leak write, one leaked-secret ` +
+    `redemption and one own-secret redemption before kovo.diff, or bind the arm via kovo.bind({ ${r.role}: res })`
+  )
 }

@@ -5,8 +5,8 @@
  * whose bindings do not resolve to one receipt is a named gap, never "the first tagged wins". The host supplies
  * only attested facts (principal + credential fingerprint per arm, sealed order stamps, the declared privilege tier of
  * the probe's persona, the complete round transcript, and the `credential_redemption` secret / credential leaf paths
- * read off the wire when the script declares none: `prove-redemption-leaf-paths.ts`, zero or several candidate leaves
- * refuse); every judgement stays with the pure kernel evaluators in
+ * read off the wire when the script declares none, and its untagged leak / redemption arms derived off the wire from
+ * the bound `ownProbe`: `prove-redemption-leaf-paths.ts`, zero or several candidates refuse); every judgement stays with the pure kernel evaluators in
  * `kernel/oracles/protocol-state-reauth.ts`. A missing required arm shapes nothing (`null`), so the
  * settlement names the choreography gap instead of a kernel miss.
  */
@@ -21,7 +21,14 @@ import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import { causalRoleReceiptGap, causalRoleReceipts } from './prove-exchange-views.ts'
 import type { DeclaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import { redemptionLeafPathsOf, redemptionPathGap } from './prove-redemption-leaf-paths.ts'
+import {
+  REDEMPTION_LINEAGE_ROLES,
+  type RedemptionLineageRole,
+  redemptionLeafPathsOf,
+  redemptionLineageGap,
+  redemptionLineageOf,
+  redemptionPathGap,
+} from './prove-redemption-leaf-paths.ts'
 import {
   type RedemptionChainArm,
   type SessionLifecycleRunCustody,
@@ -83,6 +90,9 @@ const CR_ROLES = [
   'probe',
 ] as const
 
+const isLineageRole = (role: string): role is RedemptionLineageRole =>
+  (REDEMPTION_LINEAGE_ROLES as readonly string[]).includes(role)
+
 /** Only a declared anonymous or member-tier persona is an attested non-elevated actor (undeclared fails closed). */
 function actorTierOf(privilege: DeclaredPersonaPrivilege): SessionActorTier {
   switch (privilege) {
@@ -142,9 +152,26 @@ export function shapeSessionLifecycle(
       return { request: wrap({ oracle, input }), cited, vulnClass: 'auth_bypass' }
     }
     case 'credential_redemption': {
+      // An untagged leak / redemption lineage is wire-derived from the bound own-credential probe (one derivation
+      // with Hook 1, `redemptionLineageOf`); any bound lineage role keeps the round's own bindings.
+      const ownProbe = first('ownProbe')
+      const lineage =
+        ownProbe === undefined || REDEMPTION_LINEAGE_ROLES.some(r => first(r) !== undefined)
+          ? null
+          : redemptionLineageOf(round.exchanges, ownProbe, round.armOf)
+      if (lineage?.kind === 'refused') {
+        const gap = redemptionLineageGap(lineage)
+        return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
+      }
+      const receiptOf = (role: (typeof CR_ROLES)[number]): RecordedRoundExchange | undefined =>
+        lineage !== null && isLineageRole(role) ? lineage[role] : first(role)
+      const crArm = (role: (typeof CR_ROLES)[number]): ProtocolReadArm | null => {
+        const ex = receiptOf(role)
+        return ex ? round.armOf(ex) : null
+      }
       const chain: RedemptionChainArm[] = []
       for (const role of CR_ROLES) {
-        const exchange = first(role)
+        const exchange = receiptOf(role)
         if (exchange === undefined) return null
         chain.push({ role, exchange })
       }
@@ -169,19 +196,19 @@ export function shapeSessionLifecycle(
       const input = {
         secretLeafPath: leaf.redeemedTokenLeafPath,
         credentialPath: paths.credentialPath,
-        actorBaselineDenied: arm('actorBaselineDenied'),
-        anonControl: arm('anonControl'),
-        leakWrite: arm('leakWrite'),
-        wrongSecretControl: arm('wrongSecretControl'),
-        redeem: arm('redeem'),
-        probe: arm('probe'),
-        ownRedeem: arm('ownRedeem'),
-        ownProbe: arm('ownProbe'),
+        actorBaselineDenied: crArm('actorBaselineDenied'),
+        anonControl: crArm('anonControl'),
+        leakWrite: crArm('leakWrite'),
+        wrongSecretControl: crArm('wrongSecretControl'),
+        redeem: crArm('redeem'),
+        probe: crArm('probe'),
+        ownRedeem: crArm('ownRedeem'),
+        ownProbe: crArm('ownProbe'),
         transcript,
       }
       return {
         request: wrap({ oracle, input }),
-        cited: CR_ROLES.map(r => first(r)),
+        cited: CR_ROLES.map(r => receiptOf(r)),
         vulnClass: 'auth_bypass',
       }
     }

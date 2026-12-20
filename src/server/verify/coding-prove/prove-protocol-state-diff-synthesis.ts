@@ -11,7 +11,7 @@
  *    every control strictly before `beforeRead`); `credential_redemption`, its control being the own-credential
  *    `ownProbe` of the probe operation: `anonControl` = its isolated anonymous replay, `actorBaselineDenied` = its
  *    replay as the `leakWrite` actor (the presented credential stripped, the actor's own session attached), and
- *    `wrongSecretControl` = the bound `redeem` re-sent with its redeemed secret value (the declared or ONE wire-derived
+ *    `wrongSecretControl` = the `redeem` (bound, else the wire-derived lineage arm) re-sent with its redeemed secret value (the declared or ONE wire-derived
  *    secret leaf, `prove-redemption-leaf-paths.ts`) swapped for a fresh host-random value of the same length.
  *  - Hook 2 (`beforeSettle`, after the script's last hop, before shaping):
  *    `csrf_bypass` `unauthControl` = the isolated anonymous replay of the valid-token control (outside the readback
@@ -35,7 +35,12 @@ import { armPlannedNegControls, type HostRoleSend } from './prove-neg-control-pl
 import { roleTagsWithSynonyms } from './prove-oracle-routing.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { redeemedSecretOf } from './prove-redemption-leaf-paths.ts'
+import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
+import {
+  REDEMPTION_LINEAGE_ROLES,
+  redeemedSecretOf,
+  redemptionLineageOf,
+} from './prove-redemption-leaf-paths.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
 
@@ -142,9 +147,36 @@ function wrongSecretOf(secret: string): string {
 }
 
 /**
+ * The `leakWrite` / `redeem` receipts Hook 1 reads: the round's bindings when it binds any lineage role, else the
+ * lineage derived off the wire from `ownProbe` (`redemptionLineageOf`, the one derivation the shaper reads too); a
+ * refused derivation sends nothing (counted) and the settlement names the gap.
+ */
+function redemptionLineageReceipts(
+  core: ProveHostCore,
+  state: RoundState,
+  contract: OracleModeSpec,
+  ownProbe: RecordedProveExchange,
+  armOf: (ex: RecordedProveExchange) => ProtocolReadArm,
+): {
+  readonly leak: RecordedProveExchange | undefined
+  readonly redeem: RecordedProveExchange | undefined
+} {
+  if (REDEMPTION_LINEAGE_ROLES.some(role => roundBindsRole(state, contract, role)))
+    return {
+      leak: receiptOf(state, contract, 'leakWrite'),
+      redeem: receiptOf(state, contract, 'redeem'),
+    }
+  const lineage = redemptionLineageOf(state.exchanges, ownProbe, armOf)
+  if (lineage.kind === 'derived') return { leak: lineage.leakWrite, redeem: lineage.redeem }
+  core.onCounter?.(counter(contract.mode, `host_lineage_${lineage.refusal}.${lineage.role}`))
+  return { leak: undefined, redeem: undefined }
+}
+
+/**
  * Hook 1 of `credential_redemption` (module doc): the pre-probe controls of a round whose `kovo.diff` `control` is the
  * own-credential `ownProbe`, each only when its role is unbound. `declaredSecretLeafPath` is the script's declared
  * `secretLeafPath` (`[]`: absent, so wire-derived; `null`: malformed, so no swap: the settlement names the param).
+ * `armOf` is the settlement's kernel arm view (the lineage derivation reads attested principals and carried values).
  */
 export async function armRedemptionControls(
   core: ProveHostCore,
@@ -152,10 +184,11 @@ export async function armRedemptionControls(
   contract: OracleModeSpec,
   ownProbe: RecordedProveExchange,
   declaredSecretLeafPath: readonly string[] | null,
+  armOf: (ex: RecordedProveExchange) => ProtocolReadArm,
 ): Promise<void> {
   if (state.explore) return
   await armRoleAnonReplay(core, state, contract, ownProbe, 'anonControl')
-  const leak = receiptOf(state, contract, 'leakWrite')
+  const { leak, redeem } = redemptionLineageReceipts(core, state, contract, ownProbe, armOf)
   if (leak === undefined) return
   if (!roundBindsRole(state, contract, 'actorBaselineDenied')) {
     await armHostRoleLeg(core, state, contract, 'actorBaselineDenied', {
@@ -171,7 +204,6 @@ export async function armRedemptionControls(
       disableAutoReauth: false,
     })
   }
-  const redeem = receiptOf(state, contract, 'redeem')
   if (redeem === undefined || declaredSecretLeafPath === null) return
   if (roundBindsRole(state, contract, 'wrongSecretControl')) return
   const secret = redeemedSecretOf(leak, redeem, declaredSecretLeafPath)
