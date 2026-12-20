@@ -364,9 +364,7 @@ function declaredSrcSymbols(m: DeliverableManifest): DeclaredSymbol[] {
 
 /** A prose line naming `name` (whole token) and carrying `marker` followed by a written reason. */
 function markerJustified(lines: readonly BriefLine[], marker: RegExp, name: string): boolean {
-  return lines.some(
-    l => !l.fenced && marker.test(l.text) && l.text.split(/[^\w$]+/).includes(name),
-  )
+  return lines.some(l => !l.fenced && marker.test(l.text) && l.text.split(/[^\w$]+/).includes(name))
 }
 const NON_RUNTIME = /\bnon-runtime\b\W+[A-Za-z]{3,}/i
 const KERNEL_INTERNAL_ONLY = /\bkernel-internal-only\b\W+[A-Za-z]{3,}/i
@@ -444,7 +442,9 @@ const LEASE_TOKEN = /[\w.@~$*/-]+/g
 function leaseTokens(lines: readonly BriefLine[]): string[] {
   return lines.flatMap((l, i) =>
     headingLevel(l) > 0 && /\blease\b/i.test(l.text)
-      ? rowPathTokens(sectionAfter(lines, i).filter(r => !r.fenced && LIST_OR_TABLE_ROW.test(r.text)))
+      ? rowPathTokens(
+          sectionAfter(lines, i).filter(r => !r.fenced && LIST_OR_TABLE_ROW.test(r.text)),
+        )
       : [],
   )
 }
@@ -473,7 +473,9 @@ function kernelScopeTokens(lines: readonly BriefLine[], brief: string): string[]
       : []
   const fanOut = lines.flatMap((l, i) =>
     !l.fenced && /\bcaller\s+fan[\s-]?out\s+table\b/i.test(l.text)
-      ? rowPathTokens(sectionAfter(lines, i).filter(r => !r.fenced && r.text.trim().startsWith('|')))
+      ? rowPathTokens(
+          sectionAfter(lines, i).filter(r => !r.fenced && r.text.trim().startsWith('|')),
+        )
       : [],
   )
   return [...manifestPaths, ...fanOut].map(t => t.replace(/^\.\//, ''))

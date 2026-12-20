@@ -439,10 +439,13 @@ describe('DJ-PROCESS-V3 S1: authority prose lines, lease-less kernel briefs, ker
         readFile: () => text,
         UsageError: Error,
       })
-    assert.throws(() => run(prose(brief())), (e: { code?: string }) => {
-      assert.equal(e.code, 'SIGNOFF_ORIGIN_MISSING')
-      return true
-    })
+    assert.throws(
+      () => run(prose(brief())),
+      (e: { code?: string }) => {
+        assert.equal(e.code, 'SIGNOFF_ORIGIN_MISSING')
+        return true
+      },
+    )
     // Mid-sentence mentions and fenced examples stay ad-hoc.
     assert.doesNotThrow(() => run('# x\n\nsee `DESIGN-JAM-FOO: a` and **Authority:** below\n'))
     assert.doesNotThrow(() => run('# x\n\n```md\n**Authority:** `DESIGN-JAM-FOO: a`\n```\n'))
@@ -483,9 +486,10 @@ describe('DJ-PROCESS-V3 S1: authority prose lines, lease-less kernel briefs, ker
     )
     const internal = '`tenantFact`: kernel-internal-only — read by the seal oracle alone'
     assert.deepEqual(jam([mem, caller('src/server/kernel/**/*.ts')], internal), [])
-    assert.deepEqual(jam([mem, caller('src/server/kernel/**/*.ts')], '`tenantFact`: kernel-internal-only'), [
-      'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
-    ])
+    assert.deepEqual(
+      jam([mem, caller('src/server/kernel/**/*.ts')], '`tenantFact`: kernel-internal-only'),
+      ['DJ_KERNEL_INPUT_HOST_CALLER_MISSING'],
+    )
     const exp = { kind: 'export', file: kernel, name: 'mintSeal' }
     const pc = { kind: 'production_caller', file: kernel, export: 'mintSeal' }
     assert.deepEqual(jam([exp, { ...pc, callerGlob: 'src/server/kernel/**/*.ts' }]), [
