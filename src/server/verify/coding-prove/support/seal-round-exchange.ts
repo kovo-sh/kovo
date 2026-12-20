@@ -21,7 +21,10 @@ import type { RoundState } from '../prove-round-state.ts'
  * The broker wire-auth custody plane the run fact log holds for one round exchange id (`fact_log_unbound` without a
  * bound log): every Plane-1 seal of a round hop, `kovo.http` or a live page lease's, reads custody here.
  */
-export function roundWireAuthCustodyOf(core: ProveHostCore, exchangeId: string): WireAuthCustodyPlane {
+export function roundWireAuthCustodyOf(
+  core: ProveHostCore,
+  exchangeId: string,
+): WireAuthCustodyPlane {
   const factLog = evidenceFactLog(core.evidence)
   return wireAuthCustodyPlane(factLog !== undefined, factLog?.getExchange(exchangeId))
 }
