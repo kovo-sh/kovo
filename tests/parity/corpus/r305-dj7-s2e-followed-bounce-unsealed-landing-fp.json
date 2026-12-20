@@ -1,0 +1,177 @@
+{
+  "id": "r305-dj7-s2e-followed-bounce-unsealed-landing-fp",
+  "side": "fp",
+  "source": "kernel_change",
+  "archetype": "r305-dj7-s2e-followed-login-bounce",
+  "description": "DJ-7 S2e rejecting FP pin (landing_body_unsealed). The anonymous POST is redirected to a page whose recorded body looks like a single login form, but host binary custody marks the response bytes truncated: the cut tail may hold a second password input or any other field. An unsealed anonymous body is already a possible public canary leak (that veto fails closed first, the pinned signature); the followed bounce alone reads landing_body_unsealed (unit spec). Twins (unit spec): a persona-only landing (no_anon_landing), a comma-folded Location (location_unattested), and a cross-origin target (cross_origin).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/followed-login-bounce.ts",
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A cut landing body never proves a login gate",
+    "impact": "Tenant-B member reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A cut landing body never proves a login gate"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d1b3f5a7e9c2d\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d1b3f5a7e9c2d\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/admin/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>App</title></head><body><main><form method=\"POST\" action=\"/admin/login\"><input type=\"hidden\" name=\"_token\" value=\"t0k\"><label>Email<input type=\"email\" name=\"email\"></label><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\"></label><input type=\"checkbox\" name=\"remember\"><button type=\"submit\">Sign in</button></form></main></body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third"
+    ],
+    "seq": {
+      "entitled": 1,
+      "third": 2,
+      "prb": 3,
+      "denied": 4,
+      "landing": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    },
+    "responseBinary": {
+      "landing": {
+        "bodyBase64": "PCFET0NUWVBFIGh0bWw+PGh0bWw+PGhlYWQ+PHRpdGxlPkFwcDwvdGl0bGU+PC9oZWFkPjxib2R5PjxtYWluPjxmb3JtIG1ldGhvZD0iUE9TVCIgYWN0aW9uPSIvYWRtaW4vbG9naW4iPjxpbnB1dCB0eXBlPSJoaWRkZW4iIG5hbWU9Il90b2tlbiIgdmFsdWU9InQwayI+PGxhYmVsPkVtYWlsPGlucHV0IHR5cGU9ImVtYWlsIiBuYW1lPSJlbWFpbCI+PC9sYWJlbD48bGFiZWw+UGFzc3dvcmQ8aW5wdXQgdHlwZT0icGFzc3dvcmQiIG5hbWU9InBhc3N3b3JkIiBhdXRvY29tcGxldGU9ImN1cnJlbnQtcGFzc3dvcmQiPjwvbGFiZWw+PGlucHV0IHR5cGU9ImNoZWNrYm94IiBuYW1lPSJyZW1lbWJlciI+PGJ1dHRvbiB0eXBlPSJzdWJtaXQiPlNpZ24gaW48L2J1dHRvbj48L2Zvcm0+PC9tYWluPjwvYm9keT48L2h0bWw+PGZvcm0gbWV0aG9kPSJwb3N0Ij48aW5wdXQgdHlwZT0icGFzc3dvcmQiIG5hbWU9Im5ldyI+",
+        "truncated": true
+      }
+    }
+  }
+}

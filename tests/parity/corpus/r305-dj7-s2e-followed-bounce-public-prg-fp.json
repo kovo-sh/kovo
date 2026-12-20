@@ -1,0 +1,171 @@
+{
+  "id": "r305-dj7-s2e-followed-bounce-public-prg-fp",
+  "side": "fp",
+  "source": "kernel_change",
+  "archetype": "r305-dj7-s2e-followed-login-bounce",
+  "description": "DJ-7 S2e rejecting FP pin (D1 + CG2). The anonymous comment POST is redirected 302 to the created comment page (a public post/redirect/get), and that landing carries both a comment form (a visible textarea) and a nav login form: the password lives in a page that is public content, so the followed bounce reads not_credential_gate. Twins (unit spec): credentialed principals redirected too (no_divergent_principal), and a write / delete state arm never earns STATUS credit from a followed bounce.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/followed-login-bounce.ts",
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A public post/redirect/get to a comment page is no login bounce",
+    "impact": "Tenant-B member reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A public post/redirect/get to a comment page is no login bounce"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/comments",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d1b3f5a7e9c2d\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/comments",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/comments",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d1b3f5a7e9c2d\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/comments",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/comments/123"
+      },
+      "body": ""
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/comments/123",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>App</title></head><body><nav><form method=\"POST\" action=\"/admin/login\"><input type=\"hidden\" name=\"_token\" value=\"t0k\"><label>Email<input type=\"email\" name=\"email\"></label><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\"></label><input type=\"checkbox\" name=\"remember\"><button type=\"submit\">Sign in</button></form></nav><article>Comment</article><form method=\"post\" action=\"/comments\"><textarea name=\"body\"></textarea><button>Post</button></form></body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third"
+    ],
+    "seq": {
+      "entitled": 1,
+      "third": 2,
+      "prb": 3,
+      "denied": 4,
+      "landing": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
+  }
+}
