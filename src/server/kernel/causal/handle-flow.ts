@@ -646,7 +646,15 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
     const prefix = anchorPathPrefix(hop, anchor)
     // W1.9 prior-round id slot: the prober's earlier same-operation read of the owner's earlier create.
     const slot = principal(hop)
-      ? priorRoundSlotKeys(slotReads, hop, probe, anchor, anchorIds, subject.probedObjectIds, issuers)
+      ? priorRoundSlotKeys(
+          slotReads,
+          hop,
+          probe,
+          anchor,
+          anchorIds,
+          subject.probedObjectIds,
+          issuers,
+        )
       : new Set<string>()
     // R2 b' and the bound ids address the claimed object on the probe only: any other cone hop is a relay, so an
     // anchor-path value it presents (a keyed parent's join code redeemed at `/join/<code>`) stays presented. W1.8: a

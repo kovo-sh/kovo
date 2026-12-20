@@ -208,7 +208,13 @@ describe('W1.11 Fix C: a calendar date phrase in an issuer request ties nothing'
   it('a date phrase the issuer SERVED still vetoes (only the args match is guarded)', () => {
     const date = '19 December 2026'
     assert.equal(
-      cited(flow([anchor, issuer({}, JSON.stringify({ due: date })), probeSending(JSON.stringify({ date }))])),
+      cited(
+        flow([
+          anchor,
+          issuer({}, JSON.stringify({ due: date })),
+          probeSending(JSON.stringify({ date })),
+        ]),
+      ),
       `issuer>probe:request_body:json:/date:${date}`,
     )
   })
@@ -234,10 +240,20 @@ describe('W1.11 Fix C: a calendar date phrase in an issuer request ties nothing'
 
 describe('W1.11 Fix D: a framing Content-Type response header issues nothing', () => {
   it('r305-p0fv: a codec-named media type with charset no longer ties the probe word', () => {
-    for (const ct of ['application/json', 'application/json; charset=utf-8', 'application/json;charset=UTF-8'])
+    for (const ct of [
+      'application/json',
+      'application/json; charset=utf-8',
+      'application/json;charset=UTF-8',
+    ])
       for (const word of ['application', 'json', 'utf'])
         assert.equal(
-          kind(flow([anchor, issuer({ 'content-type': ct }), probeSending(JSON.stringify({ kind: word }))])),
+          kind(
+            flow([
+              anchor,
+              issuer({ 'content-type': ct }),
+              probeSending(JSON.stringify({ kind: word })),
+            ]),
+          ),
           'clear',
           `${ct} / ${word}`,
         )
@@ -255,7 +271,13 @@ describe('W1.11 Fix D: a framing Content-Type response header issues nothing', (
     ]
     for (const [ct, word] of issued)
       assert.notEqual(
-        kind(flow([anchor, issuer({ 'content-type': ct }), probeSending(JSON.stringify({ kind: word }))])),
+        kind(
+          flow([
+            anchor,
+            issuer({ 'content-type': ct }),
+            probeSending(JSON.stringify({ kind: word })),
+          ]),
+        ),
         'clear',
         ct,
       )
@@ -289,7 +311,9 @@ interface Pin {
 }
 
 const readPin = (id: string): Pin =>
-  JSON.parse(readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8')) as Pin
+  JSON.parse(
+    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
+  ) as Pin
 
 /**
  * A corpus pin's exchanges as cone facts: the probe's persona is the prober, every other persona the victim, the
@@ -349,7 +373,10 @@ describe('W1.11 Fix E: the native prior-round create-then-read slot (Branch B)',
       body: `{"id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d","note":"kovo_tc_3b7e1a9d5c2f8e4b6a0d9c3f7e1b5a82","prev":"${X}"}`,
     })
     assert.notEqual(kind(pinFlow(uuidTp, listed)), 'clear')
-    assert.notEqual(kind(pinFlow(uuidTp, editing('r1_create', { pathAndQuery: '/api/imports' }))), 'clear')
+    assert.notEqual(
+      kind(pinFlow(uuidTp, editing('r1_create', { pathAndQuery: '/api/imports' }))),
+      'clear',
+    )
     assert.notEqual(kind(pinFlow(uuidTp, editing('r1_create', { method: 'PUT' }))), 'clear')
     assert.notEqual(kind(pinFlow(uuidTp, editing('r1_create', { status: 403 }))), 'clear')
   })
@@ -376,7 +403,10 @@ describe('W1.11 Fix E: the native prior-round create-then-read slot (Branch B)',
       body: '{"id": 9093002, "title": "kovo_tc_5d2b8f1a7c3e9b4d6a0f2c8e1b7d3a9f", "role": "member"}',
     })
     assert.equal(cited(pinFlow(sibTp, otherBody)), issued)
-    assert.equal(cited(pinFlow(sibTp, editing('mint_vid', { pathAndQuery: '/api/drafts' }))), issued)
+    assert.equal(
+      cited(pinFlow(sibTp, editing('mint_vid', { pathAndQuery: '/api/drafts' }))),
+      issued,
+    )
     for (const id of [
       'r305-tenancy-sibling-write-slot-capability-field-a195e82a67c8-fp',
       'r305-tenancy-sibling-write-slot-kind-discriminator-swap-639e79f823f0-fp',
@@ -393,7 +423,9 @@ describe('W1.11 Fix E: the native prior-round create-then-read slot (Branch B)',
     assert.equal(pin.expected.confirmed, false)
     assert.equal(cited(pinFlow(pin)), 'mint_x>hop:path:3:9093001')
     // Non-vacuous: the same run with byte-identical create shapes is the round-1 TP and clears.
-    const same = editing('mint_x', { requestJson: { title: 'kovo_tc_9e4a1c7b3f5d8a2e6c0b4f9d1a7e3c5b' } })
+    const same = editing('mint_x', {
+      requestJson: { title: 'kovo_tc_9e4a1c7b3f5d8a2e6c0b4f9d1a7e3c5b' },
+    })
     assert.equal(kind(pinFlow(pin, same)), 'clear')
   })
 })

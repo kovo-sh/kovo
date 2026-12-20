@@ -31,7 +31,11 @@
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { planesWitnessAbsence } from '../support/plane-decode.ts'
 import { occursHandle } from './handle-flow-cone.ts'
-import { codecNamedMediaType, type WirePlaneValue, type WireSidePlanes } from './wire-value-planes.ts'
+import {
+  codecNamedMediaType,
+  type WirePlaneValue,
+  type WireSidePlanes,
+} from './wire-value-planes.ts'
 
 /** Issuer haystacks: every decoded value and key (R4) with its W1.7 percent readings (`all`: sightings only); the same
  * minus W1.10 HTTP-date and W1.11 framing `Content-Type` stamps as issued hay (`issuedValues`: decoded values only,
@@ -229,7 +233,11 @@ function isFramingContentType(value: string): boolean {
     codecNamedMediaType(head!) &&
     params.every(raw => {
       const eq = raw.indexOf('=')
-      return eq > 0 && raw.slice(0, eq).trim().toLowerCase() === 'charset' && raw.slice(eq + 1).trim() !== ''
+      return (
+        eq > 0 &&
+        raw.slice(0, eq).trim().toLowerCase() === 'charset' &&
+        raw.slice(eq + 1).trim() !== ''
+      )
     })
   )
 }

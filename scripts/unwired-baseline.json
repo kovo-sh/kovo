@@ -68,6 +68,7 @@
     "src/server/kernel/causal/handle-flow-discharges.ts::publicBeforeIssue",
     "src/server/kernel/causal/handle-flow-discharges.ts::rawPathSegments",
     "src/server/kernel/causal/handle-flow-issuer-args.ts::decodedSighting",
+    "src/server/kernel/causal/handle-flow-issuer-args.ts::isCalendarDatePhrase",
     "src/server/kernel/causal/handle-flow-issuer-args.ts::issuedArgText",
     "src/server/kernel/causal/handle-flow-issuer-args.ts::issuerHay",
     "src/server/kernel/causal/handle-flow-issuer-args.ts::percentDecodedOnce",
@@ -354,6 +355,12 @@
     {
       "key": "src/server/kernel/causal/handle-flow-issuer-args.ts::decodedSighting",
       "owner": "pgi-w19-handle-flow",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-issuer-args.ts::isCalendarDatePhrase",
+      "owner": "pgi-w111-handle-flow",
       "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
       "expires": "2027-01-31"
     },

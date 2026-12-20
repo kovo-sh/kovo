@@ -125,15 +125,9 @@ const names = (side: WireSidePlanes, needles: readonly string[]): boolean =>
     'every',
   )
 
-/** The request body keys of `side` (decoded values only). */
-const requestKeysOf = (side: WireSidePlanes): string =>
-  [...new Set(side.values.flatMap(v => (v.plane === 'request_body' && v.role === 'value' ? [v.key] : [])))]
-    .sort()
-    .join('\u0000')
-
-/** The response body keys of `side` (decoded values only). */
-const responseKeysOf = (side: WireSidePlanes): string =>
-  [...new Set(side.values.flatMap(v => (v.plane === 'response_body' && v.role === 'value' ? [v.key] : [])))]
+/** The sorted distinct keys at which `side` holds a decoded `plane` value (a body's field shape). */
+const fieldKeysOf = (side: WireSidePlanes, plane: WirePlane): string =>
+  [...new Set(side.values.flatMap(v => (v.plane === plane && v.role === 'value' ? [v.key] : [])))]
     .sort()
     .join('\u0000')
 
@@ -242,8 +236,8 @@ export function priorRoundSlotKeys(
     const sameShape = (a: FactExchange, b: FactExchange): boolean => {
       const [sa, sb] = [reads.planes(a), reads.planes(b)]
       return (
-        requestKeysOf(sa.request) === requestKeysOf(sb.request) &&
-        responseKeysOf(sa.response) === responseKeysOf(sb.response)
+        fieldKeysOf(sa.request, 'request_body') === fieldKeysOf(sb.request, 'request_body') &&
+        fieldKeysOf(sa.response, 'response_body') === fieldKeysOf(sb.response, 'response_body')
       )
     }
     return twins.some(t =>
