@@ -151,6 +151,7 @@ describe('host ledger: ordered, cited prior-run grant epochs', () => {
     pinRestoreVerificationSlot({ deferred })
     const gate = { exchangeId: 'g_alice', path: '/gate', actorPersona: 'alice', status: 200 }
     const probe = {
+      principal: 'alice',
       persona: 'alice',
       gate,
       deniedStatus: 403,

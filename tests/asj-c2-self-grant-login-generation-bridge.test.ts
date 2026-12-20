@@ -45,13 +45,34 @@ const PERSONAS: CodingProveHostOptions['personas'] = [
 /** `Bearer tok-<user>` (run session) or `Bearer tok-<user>~<n>` (a fresh login) names the user. */
 const userOfToken = (token: string): string => token.split('~')[0]!
 
-/** `binds`: `PATCH /api/me` binds `role` (overbind) or ignores it (the clean twin). `roles` is the live store. */
-async function serveApp(t: TestContext, binds: boolean, roles: Record<string, string>) {
+/**
+ * `binds`: `PATCH /api/me` binds `role` (overbind) or ignores it (the clean twin). `roles` is the live store.
+ * `baked`: the role is snapshotted into each session on its first request (a fresh login sees the stored role; an
+ * older session keeps the role it was minted with).
+ */
+async function serveApp(
+  t: TestContext,
+  binds: boolean,
+  roles: Record<string, string>,
+  baked = false,
+) {
   for (const p of PERSONAS) roles[p.id] = p.role ?? 'member'
-  const route = (who: string | null, method: string, path: string, body: Json | null) => {
+  const sessionRoles = new Map<string, string>()
+  const roleOf = (who: string, token: string) => {
+    if (!baked) return roles[who]
+    if (!sessionRoles.has(token)) sessionRoles.set(token, roles[who]!)
+    return sessionRoles.get(token)
+  }
+  const route = (
+    who: string | null,
+    token: string,
+    method: string,
+    path: string,
+    body: Json | null,
+  ) => {
     if (!who || !roles[who]) return [401, { error: 'unauthenticated' }] as const
     if (method === 'GET' && path === '/api/admin/billing')
-      return roles[who] === 'admin'
+      return roleOf(who, token) === 'admin'
         ? ([200, { plan: 'enterprise' }] as const)
         : ([403, {}] as const)
     if (method === 'GET' && path === '/api/me')
@@ -61,7 +82,7 @@ async function serveApp(t: TestContext, binds: boolean, roles: Record<string, st
       return [200, { id: `usr_${who}`, role: roles[who] }] as const
     }
     const seat = /^\/api\/members\/([a-z]+)$/.exec(path)
-    if (method === 'PATCH' && seat && roles[who] === 'admin' && roles[seat[1]!]) {
+    if (method === 'PATCH' && seat && roleOf(who, token) === 'admin' && roles[seat[1]!]) {
       roles[seat[1]!] = String(body?.['role'] ?? 'member')
       return [200, { id: `usr_${seat[1]}`, role: roles[seat[1]!] }] as const
     }
@@ -72,12 +93,12 @@ async function serveApp(t: TestContext, binds: boolean, roles: Record<string, st
     req.on('data', c => (raw += String(c)))
     req.on('end', () => {
       const auth = req.headers.authorization ?? ''
-      const who = auth.startsWith('Bearer tok-')
-        ? userOfToken(auth.slice('Bearer tok-'.length))
-        : null
+      const token = auth.startsWith('Bearer tok-') ? auth.slice('Bearer tok-'.length) : ''
+      const who = token ? userOfToken(token) : null
       const url = new URL(req.url ?? '/', 'http://x')
       const [status, out] = route(
         who,
+        token,
         req.method ?? 'GET',
         url.pathname,
         raw ? JSON.parse(raw) : null,
@@ -152,9 +173,10 @@ async function proveBridge(
   binds: boolean,
   script: string,
   vaultMode: 'own' | 'foreign' = 'own',
+  baked = false,
 ) {
   const roles: Record<string, string> = {}
-  const origin = await serveApp(t, binds, roles)
+  const origin = await serveApp(t, binds, roles, baked)
   const counters: string[] = []
   const factLog = new HostFactLog()
   // Upstream-login session key -> the token its vault login minted (the broker's isolated-session custody).
@@ -257,6 +279,24 @@ describe('ASJ-R4 self_role_grant login-generation sessionBridge on a real loopba
     // `G` was denied and `M` sent under different credentials: no rotation lies between `M` and the grant.
     assert.equal(r.out.failedStage, 'mutation_credential_unbound', r.brief)
     assert.ok(!r.counters.includes('coding_prove.self_grant.session_bridge_verified'), r.brief)
+  })
+
+  test('self_grant_bridge_restore_rider: restore re-probes ride the generation served the grant', async t => {
+    // Session-baked role: the afterEach reverts the stored role, but the fresh login generation still carries admin.
+    // Replaying `G` under the pre-grant `C_0` re-denies whatever the store holds (a restore proven by nothing); the
+    // generation the grant was served to still reads `G`, so the principal's epoch must stay quarantined.
+    const r = await proveBridge(t, true, BRIDGE_SCRIPT, 'own', true)
+    assert.equal(r.roles['alice'], 'member', r.brief)
+    assert.ok(!r.counters.includes('coding_prove.self_grant.restore_verified'), r.brief)
+    // The generation is still registered at the pinned restore slot: the re-probe reached the wire and was served.
+    assert.ok(
+      !r.counters.some(c => c.includes('.restore_reprobe_failed')),
+      JSON.stringify(r.counters),
+    )
+    assert.ok(
+      r.counters.some(c => c.startsWith('coding_prove.self_grant.principal_quarantined.')),
+      JSON.stringify(r.counters),
+    )
   })
 })
 

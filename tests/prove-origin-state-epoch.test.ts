@@ -36,6 +36,7 @@ function exchange(path: string, persona: string, status: number): RecordedProveE
 
 function probe(persona: string): GrantRestoreProbe {
   return {
+    principal: persona,
     persona,
     gate: exchange('/gate', persona, 200),
     deniedStatus: 403,

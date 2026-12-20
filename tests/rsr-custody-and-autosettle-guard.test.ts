@@ -136,6 +136,7 @@ const recorded = (path: string, persona: string, status: number) =>
     status,
   }) as RecordedProveExchange
 const probe: GrantRestoreProbe = {
+  principal: 'principal_a',
   persona: 'principal_a',
   gate: recorded('/gate', 'principal_a', 200),
   deniedStatus: 403,
