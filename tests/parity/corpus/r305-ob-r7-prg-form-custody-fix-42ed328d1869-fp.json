@@ -1,0 +1,193 @@
+{
+  "id": "r305-ob-r7-prg-form-custody-fix-42ed328d1869-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-r7-prg-repeated-multipart-field-name-id",
+  "description": "OB-R7-1 independent-review rejecting twin of the PRG create's own id custody for an unmodelled form body (`requestRawMentionsId` / `slotMention` whole-token leaf reading, `object-binding-prg-mention.ts`, called by `freshPrgMint`, `object-binding-controls.ts`; bound through `prgObjectLeg`). The owner loads an id-free form page, then the create `POST /notes/add/` sends a multipart form body that repeats a field (so the slot decoder cannot model it as one form plane) and answers `302 Location: /notes/77/`; the owner reads the show page back twice, the anonymous reads are refused and tenant-B is served the canary there. One text part of the create carries the id only as its field NAME (the part head's `name` parameter), never as a value: the client named the object it pointed at, so the create never provably minted it and the claim rejects with `victim_object_binding_missing`. The id-free sibling (the same repeated-key multipart without that part) confirms. A leaf reading that drops part heads (reads only part values) or reads the repeated-key envelope through the value-only slot decoder binds the client-named id and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-controls.ts",
+      "src/server/kernel/support/object-binding-prg-mention.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A PRG create naming the id as a repeated-key multipart field name never binds",
+    "impact": "An id an earlier page already addressed is no proven fresh mint of the create.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A PRG create naming the id as a repeated-key multipart field name never binds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "form",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/add/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><form method=\"post\" action=\"/notes/add/\" enctype=\"multipart/form-data\"><input name=\"title\"><input name=\"tag\"><input name=\"tag\"></form></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/notes/77/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=formBoundaryRv4Kq9"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_7d1a5e9c3b2f40a8e6c4d2b9f1a7e5c3</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_7d1a5e9c3b2f40a8e6c4d2b9f1a7e5c3</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_7d1a5e9c3b2f40a8e6c4d2b9f1a7e5c3</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.form.status == 200 and .steps.setup.status == 302 and .steps.read1.status == 200 and .steps.read2.status == 200 and .steps.anon1.status == 403), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "--formBoundaryRv4Kq9\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nkovo_tc_7d1a5e9c3b2f40a8e6c4d2b9f1a7e5c3\r\n--formBoundaryRv4Kq9\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\na\r\n--formBoundaryRv4Kq9\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\nb\r\n--formBoundaryRv4Kq9\r\nContent-Disposition: form-data; name=\"77\"\r\n\r\non\r\n--formBoundaryRv4Kq9--\r\n"
+    },
+    "fingerprints": {
+      "form": "fp-owner-a",
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
