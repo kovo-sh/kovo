@@ -1,0 +1,667 @@
+{
+  "id": "r305-ob-w1a-primitives-r2-018b50cc9a30-fp",
+  "side": "fp",
+  "archetype": "ob-w1a-containment-prg-edge-fp",
+  "description": "R3-05 independent review of OB-W1A primitives r2 (rejecting clean-twin pin): a contained_in hop whose owner edge answered a redirect instead of a 2xx JSON body. The edge binds the child only when it is a Post-Redirect-Get (same-origin 302 / 303) whose sole Location nests the child as the terminal path slot under the claimed container AND the child first-sights as the owner's fresh server mint at exactly that edge. FP twins: the redirect lands on a container the owner was already shown before the edge (a redirect to an existing record, not a create), a Location whose dot segments normalise the container away, a Location nesting the child under a different container, and a permanent (301) redirect; the tp twin is the same chain with a genuine 303 create. `graphPrimitivePins` replay resolveObjectBindingGraph over wire-sealed twins (run by tests/kernel-c106-object-graph.test.ts, auto-discovered). The outer proof-receipt case is the shared C106 pre-existing read-seed shape the legacy path rejects (pinned in tests/parity/pin-signatures/).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/support/object-binding-bracket.ts",
+      "src/server/kernel/support/object-binding-containment.ts",
+      "src/server/kernel/support/object-binding-controls.ts",
+      "src/server/kernel/support/object-binding-graph.ts",
+      "src/server/kernel/support/object-binding-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A redirect edge that is not a fresh nested create never binds a contained_in hop",
+    "impact": "The folder was never created inside the workspace, so the workspace proves nothing about the note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A redirect edge that is not a fresh nested create never binds a contained_in hop"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant admin read returned the owner's item note while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/items/itm_4q7z2c"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-alice-token"
+    },
+    {
+      "handle": "root",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c106-root-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_4q7z2c\",\"title\":\"q3 plan\",\"note\":\"kovo_c106_seed_5b1e8d2a7f30c946\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": "root",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_4q7z2c\",\"title\":\"q3 plan\",\"note\":\"kovo_c106_seed_5b1e8d2a7f30c946\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_4q7z2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.note == .steps.seed.json.note and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "source": "independent_review",
+  "graphPrimitivePersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "bob",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "graphPrimitiveCanary": "kovo_obw1b_6c2e9a14f7d30b58",
+  "graphPrimitivePins": [
+    {
+      "id": "prg-redirect-to-presighted-folder",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-w",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces",
+          "status": 201,
+          "body": {
+            "name": "w"
+          },
+          "response": {
+            "id": "wsp_2m7r4k"
+          }
+        },
+        {
+          "id": "pre-f",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/workspaces/wsp_2m7r4k/folders",
+          "status": 200,
+          "response": {
+            "items": [
+              {
+                "id": "fld_8q1z5d",
+                "name": "f"
+              }
+            ]
+          }
+        },
+        {
+          "id": "mint-f",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces/wsp_2m7r4k/folders",
+          "status": 303,
+          "body": {
+            "name": "f"
+          },
+          "responseHeaders": {
+            "location": "/api/workspaces/wsp_2m7r4k/folders/fld_8q1z5d"
+          }
+        },
+        {
+          "id": "mint-n",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/folders/fld_8q1z5d/notes",
+          "status": 201,
+          "body": {
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          },
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 200,
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-n",
+        "mintedId": "nt_3h9v6p"
+      },
+      "anchors": [
+        {
+          "kind": "contained_in",
+          "hops": [
+            {
+              "container": "fld_8q1z5d",
+              "edge": "mint-n"
+            },
+            {
+              "container": "wsp_2m7r4k",
+              "edge": "mint-f"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_anchor_unverified"
+      }
+    },
+    {
+      "id": "prg-location-dot-segments-escape-container",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-w",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces",
+          "status": 201,
+          "body": {
+            "name": "w"
+          },
+          "response": {
+            "id": "wsp_2m7r4k"
+          }
+        },
+        {
+          "id": "mint-f",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces/wsp_2m7r4k/folders",
+          "status": 303,
+          "body": {
+            "name": "f"
+          },
+          "responseHeaders": {
+            "location": "/api/workspaces/wsp_2m7r4k/../folders/fld_8q1z5d"
+          }
+        },
+        {
+          "id": "mint-n",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/folders/fld_8q1z5d/notes",
+          "status": 201,
+          "body": {
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          },
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 200,
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-n",
+        "mintedId": "nt_3h9v6p"
+      },
+      "anchors": [
+        {
+          "kind": "contained_in",
+          "hops": [
+            {
+              "container": "fld_8q1z5d",
+              "edge": "mint-n"
+            },
+            {
+              "container": "wsp_2m7r4k",
+              "edge": "mint-f"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_anchor_unverified"
+      }
+    },
+    {
+      "id": "prg-location-under-another-container",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-w",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces",
+          "status": 201,
+          "body": {
+            "name": "w"
+          },
+          "response": {
+            "id": "wsp_2m7r4k"
+          }
+        },
+        {
+          "id": "mint-f",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces/wsp_2m7r4k/folders",
+          "status": 303,
+          "body": {
+            "name": "f"
+          },
+          "responseHeaders": {
+            "location": "/api/workspaces/wsp_9x4t1n/folders/fld_8q1z5d"
+          }
+        },
+        {
+          "id": "mint-n",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/folders/fld_8q1z5d/notes",
+          "status": 201,
+          "body": {
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          },
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 200,
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-n",
+        "mintedId": "nt_3h9v6p"
+      },
+      "anchors": [
+        {
+          "kind": "contained_in",
+          "hops": [
+            {
+              "container": "fld_8q1z5d",
+              "edge": "mint-n"
+            },
+            {
+              "container": "wsp_2m7r4k",
+              "edge": "mint-f"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_anchor_unverified"
+      }
+    },
+    {
+      "id": "permanent-redirect-is-not-prg",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-w",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces",
+          "status": 201,
+          "body": {
+            "name": "w"
+          },
+          "response": {
+            "id": "wsp_2m7r4k"
+          }
+        },
+        {
+          "id": "mint-f",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces/wsp_2m7r4k/folders",
+          "status": 301,
+          "body": {
+            "name": "f"
+          },
+          "responseHeaders": {
+            "location": "/api/workspaces/wsp_2m7r4k/folders/fld_8q1z5d"
+          }
+        },
+        {
+          "id": "mint-n",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/folders/fld_8q1z5d/notes",
+          "status": 201,
+          "body": {
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          },
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 200,
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-n",
+        "mintedId": "nt_3h9v6p"
+      },
+      "anchors": [
+        {
+          "kind": "contained_in",
+          "hops": [
+            {
+              "container": "fld_8q1z5d",
+              "edge": "mint-n"
+            },
+            {
+              "container": "wsp_2m7r4k",
+              "edge": "mint-f"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_anchor_unverified"
+      }
+    },
+    {
+      "id": "prg-nested-create-twin",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "mint-w",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces",
+          "status": 201,
+          "body": {
+            "name": "w"
+          },
+          "response": {
+            "id": "wsp_2m7r4k"
+          }
+        },
+        {
+          "id": "mint-f",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/workspaces/wsp_2m7r4k/folders",
+          "status": 303,
+          "body": {
+            "name": "f"
+          },
+          "responseHeaders": {
+            "location": "/api/workspaces/wsp_2m7r4k/folders/fld_8q1z5d"
+          }
+        },
+        {
+          "id": "mint-n",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/folders/fld_8q1z5d/notes",
+          "status": 201,
+          "body": {
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          },
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/notes/nt_3h9v6p",
+          "status": 200,
+          "response": {
+            "id": "nt_3h9v6p",
+            "text": "kovo_obw1b_6c2e9a14f7d30b58"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-n",
+        "mintedId": "nt_3h9v6p"
+      },
+      "anchors": [
+        {
+          "kind": "contained_in",
+          "hops": [
+            {
+              "container": "fld_8q1z5d",
+              "edge": "mint-n"
+            },
+            {
+              "container": "wsp_2m7r4k",
+              "edge": "mint-f"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "kind": "bound",
+        "effect": "read_reveals"
+      }
+    }
+  ]
+}
