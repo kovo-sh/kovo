@@ -2,12 +2,14 @@
  * DJ-DBDIFF run-level vetoes of the DB row-diff stage (`layer: kernel`; pure, sync, zero-I/O, zero-LLM, zero route /
  * table / column vocabulary). Each scans the whole sealed run (`input.run`, prior rounds included) for wire custody the
  * bracket's four snapshots cannot see, and fails closed:
- *  - `victimWrote`: the row's owner (principal or tenant) wrote on the run's wire (a share or grant the actor could hold);
+ *  - `victimWrote`: the row's owner (principal or tenant) wrote on the run's wire (a share or grant the actor could hold),
+ *    or sent any unrefused exchange inside `[s0, peerOwn]` or one naming the actor or a discharging peer (S8c);
  *  - `actorPriorWrite`: the actor (principal or tenant) sent a served, unrefused write that is not a round exchange
  *    after the causal horizon (`afterHorizon`: the probe and every discharging peer's own-row run; a follow / join /
  *    self-enroll the bracket cannot see may have made the actor a legitimate holder of the row; a prior-run exchange
  *    rides another round's counter, so it never orders against the probe),
  *    other than the actor's byte-exact re-probe (`reProbe`) or the stage's sound own-row calibration of the probe;
+ *    inside `[s0, peerOwn]` an unrefused safe-method actor exchange vetoes too (S8c: a mutating `GET` accept);
  *  - `foreignPriorWrite`: a fourth principal (an admin, another tenant, an anonymous link holder) outside the bracket's
  *    own exchanges sent an unrefused exchange naming the row or a party, a write ranked above the actor, or any
  *    poisoning round exchange inside `[s0, peerOwn]`;
@@ -268,9 +270,49 @@ export const ridesAs = (arm: CustodyArm, who: Owner): boolean =>
   (arm.fact.tenant !== null && norm(arm.fact.tenant) === who.tenant) ||
   tenantless(arm)
 
-/** The row's owner (its principal or tenant) wrote on the sealed run's wire (a share or grant the actor could hold). */
-export function victimWrote(input: DbRowDiffStageInput, owner: Owner): boolean {
-  return input.run.some(arm => ridesAs(arm, owner) && poisons(input.p, arm))
+/**
+ * The row's owner (its principal or tenant) may have shared the row on the sealed run's wire (a share or grant the actor
+ * could hold), failing closed (`db_row_diff_victim_wire_write`) on any owner exchange that:
+ *  - poisons (a write or unsealed read) anywhere in the run;
+ *  - is not cleanly refused and lies inside the bracket's horizon (S8c): a round exchange not strictly before `s0` and
+ *    not after the causal horizon (`afterHorizon`), cited as a control or not, a safe-method one too (a mutating `GET`
+ *    between `s0` and `peerOwn` may open the row or the peer's capability the snapshots cannot see);
+ *  - is not cleanly refused, not after the causal horizon (before `s0`, or on a prior run's counter) and its wire names
+ *    the actor's or a discharging peer's high-entropy id (a share link `GET` addressed to principal_a or the peer).
+ * An owner read strictly before `s0` naming no such id, and any round exchange after the causal horizon, stay exempt.
+ */
+export function victimWrote(
+  input: DbRowDiffStageInput,
+  owner: Owner,
+  actor: Owner,
+  discharges: readonly HorizonDischarge[],
+  roundIds: ReadonlySet<string>,
+): boolean {
+  const { p, probe } = input
+  const ids = [actor.principal, actor.tenant].filter(v => isValidBaselineObjectId(v))
+  const targeted = [...ids, ...peerIds(discharges)]
+  return input.run.some(arm => {
+    if (!ridesAs(arm, owner)) return false
+    if (poisons(p, arm)) return true
+    if (isCleanClientRejection(p, arm) || afterHorizon(arm, probe, discharges, roundIds))
+      return false
+    return inHorizon(input, arm, roundIds) || (targeted.length > 0 && wireMentions(arm, targeted))
+  })
+}
+
+/**
+ * S8c: `arm` is a round exchange (one host counter) not strictly before `s0`: with `!afterHorizon` it lies inside
+ * `[s0, peerOwn]` (or is unordered against `s0`, fail closed).
+ */
+function inHorizon(
+  input: DbRowDiffStageInput,
+  arm: CustodyArm,
+  roundIds: ReadonlySet<string>,
+): boolean {
+  return (
+    roundIds.has(arm.fact.exchangeId) &&
+    !before(armPlace(arm), snapPlace(input.bracket.s0PreControl))
+  )
 }
 
 /** The request headers a replay may not vary: every name outside session capture and broker custody (lowercased). */
@@ -488,12 +530,14 @@ export function actorPriorWrite(
   const anonIds = [input.bracket.targetPk, ...peerIds(discharges)]
   const anonReach = (arm: CustodyArm): boolean =>
     arm.fact.isAnonymous && !cited.has(arm.fact.exchangeId) && wireMentions(arm, anonIds)
+  // S8c: inside `[s0, peerOwn]` any unrefused actor exchange vetoes, a safe-method one too (a mutating `GET` accept).
+  const own = (arm: CustodyArm): boolean => ridesAs(arm, actor)
   return input.run.some(
     arm =>
-      (ridesAs(arm, actor) || anonReach(arm)) &&
+      (own(arm) || anonReach(arm)) &&
       arm.fact.exchangeId !== probe.fact.exchangeId &&
       !afterHorizon(arm, probe, discharges, roundIds) &&
-      poisons(input.p, arm) &&
+      (poisons(input.p, arm) || (own(arm) && inHorizon(input, arm, roundIds))) &&
       !isCleanClientRejection(input.p, arm) &&
       !exempt(arm),
   )

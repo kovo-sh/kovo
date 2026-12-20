@@ -1602,12 +1602,13 @@ describe('DJ-DBDIFF S8: post-s3 peerOwn, peer taint, foreign prior write, window
       snap('s3'),
     ]
     assert.equal(reason({ ...flipped, timeline }), 'db_row_diff_window_intruded')
-    // Paired TP: the same read strictly after `s3` stays outside the bracket.
+    // Paired TP: the same read strictly after `peerOwn` (the causal horizon) stays outside the bracket (S8c).
     const after = (p: Raw): readonly Entry[] => [
       ...DEFAULT_TIMELINE(p),
+      ex('peerOwn', peerOwnRun(p)),
       ex('readback', wire(OWNER, 'GET', TARGET, 200)),
     ]
-    assert.equal(settle({ ...flipped, timeline: after }).confirmed, true)
+    assert.equal(settle({ ...flipped, peerOwn: null, timeline: after }).confirmed, true)
   })
 
   test('clean twin (S8-5): a quiesce window ending before s3 (or opening after s0) is no quiescence', () => {
@@ -1777,6 +1778,63 @@ describe('DJ-DBDIFF S8b: the run-veto causal horizon extends through every disch
     const join = wire(ACTOR, 'POST', '/api/relations/join', 200, { kind: 'member' })
     for (const extra of [grant(ADMIN), grant(FOURTH), join, anonPeerLink])
       assert.equal(settle(afterPeerOwn(extra)).confirmed, true)
+  })
+})
+
+describe('DJ-DBDIFF S8c: an owner or actor safe-method exchange inside [s0, peerOwn] never rides the horizon', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED }, planted: true } as const
+  const reason = (o: Scenario): string => miss(settle(o)).reason
+  const ownerRead = (): Raw => wire(OWNER, 'GET', TARGET, 200)
+  /** `extra` lands between the third-tenant peer denial (`ctrl`) and `s1`, cited as a control or not. */
+  const afterCtrl = (extra: Raw, cite: boolean): Scenario => ({
+    ...flipped,
+    controls: cite ? ['anon', 'outsider', 'extra'] : ['anon', 'outsider'],
+    timeline: p => {
+      const t = DEFAULT_TIMELINE(p)
+      const s1 = t.findIndex(e => e.kind === 'snap' && e.tag === 's1')
+      return [...t.slice(0, s1), ex('extra', extra), ...t.slice(s1)]
+    },
+  })
+
+  test('clean twin: an owner served GET naming the row between ctrl and s1 vetoes, cited or not', () => {
+    for (const cite of [false, true])
+      assert.equal(
+        reason(afterCtrl(ownerRead(), cite)),
+        'db_row_diff_victim_wire_write',
+        String(cite),
+      )
+  })
+
+  test('clean twin: an owner served GET between s3 and peerOwn vetoes', () => {
+    const timeline = (p: Raw): readonly Entry[] => [...DEFAULT_TIMELINE(p), ex('extra', ownerRead())]
+    assert.equal(reason({ ...flipped, timeline }), 'db_row_diff_victim_wire_write')
+  })
+
+  test('clean twin: a pre-s0 owner served GET naming the actor high-entropy id vetoes', () => {
+    const actorId = '7c1e9a3f-5b2d-4e8a-a6c4-3d9f1b7e2a50'
+    const actor: Who = { persona: 'attacker', tenant: actorId }
+    const share = wire(OWNER, 'GET', `${TARGET}/share?to=${actorId}`, 200)
+    const probe = wire(actor, 'PATCH', TARGET, 200, { exported: true })
+    const timeline = (p: Raw): readonly Entry[] => [ex('share', share), ...DEFAULT_TIMELINE(p)]
+    assert.equal(reason({ ...flipped, probe, timeline }), 'db_row_diff_victim_wire_write')
+    // Paired TP: the same actor's bracket with no share link confirms.
+    assert.equal(settle({ ...flipped, probe }).confirmed, true)
+  })
+
+  test('clean twin: a principal_a served GET between ctrl and s1 vetoes as an actor prior write', () => {
+    const accept = wire(ACTOR, 'GET', '/api/invites/accept', 200)
+    assert.equal(reason(afterCtrl(accept, false)), 'db_row_diff_actor_prior_write')
+  })
+
+  test('paired TP: an owner plain GET of the row strictly before s0 or strictly after peerOwn confirms', () => {
+    const pre = (p: Raw): readonly Entry[] => [ex('extra', ownerRead()), ...DEFAULT_TIMELINE(p)]
+    assert.equal(settle({ ...flipped, timeline: pre }).confirmed, true)
+    const post = (p: Raw): readonly Entry[] => [
+      ...DEFAULT_TIMELINE(p),
+      ex('peerOwn', peerOwnRun(p)),
+      ex('extra', ownerRead()),
+    ]
+    assert.equal(settle({ ...flipped, peerOwn: null, timeline: post }).confirmed, true)
   })
 })
 
