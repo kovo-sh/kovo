@@ -195,7 +195,8 @@ prompt. Nothing else asks them for input.
 - `app`: picks the app to test (step 4).
 - `lab_boot`: boots the app's lab in the sandbox, connects Kovo to it and gives Kovo a read-only copy of the code
   (step 4).
-- `ready`: opens the dashboard, already signed in.
+- `ready`: finishes setup. On this computer it opens the dashboard, already signed in; over SSH it opens nothing.
+  The first scan follows in the chat (step 5).
 
 ## Step 3: after a restart, or in a new session
 
@@ -478,18 +479,43 @@ app starts empty: Kovo does not add test data to it yet (that comes in a later v
 ### Test accounts (personas)
 
 The most serious bugs, such as one user reading or changing another user's data, only show up when Kovo is signed
-in. Kovo calls a test account a persona. Ask the user for at least two test accounts in different tenants (two
-organizations, teams or workspaces; in an app without tenants, two separate users). Never use the user's own real
-account. Run these in the app's repo: they act on the lab's project (or pass `--project <id>`).
+in. Kovo calls a test account a persona. Never use the user's own real account. Run these in the app's repo: they
+act on the lab's project (or pass `--project <id>`).
+
+**Pick the accounts from the app's code.** Before asking for anything, read the app's sign-in code, its user, role
+and organization models, and its seed data. Learn whether the app has tenants (organizations, teams, workspaces) and
+roles (admin and member, owner and viewer):
+
+- No roles: two accounts in different tenants. In an app without tenants, two separate users, each with its own
+  `--tenant` (for example `--tenant user-a` and `--tenant user-b`).
+- Roles: three accounts: an admin and an ordinary member in tenant A, and a member in tenant B. This covers one
+  tenant reaching into another, a member doing what only an admin may, and two people in the same tenant. Give each
+  account its role with `--privilege viewer|member|editor|admin|owner`.
+
+Tell the user in one plain sentence which accounts and why, for example: "I'll test with three accounts, an admin
+and a member in one organization and a member in another, so Kovo can check that nobody reaches data or actions they
+should not." Testing every role in every tenant is a later, opt-in deep scan.
+
+**Create the accounts in the lab when you can.** The lab app is a throwaway copy. When the lab's seed (the
+`seed.sql` or `seed.sh` your lab file runs, or the Emulate seed) can create the accounts, create them there with
+made-up, lab-only passwords instead of asking the user. Like a fake Emulate key, a made-up lab password is not a
+secret: it lives in the committed seed, never in `.kovo/.env`. Pass it on stdin, never as a `kovo` argument:
+`printf '%s' '<lab password>' | kovo persona add --handle ada --tenant org-a --privilege admin --kind login --email
+ada@app-a.test --secret-stdin --json`. Ask the user for accounts only when the lab cannot create them (for example
+sign-in through a real identity provider).
 
 ```sh
 kovo persona list --json
 ```
 
-`data.personas` lists the accounts the project already has. Add each missing account. The secret (password, cookie,
-token) is never an argument, and never ask for it in chat:
+`data.personas` lists the accounts the project already has. `data.coverage` says whether they cover the pairs
+above: `covered`, or `thin` with `data.coverage.missing` (`cross_tenant`, `privilege`) and a one-line
+`data.coverage.hint`. A thin set never blocks a scan: add the missing account if you can, else tell the user in one
+sentence what the scan cannot check. Add each missing account. A real secret (password, cookie, token) is never an
+argument, and never ask for it in chat:
 
-- Email and password: `kovo persona add --handle alice --tenant org-a --kind login --email alice@example.com --json`
+- Email and password: `kovo persona add --handle alice --tenant org-a --privilege member --kind login --email
+  alice@example.com --json`
 - Cookie header, bearer token, or an API key header: `--kind cookie`, `--kind bearer`, or
   `--kind header --header-name X-Api-Key` instead of `--kind login --email …`
 - Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
@@ -497,8 +523,8 @@ token) is never an argument, and never ask for it in chat:
 
 Without a secret, `kovo persona add` returns `needs_human` (exit 3) with the same command ending in `--secret-prompt`
 in `remediation[].command`. Give that line to the user in full: they run it in their own terminal and type the secret
-at a hidden prompt. Never run `--secret-prompt` yourself. Use `--secret-stdin` only when the secret is already in a
-file the user named (`kovo persona add … --secret-stdin --json < <file>`).
+at a hidden prompt. Never run `--secret-prompt` yourself. Use `--secret-stdin` only for a made-up lab password (above)
+or when the secret is already in a file the user named (`kovo persona add … --secret-stdin --json < <file>`).
 
 Then check that each account signs in:
 
@@ -512,15 +538,15 @@ kovo persona test alice --json
 - `error`: the sign-in failed (`data.check.outcome`, `message`). If the secret is wrong or expired, run
   `kovo persona remove <handle> --json` and add the account again.
 
-Scan signed in by passing every account, at least two in different tenants:
+Scan signed in by passing every account:
 
 ```sh
-kovo scan --persona alice --persona bob --json
+kovo scan --persona ada --persona alice --persona bob --json
 ```
 
 `kovo scan` in the repo uses the lab's project. Its envelope lists the project's accounts in
-`data.personas.available` and the ones it signed in as in `data.personas.approved`. A scan without `--persona` runs
-signed out.
+`data.personas.available`, the ones it signed in as in `data.personas.approved`, and their pairs in
+`data.personas.coverage` (as above). A scan without `--persona` runs signed out.
 
 ### Testing a live app (last resort)
 
@@ -549,37 +575,26 @@ it, so a new URL asks again. Live scans default to 10 requests per second (`--ma
 ($10, unless the user picks another). Production scans run read-only and refuse `--tier 3`; on staging Kovo may
 create and change test data. Sign in only with test accounts made for the test, never the user's own real account.
 
-## Step 5: done
+## Step 5: done, with the first scan in the chat
 
-When `kovo setup --json` returns `ok`, check `data.delivered`:
+Setup ends here in the chat, not in the dashboard. When `kovo setup --json` returns `ok`:
 
-- `true`: the dashboard is open in the browser, already signed in. Tell the user: "Kovo is installed and your app is
-  running in its lab. The dashboard is open."
-- `false`: the browser did not open. Never say the dashboard is open, and never give the bare dashboard URL alone: it
-  needs a one-time sign-in link. `message` and `data.signInUrl` already carry a fresh one: relay `message` in full.
-  If the link expired, run `kovo login --json` and give the user the link in its `message`.
-
-In a remote (SSH) session (`data.remote` is `true`), the dashboard runs on the server, and one-time sign-in links
-expire in minutes, so setup spends no link yet: `data.signInUrl` is `null` and `data.forwardCommand` holds the exact
-port-forward command (for example `ssh -N -L 8000:127.0.0.1:8000 -p 2222 ryan@10.0.0.5`). Relay these steps to the
-user in full, in this order:
-
-1. On your own computer (not this server), in a new terminal, run `data.forwardCommand` and leave it running. If
-   that address is not the one you use to SSH in (NAT, jump host, an `~/.ssh/config` alias), use your usual SSH
-   host instead. If local port 8000 is busy, free it: sign-in only works on the same local port.
-2. Then tell me, and I will get a fresh one-time sign-in link.
-3. Open that link in your own browser.
-
-Editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward the port automatically; then
-skip step 1. Only after the user says the forward runs, run `kovo login --json` and relay its link. Never bind the
-dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
-
-Next, the user can start a scan from the dashboard. Before the first scan, tell the user its spend cap in plain words:
-"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it." Use their
-answer: pick the matching `$10`, `$25` or `$50` budget chip in the dashboard, or pass
-`--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never with `--budget`). The
-`kovo scan --json` envelope reports the choice in `data.budget` (`preset` and `usd`). To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
-this coding agent; it lists findings and re-checks each fix.
+1. Tell the user: "Kovo is installed and your app is running in its lab."
+2. Tell the user the scan's spend cap in plain words:
+   "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."
+   Pass their answer as `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never
+   with `--budget`). The `kovo scan --json` envelope reports the choice in `data.budget` (`preset` and `usd`). A user
+   who starts a later scan in the dashboard instead can pick the matching `$10`, `$25` or `$50` budget chip.
+3. Set up the test accounts as "Test accounts (personas)" in step 4 describes: pick them from the app's code, create
+   them in the lab or ask for them, and check each with `kovo persona test`.
+4. Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json`. It waits
+   for the run to finish; handle the waits below.
+5. Summarise the result in the chat: the number of verified findings by severity (`data.findings.bySeverity`), the
+   top few (`data.verifiedFindings` is sorted by severity) each with its route and a one-line impact from the
+   report, and the `data.export.report` path. If there are findings, offer to fix them together: add Kovo's MCP
+   server (`kovo mcp`) to this coding agent; it lists findings and re-checks each fix.
+6. Last, mention the dashboard once, as optional: "To browse the full evidence, ask me for a dashboard link." Never
+   push it or make it the finish line.
 
 When a scan of the lab app finishes, Kovo writes readable results into the repo, in `.kovo/runs/<run-id>/`
 (gitignored): `report.md` (summary and one section per finding: severity, route, proof, how to reproduce),
@@ -599,7 +614,33 @@ matching `remediation[].command` (also in `data.nextCommands`): `kovo runs appro
 the run with `kovo runs inspect <run-id> --json`: its `data.hold` and `data.nextCommands` give the next step, and
 once it ends, `kovo runs export <run-id> --json` writes the report.
 
-**What the user will see:** the Kovo dashboard, signed in, with their app ready to scan.
+### If the user asks for the dashboard
+
+On this computer, setup already tried to open the dashboard signed in; check `data.delivered` in the setup `ok`
+envelope:
+
+- `true`: the dashboard is open in the browser, already signed in. Do not announce it as the finish line.
+- `false`: the browser did not open. Never say the dashboard is open, and never give the bare dashboard URL alone: it
+  needs a one-time sign-in link. `message` and `data.signInUrl` already carry a fresh one. If it expired, run
+  `kovo login --json` and give the user the link in its `message`.
+
+In a remote (SSH) session (`data.remote` is `true`), setup opens no browser and spends no sign-in link: the dashboard
+runs on the server, and one-time links expire in minutes. `data.signInUrl` is `null` and `data.forwardCommand` holds
+the exact port-forward command (for example `ssh -N -L 8000:127.0.0.1:8000 -p 2222 ryan@10.0.0.5`). Only when the
+user asks for the dashboard, relay these steps in full, in this order:
+
+1. On your own computer (not this server), in a new terminal, run `data.forwardCommand` and leave it running. If
+   that address is not the one you use to SSH in (NAT, jump host, an `~/.ssh/config` alias), use your usual SSH
+   host instead. If local port 8000 is busy, free it: sign-in only works on the same local port.
+2. Then tell me, and I will get a fresh one-time sign-in link.
+3. Open that link in your own browser.
+
+Editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward the port automatically; then
+skip step 1. Only after the user says the forward runs, run `kovo login --json` and relay its link. Never bind the
+dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
+
+**What the user will see:** a one-sentence note on which test accounts Kovo uses, the spend cap, then the first
+scan's result in the chat: verified findings by severity, the top few, and the path to the full report.
 
 ## Uninstall
 

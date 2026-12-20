@@ -1,11 +1,13 @@
 // The final `kovo setup` "ready" envelope: when the browser did not open, it carries a fresh one-time sign-in link
-// itself (no second call). Over SSH it never spends a link before the port forward exists: it returns the exact
-// `ssh -N -L ...` command to run on the user's own computer, then `kovo login --json` for a fresh link.
+// itself (no second call). Over SSH setup ends in the chat: the message points at the first scan, and the exact
+// `ssh -N -L ...` command waits in `data.forwardCommand` for when the user asks for the dashboard (no link is spent).
 import { userInfo } from 'node:os'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { remediation } from './setup-recovery.mjs'
 
 export const LOGIN = 'kovo login --json'
+/** Setup ends in the chat: the agent sets up the test accounts and runs the first scan, starting here. */
+export const FIRST_SCAN = 'kovo persona list --json'
 
 /**
  * The SSH port-forward command, built from facts this machine has. `SSH_CONNECTION` is
@@ -63,12 +65,13 @@ export async function readyReport(ctx, ready, mintLink, user) {
   if (isRemoteSession(ctx.env)) {
     const steps = remoteDashboardSteps(ctx.env, ready.dashboardUrl, user)
     return {
-      message: `Kovo is ready. ${steps.message}`,
+      message:
+        'Kovo is ready. Next, set up the test accounts and run the first scan in this chat ' +
+        `(start with \`${FIRST_SCAN}\`). This is a remote (SSH) session, so no browser opened: the dashboard stays ` +
+        'on this server. Only if the user asks for the dashboard, give them the port-forward command in ' +
+        `data.forwardCommand to run on their own computer, then a fresh \`${LOGIN}\` link.`,
       data: { remote: true, signInUrl: null, signInExpiresAt: null, forwardCommand: steps.command },
-      fixes: [
-        remediation('On your own computer, forward the dashboard port (keep it running)', null),
-        remediation('Then get a fresh one-time sign-in link and open it', LOGIN),
-      ],
+      fixes: [remediation('Next: set up the test accounts, then run the first scan', FIRST_SCAN)],
     }
   }
   if (ready.delivered)

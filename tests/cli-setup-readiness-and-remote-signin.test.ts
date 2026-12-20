@@ -1,7 +1,8 @@
 /**
  * `kovo setup` readiness and remote sign-in (hermetic: recorded fakes, jobs inline, temp homes, fake env):
  * - an engine switch never reports ready before the lab is probed again after the new server started;
- * - the ready envelope carries a fresh sign-in link when the browser did not open, and over SSH names the port forward;
+ * - the ready envelope carries a fresh sign-in link when the browser did not open; over SSH it opens nothing and
+ *   points at the first scan, keeping the port forward in data.forwardCommand;
  * - a rejected OPENROUTER_API_KEY over SSH leads with the new-key/key-prompt route and never a localhost link;
  * - `--app-url` is checked from this computer, registered as a project, and never silently ignored later.
  */
@@ -70,14 +71,18 @@ test('the ready envelope carries a fresh one-time sign-in link when the browser 
   assert.doesNotMatch(result.data.message, /ssh -L/)
 })
 
-test('over SSH the ready envelope gives the exact forward first and spends no sign-in link', async t => {
+test('over SSH setup never opens a browser, spends no sign-in link and leads with the first scan', async t => {
   const { cli, setup } = harness(t)
-  setup.presentDashboard = async () => false
+  setup.presentDashboard = async () => assert.fail('no browser opener over SSH')
+  setup.mintPairingLink = async () => assert.fail('no sign-in link spent over SSH')
   const result = await cli(['setup', '--json', '--app-current'], { env: SSH })
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.data.remote, true)
+  assert.equal(result.data.delivered, false)
   assert.equal(result.data.signInUrl, null)
-  assert.match(result.data.message, /ssh -N -L 8000:127\.0\.0\.1:8000 \S+@10\.0\.0\.3`/)
+  assert.match(result.data.forwardCommand, /^ssh -N -L 8000:127\.0\.0\.1:8000 \S+@10\.0\.0\.3$/)
+  assert.match(result.data.message, /^Kovo is ready\. Next, set up the test accounts and run the first scan/)
+  assert.equal(result.envelope?.remediation[0]?.command, 'kovo persona list --json')
   assert.ok(!result.data.message.includes(pairing))
 })
 
