@@ -9,6 +9,7 @@
  * (`epochFilteredRoleWitnesses`): a stale pre-grant denial never pairs against an unrestored grantee.
  */
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
+import { isRoleDenialWitness } from '../../../inline/live-dynamic-role-premises-helpers.ts'
 import { epochFilteredRoleWitnesses } from '../../prove-authz-peer-retarget.ts'
 import { withAttestedCredential } from '../../prove-exchange-views.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
@@ -31,11 +32,16 @@ import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 /** Registered lattice code (reused: a host slot gap is never a refutation). */
 const SLOT_GAP = 'missing_exchange'
 
-/** The epoch-filtered live denial witnesses on the probe's origin + tenant. */
+/**
+ * The epoch-filtered live ROLE denial witnesses on the probe's origin + tenant (tenant-global dominance / counter-cell
+ * input): a `visibility_not_found` witness (per-user ownership 404) never orders the pair.
+ */
 export function liveWitnessesOf(core: ProveHostCore, probe: RecordedProveExchange) {
   const port = epochFilteredRoleWitnesses(core)
   if (port.kind !== 'bound' || !probe.actorTenant) return []
-  return port.witnesses({ origin: probe.origin, tenant: probe.actorTenant })
+  return port
+    .witnesses({ origin: probe.origin, tenant: probe.actorTenant })
+    .filter(isRoleDenialWitness)
 }
 
 /** `resource_scoped_rbac`: the scoped settlement fed the run's grant ledger; `null` = not applicable (tenant-wide). */

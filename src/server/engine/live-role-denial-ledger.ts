@@ -18,6 +18,7 @@ import {
   isCustodyAnchoredRead,
   type LiveDynamicDenialWitness,
 } from '../verify/inline/live-dynamic-role-premises.ts'
+import { isRoleDenialWitness } from '../verify/inline/live-dynamic-role-premises-helpers.ts'
 import { PersonaLoginIdentities } from './live-persona-login-identity.ts'
 import {
   aliveAdmission,
@@ -179,12 +180,16 @@ export class LiveRoleDenialLedger {
     return this.snapshotOrder.get(snapshot) ?? null
   }
 
+  /** Role-plane pairs only: a `visibility_not_found` pair is never counted as a role denial. */
   get pairsRecorded(): number {
-    return this.latestAdmitted().length
+    return this.latestRolePairs().length
   }
-  /** One pair per identity (its latest re-witness); `witnesses()` keeps every recorded window. */
+  /**
+   * One ROLE pair per identity (its latest re-witness); `witnesses()` keeps every recorded window of both planes. A
+   * `visibility_not_found` pair feeds only the visibility premise, never the run's role-denial surface or counters.
+   */
   pairs(): readonly LiveRoleDenialPair[] {
-    return Object.freeze(this.latestAdmitted().map(r => r.pair))
+    return Object.freeze(this.latestRolePairs())
   }
 
   /** Observed custody-anchored GET endpoint for `(credKey, origin)` (re-checks session liveness post-denial). */
@@ -498,6 +503,12 @@ export class LiveRoleDenialLedger {
   /** Each admitted pair identity's latest re-witness (admission inputs are identical across one identity's history). */
   private latestAdmitted(): readonly LedgerRecord[] {
     return this.admittedRecords().filter(r => this.records[this.pairAt.get(r.pairKey)!] === r)
+  }
+
+  private latestRolePairs(): readonly LiveRoleDenialPair[] {
+    return this.latestAdmitted()
+      .map(r => r.pair)
+      .filter(isRoleDenialWitness)
   }
 
   /**

@@ -19,6 +19,14 @@ import { rbacPathAndQuery } from './live-dynamic-read-premises.ts'
 /** `visibility_not_found` (DJ-VIS S1): a member GET 404 vs owner 2xx, read only by the visibility premise resolver. */
 export type DynamicDenialWitnessKind = 'operation_denial' | 'page_denial' | 'visibility_not_found'
 
+/**
+ * The ROLE plane of the denial ledger: an `operation_denial` / `page_denial` witness. A `visibility_not_found` (ownership
+ * or visibility 404) is never a role denial: it never orders personas, never surfaces as a role pair and never feeds a
+ * role-order / tenant-global dominance consumer (only the visibility premise resolver reads it).
+ */
+export const isRoleDenialWitness = (w: { readonly kind: DynamicDenialWitnessKind }): boolean =>
+  w.kind !== 'visibility_not_found'
+
 export interface LiveDynamicDenialWitness {
   readonly kind: DynamicDenialWitnessKind
   readonly origin: string
