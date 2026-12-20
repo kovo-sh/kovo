@@ -9,7 +9,7 @@
  *   2. Cassette reconciliation: dynamic per-target / per-cohort denominators and one exact disposition per record
  *      (ground truth via the ONE `pairAccounting` fold, incl. `twin_absent`; decoys by their replayed verdict).
  *   3. B1-B4 partition of every `victim_object_binding_missing` record, from typed capsule structure only:
- *      B2 the victim seed carries a host DB-planted row (`decodeKisPlantedRow`); B1 the victim seed was minted on the
+ *      B2 the owner seed carries a host DB-planted row (`decodeKisPlantedRow`); B1 the owner seed was minted on the
  *      wire by a recorded state-changing 2xx/3xx owner exchange (creatable; `prg` = 3xx + Location); B3 not creatable
  *      or planted but a control exchange records an HTTP denial (401/403/404); B4 none of these (unplanted immutable).
  *   4. Off-wire RBAC Tier 1a: kernel-confirmed ground-truth findings whose `IntraTenantRolePremise` is off-wire

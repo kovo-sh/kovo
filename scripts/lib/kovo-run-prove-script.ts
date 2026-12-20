@@ -138,7 +138,7 @@ function bindExpr(value: string): string {
   return parts.join(' + ')
 }
 
-/** Victim-setup JSON object body with host-minted `victimCanary` appended to its first string field (`null` if N/A). */
+/** Owner-setup (`victimSetup`) JSON object body with host-minted `victimCanary` appended to its first string field (`null` if N/A). */
 function canaryBodyExpr(body: string): string | null {
   if (CAPTURE_RE.test(body)) return null
   CAPTURE_RE.lastIndex = 0

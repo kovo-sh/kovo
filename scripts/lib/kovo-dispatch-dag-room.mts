@@ -2,7 +2,7 @@
  * Room scoping for kovo-dispatch `--dag` live runs (sibling of kovo-dispatch-dag-inbox.mts).
  *
  * Several rooms share one checkout (and one `dag-runs/` state dir), so `--append latest` must never pick up
- * *another room's* newer `--dag` run: that bypasses lease auto-chaining against the caller's own active batch.
+ * *another room's* newer `--dag` run: that skips lease auto-chaining against the caller's own active batch.
  * Every live run stamps `ownerRoom` on its `meta.json`; `latest` resolves only runs of the same repo AND the same
  * `ownerRoom`, unless the caller opts into cross-room resolution with `--any-room`. An explicit `--append <run-id>`
  * always targets that exact run regardless of room. Descriptors written before room scoping (`ownerRoom: null`)

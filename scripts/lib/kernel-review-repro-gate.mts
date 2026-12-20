@@ -1,5 +1,5 @@
 /**
- * Host-executed base-vs-HEAD FP repro gate of the kernel red-blue loop (`scripts/kernel-review-loop.mjs`).
+ * Host-executed base-vs-HEAD FP repro gate of the kernel review loop (`scripts/kernel-review-loop.mjs`).
  *
  * A reviewer-typed P0 finding (`blocking_fp_regression` / `new_oracle_fp`) must carry an inline `reproScript` (the
  * verdict file is the only artifact that crosses a pool-placed reviewer session). The host materializes it as

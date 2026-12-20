@@ -2,7 +2,7 @@
 /**
  * `$0 / <5s` offline replay gate for the Tier 2 Judged path: recorded sealed capsules -> the production pre-close
  * selector (`selectWireLeads`) -> the production blinded brief (`defenseCaseDocOf` + `projectDefenseCaseFile`) ->
- * (with source) the production Judged pass under the adversarial sycophant attorney. No network, no model, no kernel
+ * (with source) the production Judged pass under the negative-control sycophant attorney. No network, no model, no kernel
  * re-evaluation: the selector reads each capsule's SEALED outcome / reject code, exactly as it does at run close.
  *
  * Corpora:

@@ -401,7 +401,7 @@ export function resolveExternalOobRelay(
 /**
  * The warm-farm root an external variant runs against (white-box `repos/` lookup): the CLI `--farm-dir`, the case's
  * `oobRelay.farmDir`, the root of its `oobRelay.stateDir` (`<farmDir>/state/<name>`), else the root of a personas
- * file stored as `<farmDir>/state/<name>/personas.json`. A case-declared `repoDir` bypasses this lookup.
+ * file stored as `<farmDir>/state/<name>/personas.json`. A case-declared `repoDir` skips this lookup.
  */
 function externalFarmRoot(
   ext: Pick<ExternalUpperBoundCase, 'oobRelay' | 'personasFile'>,

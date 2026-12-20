@@ -514,7 +514,7 @@ function gateHostNodes(nodes, profile, env) {
 
 /**
  * The nodes whose role admits `jobKind` (GATE-NODE a), minus quarantined / drained hosts for a gate class. Every
- * placement path that bypasses `selectNode` (the pre-enqueue shard floor pick, pool-headroom `selectShardFloorNode`)
+ * placement path that skips `selectNode` (the pre-enqueue shard floor pick, pool-headroom `selectShardFloorNode`)
  * filters its candidates through this first.
  */
 export function roleAdmittedNodes(nodes, jobKind) {

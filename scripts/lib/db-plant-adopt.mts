@@ -11,7 +11,7 @@
  *
  * `--adopt-bundle-markers` (`bundleAdoptMarkers`) also requests every bundle `canaryMarkers` entry in the host marker
  * grammar that no `plantedRows` handle covers yet, through the SAME `runLabSeedAdoption` rules: only DB-proven rows are
- * written; a refused bundle marker stays an `unattested_read_seed` (never swept, never a victim anchor).
+ * written; a refused bundle marker stays an `unattested_read_seed` (never swept, never an owner anchor).
  */
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'

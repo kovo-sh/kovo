@@ -12,7 +12,7 @@
  *     resolved through same-file `const` initializers (bounded depth) so building the pattern elsewhere in the
  *     file does not launder it.
  *   - `NO-SEMANTIC-WORDLIST-MATCHER` (anti-laundering) — an array literal (incl. `new Set([...])` /
- *     `new Map([...])` payloads) holding >= 4 string literals, or a `'a b c d'.split(...)` string, whose words
+ *     `new Map([...])` bodies) holding >= 4 string literals, or a `'a b c d'.split(...)` string, whose words
  *     carry >= 3 distinct lexicon stems (`CATEGORY_TOKENS`, `AUTH_CHECK_TOKENS`, ...).
  *   - `MONOTONIC-RATCHET` — per-file, per-rule counts are compared against `scripts/semantic-regex-ratchet.json`:
  *     a file absent from the ratchet must have 0 violations; a count above its baseline fails. Decreases pass

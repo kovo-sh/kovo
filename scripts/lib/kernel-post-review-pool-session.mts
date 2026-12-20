@@ -1,7 +1,7 @@
 /**
  * Pool placement of the async R3-05 kernel post-review reviewer session (`DECISION: DEVBOX-LOAD: a`). Six or seven
  * concurrent reviewer sessions (dispatch-worker + the reviewer's own `node --test` probes) held ~3.9 GB on the dispatch
- * host; policy says tests never run there. The redblue loop's orchestration stays on the host (git plumbing, the
+ * host; policy says tests never run there. The kernel review loop's orchestration stays on the host (git plumbing, the
  * static `check-kernel-review.ts` scan, the pool-placed preflight); every dispatch-worker session it starts runs on
  * ONE pool node through the gate's own placement (post-land-pool-verifier `poolRemoteRun`: `pick --exclude-node local`,
  * the pick's lease held across `remote-exec --base-ref <worktree HEAD>`, then released). Admission is the
@@ -61,7 +61,7 @@ const isEnded = (x: unknown): x is RunEnded => ENDED.some(e => e === x)
 const shellQuote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
 const isJs = (bin: string): boolean => /\.(?:m?js|ts|mts)$/.test(bin)
 
-/** One session the redblue loop starts (`kernel-review-loop.mjs` `runDispatch`, kernel-review-launcher.mts). */
+/** One session the kernel review loop starts (`kernel-review-loop.mjs` `runDispatch`, kernel-review-launcher.mts). */
 interface RedblueDispatchSpec {
   readonly command: string
   readonly prefix: readonly string[]
@@ -325,7 +325,7 @@ interface LoopModule {
 }
 
 /**
- * One redblue loop run (in process) whose sessions are pool-placed: `transportFault` = the first placement fault,
+ * One kernel review loop run (in process) whose sessions are pool-placed: `transportFault` = the first placement fault,
  * `opusOutage` = the first typed Opus / Cyber outage a reviewer session hit, `safetyStop` = the first reviewer
  * session exit 42 (kernel-review-route.mts `classifyReviewerSessionEnd` / `recordReviewerSessionEnd`).
  */

@@ -5,13 +5,13 @@
  * (no ancestry) are still read. The `etimes` column is optional, and a line without a leading `<pgid> <stat>` is
  * read as bare args in its own group (legacy fixtures). A missing age reads as settled.
  *
- * Rules (phantom-burst fix: idle daemons and wrapper payloads once reserved 2 cores each):
+ * Rules (phantom-burst fix: idle daemons and wrapper bodies once reserved 2 cores each):
  *  - Classify by the executable only: the basename of argv[0] with any .sh/.mjs/.cjs/.js/.ts suffix removed.
- *    Flags and payloads are never substring-matched. `--packaging=docker` is not docker, and a
+ *    Flags and inline bodies are never substring-matched. `--packaging=docker` is not docker, and a
  *    `tailscaled be-child ssh --cmd=... worker-gate` wrapper is not a gate.
  *  - Launchers (node, nodejs, npx, env, bash, sh, dash, zsh) are classified by their script operand
  *    (`bash scripts/worker-gate.sh` -> gate, `npx tsx x.ts` -> tooling). `node --test` -> nodeTest. Inline
- *    payloads (`sh -c ...`, `node -e ...`) are opaque: they are never classified.
+ *    inline bodies (`sh -c ...`, `node -e ...`) are opaque: they are never classified.
  *  - Idle infrastructure daemons never count (dockerd, docker-proxy, containerd, containerd-shim*, tailscaled,
  *    sshd, buildkitd, and `esbuild --service`). Chromium `--type=` helpers do not count either.
  *  - Zombie and stopped processes (stat Z / T) do not count.

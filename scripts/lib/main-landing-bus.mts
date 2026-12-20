@@ -127,7 +127,7 @@ const EVENT_KEYS = [
   'batchId',
 ] as const
 
-/** Closed-schema decode of one log line / producer payload (unknown keys are rejected). */
+/** Closed-schema decode of one log line / producer body (unknown keys are rejected). */
 export function parseMainLandingEvent(value: unknown): Parsed<MainLandingEvent> {
   if (!isRecord(value)) return invalid('event is not an object')
   const extra = unknownKeys(value, EVENT_KEYS)

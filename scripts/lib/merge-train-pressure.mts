@@ -486,7 +486,7 @@ export function liveParkOwner(
   return isPidAlive(owner) ? owner : null
 }
 
-/** The `status` subcommand payload (read-only preview): `parked` is the parked-run list the liveness watchdog reads. */
+/** The `status` subcommand body (read-only preview): `parked` is the parked-run list the liveness watchdog reads. */
 export async function status(env: Env) {
   const p = paths(env)
   const ledger = readLedger(p.ledger)

@@ -139,7 +139,7 @@ function normalizeFiles(v: unknown): string[] {
   return [...out].sort()
 }
 
-/** Validate an `add` payload fail-closed (unknown keys rejected); `briefPath` resolves against `cwd`. */
+/** Validate an `add` body fail-closed (unknown keys rejected); `briefPath` resolves against `cwd`. */
 export function validateInput(raw: unknown, cwd: string): BacklogInput {
   if (!isObj(raw)) return fail('backlog item must be a JSON object')
   const unknown = Object.keys(raw).filter(k => !INPUT_KEYS.includes(k))

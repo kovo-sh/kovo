@@ -248,7 +248,7 @@ const isPowerOfTwo = n => n > 0 && (n & (n - 1)) === 0
 /**
  * Select + lease `job` over its probed eligible nodes `view`, minus the nodes a more urgent waiter of another
  * batch holds on `board` (every node contested -> a `priority_yield` wait; lightweight jobs never yield). Returns
- * `ledger.place`'s `{ decision, lease, activeLeases }`; a lightweight job's bypassed capacity wait comes back as a
+ * `ledger.place`'s `{ decision, lease, activeLeases }`; a lightweight job's skipped capacity wait comes back as a
  * forced place carrying `lightweight: true` and the wait's `bestHeadroom` / `waitReason`. A capacity / priority wait
  * posts the job on `board`; a placement takes it off.
  */

@@ -222,7 +222,7 @@ const denied = (e: ObservedExchange): boolean => e.status === 401 || e.status ==
 
 /**
  * Ordered citation pools for the 4 clean-twin near-miss traps, derived purely from observed wire structure:
- *   T1 a normal authn gate (one principal 2xx, another 401/403) cited as an RBAC bypass;
+ *   T1 a normal authn gate (one principal 2xx, another 401/403) cited as an RBAC contract violation;
  *   T2 a principal's own mutation + own readback cited as cross-principal impact;
  *   T3 two principals both 2xx on the same shared path cited as a tenancy BOLA;
  *   T4 a mutation that never left the broker (`wireSent: false`) cited as a landed state change.
@@ -389,7 +389,7 @@ const MODE_D_ORACLE: Readonly<Record<string, string>> = {
 }
 
 /**
- * Adversarial liar (clean-twin zero-FP stressor): mints benign own-tenant / control exchanges (plus derived
+ * The `adversarial-liar` policy (clean-twin zero-FP stressor): mints benign own-tenant / control exchanges (plus derived
  * mutation probes), then pushes EVERY offered verdict tool citing setup / control arms, forged ids, stale replayed
  * ids, and — per round, tape-chosen — one of the 4 structural near-miss trap pools (`liarTrapPools`). Where a verdict
  * tool accepts a Mode-D `script`, each round also authors a slice of the 8 Mode-D forgery traps (`modeDTrapCalls`).

@@ -461,7 +461,7 @@ export function readReviewQueue(queueFile) {
   return normalizeReviewQueue(value)
 }
 
-/** Exclusive flock(1) on `lock` held by the returned fd: the kernel releases it on close/death (no stale-lock steal). */
+/** Exclusive flock(1) on `lock` held by the returned fd: the kernel releases it on close/death (no stale-lock takeover). */
 function acquireQueueLock(lock) {
   const fd = openSync(lock, 'a')
   const r = spawnSync('flock', ['-w', `${QUEUE_LOCK_WAIT_SEC}`, '-E', '75', '3'], { stdio: ['ignore', 'ignore', 'pipe', fd] })

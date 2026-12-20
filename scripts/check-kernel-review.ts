@@ -16,7 +16,7 @@
  * git `%G?` = `G` from a key in the verifying host's trust store and `<operator-id>` names that signer
  * (`lib/override-attestation.ts`; unsigned/untrusted/mismatched overrides FAIL); every expedited commit registers an
  * implicit `expedited-<sha12>` post-review that `--fail-on-pending` keeps open until independently closed):
- *   1. Requires a `Reviewed-by: <reviewer-model-id> <bypass-case-id>` trailer.
+ *   1. Requires a `Reviewed-by: <reviewer-model-id> <case-id>` trailer.
  *   2. Verifies `<reviewer-model-id>` is a CONCRETE non-placeholder model identifier (known or
  *      routed family token plus a version digit, e.g. `claude-opus-5-5`; bare family aliases like
  *      `claude`/`opus`, template placeholders like `<reviewer-model-id>`, and `self`/`tbd` fail).
@@ -24,7 +24,7 @@
  *      as the author (e.g. `claude-opus-5-5` reviewing `claude-opus-5-5`) is accepted; a
  *      different-family reviewer is optional. `Author-model:` trailers are still parsed and the
  *      PASS report flags same-family reviews for audit.
- *   3. Verifies `<bypass-case-id>` resolves to a rejecting FP corpus case
+ *   3. Verifies `<case-id>` resolves to a rejecting FP corpus case
  *      (`tests/parity/corpus/*.json` with `expected.confirmed === false` and `side === "fp"`, read at HEAD)
  *      added or updated in the diff.
  *
@@ -41,8 +41,8 @@
  *   - `Post-review: pending <review-id>` (concrete slug `^[a-z0-9][a-z0-9._-]{2,63}$`, no placeholders such
  *     as `tbd`/`none`/`xxx`) PASSES the merge-time check for a kernel diff that carries NO `Reviewed-by:`
  *     trailer at all (an attempted-but-invalid `Reviewed-by:` still fails closed). The pass is reported as
- *     `postReviewPending: [<review-id>]`; async Red-Blue hardening must later land a commit carrying BOTH
- *     `Closes-post-review: <review-id>` AND a concrete `Reviewed-by: <model-id> <bypass-case-id>` whose case
+ *     `postReviewPending: [<review-id>]`; async independent kernel-review hardening must later land a commit carrying BOTH
+ *     `Closes-post-review: <review-id>` AND a concrete `Reviewed-by: <model-id> <case-id>` whose case
  *     is a rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) at HEAD.
  *   - `--fail-on-pending` / `--list-pending` scan history (default: the larger of the last 500 commits and
  *     everything since the latest reachable semver tag) for unclosed post-reviews.

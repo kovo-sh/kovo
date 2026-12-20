@@ -52,7 +52,7 @@ interface GateSlot {
 function ownerAlive(owner: string): boolean {
   const [host, pidText] = owner.trim().split('\t')
   const pid = Number(pidText)
-  // Another host (shared home) or an unreadable owner: never steal, the slot is busy.
+  // Another host (shared home) or an unreadable owner: never take over, the slot is busy.
   if (host !== hostname() || !Number.isInteger(pid) || pid <= 0) return true
   try {
     process.kill(pid, 0)
@@ -100,7 +100,7 @@ function tryLock(lock: string): string | null {
  * lock is renamed away. Nothing else frees a held lock path (tryLock cannot land on it, a live holder releases only
  * its own token, other reclaimers wait on the mutex), so a lock re-created after our first read is never stolen. A
  * busy mutex (another reclaim in progress, or a reclaimer killed inside its critical section) reads as a busy
- * slot: the caller moves on (mkdtemp fallback), never steals.
+ * slot: the caller moves on (mkdtemp fallback), never takes over.
  */
 function reclaimIfStale(lock: string): boolean {
   const stale = readOwner(lock)

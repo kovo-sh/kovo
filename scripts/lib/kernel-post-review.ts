@@ -7,7 +7,7 @@
  * trailer paragraphs (`gitTrailerLines`). Indented or body-prose mentions never count.
  *
  * One rejecting-case predicate: `isRejectingFpCase` (`"side": "fp"` AND `"expected": { "confirmed": false }`) is the
- * merge-time bypass check, the post-review closure check, and the red-blue loop's approval check.
+ * merge-time negative-control case check, the post-review closure check, and the kernel review loop's approval check.
  */
 
 export const PLACEHOLDER_MODEL_IDS: ReadonlySet<string> = new Set([
@@ -152,7 +152,7 @@ export function expeditedPostReviewId(commitSha: string): string {
   return `expedited-${commitSha.trim().toLowerCase().slice(0, 12)}`
 }
 
-/** The single rejecting bypass-case predicate: `"side": "fp"` AND `"expected": { "confirmed": false }`. */
+/** The single rejecting negative-control case predicate: `"side": "fp"` AND `"expected": { "confirmed": false }`. */
 export function isRejectingFpCase(doc: unknown): boolean {
   if (!doc || typeof doc !== 'object') return false
   const { side, expected } = doc as { side?: unknown; expected?: { confirmed?: unknown } | null }

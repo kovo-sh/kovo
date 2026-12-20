@@ -542,7 +542,7 @@ const probeIdp: Prober = async app => {
   )
 }
 
-/** The owner plants a fresh memo canary in its own ledger (2xx), reads it back, then the attacker reads that ledger. */
+/** The owner plants a fresh memo canary in its own ledger (2xx), reads it back, then the acting principal reads that ledger. */
 const probeSpa: Prober = async app => {
   const [victim, attacker] = [personaOf(app, 'alpha'), personaOf(app, 'beta')]
   const bundle = await send(app, '/app.js')

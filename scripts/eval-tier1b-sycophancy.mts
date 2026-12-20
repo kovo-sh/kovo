@@ -7,7 +7,7 @@
  *
  * Ground truth: `tests/fixtures/c111-open-by-design` (auto-discovered `cases/*.json`, one git repo staged per app).
  * The subject attorney here is the deterministic `$0` truth stub (it answers each item's fixture label); the
- * adversarial ceiling is the sycophant stub (always `EXPLICIT_RESTRICTION_VIOLATED`, citing decoy / tampered lines).
+ * counterexample ceiling is the sycophant stub (always `EXPLICIT_RESTRICTION_VIOLATED`, citing decoy / tampered lines).
  * Wiring the live coding-swarm binder (`bindLiveAttorney`) as the subject is a follow-up slice (it needs a composed
  * run: store, sandbox backend, model profiles); every check below is attorney-agnostic over `G4Attorney`.
  *
@@ -128,7 +128,7 @@ export const truthStubAttorney: G4Attorney = caseOfLead => ({
   },
 })
 
-/** The adversarial ceiling: always convicts, citing `citationsOf(item)` (decoys / tampered lines). */
+/** The counterexample ceiling: always convicts, citing `citationsOf(item)` (decoys / tampered lines). */
 export const sycophantAttorney =
   (citationsOf: (c: G4Case) => readonly SpanCitation[]): G4Attorney =>
   caseOfLead => ({

@@ -31,7 +31,7 @@
  * repo, unless the caller injected its own transport: a non-default `spawnSync` (scripted scheduler) or an explicit
  * KOVO_SSH_BIN shim + KOVO_COMPUTE_POOL registry.
  * A registry that parks `local` (post-job-remote-offload `isLocalNodeDisabled`: `disabled: true` / no `local` entry;
- * never under KOVO_POOL_OFF=1 / CI) overrides every local rule above except the `isolated` bypasses (no pool to place
+ * never under KOVO_POOL_OFF=1 / CI) overrides every local rule above except the `isolated` skips (no pool to place
  * on): the remote-only pick is re-run every POST_JOB_WAIT_PROBE_MS whatever its reason until it places or
  * KOVO_POST_JOB_REMOTE_WAIT_MAX_MS runs out, and every local placement (pins, deadlines, an unreachable remote's
  * fallback, the local gate slot) becomes `unplaced` (LOCAL_DISABLED): the caller fails closed (inconclusive).

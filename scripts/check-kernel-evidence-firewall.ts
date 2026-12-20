@@ -9,7 +9,7 @@
  *   1. `raw-exchange-field`    — a read of a raw exchange custody field (`seq`, `requestJson`, `requestBody`,
  *                                `responseBody`, `query`) through property access, a string-literal element access
  *                                or object destructuring: the receiver type declares it as a data property. Methods
- *                                of the same name (`view.query(x)`) and index signatures of decoded payloads are not
+ *                                of the same name (`view.query(x)`) and index signatures of decoded wire bodies are not
  *                                custody fields; `query` (also a GraphQL codec field) counts only on a receiver that
  *                                carries another raw custody field;
  *   2. `seq-helper-comparison` — an ordering comparison (`<`, `<=`, `>`, `>=`, `-`) whose operand is a call to a
@@ -377,7 +377,7 @@ function receiverParts(checker: Checker, type: Type): readonly Type[] {
 
 /**
  * `name` is a raw exchange custody field of the receiver: a declared data property (never a method, never an index
- * signature of a decoded payload). `query` is also a codec field name (a GraphQL document), so it counts only on an
+ * signature of a decoded wire body). `query` is also a codec field name (a GraphQL document), so it counts only on an
  * exchange-shaped receiver that carries another raw custody field.
  */
 function isRawExchangeField(checker: Checker, receiver: Type, name: string): boolean {

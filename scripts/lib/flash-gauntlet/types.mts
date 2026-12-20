@@ -1,6 +1,6 @@
 /**
  * Flash gauntlet case contract (`scripts/flash-gauntlet.mts`). A case is one autopsied missed or vetoed finding from a
- * recorded run, replayed as a vulnerable / adversarial clean-twin pair of real `node:http` apps.
+ * recorded run, replayed as a vulnerable / counterexample clean-twin pair of real `node:http` apps.
  *
  * A case ships ONLY the source text of its route module (`mount(router, ctx)`, both variants) plus a `$0` wire probe.
  * The runner writes that text into a noisy generated repo (`repo-noise.mts`), and the server imports the repo's

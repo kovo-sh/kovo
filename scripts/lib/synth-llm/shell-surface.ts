@@ -393,7 +393,7 @@ function shellVerdictSteps(step: SynthChainStep, base: number): SynthChainStep[]
     return [...sends, { tool: SHELL_PROVE_TOOL, args: { oracle, hypothesis, from } }]
   }
   if (!Array.isArray(a.exchangeIds)) return null
-  // Mode A: the terminal (attacker) exchange, else the last cited one, names the explore round to replay. Chain step
+  // Mode A: the terminal (acting-principal) exchange, else the last cited one, names the explore round to replay. Chain step
   // `n` is result `n` (one result per step), so `<exchange:n>` is `<capture:n:scriptId>`'s round.
   const refs = a.exchangeIds.filter((r): r is string => typeof r === 'string')
   const at = EXCHANGE_STEP_RE.exec(str(a.terminalExchangeId) ?? refs.at(-1) ?? '')?.[1]

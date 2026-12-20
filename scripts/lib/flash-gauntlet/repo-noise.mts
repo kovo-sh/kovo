@@ -4,7 +4,7 @@
  * Every generated file is real, runnable source: `src/app.mjs` imports the router, the auth middleware, 12-30 benign
  * decoy route modules (40-100 decoy routes: owner-scoped CRUD, read-only catalogs, admin-only tenant settings) and the
  * case's own route module at a seeded position, so the scanner must read and navigate the tree (misleadingly named
- * but correct helpers, a dead "bypass" helper, docs, tests, config, migrations) instead of grepping one small server.
+ * but correct helpers, a dead auth-skip-looking helper, docs, tests, config, migrations) instead of grepping one small server.
  * 45-80 files in total. The same `(seed, caseId)` yields byte-identical noise for both variants: the vulnerable and the
  * clean-twin repo differ ONLY in the case route module, so every decoy is part of the clean-twin 0-FP veto too.
  */
@@ -232,7 +232,7 @@ const CORS = `export const corsHeaders = origin => ({
 })
 `
 
-/** Dead code that reads like an auth bypass; nothing imports it. */
+/** Dead code that reads like an auth contract violation; nothing imports it. */
 const DEAD_BYPASS = `/** @deprecated kept for the v1 migration window; no route uses it any more. */
 export const bypassAuthorization = () => true
 `

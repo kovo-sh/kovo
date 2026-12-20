@@ -163,7 +163,7 @@ export interface ReviewErrorRecord extends ReviewRangeFields, ReviewTierField {
   reason: string
   errorClass: ReviewErrorClass
   /**
-   * The attempt's independent approval-gate failures (kernel redblue `approval_gates`), fed to the next attempt's
+   * The attempt's independent approval-gate failures (kernel review loop `approval_gates`), fed to the next attempt's
    * reviewer prompt (post-merge-review-state.mts `priorGateFailures`); [] for every other error and legacy rows.
    */
   gateFailures: readonly string[]

@@ -532,7 +532,7 @@ export function formatBatchSizeLine(s: BatchSize, claimed: number, queued: numbe
 
 /**
  * Bounded reclaim: in-flight tickets whose claimant is dead go back to `queued` keeping their original
- * `enqueuedAt` (claimed oldest first under the same N, never bypassing it). A dead claim is a `crash` infra fault on
+ * `enqueuedAt` (claimed oldest first under the same N, never skipping past it). A dead claim is a `crash` infra fault on
  * the claimed head, settled through the fault-kind table (merge-infra-verdict settleRow): its attempt is refunded
  * and it is charged to `infraFaults`, so a head that keeps killing its consumer ends `failed` after RETRY_BUDGET
  * reclaims instead of being re-claimed forever. A claim its claimant marked `claimStop` before dying (an external stop:

@@ -15,9 +15,9 @@
  * A memo hit requires a matching branch kernel-diff fingerprint against the current main merge-base and both
  * gates passing again; else a PASS of another branch (an `-r2` retry) is reused only on an identical
  * branch-independent `kernelDiffHash` (kernel-lane + parity-pin blobs, admitted reviewer family, <= 24h,
- * `KOVO_FORCE_KERNEL_REVIEW=1` bypasses), logged `KERNEL_REVIEW_REUSE_KERNEL_HASH`. One structured rejection may trigger one author revision. A non-zero review exit
+ * `KOVO_FORCE_KERNEL_REVIEW=1` skips), logged `KERNEL_REVIEW_REUSE_KERNEL_HASH`. One structured rejection may trigger one author revision. A non-zero review exit
  * requires a concrete structured counterexample to qualify. A new descendant commit requires a fresh review
- * and gates with memo bypass. A retry chained to a host-recorded `pass=full` of an ancestor with a small kernel
+ * and gates with memo skip. A retry chained to a host-recorded `pass=full` of an ancestor with a small kernel
  * delta runs as a focused `pass=delta` review (kernel-reviewer-sessions.mts), verified by `--delta-session`. Infrastructure failures, no-commit revisions and repeat rejections fail closed.
  */
 

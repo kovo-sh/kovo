@@ -54,7 +54,7 @@
  *   node scripts/run-static-checks.ts --changed-only --base main  # worker run: skip file-local checks no changed
  *        # .ts/.mts file reaches (scripts/lib/changed-file-static-scope.mts; fails closed to full-repo; never in gate mode)
  *   node scripts/run-static-checks.ts --check-timeout-ms 60000  # per-check hard wall clock (exit 75 on timeout)
- *   node scripts/run-static-checks.ts --no-cache   # bypass the per-file findings store (scripts/lib/static-check-file-cache.mts)
+ *   node scripts/run-static-checks.ts --no-cache   # skip the per-file findings store (scripts/lib/static-check-file-cache.mts)
  *   node scripts/run-static-checks.ts --resolve-ci-base <sha|''> >> "$GITHUB_ENV"
  *        # CI: print `KOVO_GATE_BASE_REF=<sha>` (PR base / push `before`, else HEAD~1; exit 2 if neither
  *        # resolves) so `.github/workflows/verify.yml` runs this exact registry with an explicit base.
@@ -174,7 +174,7 @@ async function sharedTreeContext(rootDir: string): Promise<{ ctx: StaticCheckCon
  * `createSourceFile` served by the per-tree cache. Like the doorkeeper, a path's first direct sighting parses outside
  * it (single-consumer scans never occupy the tree's memory); a repeat is shared with every typed program. The shared
  * tree carries the caller's label; `restore` keeps its absolute name for the runner to put back after each check. A
- * script kind its extension does not imply bypasses the cache.
+ * script kind its extension does not imply skips the cache.
  */
 function treeParse(ctx: StaticCheckContext, stats: () => ParseCacheStats, restore: Map<ts.SourceFile, string>): CreateSourceFile {
   const seen = new Set<string>()

@@ -8,7 +8,7 @@
  * one tiny synthetic multi-tool turn through the production LLM provider (`runtime/llm/provider.ts` `provider()`:
  * pi-ai protocol serializers, egress gateway, transport retry ladder, typed `classifyProviderFailure`). The turn
  * replays two completed tool calls, so the wire must pair both calls with their outputs; it also exercises the
- * reasoning knob, auth/billing, and tool-schema acceptance. The wire check reads the exact outbound payload the
+ * reasoning knob, auth/billing, and tool-schema acceptance. The wire check reads the exact outbound wire body the
  * provider recorded (`ProviderOptions.record`), never a re-serialization.
  *
  * Usage: node scripts/preflight-provider-canary.mjs [--data-dir <dir>] [--profile-filter <substr>] [--json]
@@ -108,7 +108,7 @@ export function buildCanaryContext(model, request, now = Date.now()) {
   }
 }
 
-/** `fc:<id>` / `out:<id>` sequence of the tool-call replay in a recorded outbound payload, per wire protocol. */
+/** `fc:<id>` / `out:<id>` sequence of the tool-call replay in a recorded outbound wire body, per wire protocol. */
 function wireToolOrder(protocol, payload) {
   const order = []
   if (protocol === 'responses') {
@@ -131,7 +131,7 @@ function wireToolOrder(protocol, payload) {
   return order
 }
 
-/** Requested reasoning level as carried by the recorded payload's protocol-specific reasoning knob. */
+/** Requested reasoning level as carried by the recorded wire body's protocol-specific reasoning knob. */
 function wireCarriesReasoning(protocol, payload, level) {
   if (protocol === 'responses') return payload.reasoning?.effort === level
   if (protocol === 'messages')

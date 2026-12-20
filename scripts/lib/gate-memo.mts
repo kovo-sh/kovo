@@ -107,7 +107,7 @@ export function gateMemoDir(env: Env): string {
   return env[MEMO_DIR_ENV]?.trim() || join(homedir(), '.cache', 'kovo-gate-memo')
 }
 
-/** The memo of checkout `cwd` against base `base`; null (always run fresh) when bypassed, unresolvable or dirty. */
+/** The memo of checkout `cwd` against base `base`; null (always run fresh) when skipped, unresolvable or dirty. */
 export function openGateMemo(
   cwd: string,
   base: string,

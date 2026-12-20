@@ -142,11 +142,11 @@ export const TRANSIENT_REFUSAL_REASONS = Object.freeze([
 /**
  * Transient capacity waits: callers wait / apply their progress floor instead of failing the job.
  * `nodes_unavailable` (no node scores, but at least one was refused only transiently) carries no `bestNode`,
- * so no progress floor or lightweight force can bypass the refusal; callers just re-probe.
+ * so no progress floor or lightweight force can circumvent the refusal; callers just re-probe.
  */
 /**
  * Gate-first admission pause (pool-gate-demand.mts): a fresh merge-gate demand in the lease ledger holds every
- * non-gate, non-lightweight job. Like `nodes_unavailable` it carries no `bestNode`, so nothing bypasses it.
+ * non-gate, non-lightweight job. Like `nodes_unavailable` it carries no `bestNode`, so nothing circumvents it.
  */
 export const CAPACITY_WAIT_REASONS = Object.freeze([
   'pool_saturated',
