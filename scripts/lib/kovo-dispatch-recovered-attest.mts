@@ -24,15 +24,21 @@ import {
 } from './kernel-async-post-review.mts'
 import { parsePostReviewPendingTrailers } from './kernel-post-review.ts'
 import { runKernelGuardedPreMerge, type KernelGuardResult } from './kovo-dispatch-kernel-guard.mjs'
-import { runProofGtEnqueueGates } from './proof-gt-enqueue-gates.mts'
-import { gateVerdict, type InfraVerdict } from './merge-infra-verdict.mts'
+import { PROVE_FLIP_INFRA_FAULT, runProofGtEnqueueGates } from './proof-gt-enqueue-gates.mts'
+import {
+  gateVerdict,
+  type InfraVerdict,
+  type VerdictExits,
+  verdictExits,
+  verdictExitsReading,
+} from './merge-infra-verdict.mts'
 import type { PostMergeLaneResult } from './kernel-async-post-review.mts'
 
 type Env = Record<string, string | undefined>
 type GitOut = { code: number; stdout: string; stderr?: string }
 type Git = (cwd: string, args: string[], timeout?: number) => GitOut
 type Say = (line: string) => void
-type ProofGtFailure = ReturnType<typeof runProofGtEnqueueGates>
+type ProofGtOutcome = ReturnType<typeof runProofGtEnqueueGates>
 
 /** The recovered DAG row fields the guard reads (a kovo-dispatch job record). */
 export interface RecoveredRow {
@@ -58,7 +64,7 @@ export interface RecoveredGuardDeps {
   readonly proofGtGates?: (
     rec: RecoveredRow,
     deps: { repoRoot: string; git: Git; say: Say; env: Env },
-  ) => ProofGtFailure
+  ) => ProofGtOutcome
   readonly postMergeLane?: (
     rec: RecoveredRow,
     deps: { repoRoot: string; env: Env; say: Say },
@@ -94,7 +100,8 @@ export function recoveredHookGuard(
   if (rec.sniperVerify) return refuse(SNIPER_VERIFY_UNVERIFIED)
   if (rec.autoMerge) {
     const proofGt = (deps.proofGtGates ?? runProofGtEnqueueGates)(rec, { repoRoot, git, say, env })
-    if (proofGt) return refuse(`PRE_ENQUEUE_FAIL reason=${proofGt.reason}`)
+    if (proofGt.kind === 'fail') return refuse(`PRE_ENQUEUE_FAIL reason=${proofGt.failure.reason}`)
+    if (proofGt.kind === 'fault') return refuse(PROVE_FLIP_INFRA_FAULT)
   }
   if (rec.kernelReview) {
     let guard: KernelGuardResult
@@ -189,15 +196,15 @@ function gitRead<T>(
   git: Git,
   repoRoot: string,
   args: string[],
-  parse: (code: number, stdout: string) => T | null,
+  exits: (stdout: string) => VerdictExits<T>,
 ): InfraVerdict<T> {
   const r = git(repoRoot, args)
-  return gateVerdict(r.code, `git ${args[0]}`, code => parse(code, r.stdout ?? ''))
+  return gateVerdict(r.code, `git ${args[0]}`, exits(r.stdout ?? ''))
 }
 /** Exit 0 -> trimmed stdout; any other exit names no verdict. */
-const OUTPUT_ON_SUCCESS = (code: number, stdout: string): string | null =>
-  code === 0 ? stdout.trim() : null
+const OUTPUT_ON_SUCCESS = (stdout: string): VerdictExits<string> =>
+  verdictExitsReading([0], () => stdout.trim())
 /** `merge-base --is-ancestor`: 0 = ancestor, 1 = not an ancestor, anything else = a git fault. */
-const IS_ANCESTOR = (code: number): boolean | null =>
-  code === 0 ? true : code === 1 ? false : null
+const IS_ANCESTOR_EXITS = verdictExits({ 0: true, 1: false })
+const IS_ANCESTOR = (): VerdictExits<boolean> => IS_ANCESTOR_EXITS
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))

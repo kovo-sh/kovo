@@ -1,10 +1,19 @@
-import { childVerdict, closeExit, gateVerdict, type InfraVerdict } from './merge-infra-verdict.mts'
+import {
+  childVerdict,
+  closeExit,
+  gateVerdict,
+  type InfraVerdict,
+  type VerdictExits,
+} from './merge-infra-verdict.mts'
 
-/** Adapt a synchronous gate process without losing spawn errors or the timeout behind a kill. */
+/**
+ * Adapt a synchronous gate process without losing spawn errors or the timeout behind a kill. Only an exit `exits`
+ * lists is a verdict (gateVerdict); every other end is inconclusive.
+ */
 export function syncGateVerdict<T>(
   result: { status: number | null; signal?: string | null; error?: Error },
   label: string,
-  parse: (code: number) => T | null,
+  exits: VerdictExits<T>,
 ): InfraVerdict<T> {
   const { status, signal, error } = result
   const exit = error
@@ -13,6 +22,6 @@ export function syncGateVerdict<T>(
       : { kind: 'spawn_error' as const, message: error.message }
     : closeExit(status, signal ?? null, '')
   return exit.kind === 'exited'
-    ? gateVerdict(exit.code, label, parse)
-    : childVerdict(exit, label, parse)
+    ? gateVerdict(exit.code, label, exits)
+    : childVerdict<T>(exit, label, () => null)
 }

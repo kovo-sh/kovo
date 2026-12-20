@@ -26,7 +26,12 @@ import { BATCH_POLL_MS, createBatchDispatch } from './gate-batch-dispatch.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
 import { gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
-import { assertNever, gateVerdict } from './merge-infra-verdict.mts'
+import {
+  assertNever,
+  gateVerdict,
+  verdictExitsReading,
+  WORKER_GATE_EXITS,
+} from './merge-infra-verdict.mts'
 import type { Shard, ShardNode } from './remote-sharded-gate.mts'
 import type { ShardRun } from './sharded-gate-run.mts'
 
@@ -109,8 +114,12 @@ export async function retryFailedShardCrossHost(
   const label = `cross-host retry ${failed.spec} @ ${node.name}`
   const v = lost
     ? { kind: 'inconclusive' as const }
-    : gateVerdict(code, label, c =>
-        c === 0 && PASS_RE.test(out) ? 'pass' : FAIL_RE.test(out) ? 'fail' : null,
+    : gateVerdict(
+        code,
+        label,
+        verdictExitsReading(WORKER_GATE_EXITS.codes, c =>
+          c === 0 && PASS_RE.test(out) ? 'pass' : FAIL_RE.test(out) ? 'fail' : null,
+        ),
       )
   const cleared =
     v.kind === 'conclusive' &&

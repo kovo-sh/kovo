@@ -17,6 +17,8 @@ import {
   closeExit,
   foldInfraVerdict,
   gateVerdict,
+  verdictExitsReading,
+  WORKER_GATE_EXITS,
 } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 
@@ -110,8 +112,13 @@ function frameRc(output: string, nonce: string): number | null {
 
 /** The remote command's framed `$?` -> verify result; a gate fault (no verdict) is a transport error. */
 function remoteVerdict(rc: number, node: string): VerifyResult {
-  const verdict = gateVerdict<VerifyResult>(rc, `remoteVerifyCmd on ${node}`, code =>
-    code === 0 ? { kind: 'pass', node } : { kind: 'fail', node, rc: code },
+  // A verify command is a gate (`--job worker-gate`): 0 pass, 1 fail; any other `$?` names no verdict.
+  const verdict = gateVerdict<VerifyResult>(
+    rc,
+    `remoteVerifyCmd on ${node}`,
+    verdictExitsReading(WORKER_GATE_EXITS.codes, code =>
+      code === 0 ? { kind: 'pass', node } : { kind: 'fail', node, rc: code },
+    ),
   )
   return foldInfraVerdict<VerifyResult, VerifyResult>(verdict, {
     conclusive: v => v,

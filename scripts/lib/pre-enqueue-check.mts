@@ -44,6 +44,7 @@ import {
   CHECKS_PASSED_MARKER,
   remoteTreeVerdict,
   RESULT_MARKER,
+  TREE_CLI_EXITS,
 } from './pre-enqueue-tree-result.mts'
 import { tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
 import {
@@ -484,7 +485,7 @@ export function runPlacedPreEnqueueCheck(
       setup.mark()
       const r = step(timeoutMs, () => spawn(spec.cmd, spec.args, { ...spec.opts }))
       const remoteMs = setup.take() // a failed attempt's wall stays out of the fallback's `checkout` lap
-      const exit = syncGateVerdict(r, `pre-enqueue check on ${p.host}`, code => code)
+      const exit = syncGateVerdict(r, `pre-enqueue check on ${p.host}`, TREE_CLI_EXITS)
       const why = remoteFallbackReason(r) ?? (exit.kind === 'inconclusive' ? exit.detail : null)
       if (why === null && exit.kind === 'conclusive') {
         const result = remoteTreeVerdict(exit.value, String(r.stderr ?? ''), p.host)

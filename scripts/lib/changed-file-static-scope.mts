@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { foldInfraVerdict } from './merge-infra-verdict.mts'
+import { foldInfraVerdict, verdictExitsReading } from './merge-infra-verdict.mts'
 
 /** Hard wall clock for each `git` call that lists the changed set (a hung git fails closed to full-repo). */
 const GIT_LIST_TIMEOUT_MS = 30_000
@@ -103,8 +103,10 @@ export function listChangedFiles(
       timeout: GIT_LIST_TIMEOUT_MS,
       killSignal: 'SIGKILL',
     })
-    const verdict = syncGateVerdict(r, `git ${args.join(' ')}`, code =>
-      code === 0 && typeof r.stdout === 'string' ? r.stdout : null,
+    const verdict = syncGateVerdict(
+      r,
+      `git ${args.join(' ')}`,
+      verdictExitsReading([0], () => (typeof r.stdout === 'string' ? r.stdout : null)),
     )
     return foldInfraVerdict<string, GitReadResult>(verdict, {
       conclusive: out => ({ ok: true, out }),

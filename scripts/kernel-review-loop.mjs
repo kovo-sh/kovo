@@ -49,7 +49,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { INFRA_FAULT_EXIT, childVerdict, gateVerdict } from './lib/merge-infra-verdict.mts'
+import { INFRA_FAULT_EXIT, childVerdict, gateVerdict, verdictExits } from './lib/merge-infra-verdict.mts'
 import { reapWorktreeOrphans, runProcess } from './lib/kernel-review-dispatch-process.mts'
 import { gitTrailerLines, isConcreteReviewId, isRejectingFpCase } from './lib/kernel-post-review.ts'
 import { AUTHOR_LAUNCH, proxyModelRefusal, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-review-launcher.mts'
@@ -63,6 +63,12 @@ export { MAX_FINDINGS, MAX_FINDING_CHARS, formatFinding, parseVerdict, sanitizeF
   from './lib/kernel-review-verdict.mts'
 
 export const HANDOFF_EXIT_CODE = 42
+/** dispatch-worker.mjs's exits: 0 clean, 1 error, HANDOFF_EXIT_CODE handoff (137 OOM is a crash: no verdict). */
+const DISPATCH_EXITS = verdictExits({ 0: 0, 1: 1, [HANDOFF_EXIT_CODE]: HANDOFF_EXIT_CODE })
+/** `node --test` and check-kernel-review.ts: 0 pass, 1 fail; any other exit (2 usage, 3 git read) names no verdict. */
+const PASS_FAIL_EXITS = verdictExits({ 0: 0, 1: 1 })
+/** A git read: only exit 0 is its answer; any other exit (128 fatal) is no verdict, never "no files / clean tree". */
+const GIT_READ_EXITS = verdictExits({ 0: 0 })
 export const USAGE_EXIT_CODE = 2
 export const DEFAULT_MAX_ROUNDS = 5
 export const MAX_ROUNDS_CAP = 20
@@ -489,18 +495,18 @@ export async function runRedBlueLoop(options, deps = {}) {
   const logPath = join(logDir, 'loop.jsonl')
   const event = (kind, data = {}) => appendFileSync(logPath, `${JSON.stringify({ t: new Date(now()).toISOString(), kind, ...data })}\n`)
   const note = (text) => stderr.write(`[kernel-redblue] ${text}\n`)
-  const checkStep = (res, label, timeoutMs) => {
+  /** One step's exit, only when `exits` (that child's verdict exits) lists it; any other end throws `inconclusive`. */
+  const checkStep = (res, label, timeoutMs, exits) => {
     const verdict = res.timedOut
-      ? childVerdict({ kind: 'timed_out', detail: `${timeoutMs}ms` }, label, code => code)
-      : gateVerdict(res.code, label, code => code)
+      ? childVerdict({ kind: 'timed_out', detail: `${timeoutMs}ms` }, label, () => null)
+      : gateVerdict(res.code, label, exits)
     if (verdict.kind === 'inconclusive') throw new RedBlueStepError(verdict.detail, 'inconclusive')
     return verdict.value
   }
   /** Fail closed: a hung or failing git read must never be mistaken for "no commits / clean tree / no files". */
   const git = async (args) => {
     const res = await run('git', args, { cwd: worktree, env, timeoutMs: GIT_STEP_TIMEOUT_MS })
-    const code = checkStep(res, `git ${args[0]}`, GIT_STEP_TIMEOUT_MS)
-    if (code !== 0) throw new RedBlueStepError(`git ${args[0]} exited ${code}: ${sanitizeText(res.output, 200)}`, 'error')
+    checkStep(res, `git ${args[0]}`, GIT_STEP_TIMEOUT_MS, GIT_READ_EXITS)
     return res.output.trim()
   }
   /** Best-effort HEAD for the DONE line only (`-` when unreadable); never gates a verdict. */
@@ -547,7 +553,7 @@ export async function runRedBlueLoop(options, deps = {}) {
     return { code: res.code, output: res.output, summary, timedOut }
   }
   const dispatchOutcome = async (role, round, res) => {
-    const code = checkStep(res, `${role} dispatch in round ${round} (--dispatch-timeout-ms)`, opts.dispatchTimeoutMs)
+    const code = checkStep(res, `${role} dispatch in round ${round} (--dispatch-timeout-ms)`, opts.dispatchTimeoutMs, DISPATCH_EXITS)
     if (code === HANDOFF_EXIT_CODE) {
       return finish('handoff', HANDOFF_EXIT_CODE, [
         `${role} dispatch exited ${HANDOFF_EXIT_CODE} (safety stop / model handoff) in round ${round}; worktree preserved untouched.`,
@@ -575,7 +581,7 @@ export async function runRedBlueLoop(options, deps = {}) {
       const res = await run(process.execPath, ['--test', opts.fuzzTest],
         { cwd: worktree, env, logPath: join(logDir, `fuzz-r${round}-${attempt}.log`), timeoutMs: opts.stepTimeoutMs })
       event('fuzz', { round, attempt, code: res.code, timedOut: res.timedOut === true })
-      const code = checkStep(res, `fuzz gate node --test ${opts.fuzzTest} (--step-timeout-ms) in round ${round}`, opts.stepTimeoutMs)
+      const code = checkStep(res, `fuzz gate node --test ${opts.fuzzTest} (--step-timeout-ms) in round ${round}`, opts.stepTimeoutMs, PASS_FAIL_EXITS)
       if (code === 0) { note(`round ${round}: fuzz gate green`); return null }
       const failure = summarizeTestFailure(res.output)
       note(`round ${round}: fuzz gate RED (${failure.length} line(s)); ${attempt < opts.maxFuzzFixes ? 'dispatching Author fix' : 'no fix attempts left'}`)
@@ -618,7 +624,7 @@ export async function runRedBlueLoop(options, deps = {}) {
     const review = await run(process.execPath, ['scripts/check-kernel-review.ts', '--base', opts.base],
       { cwd: worktree, env, logPath: join(logDir, `check-kernel-review-r${reviewRounds}.log`), timeoutMs: opts.stepTimeoutMs })
     const reviewLabel = `check-kernel-review.ts --base ${opts.base}`
-    const reviewCode = checkStep(review, reviewLabel, opts.stepTimeoutMs)
+    const reviewCode = checkStep(review, reviewLabel, opts.stepTimeoutMs, PASS_FAIL_EXITS)
     if (reviewCode !== 0) fail(`${reviewLabel} exited ${reviewCode}`, 'format')
     if (opts.reviewId) for (const f of await postReviewClosureFailures()) fail(f, 'format')
     const gateResult = () => {
@@ -652,7 +658,7 @@ export async function runRedBlueLoop(options, deps = {}) {
     const res = await run(process.execPath, ['scripts/check-kernel-review.ts', '--list-pending', '--json'],
       { cwd: worktree, env, logPath: join(logDir, `list-pending-r${reviewRounds}.log`), timeoutMs: opts.stepTimeoutMs })
     const label = 'check-kernel-review.ts --list-pending --json'
-    const code = checkStep(res, label, opts.stepTimeoutMs)
+    const code = checkStep(res, label, opts.stepTimeoutMs, PASS_FAIL_EXITS)
     const start = res.output.search(/^\{$/m)
     let scan = null
     try { scan = start >= 0 ? JSON.parse(res.output.slice(start)) : null } catch { scan = null }
@@ -680,7 +686,7 @@ export async function runRedBlueLoop(options, deps = {}) {
       reviewId: opts.reviewId, notes, receipt: redblueReceiptLines(preReviewHead, opts),
     }), { KOVO_REDBLUE_VERDICT_FILE: verdictFile }, tag,
     { path: verdictFile, graceMs: opts.verdictGraceMs, isDone: (text) => parseVerdict({ verdictFileText: text }) !== null })
-    const code = checkStep(reviewer, `reviewer dispatch in round ${round} (--dispatch-timeout-ms)`, opts.dispatchTimeoutMs)
+    const code = checkStep(reviewer, `reviewer dispatch in round ${round} (--dispatch-timeout-ms)`, opts.dispatchTimeoutMs, DISPATCH_EXITS)
     if (attempt > 0 && code !== 0 && code !== HANDOFF_EXIT_CODE) {
       return { kind: 'retry_unusable', detail: `format retry dispatch exited ${code}` }
     }

@@ -12,7 +12,13 @@ import {
 } from './gate-batch-dispatch.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import { assertNever, conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import {
+  assertNever,
+  conclusive,
+  inconclusive,
+  type InfraVerdict,
+  verdictExits,
+} from './merge-infra-verdict.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import type { BlockingStep } from './pool-lease-hold.mts'
 import { leasesDisabled } from './pool-leases.mjs'
@@ -495,10 +501,9 @@ export function tryPreEnqueueFanout(
     }),
   )
   if (r.stderr) log(r.stderr.trimEnd())
-  const exit = syncGateVerdict(r, 'pre-enqueue fanout', code => code)
-  if (exit.kind === 'inconclusive') return exit
-  if (exit.value !== 0)
-    return inconclusive('no_verdict', `pre-enqueue fanout exited ${exit.value}: ${r.stderr}`)
+  // The fanout CLI's only reply exit is 0 (its verdict is the stdout JSON); 1 (a rejected run) names none.
+  const exit = syncGateVerdict(r, 'pre-enqueue fanout', verdictExits({ 0: 'replied' }))
+  if (exit.kind === 'inconclusive') return inconclusive(exit.fault, `${exit.detail}: ${r.stderr}`)
   let outcome: InfraVerdict<{ plan?: unknown; result?: unknown } | null>
   try {
     outcome = JSON.parse(r.stdout) as typeof outcome

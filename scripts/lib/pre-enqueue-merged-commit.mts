@@ -11,7 +11,7 @@
  * checked tree (its gate units read the same blobs) instead of a seed-only delta.
  */
 import { identityEnv } from './merge-batch-landing.mts'
-import { gateVerdict, type InfraFault } from './merge-infra-verdict.mts'
+import { gateVerdict, type InfraFault, verdictExitsReading } from './merge-infra-verdict.mts'
 import { normalizeGeneratedTip } from './merge-train-generated-reset.mts'
 import {
   isGeneratedJsonOnlyConflict,
@@ -38,7 +38,11 @@ function gitVerdict(
   out: GitOut,
   verdicts: readonly number[],
 ): { readonly code: number } | { readonly inconclusive: MergeNoVerdict } {
-  const v = gateVerdict(out.code, what, code => (verdicts.includes(code) ? code : null))
+  const v = gateVerdict(
+    out.code,
+    what,
+    verdictExitsReading(verdicts, code => code),
+  )
   if (v.kind === 'conclusive') return { code: v.value }
   const stderr = (out.stderr ?? '').trim().split('\n')[0]
   return { inconclusive: { fault: v.fault, detail: stderr ? `${v.detail}: ${stderr}` : v.detail } }

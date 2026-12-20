@@ -4,7 +4,12 @@
  * recovery (merge-queue-silent-failures.mts), so neither ever hands the merge train an empty branch that would
  * settle as a no-op "landing".
  */
-import { gateVerdict, type InfraFault, type InfraVerdict } from './merge-infra-verdict.mts'
+import {
+  gateVerdict,
+  type InfraFault,
+  type InfraVerdict,
+  verdictExitsReading,
+} from './merge-infra-verdict.mts'
 
 type Git = (cwd: string, args: string[]) => { readonly code: number; readonly stdout: string }
 
@@ -47,25 +52,30 @@ export function isEmptyImplementBranch(
   git: Git,
 ): ImplementBranchContent {
   const ref = `refs/heads/${job.branch}`
-  // One git run -> git's own exit when `isVerdict` accepts it; none (spawn / timeout / signal) or any other is a fault.
-  const run = (args: readonly string[], isVerdict: (code: number) => boolean) => {
+  // One git run -> git's own exit when `codes` lists it; none (spawn / timeout / signal) or any other is a fault.
+  const run = (args: readonly string[], codes: readonly number[]) => {
     const r = git(repoRoot, [...args])
-    const v = gateVerdict(r.code, `git ${args.join(' ')}`, c => (isVerdict(c) ? c : null))
+    const v = gateVerdict(
+      r.code,
+      `git ${args.join(' ')}`,
+      verdictExitsReading(codes, c => c),
+    )
     return v.kind === 'conclusive' ? { code: v.value, stdout: r.stdout.trim() } : v
   }
   const fault = (v: Extract<InfraVerdict<never>, { readonly kind: 'inconclusive' }>) =>
     ({ kind: 'inconclusive', fault: v.fault, detail: v.detail }) as const
-  const zeroOrOne = (c: number) => c === 0 || c === 1
-  const anyExit = () => true // rev-list / merge-base: every git exit is git's answer (128 bad revision: unprovable)
+  const zeroOrOne = [0, 1]
+  // rev-list / merge-base: 0, 1 (merge-base: no common ancestor) and 128 (bad revision: unprovable) are git's answer.
+  const gitAnswer = [0, 1, 128]
   const shown = run(['show-ref', '--verify', '--quiet', ref], zeroOrOne)
   if ('kind' in shown) return fault(shown)
   if (shown.code === 1) return EMPTY
   if (!job.baseSha) return NOT_EMPTY
-  const ahead = run(['rev-list', '--count', `${job.baseSha}..${ref}`], anyExit)
+  const ahead = run(['rev-list', '--count', `${job.baseSha}..${ref}`], gitAnswer)
   if ('kind' in ahead) return fault(ahead)
   if (ahead.code !== 0) return NOT_EMPTY
   if (ahead.stdout === '0') return EMPTY
-  const mb = run(['merge-base', integrationBranch(job), ref], anyExit)
+  const mb = run(['merge-base', integrationBranch(job), ref], gitAnswer)
   if ('kind' in mb) return fault(mb)
   if (mb.code !== 0 || !mb.stdout) return NOT_EMPTY
   const diff = run(['diff', '--quiet', mb.stdout, ref], zeroOrOne)

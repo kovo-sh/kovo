@@ -14,7 +14,12 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import {
+  conclusive,
+  inconclusive,
+  type InfraVerdict,
+  verdictExits,
+} from './merge-infra-verdict.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
 /** worker-gate.sh's commit-message guards, in gate order, with its phase labels (`static: <label>`). */
@@ -30,6 +35,11 @@ export const COMMIT_TRAILER_GUARDS = [
     script: 'scripts/check-verdict-flip.ts',
   },
 ] as const
+/**
+ * Both guards' exit contract (check-contract-change.ts / check-verdict-flip.ts): 0 ok, 1 violations. 2 (usage) and 3
+ * (gate-git.mts GATE_GIT_READ_FAILED_EXIT: a git read failed) name no verdict on the commit.
+ */
+const GUARD_EXITS = verdictExits({ 0: 'ok', 1: 'violation' })
 export type CommitTrailerReason = (typeof COMMIT_TRAILER_GUARDS)[number]['reason']
 /**
  * Guard output lines naming a violation (`  FAIL  <v>`, verdict-flip `  - <v>`, `ERROR`,
@@ -88,12 +98,12 @@ export function runCommitTrailerGuards(
           killSignal: 'SIGKILL',
           maxBuffer: 16 << 20,
         })
-        const verdict = syncGateVerdict(r, g.label, code => code)
+        const verdict = syncGateVerdict(r, g.label, GUARD_EXITS)
         if (verdict.kind === 'inconclusive') return verdict
-        if (verdict.value === 0) continue
+        if (verdict.value === 'ok') continue
         const output = [r.stdout, r.stderr].filter(Boolean).join('\n')
         const lines = output.split('\n').filter(l => l.trim())
-        const exit = `exit ${verdict.value}`
+        const exit = 'exit 1'
         const first = lines.find(l => VIOLATION_RE.test(l)) ?? lines[0] ?? exit
         failed.push({ guard: g.reason, lines: lines.length ? lines : [exit], first: first.trim() })
       }

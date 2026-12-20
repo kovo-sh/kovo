@@ -68,7 +68,13 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { assertNever, closeExit, exitStatus, gateVerdict } from './merge-infra-verdict.mts'
+import {
+  assertNever,
+  closeExit,
+  exitStatus,
+  gateVerdict,
+  verdictExitsReading,
+} from './merge-infra-verdict.mts'
 import { type DeliverBatch, deliverGateBatch } from './gate-batch-dispatch.mts'
 import {
   medianExpectedMs,
@@ -1489,8 +1495,8 @@ async function planOnPool(
     forwardGraphCacheLines(log)
     const lines = log.split('\n')
     let parseError: string | undefined
-    const verdict = gateVerdict(r.status, `${o.label} on ${r.node}`, code => {
-      if (code !== 0) return null
+    // The tip plan is printed only by a run that exited 0; any other exit names no plan.
+    const plan = verdictExitsReading([0], () => {
       const line = lines.findLast(l => l.startsWith(TIP_PLAN_MARKER))
       if (line === undefined) return null
       try {
@@ -1501,6 +1507,7 @@ async function planOnPool(
         return null
       }
     })
+    const verdict = gateVerdict(r.status, `${o.label} on ${r.node}`, plan)
     if (verdict.kind === 'inconclusive') {
       const context = parseError ?? lines.filter(Boolean).slice(-3).join(' | ')
       const reason = context ? `${verdict.detail}: ${context}` : verdict.detail

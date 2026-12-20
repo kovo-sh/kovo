@@ -99,6 +99,8 @@ import {
   childVerdict,
   closeExit,
   gateVerdict,
+  type VerdictExits,
+  verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
 import { computeImpactedTests, type ImpactResult } from './test-impact.ts'
@@ -545,11 +547,12 @@ async function runSweep(
   // The sweep falsifies the gate unit cache: never a consumer of it, locally or on a pool node.
   const cmd = sweepCacheOffCmd(process.env.KOVO_POST_MERGE_SWEEP_CMD || DEFAULT_SWEEP_CMD)
   const label = `post-merge full sweep @${sha.slice(0, 8)}`
-  const parse = (code: number): SweepRun | null => {
+  // run-fast-tests.sh: 0 clean, 1 FAIL (naming its failing files); any other exit names no verdict.
+  const parse = verdictExitsReading([0, 1], (code): SweepRun | null => {
     if (code === 0) return { kind: 'clean' }
     const files = failingTestFilesFromGateLog(readFileSync(logPath, 'utf8'))
     return files.length ? { kind: 'failing', files } : null
-  }
+  })
   const rsg = await import('./remote-sharded-gate.mts')
   const where = rsg.tipExecutor()
   switch (where.kind) {
@@ -575,7 +578,7 @@ async function runSweepLocally(o: {
   readonly logPath: string
   readonly cmd: string
   readonly label: string
-  readonly parse: (code: number) => SweepRun | null
+  readonly parse: VerdictExits<SweepRun>
 }): Promise<InfraVerdict<SweepRun>> {
   const { repo, base, sha, logPath, cmd, label, parse } = o
   const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-post-merge-sweep-'))
@@ -599,7 +602,7 @@ async function runSweepLocally(o: {
     }).finally(() => closeSync(fd))
     return exit.kind === 'exited'
       ? gateVerdict(exit.code, label, parse)
-      : childVerdict(exit, label, parse)
+      : childVerdict<SweepRun>(exit, label, () => null)
   } finally {
     git(repo, ['worktree', 'remove', '--force', wt])
     rmSync(wt, { recursive: true, force: true })

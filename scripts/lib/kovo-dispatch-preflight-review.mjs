@@ -44,6 +44,7 @@ import {
   foldInfraVerdict,
   gateVerdict,
   inconclusive,
+  WORKER_GATE_EXITS,
 } from './merge-infra-verdict.mts'
 import { gateRangeBase } from './kovo-dispatch-target-ref.mts'
 import { preflightGateCauseLines } from './preflight-gate-cause.mts'
@@ -234,10 +235,10 @@ function runVerdict(r, label = 'preflight gate') {
     : closeExit(r.status ?? null, r.signal ?? null, '')
   const v =
     exit.kind === 'exited'
-      ? gateVerdict(exit.code, label, c => c === 0)
+      ? gateVerdict(exit.code, label, WORKER_GATE_EXITS)
       : childVerdict(exit, label, () => null)
   return foldInfraVerdict(v, {
-    conclusive: ok => ({ ok, tail: tail(r), output: output(r), infra: null }),
+    conclusive: rc => ({ ok: rc === 0, tail: tail(r), output: output(r), infra: null }),
     inconclusive: (_fault, detail) => ({
       ok: false,
       tail: tail(r),

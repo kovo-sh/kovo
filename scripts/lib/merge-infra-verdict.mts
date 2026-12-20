@@ -179,16 +179,59 @@ export function childVerdict<T>(
 }
 
 /**
- * A gate's shell status (local `worker-gate.sh`, `pool-scheduler remote-gate`, one shard) -> verdict. 75
- * (INFRA_FAULT_EXIT) is `setup` and 126 / 127 (not executable / not found) are `spawn`: the gate never named a
- * verdict, so the caller retries elsewhere; 76 (RESULT_STRANDED_EXIT) is `stranded`: no verdict, but the job ran,
- * so recover its kept commits; 124 / > 128 are timeout / crash (shellExit); `parse` decides the rest.
+ * The exits a gate itself names as verdicts, read from that gate script's own exit contract: every other exit (a
+ * runtime throw's top-level catch, OOM, an unexpected status) is `inconclusive('no_verdict')` (retried, never cached,
+ * never a branch verdict). Built only by `verdictExits` / `verdictExitsReading`, so a free `code => code` catch-all
+ * cannot reach gateVerdict (guarded by scripts/static-invariants/gate-exit-verdict-allowlist.mts).
  */
-export function gateVerdict<T>(
-  rc: number,
-  label: string,
-  parse: (code: number) => T | null,
-): InfraVerdict<T> {
+export class VerdictExits<T> {
+  readonly codes: readonly number[]
+  /** The verdict of a listed exit (null: the run named no verdict, e.g. its result line is missing). */
+  readonly read: (code: number) => T | null
+
+  /** Only the module's factories construct one (nominal: a bare `{ codes, read }` or function is never accepted). */
+  private constructor(codes: readonly number[], read: (code: number) => T | null) {
+    this.codes = codes
+    this.read = read
+    for (const c of codes)
+      if (!Number.isInteger(c) || c < 0 || exitFault(c, 'verdict exit') !== null)
+        throw new Error(`verdictExits: exit ${c} is an infra fault, never a verdict`)
+    Object.freeze(this)
+  }
+
+  /** @internal the factories below; a fault exit (gateVerdict's fixed table) throws at construction. */
+  static of<T>(codes: readonly number[], read: (code: number) => T | null): VerdictExits<T> {
+    return new VerdictExits(Object.freeze([...codes]), read)
+  }
+}
+
+/** `verdictExits({ 0: 'pass', 1: 'fail' })`: each listed exit IS the verdict; any other exit names none. */
+export function verdictExits<const M extends Readonly<Record<number, NonNullable<unknown>>>>(
+  table: M,
+): VerdictExits<M[keyof M]> {
+  const verdicts = new Map<number, M[keyof M]>()
+  for (const key of Object.keys(table)) verdicts.set(Number(key), table[key as keyof M])
+  return VerdictExits.of([...verdicts.keys()], code => verdicts.get(code) ?? null)
+}
+
+/**
+ * Listed exits whose verdict also reads the run's output (`read` may still return null: no verdict printed). An
+ * exit outside `codes` never reaches `read`.
+ */
+export function verdictExitsReading<T>(
+  codes: readonly number[],
+  read: (code: number) => T | null,
+): VerdictExits<T> {
+  return VerdictExits.of(codes, read)
+}
+
+/**
+ * The fixed fault table of a shell status: 75 (INFRA_FAULT_EXIT) is `setup` and 126 / 127 (not executable / not
+ * found) are `spawn`: the gate never named a verdict, so the caller retries elsewhere; 76 (RESULT_STRANDED_EXIT) is
+ * `stranded`: no verdict, but the job ran, so recover its kept commits; 124 / > 128 are timeout / crash (shellExit).
+ * null: an ordinary exit, which is a verdict only when the caller's VerdictExits lists it.
+ */
+export function exitFault(rc: number, label: string): InfraVerdict<never> | null {
   if (rc === INFRA_FAULT_EXIT)
     return inconclusive('setup', `${label}: exit ${rc} (infra fault, no verdict; retry elsewhere)`)
   if (rc === RESULT_STRANDED_EXIT)
@@ -198,8 +241,43 @@ export function gateVerdict<T>(
     )
   if (rc === 126 || rc === 127)
     return inconclusive('spawn', `${label}: exit ${rc} (the gate command did not run)`)
-  return childVerdict(shellExit(rc), label, parse)
+  const exit = shellExit(rc)
+  return exit.kind === 'exited' ? null : childVerdict<never>(exit, label, () => null)
 }
+
+/**
+ * A gate's shell status (local `worker-gate.sh`, `pool-scheduler remote-gate`, one shard) -> verdict: a fault exit
+ * (exitFault) is inconclusive, a listed exit is `exits.read`'s verdict, and every other exit is
+ * `inconclusive('no_verdict')`: an exit the gate does not name as a verdict says nothing about the code under test.
+ */
+export function gateVerdict<T>(rc: number, label: string, exits: VerdictExits<T>): InfraVerdict<T> {
+  // Runtime brand too: an untyped `.mjs` caller cannot hand gateVerdict a bare function or table either.
+  if (!(exits instanceof VerdictExits))
+    throw new TypeError(
+      `${label}: gateVerdict needs verdictExits(...) / verdictExitsReading(...), not a free parse`,
+    )
+  const fault = exitFault(rc, label)
+  if (fault) return fault
+  if (!exits.codes.includes(rc))
+    return inconclusive(
+      'no_verdict',
+      `${label}: exited ${rc}, not a verdict exit (${exits.codes.join('/')})`,
+    )
+  return childVerdict({ kind: 'exited', code: rc }, label, exits.read)
+}
+
+/**
+ * scripts/worker-gate.sh's exit contract (and every gate that relays it: pool-scheduler remote-gate, a shard, a
+ * preflight): 0 PASS, 1 FAIL (the verdict is the rc itself). 75 is INFRA_FAULT (exitFault); 2 is a usage / setup
+ * error: no verdict on the tree.
+ */
+export const WORKER_GATE_EXITS = verdictExits({ 0: 0, 1: 1 })
+
+/**
+ * A static check's exit contract (scripts/check-*, scripts/run-static-checks.ts per check): 0 ok, 1 violations. 2 is
+ * a usage / setup error (a missing baseline, an unreadable input, a top-level catch): no verdict on the tree.
+ */
+export const STATIC_CHECK_EXITS = verdictExits({ 0: 'pass', 1: 'fail' })
 
 /** A failure that names nobody to blame is the check faulting, not a verdict on any member. */
 export function blameVerdict<B>(blamed: readonly B[], detail: string): InfraVerdict<readonly B[]> {
@@ -407,14 +485,14 @@ export function infraFaultLine(o: {
 }
 
 /**
- * Shell entry for merge tooling that only sees `$?` (merge-stream.sh `rc_verdict`): one child exit -> gateVerdict.
- * Prints `conclusive` or `inconclusive <fault>: <detail>`. A missing / non-integer rc (no rc observed) is
+ * Shell entry for merge tooling that only sees `$?` (merge-stream.sh `rc_verdict`): one child exit -> exitFault (the
+ * shell caller reads its own verdict exits after a `conclusive`). Prints `conclusive` or `inconclusive <fault>: <detail>`. A missing / non-integer rc (no rc observed) is
  * `inconclusive no_verdict`: the check named no verdict, so the caller retries it and never blames the branch.
  */
 function rcVerdictLine(rcText: string, label: string): string {
   const rc = /^\d+$/.test(rcText) ? Number(rcText) : Number.NaN
-  const v = Number.isInteger(rc)
-    ? gateVerdict(rc, label, code => code)
+  const v: InfraVerdict<null> = Number.isInteger(rc)
+    ? (exitFault(rc, label) ?? conclusive(null))
     : inconclusive('no_verdict', `${label}: no exit status observed (${JSON.stringify(rcText)})`)
   return foldInfraVerdict(v, {
     conclusive: () => 'conclusive',

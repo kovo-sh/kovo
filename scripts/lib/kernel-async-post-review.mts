@@ -57,6 +57,7 @@ import {
   type InfraFault,
   type InfraVerdict,
   inconclusive,
+  verdictExits,
 } from './merge-infra-verdict.mts'
 
 /** `sync`: the pre-merge Opus reviewer turn (`runKernelReviewChain`); `post-merge`: this module (the default). */
@@ -179,15 +180,19 @@ interface RangeGate {
 }
 
 const text = (v: string | Buffer | null | undefined) => (v == null ? '' : String(v))
-/** A child's plain exit code, or the infra fault (spawn error, signal, timeout) that reached no verdict. */
+/** A setup step's success exit: any other end (a non-zero exit, spawn error, signal, timeout) is its fault detail. */
+const STEP_OK_EXITS = verdictExits({ 0: 0 })
+/**
+ * scripts/check-kernel-review.ts's exit contract: 0 ok, 1 violation / pending. 2 (usage) and 3 (gate-git.mts: a git
+ * read failed) name no verdict, so the R3-05 range gate is inconclusive (fails closed, never a pass).
+ */
+const CHECKER_EXITS = verdictExits({ 0: 0, 1: 1 })
+/** 0 for a step that succeeded, else the detail of how it ended (a non-zero exit or an infra fault). */
 const exitOf = (r: SpawnResult, label: string): number | string =>
-  foldInfraVerdict<number, number | string>(
-    syncGateVerdict(r, label, code => code),
-    {
-      conclusive: code => code,
-      inconclusive: (_fault, detail) => detail,
-    },
-  )
+  foldInfraVerdict<number, number | string>(syncGateVerdict(r, label, STEP_OK_EXITS), {
+    conclusive: code => code,
+    inconclusive: (_fault, detail) => detail,
+  })
 const tail = (r: SpawnResult) =>
   `${text(r.stdout)}\n${text(r.stderr)}`.trim().split('\n').slice(-6).join(' | ')
 
@@ -338,7 +343,7 @@ export function runPostMergeKernelLane(
   const headSha = placed.value
   const gateOnce = (): Step<GateVerdict> => {
     const r = check([CHECKER_REL, '--base', REVIEW_BASE, '--json'])
-    const exited = syncGateVerdict(r, CHECKER_REL, code => code)
+    const exited = syncGateVerdict(r, CHECKER_REL, CHECKER_EXITS)
     if (exited.kind === 'inconclusive') return exited
     const checked = exited.value
     let doc: {

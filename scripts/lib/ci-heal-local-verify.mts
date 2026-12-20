@@ -8,6 +8,9 @@ import {
   gateVerdict,
   shellExit,
   type ChildExit,
+  type VerdictExits,
+  verdictExits,
+  verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
@@ -40,17 +43,24 @@ type Exec = (
   opts?: { cwd: string; timeout: number; maxBuffer: number },
 ) => ExecResult
 
-/** Real exec observations keep their fault type. Injected exec responses can carry shell status. */
-export function execVerdict(
+/**
+ * Real exec observations keep their fault type. Injected exec responses can carry shell status. Only an exit `exits`
+ * lists (the child's own verdict exits) is a verdict.
+ */
+export function execVerdict<T>(
   { childExit, code, timedOut }: ExecResult,
   label: string,
-  parse: (code: number) => number | null = code => code,
+  exits: VerdictExits<T>,
 ) {
-  if (childExit && childExit.kind !== 'exited') return childVerdict(childExit, label, parse)
+  if (childExit && childExit.kind !== 'exited') return childVerdict<T>(childExit, label, () => null)
   if (timedOut)
-    return childVerdict({ kind: 'timed_out', detail: 'wall clock expired' }, label, parse)
-  return gateVerdict(code, label, parse)
+    return childVerdict<T>({ kind: 'timed_out', detail: 'wall clock expired' }, label, () => null)
+  return gateVerdict(code, label, exits)
 }
+/** A git query whose own answer is 0 / 1 (`merge-base --is-ancestor`, `diff --quiet`); 128 (fatal) names none. */
+const GIT_YES_NO_EXITS = verdictExits({ 0: 0, 1: 1 })
+/** `git cat-file -e <sha>^{commit}`: 0 present, 1 / 128 absent or not a commit (unverifiable, fail closed). */
+const CAT_FILE_EXITS = verdictExits({ 0: 0, 1: 1, 128: 128 })
 
 /** Passing-case count from a node:test summary (`ℹ pass N` spec / `# pass N` TAP); null when no summary printed. */
 function passedTestCount(stdout: string): number | null {
@@ -68,8 +78,10 @@ const LOCAL_BUDGET_EXIT = 124
  * (`gateRunVerdict`): only a positive, counted pass in the CI job's attested environment is green.
  */
 function fileRunVerdict(r: ExecResult, file: string) {
-  const ran = (code: number) =>
-    code !== 0 ? code : (passedTestCount(r.stdout) ?? 0) > 0 ? 0 : null
+  // `node --test`: 0 pass (only with >= 1 counted passing case), 1 fail; any other exit names no verdict.
+  const ran = verdictExitsReading([0, 1], code =>
+    code !== 0 ? code : (passedTestCount(r.stdout) ?? 0) > 0 ? 0 : null,
+  )
   const verdict = execVerdict(r, file, ran)
   if (verdict.kind === 'inconclusive' && verdict.fault === 'timeout')
     return { ...conclusive(LOCAL_BUDGET_EXIT), reproducedTimeout: true }
@@ -92,7 +104,7 @@ function checkoutAtRunHead(
   if (!/^[0-9a-f]{7,40}$/.test(String(headSha)))
     return refuse('unverifiable', 'local_checkout_lacks_run_head')
   const head = exec('git', ['-C', root, 'rev-parse', 'HEAD'])
-  const headVerdict = execVerdict(head, 'git rev-parse')
+  const headVerdict = execVerdict(head, 'git rev-parse', verdictExits({ 0: 0 }))
   if (headVerdict.kind === 'inconclusive')
     return refuse('inconclusive', 'local_verify_infra_fault', headVerdict)
   const localHead = head.stdout.trim()
@@ -100,7 +112,11 @@ function checkoutAtRunHead(
     [['merge-base', '--is-ancestor', headSha, 'HEAD'], 'local_checkout_lacks_run_head'],
     [['diff', '--quiet', headSha, '--'], 'local_checkout_differs_from_run_head'],
   ] as const) {
-    const verdict = execVerdict(exec('git', ['-C', root, ...args]), `git ${args[0]}`)
+    const verdict = execVerdict(
+      exec('git', ['-C', root, ...args]),
+      `git ${args[0]}`,
+      GIT_YES_NO_EXITS,
+    )
     if (verdict.kind === 'inconclusive')
       return refuse('inconclusive', 'local_verify_infra_fault', verdict)
     if (verdict.value !== 0) return refuse('unverifiable', reason, { localHead })
@@ -374,7 +390,10 @@ function gateRunVerdict(r: ExecResult, files: readonly string[], label: string) 
     }
     return files.every(counted) ? 0 : null
   }
-  return { ...execVerdict(r, label, parse), toolchain: reportToolchain(report?.toolchain) }
+  return {
+    ...execVerdict(r, label, verdictExitsReading([0, 1], parse)),
+    toolchain: reportToolchain(report?.toolchain),
+  }
 }
 
 /** A cached worker verdict a later tick may reuse: a reproduction, or a CI_ONLY proven in an attested environment. */
@@ -454,7 +473,7 @@ function runHeadCommit(exec: Exec, root: string, headSha: string): { verdict: 'o
   if (!/^[0-9a-f]{7,40}$/.test(String(headSha)))
     return { verdict: 'unverifiable', reason: 'local_checkout_lacks_run_head', extra: {} }
   const probe = exec('git', ['-C', root, 'cat-file', '-e', `${headSha}^{commit}`])
-  const verdict = execVerdict(probe, 'git cat-file')
+  const verdict = execVerdict(probe, 'git cat-file', CAT_FILE_EXITS)
   if (verdict.kind === 'inconclusive')
     return { verdict: 'inconclusive', reason: 'local_verify_infra_fault', extra: verdict }
   if (verdict.value !== 0)
