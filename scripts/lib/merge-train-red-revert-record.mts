@@ -187,3 +187,13 @@ export function failedRecord(
   const retryAt = new Date(Date.parse(failedAt) + delayMs).toISOString()
   return { ...base, outcome: 'INFRA_RETRY', reason, detail, culprit, attempt, retryAt }
 }
+
+/**
+ * Key of the trailer a red-revert commit carries (`Revert-of: <pre>..<culprit>`, full shas): the explicit revert the
+ * stale-revert guard exempts and the landed-upstream probe (kovo-dispatch-dag-landed.mts) treats as undoing the range.
+ */
+export const REVERT_OF_TRAILER_KEY = 'Revert-of:'
+
+/** The red-revert trailer line for the landing range `pre..post` (buildRevert in merge-train-red-revert.mts). */
+export const revertOfTrailer = (pre: string, post: string) =>
+  `${REVERT_OF_TRAILER_KEY} ${pre}..${post}`

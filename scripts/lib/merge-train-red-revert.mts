@@ -77,6 +77,7 @@ import {
   inInfraBackoff,
   readRedRevertRecord,
   recordState,
+  revertOfTrailer,
 } from './merge-train-red-revert-record.mts'
 import {
   TRANSIENT_RECHECK_POLL_MS,
@@ -410,7 +411,7 @@ function buildRevert(d: RedRevertDeps, landing: Landing, head: string, why: stri
     `Revert "${subject}"\n\nThis reverts ${landing.kind} landing ${landing.ticket.branch}, reversing\n` +
     `changes made to ${pre} by ${pre}..${culprit}.\n\nRed-revert: ${why}\n` +
     // The explicit revert the stale-revert guard (stale-revert-guard.mts) exempts in merge-batch's preflight.
-    `Revert-of: ${pre}..${culprit}\n`
+    `${revertOfTrailer(pre, culprit)}\n`
   const tree = merged.out.split('\n')[0] as string
   const sha = mustGit(d.repo, ['commit-tree', tree, '-p', head, '-m', msg])
   mustGit(d.repo, ['update-ref', `refs/heads/${branch}`, sha, ''])
