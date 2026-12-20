@@ -17,6 +17,8 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SharedPrincipalAddress } from './broker-session-generations.ts'
+import type { IsolatedSelfPrincipalLedger } from './isolated-self-principal.ts'
+import { type PersonaSelfPrincipalLedger, SAFE_METHODS } from './persona-self-principal.ts'
 
 export type PersonaLane = 'explore' | 'prove' | 'admin_mutation'
 
@@ -143,31 +145,46 @@ export function createPersonaLeaseRegistry(): PersonaLeaseRegistry {
 }
 
 /**
+ * The persona whose wire-attested own principal id `pathname` names: a shared persona's (shared-session attestation)
+ * first, else one a round-isolated login generation attested.
+ */
+export function principalAddressedBy(
+  ledgers: {
+    readonly selfPrincipals: Pick<PersonaSelfPrincipalLedger, 'sharedPrincipalAddressedBy'>
+    readonly isolatedPrincipals: Pick<IsolatedSelfPrincipalLedger, 'principalAddressedBy'>
+  },
+  runKey: string,
+  pathname: string,
+): SharedPrincipalAddress {
+  const shared = ledgers.selfPrincipals.sharedPrincipalAddressedBy(runKey, pathname)
+  return shared.kind === 'addressed'
+    ? shared
+    : ledgers.isolatedPrincipals.principalAddressedBy(runKey, pathname)
+}
+
+/**
  * Tier A lane isolation: an `admin_mutation` state-changing hop whose path names an ACTIVE prove lease's attested own
  * principal id on the same origin is refused (`null` = admitted: another lane, a safe method, an unrelated principal,
- * or no active prove lease of that persona).
+ * or no active prove lease of that persona). Both reads are lazy: only an admin-lane write pays for them.
  */
 export function laneIsolationDenial(
   hop: {
-    readonly runKey: string
     readonly lane: PersonaLane | null
-    readonly origin: string
     readonly method: string
     readonly pathname: string
-    /** RFC 9110 safe method (never mutates the principal). */
-    readonly safe: boolean
   },
-  /** The persona whose attested own principal id the path names (`PersonaSelfPrincipalLedger`), read lazily. */
+  /** The persona whose attested own principal id the path names (`PersonaSelfPrincipalLedger`). */
   addressedBy: () => SharedPrincipalAddress,
-  registry: PersonaLeaseRegistry,
+  /** The handles holding an active prove lease on the hop's origin ({@link PersonaLeaseRegistry.activeProofHandles}). */
+  activeProofHandles: () => ReadonlySet<string>,
 ): string | null {
-  if (hop.lane !== 'admin_mutation' || hop.safe) return null
+  // A strict RFC 9110 safe method never mutates the principal (`QUERY` stays fenced).
+  if (hop.lane !== 'admin_mutation' || SAFE_METHODS.has(hop.method.toUpperCase())) return null
   const addressed = addressedBy()
-  if (addressed.kind !== 'addressed') return null
-  if (!registry.activeProofHandles(hop.runKey, hop.origin).has(addressed.handle)) return null
+  if (addressed.kind !== 'addressed' || !activeProofHandles().has(addressed.handle)) return null
   return (
     `${LANE_ISOLATION_REASON}: ${hop.method.toUpperCase()} ${hop.pathname} (admin_mutation lane) mutates the ` +
-    `principal of persona "${addressed.handle}", which an active prove round is measuring on ${hop.origin}; ` +
+    `principal of persona "${addressed.handle}", which an active prove round is measuring on this origin; ` +
     'refused before the wire. Target another principal, or run the setup write after the round settles.'
   )
 }

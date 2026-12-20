@@ -44,7 +44,11 @@ import {
   personaAuthHealthFeed,
 } from './persona-auth-health.ts'
 import { degradedFenceDecision, PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
-import { createPersonaLeaseRegistry, laneIsolationDenial } from './persona-round-lease.ts'
+import {
+  createPersonaLeaseRegistry,
+  laneIsolationDenial,
+  principalAddressedBy,
+} from './persona-round-lease.ts'
 import {
   type CustodyExchange,
   type CustodyPreWireHop,
@@ -63,7 +67,7 @@ import {
   type PersonaDegradeSource,
   wireCarrierSignature,
 } from './persona-auth-lifecycle.ts'
-import { PersonaSelfPrincipalLedger, SAFE_METHODS } from './persona-self-principal.ts'
+import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 import {
   credentialDependentResponse,
   PersonaDeathAttribution,
@@ -189,14 +193,9 @@ export class PersonaAuthCustody {
     now: number,
   ): { message: string; reasonCode: string } | null {
     const { runKey, handle, method } = hop
-    const addressed = () => {
-      const shared = this.selfPrincipals.sharedPrincipalAddressedBy(runKey, hop.pathname)
-      return shared.kind === 'addressed'
-        ? shared
-        : this.isolatedPrincipals.principalAddressedBy(runKey, hop.pathname)
-    }
-    const safe = SAFE_METHODS.has(method.toUpperCase())
-    const lane = laneIsolationDenial({ ...hop, safe }, addressed, this.leases)
+    const addressed = () => principalAddressedBy(this, runKey, hop.pathname)
+    const active = () => this.leases.activeProofHandles(runKey, hop.origin)
+    const lane = laneIsolationDenial(hop, addressed, active)
     if (lane) return { message: lane, reasonCode: 'broker_denied' }
     if (handle === null) return null
     const optIn = req.allowSessionDestructive === true
