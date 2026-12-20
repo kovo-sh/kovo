@@ -118,7 +118,9 @@ function capsuleCredentialValues(
 /**
  * Credential headers -> fingerprints (masked placeholders verbatim), everything else -> canary-shielded `redact()`. A
  * header is a credential when it is one on this exchange ({@link isCredentialHeader}), so replay keys principals
- * identically, OR its value is a credential elsewhere in the capsule (`credentialValues`), so equality survives.
+ * identically, OR its value is a credential elsewhere in the capsule (`credentialValues`), so equality survives. A
+ * credential `Cookie` keeps its pair names and fingerprints each value ({@link wireCookiePair}): the kernel's guest-jar
+ * custody check reads cookie names against the sealed wire atoms.
  */
 function sanitizeHeaders(
   h: Readonly<Record<string, string>> | undefined,
@@ -136,7 +138,9 @@ function sanitizeHeaders(
       ? redactKeepingCanaries(v, canaries)
       : kernelMaskedCredential(v)
         ? v
-        : fingerprint(v)
+        : k.toLowerCase() === 'cookie'
+          ? v.split(';').map(wireCookiePair).join(';')
+          : fingerprint(v)
   }
   return out
 }

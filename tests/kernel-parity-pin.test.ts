@@ -305,6 +305,7 @@ function toTenancyExchange(c: Case, ex: Exchange, seq: number): TenancyCanaryExc
     ...(typeof ex.body === 'string' ? { responseBody: ex.body } : {}),
     ...(exchangeBodyJson(ex) !== undefined ? { responseJson: exchangeBodyJson(ex) } : {}),
     actorPersona: p?.handle ?? null, actorTenant: p?.tenant ?? null, actorRole: p?.role ?? null,
+    ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
   }
 }
 function toIntraRbacExchange(c: Case, ex: Exchange, seq: number): IntraTenantRbacExchange {

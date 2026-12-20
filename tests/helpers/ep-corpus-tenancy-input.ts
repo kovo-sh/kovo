@@ -40,6 +40,7 @@ interface CorpusExchange {
   readonly body: string
   readonly requestJson?: unknown
   readonly requestHeaders?: Record<string, string>
+  readonly wireAuthCustody?: TenancyCanaryExchange['wireAuthCustody']
 }
 export interface PinnedCorpusCase {
   readonly id: string
@@ -115,6 +116,7 @@ function toExchange(
     ...(attested !== undefined ? { attestedAuthHeaders: attested } : {}),
     ...(bin !== undefined ? { responseBinary: bin } : {}),
     ...(fl !== undefined ? { factLogSeq: fl } : {}),
+    ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
   }
 }
 
