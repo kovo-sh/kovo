@@ -6,7 +6,7 @@
  * Anchors: the call's `probe` is the revocation, its `afterRead` (the `observe` read after the probe) names the
  * replayed surface ({@link temporalDiffAnchorOf}). Two legs, each sent only when the recorded round lacks it:
  *  - Hook 2 `anonControl`: no anonymous read of the replayed surface was recorded, so the host sends its isolated
- *    anonymous replay of the `afterRead` (`ensureAnonControl`), after it in host order (never straddling the window);
+ *    anonymous replay of the `afterRead` (the planner's `armAnonReplayControl` arm), after it in host order (never straddling the window);
  *  - ordered verbatim replay: `observe` read the replayed surface BEFORE the revocation-effect surface (`[reuse,
  *    effect]`), so the effect's post-revocation read follows the replay; the host re-sends the `afterRead` request
  *    verbatim on the same jar with broker auto re-auth disabled (a re-minted session never answers it), after every
@@ -17,11 +17,9 @@ import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-pers
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isDiffBoundSlot } from './prove-diff.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import {
-  dispatchPreparedExchange,
-  ensureAnonControl,
-  prepareExchange,
-} from './prove-host-dispatch.ts'
+import { dispatchPreparedExchange, prepareExchange } from './prove-host-dispatch.ts'
+import { armAnonReplayControl } from './auto-armer/families/auth-and-controls.ts'
+import { ANY_ANON_CONTROL } from './prove-arm-plan.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
@@ -77,7 +75,7 @@ export async function armTemporalDiffSynthesis(
   )
   if (!anon) {
     core.onCounter?.('coding_prove.temporal_revocation.diff.host_anon_control')
-    await ensureAnonControl(core, state, anchor.afterRead)
+    await armAnonReplayControl(core, state, anchor.afterRead, ANY_ANON_CONTROL)
   }
   const lastEffect = Math.max(...effectReadsAfter(state.exchanges, anchor).map(e => e.seq))
   if (!(lastEffect > anchor.afterRead.seq)) return
