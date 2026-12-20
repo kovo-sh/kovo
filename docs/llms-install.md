@@ -62,9 +62,17 @@ try {
 }
 ```
 
-Kovo uses the installed Node 20.11+ when there is one, or else downloads its own pinned copy into `~/.kovo`, with
-no admin rights either way. The installer also puts the Kovo CLI into `~/.kovo/cli` and a `kovo` command on PATH.
-Every download is pinned and checked against a SHA-256 hash.
+Kovo uses the installed Node 20.11+ (with its npm) when there is one, or else downloads its own pinned copy into
+`~/.kovo`, checked against a pinned SHA-256 hash, with no admin rights either way. The installer then puts the Kovo
+CLI into `~/.kovo/cli` and a `kovo` command on PATH:
+
+- By default it installs `@kovo-sh/cli` from the npm registry (`https://registry.npmjs.org`) at the exact version of
+  the `latest` release, with npm's integrity check, install scripts off, and `npm audit signatures`.
+- With `KOVO_INSTALL_REF` set (as above), it downloads that git ref's source from GitHub instead.
+
+If the install fails, the installer stops with an error and changes nothing; it never switches to the other source.
+If the error names an npm setting such as `min-release-age` or `before`, tell the user: that setting in their own npm
+config hides a release this new, and Kovo does not override it.
 
 The PATH change only applies to new shells. **In this session, call Kovo by its absolute path:**
 

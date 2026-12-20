@@ -8,8 +8,10 @@
 #   1. reuses the `node` on PATH when it is >= NODE_MIN_VERSION; otherwise downloads the pinned Node LTS from
 #      nodejs.org, checks its SHA-256 against the hash pinned below AND the official SHASUMS256.txt, and installs it
 #      to ~/.kovo/runtime/node;
-#   2. downloads Kovo at KOVO_INSTALL_REF (default: latest release tag; branch names allowed) from GitHub and
-#      installs only packages/cli to ~/.kovo/cli;
+#   2. installs the Kovo CLI to ~/.kovo/cli. Default: `@kovo-sh/cli` from https://registry.npmjs.org at the exact
+#      version of its `latest` dist-tag, with that Node's own npm (--ignore-scripts, npm's sha512 integrity check, then
+#      `npm audit signatures`). With KOVO_INSTALL_REF=<tag or branch> (testers): packages/cli from that GitHub ref's
+#      source tarball instead. Each case has one path: a failed install stops, it never falls back to the other;
 #   3. writes the ~/.kovo/bin/kovo shim and adds ~/.kovo/bin to PATH (one marked block) in your login profile
 #      (~/.profile, plus ~/.bash_profile / ~/.zprofile where used) and at the TOP of ~/.bashrc, before its
 #      interactive-only guard, so non-interactive agent shells and `bash -lc` find `kovo` too;
@@ -28,13 +30,17 @@ NODE_SHA256_LINUX_X64='dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101ef
 GITHUB_REPO='kovo-sh/kovo'
 NODE_BASE_URL='https://nodejs.org/dist'
 CLI_BASE_URL='https://codeload.github.com'
-RELEASES_API_URL="https://api.github.com/repos/${GITHUB_REPO}/releases/latest"
+NPM_REGISTRY='https://registry.npmjs.org'
+CLI_PACKAGE='@kovo-sh/cli'
+CLI_PACKAGE_ESCAPED='@kovo-sh%2fcli'
+# `npm audit signatures` verifies registry signatures and provenance attestations from npm 9.5.0 on.
+NPM_AUDIT_MIN_VERSION='9.5.0'
 CURL_PROTO='=https'
 
 # Test-only overrides (tests/cli-installer.test.ts). They are honored ONLY when every overridden URL is a loopback
 # http://127.0.0.1 fixture server, so a real install can never be redirected or have its pinned hash replaced.
-if [ -n "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}${KOVO_INSTALL_TEST_CLI_BASE_URL:-}${KOVO_INSTALL_TEST_RELEASES_API_URL:-}${KOVO_INSTALL_TEST_NODE_SHA256:-}" ]; then
-  for url in "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}" "${KOVO_INSTALL_TEST_CLI_BASE_URL:-}" "${KOVO_INSTALL_TEST_RELEASES_API_URL:-}"; do
+if [ -n "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}${KOVO_INSTALL_TEST_CLI_BASE_URL:-}${KOVO_INSTALL_TEST_NPM_REGISTRY_URL:-}${KOVO_INSTALL_TEST_NODE_SHA256:-}" ]; then
+  for url in "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}" "${KOVO_INSTALL_TEST_CLI_BASE_URL:-}" "${KOVO_INSTALL_TEST_NPM_REGISTRY_URL:-}"; do
     case "$url" in
       '' | http://127.0.0.1:*) ;;
       *) printf 'kovo-install: error: KOVO_INSTALL_TEST_* URLs must be http://127.0.0.1 fixtures\n' >&2; exit 1 ;;
@@ -46,7 +52,7 @@ if [ -n "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}${KOVO_INSTALL_TEST_CLI_BASE_URL:-}
   fi
   NODE_BASE_URL="${KOVO_INSTALL_TEST_NODE_BASE_URL:-$NODE_BASE_URL}"
   CLI_BASE_URL="${KOVO_INSTALL_TEST_CLI_BASE_URL:-$CLI_BASE_URL}"
-  RELEASES_API_URL="${KOVO_INSTALL_TEST_RELEASES_API_URL:-$RELEASES_API_URL}"
+  NPM_REGISTRY="${KOVO_INSTALL_TEST_NPM_REGISTRY_URL:-$NPM_REGISTRY}"
   CURL_PROTO='=https,http'
 fi
 
@@ -169,6 +175,12 @@ if command -v node >/dev/null 2>&1; then
       /*) [ -x "$SYSTEM_NODE" ] && SYSTEM_NODE_VERSION="$found_version" || SYSTEM_NODE='' ;;
       *) SYSTEM_NODE='' ;;
     esac
+    # The npm path installs with the npm that ships beside that Node; without one, use the pinned runtime (it has npm).
+    if [ -n "$SYSTEM_NODE" ] && [ -z "${KOVO_INSTALL_REF:-}" ] && [ ! -x "$(dirname "$SYSTEM_NODE")/npm" ]; then
+      say "your Node.js v${SYSTEM_NODE_VERSION} at ${SYSTEM_NODE} has no npm beside it; using Kovo's own Node.js"
+      SYSTEM_NODE=''
+      SYSTEM_NODE_VERSION=''
+    fi
   else
     say "the node on PATH is ${found_version:-unknown}; Kovo needs ${NODE_MIN_VERSION} or newer"
   fi
@@ -201,38 +213,84 @@ STAGED_NODE_VERSION="$("$STAGE/node-extract/$NODE_DIST/bin/node" --version 2>/de
 fi
 
 # ---------------------------------------------------------------------------------------------------------------
-# 2. Kovo CLI (only packages/cli from the GitHub source tarball)
+# 2. Kovo CLI: @kovo-sh/cli from npm (default) or packages/cli from a GitHub ref (KOVO_INSTALL_REF)
 # ---------------------------------------------------------------------------------------------------------------
+if [ -n "$SYSTEM_NODE" ]; then NODE_BIN_DIR="$(dirname "$SYSTEM_NODE")"; else NODE_BIN_DIR="$STAGE/node-extract/$NODE_DIST/bin"; fi
 REF="${KOVO_INSTALL_REF:-}"
-if [ -z "$REF" ]; then
-  say 'looking up the latest Kovo release'
-  RELEASE_JSON="$(fetch_stdout "$RELEASES_API_URL")" \
-    || die "could not query ${RELEASES_API_URL}. Set KOVO_INSTALL_REF=<tag or branch> to skip the lookup."
-  REF="$(printf '%s' "$RELEASE_JSON" | tr -d '\n' | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
-  [ -n "$REF" ] || die "no tag_name in ${RELEASES_API_URL}. Set KOVO_INSTALL_REF=<tag or branch>."
-fi
-check_ref "$REF"
-
-say "downloading Kovo CLI at ${REF}"
-fetch "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${REF}" "$STAGE/kovo-src.tar.gz" \
-  || die "could not download ${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${REF} (does that tag/branch exist?)"
-mkdir -p "$STAGE/src-extract"
-tar -xzf "$STAGE/kovo-src.tar.gz" -C "$STAGE/src-extract" || die 'could not extract the Kovo source tarball.'
-SRC_ROOT=''
-for entry in "$STAGE"/src-extract/*; do
-  [ -d "$entry" ] || continue
-  [ -z "$SRC_ROOT" ] || die 'unexpected Kovo source tarball layout (more than one top-level directory).'
-  SRC_ROOT="$entry"
-done
-[ -n "$SRC_ROOT" ] || die 'the Kovo source tarball is empty.'
-# GitHub (git archive) tarballs carry the commit id in their first pax header as `comment=<40 hex>`.
 COMMIT=''
-if command -v gzip >/dev/null 2>&1; then
-  COMMIT="$(gzip -dc "$STAGE/kovo-src.tar.gz" 2>/dev/null | head -c 2048 | LC_ALL=C tr -c '0-9a-z=' '\n' \
-    | sed -n 's/^comment=\([0-9a-f]\{40\}\)$/\1/p' | head -n 1)" || COMMIT=''
+if [ -z "$REF" ]; then
+  say "looking up the latest ${CLI_PACKAGE} release on ${NPM_REGISTRY}"
+  DIST_TAGS_URL="${NPM_REGISTRY}/-/package/${CLI_PACKAGE_ESCAPED}/dist-tags"
+  DIST_TAGS="$(fetch_stdout "$DIST_TAGS_URL")" || die "could not query ${DIST_TAGS_URL}."
+  CLI_VERSION="$(printf '%s' "$DIST_TAGS" | tr -d '\n' | sed -n 's/.*"latest"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  # release.yml only ever tags a plain X.Y.Z release `latest` (prereleases go to `next`).
+  printf '%s\n' "$CLI_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+    || die "${DIST_TAGS_URL} has no plain X.Y.Z \`latest\` version (got '${CLI_VERSION}')."
+  INSTALL_LABEL="${CLI_PACKAGE}@${CLI_VERSION}"
+  REINSTALL_REF="v${CLI_VERSION}"
+
+  # The npm that ships with the chosen Node, run with that Node first on PATH (npm's `#!/usr/bin/env node`).
+  npm_run() { PATH="$NODE_BIN_DIR:$PATH" "$NODE_BIN_DIR/npm" "$@"; }
+  NPM_VERSION="$(npm_run --version 2>/dev/null)" || die "could not run npm (${NODE_BIN_DIR}/npm --version)."
+  # A private project dir and cache inside the staging dir: nothing is written outside ~/.kovo. The user's own npm
+  # config (proxy, min-release-age, before, …) still applies; only registry, scripts and the install target are set.
+  NPM_PROJECT="$STAGE/npm"
+  mkdir -p "$NPM_PROJECT"
+  printf '{"name":"kovo-cli-install","private":true}\n' > "$NPM_PROJECT/package.json"
+  npm_kovo() {
+    npm_run "$@" --prefix "$NPM_PROJECT" --cache "$STAGE/npm-cache" --registry "$NPM_REGISTRY" \
+      "--@kovo-sh:registry=$NPM_REGISTRY"
+  }
+  say "installing ${INSTALL_LABEL} with npm ${NPM_VERSION}"
+  if ! npm_kovo install "${CLI_PACKAGE}@${CLI_VERSION}" --ignore-scripts --save-exact --global=false \
+    --no-audit --no-fund --no-update-notifier >&2; then
+    for setting in before min-release-age; do
+      value="$(npm_kovo config get "$setting" 2>/dev/null || true)"
+      case "$value" in
+        '' | null | undefined | 0) ;;
+        *) say "your npm config sets ${setting}=${value}; it can hide a release this new. Kovo does not override it." ;;
+      esac
+    done
+    die "npm could not install ${INSTALL_LABEL} from ${NPM_REGISTRY} (npm output above). Nothing was changed."
+  fi
+  if version_at_least "$NPM_VERSION" "$NPM_AUDIT_MIN_VERSION"; then
+    npm_kovo audit signatures >&2 \
+      || die "npm audit signatures could not verify ${INSTALL_LABEL} (npm output above). Nothing was changed."
+    say "verified registry signatures for ${INSTALL_LABEL}"
+  else
+    say "npm ${NPM_VERSION} cannot verify registry signatures (needs ${NPM_AUDIT_MIN_VERSION}+); relying on npm's sha512 check"
+  fi
+  CLI_SRC="$NPM_PROJECT/node_modules/@kovo-sh/cli"
+  [ -f "$CLI_SRC/bin/kovo.mjs" ] && [ -f "$CLI_SRC/src/cli.mjs" ] || die "${INSTALL_LABEL} has no bin/kovo.mjs."
+  INSTALLED_VERSION="$(PATH="$NODE_BIN_DIR:$PATH" node -p \
+    'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' "$CLI_SRC/package.json" 2>/dev/null || true)"
+  [ "$INSTALLED_VERSION" = "$CLI_VERSION" ] \
+    || die "npm installed ${CLI_PACKAGE} '${INSTALLED_VERSION}', expected exactly ${CLI_VERSION}. Aborting."
+else
+  check_ref "$REF"
+  INSTALL_LABEL="$REF"
+  REINSTALL_REF="$REF"
+  say "downloading Kovo CLI at ${REF}"
+  fetch "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${REF}" "$STAGE/kovo-src.tar.gz" \
+    || die "could not download ${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${REF} (does that tag/branch exist?)"
+  mkdir -p "$STAGE/src-extract"
+  tar -xzf "$STAGE/kovo-src.tar.gz" -C "$STAGE/src-extract" || die 'could not extract the Kovo source tarball.'
+  SRC_ROOT=''
+  for entry in "$STAGE"/src-extract/*; do
+    [ -d "$entry" ] || continue
+    [ -z "$SRC_ROOT" ] || die 'unexpected Kovo source tarball layout (more than one top-level directory).'
+    SRC_ROOT="$entry"
+  done
+  [ -n "$SRC_ROOT" ] || die 'the Kovo source tarball is empty.'
+  # GitHub (git archive) tarballs carry the commit id in their first pax header as `comment=<40 hex>`.
+  if command -v gzip >/dev/null 2>&1; then
+    COMMIT="$(gzip -dc "$STAGE/kovo-src.tar.gz" 2>/dev/null | head -c 2048 | LC_ALL=C tr -c '0-9a-z=' '\n' \
+      | sed -n 's/^comment=\([0-9a-f]\{40\}\)$/\1/p' | head -n 1)" || COMMIT=''
+  fi
+  CLI_SRC="$SRC_ROOT/packages/cli"
+  [ -f "$CLI_SRC/bin/kovo.mjs" ] && [ -f "$CLI_SRC/src/cli.mjs" ] \
+    || die "ref ${REF} has no packages/cli (is it a Kovo ref?)."
 fi
-[ -f "$SRC_ROOT/packages/cli/bin/kovo.mjs" ] && [ -f "$SRC_ROOT/packages/cli/src/cli.mjs" ] \
-  || die "ref ${REF} has no packages/cli (is it a Kovo ref?)."
 
 # ---------------------------------------------------------------------------------------------------------------
 # Swap the new runtime + CLI into place
@@ -241,10 +299,13 @@ mkdir -p "$RUNTIME_DIR" "$BIN_DIR"
 # A system-Node install also drops an older private runtime, so the shim never runs a stale copy.
 rm -rf "$NODE_DIR" "$CLI_DIR"
 [ -n "$SYSTEM_NODE" ] || mv "$STAGE/node-extract/$NODE_DIST" "$NODE_DIR"
-mv "$SRC_ROOT/packages/cli" "$CLI_DIR"
-printf '%s\n' "$REF" > "$CLI_DIR/.install-ref"
-# Install metadata for `kovo --version` (REF passed check_ref, COMMIT is hex or empty: no JSON escaping needed).
-printf '{"ref":"%s","commit":"%s"}\n' "$REF" "$COMMIT" > "$CLI_DIR/install.json"
+mv "$CLI_SRC" "$CLI_DIR"
+if [ -n "$REF" ]; then
+  printf '%s\n' "$REF" > "$CLI_DIR/.install-ref"
+  # Install metadata for `kovo --version` (REF passed check_ref, COMMIT is hex or empty: no JSON escaping needed).
+  # An npm install needs none: its package.json version is the whole story.
+  printf '{"ref":"%s","commit":"%s"}\n' "$REF" "$COMMIT" > "$CLI_DIR/install.json"
+fi
 
 # ---------------------------------------------------------------------------------------------------------------
 # 3. Shim + PATH
@@ -259,8 +320,13 @@ NODE_MIN_PATCH="${NODE_MIN_REST#*.}"
     '# Kovo CLI shim (written by install.sh): runs the CLI in ~/.kovo with the private Node runtime when present,'
   printf '%s\n' '# otherwise with the system Node the installer found (empty when it downloaded the private runtime).'
   printf 'SYSTEM_NODE=%s\n' "$(sh_quote "$SYSTEM_NODE")"
-  printf "REINSTALL='curl -fsSL https://raw.githubusercontent.com/%s/%s/install/install.sh | KOVO_INSTALL_REF=%s sh'\n" \
-    "$GITHUB_REPO" "$REF" "$REF"
+  if [ -n "$REF" ]; then
+    printf "REINSTALL='curl -fsSL https://raw.githubusercontent.com/%s/%s/install/install.sh | KOVO_INSTALL_REF=%s sh'\n" \
+      "$GITHUB_REPO" "$REF" "$REF"
+  else
+    printf "REINSTALL='curl -fsSL https://raw.githubusercontent.com/%s/%s/install/install.sh | sh'\n" \
+      "$GITHUB_REPO" "$REINSTALL_REF"
+  fi
   printf "NODE_MIN='%s'\n" "$NODE_MIN_VERSION"
   printf "NODE_OK='var v=process.versions.node.split(\".\").map(Number),m=[%s,%s,%s];" \
     "$NODE_MIN_MAJOR" "$NODE_MIN_MINOR" "$NODE_MIN_PATCH"
@@ -346,9 +412,9 @@ if [ "$LOGIN_SHELL" = 'fish' ]; then
 fi
 
 if [ -n "$SYSTEM_NODE" ]; then
-  say "installed Kovo CLI (${REF}) into ${KOVO_DIR}, running on your Node.js v${SYSTEM_NODE_VERSION}"
+  say "installed Kovo CLI (${INSTALL_LABEL}) into ${KOVO_DIR}, running on your Node.js v${SYSTEM_NODE_VERSION}"
 else
-  say "installed Kovo CLI (${REF}) with Node.js v${NODE_VERSION} into ${KOVO_DIR}"
+  say "installed Kovo CLI (${INSTALL_LABEL}) with Node.js v${NODE_VERSION} into ${KOVO_DIR}"
 fi
 say 'to use kovo in this terminal right now, run:'
 say "    export PATH=\"\$HOME/.kovo/bin:\$PATH\""
