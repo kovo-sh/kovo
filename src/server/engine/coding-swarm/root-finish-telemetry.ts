@@ -173,7 +173,10 @@ function renderRunway(f: RootFooterFacts): string {
   return `left=$${left.toFixed(2)} (${Math.round((left / f.budgetUsd) * 100)}%) / ${time}`
 }
 
-/** Elided segments (`transport_error_unresolved`, `status_403`, `board_leads_unclaimed`) are lossless `0`s. */
+/**
+ * Elided segments (`transport_error_unresolved`, `status_403`, `board_leads_unclaimed`, `unprobed_route_families`) are
+ * lossless `0`s; `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
+ */
 export function renderRootFooter(f: RootFooterFacts): string {
   const { forbidden: s } = f
   const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
@@ -197,11 +200,17 @@ export function renderRootFooter(f: RootFooterFacts): string {
           : [{ key: 'board_leads_unclaimed', value: f.boardLeadsUnclaimed }]),
         { key: 'tier0_open', value: f.tier0Open },
         { key: 'source_modules', value: `${f.sourceModules.inspected}/${f.sourceModules.total}` },
-        {
-          key: 'dirs_touched',
-          value: `${f.sourceModules.dirsTouched}/${f.sourceModules.dirsTotal}`,
-        },
-        { key: 'unprobed_route_families', value: f.unprobedRouteFamilies },
+        ...(f.sourceModules.dirsTotal === 0
+          ? []
+          : [
+              {
+                key: 'dirs_touched',
+                value: `${f.sourceModules.dirsTouched}/${f.sourceModules.dirsTotal}`,
+              },
+            ]),
+        ...(f.unprobedRouteFamilies === 0
+          ? []
+          : [{ key: 'unprobed_route_families', value: f.unprobedRouteFamilies }]),
       ],
       'assigned',
     ),

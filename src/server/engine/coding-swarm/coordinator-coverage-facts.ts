@@ -42,7 +42,7 @@ export function createSourceModulesTelemetry(
   const files = new Set(repoFiles.map(normalizeRel).filter(f => f.length > 0))
   const inspected = new Set<string>()
   const touchedDirs = new Set<string>()
-  const dirsTotal = new Set([...files].map(sourceDirOf)).size
+  let dirsTotal = new Set([...files].map(sourceDirOf)).size
   if (files.size > 0) {
     bump('coding_swarm.source_modules.telemetry_bound')
     bump('coding_swarm.source_modules.dirs_total', dirsTotal)
@@ -94,6 +94,7 @@ export function createSourceModulesTelemetry(
       files.clear()
       inspected.clear()
       touchedDirs.clear()
+      dirsTotal = 0
     },
   }
 }

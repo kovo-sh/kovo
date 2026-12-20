@@ -143,6 +143,8 @@ describe('multi-turn worker history -> responses wire body', () => {
       [thinking(1), { type: 'text', text: 'look around' }, bashCall(1)],
       [thinking(2), bashCall(2)],
       [thinking(3), { type: 'text', text: 'area exhausted' }],
+      // The zero-prove verify child's one raw-count notice earns this 2nd prose reply, which ends the session.
+      [thinking(4), { type: 'text', text: 'still exhausted' }],
     ]
     const contexts: ContextMessage[][] = []
     const bodies: unknown[][] = []
@@ -185,7 +187,7 @@ describe('multi-turn worker history -> responses wire body', () => {
       nowMs: () => 0,
     })
     assert.equal(r.stopReason, 'finished')
-    assert.equal(bodies.length, 3)
+    assert.equal(bodies.length, 4)
 
     // Reasoning items of every earlier turn reach the wire verbatim (the exact stored item), ahead of that turn's calls.
     const reasoningItems = (body: unknown[]) =>

@@ -165,7 +165,7 @@ export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
   'and live surface (routes, auth boundaries and non-AuthZ sinks) by keeping idle worker slots filled with disjoint ' +
   'leased areas while meaningful unexplored surface and budget remain. Do not stop after your first finding; ' +
-  'before a verified finish_scan while runway remains, check the untouched dirs_touched, tier0_open and ' +
+  'before finishing as verified while runway remains, check the untouched dirs_touched, tier0_open and ' +
   'unprobed_route_families.'
 
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */

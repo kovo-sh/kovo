@@ -237,7 +237,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok(
       appended(rootTurns, 1).endsWith(
         'active_children=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
-          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=0 source_modules=0/0',
+          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=0 source_modules=0/0 ' +
+          'unprobed_route_families=1',
       ),
     )
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), 1)
@@ -377,7 +378,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     )
     const rootTurns = seen.filter(s => s.id === ROOT)
     const footer = (n: number) =>
-      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=2 source_modules=${n}/4`
+      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=2 source_modules=${n}/4 unprobed_route_families=1`
     assert.ok(appended(rootTurns, 1).endsWith(footer(1)))
     assert.ok(appended(rootTurns, 2).endsWith(footer(3)))
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), undefined)

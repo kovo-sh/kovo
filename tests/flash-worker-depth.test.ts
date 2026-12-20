@@ -152,7 +152,8 @@ describe('child prose-only reply with open leads', () => {
     assert.equal(appended[0]!.role, 'assistant')
     assert.equal(
       appended[1]!.content,
-      '[host notice] No tool called (prose only). unproved_signals=[r1 GET /api/docs/:id foreign_canary(bob)]',
+      '[host notice] No tool called (prose only). live_probes=0 prove_calls=0 source_reads=0 ' +
+        'unproved_signals=[r1 GET /api/docs/:id foreign_canary(bob)]',
     )
     assert.equal(h.counters.get('coding_swarm.worker.prose_reply_notice'), 1)
   })
@@ -165,8 +166,10 @@ describe('child prose-only reply with open leads', () => {
     assert.equal(h.counters.get('coding_swarm.worker.prose_reply_notice'), 2)
   })
 
-  test('nothing open: the first prose reply ends the session', async () => {
-    const h = await runWorker(() => reply('Nothing here.'))
+  test('nothing open and a prove already ran: the first prose reply ends the session', async () => {
+    const proved = new WorkerActivity()
+    proved.noteProveAttempt()
+    const h = await runWorker(() => reply('Nothing here.'), { activity: proved })
     assert.equal(h.result.turns, 1)
     assert.equal(h.result.stopReason, 'finished')
     assert.equal(h.counters.get('coding_swarm.worker.prose_reply_notice'), undefined)
@@ -196,7 +199,8 @@ describe('delta [host progress]', () => {
     const h = await runWorker(n => (n <= 2 ? reply('', [bash(`c${n}`, 'ls')]) : reply('done')), {
       budgetUsd: 1,
     })
-    assert.equal(h.result.turns, 3)
+    // Turn 4: the zero-prove verify child's first prose reply earns one raw-count notice; the 2nd ends the session.
+    assert.equal(h.result.turns, 4)
     const full = progressTailOf(h.requests[1]!.at(-1))
     assert.match(full, / · reads_since_live_probe 1 · browser_exchanges 0 · .* · source_reads 1 · /)
     assert.match(full, /prove_calls 0$/)

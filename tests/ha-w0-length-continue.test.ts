@@ -109,6 +109,8 @@ describe('worker loop: length-truncated text turn', () => {
       [
         { text: 'partial analysis of the route tab', stop: 'length' },
         { text: 'area exhausted', stop: 'stop' },
+        // The zero-prove verify child's one raw-count notice earns this 2nd clean prose reply (session ends).
+        { text: 'still exhausted', stop: 'stop' },
       ],
       seen,
     )
@@ -134,7 +136,7 @@ describe('worker loop: length-truncated text turn', () => {
       nowMs: () => 0,
     })
     assert.equal(r.stopReason, 'finished')
-    assert.equal(seen.length, 2, 'the truncated turn never ended the session')
+    assert.equal(seen.length, 3, 'the truncated turn never ended the session')
     assert.equal(
       counters.filter(n => n === 'coding_swarm_minimal.llm.length_continuation').length,
       1,

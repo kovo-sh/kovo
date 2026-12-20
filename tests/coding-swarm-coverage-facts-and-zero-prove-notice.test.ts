@@ -166,7 +166,10 @@ describe('Root untouched-surface raw facts', () => {
   })
 
   it('dirs_touched rides the telemetry overlay and the ledger summary alike', () => {
-    const t = createSourceModulesTelemetry(['src/a.ts', 'src/b.ts', 'lib/c.ts', 'root.ts'], () => {})
+    const t = createSourceModulesTelemetry(
+      ['src/a.ts', 'src/b.ts', 'lib/c.ts', 'root.ts'],
+      () => {},
+    )
     t.observeRead('/repos/app-a/src/a.ts')
     t.observeRead('src/b.ts')
     assert.deepEqual(t.progress(), { inspected: 2, total: 4, dirsTouched: 1, dirsTotal: 3 })
@@ -215,7 +218,11 @@ describe('zero-prove child prose-reply notice', () => {
       '[host notice] No tool called (prose only). live_probes=1 prove_calls=0 source_reads=2',
     )
     assert.equal(proseTurn(a), 'reply')
-    assert.equal(narrationNotice(child, a, () => {}, true), null, 'second prose reply: session ends')
+    assert.equal(
+      narrationNotice(child, a, () => {}, true),
+      null,
+      'second prose reply: session ends',
+    )
     assert.deepEqual(counters, ['worker.prose_reply_notice'])
   })
 

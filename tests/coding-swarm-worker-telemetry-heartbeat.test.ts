@@ -163,10 +163,15 @@ test(
       assert.equal(result.workers[0]?.readsSinceLiveProbe, 0)
       const early = await pool.wait(controller.signal, 0.01)
       assert.deepEqual(early.wokeOn, ['heartbeat'])
-      const raw = JSON.parse((await pool.waitForWorkers(0.01, () => null)).text) as { wokeOn: string[] }
+      const raw = JSON.parse((await pool.waitForWorkers(0.01, () => null)).text) as {
+        wokeOn: string[]
+      }
       assert.deepEqual(raw.wokeOn, ['heartbeat'])
       await assert.rejects(pool.wait(controller.signal, 0), /positive finite/)
-      assert.match((await pool.waitForWorkers(-1, () => null)).text, /waitSec must be a positive finite number/)
+      assert.match(
+        (await pool.waitForWorkers(-1, () => null)).text,
+        /waitSec must be a positive finite number/,
+      )
     } finally {
       controller.abort()
       release({

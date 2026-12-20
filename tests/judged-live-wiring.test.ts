@@ -429,13 +429,25 @@ test('a stale pinned attorney profile skips fail-closed with self-diagnosing det
     availableProfiles: 0,
   })
   // The pass never falls back to another profile: it records the skip (with the diagnosis) and never starts.
-  assert.equal(startTier2JudgedPass(session, () => stale), null)
+  assert.equal(
+    startTier2JudgedPass(session, () => stale),
+    null,
+  )
   const skipped = events.filter(e => e.kind === 'policy.tier2_judged.skipped')
   assert.deepEqual(
     skipped.map(e => e.detail),
-    [{ reason: 'attorney_profile_unavailable', requestedProfileId: 'stale-uuid', availableProfiles: 0 }],
+    [
+      {
+        reason: 'attorney_profile_unavailable',
+        requestedProfileId: 'stale-uuid',
+        availableProfiles: 0,
+      },
+    ],
   )
-  assert.equal(events.some(e => e.kind === 'policy.tier2_judged.started'), false)
+  assert.equal(
+    events.some(e => e.kind === 'policy.tier2_judged.started'),
+    false,
+  )
 })
 
 test('attorney config: unset is the run pool, `off` skips, anything else pins a profile of any family', () => {

@@ -233,7 +233,8 @@ describe('minimal worker progress + sandbox resilience', () => {
       nowMs: () => 940_000,
     })
     assert.equal(r.stopReason, 'finished')
-    assert.equal(r.turns, 4)
+    // Turn 5: this unobserved activity counts no prove, so the verify child's first prose reply earns one notice.
+    assert.equal(r.turns, 5)
     // Append-only: every request extends the previous one byte-for-byte (no rewrite, no compaction).
     for (let i = 1; i < seen.length; i += 1) {
       const prev = JSON.stringify(seen[i - 1])

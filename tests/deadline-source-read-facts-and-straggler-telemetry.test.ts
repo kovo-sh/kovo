@@ -134,7 +134,10 @@ describe('P1-A: source reads are not live-probe progress', () => {
       deadlineMs: NOW + 160_000,
       nowMs: () => NOW,
     })
-    assert.equal(r.turns, 4)
+    // Turn 5: the zero-prove verify child's first prose reply earned one raw-count notice; the second ended it.
+    assert.equal(r.turns, 5)
+    const notice = seen[4]!.find(m => m.content?.startsWith('[host notice] No tool called'))
+    assert.match(notice?.content ?? '', /live_probes=3 prove_calls=0 source_reads=2$/)
     assert.equal(activity.sourceReads, 2)
     assert.equal(activity.httpExchanges, 3)
     assert.equal(activity.liveProbes, 3)

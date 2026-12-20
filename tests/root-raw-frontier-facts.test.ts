@@ -89,7 +89,8 @@ function orchestrator(f: Facts) {
     personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3) }),
     unprobedRouteFamilies: () => [],
-    sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
+    sourceModulesProgress: () =>
+      f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
     spendUsd: () => f.spendUsd ?? 0.5,
     elapsedSec: () => f.elapsedSec ?? 100,
     counter: name => void counters.push(name),
@@ -170,7 +171,10 @@ describe('C49 6A (b) / C87 M2: raw frontier facts ride the footer and the spill,
   })
 
   it('reports an empty tier-0 frontier', async () => {
-    const h = orchestrator({ tier0Open: [], modules: { inspected: 3, total: 4, dirsTouched: 0, dirsTotal: 0 } })
+    const h = orchestrator({
+      tier0Open: [],
+      modules: { inspected: 3, total: 4, dirsTouched: 0, dirsTotal: 0 },
+    })
     assert.match(h.root.hostFacts(), / tier0_open=0 source_modules=3\/4$/)
     assert.deepEqual(await acceptAndSpill(h), [])
   })
@@ -188,7 +192,10 @@ describe('C49 6A (c) / C87 M2: call #1 of finish_scan is accepted on every state
       ['zero confirmed + untouched surface', {}],
       ['authz confirmed', { confirmed: { authz: 1, nonAuthz: 0 } }],
       ['non-authz confirmed', { confirmed: { authz: 0, nonAuthz: 1 } }],
-      ['surface fully touched', { tier0Open: [], modules: { inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 } }],
+      [
+        'surface fully touched',
+        { tier0Open: [], modules: { inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 } },
+      ],
       ['half the budget spent', { spendUsd: 1 }],
       ['half the window elapsed', { elapsedSec: 500, secondsLeft: 500 }],
     ]
@@ -342,7 +349,14 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     const empty = () =>
       ({
         frontier: { pending: [], blocked: [] },
-        sourceModules: { total: 0, inspected: 0, uninspected: [], gatesCompletion: false, dirsTouched: 0, dirsTotal: 0 },
+        sourceModules: {
+          total: 0,
+          inspected: 0,
+          uninspected: [],
+          gatesCompletion: false,
+          dirsTouched: 0,
+          dirsTotal: 0,
+        },
       }) as unknown as CoverageSummary
     const { seen, result, counters } = await runEngine(new Set(['cross_tenant_read']), empty)
     assert.equal(seen.length, 3, 'two proves, then the accepted finish (no reflection)')
@@ -371,7 +385,14 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     const summary = () =>
       ({
         frontier: { pending, blocked: [] },
-        sourceModules: { total: 2, inspected: 2, uninspected: [], gatesCompletion: false, dirsTouched: 0, dirsTotal: 0 },
+        sourceModules: {
+          total: 2,
+          inspected: 2,
+          uninspected: [],
+          gatesCompletion: false,
+          dirsTouched: 0,
+          dirsTotal: 0,
+        },
       }) as unknown as CoverageSummary
     const deadlineMs = Date.now() + 600_000
     const { seen, counters } = await runEngine(new Set(), summary, { deadlineMs })

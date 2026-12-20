@@ -368,7 +368,12 @@ class MinimalCodingWorker {
         // A Root reply never ends the scan; a child's ends its session unless its open leads earn one fact notice.
         const notice =
           textOnly.kind === 'reply'
-            ? role.narrationNotice(this.o.role, this.activity, this.swarmCounter, this.runwayRemains())
+            ? role.narrationNotice(
+                this.o.role,
+                this.activity,
+                this.swarmCounter,
+                this.runwayRemains(),
+              )
             : null
         if (notice !== null) {
           await session.append({ role: 'user', content: notice }, { metadata: { narration: true } })

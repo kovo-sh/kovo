@@ -332,7 +332,9 @@ export function summarizeCoverage(
       inspected: snapshot.sourceModules.length - uninspected.length,
       uninspected,
       gatesCompletion: sourceModulesGateCompletion(snapshot),
-      dirsTouched: new Set(snapshot.sourceModules.filter(m => m.inspected).map(m => sourceDirOf(m.rel))).size,
+      dirsTouched: new Set(
+        snapshot.sourceModules.filter(m => m.inspected).map(m => sourceDirOf(m.rel)),
+      ).size,
       dirsTotal: new Set(snapshot.sourceModules.map(m => sourceDirOf(m.rel))).size,
     },
     expansions: { variantSweep },
