@@ -43,6 +43,8 @@ import {
   type RejectCodeWitnessContext,
 } from './reject-lattice.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { responseLeaves } from '../../kernel/support/response-leaves.ts'
+import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
@@ -214,6 +216,10 @@ function wireEffectRefutes(s: KernelInputSnapshotV1): boolean {
   const probe = fact(s.claims.probe)
   if (!probe || isReplaySafeReadMethod(probe.method)) return false
   const after = fact(s.claims.after)
+  // CE-11: a markup after-read binds the canary to state only when a distinct named principal reads it; the prober's
+  // own session (a Post-Redirect-Get flash echo of its submitted input) or an anonymous read never does.
+  if (after && (rowCode(s) === MARKUP_READBACK_UNBOUND || isMarkupRead(after)))
+    if (isAnon(after) || after.actorPersona === probe.actorPersona) return true
   const before = fact(s.claims.before) ?? fact(s.claims.anchor)
   const stage = assessWireEffectWitness({
     beforeRead: before && isReplaySafeReadMethod(before.method) ? wireEffectFactOf(before) : null,
@@ -225,6 +231,32 @@ function wireEffectRefutes(s: KernelInputSnapshotV1): boolean {
 }
 
 const rowCode = (s: KernelInputSnapshotV1): string => s.reasonCode ?? s.verdict.reasonCode ?? ''
+
+const MARKUP_READBACK_UNBOUND = 'markup_readback_unbound'
+
+/** A sealed read whose complete body is markup (no decoded or parseable JSON; a broker-cut body is no custody). */
+function isMarkupRead(f: KisFact): boolean {
+  if (f.responseJson !== undefined || typeof f.responseBody !== 'string') return false
+  if (carriesBrokerCutMark(f.responseHeaders) || parseJsonSafe(f.responseBody).ok) return false
+  return responseLeaves({ body: f.responseBody, json: undefined }, 'folded').kind === 'markup'
+}
+
+/**
+ * A complete bodyless `204` write: no response body or decoded JSON, no broker cut, and the capsule seals no
+ * before/after readback (the app exposes no HTTP-readable state delta for Tier 1 to bind).
+ */
+function isBodyless204WriteNoReadback(s: KernelInputSnapshotV1, probe: KisFact): boolean {
+  const body = probe.responseBody
+  return (
+    probe.status === 204 &&
+    !isReplaySafeReadMethod(probe.method) &&
+    !carriesBrokerCutMark(probe.responseHeaders) &&
+    (body === undefined || body === null || body === '') &&
+    probe.responseJson === undefined &&
+    !s.claims.before &&
+    !s.claims.after
+  )
+}
 
 /**
  * A rejection's refutation reach: a lattice `refuted` premise speaks for its own oracle only (a public owner anchor
@@ -290,6 +322,12 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     anonDeniedOnSameObject: anon.some(
       f => isDenied(f.status) && f.path === probe.path && operationOf(f, s) === op,
     ),
+    oracle: s.oracle,
+    bodyless204WriteNoReadback: isBodyless204WriteNoReadback(s, probe),
+    policyPremiseVerified:
+      s.policyPremise !== null &&
+      s.policyPremise !== undefined &&
+      s.policyPremise.hostVerified === true,
   }
   const space = op.indexOf(' ')
   return {

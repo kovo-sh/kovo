@@ -134,6 +134,30 @@ const VICTIM_ANCHOR_PUBLIC_OR_SHARED = 'victim_anchor_public_or_shared'
 export interface RejectCodeWitnessContext {
   /** Host recorded an anonymous 401/403 on the exact same operation/object as the probe. */
   readonly anonDeniedOnSameObject?: boolean
+  /** The sealed capsule's oracle id (the readback-less ceiling below is RBAC-scoped). */
+  readonly oracle?: string
+  /** The sealed probe is a complete bodyless `204` write and the capsule carries no before/after readback. */
+  readonly bodyless204WriteNoReadback?: boolean
+  /** The sealed capsule carries a host-verified role premise (`policyPremise.hostVerified === true`). */
+  readonly policyPremiseVerified?: boolean
+}
+
+/**
+ * DJ-VIS S3: a premise-verified RBAC write the app answers with no HTTP-readable state delta (a bodyless `204` with no
+ * readback, or a markup readback that binds no record) is a Tier 1 ceiling, not a missing control: it routes to Tier 2
+ * as a `structural_block` only with a host-verified role premise and a same-object anonymous 401/403 (an unpremised or
+ * public write, or any other oracle's readback code, keeps its hard-drop class).
+ */
+function readbacklessCeilingClass(
+  c: string,
+  witness: RejectCodeWitnessContext,
+): LeadRejectClass | null {
+  if (witness.oracle !== 'intra_tenant_rbac' && witness.oracle !== 'intra_tenant_rbac_bfla')
+    return null
+  if (witness.policyPremiseVerified !== true || witness.anonDeniedOnSameObject !== true) return null
+  const readbackGap = c === 'missing_state_readback' || c === 'missing_readback_field'
+  if (readbackGap && witness.bodyless204WriteNoReadback === true) return 'structural_block'
+  return c === 'markup_readback_unbound' ? 'structural_block' : null
 }
 
 const own = (table: object, key: string): boolean =>
@@ -203,6 +227,8 @@ export function classifyKernelRejectCode(
   if (c === VICTIM_ANCHOR_PUBLIC_OR_SHARED) {
     return witness.anonDeniedOnSameObject === true ? 'unseedable_custody' : 'refuted'
   }
+  const ceiling = readbacklessCeilingClass(c, witness)
+  if (ceiling !== null) return ceiling
   if (own(KERNEL_CODE_CLASS, c)) return KERNEL_CODE_CLASS[c]!
   if (own(HOST_CODE_CLASS, c)) return HOST_CODE_CLASS[c]!
   if (isProveSandboxMisuseCode(c)) return MISUSE_KIND_CLASS[PROVE_SANDBOX_MISUSE_KIND[c]]
