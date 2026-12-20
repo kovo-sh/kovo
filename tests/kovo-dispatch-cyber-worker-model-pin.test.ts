@@ -24,9 +24,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { type TestContext, test } from 'node:test'
+import { describe, type TestContext, test } from 'node:test'
 import { PROXY_MODEL_MISMATCH_REASON } from '../scripts/lib/dispatch-cyber-env.mts'
 import { classifyEscalationTrigger } from '../scripts/lib/kovo-dispatch-escalation.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 
@@ -64,7 +65,7 @@ out({ type: 'assistant', message: { model, content: [{ type: 'text', text: 'done
 out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
 `
 
-function cyberWorker(t: TestContext, tier: string, custodyModel: string) {
+async function cyberWorker(t: TestContext, tier: string, custodyModel: string) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-cyber-worker-pin-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const wt = join(dir, 'wt')
@@ -105,9 +106,10 @@ function cyberWorker(t: TestContext, tier: string, custodyModel: string) {
     promptFile,
     labels: {},
   })
-  const r = spawnSync(process.execPath, ['scripts/dispatch-worker.mjs', ...argv], {
+  // Async (spawnSync would block the event loop) so the concurrent describe below overlaps the real spawns.
+  const r = await spawnAsync(t, process.execPath, ['scripts/dispatch-worker.mjs', ...argv], {
     cwd: ROOT,
-    encoding: 'utf8',
+    signal: t.signal,
     env: {
       ...gitEnv,
       HOME: dir,
@@ -117,6 +119,7 @@ function cyberWorker(t: TestContext, tier: string, custodyModel: string) {
       KOVO_STATE_DIR: join(dir, 'state'),
       KOVO_TMP_DIR: join(dir, 'tmp'),
       STUB_LOG: stubLog,
+      KOVO_SYNC_PRIORITIES_REPO: wt,
     },
   })
   const calls = existsSync(stubLog)
@@ -142,26 +145,33 @@ for (const tier of ['opus-cyber', 'fable-cyber']) {
     assert.equal(argv[argv.indexOf('--model') + 1], tier)
     assert.equal(argv[argv.indexOf('--expected-model') + 1], expected)
   })
-
-  test(`${tier}: a custody file naming another model is refused (proxy-model-mismatch), no session runs`, t => {
-    const { r, calls } = cyberWorker(t, tier, 'claude-sonnet-5-5')
-    assert.equal(r.status, 1, r.stderr)
-    assert.match(
-      r.stderr,
-      new RegExp(
-        `proxy-model-mismatch: proxy pins "claude-sonnet-5-5", expected model is ${expected}`,
-      ),
-    )
-    assert.equal(calls.length, 0, 'no claude session ran on the mismatched model')
-  })
-
-  test(`${tier} clean twin: a custody pin matching the expected model runs the worker`, t => {
-    const { r, calls } = cyberWorker(t, tier, expected)
-    assert.doesNotMatch(r.stderr, /proxy-model-mismatch/)
-    assert.ok(calls.length >= 1, r.stderr)
-    for (const { args } of calls) assert.equal(args[args.indexOf('--model') + 1], expected)
-  })
 }
+
+// Each dispatch-worker run owns its tmp dir, state dir and HOME, so the four real spawns overlap.
+describe('cyber custody pin through the real dispatch-worker', { concurrency: true }, () => {
+  for (const tier of ['opus-cyber', 'fable-cyber']) {
+    const expected = MODEL_MAP[tier].expectedModel
+
+    test(`${tier}: a custody file naming another model is refused (proxy-model-mismatch), no session runs`, async t => {
+      const { r, calls } = await cyberWorker(t, tier, 'claude-sonnet-5-5')
+      assert.equal(r.status, 1, r.stderr)
+      assert.match(
+        r.stderr,
+        new RegExp(
+          `proxy-model-mismatch: proxy pins "claude-sonnet-5-5", expected model is ${expected}`,
+        ),
+      )
+      assert.equal(calls.length, 0, 'no claude session ran on the mismatched model')
+    })
+
+    test(`${tier} clean twin: a custody pin matching the expected model runs the worker`, async t => {
+      const { r, calls } = await cyberWorker(t, tier, expected)
+      assert.doesNotMatch(r.stderr, /proxy-model-mismatch/)
+      assert.ok(calls.length >= 1, r.stderr)
+      for (const { args } of calls) assert.equal(args[args.indexOf('--model') + 1], expected)
+    })
+  }
+})
 
 test('plain tiers keep the single expected-model pin and no --model', () => {
   const argv = buildWorkerArgv({
