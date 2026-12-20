@@ -28,7 +28,12 @@ type Probe = { url: string; method: string; credential: string }
 
 const SEED = {
   github: { port: 4001, baseUrl: 'http://emulate:4001', strict_scopes: true },
-  stripe: { port: 4009, baseUrl: 'http://emulate:4009', strict_scopes: true, api_keys: ['sk_test_emulated'] },
+  stripe: {
+    port: 4009,
+    baseUrl: 'http://emulate:4009',
+    strict_scopes: true,
+    api_keys: ['sk_test_emulated'],
+  },
   slack: { port: 4003, baseUrl: 'http://emulate:4003', strict_scopes: true },
   clerk: { port: 4011, baseUrl: 'http://emulate:4011', strict_scopes: true },
 }
@@ -66,7 +71,10 @@ function fixture(t: test.TestContext, services: string) {
 }
 
 /** Fake engine: the app answers 200 on its origin; each Emulate port answers what `answers` says for it. */
-function fakeEngine(f: ReturnType<typeof fixture>, answers: (port: number, attempt: number) => Answer) {
+function fakeEngine(
+  f: ReturnType<typeof fixture>,
+  answers: (port: number, attempt: number) => Answer,
+) {
   const probes: Probe[] = []
   const attempts = new Map<number, number>()
   const engine = {
@@ -76,19 +84,27 @@ function fakeEngine(f: ReturnType<typeof fixture>, answers: (port: number, attem
       while (rest[0] === '--env-file') rest = rest.slice(2)
       if (rest[0] === 'config') return ok(JSON.stringify(f.model))
       if (rest[0] === 'build' || rest[0] === 'up') return ok()
-      if (rest[0] === 'ps') return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
+      if (rest[0] === 'ps')
+        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       if (rest[0] === 'logs') return ok('emulate listening\n')
       return assert.fail(`unexpected compose ${rest.join(' ')}`)
     },
     docker: async (args: string[]) => {
       const cmd = args.join(' ')
-      if (cmd.startsWith('ps -q --filter') && cmd.endsWith('service=emulate')) return ok(`${EMULATE_ID}\n`)
+      if (cmd.startsWith('ps -q --filter') && cmd.endsWith('service=emulate'))
+        return ok(`${EMULATE_ID}\n`)
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
-      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
-      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`) return ok('{}\n')
+      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)
+        return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`)
+        return ok('{}\n')
       if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${EMULATE_ID}`)
         return ok(JSON.stringify({ [`${f.project}_default`]: { IPAddress: EMULATE_IP } }))
-      if (args[0] === 'exec' && args[2] === 'node' && args[5]?.startsWith(`http://${EMULATE_IP}:`)) {
+      if (
+        args[0] === 'exec' &&
+        args[2] === 'node' &&
+        args[5]?.startsWith(`http://${EMULATE_IP}:`)
+      ) {
         const [url, method, credential] = args.slice(5, 8)
         probes.push({ url, method, credential })
         const port = Number(new URL(url).port)
@@ -96,7 +112,9 @@ function fakeEngine(f: ReturnType<typeof fixture>, answers: (port: number, attem
         attempts.set(port, attempt)
         const answer = answers(port, attempt)
         if (answer === 'unreachable') return { code: 1, stdout: '', stderr: 'ECONNREFUSED\n' }
-        return ok(`${JSON.stringify({ status: answer.status, ok: answer.ok ?? null, error: answer.error ?? null })}\n`)
+        return ok(
+          `${JSON.stringify({ status: answer.status, ok: answer.ok ?? null, error: answer.error ?? null })}\n`,
+        )
       }
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
@@ -109,7 +127,12 @@ function fakeEngine(f: ReturnType<typeof fixture>, answers: (port: number, attem
 
 function boot(f: ReturnType<typeof fixture>, engine: unknown, now: () => number = () => 0) {
   return lab.labBoot(
-    { cwd: f.repo, now, sleep: async () => {}, runner: async () => assert.fail('a plain folder never runs git') },
+    {
+      cwd: f.repo,
+      now,
+      sleep: async () => {},
+      runner: async () => assert.fail('a plain folder never runs git'),
+    },
     {
       repo: f.repo,
       labRoot: f.repo,
@@ -118,7 +141,11 @@ function boot(f: ReturnType<typeof fixture>, engine: unknown, now: () => number 
       port: 3000,
       engine,
       rpc: async (name: string) =>
-        name === 'createProject' ? { id: PROJECT_ID } : name === 'workspaceData' ? { projects: [] } : assert.fail(name),
+        name === 'createProject'
+          ? { id: PROJECT_ID }
+          : name === 'workspaceData'
+            ? { projects: [] }
+            : assert.fail(name),
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},
@@ -135,16 +162,26 @@ test('an Emulate service answering 2xx to a never-seeded credential fails the bo
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'health')
   assert.equal(result.fixBy, 'compose_file')
-  assert.match(result.hint, /^Emulate's clerk \(service emulate\) answered GET \/v1\/users on port 4011 with 200/)
+  assert.match(
+    result.hint,
+    /^Emulate's clerk \(service emulate\) answered GET \/v1\/users on port 4011 with 200/,
+  )
   assert.match(result.hint, /would be fabricated/)
-  assert.deepEqual(result.services, [{ name: 'emulate', healthy: false, logTail: ['emulate listening'] }])
+  assert.deepEqual(result.services, [
+    { name: 'emulate', healthy: false, logTail: ['emulate listening'] },
+  ])
   assert.equal(readRecord(f), null, 'a refused lab is never registered')
 
   const clerk = probes.find(p => p.url.endsWith(':4011/v1/users'))
   assert.ok(clerk, 'clerk probed at its seeded port and authenticated route')
-  assert.match(clerk.credential, /^sk_test_kovo_bogus_[0-9a-f]{36}$/, 'shaped like a Clerk secret key')
+  assert.match(
+    clerk.credential,
+    /^sk_test_kovo_bogus_[0-9a-f]{36}$/,
+    'shaped like a Clerk secret key',
+  )
   const seeded = readFileSync(join(f.repo, '.kovo', 'emulate.config.json'), 'utf8')
-  for (const p of probes) assert.ok(!seeded.includes(p.credential), 'the credential is never seeded')
+  for (const p of probes)
+    assert.ok(!seeded.includes(p.credential), 'the credential is never seeded')
 })
 
 test('401 and 403 from every Emulate service pass, and each probe sends a fresh random credential', async t => {
@@ -199,12 +236,18 @@ test('an Emulate service Kovo has no probe for is refused before the lab starts'
   const { engine, probes } = fakeEngine(f, () => ({ status: 401 }))
   writeFileSync(
     join(f.repo, '.kovo', 'emulate.config.json'),
-    JSON.stringify({ ...SEED, linear: { port: 4012, baseUrl: 'http://emulate:4012', strict_scopes: true } }),
+    JSON.stringify({
+      ...SEED,
+      linear: { port: 4012, baseUrl: 'http://emulate:4012', strict_scopes: true },
+    }),
   )
   const result = await boot(f, engine)
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'validate')
-  assert.match(result.hint, /runs Emulate's linear, which Kovo cannot check for accepting bogus credentials/)
+  assert.match(
+    result.hint,
+    /runs Emulate's linear, which Kovo cannot check for accepting bogus credentials/,
+  )
   assert.match(result.hint, /Remove linear from `--service`/)
   assert.equal(probes.length, 0)
 
@@ -228,23 +271,34 @@ test('dotted lab names are refused unless they end in .test, .internal or .local
     names({
       hostname: 'github.com',
       container_name: 'API.Stripe.com.',
-      networks: { default: { aliases: ['api.stripe.com', 'shop.clerk.accounts.dev', 'stripe', 'stripe.lab.test'] } },
+      networks: {
+        default: {
+          aliases: ['api.stripe.com', 'shop.clerk.accounts.dev', 'stripe', 'stripe.lab.test'],
+        },
+      },
     }),
     [
       ['services.emulate.container_name', 'gives a container the name API.Stripe.com.'],
       ['services.emulate.hostname', 'gives a container the name github.com'],
       ['services.emulate.networks.default.aliases', 'gives a container the name api.stripe.com'],
-      ['services.emulate.networks.default.aliases', 'gives a container the name shop.clerk.accounts.dev'],
+      [
+        'services.emulate.networks.default.aliases',
+        'gives a container the name shop.clerk.accounts.dev',
+      ],
     ],
   )
-  assert.deepEqual(names({}, 'api.github.com'), [['services.api.github.com', 'gives a container the name api.github.com']])
+  assert.deepEqual(names({}, 'api.github.com'), [
+    ['services.api.github.com', 'gives a container the name api.github.com'],
+  ])
   assert.deepEqual(names({ hostname: 'mail', domainname: 'example.com' }), [
     ['services.emulate.domainname', 'gives a container the name mail.example.com'],
   ])
   assert.deepEqual(
     names({
       hostname: 'emulate',
-      networks: { default: { aliases: ['github.lab.test', 'stripe.internal', 'api.localhost', 'mock-idp'] } },
+      networks: {
+        default: { aliases: ['github.lab.test', 'stripe.internal', 'api.localhost', 'mock-idp'] },
+      },
     }),
     [],
   )
