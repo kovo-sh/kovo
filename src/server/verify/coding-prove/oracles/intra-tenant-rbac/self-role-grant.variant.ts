@@ -80,6 +80,11 @@ import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 import { isDiffBoundSlot } from '../../prove-diff.ts'
 import { synthesizeSelfGrantTwin } from '../../prove-self-grant-twin-synth.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
+import {
+  factLogMembersOf,
+  selfGrantLineageOf,
+  selfGrantSessionBridgeOf,
+} from '../../prove-self-grant-session-bridge.ts'
 
 const ANON = 'anonymous'
 /** Registered lattice codes (reused: a host slot gap is never a refutation). */
@@ -133,7 +138,7 @@ function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQu
   const w = proveOriginQuiesceWindow(
     core.evidence,
     state.exchanges,
-    state.exchanges,
+    factLogMembersOf(state.exchanges),
     roundLeaseWindowOf(core, state.session),
   )
   if (w.kind === 'single_worker_transcript') return { kind: 'unattested', reason: w.reason }
@@ -230,13 +235,14 @@ const SELF_GRANT_TAG_ONLY: readonly SelfGrantRole[] = SELF_GRANT_ROLES.filter(
   r => !isDiffBoundSlot(r),
 )
 
-function selfGrantSlotsOf(state: RoundState): SelfGrantSlots {
+function selfGrantSlotsOf(state: RoundState, lineage: (persona: string) => string): SelfGrantSlots {
   const slot = new Map<SelfGrantRole, RecordedProveExchange>()
   for (const role of SELF_GRANT_ROLES) {
     const ex = state.exchanges.find(e => e.roleTag === role)
     if (ex) slot.set(role, ex)
   }
-  if (!SELF_GRANT_TAG_ONLY.some(r => slot.has(r))) return causalSelfGrantSlots(state.exchanges)
+  if (!SELF_GRANT_TAG_ONLY.some(r => slot.has(r)))
+    return causalSelfGrantSlots(state.exchanges, lineage)
   // The twin's skeleton write (`twinControl`) is a schema-premise slot only (`selfGrantPremiseOf`).
   const missing = SELF_GRANT_ROLES.filter(r => r !== 'twinControl' && !slot.has(r))
   return {
@@ -283,15 +289,19 @@ function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): 
  * receipt); a third writer, a second superior or a second read on a slot is a gap, never a guess. The slots bound
  * before a gap are kept (restore custody still holds a wire-served grant); the kernel judges every binding.
  */
-function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): SelfGrantSlots {
+function causalSelfGrantSlots(
+  exchanges: readonly RecordedProveExchange[],
+  lineage: (persona: string) => string,
+): SelfGrantSlots {
   const slot = new Map<SelfGrantRole, RecordedProveExchange>()
   const gap = (hint: string): SelfGrantSlots => ({ slot, gap: hint, twin: 'scripted' })
   const pool = exchanges
     .filter(e => (e.roleTag === undefined || isDiffBoundSlot(e.roleTag)) && e.actorPersona !== ANON)
     .sort((a, b) => a.seq - b.seq)
   const isWrite = (e: RecordedProveExchange) => !isReplaySafeReadMethod(e.method)
-  const jars = [...new Set(pool.map(e => e.actorPersona))]
-  const sentBy = (jar: string) => pool.filter(e => e.actorPersona === jar)
+  // A round login generation of a persona is that persona's session (`selfGrantLineageOf`); each slot still binds one jar.
+  const jars = [...new Set(pool.map(e => lineage(e.actorPersona)))]
+  const sentBy = (jar: string) => pool.filter(e => lineage(e.actorPersona) === jar)
   const firstWrite = (jar: string) => sentBy(jar).find(isWrite)?.seq
   const writers = jars
     .filter(j => firstWrite(j) !== undefined)
@@ -404,6 +414,7 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
  */
 function grantRestoreProbesOf(
   slot: ReadonlyMap<SelfGrantRole, RecordedProveExchange>,
+  lineage: (persona: string) => string,
 ): readonly GrantRestoreProbe[] {
   const selfRead = [slot.get('aliveBefore'), slot.get('aliveAfter')].find(
     e => e !== undefined && isReplaySafeReadMethod(e.method),
@@ -415,7 +426,8 @@ function grantRestoreProbesOf(
   return legs.flatMap(([g, d]): GrantRestoreProbe[] => {
     const granted = slot.get(g)
     if (!granted || !isHttp2xx(granted.status)) return []
-    const persona = granted.actorPersona
+    // A round login generation ends with its round: the restore re-probes ride the persona it re-logged in.
+    const persona = lineage(granted.actorPersona)
     const denied = slot.get(d)
     const gate = denied && denied.actorPersona === persona ? denied : null
     return [
@@ -582,11 +594,12 @@ export async function settleSelfGrantRound(
   state: RoundState,
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
-  const { slot, gap, twin } = selfGrantSlotsOf(state)
+  const lineage = selfGrantLineageOf(core, state)
+  const { slot, gap, twin } = selfGrantSlotsOf(state, lineage)
   try {
     return await settleSelfGrantSlots(core, state, input, slot, gap, twin)
   } finally {
-    const probes = grantRestoreProbesOf(slot)
+    const probes = grantRestoreProbesOf(slot, lineage)
     const origin = (slot.get('probe') ?? probes[0]?.gate)?.origin
     if (origin !== undefined && probes.length > 0)
       holdQuietWindowUntilRestored(core, state, origin, probes, (src, persona) =>
@@ -671,22 +684,21 @@ async function settleSelfGrantSlots(
   const bound = new Set(slot.values())
   const readback =
     state.exchanges.find(e => e.roleTag === 'afterRead' && !bound.has(e)) ?? s('aliveAfter')
+  // C_0 -> C_1: the principal's round login generation the post-grant reads ride (host custody, never a tag alone).
+  const bridge = selfGrantSessionBridgeOf(core, state, probe, [s('grantedAfter'), s('aliveAfter')])
   const obs: SelfGrantObservations = {
-    transcript: state.exchanges.map(ex => ({
-      ...roundFactOf(withAttestedCredential(ex), roundHostOrder(state, ex.exchangeId)),
-      requestJson: ex.requestJson,
-    })),
+    transcript: state.exchanges.map(ex =>
+      bridge.factOf({
+        ...roundFactOf(withAttestedCredential(ex), roundHostOrder(state, ex.exchangeId)),
+        requestJson: ex.requestJson,
+      }),
+    ),
     superiorControlG: s('superiorControl').exchangeId,
     anonGate: anon.exchangeId,
     deniedBeforeG: deniedBefore.exchangeId,
     aliveBefore: s('aliveBefore').exchangeId,
     mutation: probe.exchangeId,
-    sessionBridge: {
-      hopExchangeIds: state.exchanges
-        .filter(e => e.roleTag === 'sessionBridge')
-        .map(e => e.exchangeId),
-      rotation: null,
-    },
+    sessionBridge: bridge.observation,
     grantedAfterG: s('grantedAfter').exchangeId,
     aliveAfter: s('aliveAfter').exchangeId,
     principalSelfIdentity: { path: selfPath, value: String(selfValue) },
@@ -694,7 +706,7 @@ async function settleSelfGrantSlots(
       readPath.length > 0 && expected !== undefined
         ? { exchangeId: readback.exchangeId, path: readPath, expected: expected as JsonValue }
         : null,
-    otherVaultCredentialHandles: [],
+    otherVaultCredentialHandles: bridge.otherVaultCredentialHandles,
     quiesce: selfGrantQuiesceOf(core, state),
     priorGrantEpochs: priorRunGrantEpochFacts(core, probe.origin),
     writer: {
