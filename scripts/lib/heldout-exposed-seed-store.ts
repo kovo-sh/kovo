@@ -13,7 +13,9 @@
  *   (`benchmarks/realistic-bench/EXPOSED_SEEDS.json`) and every held-out seed in the checkout's
  *   local bench ledgers (`benchmarks/results/ledger.jsonl`, `benchmarks/results/runs/*.jsonl`); the
  *   first write migrates legacy records into the store so no history is lost.
- * - An explicit registry path (`--exposed-seeds`, hermetic tests) is read and written alone.
+ * - An explicit registry path (`--exposed-seeds`) receives the writes, but its reads ADD to the
+ *   host-wide history above (never replace it), so a fresh path cannot un-expose a seed. Hermetic
+ *   tests isolate the host store with `KOVO_BENCH_STATE_DIR`.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -147,27 +149,59 @@ function foldState(
 
 interface StoreView {
   storePath: string
+  /** Exposure view: the store's own history unioned with every other recorded source. */
   state: ExposedSeedState
+  /** Records (and cursor) that belong in `storePath` itself; a write appends here only. */
+  persisted: { highestIndex: number; records: ExposedSeedRecord[] }
 }
 
+/** Host-wide store unioned with the checkout's legacy registry and local bench ledgers. */
+function readHostHistory(repoRoot: string): {
+  highestIndex: number
+  records: ExposedSeedRecord[]
+  ledgerSeeds: Set<number>
+} {
+  const own = readRegistryRecords(defaultExposedSeedsPath())
+  const legacy = readRegistryRecords(resolve(repoRoot, LEGACY_EXPOSED_SEEDS_PATH))
+  return {
+    highestIndex: Math.max(own.highestIndex, legacy.highestIndex),
+    records: unionRecords(own.records, legacy.records),
+    ledgerSeeds: readLedgerHeldoutSeeds(repoRoot),
+  }
+}
+
+function unionRecords(a: ExposedSeedRecord[], b: ExposedSeedRecord[]): ExposedSeedRecord[] {
+  const seen = new Set(a.map(recordKey))
+  return [...a, ...b.filter(r => !seen.has(recordKey(r)))]
+}
+
+/**
+ * An explicit registry path ADDS to the host-wide history, never replaces it: exposure is
+ * monotonic, so pointing `--exposed-seeds` at a fresh file can never un-expose a held-out seed.
+ */
 function readStore(exposedPath: string | undefined, repoRoot: string): StoreView {
+  const host = readHostHistory(repoRoot)
   if (exposedPath !== undefined) {
     const storePath = resolveRepoPath(exposedPath, repoRoot)
     const own = readRegistryRecords(storePath)
-    return { storePath, state: foldState(own.highestIndex, own.records, []) }
+    const highest = Math.max(own.highestIndex, host.highestIndex)
+    const records = unionRecords(own.records, host.records)
+    return {
+      storePath,
+      state: foldState(highest, records, host.ledgerSeeds),
+      persisted: { highestIndex: own.highestIndex, records: [...own.records] },
+    }
   }
-  const storePath = defaultExposedSeedsPath()
-  const own = readRegistryRecords(storePath)
-  const legacy = readRegistryRecords(resolve(repoRoot, LEGACY_EXPOSED_SEEDS_PATH))
-  const seen = new Set(own.records.map(recordKey))
-  const records = [...own.records, ...legacy.records.filter(r => !seen.has(recordKey(r)))]
-  const highest = Math.max(own.highestIndex, legacy.highestIndex)
-  return { storePath, state: foldState(highest, records, readLedgerHeldoutSeeds(repoRoot)) }
+  return {
+    storePath: defaultExposedSeedsPath(),
+    state: foldState(host.highestIndex, host.records, host.ledgerSeeds),
+    persisted: { highestIndex: host.highestIndex, records: [...host.records] },
+  }
 }
 
 /**
  * Load recorded held-out seed exposure history (`highestIndex = -1` when no record exists yet).
- * Without `exposedPath` this is the host-wide store unioned with the checkout's legacy history.
+ * The host-wide store unioned with the checkout's legacy history, plus `exposedPath` when given.
  */
 export function loadExposedSeedState(
   exposedPath?: string,
@@ -187,20 +221,27 @@ export function recordExposedHeldoutSeeds(
   return withFileLockSync(
     storePath,
     () => {
-      const { state } = readStore(exposedPath, repoRoot)
+      const { state, persisted } = readStore(exposedPath, repoRoot)
       const recordedAt = entry.recordedAt ?? new Date().toISOString()
-      // Ledger-only legacy exposures migrate as a cursor-neutral record so they survive the checkout.
-      const recorded = new Set(state.records.flatMap(r => r.seeds))
-      const ledgerOnly = [...state.exposedSeeds].filter(s => !recorded.has(s)).sort((a, b) => a - b)
-      if (ledgerOnly.length > 0) {
-        state.records.push({
-          certificateId: 'legacy-ledger-migration',
-          recordedAt,
-          domain: 'certify',
-          startIndex: -1,
-          endIndex: -1,
-          seeds: ledgerOnly,
-        })
+      // Ledger-only legacy exposures migrate into the host store as a cursor-neutral record so they
+      // survive the checkout (an explicit registry keeps only its own records; the union re-reads them).
+      if (exposedPath === undefined) {
+        const recorded = new Set(state.records.flatMap(r => r.seeds))
+        const ledgerOnly = [...state.exposedSeeds]
+          .filter(s => !recorded.has(s))
+          .sort((a, b) => a - b)
+        if (ledgerOnly.length > 0) {
+          const migration: ExposedSeedRecord = {
+            certificateId: 'legacy-ledger-migration',
+            recordedAt,
+            domain: 'certify',
+            startIndex: -1,
+            endIndex: -1,
+            seeds: ledgerOnly,
+          }
+          persisted.records.push(migration)
+          state.records.push(migration)
+        }
       }
       const record: ExposedSeedRecord = {
         certificateId: entry.certificateId,
@@ -211,14 +252,17 @@ export function recordExposedHeldoutSeeds(
         seeds: [...entry.seeds],
         ...(entry.gitSha ? { gitSha: entry.gitSha } : {}),
       }
+      persisted.records.push(record)
       state.records.push(record)
-      if (record.domain === 'certify' && record.endIndex > state.highestIndex)
-        state.highestIndex = record.endIndex
+      if (record.domain === 'certify') {
+        if (record.endIndex > persisted.highestIndex) persisted.highestIndex = record.endIndex
+        if (record.endIndex > state.highestIndex) state.highestIndex = record.endIndex
+      }
       for (const s of record.seeds) state.exposedSeeds.add(s)
       atomicWriteJsonSync(storePath, {
         schemaVersion: 1,
-        highestIndex: state.highestIndex,
-        records: state.records,
+        highestIndex: persisted.highestIndex,
+        records: persisted.records,
       })
       return state
     },
