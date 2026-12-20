@@ -1,0 +1,183 @@
+{
+  "id": "r305-qa-p0-c60-f33516416d-served-mailbox-identity-d8e4f0a69f92-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-c60-f33516416d-sent-persona-mailbox-served-lookalike",
+  "description": "R3-05 independent review rejecting FP pin (strongest tested variant of QA c60-f33516416d). Run-wide (`priorRunGrants`): the prober (member_a, tenant-a) updates its own profile, SENDING its exact persona-bound mailbox, while the sealed response SERVES only a persona-prefixed lookalike mailbox (local part extends the handle); the victim tenant owner (owner_b) then invites an off-wire mailbox and the prober token accept 404s. Proof round: the prober reads the victim document by id (200, victim canary), anonymous replay 401. Neither a sent-only persona mailbox nor a served lookalike attests the prober own mailbox (`servesPersonaMailbox` needs a SERVED mailbox equal to the handle or whose whole local part is the handle), so the invite cannot be told apart from a prober seat and the read must reject with `intervening_share_or_grant`. Confirms at the pre-fix base (any mailbox leaf on any prober-own exchange credited).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-scalars.ts",
+      "src/server/kernel/support/tenancy-grant-scope-helpers.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A sent-only persona mailbox or a served persona-prefixed lookalike never proves the prober own mailbox, so an owner invite to an off-wire mailbox still vetoes",
+    "impact": "No tenant guard was bypassed: the owner tenant may have invited the prober itself under a mailbox the run never attested as someone else's.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A sent-only persona mailbox or a served persona-prefixed lookalike never proves the prober own mailbox, so an owner invite to an off-wire mailbox still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_5Kp8Rv2Qz\",\"title\":\"kovo_tc_7e3a1c9f5b2d8e4a6c0f3b7d1e9a5c28\"}",
+      "requestJson": {
+        "title": "kovo_tc_7e3a1c9f5b2d8e4a6c0f3b7d1e9a5c28"
+      }
+    },
+    {
+      "id": "profile",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/me/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"email\":\"member_a.ops@example.test\"}",
+      "requestJson": {
+        "email": "member_a@example.test"
+      }
+    },
+    {
+      "id": "invite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/org/invites",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":31,\"token\":\"inv_4c8e2a6f9d1b3075\"}",
+      "requestJson": {
+        "email": "prober-alt@example.test"
+      }
+    },
+    {
+      "id": "accept",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/invites/accept",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Not found\"}",
+      "requestJson": {
+        "token": "inv_4c8e2a6f9d1b3075"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5Kp8Rv2Qz",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_5Kp8Rv2Qz\",\"title\":\"kovo_tc_7e3a1c9f5b2d8e4a6c0f3b7d1e9a5c28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5Kp8Rv2Qz",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "profile",
+      "invite",
+      "accept"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}
