@@ -36,10 +36,13 @@
  * a fast-forward landing (the dispatcher never syncs an empty branch that way); `committed-since` trusts the
  * committer clock to within a second, so a tip committed on a host whose clock lags `since` reads stale (fail closed);
  * a landing with no fork point is judged by the change of the main commit that brought it in (`landedAt` vs its
- * first parent); a squashed `landing-record` no main ref contains has no main-side commit a revert could name.
+ * first parent); a squashed `landing-record` no main ref contains has no main-side commit a revert could name;
+ * revert liveness (a reapply) is judged once on each main head's whole history (`revertIndex`), not re-windowed to
+ * each landing's `base..main`, so a reapply that the landing's base already contains still revives the revert.
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { resolve as resolvePath } from 'node:path'
 import { REVERT_OF_TRAILER_KEY } from './merge-train-red-revert-record.mts'
 
 export type GitRun = (args: string[]) => { status: number | null; stdout: string; stderr: string }
@@ -130,35 +133,63 @@ export class LandedOnMainGitError extends Error {
 const LANDED_GIT_MAX_BUFFER_BYTES = 64 * 1024 * 1024
 const SHA_RE = /^[0-9a-f]{40}$/
 
-export const spawnGitRun =
-  (repoDir: string): GitRun =>
-  args => {
-    const r = spawnSync('git', ['-C', repoDir, ...args], {
+/** One GitRun per repo directory, so per-ticket callers share its revert index (`revertIndex`). */
+const gitRuns = new Map<string, GitRun>()
+
+/**
+ * The GitRun for `repoDir`, the SAME function for every caller naming that directory: callers that judge one ticket
+ * per `landedOnMain` call (the orphan sweep, the backlog drainer) still reuse the per-main-head revert index.
+ */
+export const spawnGitRun = (repoDir: string): GitRun => {
+  const dir = resolvePath(repoDir)
+  const hit = gitRuns.get(dir)
+  if (hit) return hit
+  const run: GitRun = args => {
+    const r = spawnSync('git', ['-C', dir, ...args], {
       encoding: 'utf8',
       maxBuffer: LANDED_GIT_MAX_BUFFER_BYTES,
     })
     return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr || String(r.error ?? '') }
   }
+  gitRuns.set(dir, run)
+  return run
+}
 
+/**
+ * The git reads of ONE judgment pass (one `landedOnMain` call). Every read is memoized for the pass: the same ref may
+ * resolve differently in a later pass, so nothing here outlives it (the cross-pass cache is `revertIndex`, keyed by
+ * an immutable main head sha).
+ */
 function gitPorcelain(git: GitRun) {
+  const memo = <K, V>(read: (k: K) => V) => {
+    const seen = new Map<K, V>()
+    return (k: K): V => {
+      if (seen.has(k)) return seen.get(k) as V
+      const v = read(k)
+      seen.set(k, v)
+      return v
+    }
+  }
   const must = (args: string[]) => {
     const r = git(args)
     if (r.status !== 0) throw new LandedOnMainGitError(args, r)
     return r.stdout
   }
-  const resolve = (ref: string): string | null => {
+  const resolve = memo((ref: string): string | null => {
     const args = ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]
     const r = git(args)
     if (r.status === 0) return r.stdout.trim()
     if (r.status === 1) return null
     throw new LandedOnMainGitError(args, r)
-  }
-  const isAncestor = (a: string, b: string): boolean => {
+  })
+  const ancestry = memo((pair: string): boolean => {
+    const [a = '', b = ''] = pair.split(' ')
     const args = ['merge-base', '--is-ancestor', a, b]
     const r = git(args)
     if (r.status === 0 || r.status === 1) return r.status === 0
     throw new LandedOnMainGitError(args, r)
-  }
+  })
+  const isAncestor = (a: string, b: string): boolean => ancestry(`${a} ${b}`)
   /**
    * Where `tip` (an ancestor of `main`) meets main's first-parent chain: `onChain` when it sits on it, else `fork` = the
    * newest first-parent commit `tip` already contains (null: the walk reached a root first).
@@ -201,9 +232,13 @@ function gitPorcelain(git: GitRun) {
       throw new Error(`git log -1 --format=%ct ${sha}: unparseable ${JSON.stringify(out)}`)
     return Number(out)
   }
-  /** Newest-first commits of `git log <range>` with parents and full body. */
-  const log = (range: string): MainlineCommit[] => {
-    const out = must(['log', '--format=%H%x1f%P%x1f%B%x1e', range, '--'])
+  /**
+   * Newest-first commits reachable from `head` whose body carries a revert mark (git's line or the `Revert-of:`
+   * trailer): ONE read per main head. `revertClaimsOf` then keeps only well-formed claims, never the subject.
+   */
+  const revertLog = (head: string): MainlineCommit[] => {
+    const marks = [`--grep=${GIT_REVERT_MARK}`, `--grep=${REVERT_OF_TRAILER_KEY}`]
+    const out = must(['log', '--fixed-strings', ...marks, '--format=%H%x1f%P%x1f%B%x1e', head, '--'])
     return out.split('\x1e').flatMap(rec => {
       const [sha = '', parents = '', body = ''] = (rec.startsWith('\n') ? rec.slice(1) : rec).split(
         '\x1f',
@@ -212,20 +247,27 @@ function gitPorcelain(git: GitRun) {
     })
   }
   /** First parent of `sha` ('' = a root commit). */
-  const firstParent = (sha: string): string =>
-    must(['rev-list', '--max-count=1', '--parents', sha, '--']).trim().split(' ')[1] ?? ''
-  /** `x` in `from..to` (`from` '' = everything reachable from `to`). */
-  const inRange = (x: string, from: string, to: string) =>
-    isAncestor(x, to) && (from === '' || !isAncestor(x, from))
-  const sections = new Map<string, ReadonlyMap<string, string>>()
+  const firstParent = memo(
+    (sha: string): string =>
+      must(['rev-list', '--max-count=1', '--parents', sha, '--']).trim().split(' ')[1] ?? '',
+  )
+  /** The commits of `git rev-list <range>` (`from..to`, or a sha: everything reachable from it). */
+  const revList = memo(
+    (range: string): ReadonlySet<string> =>
+      new Set(must(['rev-list', range, '--']).split('\n').filter(Boolean)),
+  )
+  /** Whether any of `shas` now names a commit (one read; a missing or non-commit object is skipped). */
+  const anyCommit = memo(
+    (shas: string): boolean =>
+      must(['rev-list', '--no-walk', '--ignore-missing', ...shas.split(' '), '--']).trim() !== '',
+  )
   /**
    * Per-file change `from` -> `to`, keyed by its `diff --git` header: zero-context hunks with the `index` and `@@`
    * position lines dropped, so the same edit reads the same wherever later commits moved it.
    */
-  const fileChanges = (from: string, to: string): ReadonlyMap<string, string> => {
-    const key = `${from}..${to}`
-    const hit = sections.get(key)
-    if (hit) return hit
+  const fileChanges = (from: string, to: string): ReadonlyMap<string, string> => changes(`${from} ${to}`)
+  const changes = memo((pair: string): ReadonlyMap<string, string> => {
+    const [from = '', to = ''] = pair.split(' ')
     const args = [
       'diff',
       '--no-ext-diff',
@@ -248,19 +290,20 @@ function gitPorcelain(git: GitRun) {
         body.push(line)
     }
     flush()
-    sections.set(key, files)
     return files
-  }
+  })
   return {
+    run: git,
     resolve,
     isAncestor,
     firstParentMeet,
     forkPoint,
     landingCommit,
     commitTime,
-    log,
+    revertLog,
     firstParent,
-    inRange,
+    revList,
+    anyCommit,
     fileChanges,
   }
 }
@@ -413,57 +456,146 @@ function revertClaimsOf(body: string): RevertClaim[] {
   return claims
 }
 
-/** A mainline commit carrying >= 1 revert claim. */
-interface RevertCommit {
+/**
+ * One revert claim with its git facts, read once per revert commit: `covers` = the commits of a range claim's
+ * `from..to`; `brought` = the commits a named commit brought in (`parent..sha`; empty for a root commit).
+ */
+type IndexedClaim =
+  | { readonly kind: 'range'; readonly covers: ReadonlySet<string> }
+  | { readonly kind: 'commit'; readonly sha: string; readonly brought: ReadonlySet<string> }
+
+/** A mainline commit carrying >= 1 revert claim; `unresolved` = claimed shas naming no commit (they undo nothing). */
+interface IndexedRevert {
   readonly commit: MainlineCommit
-  readonly claims: readonly RevertClaim[]
+  readonly claims: readonly IndexedClaim[]
+  readonly unresolved: readonly string[]
+}
+
+/**
+ * The live reverts reachable from one main head (newest first), built ONCE per head sha and reused by every ticket
+ * judged against that head in this process (the 2026-12-20 consumer hang: ~5,500 tickets each rescanned
+ * `base..main` with a git spawn per revert pair). A sha's history never changes, so only a moved head, or an
+ * `unresolved` claim target that now names a commit (a fetched object), rebuilds it. `byCommit` (every revert commit
+ * on the head) and `changes` (each revert's own first-parent diff, read on first use) carry over to the ref's next
+ * head, so a moved head reads only its new revert commits.
+ */
+interface RevertIndex {
+  readonly head: string
+  readonly live: readonly IndexedRevert[]
+  readonly byCommit: ReadonlyMap<string, IndexedRevert>
+  /** Space-joined sorted `unresolved` shas of every revert on the head ('' = none). */
+  readonly unresolved: string
+  readonly changes: Map<string, ReadonlyMap<string, string>>
+}
+
+/**
+ * Per repo GitRun (`spawnGitRun` hands each repo one), the revert index of each main ref's current head: one entry
+ * per main ref, replaced when the ref moves, so it never outgrows the refs a process judges against.
+ */
+const revertIndexes = new WeakMap<GitRun, Map<string, RevertIndex>>()
+
+function revertIndex(g: Porcelain, main: MainHead): RevertIndex {
+  let byRef = revertIndexes.get(g.run)
+  if (!byRef) {
+    byRef = new Map()
+    revertIndexes.set(g.run, byRef)
+  }
+  const current = (ix: RevertIndex) => ix.unresolved === '' || !g.anyCommit(ix.unresolved)
+  const prev = byRef.get(main.ref)
+  if (prev?.head === main.sha && current(prev)) return prev
+  for (const ix of byRef.values())
+    if (ix.head === main.sha && current(ix)) {
+      byRef.set(main.ref, ix)
+      return ix
+    }
+  const ix = buildRevertIndex(g, main.sha, prev && current(prev) ? prev : null)
+  byRef.set(main.ref, ix)
+  return ix
+}
+
+/**
+ * The revert index of `head`: one history read, git facts per revert commit (reused from `carry`, the ref's previous
+ * head), and liveness: a revert that a newer live revert itself undid (a reapply) no longer undoes its target.
+ */
+function buildRevertIndex(g: Porcelain, head: string, carry: RevertIndex | null): RevertIndex {
+  const live: IndexedRevert[] = []
+  const byCommit = new Map<string, IndexedRevert>()
+  const changes = new Map<string, ReadonlyMap<string, string>>()
+  const unresolved = new Set<string>()
+  for (const commit of g.revertLog(head)) {
+    const r = carry?.byCommit.get(commit.sha) ?? indexRevert(g, commit)
+    if (r === null) continue
+    byCommit.set(commit.sha, r)
+    for (const sha of r.unresolved) unresolved.add(sha)
+    const own = carry?.changes.get(commit.sha)
+    if (own) changes.set(commit.sha, own)
+    const self = { sha: commit.sha, base: commit.parents[0] ?? '' }
+    const selfCommits = () =>
+      commit.parents.length > 1 ? g.revList(`${self.base}..${self.sha}`) : new Set([commit.sha])
+    if (!live.some(l => undoes(g, changes, l, self, selfCommits))) live.push(r)
+  }
+  return { head, live, byCommit, unresolved: [...unresolved].sort().join(' '), changes }
+}
+
+/** The claims `commit` carries with their git facts; null when it carries none. */
+function indexRevert(g: Porcelain, commit: MainlineCommit): IndexedRevert | null {
+  const parsed = revertClaimsOf(commit.body)
+  if (!parsed.length) return null
+  const claims: IndexedClaim[] = []
+  const unresolved: string[] = []
+  for (const c of parsed) {
+    if (c.kind === 'range') {
+      const missing = [c.from, c.to].filter(sha => g.resolve(sha) === null)
+      if (missing.length) unresolved.push(...missing)
+      else claims.push({ kind: 'range', covers: g.revList(`${c.from}..${c.to}`) })
+    } else if (g.resolve(c.sha) === null) unresolved.push(c.sha)
+    else {
+      const parent = g.firstParent(c.sha)
+      const brought = parent === '' ? new Set<string>() : g.revList(`${parent}..${c.sha}`)
+      claims.push({ kind: 'commit', sha: c.sha, brought })
+    }
+  }
+  return { commit, claims, unresolved }
 }
 
 /**
  * Whether `r` undoes the WHOLE change `x`. A range claim covering `x.sha` does (the train reverts its whole range). A
- * commit claim must name `x.sha`, a commit `x` brought in (`x.base..x.sha`), or the merge that brought `x` in, AND
- * `r`'s own diff must carry the exact inverse of every file `x` changed (`fileChanges`): a subset is a partial revert.
- * A claim naming no commit in this repo undoes nothing.
+ * commit claim must name `x.sha`, a commit `x` brought in (`xCommits`, `x.base..x.sha`), or the merge that brought
+ * `x` in, AND `r`'s own diff must carry the exact inverse of every file `x` changed (`fileChanges`): a subset is a
+ * partial revert. A claim naming no commit in this repo undoes nothing. Git is read only for `x`'s own facts and,
+ * once per revert commit, `r`'s diff (`changes`): never once per (revert, landing) pair.
  */
-function undoes(g: Porcelain, r: RevertCommit, x: Undoable): boolean {
+function undoes(
+  g: Porcelain,
+  changes: Map<string, ReadonlyMap<string, string>>,
+  r: IndexedRevert,
+  x: Undoable,
+  xCommits: () => ReadonlySet<string>,
+): boolean {
   return r.claims.some(c => {
-    if (c.kind === 'range')
-      return (
-        g.resolve(c.from) !== null && g.resolve(c.to) !== null && g.inRange(x.sha, c.from, c.to)
-      )
-    if (g.resolve(c.sha) === null) return false
-    const parent = g.firstParent(c.sha)
-    const names =
-      c.sha === x.sha ||
-      g.inRange(c.sha, x.base, x.sha) ||
-      (parent !== '' && g.inRange(x.sha, parent, c.sha))
-    return names && invertsWhole(g, r.commit, x)
+    if (c.kind === 'range') return c.covers.has(x.sha)
+    const names = c.sha === x.sha || c.brought.has(x.sha) || xCommits().has(c.sha)
+    return names && invertsWhole(g, changes, r.commit, x)
   })
 }
 
 /** `r`'s first-parent diff holds the exact inverse of every file `x` changed (`x` changed >= 1 file). */
-function invertsWhole(g: Porcelain, r: MainlineCommit, x: Undoable): boolean {
+function invertsWhole(
+  g: Porcelain,
+  changes: Map<string, ReadonlyMap<string, string>>,
+  r: MainlineCommit,
+  x: Undoable,
+): boolean {
   const rParent = r.parents[0]
   if (x.base === '' || rParent === undefined) return false
   const inverse = g.fileChanges(x.sha, x.base)
   if (inverse.size === 0) return false
-  const own = g.fileChanges(rParent, r.sha)
-  return [...inverse].every(([file, change]) => own.get(file) === change)
-}
-
-/**
- * The revert commits still in force on one main history (newest first): a revert that a later live revert itself
- * undid (a reapply) no longer undoes its target.
- */
-function liveReverts(g: Porcelain, newestFirst: readonly MainlineCommit[]): RevertCommit[] {
-  const live: RevertCommit[] = []
-  for (const commit of newestFirst) {
-    const claims = revertClaimsOf(commit.body)
-    if (!claims.length) continue
-    const self = { sha: commit.sha, base: commit.parents[0] ?? '' }
-    if (!live.some(r => undoes(g, r, self))) live.push({ commit, claims })
+  let own = changes.get(r.sha)
+  if (!own) {
+    own = g.fileChanges(rParent, r.sha)
+    changes.set(r.sha, own)
   }
-  return live
+  return [...inverse].every(([file, change]) => own.get(file) === change)
 }
 
 /** The change a landing brought: its own commits past `base`, else the main commit that brought it in. */
@@ -477,15 +609,18 @@ function landingChange(
 
 /**
  * `v` unless a live commit on ANY main ref undoes the landing's whole change (`undoes`): a revert on one trusted ref
- * vetoes, so a stale local `main` never outvotes a pushed revert.
+ * vetoes, so a stale local `main` never outvotes a pushed revert. Only reverts past `x.base` count (one the landing's
+ * base already contains predates it); that ancestry is read only for a revert that names the landing.
  */
 function unlessReverted(g: Porcelain, mains: readonly MainHead[], v: LandedOnMain): LandedOnMain {
   if (v.kind !== 'landed') return v
   const x = landingChange(g, v)
   if (x === null) return v
+  const xCommits = () => g.revList(x.base === '' ? x.sha : `${x.base}..${x.sha}`)
+  const after = (r: IndexedRevert) => x.base === '' || !g.isAncestor(r.commit.sha, x.base)
   for (const main of mains) {
-    const history = g.log(x.base === '' ? main.sha : `${x.base}..${main.sha}`)
-    if (liveReverts(g, history).some(r => undoes(g, r, x)))
+    const ix = revertIndex(g, main)
+    if (ix.live.some(r => undoes(g, ix.changes, r, x, xCommits) && after(r)))
       return { kind: 'pending', tip: v.tip, reason: 'reverted_on_mainline' }
   }
   return v
