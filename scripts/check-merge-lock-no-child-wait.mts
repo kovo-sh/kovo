@@ -154,7 +154,12 @@ function peel(expr: ts.Expression): ts.Expression {
 function returnsPromise(fn: Callable): boolean {
   if (ts.getModifiers(fn)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword)) return true
   const ret = fn.type ?? ts.getJSDocReturnType(fn)
-  if (ret && ts.isTypeReferenceNode(ret) && ts.isIdentifier(ret.typeName) && ret.typeName.text === 'Promise')
+  if (
+    ret &&
+    ts.isTypeReferenceNode(ret) &&
+    ts.isIdentifier(ret.typeName) &&
+    ret.typeName.text === 'Promise'
+  )
     return true
   return returnedExpressions(fn).some(r => {
     const e = unwrapExpression(r)
@@ -357,7 +362,8 @@ function checkMergeLockNoChildWait(root: string): {
     if (seen.has(e)) return false
     seen.add(e)
     if (ts.isCallExpression(e)) return isAcquireCall(e)
-    if (ts.isConditionalExpression(e)) return yieldsLock(e.whenTrue, seen) || yieldsLock(e.whenFalse, seen)
+    if (ts.isConditionalExpression(e))
+      return yieldsLock(e.whenTrue, seen) || yieldsLock(e.whenFalse, seen)
     if (ts.isBinaryExpression(e)) return yieldsLock(e.left, seen) || yieldsLock(e.right, seen)
     if (!ts.isIdentifier(e)) return false
     return (symbolOf(e)?.declarations ?? []).some(
@@ -378,7 +384,7 @@ function checkMergeLockNoChildWait(root: string): {
   }
   for (const sf of ours) collectSites(sf)
   const acquireCalls = new Set<ts.CallExpression>()
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false
     for (const name of [...names])
       for (const call of callsNamed.get(name) ?? []) {
@@ -390,20 +396,23 @@ function checkMergeLockNoChildWait(root: string): {
           acquirers.add(fn)
           const n = nameOf(fn)
           if (n) addName(n)
-          if (n && (ts.isPropertyAssignment(fn.parent) || ts.isMethodDeclaration(fn))) carrierProps.add(n)
+          if (n && (ts.isPropertyAssignment(fn.parent) || ts.isMethodDeclaration(fn)))
+            carrierProps.add(n)
         }
       }
     for (const site of sites) {
       if (carrierDecls.has(site as ts.Declaration)) continue
       const named = (site as { name?: ts.Node }).name
-      const text = named && (ts.isIdentifier(named) || ts.isStringLiteral(named)) ? named.text : undefined
+      const text =
+        named && (ts.isIdentifier(named) || ts.isStringLiteral(named)) ? named.text : undefined
       if (!text) continue
       let carries = false
       if (ts.isShorthandPropertyAssignment(site)) {
         carries = names.has(text) && callablesOf(site.name).some(f => acquirers.has(f))
       } else if (ts.isBindingElement(site) && !site.initializer) {
         // `const { acquireLock } = deps`: destructuring a carrier property
-        const key = site.propertyName && ts.isIdentifier(site.propertyName) ? site.propertyName.text : text
+        const key =
+          site.propertyName && ts.isIdentifier(site.propertyName) ? site.propertyName.text : text
         carries = ts.isObjectBindingPattern(site.parent) && carrierProps.has(key)
       } else {
         const init = (site as { initializer?: ts.Expression }).initializer
@@ -413,7 +422,8 @@ function checkMergeLockNoChildWait(root: string): {
       grew = true
       addName(text)
       carrierDecls.add(site as ts.Declaration) // settled: skipped on the next round
-      if (ts.isPropertyAssignment(site) || ts.isShorthandPropertyAssignment(site)) carrierProps.add(text)
+      if (ts.isPropertyAssignment(site) || ts.isShorthandPropertyAssignment(site))
+        carrierProps.add(text)
     }
   }
   for (const call of acquireCalls) {
@@ -429,7 +439,11 @@ function checkMergeLockNoChildWait(root: string): {
         : ts.isNamespaceImport(d)
           ? d.parent.parent
           : undefined
-      return !!decl && ts.isStringLiteral(decl.moduleSpecifier) && CHILD_PROCESS_MODULES.has(decl.moduleSpecifier.text)
+      return (
+        !!decl &&
+        ts.isStringLiteral(decl.moduleSpecifier) &&
+        CHILD_PROCESS_MODULES.has(decl.moduleSpecifier.text)
+      )
     })
   const spawnsChild = (expr: ts.Expression, seen = new Set<ts.Node>()): boolean => {
     const e = peel(expr)
@@ -444,7 +458,8 @@ function checkMergeLockNoChildWait(root: string): {
         childProcessImport(callee.expression)
       )
     }
-    if (ts.isConditionalExpression(e)) return spawnsChild(e.whenTrue, seen) || spawnsChild(e.whenFalse, seen)
+    if (ts.isConditionalExpression(e))
+      return spawnsChild(e.whenTrue, seen) || spawnsChild(e.whenFalse, seen)
     if (!ts.isIdentifier(e)) return false
     return (checker.getSymbolAtLocation(e)?.declarations ?? []).some(
       d => ts.isVariableDeclaration(d) && !!d.initializer && spawnsChild(d.initializer, seen),

@@ -17,7 +17,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CHECK = join(ROOT, 'scripts/check-merge-lock-no-child-wait.mts')
 
 const LOCK = 'export function acquireMergeLock(dir) { return { dir } }\n'
-const QUEUE = 'export function acquireQueueLock(path, wait) { return { path, wait, release() {} } }\n'
+const QUEUE =
+  'export function acquireQueueLock(path, wait) { return { path, wait, release() {} } }\n'
 
 function fixture(t: TestContext, files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'merge-lock-roots-'))
