@@ -210,6 +210,43 @@ describe('shrink-only ceilings vs --base', () => {
     assert.ok(!r.stderr.includes('src/gone.ts'), r.stderr)
   })
 
+  it('a ROUTE_BRANCH_DEBT tuple absent at the base fails closed; shrinking or deleting one passes', t => {
+    const NEW_TUPLE =
+      "  ['src/server/verify/replay/kis-causal-capsule.ts', 'switch_case_arms', 17],\n"
+    const added = tempRoot(t)
+    // The base lacks a tuple the working tree carries: a file's implicit ceiling 0 raised to 17.
+    commitBase(added, (rel, text) => {
+      if (rel.endsWith('check-zero-contention-registries.ts')) return text
+      assert.ok(text.includes(NEW_TUPLE), 'fixture tuple missing from ROUTE_BRANCH_DEBT')
+      return text.replace(NEW_TUPLE, '')
+    })
+    const r = run(['--root', added, '--base', 'main'])
+    assert.equal(r.status, 1, r.stdout)
+    assert.ok(
+      r.stderr.includes(
+        'ROUTE_BRANCH_DEBT: new debt tuple switch_case_arms:src/server/verify/replay/kis-causal-capsule.ts ' +
+          '(ceiling 17) is absent at main',
+      ),
+      r.stderr,
+    )
+
+    // Clean twin: the base carries a higher ceiling and an extra tuple; the tree shrinks one and deletes the other.
+    const shrunk = tempRoot(t)
+    commitBase(shrunk, (rel, text) =>
+      rel.endsWith('check-zero-contention-registries.ts')
+        ? text
+        : text
+            .replace("'switch_case_arms', 17],", "'switch_case_arms', 18],")
+            .replace(
+              'export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [',
+              "export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [\n  ['src/gone.ts', 'switch_case_arms', 3],",
+            ),
+    )
+    const ok = run(['--root', shrunk, '--base', 'main'])
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.ok(ok.stdout.includes('ok   ceilings shrink-only vs main'), ok.stdout)
+  })
+
   it('an unresolvable base fails closed', t => {
     const root = tempRoot(t)
     commitBase(root, (_rel, text) => text)

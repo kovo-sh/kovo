@@ -11,7 +11,8 @@
  * Both tables are parsed with the TypeScript parser, from the working tree (every element must be a literal entry, so
  * a later base can always be diffed) and from `git show <base>:<file>`. Against the base a ceiling may only go down:
  * raising one, or dropping a registry entry, fails closed; dropping a branch-debt tuple tightens it to the implicit
- * ceiling and passes. An unresolvable base fails closed; a base without a table is its bootstrap landing; base entries
+ * ceiling and passes, while adding a branch-debt tuple absent at the base (a file's implicit ceiling raised to N, or a
+ * file re-keyed under another kind) fails closed: the debt table admits zero new tuples. An unresolvable base fails closed; a base without a table is its bootstrap landing; base entries
  * that are not literal (a pre-literal base) are listed as not diffed.
  */
 import { spawnSync } from 'node:child_process'
@@ -186,7 +187,7 @@ export function diffCeilingsAgainstBase(
   base: string | null,
 ): CeilingDiff {
   const tables = [REGISTRY_TABLE, BRANCH_DEBT_TABLE]
-  const current = new Map<string, CeilingEntry>()
+  const current = new Map<string, Map<string, CeilingEntry>>()
   const treeErrors: string[] = []
   for (const table of tables) {
     const path = join(selfRoot, table.file)
@@ -200,7 +201,7 @@ export function diffCeilingsAgainstBase(
         `${table.file}: \`${table.name}\` element(s) ${parsed.opaque.join(', ')} are not literal entries ` +
           '(a literal `id` / `kind` / `ceiling`, or a `[file, kind, ceiling]` tuple); inline them so --base can diff them',
       )
-    else for (const e of parsed.entries) current.set(e.key, e)
+    else current.set(table.name, new Map(parsed.entries.map(e => [e.key, e])))
   }
   if (treeErrors.length > 0) return { kind: 'invalid_tree', errors: treeErrors }
   if (base === null) return { kind: 'no_base' }
@@ -230,8 +231,18 @@ export function diffCeilingsAgainstBase(
       continue
     }
     for (const i of parsed.opaque) undiffed.push(`${table.name}[${i}]`)
+    const now = current.get(table.name)
+    if (now === undefined) throw new Error(`unparsed working-tree table ${table.name}`)
+    const atBase = new Set(parsed.entries.map(e => e.key))
+    for (const after of now.values()) {
+      if (after.droppable && !atBase.has(after.key))
+        errors.push(
+          `${table.name}: new debt tuple ${after.key} (ceiling ${after.ceiling}) is absent at ${base}; ` +
+            'the debt table admits zero new tuples (move the behavior onto its per-item row / module instead)',
+        )
+    }
     for (const before of parsed.entries) {
-      const after = current.get(before.key)
+      const after = now.get(before.key)
       if (after === undefined) {
         if (!before.droppable)
           errors.push(
