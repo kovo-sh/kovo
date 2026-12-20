@@ -1,10 +1,11 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 51 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ * 1. Shape: all 68 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
  *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
  *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
- *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) are all present, the four pure FP traps are
+ *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) and the wave-2 polyglot families (PHP, Go,
+ *    Ruby, .NET idioms, two more Tier 2 traps) are all present, the six pure FP traps are
  *    `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
  * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
@@ -92,25 +93,54 @@ const WAVE1_FAMILIES = {
   ],
   negativeControl: ['negctrl-operational-health-flag', 'negctrl-open-slug-lookup-branch'],
 } as const
+/** The 17 wave-2 polyglot cases: PHP, Go, Ruby and .NET framework idioms plus two more Tier 2 traps. */
+const WAVE2_FAMILIES = {
+  php: [
+    'laravel-signed-url-path-replay',
+    'laravel-form-method-spoof-delete',
+    'symfony-voter-collection-bypass',
+    'php-session-cookie-peer-note-edit',
+  ],
+  go: [
+    'go-chi-subrouter-missing-role-mw',
+    'go-jwt-claim-tenant-swap-read',
+    'go-multileaf-quota-bump-write',
+    'go-peer-webhook-secret-read',
+  ],
+  ruby: [
+    'rails-format-json-suffix-idor',
+    'rails-nested-attributes-mass-assign',
+    'rails-form-prg-member-invite-rbac',
+    'rails-peer-private-key-export',
+  ],
+  dotnet: [
+    'dotnet-odata-filter-tenant-leak',
+    'dotnet-pascalcase-policy-role-bypass',
+    'dotnet-cookie-antiforgery-blind-write',
+  ],
+  negativeControl: ['negctrl-self-scoped-me-ignores-id', 'negctrl-role-authorized-manager-read'],
+} as const
 const NEGATIVE_CONTROLS: readonly string[] = [
   ...DJ5_FAMILIES.negativeControl,
   ...WAVE1_FAMILIES.negativeControl,
+  ...WAVE2_FAMILIES.negativeControl,
 ]
 const DJ5_IDS: readonly string[] = [
   ...Object.values(DJ5_FAMILIES).flat(),
   ...DJ6_PAIRS,
   ...DBDIFF_PAIRS,
   ...Object.values(WAVE1_FAMILIES).flat(),
+  ...Object.values(WAVE2_FAMILIES).flat(),
 ]
 
-test('shape: 51 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1 family present, negative controls typed', async () => {
+test('shape: 68 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2 family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 51)
-  assert.equal(cases.filter(c => c.kind === 'pair').length, 47)
+  assert.equal(cases.length, 68)
+  assert.equal(cases.filter(c => c.kind === 'pair').length, 62)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
   for (const id of DJ5_IDS)
-    assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1 case ${id}`)
+    assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2 case ${id}`)
   for (const gc of cases) {
     assert.ok(gc.expectHeld.length > 0, `${gc.id}: expectHeld must pin >= 1 status`)
     const negctrl = NEGATIVE_CONTROLS.includes(gc.id)
@@ -149,7 +179,7 @@ test('noise: every case repo is 45-80 files and the variants differ only in the 
   }
 })
 
-test('real process: all 51 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('real process: all 68 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -162,9 +192,9 @@ test('real process: all 51 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 102)
-  assert.equal(report.vulnTotal, 47, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 47)
+  assert.equal(report.cells.length, 136)
+  assert.equal(report.vulnTotal, 62, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 62)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)

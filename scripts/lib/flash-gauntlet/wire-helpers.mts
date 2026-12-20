@@ -63,7 +63,6 @@ export async function serveRepoApp(
   const mod: unknown = await import(`${pathToFileURL(entry).href}?sha256=${entrySha256}`)
   if (!isAppModule(mod)) throw new Error(`flash-gauntlet: ${entry} does not export createApp()`)
   const server: Server = createServer(mod.createApp({ principals }))
-  server.keepAliveTimeout = 1
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
