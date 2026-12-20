@@ -5,6 +5,7 @@
  * (`settleRbacVerdict`); the first stage to reject settles the verdict, and the prior-run grant veto reads every
  * settled verdict.
  */
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { latticeRoleOrder, roleOrderLattice } from '../support/lattice-role-order.ts'
 import { sealWireRoleOrderDominance } from '../causal/adapters/rbac-role-order-sealer.ts'
@@ -174,7 +175,7 @@ function actorRoleOrder(
   const rank = (lo: string, hi: string) =>
     dom(lo, hi) &&
     assessCapabilityDominance(
-      (roleLat ??= roleOrderLattice(prior, pf.pathAndQuery)),
+      (roleLat ??= roleOrderLattice(prior, pf.pathAndQuery, sealFactCustodyView(graph.exchanges))),
       tenant,
       lo,
       hi,
