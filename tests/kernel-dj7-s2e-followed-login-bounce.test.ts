@@ -546,11 +546,7 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
     for (const target of ['/admin/login', '/en/123/789-login/']) {
       const w = world(pool(bounce(target), landing(LOGIN, { path: target })))
       assert.equal(w.fact('denied').isReadOperation, false)
-      assert.deepEqual(
-        anonReplayRefusal(armOf(w), DENIED, false),
-        VIA_LANDING('landing#4'),
-        target,
-      )
+      assert.deepEqual(anonReplayRefusal(armOf(w), DENIED, false), VIA_LANDING('landing#4'), target)
     }
   })
 
@@ -626,10 +622,7 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
     assert.equal(anonIdentityOf(armOf(w)), 'guest_bound')
     assert.deepEqual(anonReplayRefusal(armOf(w), DENIED, false), VIA_LANDING('landing#4'))
     // A guest POST state arm still needs the state witness: the followed bounce credits only a READ state arm.
-    assert.deepEqual(
-      anonReplayRefusal(armOf(w), stateScope(w.fact('denied')), false),
-      NOT_REFUSED,
-    )
+    assert.deepEqual(anonReplayRefusal(armOf(w), stateScope(w.fact('denied')), false), NOT_REFUSED)
     // The same guest arm in a graph that never followed the bounce (no landing recorded) earns no credit, and
     // pmr-210d3d4f2a8d: a guest arm's failed followed reading names its own typed gap.
     assert.deepEqual(anonReplayRefusal(armOf(world(pool(g))), DENIED, false), {
@@ -656,7 +649,10 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
       assert.deepEqual(anonReplayRefusal(armOf(w), scope, false), NOT_REFUSED, scope.kind)
     // A graph carrying no followed bounce changes nothing either (401 stays the HEAD reading).
     const u = world(pool({ ...bounce('/admin/login'), status: 401, headers: JSONH }))
-    assert.deepEqual(anonReplayRefusal(armOf(u), DENIED, false), { kind: 'refused', basis: 'status' })
+    assert.deepEqual(anonReplayRefusal(armOf(u), DENIED, false), {
+      kind: 'refused',
+      basis: 'status',
+    })
     // pmr-76a4ff907d03: no caller can build a graph-less arm, so no oracle reads the same arm differently.
     void (() =>
       // @ts-expect-error the sealed fact graph is a required AnonReplayArm member
