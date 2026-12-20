@@ -15,12 +15,22 @@ import {
   validateCallerHeaders,
 } from '../src/server/boundary/transport/request-admission-headers.ts'
 import {
+  isRoundEphemeralJarSessionKey,
+  roundEphemeralJarSessionKey,
+} from '../src/server/boundary/transport/broker-jar-csrf-preflight.ts'
+import {
   BrokerWireAuthCustody,
   DERIVED_JWT_HANDLE_ADMITTED_EVENT,
+  hostWireAuthCustodyOf,
   WIRE_AUTH_ATOMS_PROJECTED_EVENT,
   projectWireAuthCustody,
   type WireAuthCustodyInput,
 } from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import {
+  roundReadbackJarSessionKey,
+  roundSessionBrokerHandle,
+} from '../src/server/broker-session-isolation.ts'
+import { sessionScopeOf } from '../src/server/core/auth/principal-binding.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
@@ -62,6 +72,9 @@ describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
       ],
     },
     nowMs: 1_700_000_000_000,
+    jar: { kind: 'other' },
+    callerAuthHeaderNames: [],
+    authMutated: false,
     vault: { kind: 'no_vault_credential' },
     ...overrides,
   })
@@ -93,6 +106,7 @@ describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
           cookieAtoms: 2,
           queryAtoms: 1,
           preRunVaultAtoms: 0,
+          guestAtoms: 0,
           minted: 1,
           cleared: 2,
         },
@@ -119,6 +133,147 @@ describe('projectWireAuthCustody: run-scoped broker HMAC atoms', () => {
     })
     assert.deepEqual(out, { wireCredentialAtoms: [], setCookieTransitions: [] })
     assert.deepEqual(events, [])
+  })
+})
+
+describe('DJ-7 S2 guest cookie provenance (jar ledger, never a cookie name)', () => {
+  const CONTROL = roundSessionBrokerHandle(roundEphemeralJarSessionKey('r1:7', 'control'))
+  const CLOSURE = roundSessionBrokerHandle(roundEphemeralJarSessionKey('r1:7', 'closure'))
+  const RUN = 'run-guest'
+  const hop = (over: Partial<WireAuthCustodyInput> = {}): WireAuthCustodyInput => ({
+    outboundHeaders: {},
+    attestedHeaderNames: [],
+    url: new URL(`${ORIGIN}/admin/login`),
+    secrets: [],
+    rawResponseHeaders: {},
+    nowMs: 1_700_000_000_000,
+    vault: { kind: 'no_vault_credential' },
+    jar: { kind: 'round_ephemeral', session: CONTROL },
+    callerAuthHeaderNames: [],
+    authMutated: false,
+    ...over,
+  })
+  const mint = (...lines: string[]) => ({ rawResponseHeaders: { 'set-cookie': lines } })
+  const guestOf = (custody: BrokerWireAuthCustody, over: Partial<WireAuthCustodyInput>) =>
+    hostWireAuthCustodyOf(projectWireAuthCustody(custody, undefined, RUN, hop(over)), null)
+      .guestAtomHmacs ?? []
+
+  test('ephemeral jar classifier: host-minted control / closure keys and their broker handles only', () => {
+    assert.equal(
+      isRoundEphemeralJarSessionKey(roundEphemeralJarSessionKey('r1:7', 'control')),
+      true,
+    )
+    assert.equal(isRoundEphemeralJarSessionKey(CONTROL), true)
+    assert.equal(isRoundEphemeralJarSessionKey(CLOSURE), true)
+    assert.notEqual(CONTROL, CLOSURE)
+    assert.match(CONTROL, /^[a-z0-9_-]{1,32}$/)
+    assert.equal(sessionScopeOf(CONTROL)?.kind, 'round_jar')
+    assert.equal(isRoundEphemeralJarSessionKey(roundSessionBrokerHandle('r1:7')), false)
+    assert.equal(isRoundEphemeralJarSessionKey(roundReadbackJarSessionKey('r1:7')), false)
+    assert.equal(isRoundEphemeralJarSessionKey('r1:7'), false)
+    assert.equal(isRoundEphemeralJarSessionKey('jar-control-zz'), false)
+    assert.equal(isRoundEphemeralJarSessionKey(undefined), false)
+  })
+
+  test('a cookie minted on a guest-only control-jar hop is an ephemeral_guest atom when it rides that jar back', () => {
+    const custody = new BrokerWireAuthCustody()
+    const events: Ev[] = []
+    const warm = projectWireAuthCustody(custody, eventStore(events), RUN, {
+      ...hop(mint('app_session=guest-1; Path=/; HttpOnly', 'XSRF-TOKEN=tok-1; Path=/')),
+    })
+    assert.equal(warm.wireCredentialAtoms.length, 0)
+    const write = projectWireAuthCustody(
+      custody,
+      eventStore(events),
+      RUN,
+      hop({ outboundHeaders: { cookie: 'app_session=guest-1; XSRF-TOKEN=tok-1' } }),
+    )
+    assert.deepEqual(
+      write.wireCredentialAtoms.map(a => a.jarOrigin),
+      ['ephemeral_guest', 'ephemeral_guest'],
+    )
+    const host = hostWireAuthCustodyOf(write, null)
+    assert.deepEqual(
+      [...(host.guestAtomHmacs ?? [])].sort(),
+      write.wireCredentialAtoms.map(a => a.valueHmac).sort(),
+    )
+    assert.equal(events.at(-1)?.detail?.guestAtoms, 2)
+    // The same value on another jar (or the closure jar) is never a guest stamp.
+    assert.deepEqual(
+      guestOf(custody, {
+        jar: { kind: 'other' },
+        outboundHeaders: { cookie: 'app_session=guest-1' },
+      }),
+      [],
+    )
+    const other = new BrokerWireAuthCustody()
+    projectWireAuthCustody(other, undefined, RUN, hop(mint('app_session=guest-1')))
+    assert.deepEqual(
+      guestOf(other, {
+        jar: { kind: 'round_ephemeral', session: CLOSURE },
+        outboundHeaders: { cookie: 'app_session=guest-1' },
+      }),
+      [],
+    )
+  })
+
+  test('a header carrier, caller auth, auth mutation or vault credential is never guest and taints its mints', () => {
+    for (const over of [
+      { outboundHeaders: { authorization: 'Bearer caller-1' } },
+      { callerAuthHeaderNames: ['authorization'] },
+      { authMutated: true },
+      {
+        vault: {
+          kind: 'persona_vault' as const,
+          personaHandle: 'alice',
+          headers: new Map([['x-session', 'v-1']]),
+          cookies: new Map<string, string>(),
+        },
+      },
+    ]) {
+      const custody = new BrokerWireAuthCustody()
+      projectWireAuthCustody(custody, undefined, RUN, hop({ ...over, ...mint('sid=minted-1') }))
+      assert.deepEqual(guestOf(custody, { outboundHeaders: { cookie: 'sid=minted-1' } }), [])
+    }
+    const custody = new BrokerWireAuthCustody()
+    projectWireAuthCustody(custody, undefined, RUN, hop(mint('sid=g-1')))
+    const mixed = projectWireAuthCustody(
+      custody,
+      undefined,
+      RUN,
+      hop({ outboundHeaders: { cookie: 'sid=g-1', authorization: 'Bearer x' } }),
+    )
+    assert.deepEqual(
+      mixed.wireCredentialAtoms.map(a => [a.carrier, a.jarOrigin]),
+      [
+        ['cookie', 'ephemeral_guest'],
+        ['header', 'other'],
+      ],
+    )
+    // The non-guest-only hop filed the cookie as principal: it never reads as guest again.
+    assert.deepEqual(guestOf(custody, { outboundHeaders: { cookie: 'sid=g-1' } }), [])
+  })
+
+  test('a principal persona value echoed by a guest Set-Cookie stays principal (persona cookie masquerade)', () => {
+    const custody = new BrokerWireAuthCustody()
+    projectWireAuthCustody(
+      custody,
+      undefined,
+      RUN,
+      hop({ jar: { kind: 'other' }, outboundHeaders: { cookie: 'app_session=alice-sess' } }),
+    )
+    projectWireAuthCustody(custody, undefined, RUN, hop(mint('app_session=alice-sess')))
+    assert.deepEqual(
+      guestOf(custody, { outboundHeaders: { cookie: 'app_session=alice-sess' } }),
+      [],
+    )
+  })
+
+  test('disposeRun releases the guest and principal ledgers with the run key', () => {
+    const custody = new BrokerWireAuthCustody()
+    projectWireAuthCustody(custody, undefined, RUN, hop(mint('sid=g-2')))
+    custody.disposeRun(RUN)
+    assert.deepEqual(guestOf(custody, { outboundHeaders: { cookie: 'sid=g-2' } }), [])
   })
 })
 

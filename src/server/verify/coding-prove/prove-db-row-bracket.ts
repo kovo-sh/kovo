@@ -404,7 +404,8 @@ function originQuiesceOf(
 /**
  * Arm the round's DB row-diff claim on `probe` (module doc): reads `s2PostProbe` (when the probe's dispatch did not)
  * and `s3Persist`, cites every round exchange strictly inside `(s0, s1)` as a control, and seals the request on the
- * round's own host axis (the prior run rides `runWide`). `not_applicable`: no bracket around this probe.
+ * round's own host axis (the prior run rides `runWide`, unstamped on that axis, with its host-attested tenant).
+ * `not_applicable`: no bracket around this probe.
  */
 export async function armDbRowDiffRequest(
   core: ProveHostCore,
@@ -459,9 +460,9 @@ export async function armDbRowDiffRequest(
   if (run.kind === 'round_unstamped')
     return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
   // The round's own hops on its host ticks (the one counter the bracket's snapshot spans share), stamped with their
-  // round persona custody (tenant / role). Prior-run hops ride `run.priorRunExchanges` on the run-wide fact-log axis,
-  // each stamped by `proveCausalRunLedger` with the tenant / role of the persona incarnation it rode; the kernel never
-  // orders them against the probe and fails closed on a credentialed hop with no attested tenant.
+  // round persona custody (tenant / role). Prior-run hops ride `run.priorRunExchanges`, each stamped by
+  // `proveCausalRunLedger` with the tenant / role of the persona incarnation it rode (sealed unstamped on the round's
+  // axis below); the kernel fails closed on a credentialed hop with no attested tenant.
   const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
   const ledger = (run.kind === 'run_window' ? run.ledger : roundLedger).map(raw => {
     const ex = byId.get(raw.exchangeId)
@@ -472,6 +473,13 @@ export async function armDbRowDiffRequest(
       role: ex?.actorRole ?? null,
     }
   })
+  // One host-order axis (the round's counter, shared with the snapshot spans): a prior-run exchange has no stamp on it,
+  // so it seals unstamped (never ordered after the probe or a snapshot) instead of on the run-wide axis.
+  const priorRunExchanges = (run.kind === 'run_window' ? run.priorRunExchanges : []).map(raw => ({
+    ...raw,
+    sentOrder: null,
+    doneOrder: null,
+  }))
   const first = Math.min(probe.seq, ...controls.map(e => e.seq))
   const judged = state.exchanges.filter(e => e.seq >= first)
   const bracket: DbRowDiffBracketArgs = {
@@ -497,7 +505,7 @@ export async function armDbRowDiffRequest(
     victimTenancy: tenancy.tenancy,
     anchor: { kind: 'owner_readback' },
     runWide: {
-      priorRunExchanges: run.kind === 'run_window' ? run.priorRunExchanges : [],
+      priorRunExchanges,
       freshTenant: FRESH_TENANTS_UNATTESTED,
     },
     canaryCustody: { kind: 'standalone' },

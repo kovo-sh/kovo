@@ -1275,13 +1275,14 @@ DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/d
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
 
-# run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff / no Docker on this host, else the
-# suite's exit code (a boundary diff with Docker present but no suite in the merged tree fails closed).
+# run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff / no Docker on this host, 75 (declared
+# infra fault, no verdict) on a host fault (git diff, node pin helper, cd), else the suite's exit code (a boundary
+# diff with Docker present but no suite in the merged tree fails closed).
 run_docker_fidelity() {
   local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
-    echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; failing closed" >&2
-    return 1
+    echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
+    return 75
   fi
   # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
   touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
@@ -1316,13 +1317,13 @@ run_docker_fidelity() {
     # (which evals this function text in `bash -c`, where BASH_SOURCE is `main`). Fail closed, never the distro node.
     pin_helper="${SCRIPT_DIR:-}/lib/prefer-mise-node.sh"
     if [[ -z "${SCRIPT_DIR:-}" || ! -f "$pin_helper" ]]; then
-      echo "merge-stream: cannot load ${pin_helper} (SCRIPT_DIR unset or wrong); failing closed" >&2
-      exit 1
+      echo "merge-stream: cannot load ${pin_helper} (SCRIPT_DIR unset or wrong); no verdict (infra fault)" >&2
+      exit 75
     fi
-    cd "$dir" || exit 1
+    cd "$dir" || exit 75
     # shellcheck source=lib/prefer-mise-node.sh
     . "${SCRIPT_DIR}/lib/prefer-mise-node.sh"
-    declare -F prefer_mise_node >/dev/null || { echo "merge-stream: ${pin_helper} defines no prefer_mise_node" >&2; exit 1; }
+    declare -F prefer_mise_node >/dev/null || { echo "merge-stream: ${pin_helper} defines no prefer_mise_node" >&2; exit 75; }
     prefer_mise_node
     env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test --test-timeout=60000 "$DOCKER_FIDELITY_TEST"
   ) >&2

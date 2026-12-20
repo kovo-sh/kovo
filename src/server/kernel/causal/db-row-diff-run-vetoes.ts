@@ -152,12 +152,11 @@ function foldedId(s: string): string {
 // ---- the run-level vetoes ----
 
 /**
- * `arm` rode a credential (a canonical actor, never anonymous) but carries no attested tenant: its principal may be any
- * persona's co-tenant, so every run veto counts it as the owner's and the actor's own (fail closed). A credential-free
- * exchange (no actor) stays skipped.
+ * `arm` is credentialed (never anonymous: a canonical actor or a credential on the wire) but carries no sealed tenant: its
+ * principal may be any persona's co-tenant, so every run veto counts it as the owner's and the actor's own (fail
+ * closed). A credential-free exchange (no actor, no credential) stays skipped.
  */
-const tenantless = (arm: CustodyArm): boolean =>
-  !arm.fact.isAnonymous && arm.fact.canonicalActor !== null && arm.fact.tenant === null
+const tenantless = (arm: CustodyArm): boolean => !arm.fact.isAnonymous && arm.fact.tenant === null
 
 /** `arm` rode `who`'s principal or tenant, or is `tenantless` (fail closed). */
 const ridesAs = (arm: CustodyArm, who: Owner): boolean =>

@@ -194,13 +194,18 @@ export type HostPersonaBinding =
  * C104a W0-A2 (Edge E1): one exchange's pre-redaction wire-auth custody as the broker projected it
  * (`boundary/transport/wire-auth-atoms.ts`), persisted on the host fact (`HostFactLog.recordExchange`). Run-scoped
  * HMACs and names only — never a credential value. `livenessAblatedAtomHmac`: the persona atom the broker withheld on
- * a host-directed liveness-ablation hop, `null` when it withheld none.
+ * a host-directed liveness-ablation hop, `null` when it withheld none. DJ-7 S2 `guestAtomHmacs`: the cookie atoms the
+ * broker stamped `ephemeral_guest` by jar provenance (minted on a guest-only request of the same host-minted round
+ * control / closure jar, never seen on a principal-bearing request); settlement strips any value a persona hop of the
+ * run carried or was minted, and the kernel seal keeps only cookie atoms disjoint from the persona binding. Absent
+ * (a legacy recorded snapshot) reads as none: every such atom stays a credential.
  */
 export interface HostWireAuthCustody {
   readonly wireCredentialAtoms: readonly WireCredentialAtom[]
   readonly setCookieTransitions: readonly SetCookieTransition[]
   readonly livenessAblatedAtomHmac: WireBindingHmac | null
   readonly hostPersonaBinding: HostPersonaBinding
+  readonly guestAtomHmacs?: readonly WireBindingHmac[]
 }
 
 /**
@@ -221,6 +226,9 @@ export function freezeHostWireAuthCustody(
 ): Readonly<HostWireAuthCustody> | undefined {
   if (custody === undefined) return undefined
   const binding = custody.hostPersonaBinding
+  const guest = Array.isArray(custody.guestAtomHmacs)
+    ? custody.guestAtomHmacs.filter(h => typeof h === 'string' && h.trim() !== '')
+    : []
   return Object.freeze({
     wireCredentialAtoms: Object.freeze(
       custody.wireCredentialAtoms.map(a => Object.freeze({ ...a })),
@@ -234,6 +242,8 @@ export function freezeHostWireAuthCustody(
         ? { ...binding, atomHmacs: Object.freeze([...binding.atomHmacs]) }
         : { ...binding },
     ),
+    // Only a non-empty guest set is written: a guest-free custody stays byte-identical to its pre-DJ-7 record.
+    ...(guest.length > 0 ? { guestAtomHmacs: Object.freeze(guest) } : {}),
   })
 }
 

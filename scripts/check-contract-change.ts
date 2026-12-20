@@ -15,7 +15,7 @@
  * Usage:
  *   node scripts/check-contract-change.ts [--base <ref>] [--root <dir>] [--json] [-h|--help]
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -342,5 +342,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   })
 }
 
-const isMain = process.argv[1] ? import.meta.url === pathToFileURL(resolve(process.argv[1])).href : false
+// Node realpaths import.meta.url: compare it to the realpath'd argv[1], so a symlinked path still runs main().
+const isMain = process.argv[1] ? import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href : false
 if (isMain) process.exit(main())

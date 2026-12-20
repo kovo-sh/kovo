@@ -122,6 +122,57 @@ function roundJarIdOf(roundKey: string): string {
 }
 
 /**
+ * Class of a round's ephemeral anonymous jar: `control` (the anonymous control's anti-forgery surface, warmed before the
+ * round's window opens) and `closure` (a credential-free redirect closure: only the cookies its `Location` hop sets).
+ */
+export type RoundEphemeralJarClass = 'control' | 'closure'
+
+export const ROUND_EPHEMERAL_JAR_CLASSES: readonly RoundEphemeralJarClass[] = ['control', 'closure']
+
+/**
+ * The round session key of `roundKey`'s ephemeral `jarClass` jar (distinct per class, derived only from the round). The
+ * class leads the key, so even an `upstream_login` round's control jar resolves as a plain round jar (never a login).
+ */
+export function roundEphemeralJarSessionKey(roundKey: string, jarClass: RoundEphemeralJarClass): string {
+  if (roundKey.trim().length === 0) throw new TypeError('round session key must be a non-empty string.')
+  return `jar:${jarClass}\0${roundKey}`
+}
+
+/** The class of a raw {@link roundEphemeralJarSessionKey} key (`null`: any other session key). */
+function ephemeralJarClassOfKey(sessionKey: string): RoundEphemeralJarClass | null {
+  for (const c of ROUND_EPHEMERAL_JAR_CLASSES) {
+    const prefix = `jar:${c}\0`
+    if (sessionKey.startsWith(prefix) && sessionKey.slice(prefix.length).trim().length > 0) return c
+  }
+  return null
+}
+
+/**
+ * DJ-7 S2: the broker handle of a round-ephemeral jar key, a `round_jar` scope whose jar id leads with its class
+ * (`jar-control-<20 hex>` / `jar-closure-<20 hex>`, within `/^[a-z0-9_-]{1,32}$/`). A hashed round jar id is pure hex,
+ * so the class prefix never collides with one: the broker reads a host-minted ephemeral jar off the handle alone.
+ */
+function ephemeralJarBrokerHandle(sessionKey: string, jarClass: RoundEphemeralJarClass): string {
+  const digest = createHash('shake256', { outputLength: 10 }).update(sessionKey).digest('hex')
+  return sessionScopeKey({ kind: 'round_jar', jarId: `${jarClass}-${digest}` })
+}
+
+/**
+ * DJ-7 S2: whether `session` names a host-minted round-ephemeral `control` / `closure` jar, as its raw round key
+ * ({@link roundEphemeralJarSessionKey}) or as the broker handle {@link roundSessionBrokerHandle} maps it to.
+ */
+export function isRoundEphemeralJarSession(session: string | undefined): boolean {
+  if (session === undefined) return false
+  if (ephemeralJarClassOfKey(session) !== null) return true
+  const scope = sessionScopeOf(session)
+  if (scope?.kind !== 'round_jar') return false
+  return ROUND_EPHEMERAL_JAR_CLASSES.some(c => {
+    const digest = scope.jarId.startsWith(`${c}-`) ? scope.jarId.slice(c.length + 1) : ''
+    return digest.length === 20 && [...digest].every(ch => '0123456789abcdef'.includes(ch))
+  })
+}
+
+/**
  * The round's frozen readback jar key (a `frozen_jar` `SessionScope`, `frz-<28 hex>`, its own broker handle): per
  * persona, a clone of that persona's baseline jar on first use (riding its existing upstream session, like a round jar)
  * that never absorbs a response's `Set-Cookie` / anti-forgery carrier. Repeated reads of one persona on it present ONE
@@ -163,6 +214,8 @@ export function brokerSessionHandle(session: string): string {
  */
 export function roundSessionBrokerHandle(sessionKey: string): string {
   if (isUpstreamLoginSessionKey(sessionKey)) return brokerSessionHandle(sessionKey)
+  const ephemeral = ephemeralJarClassOfKey(sessionKey)
+  if (ephemeral !== null) return ephemeralJarBrokerHandle(sessionKey, ephemeral)
   // A frozen readback jar key already is a broker handle (`roundReadbackJarSessionKey`).
   return sessionScopeOf(sessionKey)?.kind === 'frozen_jar' ? sessionKey : roundJarSessionHandle(sessionKey)
 }
