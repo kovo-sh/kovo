@@ -569,7 +569,10 @@ export function openRoundSandbox(
     loginAs: target =>
       callGate(async signal => {
         const info = await handshake.loginAs(target, signal)
-        return sandboxPersonaViewOf(info, exploreSendableIdsOf(core.personaMap.values()).has(info.id))
+        return sandboxPersonaViewOf(
+          info,
+          exploreSendableIdsOf(core.personaMap.values()).has(info.id),
+        )
       }),
     disposable: handshake.disposable,
     disposableUser: () => {
@@ -582,7 +585,9 @@ export function openRoundSandbox(
   const sendableIds = new Set(sendablePersonasOf(core, state).map(p => p.id))
   const reservedIds = new Set(
     roundPersonasOf(core, state)
-      .filter(p => p.authenticated && p.lifecycle !== 'round_owned_disposable' && !sendableIds.has(p.id))
+      .filter(
+        p => p.authenticated && p.lifecycle !== 'round_owned_disposable' && !sendableIds.has(p.id),
+      )
       .map(p => p.id),
   )
   // `kovo.bind` (direct or via `kovo.diff`); a bound `credential_redemption` redeem arm registers its minted bearer.

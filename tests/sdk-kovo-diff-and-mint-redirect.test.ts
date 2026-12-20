@@ -147,8 +147,24 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
     let opened = 0
     const users = kovoUsersApi({
       personas: [
-        { id: 'alice', tenant: 't-a', role: null, authenticated: true, rank: 1, label: null, ...EXPLORE_VIEW },
-        { id: 'bob', tenant: 't-b', role: null, authenticated: true, rank: 1, label: null, ...EXPLORE_VIEW },
+        {
+          id: 'alice',
+          tenant: 't-a',
+          role: null,
+          authenticated: true,
+          rank: 1,
+          label: null,
+          ...EXPLORE_VIEW,
+        },
+        {
+          id: 'bob',
+          tenant: 't-b',
+          role: null,
+          authenticated: true,
+          rank: 1,
+          label: null,
+          ...EXPLORE_VIEW,
+        },
         {
           id: 'anonymous',
           tenant: null,
@@ -197,7 +213,15 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
     const calls: unknown[][] = []
     const users = kovoUsersApi({
       personas: [
-        { id: 'alice', tenant: 't-a', role: null, authenticated: true, rank: 1, label: null, ...EXPLORE_VIEW },
+        {
+          id: 'alice',
+          tenant: 't-a',
+          role: null,
+          authenticated: true,
+          rank: 1,
+          label: null,
+          ...EXPLORE_VIEW,
+        },
         {
           id: 'anonymous',
           tenant: null,

@@ -138,7 +138,10 @@ function proveRoundSendable(grant: readonly ResolvedPersona[]) {
     null,
   )
   assert.equal(state.explore, false)
-  return { ids: sendablePersonasOf(core, state).map(p => p.id), views: sandboxPersonasOf(core, state) }
+  return {
+    ids: sendablePersonasOf(core, state).map(p => p.id),
+    views: sandboxPersonasOf(core, state),
+  }
 }
 
 describe('PULSE6: >= 2 recon_only seats isolate explore to the seats alone', () => {
@@ -168,10 +171,7 @@ describe('PULSE6: >= 2 recon_only seats isolate explore to the seats alone', () 
 
   it('a proof round admits the whole roster', () => {
     const { ids, views } = proveRoundSendable(STRICT)
-    assert.deepEqual(
-      [...ids].sort(),
-      STRICT.map(p => p.id).sort(),
-    )
+    assert.deepEqual([...ids].sort(), STRICT.map(p => p.id).sort())
     assert.equal(views.find(v => v.id === 'shared_s1')?.exploreSendable, false)
   })
 })
@@ -187,7 +187,10 @@ describe('PULSE6: sidecar-less roster keeps the non-elevated recon lane; no mid-
     assert.equal(r.admin, 'undefined')
     assert.equal(r.http, 'persona_reserved_for_prove')
     assert.equal(r.user.code, 'persona_reserved_for_prove')
-    assert.match(r.user.message, /use a sendable explore persona: lead, member_a, member_b, anonymous/)
+    assert.match(
+      r.user.message,
+      /use a sendable explore persona: lead, member_a, member_b, anonymous/,
+    )
   })
 
   it('a member-owned view never binds the outranking mid-tier lead as admin; a real admin binds', () => {
@@ -199,7 +202,11 @@ describe('PULSE6: sidecar-less roster keeps the non-elevated recon lane; no mid-
     const slots = userSlotsOf(explored)
     assert.equal(slots.owner?.id, 'member_a')
     assert.equal(slots.peer?.id, 'member_b')
-    assert.equal(slots.admin, undefined, 'a mid-tier lead (rank < ADMIN_RANK) is never kovo.users.admin')
+    assert.equal(
+      slots.admin,
+      undefined,
+      'a mid-tier lead (rank < ADMIN_RANK) is never kovo.users.admin',
+    )
     assert.equal(userSlotsOf([...explored.slice(0, 3), byId('admin'), anon]).admin?.id, 'admin')
   })
 
