@@ -77,8 +77,29 @@ function readings(value: string): readonly string[] {
 
 /** RFC 9110 §5.6.7 grammar tokens (case-sensitive): `day-name`, `day-name-l` (Sunday first) and `month`. */
 const DAY_NAMES: readonly string[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const DAY_NAMES_L: readonly string[] = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-const MONTHS: readonly string[] = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const DAY_NAMES_L: readonly string[] = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+]
+const MONTHS: readonly string[] = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+]
 /** RFC 9110 fields whose value is an HTTP-date (`Retry-After` also allows delay-seconds, which stays issued). */
 const HTTP_DATE_FIELDS: readonly string[] = ['date', 'expires', 'last-modified', 'retry-after']
 
@@ -103,7 +124,10 @@ function isCalendarDay(year: number, month: number, day: number, weekday: number
   if (days === undefined || day < 1 || day > days) return false
   const y = month < 2 ? year - 1 : year
   const offset = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][month]!
-  return (y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) + offset + day) % 7 === weekday
+  return (
+    (y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) + offset + day) % 7 ===
+    weekday
+  )
 }
 
 /** `day-name ","` / `day-name-l ","`: the weekday index, else -1. */
@@ -134,9 +158,19 @@ function isHttpDate(value: string): boolean {
   const padded = p.length === 6 && p[2] === ''
   const a = padded ? [p[0], p[1], p[3], p[4], p[5]] : p.length === 5 ? p : null
   if (a === null) return false
-  const [wd, month, year] = [DAY_NAMES.indexOf(a[0] ?? ''), MONTHS.indexOf(a[1] ?? ''), digits(a[4], 4)]
+  const [wd, month, year] = [
+    DAY_NAMES.indexOf(a[0] ?? ''),
+    MONTHS.indexOf(a[1] ?? ''),
+    digits(a[4], 4),
+  ]
   const day = digits(a[2], padded ? 1 : 2)
-  return wd >= 0 && day !== null && year !== null && isTimeOfDay(a[3]) && isCalendarDay(year, month, day, wd)
+  return (
+    wd >= 0 &&
+    day !== null &&
+    year !== null &&
+    isTimeOfDay(a[3]) &&
+    isCalendarDay(year, month, day, wd)
+  )
 }
 
 /** The issuer haystacks of one exchange's `response` side and its issued request `args` ({@link issuedArgText}). */

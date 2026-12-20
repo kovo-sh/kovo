@@ -134,7 +134,6 @@ const cited = (v: HandleFlowVerdict): string | null =>
     ? `${v.veto.issuer}>${v.veto.hop}:${v.veto.token.plane}:${v.veto.token.key}:${v.veto.token.token}`
     : null
 
-
 /** A tenant-b exchange before the probe: a 200 read whose response carries `headers` and `body`. */
 const issuer = (headers: Readonly<Record<string, string>>, body = '{"ok":true}') =>
   victim('issuer', 2, {
@@ -158,7 +157,12 @@ describe('W1.10 item 1: a strict RFC 9110 HTTP-date header issues nothing', () =
   })
 
   it('every HTTP-date form clears on each date field', () => {
-    const forms = [IMF, 'Saturday, 19-Dec-26 12:00:00 GMT', 'Sat Dec 19 12:00:00 2026', 'Sat Dec  5 12:00:00 2026']
+    const forms = [
+      IMF,
+      'Saturday, 19-Dec-26 12:00:00 GMT',
+      'Sat Dec 19 12:00:00 2026',
+      'Sat Dec  5 12:00:00 2026',
+    ]
     for (const field of ['date', 'expires', 'last-modified', 'retry-after'])
       for (const value of forms)
         assert.equal(
@@ -194,7 +198,9 @@ describe('W1.10 item 1: a strict RFC 9110 HTTP-date header issues nothing', () =
   it('a capability token or delay-seconds in Date / Expires / Retry-After still vetoes', () => {
     for (const field of ['date', 'expires', 'retry-after'])
       assert.equal(
-        cited(flow([anchor, issuer({ [field]: REF }), carrier(`/api/lookup?ref=${REF}`), probe(4)])),
+        cited(
+          flow([anchor, issuer({ [field]: REF }), carrier(`/api/lookup?ref=${REF}`), probe(4)]),
+        ),
         `issuer>carrier:query:ref:${REF}`,
         field,
       )
@@ -207,12 +213,21 @@ describe('W1.10 item 1: a strict RFC 9110 HTTP-date header issues nothing', () =
   it('other headers (Age, Content-Length, an unregistered date header) keep their values issued', () => {
     for (const field of ['age', 'x-date'])
       assert.equal(
-        cited(flow([anchor, issuer({ [field]: field === 'x-date' ? IMF : '2026' }), probeSending(DATED)])),
+        cited(
+          flow([
+            anchor,
+            issuer({ [field]: field === 'x-date' ? IMF : '2026' }),
+            probeSending(DATED),
+          ]),
+        ),
         'issuer>probe:request_body:json:/date:2026',
         field,
       )
     // A `Content-Length` the sealed body does not match blinds the issuer: still a veto, never a clear.
-    assert.notEqual(kind(flow([anchor, issuer({ 'content-length': '2026' }), probeSending(DATED)])), 'clear')
+    assert.notEqual(
+      kind(flow([anchor, issuer({ 'content-length': '2026' }), probeSending(DATED)])),
+      'clear',
+    )
   })
 })
 
@@ -235,7 +250,9 @@ describe('W1.10 item 2: a plain word matches issuer response values only', () =>
 
   it('a handle-shaped token served only as an issuer JSON key still vetoes', () => {
     assert.equal(
-      cited(flow([anchor, issuer({}, `{"${REF}":true}`), carrier(`/api/lookup?ref=${REF}`), probe(4)])),
+      cited(
+        flow([anchor, issuer({}, `{"${REF}":true}`), carrier(`/api/lookup?ref=${REF}`), probe(4)]),
+      ),
       `issuer>carrier:query:ref:${REF}`,
     )
   })
