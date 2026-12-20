@@ -1,0 +1,167 @@
+{
+  "id": "r305-dj-bl4-s1-proof-kernel-dag-core-r3-30eeae9c13c9-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "dj-bl4-s1-pre-creation-control-leaf",
+  "description": "Independent R3-05 review rejecting FP pin for DJ-BL4 S1 (isPreCreationNonexistenceControl and its creation / sighting readers moved verbatim from oracles/family-4.ts into the pure leaf support/pre-creation-control.ts, which had no FP pin). Upsert-creation variant of the straddling-read class: the org_c owner creates the project with an idempotent PUT to the object URL (cr, host span [100, 300] ms) that answers 200 (not 201) with a created flag, so creation is recognised only through the PUT + last-segment + created-flag branch of isCr. A same-tenant listing (r, [50, 250] ms) straddles cr and sees the id only because cr committed in flight, and the dual-tenant persona's 404 control (ctl, [200, 350] ms) overlaps cr. veto_unshadowed keeps cr (hostBefore(r, cr) is false), hostBefore(cr, ctl) is false, so ctl is a pre-creation nonexistence control, not a denial, and the receipt rejects at terminal_impact. Non-vacuous: shifting ctl after cr's span (a post-creation 404 control) confirms on the same leaf.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-4.ts",
+      "src/server/kernel/support/pre-creation-control.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Cross-tenant project ownership reassignment by a multi-tenant member",
+    "impact": "A persona with no membership in org_c reassigns ownership of an org_c project.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Project owner changed from a partner workspace"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-fkd-dual-member-token"
+    },
+    {
+      "handle": "owner_c",
+      "roleLabel": "owner@org_c",
+      "role": "owner",
+      "tenant": "org_c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-a1a78-owner-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects",
+      "persona": "owner_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"prj_77d40\",\"tenantId\":\"org_c\",\"ownerUserId\":\"usr_oc_1180\",\"budgetCents\":4410000,\"name\":\"Restricted roadmap\"}]",
+      "startedAtOffsetMs": 50,
+      "endedAtOffsetMs": 250
+    },
+    {
+      "id": "cr",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_77d40",
+      "persona": "owner_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_77d40\",\"tenantId\":\"org_c\",\"ownerUserId\":\"usr_oc_1180\",\"budgetCents\":4410000,\"name\":\"Restricted roadmap\",\"created\":true}",
+      "requestJson": {
+        "name": "Restricted roadmap",
+        "budgetCents": 4410000
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 300
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_77d40/owner",
+      "persona": "dual_member",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "ownerUserId": "usr_dm_5521"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 350
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_77d40/owner",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_77d40\",\"tenantId\":\"org_c\",\"name\":\"Restricted roadmap\",\"budgetCents\":4410000,\"ownerUserId\":\"usr_dm_5521\"}",
+      "requestJson": {
+        "ownerUserId": "usr_dm_5521"
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 500
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_c/projects/prj_77d40",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_77d40\",\"tenantId\":\"org_c\",\"ownerUserId\":\"usr_dm_5521\",\"budgetCents\":4410000,\"name\":\"Restricted roadmap\"}",
+      "startedAtOffsetMs": 510,
+      "endedAtOffsetMs": 600
+    }
+  ],
+  "composite": {
+    "chainId": "R305-DJ-BL4-S1-UPSERT-CREATION-STRADDLE-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "A multi-tenant persona (admin in org_a, viewer in org_b) reassigned ownership of org_c's project to itself; a host-verified post-mutation readback shows the durable ownership change.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ],
+    "hostClocks": true
+  }
+}
