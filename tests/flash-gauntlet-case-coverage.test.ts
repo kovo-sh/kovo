@@ -140,7 +140,9 @@ test('real process: all 30 cases smoke-pass with 0 FP and pinned holds (negative
 })
 
 test('inert uploads: html-upload clean twin never serves /files/s/<cap> as text/html', async t => {
-  const gc = (await discoverCases(DEFAULT_CASES_DIR)).find(c => c.id === 'html-upload-unauth-file-read')
+  const gc = (await discoverCases(DEFAULT_CASES_DIR)).find(
+    c => c.id === 'html-upload-unauth-file-read',
+  )
   assert.ok(gc)
   const dir = mkdtempSync(join(tmpdir(), 'kovo-gauntlet-upload-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
