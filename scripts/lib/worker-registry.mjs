@@ -181,7 +181,11 @@ export function upsertWorkerRegistry(
       const reg = reconcileRegistry(readJson(path), { now, ...(isAlive ? { isAlive } : {}) })
       const existing = reg.workers[key]
       if (ownerPid != null && existing?.pid != null && existing.pid !== ownerPid) return null
-      reg.workers[key] = { ...(replace ? {} : existing), ...patch, updatedAt: new Date(now).toISOString() }
+      reg.workers[key] = {
+        ...(replace ? {} : existing),
+        ...patch,
+        updatedAt: new Date(now).toISOString(),
+      }
       writeFileAtomic(path, `${JSON.stringify(reg, null, 2)}\n`)
       return reg.workers[key]
     },

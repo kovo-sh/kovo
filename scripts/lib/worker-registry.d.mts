@@ -3,7 +3,10 @@ type Env = Readonly<Record<string, string | undefined>>
 export type WorkerRow = Readonly<Record<string, unknown>>
 export declare function workerRegistryPath(env?: Env): string
 export declare function workerRegistryEnabled(env?: Env): boolean
-export declare function registryExitStatus(exitCode: number, action?: 'oom'): 'oom' | 'done' | 'handoff' | 'failed'
+export declare function registryExitStatus(
+  exitCode: number,
+  action?: 'oom',
+): 'oom' | 'done' | 'handoff' | 'failed'
 export declare function upsertWorkerRegistry(
   path: string,
   key: string,

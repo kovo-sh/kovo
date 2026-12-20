@@ -12,7 +12,16 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -25,8 +34,15 @@ import { upsertWorkerRegistry } from '../scripts/lib/worker-registry.mjs'
 import { spawnDisposable } from './helpers/disposable.ts'
 
 // kovo-dispatch-dag-lease ships no typings.
-const { activeRegistryHolds } = (await import('../scripts/lib/kovo-dispatch-dag-lease.mjs' as string)) as {
-  activeRegistryHolds(o: { repoRoot: string; env: object; self: { stream: string }; targetRef: string }): unknown
+const { activeRegistryHolds } = (await import(
+  '../scripts/lib/kovo-dispatch-dag-lease.mjs' as string
+)) as {
+  activeRegistryHolds(o: {
+    repoRoot: string
+    env: object
+    self: { stream: string }
+    targetRef: string
+  }): unknown
 }
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -39,7 +55,9 @@ const STREAM = 'fo-stream'
 type Row = Record<string, unknown>
 const readRows = (dir: string): Record<string, Row> => {
   const path = join(dir, 'worker-registry.json')
-  return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as { workers: Record<string, Row> }).workers : {}
+  return existsSync(path)
+    ? (JSON.parse(readFileSync(path, 'utf8')) as { workers: Record<string, Row> }).workers
+    : {}
 }
 const pidAlive = (pid: number) => {
   try {
@@ -56,7 +74,10 @@ function fixture(t: TestContext) {
   const repo = join(dir, 'repo')
   mkdirSync(repo)
   const git = (...args: string[]) =>
-    assert.equal(spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]).status, 0)
+    assert.equal(
+      spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]).status,
+      0,
+    )
   git('init', '-q')
   git('commit', '-q', '--allow-empty', '-m', 'base')
   const bin = join(dir, 'bin')
@@ -78,9 +99,13 @@ function fixture(t: TestContext) {
     ].join('\n'),
   )
   chmodSync(ssh, 0o755)
-  writeFileSync(join(dir, 'pool-leases.json'), JSON.stringify({ version: 2, leases: [], lastPlacedAt: {} }))
+  writeFileSync(
+    join(dir, 'pool-leases.json'),
+    JSON.stringify({ version: 2, leases: [], lastPlacedAt: {} }),
+  )
   const env: Record<string, string> = {}
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('NODE_TEST')) env[k] = v
+  for (const [k, v] of Object.entries(process.env))
+    if (v !== undefined && !k.startsWith('NODE_TEST')) env[k] = v
   Object.assign(env, {
     HOME: dir, // the shared ssh mux dir stays inside the fixture
     PATH: `${bin}:${process.env.PATH ?? ''}`,
@@ -98,10 +123,30 @@ function fixture(t: TestContext) {
   })
   const jobs = join(dir, 'jobs.json')
   // node-a first: a lone eligible node, then node-b is the only sibling the retry may take.
-  const job = { name: STREAM, kind: 'bench-scan', cmd: 'true', repoDir: repo, remoteBranch: `agents/${STREAM}` }
+  const job = {
+    name: STREAM,
+    kind: 'bench-scan',
+    cmd: 'true',
+    repoDir: repo,
+    remoteBranch: `agents/${STREAM}`,
+  }
   writeFileSync(jobs, JSON.stringify([{ ...job, nodes: ['node-a', 'node-b'] }]))
-  const args = [RUN_BATCH, '--pool', 'remote', '--pool-poll-sec', '1', '--jobs-file', jobs, '--log-dir', join(dir, 'logs')]
-  const { child } = spawnDisposable(t, process.execPath, args, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const args = [
+    RUN_BATCH,
+    '--pool',
+    'remote',
+    '--pool-poll-sec',
+    '1',
+    '--jobs-file',
+    jobs,
+    '--log-dir',
+    join(dir, 'logs'),
+  ]
+  const { child } = spawnDisposable(t, process.execPath, args, {
+    cwd: dir,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   let out = ''
   child.stdout?.on('data', (c: Buffer) => (out += c))
   child.stderr?.on('data', (c: Buffer) => (out += c))
@@ -168,7 +213,12 @@ test('failover registry: replaces a reused key, never clobbers another pid, skip
   const reg = createFailoverRegistry({ env, stderr: { write: (s: string) => lines.push(s) } })
   assert.equal(failoverRegistryKey({ name: 'job-x' }), 'job-x')
   // An earlier local run's row under the same key: the relaunch row never inherits its worktree / title.
-  upsertWorkerRegistry(path, 'job-x', { status: 'done', worktree: '/old', title: 'old', pid: process.pid })
+  upsertWorkerRegistry(path, 'job-x', {
+    status: 'done',
+    worktree: '/old',
+    title: 'old',
+    pid: process.pid,
+  })
   const job = { name: 'job-x', state: 'running', child: { pid: process.pid } }
   reg.relaunched(job, { name: 'node-a' }, { name: 'node-b', host: 'b.example' })
   const row = readRows(dir)['job-x']
@@ -182,7 +232,11 @@ test('failover registry: replaces a reused key, never clobbers another pid, skip
   assert.match(lines.join(''), /owned by another pid/)
   reg.close(143) // already settled: nothing left to finalize
   // A relaunch whose spawn failed already ended: no row is written.
-  reg.relaunched({ name: 'job-y', state: 'done', child: { pid: process.pid } }, { name: 'a' }, { name: 'b' })
+  reg.relaunched(
+    { name: 'job-y', state: 'done', child: { pid: process.pid } },
+    { name: 'a' },
+    { name: 'b' },
+  )
   assert.equal(readRows(dir)['job-y'], undefined)
 })
 
@@ -191,7 +245,17 @@ test('activeRegistryHolds: a failover row running on a pool node holds no local 
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0)
   const path = join(dir, 'worker-registry.json')
-  upsertWorkerRegistry(path, STREAM, { status: 'running', node: 'node-b', pid: process.pid, branch: `agents/${STREAM}` })
-  const holds = activeRegistryHolds({ repoRoot: dir, env: { KOVO_STATE_DIR: dir }, self: { stream: 'other' }, targetRef: 'HEAD' })
+  upsertWorkerRegistry(path, STREAM, {
+    status: 'running',
+    node: 'node-b',
+    pid: process.pid,
+    branch: `agents/${STREAM}`,
+  })
+  const holds = activeRegistryHolds({
+    repoRoot: dir,
+    env: { KOVO_STATE_DIR: dir },
+    self: { stream: 'other' },
+    targetRef: 'HEAD',
+  })
   assert.deepEqual(holds, new Map())
 })

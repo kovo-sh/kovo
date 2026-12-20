@@ -70,14 +70,23 @@ export function createFailoverRegistry({
 }): FailoverRegistry {
   const live = new Map<FailoverJob, LiveRow>() // run-scoped: settle / close delete every entry
   const skipped = (what: string, err: unknown) =>
-    stderr.write(`[run-batch] worker registry failover ${what} skipped: ${(err as Error)?.message ?? err}\n`)
+    stderr.write(
+      `[run-batch] worker registry failover ${what} skipped: ${(err as Error)?.message ?? err}\n`,
+    )
   const finalize = (job: FailoverJob, row: LiveRow, exitCode: number) => {
     live.delete(job)
     try {
       const at = now()
-      const patch = { status: registryExitStatus(exitCode), exitCode, finishedAt: new Date(at).toISOString() }
+      const patch = {
+        status: registryExitStatus(exitCode),
+        exitCode,
+        finishedAt: new Date(at).toISOString(),
+      }
       const done = upsertWorkerRegistry(row.path, row.key, patch, { now: at, ownerPid: row.pid })
-      if (!done) stderr.write(`[run-batch] worker registry failover exit skipped: row ${row.key} owned by another pid\n`)
+      if (!done)
+        stderr.write(
+          `[run-batch] worker registry failover exit skipped: row ${row.key} owned by another pid\n`,
+        )
     } catch (err) {
       skipped('exit', err)
     }
