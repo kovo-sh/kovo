@@ -20,7 +20,7 @@ import type {
 } from '../../kernel/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
+import { freezeJarLineage, type JarLineage, type WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import { credKey } from '../../kernel/support/request-credentials.ts'
 import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
 import { decodeCustodyPlane, encodeCustodyPlane, type KisRunGrantCustody } from './kernel-input-custody-codec.ts'
@@ -271,10 +271,13 @@ export interface KisCaptureMeta {
 
 type OracleExchange = TenancyCanaryExchange | IntraTenantRbacExchange
 /** Tenancy window stamps (fact-log seq for the `priorRunGrants` handle veto, stale tag, custody header names); absent stays absent. */
+// DJ-RCP S3: + the hop's sealed `jarLineage` (absent on legacy snapshots stays absent -> `legacy_absent`, never bridged).
 type KisWindowStamps = Pick<TenancyCanaryExchange, 'factLogSeq' | 'evidenceInvalid' | 'attestedAuthHeaders'>
-const windowStamps = ({ factLogSeq: s, evidenceInvalid: t, attestedAuthHeaders: h }: KisWindowStamps & Pick<KisFact, 'exchangeId'>) => ({
+  & { readonly jarLineage?: JarLineage }
+const windowStamps = (
+  { factLogSeq: s, evidenceInvalid: t, attestedAuthHeaders: h, jarLineage: j }: KisWindowStamps & Pick<KisFact, 'exchangeId'>) => ({
   ...(s !== undefined ? { factLogSeq: s } : {}), ...(t !== undefined ? { evidenceInvalid: t } : {}),
-  ...(h !== undefined ? { attestedAuthHeaders: h } : {}) })
+  ...(h !== undefined ? { attestedAuthHeaders: h } : {}), ...(j !== undefined ? { jarLineage: freezeJarLineage(j) } : {}) })
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 export function headerMapToLines(h: Readonly<Record<string, string>> | undefined): string | undefined {
   if (h === undefined) return undefined

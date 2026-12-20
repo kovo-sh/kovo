@@ -19,7 +19,11 @@ import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.t
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
-import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
+import {
+  freezeJarLineage,
+  type JarLineage,
+  type WireCsrfBinding,
+} from '../../core/ports/kernel-host-ports.ts'
 
 /** Single reader-and-broker header-value ceiling (`normalizeHeaders` clips longer values; exchanges surface it). */
 export { HEADER_VALUE_CEILING_CHARS }
@@ -92,19 +96,51 @@ export function responseTrailersOf(res: {
   return res.respTrailers === undefined ? {} : { trailers: res.respTrailers }
 }
 
+/** DJ-RCP S3 (CE-13/CE-21): a hop whose response `Set-Cookie` lines were cut attests no settled jar state. */
+const SET_COOKIE_TRUNCATED_LINEAGE: Readonly<JarLineage> = Object.freeze({
+  kind: 'unattested',
+  reason: 'header_truncated',
+})
+
+/**
+ * DJ-RCP S3: the ONE host reading of a hop's session-jar lineage: the broker's lineage re-sealed by `freezeJarLineage`
+ * (a malformed record reads `malformed`), downgraded to `header_truncated` when the broker cut a response `Set-Cookie`
+ * line; absent stays absent (legacy, never synthesized).
+ */
+export function hopJarLineageOf(res: {
+  readonly jarLineage?: unknown
+  readonly responseSetCookieHeaderTruncated?: boolean | undefined
+}): Readonly<JarLineage> | undefined {
+  if (res.jarLineage === undefined) return undefined
+  if (res.responseSetCookieHeaderTruncated === true) return SET_COOKIE_TRUNCATED_LINEAGE
+  return freezeJarLineage(res.jarLineage)
+}
+
 /**
  * The ONE projection of an exchange's broker-attested persona credential onto engine / prove responses: spreads the
  * broker's wire `credentialFingerprint` only for a persona hop whose wire carried authenticated credentials (an anon /
  * credential-less hop's fingerprint attests no principal, so it stays absent = unattested, never synthesized).
+ * DJ-RCP S3: the hop's sealed `jarLineage` rides only beside that attested fingerprint; the broker's per-line
+ * `Set-Cookie` cut (`responseSetCookieHeaderTruncated`) is forwarded on every hop (telemetry and fact recording).
  */
 export function responseCredentialAttestationOf(res: {
   readonly personaHandle: string | null
   readonly wireCredentialProvenance?: { readonly authenticated: boolean } | undefined
   readonly credentialFingerprint?: string | undefined
-}): { readonly credentialFingerprint?: string } {
+  readonly jarLineage?: unknown
+  readonly responseSetCookieHeaderTruncated?: boolean | undefined
+}): {
+  readonly credentialFingerprint?: string
+  readonly jarLineage?: JarLineage
+  readonly responseSetCookieHeaderTruncated?: boolean
+} {
+  const cut =
+    res.responseSetCookieHeaderTruncated === true ? { responseSetCookieHeaderTruncated: true } : {}
   const fp = res.credentialFingerprint
-  if (res.personaHandle === null || res.wireCredentialProvenance?.authenticated !== true) return {}
-  return fp ? { credentialFingerprint: fp } : {}
+  if (res.personaHandle === null || res.wireCredentialProvenance?.authenticated !== true) return cut
+  if (!fp) return cut
+  const jarLineage = hopJarLineageOf(res)
+  return { credentialFingerprint: fp, ...(jarLineage ? { jarLineage } : {}), ...cut }
 }
 
 /**
