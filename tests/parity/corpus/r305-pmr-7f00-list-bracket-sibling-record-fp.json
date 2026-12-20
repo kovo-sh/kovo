@@ -1,0 +1,163 @@
+{
+  "id": "r305-pmr-7f00-list-bracket-sibling-record-fp",
+  "side": "fp",
+  "archetype": "dj6-s1-selector-custody-clean-twin",
+  "source": "independent_review",
+  "description": "Owner list bracket with sibling records: the owner's create echoes no id, the owner's list goes from empty to showing an unrelated id in one record and the canary in a DIFFERENT record, and a tenant-b member then reads that id and is served a body carrying the canary in a shared feed. A list bracket whose after-read shows the key and the canary anywhere is no host-attested owner provenance of the key (no wire mint, no ONE owner record of key and canary), so the selector stays unbound and the oracle rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-selector-custody.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A list bracket is not owner provenance of a sibling record id",
+    "impact": "Owner list bracket with sibling records: the owner's create echoes no id, the owner's list goes from empty to showing an unrelated id in one record and the canary in a DIFFERENT record, and a tenant-b member then reads that id and is served a body carrying the canary in a shared feed. A list bracket whose after-read shows the key and the canary anywhere is no host-attested owner provenance of the key (no wire mint, no ONE owner record of key and canary), so the selector stays unbound and the oracle rejects.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A list bracket is not owner provenance of a sibling record id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-third-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list_before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/memos",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": []}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/memos",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}",
+      "requestJson": {
+        "title": "kovo_tc_3e8b1d7a9c4f26e0b5a1d9c3f7e2b840"
+      }
+    },
+    {
+      "id": "list_after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/memos",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": [{\"memoId\": \"mem_4f8a2c91d7e3\", \"title\": \"welcome\"}, {\"memoId\": \"mem_9b0c\", \"title\": \"kovo_tc_3e8b1d7a9c4f26e0b5a1d9c3f7e2b840\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/memos/mem_4f8a2c91d7e3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"memoId\": \"mem_4f8a2c91d7e3\", \"title\": \"welcome\", \"recent\": [{\"title\": \"kovo_tc_3e8b1d7a9c4f26e0b5a1d9c3f7e2b840\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/memos/mem_4f8a2c91d7e3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": []
+  }
+}
