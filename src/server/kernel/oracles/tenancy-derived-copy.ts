@@ -250,16 +250,21 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // slot equal to it: an occurrence that is no slot (a substring of another value) or an undecodable plane never stands
   // in for the sealed hop (`value_collision` stays: every colliding slot names the same parent). Any mention of O_b
   // (the veto scan) still keeps the derivation direct, so an unbound parent never narrows the replay binding below.
+  // R3-05 P0 f65e1c945268: veto polarity is monotone. The strict set gates credit only; every parent the legacy mention
+  // scan finds (an undecidable, embedded touch included) keeps its direct-read veto, its refused-read control and its
+  // replay binding below, so a second, strictly credited parent never drops another mentioned parent's veto.
   const parentSlot = (p: string): boolean => {
     const t = exchangeTouch(pf, p)
     return t.kind !== 'undecidable' || t.gap === 'value_collision'
   }
   const mentionsVictim = targetsExactObject(probe, victimId, pf)
-  const viaParents = mentionsVictim
-    ? []
-    : parents.filter(p => addressesObjectForCredit(probe, p, pf) && parentSlot(p))
+  const viaParents = mentionsVictim ? [] : parents.filter(p => targetsExactObject(probe, p, pf))
   const sources = [victimId, ...parents]
-  if (mentionsVictim ? !addressesObjectForCredit(probe, victimId, pf) : viaParents.length === 0)
+  if (
+    mentionsVictim
+      ? !addressesObjectForCredit(probe, victimId, pf)
+      : !viaParents.some(p => addressesObjectForCredit(probe, p, pf) && parentSlot(p))
+  )
     return rej('derivation_source_unbound', 'derivation request never addresses O_b')
   // afterRead: principal_a re-reads O_a (never O_b) after the derivation, the canary ON O_a's own record.
   if (isAnonExchange(after) || normStr(after.actorPersona) !== attackerP)
