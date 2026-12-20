@@ -244,7 +244,10 @@ test('kovo runs approvals / approve / deny decide pending steps over commandRun'
   const all = await call('approve', RUN_ID, '--all')
   assert.equal(all.code, 0)
   assert.deepEqual(
-    fake.commands().slice(before).map(c => [c.action, c.approvalId, c.decision, c.scope]),
+    fake
+      .commands()
+      .slice(before)
+      .map(c => [c.action, c.approvalId, c.decision, c.scope]),
     [
       ['decide_approval', APPROVAL_A, 'approved', 'once'],
       ['decide_approval', APPROVAL_B, 'approved', 'once'],
@@ -368,7 +371,10 @@ test('kovo runs inspect lists the requests Kovo approved itself with decidedBy a
     approvals: [
       judged,
       approval(APPROVAL_A, { status: 'approved', decidedBy: 'operator' }),
-      approval('77777777-7777-4777-8777-777777777777', { status: 'denied', decidedBy: 'auto-review:judge' }),
+      approval('77777777-7777-4777-8777-777777777777', {
+        status: 'denied',
+        decidedBy: 'auto-review:judge',
+      }),
     ],
   })
   const r = await call('inspect', RUN_ID)

@@ -11,14 +11,21 @@ import { evaluateTier3Approval } from '../src/server/boundary/transport/approval
 
 const ORIGIN = 'https://staging.app-a.test'
 const JSON_HEADERS = { 'content-type': 'application/json' }
-const judgeSays = (decision: 'approve' | 'deny', riskLevel = 'low') => async () =>
-  JSON.stringify({ decision, riskLevel, reason: `judge ${decision}` })
+const judgeSays =
+  (decision: 'approve' | 'deny', riskLevel = 'low') =>
+  async () =>
+    JSON.stringify({ decision, riskLevel, reason: `judge ${decision}` })
 
 type Case = { kind: string; method: string; pathAndQuery: string; body: string | null }
 const ALWAYS_ASK: Case[] = [
   { kind: 'delete data', method: 'DELETE', pathAndQuery: '/api/items/7', body: null },
   { kind: 'delete data', method: 'POST', pathAndQuery: '/api/items/7/delete', body: '{}' },
-  { kind: 'delete data', method: 'POST', pathAndQuery: '/api/items/7', body: '{"action":"delete"}' },
+  {
+    kind: 'delete data',
+    method: 'POST',
+    pathAndQuery: '/api/items/7',
+    body: '{"action":"delete"}',
+  },
   {
     kind: 'delete data',
     method: 'POST',
@@ -32,7 +39,12 @@ const ALWAYS_ASK: Case[] = [
   { kind: 'payment', method: 'POST', pathAndQuery: '/api/orders/7', body: '{"refund_amount":10}' },
   { kind: 'role', method: 'PATCH', pathAndQuery: '/api/users/7', body: '{"role":"admin"}' },
   { kind: 'role', method: 'POST', pathAndQuery: '/api/orgs/1/roles', body: '{"name":"owner"}' },
-  { kind: 'permission', method: 'PUT', pathAndQuery: '/api/users/7/permissions', body: '{"write":true}' },
+  {
+    kind: 'permission',
+    method: 'PUT',
+    pathAndQuery: '/api/users/7/permissions',
+    body: '{"write":true}',
+  },
   { kind: 'account', method: 'POST', pathAndQuery: '/api/account/close', body: '{}' },
   { kind: 'account', method: 'PATCH', pathAndQuery: '/api/users/7', body: '{"is_admin":true}' },
 ]

@@ -131,7 +131,12 @@ const confirm = (dir: string, origin: string, ...extra: string[]) =>
   cli(['target', 'confirm', origin, '--dir', dir, '--json', ...extra])
 /** A confirm with the user's approvals answer (`review` unless the test passes `--approvals`). */
 const confirmWith = (dir: string, origin: string, ...extra: string[]) =>
-  confirm(dir, origin, ...(extra.includes('--approvals') ? [] : ['--approvals', 'review']), ...extra)
+  confirm(
+    dir,
+    origin,
+    ...(extra.includes('--approvals') ? [] : ['--approvals', 'review']),
+    ...extra,
+  )
 
 test('first scan of a live app returns needs_human with the full question and starts nothing', async t => {
   const dir = home(t)
@@ -336,7 +341,10 @@ test('confirmation is never inferred: --owner-confirmed and a known environment 
   const missing = await confirmWith(dir, STAGING, '--environment', 'staging')
   assert.equal(missing.code, 8)
   assert.match(JSON.parse(missing.stdout).data.message, /never assume it/)
-  assert.equal((await confirmWith(dir, STAGING, '--environment', 'prod', '--owner-confirmed')).code, 8)
+  assert.equal(
+    (await confirmWith(dir, STAGING, '--environment', 'prod', '--owner-confirmed')).code,
+    8,
+  )
   const stagingReason = await confirmWith(
     dir,
     STAGING,
@@ -511,7 +519,14 @@ test('live defaults mirror the registered server budget and the guide teaches th
 test('confirm records the approvals answer; a missing or unknown answer is refused, never defaulted', async t => {
   const dir = home(t)
   for (const approvals of [[], ['--approvals', 'yolo'], ['--approvals', '']]) {
-    const r = await confirm(dir, STAGING, '--environment', 'staging', '--owner-confirmed', ...approvals)
+    const r = await confirm(
+      dir,
+      STAGING,
+      '--environment',
+      'staging',
+      '--owner-confirmed',
+      ...approvals,
+    )
     assert.equal(r.code, 8, approvals.join(' '))
     const env = JSON.parse(r.stdout)
     assert.equal(env.status, 'usage')
@@ -523,7 +538,15 @@ test('confirm records the approvals answer; a missing or unknown answer is refus
     null,
   )
 
-  const ok = await confirm(dir, STAGING, '--environment', 'staging', '--owner-confirmed', '--approvals', 'auto')
+  const ok = await confirm(
+    dir,
+    STAGING,
+    '--environment',
+    'staging',
+    '--owner-confirmed',
+    '--approvals',
+    'auto',
+  )
   assert.equal(ok.code, 0, ok.stdout)
   const data = JSON.parse(ok.stdout).data
   assert.equal(data.target.approvals, 'auto')
@@ -565,8 +588,16 @@ test('review runs the strict policy and auto runs auto_review, never yolo, on st
   const cases: Array<[string, string[], string]> = [
     [STAGING, ['--environment', 'staging', '--approvals', 'review'], 'strict'],
     [STAGING, ['--environment', 'staging', '--approvals', 'auto'], 'auto_review'],
-    [PROD, ['--environment', 'production', '--approvals', 'review', '--staging-unavailable', 'none'], 'strict'],
-    [PROD, ['--environment', 'production', '--approvals', 'auto', '--staging-unavailable', 'none'], 'auto_review'],
+    [
+      PROD,
+      ['--environment', 'production', '--approvals', 'review', '--staging-unavailable', 'none'],
+      'strict',
+    ],
+    [
+      PROD,
+      ['--environment', 'production', '--approvals', 'auto', '--staging-unavailable', 'none'],
+      'auto_review',
+    ],
   ]
   for (const [origin, flags, policy] of cases) {
     const dir = home(t)
