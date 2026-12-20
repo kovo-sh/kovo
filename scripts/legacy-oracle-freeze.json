@@ -105,7 +105,7 @@
     },
     {
       "file": "src/server/kernel/support/tenancy-grant-scope-helpers.ts",
-      "maxLines": 1024,
+      "maxLines": 872,
       "replacement": "evaluateCausalProof via the authz causal bridge (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C111-W1 freeze-preserving extraction from src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
       "sunsetTicket": "C108-W2"
     },
