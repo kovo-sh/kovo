@@ -28,7 +28,7 @@ import type { KernelReviewEvalResult } from '../check-kernel-review.ts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { gitStepFault, trainGit } from './merge-infra-git.mts'
 import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
-import { outcomeExitCode, reviewOutcome } from './merge-infra-verdict.mts'
+import { gateExits, outcomeExitCode, reviewOutcome } from './merge-infra-verdict.mts'
 import { runKernelCheck } from './kernel-check-offload.mts'
 import { wallClock } from './post-job-placement.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
@@ -268,6 +268,16 @@ function requiredArg(argv: readonly string[], flag: string): string {
   if (!v) throw new Error(`${flag} is required`)
   return v
 }
+
+/**
+ * The range CLI's exit vocabulary (merge-stream.sh run_kernel_review reads it through rc_verdict): 0 ok, 1 a review
+ * violation (outcomeExitCode). 75 (INFRA_FAULT_EXIT: the review never ran) is the fixed fault table; 2 is a thrown
+ * CLI (bad args, a failed import): no verdict on the range.
+ */
+export const TRAIN_KERNEL_REVIEW_EXITS = gateExits({
+  verdicts: { 0: 'pass', 1: 'fail' },
+  faults: { thrown: 2 },
+})
 
 /** Range CLI: always the checker beside this module (BH16-01), never the candidate worktree's copy. */
 async function rangeCli(argv: readonly string[]): Promise<number> {
