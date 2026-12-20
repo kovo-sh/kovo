@@ -44,6 +44,8 @@ declare const hostVerifiedPremiseTag: unique symbol
 declare const nonEmptyStringTag: unique symbol
 declare const wireHitUnboundCandidateTag: unique symbol
 declare const policyCorroboratedVerdictTag: unique symbol
+declare const statePlaneIdTag: unique symbol
+declare const identityLaneIdTag: unique symbol
 
 /** Custody identifiers that become filesystem segments: pairwise non-assignable string brands. */
 export type RunId = string & { readonly [runIdTag]: true }
@@ -51,6 +53,14 @@ export type SessionId = string & { readonly [sessionIdTag]: true }
 export type ArtifactId = string & { readonly [artifactIdTag]: true }
 /** Content-addressed artifact blob id (`blob-<64 lowercase hex>`). */
 export type BlobRef = string & { readonly [blobRefTag]: true }
+
+/**
+ * Host-isolation M2: id of one target state plane (the backing store a run's exchanges mutate). Reserved tag: owner
+ * `src/server/host-state-plane.ts`; no plane is attested yet, so every log binds `unattested_shared_plane`.
+ */
+export type StatePlaneId = string & { readonly [statePlaneIdTag]: true }
+/** Host-isolation M2: id of one worker identity lane (the personas one worker drives). Owner as `StatePlaneId`. */
+export type IdentityLaneId = string & { readonly [identityLaneIdTag]: true }
 
 /** Host exchange id: the single custody key of `HostFactLog` exchanges / signed entries (never a route tuple). */
 export type ExchangeId = string & { readonly [exchangeIdTag]: true }

@@ -18,7 +18,8 @@ import {
   type ImpactStep,
   type RoleName,
 } from './oracle-invariants.ts'
-export type { ArmProvenance, WireCredentialProvenance }
+export type { ArmProvenance, HostStatePlaneBinding, WireCredentialProvenance }
+import type { HostStatePlaneBinding } from './host-state-plane.ts'
 import { sha256Hex, signHostRecord } from './kernel/invariants/crypto-forgery.ts'
 import type {
   HostTranscriptEntry as SignedEntry,
@@ -383,6 +384,12 @@ export type HostExchangeTiming =
 const UNOBSERVED_AUTH_CUSTODY: HostAuthCustody = Object.freeze({
   kind: 'unobserved',
   reason: 'no_auth_custody_bound',
+})
+
+/** Host-isolation M2: the only plane state the host can back today (JSON-stable `{ kind, reason }`). */
+const UNATTESTED_SHARED_PLANE: HostStatePlaneBinding = Object.freeze({
+  kind: 'unattested_shared_plane',
+  reason: 'no_state_plane_attested',
 })
 
 function bindAuthCustody(facts: ObservedAuthCustodyFacts | undefined): HostAuthCustody {
@@ -1176,6 +1183,11 @@ export class HostFactLog {
   /** C51: the frozen auth custody facts this log was bound with (`unobserved` when none were captured). */
   authCustody(): HostAuthCustody {
     return this.boundAuthCustody
+  }
+
+  /** Host-isolation M2: the state plane this log's exchanges mutate (no host primitive attests one yet). */
+  statePlane(): HostStatePlaneBinding {
+    return UNATTESTED_SHARED_PLANE
   }
 
   /** C60-S8a: in-process or rebuilt custody (`host-fact-evidence-view.ts` seals only attested exchanges). */
