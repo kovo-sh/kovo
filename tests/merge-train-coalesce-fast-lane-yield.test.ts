@@ -14,7 +14,11 @@ import {
   fastLaneWaitBeside,
   writeFastLaneWait,
 } from '../scripts/lib/merge-train-fast-lane-wait.mts'
-import { drainRollingTrain, type CoalesceYield } from '../scripts/lib/merge-train-queue.mjs'
+import {
+  acquireQueueLock,
+  drainRollingTrain,
+  type CoalesceYield,
+} from '../scripts/lib/merge-train-queue.mjs'
 
 function stateDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-coalesce-fast-lane-'))
@@ -91,7 +95,6 @@ test('drainRollingTrain hands its coalesce step the fast-lane reader beside its 
     lockPath: join(dir, 'queue.lock'),
     redLock: join(dir, 'main-red.lock'),
     stopped: () => false,
-    acquireLock: () => ({ release: () => {} }),
     codeFreshness: { check: () => ({ stale: false }) },
     coalesce: async (y: CoalesceYield) => {
       seen.push(y.fastLaneWait()?.branches.join(',') ?? null)
@@ -110,17 +113,13 @@ test('drainRollingTrain hands its coalesce step the fast-lane reader beside its 
 test('a fast_lane_wait coalesce decision yields the flock before any head claim (no runCycle)', async t => {
   const dir = stateDir(t)
   const redLock = join(dir, 'main-red.lock')
+  const lockPath = join(dir, 'queue.lock')
   let cycles = 0
-  let held = false
   const r = await drainRollingTrain({}, {
     file: join(dir, 'queue.json'),
-    lockPath: join(dir, 'queue.lock'),
+    lockPath,
     redLock,
     stopped: () => false,
-    acquireLock: () => {
-      held = true
-      return { release: () => (held = false) }
-    },
     codeFreshness: { check: () => ({ stale: false }) },
     coalesce: (y: CoalesceYield) =>
       coalesceSingleTicket({
@@ -147,6 +146,8 @@ test('a fast_lane_wait coalesce decision yields the flock before any head claim 
   } as Parameters<typeof drainRollingTrain>[1])
   assert.equal(r.status, 'YIELD_FAST_LANE')
   assert.equal(cycles, 0, 'no normal batch is claimed or gated ahead of the waiting fast lane')
-  assert.equal(held, false, 'the flock is released for the fast lane')
+  const free = acquireQueueLock(lockPath, 0) // the real flock drainRollingTrain took is free again
+  assert.ok(free, 'the flock is released for the fast lane')
+  free.release()
   assert.deepEqual(r.cycles, [])
 })

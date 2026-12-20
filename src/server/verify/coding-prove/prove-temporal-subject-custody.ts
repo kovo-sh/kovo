@@ -187,8 +187,8 @@ export function roundSubjectCustodyOf(core: ProveHostCore, state: RoundState): R
 /**
  * Structural pre-wire refusal of a session-ending temporal-revocation round's send view: once the round binds an
  * account-scoped `revocationKind`, holds no provisioned subject ({@link roundSubjectCustodyOf}) and its structural
- * subject (`temporalSubjectPersonaOf`: the first authenticated reader) is a shared run persona, every authenticated
- * state-changing hop is refused before the wire, whatever its path names (the run broker's session-ending shield only
+ * subject (`temporalSubjectPersonaOf`: the first authenticated reader; with no such reader, the hop's own sender) is a
+ * shared run persona, every authenticated state-changing hop is refused before the wire, whatever its path names (the run broker's session-ending shield only
  * sees a path naming an attested principal). `null` = admitted; the kernel still judges every admitted arm.
  */
 export function temporalSharedSubjectPreWireRefusal(
@@ -202,9 +202,10 @@ export function temporalSharedSubjectPreWireRefusal(
   const kind = boundRevocationKindOf(hop.boundKind)
   if (kind === null || !revocationActsOnAccount(kind)) return null
   if (roundSubjectCustodyOf(core, state) === 'provisioned_subject_held') return null
-  const subject = temporalSubjectPersonaOf(state.exchanges)
-  if (subject === null || roundPersonaProvenanceOf(core, state, subject).kind !== 'shared')
-    return null
+  // No authenticated read precedes this write (or the first authenticated hop was itself a write): the sender is the
+  // only principal the round has put forward, so it is the subject the write acts on (a first-hop shared write).
+  const subject = temporalSubjectPersonaOf(state.exchanges) ?? hop.persona
+  if (roundPersonaProvenanceOf(core, state, subject).kind !== 'shared') return null
   core.onCounter?.('coding_prove.temporal_revocation.shared_subject_refused')
   return sharedSubjectHint(kind, subject)
 }

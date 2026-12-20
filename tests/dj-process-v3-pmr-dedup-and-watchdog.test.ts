@@ -126,9 +126,14 @@ test('watchdog input: operator-held tickets are not ready; an unreadable enqueue
     ],
     holds: [{ branch: 'agents/held', untilLanded: 'agents/dep', at, reason: '' }],
   }
-  const i = consumerStallInput(q as never, 1, NOW)
+  const i = consumerStallInput(q as never, 1, NOW, () => true)
   assert.equal(i.queued, 2)
-  const torn = consumerStallInput({ entries: [{ branch: 'x', state: 'queued' }] }, 1, NOW)
+  const torn = consumerStallInput(
+    { entries: [{ branch: 'x', state: 'queued' }] },
+    1,
+    NOW,
+    () => true,
+  )
   assert.equal(torn.oldestQueuedAtMs, null)
   assert.ok(evaluateConsumerStall(torn).kind === 'stalled')
 })
@@ -171,7 +176,11 @@ test('CLI (real process): 12 aged queued tickets, nothing in flight, no consumer
 
 test('CLI (real process): empty queue / in-flight ticket -> exit 0; live consumer splits young vs aged', t => {
   assert.equal(runCli(stateDir(t, [])).status, 0)
-  const busy = stateDir(t, [ticket('agents/a', 'queued', 30), ticket('agents/b', 'in_flight', 1)])
+  // A live claimer (this test process) holds the in-flight ticket; a dead or absent claimer is not work in flight.
+  const busy = stateDir(t, [
+    ticket('agents/a', 'queued', 30),
+    { ...ticket('agents/b', 'in_flight', 1), claimedBy: process.pid },
+  ])
   assert.equal(JSON.parse(runCli(busy).stdout).reason, 'in_flight')
   // A live process whose argv runs `merge-queue-daemon.mjs --daemon` (the standing consumer's /proc identity),
   // backgrounded by a synchronous shell (self-exits after 30s; killed in teardown).

@@ -9,8 +9,10 @@
  *   - `consumer_dead`: no live standing consumer drains the queue (record absent, pid gone, or pid reused), or
  *   - `idle_queue`:    the oldest ready ticket has waited >= NO_LANDING_THRESHOLD_MS (the train's own no-landing
  *                      decision threshold, never a new number), or its age is unreadable (fails closed).
- * Healthy: no ready ticket (operator-held tickets are not ready), a ticket in flight, or a young queue with a live
- * consumer. `evaluateConsumerStall` is pure; the CLI only gathers its input (no git, no spawn: well under 1s).
+ * An `in_flight` ticket counts as work in flight only while its claimer is alive (the queue's own boot-safe probe,
+ * boot-safe-lock.mts `ownerAlive` over `claimedBy` + `claimOwner`): a ticket claimed by a dead process consumes nothing.
+ * Healthy: no ready ticket (operator-held tickets are not ready), a live-claimed ticket in flight, or a young queue
+ * with a live consumer. `evaluateConsumerStall` is pure; the CLI only gathers its input (no git, no spawn: well under 1s).
  *
  *   node scripts/lib/merge-train-stall-watchdog.mts [--json]   # exit 0 healthy, 1 stalled, 2 usage / unreadable queue
  * The queue resolves like every queue reader (`KOVO_STATE_DIR` / the gate state dir, kovo-state-dir.mts).
@@ -18,6 +20,7 @@
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { queuePath, readQueue } from './merge-train-queue.mjs'
+import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { type HoldView, heldBranches } from './merge-train-operator.mts'
 import { liveStandingConsumer, standingConsumerPath } from './merge-train-standing-consumer.mts'
 import { NO_LANDING_THRESHOLD_MS } from './merge-train-stall.mts'
@@ -28,6 +31,7 @@ export interface ConsumerStallInput {
   readonly nowMs: number
   /** Ready tickets: `queued` and not under a live operator hold. */
   readonly queued: number
+  /** `in_flight` tickets whose claimer is alive (dead claims are not work in flight). */
   readonly inFlight: number
   /** Enqueue time of the oldest ready ticket; null when no ready ticket carries a parseable time. */
   readonly oldestQueuedAtMs: number | null
@@ -64,14 +68,15 @@ export function evaluateConsumerStall(i: ConsumerStallInput): ConsumerStallVerdi
     consumerPid: i.consumerPid,
   }
   if (i.queued === 0) return { ...facts, kind: 'healthy', reason: 'queue_empty' }
-  if (i.inFlight > 0) return { ...facts, kind: 'healthy', reason: 'in_flight' }
   const stalled = (cause: 'consumer_dead' | 'idle_queue'): ConsumerStallVerdict => ({
     ...facts,
     kind: 'stalled',
     code: CONSUMER_STALLED,
     cause,
   })
-  if (i.consumerPid === null) return stalled('consumer_dead')
+  // Nothing drains the queue: no live standing consumer and no live claimer holding a ticket in flight.
+  if (i.consumerPid === null && i.inFlight === 0) return stalled('consumer_dead')
+  if (i.inFlight > 0) return { ...facts, kind: 'healthy', reason: 'in_flight' }
   if (ageMs === null || ageMs >= NO_LANDING_THRESHOLD_MS) return stalled('idle_queue')
   return { ...facts, kind: 'healthy', reason: 'young_queue' }
 }
@@ -81,13 +86,21 @@ interface QueueTicket {
   readonly state: string
   readonly enqueuedAt?: string | null
   readonly updatedAt?: string | null
+  readonly claimedBy?: unknown
+  readonly claimOwner?: unknown
 }
 
-/** The pure input from one queue snapshot + the live consumer's pid. */
+/** Is this ticket's claimer alive? The queue's boot-safe claim probe (merge-train-queue.mjs `pidAliveIn`). */
+export type ClaimAlive = (e: QueueTicket) => boolean
+
+const claimerAlive: ClaimAlive = e => ownerAlive(e.claimedBy, parseBootIdentity(e.claimOwner))
+
+/** The pure input from one queue snapshot + the live consumer's pid + a claimer liveness probe. */
 export function consumerStallInput(
   q: { readonly entries: readonly QueueTicket[]; readonly holds?: HoldView['holds'] },
   consumerPid: number | null,
   nowMs: number,
+  claimAlive: ClaimAlive,
 ): ConsumerStallInput {
   const held = heldBranches(q)
   const ready = q.entries.filter(e => e.state === 'queued' && !held.has(e.branch))
@@ -95,7 +108,7 @@ export function consumerStallInput(
   return {
     nowMs,
     queued: ready.length,
-    inFlight: q.entries.filter(e => e.state === 'in_flight').length,
+    inFlight: q.entries.filter(e => e.state === 'in_flight' && claimAlive(e)).length,
     // One unreadable time makes the oldest age unknown (fail closed), never silently younger.
     oldestQueuedAtMs: times.length && times.every(Number.isFinite) ? Math.min(...times) : null,
     consumerPid,
@@ -128,7 +141,9 @@ function main(argv: readonly string[]): number {
     return 2
   }
   const consumer = liveStandingConsumer(standingConsumerPath(dirname(file)))
-  const v = evaluateConsumerStall(consumerStallInput(q, consumer?.pid ?? null, Date.now()))
+  const v = evaluateConsumerStall(
+    consumerStallInput(q, consumer?.pid ?? null, Date.now(), claimerAlive),
+  )
   process.stdout.write(`${json ? JSON.stringify(v) : consumerStallLine(v)}\n`)
   return v.kind === 'stalled' ? 1 : 0
 }

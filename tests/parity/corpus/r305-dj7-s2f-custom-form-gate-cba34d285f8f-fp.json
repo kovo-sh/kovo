@@ -1,0 +1,174 @@
+{
+  "id": "r305-dj7-s2f-custom-form-gate-cba34d285f8f-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-dj7-s2f-custom-form-gate",
+  "description": "R3-05 independent review rejecting FP pin (form-owner divergence). The anonymous POST is redirected to a page where an earlier native <form method=\"post\"> start tag sits inside a <div> that closes without </form>: the WHATWG form element pointer stays set, so the closed custom-element wrapper <v-form method=\"POST\" action=\"/admin/login\"> that follows carries credential inputs whose form owner is the dangling native form, not the wrapper. DOM ancestry and form ownership disagree, so the gate fails closed (not_credential_gate) and the anon control is never credited. Twin: the TP pin r305-dj7-s2f-custom-form-vform-admin-login-tp (same wrapper, no dangling pointer) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/followed-login-bounce.ts",
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/oracles/boundary-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A custom-element wrapper under a dangling native form pointer is no login gate",
+    "impact": "Tenant-B member reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A custom-element wrapper under a dangling native form pointer is no login gate"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d1b3f5a7e9c2d\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d1b3f5a7e9c2d\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/admin/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>App</title></head><body><div><form method=\"post\" action=\"/admin/session\"></div><main><v-form method=\"POST\" action=\"/admin/login\"><input type=\"hidden\" name=\"_token\" value=\"t0k\"><label>Email<input type=\"email\" name=\"email\"></label><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\"></label><input type=\"checkbox\" name=\"remember\"><button type=\"submit\">Sign in</button></v-form></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 302 and .steps.landing.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third"
+    ],
+    "seq": {
+      "entitled": 1,
+      "third": 2,
+      "prb": 3,
+      "denied": 4,
+      "landing": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
+  }
+}

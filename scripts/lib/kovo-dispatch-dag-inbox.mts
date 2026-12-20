@@ -23,19 +23,15 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { assertAgentDocsDispatchLeases } from './agent-docs-dispatch.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
-import { geminiDispatchRefusal, isGeminiAgentDocsAuthor, isLocalCliModel } from './dispatch-agy.mts'
+import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'
 import { proactiveCyberRefusal } from './dispatch-proactive-cyber.mts'
 import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-dag-append-guard.mts'
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
-import {
-  admitAppendSignoffOrigin,
-  rejectAppendSignoffOrigin,
-  type DispatchSignoffs,
-} from './kovo-dispatch-signoff.mts'
+import { validateDispatchJobs } from './kovo-dispatch-job-validate.mts'
+import { rejectAppendSignoffOrigin, type DispatchSignoffs } from './kovo-dispatch-signoff.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>
@@ -49,6 +45,8 @@ interface DagJob {
   mode: string
   originRoom?: string // the job's sign-off origin pair (signoffOriginFields: both or neither)
   milestoneId?: string
+  syncKernelReview?: boolean // the R3-05 sync lane opt-in + its reason (validateDispatchJobs)
+  syncKernelReviewReason?: string
   [key: string]: unknown
 }
 
@@ -321,7 +319,6 @@ function planAppend(
   const nodes = entries.map((raw, i) =>
     dag.parseDagEntry(raw, `${APPEND_FLAG}[${i}]`, { baseDir, normalizeJob, UsageError }),
   )
-  admitAppendSignoffOrigin(nodes, live, { readFile: o.readFile, UsageError }) // SIGNOFF_ORIGIN_MISSING
   const ids = new Set(live.map(n => n.id))
   const streams = new Set(live.flatMap(n => (n.stream ? [n.stream] : [])))
   for (const n of nodes) {
@@ -345,7 +342,9 @@ function planAppend(
       : stub
   })
   dag.validateDag([...stubs, ...nodes], UsageError)
-  assertAgentDocsDispatchLeases(nodes, leaseGlobsOverlap, UsageError, isGeminiAgentDocsAuthor)
+  // The launch's one per-job validator (agent-docs leases, sync-review reason + audit, sign-off origin).
+  const io = { readFile: o.readFile, UsageError, notice: o.companion.say }
+  validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live } })
   const ancestors = dag.orderingAncestors(new Map([...stubs, ...nodes].map(n => [n.id, n])))
   const busy = live.filter(n => n.lease && BUSY.has(n.status))
   const autoLeaseWait: Record<string, string[]> = {}

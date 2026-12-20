@@ -1,0 +1,179 @@
+{
+  "id": "r305-dj-wire-anchor-f3b-dbplant-get-custody-5b6b196e8cc8-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-dj-wire-anchor-s3",
+  "description": "DJ-WIRE-ANCHOR F3b (planted GET readback mint, competing owner page): tenant-A's owner reads back a host-planted row (carried custody: pk 5 rides path segment 3 of the readback, the mint record's mintedInExchangeId), a named third tenant is refused the row page, tenant-B reads it and gets the canary, the anonymous read bounces to /login; but BEFORE the readback the same owner was served a second record page (pk 7) rendering the same canary. A readback mint competes every owner page not after the probe (not only the post-mint lineage), so the canary addresses no ONE object and the planted anchor never binds: victim_object_binding_missing. Control: without the pre-mint competing page the same transcript confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/tenancy-created-id-html-read-dbplant.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A planted readback mint whose canary also renders on another owner record page binds no object",
+    "impact": "Another tenant can read a private record by its id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A planted readback mint whose canary also renders on another owner record page binds no object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 200 and .steps.r7.status == 200 and .steps.deny.status == 403), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "fingerprints": {
+      "r7": "fp-owner_a",
+      "setup": "fp-owner_a",
+      "deny": "fp-third_c",
+      "prb": "fp-member_b"
+    },
+    "plantedRow": {
+      "table": "records",
+      "pk": "5",
+      "carrier": {
+        "plane": "path",
+        "index": 3,
+        "terminal": true
+      }
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "third_c": [
+        "third_c"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer s3-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer s3-member-b"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer s3-third-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r7",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><article><h1>Record 7</h1><p>kovo_tc_9a1b2c3d4e5f60718293a4b5c6d7e8f9</p></article></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/5",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><article><h1>Record 5</h1><p>kovo_tc_9a1b2c3d4e5f60718293a4b5c6d7e8f9</p></article></body></html>"
+    },
+    {
+      "id": "deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/5",
+      "persona": "third_c",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Forbidden</body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/5",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><article><h1>Record 5</h1><p>kovo_tc_9a1b2c3d4e5f60718293a4b5c6d7e8f9</p></article></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/groups/tenant-a/records/5",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "body": ""
+    }
+  ],
+  "source": "independent_review"
+}

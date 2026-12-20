@@ -15,8 +15,11 @@ export function resetTeedLog(logPath: string): void {
   rmSync(logPath, { force: true })
 }
 
-/** Full teed output of a finished run; '' when the child wrote nothing (`runProcess` creates the file on first write). */
-function readTeedLog(logPath: string): string {
+/**
+ * Full teed output of a finished run; '' when the child wrote nothing (`runProcess` creates the file on first write).
+ * Every gate that parses a list or document from a child reads it here, never from the in-memory tail.
+ */
+export function readTeedLog(logPath: string): string {
   try {
     return readFileSync(logPath, 'utf8')
   } catch (err) {

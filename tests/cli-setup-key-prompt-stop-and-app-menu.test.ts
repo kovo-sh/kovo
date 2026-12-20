@@ -1,6 +1,6 @@
 /**
- * `kovo setup --key-prompt` runs in the user's own terminal only to take the key: once it is saved, setup stops with
- * one plain line (or an ok envelope naming `kovo setup --json`) and never runs a later step there.
+ * With an agent driving setup, `kovo setup --key-prompt` runs in the user's own terminal only to take the key: once it
+ * is saved, setup stops with one plain line (or an ok envelope naming `kovo setup --json`) and never runs a later step there.
  * The terminal app menu is numbered from 1 over the choices available, maps answers by that list, and asks once more
  * on an answer that is not a listed number before returning the needs_human result.
  */
@@ -8,15 +8,18 @@ import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { harness } from './helpers/cli-setup-harness.ts'
+import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const PKG_DIR = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const { askApp } = await import(pathToFileURL(join(PKG_DIR, 'src/setup-app.mjs')).href)
 const KEY = 'sk-or-v1-typed-at-the-hidden-prompt'
 const typedKey = async () => ({ kind: 'key', key: KEY })
 
-test('setup --key-prompt saves the key, prints one plain line and runs no later step', async t => {
+test('setup --key-prompt after an agent call saves the key, prints one plain line and runs no later step', async t => {
   const { cli, calls } = harness(t)
+  const parked = await cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
+  assert.equal(parked.code, 3, parked.stderr)
+  calls.length = 0
   const result = await cli(['setup', '--key-prompt'], {
     setup: {
       promptKey: typedKey,

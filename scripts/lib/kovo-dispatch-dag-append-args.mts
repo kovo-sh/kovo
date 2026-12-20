@@ -6,6 +6,7 @@ import { ALLOW_DEEP_DAG_FLAG } from './dag-parallelism-lint.mts'
 import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG } from './dispatch-proactive-cyber.mts'
 import { ANY_ROOM_FLAG } from './kovo-dispatch-dag-room.mts'
+import { SYNC_KERNEL_REVIEW_REASON_FLAG } from './kovo-dispatch-sync-kernel-review.mts'
 
 type UsageErrorCtor = new (message: string) => Error
 type RawEntry = Record<string, unknown>
@@ -37,6 +38,7 @@ const SINGLE_APPEND_FLAGS: Record<string, string> = {
   '--model': 'model',
   '--effort': 'effort',
   '--mode': 'mode',
+  [SYNC_KERNEL_REVIEW_REASON_FLAG]: 'syncKernelReviewReason',
 }
 const LIST_FLAGS: Record<string, string> = {
   '--lease': 'lease',
@@ -80,7 +82,8 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
           .map(s => s.trim())
           .filter(Boolean),
       ]
-    } else if (flag === '--no-auto-chain') out.autoChain = false
+    } else if (flag === '--sync-kernel-review') out.single.syncKernelReview = true // reason: validateDispatchJobs
+    else if (flag === '--no-auto-chain') out.autoChain = false
     else if (flag === ANY_ROOM_FLAG) out.anyRoom = true
     else if (flag === '--dry-run') out.dryRun = true
     else if (flag === ALLOW_RAW_SECURITY_TERMS_FLAG) out.allowRawSecurityTerms = true

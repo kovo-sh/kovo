@@ -30,6 +30,7 @@ import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { markLanded, queuePath, readQueue } from './merge-train-queue.mjs'
 import { clearFastLaneWait, writeFastLaneWait } from './merge-train-fast-lane-wait.mts'
+import { acquireConsumerFlockAsFastLane } from './merge-train-consumer-flock.mts'
 import { resolveMergeGateHangBudget } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
 
 // The merge lock's one name lives in kovo-dispatch-merge-lock.mjs (untyped .mjs: typed dynamic import).
@@ -471,7 +472,6 @@ export function defaultFastLaneDeps(
     readonly redLock: string
     /** Gate state dir: the fast-lane wait marker lives here (merge-train-fast-lane-wait.mts). */
     readonly stateDir: string
-    readonly acquireQueueLock: (path: string, waitSeconds: number) => FastLaneLock | null
     readonly log: (line: string) => void
     readonly persist: (record: FastLaneRecord) => void
   },
@@ -489,7 +489,7 @@ export function defaultFastLaneDeps(
       `notice — git fetch origin ${opts.base} failed (${fetch.detail}); using the local ${originRef}`,
     )
   return {
-    acquireLock: () => io.acquireQueueLock(io.lockPath, 0),
+    acquireLock: () => acquireConsumerFlockAsFastLane(io.lockPath), // never yields to its own wait marker
     lockWaitMs: resolveMergeGateHangBudget('remoteGateWallMs', process.env),
     announceWait: w => writeFastLaneWait(io.stateDir, w),
     endWait: () => clearFastLaneWait(io.stateDir),

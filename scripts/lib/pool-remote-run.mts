@@ -62,6 +62,75 @@ export function execFilePromise(
   })
 }
 
+/**
+ * `execFilePromise` that settles when the child EXITS, not when its pipes close. A muxed ssh / scp that starts a fresh
+ * ControlPersist master hands that long-lived master its stdio: `execFile` would wait until the master idles out.
+ * After `exit`, whatever the child wrote is already in the pipes: reading continues while each loop turn still
+ * delivers bytes, then the pipes (and any descendant still holding them) are dropped. Same result shape as
+ * `execFilePromise`, so the muxed command's own exit code and stderr text are kept.
+ */
+export function execFileExitSettled(
+  cmd: string,
+  args: readonly string[],
+  { cwd, env, timeoutMs, maxBuffer = EXEC_MAX_BUFFER_BYTES }: ExecOpts = {},
+): Promise<ExecResult> {
+  return new Promise(res => {
+    let child: ChildProcess
+    try {
+      child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (err) {
+      res({
+        code: null,
+        stdout: '',
+        stderr: '',
+        error: String((err as NodeJS.ErrnoException)?.code ?? err),
+      })
+      return
+    }
+    let stdout = ''
+    let stderr = ''
+    let fault: string | null = null
+    let exit: { code: number | null; sig: NodeJS.Signals | null } | null = null
+    let settled = false
+    let reads = 0
+    const timer = timeoutMs
+      ? setTimeout(() => {
+          fault ??= 'timeout'
+          child.kill('SIGTERM')
+        }, timeoutMs)
+      : null
+    const settle = (spawnError?: string) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      if (spawnError) return res({ code: null, stdout, stderr, error: spawnError })
+      const code = exit?.code ?? null
+      if (!fault && code === 0) return res({ code: 0, stdout, stderr })
+      res({ code, stdout, stderr, error: fault ?? String(code ?? exit?.sig ?? 'exit') })
+    }
+    const take = (which: 'out' | 'err') => (chunk: Buffer) => {
+      reads++
+      if (which === 'out') stdout += chunk.toString('utf8')
+      else stderr += chunk.toString('utf8')
+      if (stdout.length + stderr.length > maxBuffer && !fault) {
+        fault = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+        child.kill('SIGTERM')
+      }
+    }
+    child.stdout?.on('data', take('out'))
+    child.stderr?.on('data', take('err'))
+    child.on('error', err => settle(String((err as NodeJS.ErrnoException)?.code ?? err.message)))
+    const drain = (seen: number) => setImmediate(() => (reads === seen ? settle() : drain(reads)))
+    child.on('exit', (code, sig) => {
+      exit = { code, sig }
+      drain(-1)
+    })
+    child.on('close', () => settle())
+  })
+}
+
 interface Sink {
   write?(chunk: string | Uint8Array): unknown
 }

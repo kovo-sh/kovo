@@ -5,7 +5,8 @@
  * `--sync-kernel-review` or DAG `"syncKernelReview": true`) needs an explicit justification: `--sync-kernel-review-reason
  * <text>` / `"syncKernelReviewReason": "<text>"` (trimmed, >= SYNC_KERNEL_REVIEW_REASON_MIN_CHARS). A job's own reason
  * wins; else the CLI reason covers it. Missing / too short: parseDispatchArgs throws a usage error carrying
- * `code: SYNC_KERNEL_REVIEW_REQUIRES_REASON` (exit 2 at `--validate` and at live dispatch alike).
+ * `code: SYNC_KERNEL_REVIEW_REQUIRES_REASON` (exit 2 at `--validate`, live dispatch and `--append` alike: the one
+ * caller is `validateDispatchJobs` in kovo-dispatch-job-validate.mts).
  */
 
 export const SYNC_KERNEL_REVIEW_REQUIRES_REASON = 'SYNC_KERNEL_REVIEW_REQUIRES_REASON'

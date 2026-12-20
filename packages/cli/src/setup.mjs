@@ -26,12 +26,14 @@ import { runtimeCommandContext } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import {
   advance,
+  agentDriven,
   applyOutcome,
   isPassed,
   labProjectId,
   loadSetupState,
   modelKeyChoice,
   nextStep,
+  recordDriver,
   reset,
   runStep,
   saveSetupState,
@@ -64,6 +66,8 @@ import {
   FINISH_MODEL_KEY,
   localConnection,
   liveSignInUrl,
+  modelKeyProgress,
+  modelKeySource,
   modelOutcome,
   needsHuman,
   normalizeRemediation,
@@ -94,11 +98,11 @@ import { CliError } from './util.mjs'
 
 const STEP_COMMAND_RESUME = 'kovo setup --json'
 const STATUS = 'kovo status --json'
+/** Step progress lines; `model_key` depends on the key source (`modelKeyProgress`). */
 const progress = {
   preflight: 'Checking this computer (about 5 seconds)',
   runtime: 'Preparing the sandbox (a few seconds to several minutes)',
   start: 'Starting Kovo (about 5 minutes the first time, mostly loading the images; faster later)',
-  model_key: 'Connecting OpenRouter (sign-in continues in the browser)',
   app: 'Choosing the app (about a minute, plus time to clone if needed)',
   lab_boot: 'Starting the app in the lab (typically a few minutes)',
   ready: 'Preparing the dashboard (a few seconds)',
@@ -266,9 +270,10 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     const show = (step, print) => {
       lock.setStep(step)
       if (!print) return
-      if (interactive) ctx.err(`[kovo] ${progress[step]}`)
+      const text = step === 'model_key' ? modelKeyProgress(modelKeySource(ctx, home, flags)) : progress[step]
+      if (interactive) ctx.err(`[kovo] ${text}`)
       // The window re-polls a running job: print each step line once.
-      if (window && shown !== step) ctx.err(windowProgressLine(SETUP_STEPS, step, progress[step]))
+      if (window && shown !== step) ctx.err(windowProgressLine(SETUP_STEPS, step, text))
       shown = step
     }
     let stop = null
@@ -290,7 +295,8 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       let code
       do {
         stop = null
-        code = await runSetup(ctx, flags, deps, home, interactive, show, withCreditWarning(recordEmit, home, () => ctx.now()))
+        const report = withCreditWarning(recordEmit, home, () => ctx.now())
+        code = await runSetup(ctx, flags, deps, home, surface.kind, show, report)
       } while (window && stop?.data?.next?.kind === 'running')
       if (window && stop) await notifyStopped(ctx, deps, stop)
       return code
@@ -332,7 +338,9 @@ function emitKeyPromptIssue(ctx, emit, got) {
   }
 }
 
-async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
+/** @param {import('./setup-windows.mjs').SetupSurface['kind']} surface */
+async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
+  const interactive = surface === 'terminal'
   const deadline = ctx.now() + JOB_WAIT_MS
   if (flags.reset) {
     reset(home, ctx.now())
@@ -341,6 +349,11 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
   }
 
   let state = loadSetupState(home, ctx.now())
+  // An agent's call marks setup agent-driven: a `--key-prompt` in the user's terminal then saves the key and stops.
+  const driven = recordDriver(state, surface, ctx.now())
+  if (driven !== state) saveSetupState(home, (state = driven))
+  // No agent has driven setup: a terminal `--key-prompt` goes on through the later steps like plain `kovo setup`.
+  const keyPromptStops = flags['key-prompt'] && (agentDriven(state) || !interactive)
   // Persist the model-key choice so a "Later" given before a Windows restart is honored after it.
   const keyChoice = modelKeyChoice(flags, state)
   // Skipping the key settles a failed sign-in at once (also before a Windows restart, when the step is not next).
@@ -392,8 +405,8 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       )
     state = advance(home, 'model_key', outcome, ctx.now())
   }
-  // `--key-prompt` runs in the user's own terminal only to take the key: the agent drives every later step.
-  if (flags['key-prompt'] && state.steps.model_key.status === 'done') return emitKeySaved(emit, flags, state)
+  // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
+  if (keyPromptStops && state.steps.model_key.status === 'done') return emitKeySaved(emit, flags, state)
 
   // Setup was already finished: this call only revived it (engine, server, lab).
   const revivedOnly = nextStep(state) === null
@@ -515,7 +528,7 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
     if (outcome.kind === 'skipped') continue
     if (outcome.kind === 'done') {
       if (step === 'model_key') rmSync(pendingKeyFile(home), { force: true })
-      if (step === 'model_key' && flags['key-prompt']) return emitKeySaved(emit, flags, state)
+      if (step === 'model_key' && keyPromptStops) return emitKeySaved(emit, flags, state)
       continue
     }
     const status =

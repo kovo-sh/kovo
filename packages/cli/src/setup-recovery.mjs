@@ -95,26 +95,69 @@ export function modelOutcome(result, liveUrl) {
 }
 
 /**
- * Staged Windows key > piped key or OPENROUTER_API_KEY (synchronous) > background browser sign-in (never blocks).
+ * Where this run's OpenRouter key comes from, in precedence order: a key a browser sign-in already staged (Windows),
+ * a key typed at `--key-prompt`, a key piped into `--key-stdin`, OPENROUTER_API_KEY, else a browser sign-in.
+ * @param {{env: Record<string, string | undefined>}} ctx @param {string} home
+ * @param {{'key-prompt'?: unknown, 'key-stdin'?: unknown}} flags
+ * @returns {'staged'|'typed'|'piped'|'env'|'browser'}
+ */
+export function modelKeySource(ctx, home, flags) {
+  if (existsSync(pendingKeyFile(home))) return 'staged'
+  if (flags['key-prompt']) return 'typed'
+  if (flags['key-stdin']) return 'piped'
+  if (String(ctx.env.OPENROUTER_API_KEY ?? '').trim()) return 'env'
+  return 'browser'
+}
+
+/** The model_key progress line for a key source: only a browser sign-in mentions the browser. */
+export function modelKeyProgress(source) {
+  switch (source) {
+    case 'staged':
+      return 'Saving the OpenRouter key from your browser sign-in'
+    case 'typed':
+      return 'Saving the OpenRouter key you typed'
+    case 'piped':
+      return 'Saving the OpenRouter key from standard input'
+    case 'env':
+      return 'Saving the OpenRouter key from OPENROUTER_API_KEY'
+    case 'browser':
+      return 'Connecting OpenRouter (sign-in continues in the browser)'
+    default:
+      throw new CliError(`Unexpected OpenRouter key source: ${String(source)}`)
+  }
+}
+
+/**
+ * Connect the key from `modelKeySource`; the piped, typed and environment keys are checked synchronously, the browser
+ * sign-in runs in the background (never blocks).
  * @returns {Promise<{kind:'ready'} | {kind:'needs_human', reason:string, action:string, url:string|null}
  *   | {kind:'remote', reason:string, action:string, command:string}
  *   | {kind:'blocked', reason:string, remediation:object[]}>}
  */
 export async function connectModel(ctx, home, flags, deps) {
   const conn = localConnection(ctx, home)
-  if (existsSync(pendingKeyFile(home)))
-    return deps.saveOpenRouter(ctx, conn, await deps.readStagedModel(ctx, home))
   const openUrl = url => deps.openBrowser(ctx, url)
-  if (flags['key-stdin'] || String(ctx.env.OPENROUTER_API_KEY ?? '').trim())
-    return deps.connectOpenRouter(ctx, conn, { keyStdin: flags['key-stdin'], openUrl })
-  const signed = await deps.browserSignIn(ctx, home, {
-    sink: 'save',
-    conn: { url: conn.url, origin: conn.origin },
-    openUrl,
-    forceBrowser: Boolean(flags['browser-signin']),
-  })
-  if (signed.kind === 'staged') throw new CliError('Unexpected staged OpenRouter sign-in.')
-  return signed
+  const source = modelKeySource(ctx, home, flags)
+  switch (source) {
+    case 'staged':
+      return deps.saveOpenRouter(ctx, conn, await deps.readStagedModel(ctx, home))
+    case 'typed':
+    case 'piped':
+    case 'env':
+      return deps.connectOpenRouter(ctx, conn, { keyStdin: flags['key-stdin'], openUrl })
+    case 'browser': {
+      const signed = await deps.browserSignIn(ctx, home, {
+        sink: 'save',
+        conn: { url: conn.url, origin: conn.origin },
+        openUrl,
+        forceBrowser: Boolean(flags['browser-signin']),
+      })
+      if (signed.kind === 'staged') throw new CliError('Unexpected staged OpenRouter sign-in.')
+      return signed
+    }
+    default:
+      throw new CliError(`Unexpected OpenRouter key source: ${String(source)}`)
+  }
 }
 
 /** Map a non-ready runtime result to the setup envelope (shared by `start` and live-state recovery). */

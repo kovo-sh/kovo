@@ -15,7 +15,9 @@
  *     explicit same-origin `action` itself, as server-rendered component forms ship before their script upgrades them.
  *
  * The landing's anonymous identity is the caller's (`isAnonLanding`), so this leaf never imports the anon-replay refusal
- * module (no cycle). Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
+ * module (no cycle). A `bounce` names its landings (`landingIds`): the refusal credit cites them, and the boundary witness
+ * requires each to have been sent after the redirect completed (sealed host order, a FOLLOWED landing). Pure and
+ * synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
 import { headerCI, hasMediaType } from '../../core/http/header-read.ts'
 import {
@@ -47,7 +49,8 @@ export type FollowedBounceGap =
   | 'not_credential_gate'
 
 export type FollowedLoginBounce =
-  | { readonly kind: 'bounce'; readonly target: string; readonly landingIds: readonly string[] }
+  /** `landingIds`: every followed anonymous landing exchange the gate reading rests on (the caller binds their host order). */
+  | { readonly kind: 'bounce'; readonly landingIds: readonly string[] }
   | { readonly kind: 'none'; readonly gap: FollowedBounceGap }
 
 const none = (gap: FollowedBounceGap): FollowedLoginBounce => Object.freeze({ kind: 'none', gap })
@@ -133,7 +136,6 @@ export function followedLoginBounce(
   }
   return Object.freeze({
     kind: 'bounce',
-    target: target.href,
     landingIds: Object.freeze(landings.map(g => g.exchangeId)),
   })
 }

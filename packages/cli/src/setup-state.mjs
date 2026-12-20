@@ -51,11 +51,13 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   default VM could not run (no usable /dev/kvm)
  * @typedef {{stage:import('./openrouter-auth.mjs').SignInStage, reason:string, at:string}} SignInFailure the last
  *   failed OpenRouter browser sign-in (redacted text)
+ * @typedef {{kind:'agent', since:string} | {kind:'human'}} SetupDriver who has driven setup so far: `agent` once any
+ *   agent-surface call (`kovo setup --json`) ran since `since`, else `human` (only plain terminal `kovo setup` calls)
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
- *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure,
+ *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
- *   failed since the key step last finished
+ *   failed since the key step last finished; `driver` is absent only in state files written before it was recorded
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'skipped', reason:string}
  *   | {kind:'needs_human', reason:string, action:string}
@@ -78,6 +80,7 @@ export function initialSetupState(nowMs) {
     restartPending: false,
     app: null,
     modelKeyChoice: 'ask',
+    driver: { kind: 'human' },
     steps,
   }
 }
@@ -141,6 +144,12 @@ function validSignInFailure(f) {
   return isObj(f) && SIGN_IN_STAGES.includes(f.stage) && isStr(f.reason) && isStr(f.at) && Object.keys(f).length === 3
 }
 
+function validDriver(d) {
+  if (!isObj(d)) return false
+  if (d.kind === 'human') return Object.keys(d).length === 1
+  return d.kind === 'agent' && isStr(d.since) && Object.keys(d).length === 2
+}
+
 function validRecord(rec) {
   if (!isObj(rec)) return false
   switch (rec.status) {
@@ -173,6 +182,7 @@ export function validateSetupState(value) {
     return 'invalid modelKeyChoice'
   if (value.runtime !== undefined && !validRuntime(value.runtime)) return 'invalid runtime'
   if (value.signInFailure !== undefined && !validSignInFailure(value.signInFailure)) return 'invalid signInFailure'
+  if (value.driver !== undefined && !validDriver(value.driver)) return 'invalid driver'
   if (!isObj(value.steps)) return 'missing steps'
   for (const step of SETUP_STEPS)
     if (!validRecord(value.steps[step])) return `invalid step record: ${step}`
@@ -342,6 +352,30 @@ export function modelKeyChoice(flags, state) {
   if (flags['skip-model-key']) return 'skip'
   if (flags['key-stdin'] || flags['model-key']) return 'ask'
   return state.modelKeyChoice ?? 'ask'
+}
+
+/**
+ * Who drives setup from now on. An agent-surface call marks the state agent-driven for good (until `--reset`); a
+ * state file written before the driver was recorded reads as agent-driven, so setup never runs past a step an agent
+ * may still be waiting to drive. Pure. @param {SetupState} state @param {'agent'|'terminal'|'resume_window'} surface
+ * @param {number} nowMs @returns {SetupState} `state` itself when nothing changes
+ */
+export function recordDriver(state, surface, nowMs) {
+  if (surface !== 'agent' || state.driver?.kind === 'agent') return state
+  return { ...state, driver: { kind: 'agent', since: new Date(nowMs).toISOString() } }
+}
+
+/** True when an agent has driven setup (or the state predates the record). @param {SetupState} state */
+export function agentDriven(state) {
+  const driver = state.driver ?? { kind: 'agent' }
+  switch (driver.kind) {
+    case 'agent':
+      return true
+    case 'human':
+      return false
+    default:
+      throw new CliError(`Unexpected setup driver: ${String(/** @type {any} */ (driver).kind)}`)
+  }
 }
 
 /**
