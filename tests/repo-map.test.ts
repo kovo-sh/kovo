@@ -356,7 +356,10 @@ describe('Turn-0 repo map: TP (polyglot recon)', () => {
       detail: '/kovo-scratch/repo-map.json does not exist',
     })
     assert.equal(h.requests.length, 2)
-    assert.match(lastUser(h.requests[1]!), /^\[host notice\] \/kovo-scratch\/repo-map\.json does not exist/)
+    assert.match(
+      lastUser(h.requests[1]!),
+      /^\[host notice\] \/kovo-scratch\/repo-map\.json does not exist/,
+    )
     assert.equal(h.counts.get('repo_map.settle_retry.no_file'), 1)
     assert.equal(h.counts.get('repo_map.turns'), 2)
   })
