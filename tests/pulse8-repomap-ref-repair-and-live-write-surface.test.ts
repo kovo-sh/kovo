@@ -54,9 +54,24 @@ describe('(a) validateRepoMapArtifact lists every dropped ref with its reason', 
       {
         schema: REPO_MAP_SCHEMA,
         routes: [
-          { method: 'GET', path: '/x', handler: { file: 'src/a.ts', line: 2 }, stateChanging: false },
-          { method: 'POST', path: '/y', handler: { file: 'src/b.ts', line: 3 }, stateChanging: true },
-          { method: 'PUT', path: '/z', handler: { file: 'src/a.ts', line: 99 }, stateChanging: true },
+          {
+            method: 'GET',
+            path: '/x',
+            handler: { file: 'src/a.ts', line: 2 },
+            stateChanging: false,
+          },
+          {
+            method: 'POST',
+            path: '/y',
+            handler: { file: 'src/b.ts', line: 3 },
+            stateChanging: true,
+          },
+          {
+            method: 'PUT',
+            path: '/z',
+            handler: { file: 'src/a.ts', line: 99 },
+            stateChanging: true,
+          },
           { method: 'PATCH', path: '/w' },
         ],
         authFiles: [{ at: { file: '/etc/passwd', line: 1 } }],
@@ -112,7 +127,10 @@ describe('(b) the Turn-0 recon repairs dropped refs once before wrap-up', () => 
     assert.equal(o.kind, 'published', JSON.stringify(o))
     if (o.kind !== 'published') return
     const notice = lastUser(h.requests[2]!)
-    assert.match(notice, /^\[host notice\] \/kovo-scratch\/repo-map\.json is valid, but 1 ref\(s\) were dropped/)
+    assert.match(
+      notice,
+      /^\[host notice\] \/kovo-scratch\/repo-map\.json is valid, but 1 ref\(s\) were dropped/,
+    )
     assert.ok(notice.includes(`${bad} (line_out_of_range, the file has `), notice)
     assert.equal(h.counts.get('repo_map.ref_repair_retry'), 1)
     assert.equal(o.refsDropped, 0)
@@ -137,10 +155,14 @@ describe('(b) the Turn-0 recon repairs dropped refs once before wrap-up', () => 
     const { doc } = mapWithDroppedRef()
     // 120s of run wall => an 18s recon wall; 15s of clock skew puts the wrap-up notice due before the first turn.
     const now = () => Date.now() - 15_000
-    const o = await launch(h, scriptedLlm(h, fromList([bashTurn(writeMap(doc)), textTurn('done')])), {
-      now,
-      deadlineMs: now() + 120_000,
-    })
+    const o = await launch(
+      h,
+      scriptedLlm(h, fromList([bashTurn(writeMap(doc)), textTurn('done')])),
+      {
+        now,
+        deadlineMs: now() + 120_000,
+      },
+    )
     assert.equal(o.kind, 'published', JSON.stringify(o))
     assert.equal(o.kind === 'published' ? o.refsDropped : null, 1)
     assert.equal(h.counts.has('repo_map.ref_repair_retry'), false)
