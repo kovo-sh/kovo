@@ -97,6 +97,7 @@ import {
   type IssuerHay,
 } from './handle-flow-issuer-args.ts'
 import type { PresentedToken } from './handle-flow-types.ts'
+import type { PreRunVaultCustody } from './run-grant-custody-input.ts'
 import {
   codecNamedMediaType,
   exchangeValuePlanes,
@@ -105,16 +106,8 @@ import {
   type WirePlaneValue,
 } from './wire-value-planes.ts'
 
-/**
- * Host attestation of the credential atoms each persona's pre-run broker vault holds (`vaultOrigin: 'pre_run_vault'`).
- * `unattested`: no per-persona vault custody reached the kernel, so no carrier is ever subtracted.
- */
-export type PreRunVaultCustody =
-  | {
-      readonly kind: 'attested'
-      readonly atomsByPersona: ReadonlyMap<string, readonly WireBindingHmac[]>
-    }
-  | { readonly kind: 'unattested'; readonly reason: string }
+/** Temporary re-export (PGI Option C hop 1): the type lives in `./run-grant-custody-input.ts`. */
+export type { PreRunVaultCustody }
 
 /**
  * R1: how two unstamped exchanges order. `single_timeline` only when the host attested one sequence axis (no

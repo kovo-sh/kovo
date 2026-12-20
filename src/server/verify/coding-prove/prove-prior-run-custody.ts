@@ -17,9 +17,11 @@
  */
 import type { WireAuthCustodyPlane, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
-import type { ProberIdentityAttestation } from '../../kernel/causal/authority-edge.ts'
-import type { PreRunVaultCustody } from '../../kernel/causal/handle-flow.ts'
-import type { RunGrantCustodyInput } from '../../kernel/causal/run-grant-custody-input.ts'
+import type {
+  PreRunVaultCustody,
+  ProberIdentityAttestation,
+  RunGrantCustodyInput,
+} from '../../kernel/causal/run-grant-custody-input.ts'
 import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
 
 /** PGI seam edge E1: prior-run kernel inputs that carried a projected broker wire-auth custody plane. */
