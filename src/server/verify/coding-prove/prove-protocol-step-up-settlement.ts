@@ -41,6 +41,7 @@ import {
   CROSS_OP_FACTOR_GUARD_GAP,
   CROSS_OP_GUARD_ROLE,
   protocolCustodyRequest,
+  STEP_UP_EFFECT_VALUES,
   timedArmOf,
 } from './prove-protocol-state-contracts.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -88,14 +89,7 @@ type InSessionStepUpEffect = Exclude<StepUpFactorBypassInput['effect'], 'session
 /** Every `step_up_bypass` effect the kernel judges (`evaluateStepUpFactorBypass`), as one closed settlement union. */
 type StepUpEffect = StepUpFactorBypassInput['effect'] | CredentialRotationInput['effect']
 
-const STEP_UP_EFFECTS = [
-  'factor_removal',
-  'resource_deletion',
-  'secret_rotation',
-  'identity_rebind',
-  'session_elevation',
-  'credential_rotation',
-] as const satisfies readonly StepUpEffect[]
+const STEP_UP_EFFECTS = STEP_UP_EFFECT_VALUES satisfies readonly StepUpEffect[]
 
 /** Prefix for login-stage elevation custody refusals when no host-attested `kovo.jar()` transition exists. */
 const LOGIN_SESSION_CUSTODY_GAP_PREFIX =
@@ -256,7 +250,10 @@ function shapeInSessionStepUp(
   })
   if (request === null) {
     const subGap = armTargetMismatchOf(contract[0]!, state.exchanges, STEP_UP_ARMS[0])
-    return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
+    // A `factor_removal` wrongFactor on another operation is the cross-op guard shape: name its two legal proofs.
+    const crossOp = param.effect === 'factor_removal' && subGap?.gap === 'arm_target_mismatch'
+    const gap = crossOp ? CROSS_OP_FACTOR_GUARD_GAP : STEP_UP_FACTOR_TWIN_GAP
+    return { reasonCode: 'missing_protocol_state_custody', gap, subGap }
   }
   return { request, cited: arms, vulnClass: 'auth_bypass' }
 }
