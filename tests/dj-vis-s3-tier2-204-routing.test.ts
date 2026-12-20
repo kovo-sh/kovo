@@ -295,6 +295,30 @@ test('pmr-ad63f79fc1bb: the readbackless hint never claims a Tier 2 routing the 
   assert.equal(readbackless204Hint('missing_state_readback', cut, false), '')
 })
 
+test('empty-body parity with lead-admission: undefined / null / "" bodies are bodyless, a non-empty body is not', () => {
+  const probe = {
+    method: 'DELETE',
+    status: 204,
+    responseHeaders: {},
+    responseJson: undefined,
+  }
+  for (const responseBody of [undefined, null, ''] as const) {
+    const p = { ...probe, responseBody } as Parameters<typeof readbackless204Hint>[1]
+    assert.match(
+      readbackless204Hint('missing_state_readback', p, false),
+      /readbackless_tier2_ceiling=true/,
+      String(responseBody),
+    )
+  }
+  for (const responseBody of [' ', '{}', '<html></html>']) {
+    assert.equal(
+      readbackless204Hint('missing_state_readback', { ...probe, responseBody }, false),
+      '',
+      responseBody,
+    )
+  }
+})
+
 // ------------------------------------------------------------------------------------------------
 // CE-6: non-adaptive single-candidate soft-200 corroboration
 // ------------------------------------------------------------------------------------------------
@@ -412,8 +436,10 @@ test('CE-6 corroboration: fixed lexicographic owner route, one send per (origin,
   assert.deepEqual(proofOf(before), { ok: false, code: 'soft_denial_single_operation' })
   const sent: AliveProbeRequest[] = []
   const port = seam(ledger, sent)
+  const runScope = {}
   const witnesses = ledger.witnesses({ origin: ORIGIN, tenant: TENANT })
   const out = await corroborateSingleSoftDenial({
+    runScope,
     port,
     witnesses,
     probe,
@@ -432,6 +458,7 @@ test('CE-6 corroboration: fixed lexicographic owner route, one send per (origin,
     { method: 'GET', path: '/api/invoices', credKey: 'member', mode: 'EXCLUSIVE_PROVE' },
   )
   const again = await corroborateSingleSoftDenial({
+    runScope,
     port,
     witnesses,
     probe,
@@ -484,6 +511,7 @@ test('CE-6 corroboration skips cookie-mutating, non-GET, non-200 and member-held
   const sent: AliveProbeRequest[] = []
   const port = seam(new LiveRoleDenialLedger({ custodyOf: () => [] }), sent)
   const out = await corroborateSingleSoftDenial({
+    runScope: {},
     port,
     witnesses,
     probe,
@@ -497,6 +525,7 @@ test('CE-6 corroboration skips cookie-mutating, non-GET, non-200 and member-held
     'the member-held operation and every ineligible owner route are skipped',
   )
   const none = await corroborateSingleSoftDenial({
+    runScope: {},
     port: seam(new LiveRoleDenialLedger({ custodyOf: () => [] }), []),
     witnesses: witnesses.slice(0, 7),
     probe,
@@ -504,4 +533,38 @@ test('CE-6 corroboration skips cookie-mutating, non-GET, non-200 and member-held
     outranks,
   })
   assert.deepEqual(none, { kind: 'skipped', reason: 'no_owner_route' })
+})
+
+test('CE-6 corroboration is run-scoped: a fresh per-round send closure never re-sends in the same run', async () => {
+  const ledger = softLedger()
+  const witnesses = ledger.witnesses({ origin: ORIGIN, tenant: TENANT })
+  const sent: AliveProbeRequest[] = []
+  const runScope = {}
+  // Production allocates `memberAlive` (and its `send`) fresh every round; only the run scope is shared.
+  const round = () =>
+    corroborateSingleSoftDenial({
+      runScope,
+      port: seam(ledger, sent),
+      witnesses,
+      probe,
+      tenant: TENANT,
+      outranks,
+    })
+  const first = await round()
+  assert.equal(first.kind, 'sent')
+  const second = await round()
+  assert.notEqual(seam(ledger, []).send, seam(ledger, []).send, 'each round owns a fresh send closure')
+  assert.deepEqual(second, { kind: 'skipped', reason: 'already_corroborated' })
+  assert.equal(sent.length, 1, 'max one corroboration send per (origin, member) per run, across rounds')
+  // A different run (fresh scope) corroborates independently.
+  const otherRun = await corroborateSingleSoftDenial({
+    runScope: {},
+    port: seam(ledger, sent),
+    witnesses,
+    probe,
+    tenant: TENANT,
+    outranks,
+  })
+  assert.equal(otherRun.kind, 'sent')
+  assert.equal(sent.length, 2)
 })

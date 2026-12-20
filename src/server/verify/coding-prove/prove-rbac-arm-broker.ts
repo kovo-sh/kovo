@@ -265,7 +265,10 @@ export async function completeRbacCausalArms(
   let resolved = resolve()
   if (resolved.unresolved === 'soft_denial_single_operation' && deps.memberAlive.kind === 'bound') {
     // One non-adaptive second-operation read; the kernel's >= 2 operation-distinct rule judges the refreshed ledger.
+    // Run scope: the bound ledger port's `dispatchOrderOf` passes through every per-round `roleWitnesses` wrapper
+    // (`epochFilteredRoleWitnesses`) unchanged, unlike `memberAlive.send`, which each round allocates fresh.
     const corroboration = await corroborateSingleSoftDenial({
+      runScope: ledger.dispatchOrderOf,
       port: deps.memberAlive,
       witnesses,
       probe,
@@ -417,8 +420,9 @@ const corroborationLabel = (c: SoftDenialCorroboration): string =>
   c.kind === 'skipped' ? c.reason : c.kind
 
 /**
- * `(origin, member)` pairs already corroborated, per broker send seam: the seam lives exactly as long as its run, so
- * the WeakMap disposes with it and no pair is ever corroborated twice in one run.
+ * `(origin, member)` pairs already corroborated, keyed on the caller's run-scoped object (never a per-round send
+ * closure): the scope lives exactly as long as its run, so the WeakMap disposes with it and no pair is ever
+ * corroborated twice in one run, across rounds.
  */
 const CORROBORATED = new WeakMap<object, Set<string>>()
 
@@ -443,6 +447,8 @@ const setsCookie = (ex: RecordedRequestExchange): boolean =>
  * Only sends: the untouched kernel's `>= 2` operation-distinct soft-denial rule judges the refreshed ledger.
  */
 export async function corroborateSingleSoftDenial(input: {
+  /** An object that lives exactly as long as the run (identity is the once-per-run key). */
+  readonly runScope: object
   readonly port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }>
   readonly witnesses: readonly LiveDynamicDenialWitness[]
   readonly probe: Pick<RecordedProveExchange, 'origin' | 'method' | 'path' | 'actorPersona'>
@@ -451,8 +457,8 @@ export async function corroborateSingleSoftDenial(input: {
 }): Promise<SoftDenialCorroboration> {
   const { port, probe, tenant } = input
   const member = norm(probe.actorPersona)
-  const done = CORROBORATED.get(port.send) ?? new Set<string>()
-  CORROBORATED.set(port.send, done)
+  const done = CORROBORATED.get(input.runScope) ?? new Set<string>()
+  CORROBORATED.set(input.runScope, done)
   const pairKey = JSON.stringify([norm(probe.origin), member])
   if (done.has(pairKey)) return { kind: 'skipped', reason: 'already_corroborated' }
   const held = new Set([
