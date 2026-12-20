@@ -33,6 +33,7 @@ import {
 import {
   DESIGN_JAM_GATE_CODES,
   designJamGateFindings,
+  leaseBaselineFindings,
   vacuousDeliverableFinding,
 } from './lib/design-jam-brief-gates.mts'
 import { fileURLToPath } from 'node:url'
@@ -40,6 +41,8 @@ import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 
 export const SAFETY_STOP_LEDGER_FILENAME = 'safety-stop-ledger.jsonl'
 export const ALLOW_RAW_SECURITY_TERMS_FLAG = '--allow-raw-security-terms'
+/** This checkout: `lintDispatchJobs`' default base for the DELIVERABLE_VACUOUS_ON_BASE check. */
+const SCRIPT_REPO_ROOT = fileURLToPath(new URL('../', import.meta.url))
 
 const HOME_REPO_PATH_RULE = {
   id: 'hardcoded-home-repo-path',
@@ -280,14 +283,15 @@ function deliverableCheckFindings(brief, requireDeliverableCheck) {
 }
 
 /**
- * Home-directory repository paths, Deliverable Check manifest problems and the structural `/design-jam` gates of a
- * brief citing a `DESIGN-JAM-<ID>: <opt>` heading (lib/design-jam-brief-gates.mts) fail independently of execution
- * context.
- * `claudeBackend: false` (codex jobs) skips the `claudeOnly` classifier-trigger rules.
+ * Home-directory repository paths, Deliverable Check manifest problems, lease rows naming a merge-regenerated
+ * baseline (`stream` exempts ratchet/baseline streams) and the structural `/design-jam` gates of a brief citing a
+ * `DESIGN-JAM-<ID>: <opt>` heading (lib/design-jam-brief-gates.mts) fail independently of execution context.
+ * A non-null `repoRoot` (the base checkout) also fails a jam manifest that already passes there
+ * (DELIVERABLE_VACUOUS_ON_BASE). `claudeBackend: false` (codex jobs) skips the `claudeOnly` classifier-trigger rules.
  */
 export function lintWorkerBrief(
   text,
-  { claudeBackend = true, requireDeliverableCheck = false } = {},
+  { claudeBackend = true, requireDeliverableCheck = false, stream = '', repoRoot = null } = {},
 ) {
   const brief = String(text ?? '')
   const executionContext = EXECUTION_CONTEXT_PATTERN.test(brief)
@@ -327,6 +331,9 @@ export function lintWorkerBrief(
   })
   findings.push(...deliverableCheckFindings(brief, requireDeliverableCheck))
   findings.push(...designJamGateFindings(brief))
+  findings.push(...leaseBaselineFindings(brief, String(stream ?? '')))
+  const vacuous = repoRoot === null ? null : vacuousDeliverableFinding(brief, repoRoot)
+  if (vacuous) findings.push(vacuous)
   const matchedTriggerTerms = [...triggerTerms].sort()
   return { ok: findings.length === 0, findings, matchedTriggerTerms, executionContext }
 }
@@ -383,11 +390,17 @@ export function formatBriefLintFailure(
  * (with its error code); the dispatcher's plan step owns that usage error (--dag dry-runs never read briefs).
  * `isClaudeJob(job)` (kovo-dispatch: not a codex model) gates the `claudeOnly` rules. A cutover-shaped stream
  * (`*-cutover*`, `*-delete-*`, `*-retire-*`) or a brief citing a `DESIGN-JAM-<ID>: <option>` authority in a heading
- * must carry a `## Deliverable Check` block (`deliverableCheckRequirement`).
+ * must carry a `## Deliverable Check` block (`deliverableCheckRequirement`), and a jam manifest that already passes
+ * on `repoRoot` (default: this checkout, the dispatch base) fails as DELIVERABLE_VACUOUS_ON_BASE.
  */
 export function lintDispatchJobs(
   jobs,
-  { allowAll = false, isClaudeJob = () => true, readFile = p => readFileSync(p, 'utf8') } = {},
+  {
+    allowAll = false,
+    isClaudeJob = () => true,
+    readFile = p => readFileSync(p, 'utf8'),
+    repoRoot = SCRIPT_REPO_ROOT,
+  } = {},
 ) {
   const results = jobs.map(job => {
     let text
@@ -403,6 +416,8 @@ export function lintDispatchJobs(
     }
     const verdict = lintWorkerBrief(text, {
       claudeBackend: Boolean(isClaudeJob(job)),
+      stream: String(job.stream ?? ''),
+      repoRoot,
       requireDeliverableCheck:
         deliverableCheckRequirement({ stream: String(job.stream ?? ''), brief: text }).kind ===
         'required',
@@ -631,17 +646,13 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr }
     )
     return 2
   }
-  const lint = lintWorkerBrief(text, {
+  const verdict = lintWorkerBrief(text, {
     requireDeliverableCheck:
       opts.requireDeliverableCheck ||
       deliverableCheckRequirement({ stream: '', brief: text }).kind === 'required',
+    // Explicit --repo-root names the base checkout: a jam manifest that already passes there is vacuous.
+    repoRoot: opts.explicitRepoRoot ? opts.repoRoot : null,
   })
-  // Explicit --repo-root names the base checkout: a jam manifest that already passes there is vacuous.
-  const vacuous = opts.explicitRepoRoot
-    ? await vacuousDeliverableFinding(text, opts.repoRoot)
-    : null
-  const findings = vacuous ? [...lint.findings, vacuous] : lint.findings
-  const verdict = { ...lint, ok: findings.length === 0, findings }
   if (json) stdout.write(`${JSON.stringify(verdict, null, 2)}\n`)
   else if (verdict.ok) stdout.write(`[check-worker-brief] OK ${files[0]}\n`)
   else {
