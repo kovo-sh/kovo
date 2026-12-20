@@ -84,10 +84,16 @@ function isMissing(result: unknown): boolean {
   return [result.record, result.turn].some(v => isObject(v) && MISSING_KINDS.has(v.kind))
 }
 
-type QueryResult = { readonly kind: 'result'; readonly result: unknown } | Exclude<InspectAnswer, { kind: 'answer' }>
+type QueryResult =
+  | { readonly kind: 'result'; readonly result: unknown }
+  | Exclude<InspectAnswer, { kind: 'answer' }>
 const ok = (result: unknown): QueryResult => ({ kind: 'result', result })
 
-function querySegments(sq: SessionQuery, segs: readonly string[], scratch: ScratchScope): QueryResult {
+function querySegments(
+  sq: SessionQuery,
+  segs: readonly string[],
+  scratch: ScratchScope,
+): QueryResult {
   const [root, id, leaf, ...rest] = segs
   if (root === 'runs' && id !== undefined) {
     if (leaf === 'summary' && rest.length === 0) return ok(sq.summary(id))

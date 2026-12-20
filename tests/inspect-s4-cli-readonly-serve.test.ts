@@ -138,7 +138,12 @@ function fixture(t: { after(fn: () => void): void }): Fixture {
   writeFileSync(join(scratchDir, 'browser', 'v1.jsonl'), '{"url":"/api/notes/n1"}\n')
   writeFileSync(
     join(scratchDir, 'browser', 'v1.meta.json'),
-    JSON.stringify({ visitId: 'v1', har: '/kovo-scratch/browser/v1.jsonl', frames: 1, exchangeIds: ['ex-a'] }),
+    JSON.stringify({
+      visitId: 'v1',
+      har: '/kovo-scratch/browser/v1.jsonl',
+      frames: 1,
+      exchangeIds: ['ex-a'],
+    }),
   )
   writeFileSync(
     join(scratchDir, 'exchanges', 'r1-e1.meta.json'),
@@ -496,14 +501,19 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
   const diff = await rawGet(url, `/api/inspect/runs/${f.runId}/diff/ex-a/ex-b`, host)
   assert.equal(JSON.parse(diff.body).result.value.status.b, 403)
   // `<data-dir>/scratch` is auto-discovered: S2/S3 sidecars (rounds, visits) resolve over HTTP.
-  const joined = JSON.parse((await rawGet(url, `/api/inspect/runs/${f.runId}/exchanges/ex-a`, host)).body)
+  const joined = JSON.parse(
+    (await rawGet(url, `/api/inspect/runs/${f.runId}/exchanges/ex-a`, host)).body,
+  )
   assert.deepEqual(
     [joined.result.rounds[0].toolCallId, joined.result.visits[0].visitId],
     ['call-1', 'v1'],
   )
   const call = await rawGet(url, `/api/inspect/sessions/${f.sessionId}/tool-calls/call-1`, host)
   assert.equal(call.status, 200)
-  assert.deepEqual(JSON.parse(call.body).result.visits.map((v: { visitId: string }) => v.visitId), ['v1'])
+  assert.deepEqual(
+    JSON.parse(call.body).result.visits.map((v: { visitId: string }) => v.visitId),
+    ['v1'],
+  )
   const noCall = `/api/inspect/sessions/${f.sessionId}/tool-calls/call-missing`
   assert.equal((await rawGet(url, noCall, host)).status, 404)
   assert.equal((await rawGet(url, `/api/inspect/runs/${f.runId}/exchanges/nope`, host)).status, 404)

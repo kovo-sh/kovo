@@ -275,7 +275,12 @@ function writeScratch(dir: string): void {
   writeFileSync(join(ex, 'p1.json'), '{}')
   writeFileSync(join(br, 'v1.jsonl'), '{"url":"/a"}\n{"url":"/b"}\n')
   // `HarVisitMeta` shape (`har-scratch-sink.ts`): no tool call id; the join derives it through `exchangeIds`.
-  json(join(br, 'v1.meta.json'), { visitId: 'v1', har: '/kovo-scratch/browser/v1.jsonl', frames: 2, exchangeIds: ['ex-a'] })
+  json(join(br, 'v1.meta.json'), {
+    visitId: 'v1',
+    har: '/kovo-scratch/browser/v1.jsonl',
+    frames: 2,
+    exchangeIds: ['ex-a'],
+  })
   writeFileSync(join(br, 'v2.jsonl'), '{"url":"/c"}\n')
   writeFileSync(join(br, 'v2.dom-1.html'), '<html></html>')
 }
@@ -585,7 +590,12 @@ test('writer -> reader: real explore + browser sidecar writers resolve through S
       },
       text => text,
       undefined,
-      { exchangesDir: scratch.exploreDir, containerDir: '/kovo-scratch/exchanges', runTag, index: 1 },
+      {
+        exchangesDir: scratch.exploreDir,
+        containerDir: '/kovo-scratch/exchanges',
+        runTag,
+        index: 1,
+      },
     )
   assert.ok(archive('r1', 'ex-a').archive, 'r1-e1 archived')
   assert.ok(archive('r2', 'ex-b').archive, 'r2-e1 archived')

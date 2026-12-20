@@ -202,7 +202,11 @@ test('kovo inspect serve turns dev mode on: unclipped turn, timeline, why and ov
 
   assert.deepEqual(inspectOverlay(mode), {
     kind: 'ok',
-    overlay: { kind: 'overlay', path: overlayPath, keys: ['schemaVersion', 'label', 'expectedTargets'] },
+    overlay: {
+      kind: 'overlay',
+      path: overlayPath,
+      keys: ['schemaVersion', 'label', 'expectedTargets'],
+    },
   })
   assert.deepEqual(timeline.kind === 'ok' && (timeline.body as { overlay: unknown }).overlay, {
     kind: 'annotation',
@@ -306,7 +310,11 @@ test('the page kovo inspect serve serves turns dev mode on via same-origin capab
   const offPage = await runPage(html, origin, owner)
   assert.equal(offPage.mode, 'off')
   assert.match(offPage.banner, /\/api\/inspect\/capabilities returned 404/)
-  assert.deepEqual(offPage.fetched, ['/api/inspect/capabilities'], 'nothing else is requested while off')
+  assert.deepEqual(
+    offPage.fetched,
+    ['/api/inspect/capabilities'],
+    'nothing else is requested while off',
+  )
   assert.deepEqual(appHits, ['/api/inspect/capabilities'])
   const probed = await probeInspectDevMode(origin)
   assert.equal(probed.kind, 'off', 'the React probe without a session stays off too')
