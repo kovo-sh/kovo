@@ -106,9 +106,12 @@ function credentialCustodyIdentifiers(
  * persona's minted custom-header session carried on `Authorization`. A model-/script-supplied header is never read.
  */
 function vaultAuthorizationValues(p: ResolvedPersona): readonly string[] {
-  const isAuthorization = (name: string | null | undefined) => name?.toLowerCase() === 'authorization'
+  const isAuthorization = (name: string | null | undefined) =>
+    name?.toLowerCase() === 'authorization'
   if (p.authKind === 'login')
-    return p.session?.headerType === 'header' && isAuthorization(p.session.headerName) ? [p.session.value] : []
+    return p.session?.headerType === 'header' && isAuthorization(p.session.headerName)
+      ? [p.session.value]
+      : []
   return Object.entries(staticPersonaFrame(p, p.secret).headers).flatMap(([name, value]) =>
     isAuthorization(name) ? [value] : [],
   )

@@ -58,7 +58,8 @@ function persona(over: Partial<ResolvedPersona>): ResolvedPersona {
 
 test('vault-sent Basic and API-key headers bind host custody; only the Basic user-id attests identity', async t => {
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
-    const authed = req.headers.authorization === OWNER_BASIC || req.headers['x-api-key'] === PEER_KEY
+    const authed =
+      req.headers.authorization === OWNER_BASIC || req.headers['x-api-key'] === PEER_KEY
     res.writeHead(authed ? 200 : 401, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ ok: authed }))
   })
@@ -90,7 +91,11 @@ test('vault-sent Basic and API-key headers bind host custody; only the Basic use
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
   const factLog = new HostFactLog({})
-  const send = async (exchangeId: string, as: string | undefined, headers: Record<string, string>) => {
+  const send = async (
+    exchangeId: string,
+    as: string | undefined,
+    headers: Record<string, string>,
+  ) => {
     const res = await broker.executeHttp(
       { origin, method: 'GET', pathAndQuery: '/api/me', headers, ...(as ? { persona: as } : {}) },
       grant,
@@ -129,10 +134,16 @@ test('vault-sent Basic and API-key headers bind host custody; only the Basic use
     const binding = fact.wireAuthCustody?.hostPersonaBinding
     assert.equal(binding?.kind, 'persona', handle)
     assert.equal(binding?.kind === 'persona' && binding.personaHandle, handle)
-    assert.equal(roundCredentialCustodyOf(fact, { credentialFingerprint: null }).kind, 'vault_bound')
+    assert.equal(
+      roundCredentialCustodyOf(fact, { credentialFingerprint: null }).kind,
+      'vault_bound',
+    )
   }
   assert.deepEqual(forgedKey.wireAuthCustody?.hostPersonaBinding, { kind: 'unbound' })
-  assert.equal(roundCredentialCustodyOf(forgedKey, { credentialFingerprint: null }).kind, 'unattested')
+  assert.equal(
+    roundCredentialCustodyOf(forgedKey, { credentialFingerprint: null }).kind,
+    'unattested',
+  )
   const vault = preRunVaultCustodyOf(factLog)
   assert.equal(vault.kind, 'attested')
   assert.deepEqual(vault.kind === 'attested' && [...vault.atomsByPersona.keys()].sort(), [

@@ -76,7 +76,10 @@ function unpadded(s: string): string {
 }
 
 /** Strict canonical base64 / base64url decode to UTF-8 text (`null`: not canonical, or not valid UTF-8). */
-export function decodeCanonicalText(segment: string, encoding: 'base64' | 'base64url'): string | null {
+export function decodeCanonicalText(
+  segment: string,
+  encoding: 'base64' | 'base64url',
+): string | null {
   if (segment.length === 0) return null
   const bytes = Buffer.from(segment, encoding)
   if (unpadded(bytes.toString(encoding)) !== unpadded(segment)) return null
