@@ -304,7 +304,9 @@ let peelUntil: UnwrapUntil | null = null
 type UnwrapUntil = typeof import('./ts-unwrap-expression.mts').unwrapExpressionUntil
 function peelUntilCast(): UnwrapUntil {
   peelUntil ??= (
-    createRequire(import.meta.url)('./ts-unwrap-expression.mts') as typeof import('./ts-unwrap-expression.mts')
+    createRequire(import.meta.url)(
+      './ts-unwrap-expression.mts',
+    ) as typeof import('./ts-unwrap-expression.mts')
   ).unwrapExpressionUntil
   return peelUntil
 }
