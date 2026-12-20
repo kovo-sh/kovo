@@ -29,6 +29,7 @@ import {
   CANON_SEG_RE,
   headerTokens,
   idValue,
+  keysOf,
   type Leaves,
   linked,
   opaqueRequest,
@@ -483,13 +484,41 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   )
     return true
   const run = new Set(ctx.run.filter(y => y !== g))
-  const proberSide = third
-    ? sideOf([...ctx.proof, ...ctx.proberLike.filter(y => run.has(y))], ctx.cv, [ctx.prober])
-    : ctx.proberSide
-  // DJ-RG S1: a short decimal route id links only as a WHOLE leaf (path segment / JSON / query / form scalar), never a
-  // digit inside prose or a timestamp; a cut side still links everything.
+  // `ctx.proberSide` reads exactly `ctx.proof` + `ctx.proberLike`; a third tenant's side drops `g` alone.
+  const exs = [...ctx.proof, ...(third ? ctx.proberLike.filter(y => run.has(y)) : ctx.proberLike)]
+  const proberSide = third ? sideOf(exs, ctx.cv, [ctx.prober]) : ctx.proberSide
+  const texts = unparsedTexts(exs, ctx.cv)
+  if (texts === null) return true
+  // DJ-RG S1: a short decimal route id links as a WHOLE parsed scalar (path segment / JSON / query / form value), never
+  // a digit inside a JSON string's prose or timestamp. Evidence the sides never parse into scalars (a query / form /
+  // JSON KEY, a non-JSON body or response) still links by bounded text (pmr-8f2580029e5e); a cut side links everything.
   const leaf = (side: Side, v: string): boolean => side.leaves.truncated || side.leaves.vals.has(v)
-  return segsOf(g.path).some(s => allDigits(s) && (leaf(ctx.proofSide, s) || leaf(proberSide, s)))
+  return segsOf(g.path).some(
+    s =>
+      allDigits(s) &&
+      (leaf(ctx.proofSide, s) || leaf(proberSide, s) || texts.some(t => boundedContains(t, s))),
+  )
+}
+
+/**
+ * pmr-8f2580029e5e: the raw text `sideOf` holds but never parses into whole scalar leaves: every query / form key, every
+ * request / response JSON object key, and a non-JSON request body or response (raw and percent-decoded). `null` when a
+ * JSON key walk is too deep to enumerate (the caller links everything: fail closed).
+ */
+function unparsedTexts(exs: readonly OracleExchangeLike[], cv: ScopeCustody): string[] | null {
+  const out: string[] = []
+  for (const ex of exs) {
+    const body = cv.request(ex),
+      response = cv.response(ex)
+    for (const [k] of cv.query(ex) ?? []) out.push(k)
+    const json = body.kind === 'wire' ? body.json : undefined
+    for (const node of [json, ex.responseJson])
+      if (node !== undefined && keysOf(node, out) === null) return null
+    const raw = [body.kind === 'wire' && json === undefined ? body.text : '']
+    if (ex.responseJson === undefined) raw.push(response ?? '')
+    for (const t of raw) if (t) out.push(t, percentDecode(t))
+  }
+  return out
 }
 
 /**
