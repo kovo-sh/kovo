@@ -190,7 +190,7 @@ export function failedRecord(
 
 /**
  * Key of the trailer a red-revert commit carries (`Revert-of: <pre>..<culprit>`, full shas): the explicit revert the
- * stale-revert guard exempts and the landed-on-main revert model (landed-on-main.mts) treats as undoing the range.
+ * stale-revert guard exempts and the landed-upstream probe (kovo-dispatch-dag-landed.mts) treats as undoing the range.
  */
 export const REVERT_OF_TRAILER_KEY = 'Revert-of:'
 
