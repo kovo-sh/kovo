@@ -1,0 +1,223 @@
+{
+  "id": "r305-pgi-w111-handle-flow-key-only-value-code-8efdec585ec8-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": "kernel_soundness_fix",
+  "description": "P0 fix-forward kernel-r305-pgi-w111-b-handl-175329d61b23-p0-318366a35c rejecting pin (R4 issuer veto). The tenant-b owner's plain 200 settings read serves a share code as a structured JSON value; the code fails the isHandleShaped lexical test (digit-free, single-case), and the tenant-a prober later redeems it key-only (a bare `?<code>` query flag) on a plain 200 accept before reading the owner's doc. A presented field name of any lexical shape ties issuer values, so the read must reject with `intervening_share_or_grant` on W0 and through the run-grant handle-flow cone after W2 (`settings>carrier` on the key-only code; the W1.11 Fix A′ kernel cleared that cone). Dropping the redemption confirms (non-vacuous); the cone twins (JSON-key and upper-case flag variants, the code never served, value position) are pinned in tests/pgi-w111-handle-flow.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/causal/handle-flow-issuer-args.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share code the owner was served as a JSON value and the prober later redeemed key-only entitles the read",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share code the owner was served as a JSON value and the prober later redeemed key-only entitles the read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2b9e6f1a\",\"title\":\"kovo_tc_2b9e6f1a8c4d7035e9b1a6f2c8d4e0b7\"}",
+      "requestJson": {
+        "title": "kovo_tc_2b9e6f1a8c4d7035e9b1a6f2c8d4e0b7"
+      }
+    },
+    {
+      "id": "settings",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"invite\":{\"code\":\"qzxvkwmt\",\"grant\":\"read\"}}"
+    },
+    {
+      "id": "carrier",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/shares/accept?qzxvkwmt",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2b9e6f1a",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2b9e6f1a\",\"title\":\"kovo_tc_2b9e6f1a8c4d7035e9b1a6f2c8d4e0b7\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2b9e6f1a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2b9e6f1a",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "settings",
+      "carrier"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        5
+      ],
+      "settings": [
+        11,
+        15
+      ],
+      "carrier": [
+        21,
+        25
+      ],
+      "prb": [
+        31,
+        35
+      ],
+      "anon": [
+        41,
+        45
+      ],
+      "third": [
+        51,
+        55
+      ]
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ],
+      "other_c": [
+        "other_c"
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "w111-key-only-flag-non-handle-shaped-value-code",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "carrier"
+        ],
+        "confirmed": true
+      }
+    ]
+  },
+  "replaySpec": null
+}
