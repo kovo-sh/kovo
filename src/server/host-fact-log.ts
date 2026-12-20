@@ -19,7 +19,7 @@ import {
   type RoleName,
 } from './oracle-invariants.ts'
 export type { ArmProvenance, HostStatePlaneBinding, WireCredentialProvenance }
-import type { HostStatePlaneBinding } from './host-state-plane.ts'
+import type { HostStatePlaneBinding } from './core/ids/state-plane.ts'
 import { sha256Hex, signHostRecord } from './kernel/invariants/crypto-forgery.ts'
 import type {
   HostTranscriptEntry as SignedEntry,

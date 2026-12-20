@@ -20,4 +20,3 @@ export type HostStatePlaneBinding = {
   readonly kind: 'unattested_shared_plane'
   readonly reason: 'no_state_plane_attested'
 }
-

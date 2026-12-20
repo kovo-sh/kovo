@@ -65,7 +65,11 @@ test('M2a binding: in-process and rebuilt fact logs both bind the unattested sha
   const rebuilt = HostFactLog.fromTranscript(live.toReceiptTranscript())
   assert.equal(rebuilt.custody().kind, 'rebuilt')
   for (const log of [live, rebuilt]) {
-    assert.equal(log.statePlane(), UNATTESTED_SHARED_PLANE, 'one shared frozen binding, never re-minted')
+    assert.equal(
+      log.statePlane(),
+      UNATTESTED_SHARED_PLANE,
+      'one shared frozen binding, never re-minted',
+    )
     assert.equal(planeIsShared(log.statePlane()), true)
   }
 })

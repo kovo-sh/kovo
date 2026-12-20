@@ -110,10 +110,10 @@
       "ownerFile": "src/server/core/host-verified-premise.ts"
     },
     "StatePlaneId": {
-      "ownerFile": "src/server/host-state-plane.ts"
+      "ownerFile": "src/server/core/ids/state-plane.ts"
     },
     "IdentityLaneId": {
-      "ownerFile": "src/server/host-state-plane.ts"
+      "ownerFile": "src/server/core/ids/state-plane.ts"
     }
   }
 }

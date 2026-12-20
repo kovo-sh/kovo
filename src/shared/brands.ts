@@ -56,7 +56,7 @@ export type BlobRef = string & { readonly [blobRefTag]: true }
 
 /**
  * Host-isolation M2: id of one target state plane (the backing store a run's exchanges mutate). Reserved tag: owner
- * `src/server/host-state-plane.ts`; no plane is attested yet, so every log binds `unattested_shared_plane`.
+ * `src/server/core/ids/state-plane.ts`; no plane is attested yet, so every log binds `unattested_shared_plane`.
  */
 export type StatePlaneId = string & { readonly [statePlaneIdTag]: true }
 /** Host-isolation M2: id of one worker identity lane (the personas one worker drives). Owner as `StatePlaneId`. */
