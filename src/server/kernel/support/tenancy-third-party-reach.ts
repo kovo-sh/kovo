@@ -329,7 +329,13 @@ function unrelatedThirdTenants(
     own = proberOwnOf(ctx.probe)
   const all = [...new Set([ctx.probe, x, ...ctx.proof, ...ctx.run])]
   const hops = all.flatMap(y => {
-    if (y !== ctx.probe && ctx.proberForeign && owner && normStr(y.actorTenant) === owner && !own(y))
+    if (
+      y !== ctx.probe &&
+      ctx.proberForeign &&
+      owner &&
+      normStr(y.actorTenant) === owner &&
+      !own(y)
+    )
       return []
     return [relHopOf(y, ctx, y === ctx.probe ? null : thirdTenantOf(y, ctx))]
   })
