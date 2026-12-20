@@ -53,7 +53,12 @@ const route = (method: string, path: string, line: number): RepoMapRoute => ({
   stateChanging: method !== 'GET',
   principalScope: 'tenant',
 })
-const doc = (routes: unknown[]) => ({ schema: REPO_MAP_SCHEMA, routes, authFiles: [], highValue: [] })
+const doc = (routes: unknown[]) => ({
+  schema: REPO_MAP_SCHEMA,
+  routes,
+  authFiles: [],
+  highValue: [],
+})
 
 /** A Root over the real route ledger (its `probeCoverage` feeds `routeCoverage`), every other fact zero. */
 function rootOver(ledger: SwarmRouteLedger | null): RootOrchestrator {
@@ -69,7 +74,10 @@ function rootOver(ledger: SwarmRouteLedger | null): RootOrchestrator {
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
-    proveRejects: () => ({ split: { notApplicable: 0, gap: 0, transient: 0 }, lastByWorker: new Map() }),
+    proveRejects: () => ({
+      split: { notApplicable: 0, gap: 0, transient: 0 },
+      lastByWorker: new Map(),
+    }),
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
@@ -121,7 +129,12 @@ describe('(b) a routes: [] skeleton fails the recon and rides the Root footer', 
       h,
       scriptedLlm(
         h,
-        fromList([bashTurn(writeMap(doc([]))), textTurn('done'), textTurn('done'), textTurn('done')]),
+        fromList([
+          bashTurn(writeMap(doc([]))),
+          textTurn('done'),
+          textTurn('done'),
+          textTurn('done'),
+        ]),
       ),
     )
     assert.equal(o.kind, 'failed', JSON.stringify(o))
@@ -140,7 +153,13 @@ describe('(b) a routes: [] skeleton fails the recon and rides the Root footer', 
     assert.match(root.hostFacts(), / repo_map=empty_routes(?: |$)/)
     const published: RepoMapOutcome = {
       kind: 'published',
-      artifact: { ...doc([]), routes: [route('GET', '/x', 2)], tenancy: { model: 'unknown', tenantKey: null, principalFrom: [], roles: [] } },
+      artifact: {
+        schema: REPO_MAP_SCHEMA,
+        authFiles: [],
+        highValue: [],
+        routes: [route('GET', '/x', 2)],
+        tenancy: { model: 'unknown', tenantKey: null, principalFrom: [], roles: [] },
+      },
       gaps: { sourceOnly: 0, specOnly: 0, unobserved: 0 },
       turns: 1,
       refsDropped: 0,
@@ -195,7 +214,12 @@ describe('(d) legend and finish_scan name the route-coverage keys', () => {
       properties: { disposition: { description: string } }
     }
     const d = schema.properties.disposition.description
-    for (const key of ['unprobed_routes', 'unprobed_write_routes', 'no_write_sibling', 'route_coverage'])
+    for (const key of [
+      'unprobed_routes',
+      'unprobed_write_routes',
+      'no_write_sibling',
+      'route_coverage',
+    ])
       assert.ok(d.includes(key), key)
   })
 })

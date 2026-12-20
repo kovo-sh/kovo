@@ -166,7 +166,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unproved_2xx_ops:
     'operations an anonymous persona or 2+ distinct (tenant, role) strata got a 2xx on, no prove settled',
   untested_strata_ops: 'operations missing a configured (tenant, role) stratum',
-  unprobed_routes: 'repo-map/wire/served-spec METHOD /template no explore round sent, no prove named',
+  unprobed_routes:
+    'repo-map/wire/served-spec METHOD /template no explore round sent, no prove named',
   unprobed_write_routes: 'unprobed_routes not GET / HEAD / OPTIONS',
   notfound_only_routes: 'explored routes that only ever answered 404',
   no_write_sibling: 'GET collections with no POST/PUT/PATCH/DELETE sent on them or their /:id',
