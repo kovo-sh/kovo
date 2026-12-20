@@ -66,6 +66,7 @@ const CASE_IDS = [
   'r305-gap2b-live-submit-clean-twin-home-fp',
   'r305-gap2b-live-submit-control-submit-fp',
   'r305-gap2b-live-submit-lease-extras-fp',
+  'r305-gap2b-live-submit-forged-cookie-fp',
 ] as const
 const NEW_CODES = [
   'redirect_live_submit_canary_in_actions',
@@ -355,6 +356,171 @@ describe('live_submit_nav lease-provenance round accounting (@kernel)', () => {
       }
     })
     assert.equal(v.rejectedBy, 'redirect_round_exchange_outside_arms', v.reason)
+  })
+})
+
+/** One sealed broker wire-auth custody plane in its JSON form (`WireAuthCustodyPlane`). */
+interface RawCustody {
+  kind: string
+  custody: {
+    wireCredentialAtoms: { carrier: string; name: string; valueHmac: string }[]
+    setCookieTransitions: { kind: string; name: string; valueHmac?: string }[]
+    livenessAblatedAtomHmac: string | null
+    hostPersonaBinding: { kind: string; personaHandle?: string; atomHmacs?: string[] }
+  }
+}
+type RawCookieHop = RawHop & {
+  requestHeaders: Record<string, string>
+  wireAuthCustody?: RawCustody
+}
+type RawCookieRound = Omit<RawLeaseRound, 'variantProbe' | 'benignControl' | 'transcript'> & {
+  variantProbe: RawCookieHop
+  benignControl: RawCookieHop
+  transcript: RawCookieHop[]
+}
+
+describe('live_submit_nav in-arm Set-Cookie credential transition (@kernel)', () => {
+  const cookieCase = cases.find(c => c.id === 'r305-gap2b-live-submit-forged-cookie-fp')!
+  const raw = (): RawCookieRound =>
+    structuredClone(
+      cookieCase.c23Pins.find(p => p.side === 'tp')!.request.input,
+    ) as unknown as RawCookieRound
+  const judge = (mutate: (r: RawCookieRound) => void) => {
+    const r = raw()
+    mutate(r)
+    return evaluateHeaderContract(brand(r) as unknown as HeaderContractInput)
+  }
+  const hopOf = (r: RawCookieRound, suffix: string) =>
+    r.transcript.find(h => h.witness.endsWith(suffix))!
+  const custodyOf = (h: RawCookieHop) => h.wireAuthCustody!.custody
+  /** The control entry: the sealed arm and its byte-identical transcript copy. */
+  const controlEntries = (r: RawCookieRound) => [r.benignControl, hopOf(r, '-ctl')]
+  const sidOf = (h: RawCookieHop) => custodyOf(h).setCookieTransitions[0]!.valueHmac!
+  const cookie = (name: string, valueHmac: string) => ({ carrier: 'cookie', name, valueHmac })
+  const OTHER = 'c'.repeat(64)
+
+  it('TP (live redacted wire): the control /home rides the sid its own login answer minted and confirms', () => {
+    const r = raw()
+    const home = hopOf(r, 'c-home')
+    assert.equal(home.requestHeaders.cookie, '[redacted]')
+    assert.notEqual(home.credentialFingerprint, r.benignControl.credentialFingerprint)
+    const v = judge(() => undefined)
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  it('TP (raw header text): the same sealed custody confirms whatever the header text shows', () => {
+    const v = judge(r => {
+      hopOf(r, 'c-login').responseHeaders['set-cookie'] = 'sid=4f1c; Path=/; HttpOnly'
+      hopOf(r, 'c-home').requestHeaders.cookie = 'sid=4f1c'
+    })
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  it('TP: a login rotating an entry cookie (minted anew, the old pair dropped) confirms', () => {
+    const v = judge(r => {
+      for (const e of controlEntries(r))
+        custodyOf(e).wireCredentialAtoms = [cookie('sid', OTHER)]
+    })
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  it('every unexplained credential move fails closed as outside the arms', () => {
+    const cases: readonly (readonly [string, (r: RawCookieRound) => void])[] = [
+      [
+        'header text alone, no sealed custody on the hop',
+        r => {
+          hopOf(r, 'c-home').requestHeaders.cookie = 'sid=4f1c'
+          delete hopOf(r, 'c-home').wireAuthCustody
+        },
+      ],
+      ['no sealed custody on the minting hop', r => void delete hopOf(r, 'c-login').wireAuthCustody],
+      [
+        'no sealed custody on the arm entry',
+        r => controlEntries(r).forEach(e => void delete e.wireAuthCustody),
+      ],
+      [
+        'custody plane unprojected on the hop',
+        r =>
+          void ((hopOf(r, 'c-home') as { wireAuthCustody: unknown }).wireAuthCustody = {
+            kind: 'unprojected',
+            reason: 'broker_unprojected',
+          }),
+      ],
+      [
+        'a forged sid no in-arm Set-Cookie minted',
+        r => void (custodyOf(hopOf(r, 'c-home')).wireCredentialAtoms = [cookie('sid', OTHER)]),
+      ],
+      [
+        'the sid the other arm minted',
+        r =>
+          void (custodyOf(hopOf(r, 'c-home')).wireCredentialAtoms = [
+            cookie('sid', sidOf(hopOf(r, 'v-login'))),
+          ]),
+      ],
+      [
+        'the minted value under another cookie name',
+        r =>
+          void (custodyOf(hopOf(r, 'c-home')).wireCredentialAtoms = [
+            cookie('session', sidOf(hopOf(r, 'c-login'))),
+          ]),
+      ],
+      [
+        'a new Authorization credential after the in-arm mint',
+        r =>
+          void custodyOf(hopOf(r, 'c-home')).wireCredentialAtoms.push({
+            carrier: 'header',
+            name: 'authorization',
+            valueHmac: OTHER,
+          }),
+      ],
+      [
+        'a persona binding the entry never had',
+        r =>
+          void (custodyOf(hopOf(r, 'c-home')).hostPersonaBinding = {
+            kind: 'persona',
+            personaHandle: 'owner',
+            atomHmacs: [sidOf(hopOf(r, 'c-login'))],
+          }),
+      ],
+      [
+        'cross-principal hop riding the minted sid',
+        r => void (hopOf(r, 'c-home').principal = 'owner'),
+      ],
+      [
+        'the mint completed after the hop was sent',
+        r => void Object.assign(hopOf(r, 'c-login'), { sentOrder: 19, doneOrder: 20 }),
+      ],
+      [
+        'the sid minted only by the arm entry, never a later lease hop',
+        r => {
+          const t = custodyOf(hopOf(r, 'c-login')).setCookieTransitions.pop()!
+          for (const e of controlEntries(r)) custodyOf(e).setCookieTransitions = [t]
+        },
+      ],
+      [
+        'the sid minted by a hop outside the arm leases',
+        r => {
+          const login = hopOf(r, 'c-login')
+          const ctl = r.browserNavWitness.control
+          ctl.leaseExchangeRefs = (ctl.leaseExchangeRefs as string[]).filter(
+            id => id !== login.witness,
+          )
+        },
+      ],
+      [
+        'an entry cookie dropped with no in-arm Set-Cookie of its name',
+        r => {
+          for (const e of controlEntries(r))
+            custodyOf(e).wireCredentialAtoms = [cookie('pref', OTHER)]
+        },
+      ],
+      [
+        'a fingerprint move with no cookie change at all',
+        r => void (custodyOf(hopOf(r, 'c-home')).wireCredentialAtoms = []),
+      ],
+    ]
+    for (const [name, mutate] of cases)
+      assert.equal(judge(mutate).rejectedBy, 'redirect_round_exchange_outside_arms', name)
   })
 })
 
