@@ -42,6 +42,7 @@ import {
   type TemporalDiffAnchor,
 } from './prove-temporal-diff-synthesis.ts'
 import { adjudicateRoundProbe } from './prove-round-probe.ts'
+import { personaProvenanceOf, temporalSubjectCustodyOf } from './prove-temporal-subject-custody.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -141,7 +142,7 @@ function causalTemporalArms(exchanges: readonly RecordedRoundExchange[]): Causal
     [
       'postRevokeReplay',
       'the read of that surface after the revocation',
-      () => reads.filter(e => !before(e) && on('anonControl')(e)),
+      () => orderedReplays(reads.filter(e => !before(e)), on('anonControl')),
     ],
     [
       'effectBefore',
@@ -154,6 +155,21 @@ function causalTemporalArms(exchanges: readonly RecordedRoundExchange[]): Causal
       () => reads.filter(e => !before(e) && on('effectBefore')(e)),
     ],
   ])
+}
+
+/**
+ * The replay candidates among `after` (the post-revocation reads): every read of the replayed surface, narrowed when
+ * there are several to those sent after the last post-revocation read of any other surface (the host effect-read
+ * auto-armer's ordered re-send, `auto-armer/families/temporal-effect.ts`: `effectAfter < replay` in host order).
+ */
+function orderedReplays(
+  after: readonly RecordedRoundExchange[],
+  replayed: (e: RecordedRoundExchange) => boolean,
+): readonly RecordedRoundExchange[] {
+  const replays = after.filter(replayed)
+  if (replays.length < 2) return replays
+  const lastOther = Math.max(...after.filter(e => !replayed(e)).map(e => e.seq))
+  return replays.filter(e => e.seq > lastOther)
 }
 
 type TemporalStep = readonly [CoreRole, string, () => readonly RecordedRoundExchange[]]
@@ -295,6 +311,9 @@ export function settleTemporalSameSurface(
     )
   }
   adjudicateRoundProbe(state.exchanges, arms.get('revocationEvent')!, arms.values())
+  // DJ-SSM S3: an account-scoped revocation of a shared run persona is a host gap, never kernel evidence.
+  const subject = temporalSubjectCustodyOf(revocationKind, arms, p => personaProvenanceOf(core, p))
+  if (subject.kind === 'refused') return reject(subject.code, subject.hint)
   const unrecorded = [...arms.values()].filter(a => factLog.getExchange(a.exchangeId) === undefined)
   if (unrecorded.length > 0) {
     return reject(

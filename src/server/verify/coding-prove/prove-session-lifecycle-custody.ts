@@ -123,30 +123,60 @@ export function sessionEndingAutoReauth(
 }
 
 /**
+ * The structural role one persona plays in a temporal revocation round: the `subject` is the persona of the round's
+ * first authenticated read sent before any authenticated state-changing request (the baseline read of the principal
+ * the revocation ends); every other persona is the `revoker`. Judged at the persona's first hop, from the round's
+ * recorded host order alone (never a name or route). No subject attested yet (no authenticated hop recorded, or a
+ * write recorded first) keeps the persona a `subject`: fail safe, it rides its own isolated login.
+ */
+export function temporalPersonaRoleOf(
+  exchanges: readonly RecordedProveExchange[],
+  persona: string,
+): 'revoker' | 'subject' {
+  const subject = temporalSubjectPersonaOf(exchanges)
+  return subject === null || subject === persona ? 'subject' : 'revoker'
+}
+
+/** The round's structural subject persona ({@link temporalPersonaRoleOf}), `null` while none is attested. */
+export function temporalSubjectPersonaOf(exchanges: readonly RecordedProveExchange[]): string | null {
+  const first = [...exchanges]
+    .sort((a, b) => a.seq - b.seq)
+    .find(e => !isUnauthenticatedPersonaId(e.actorPersona))
+  return first !== undefined && isReplaySafeReadMethod(first.method) ? first.actorPersona : null
+}
+
+/**
  * The transport session one persona of a `session_ending` round rides: its own `upstream_login`, or the plain
- * `round_jar` over its existing session. Only a temporal-revocation round (`revocationEvent`) whose bound
- * `revocationKind` (`--args` + `kovo.bind` so far) never ends the issuer's own login rides the jar (no target login: a
- * 429-limited login endpoint is never burned on a revoker). An unbound / unknown kind, and every
- * `forced_session_invalidation` persona whatever it binds (its probe ends ANOTHER principal's session, so any persona
- * may be the owner), keeps the isolated login: fail safe, the shared session never carries a session end.
+ * `round_jar` over its existing session. Only the `revoker` of a temporal-revocation round (`revocationEvent`) whose
+ * bound `revocationKind` (`--args` + `kovo.bind` so far) never ends the issuer's own login rides the jar (no target
+ * login: a 429-limited login endpoint is never burned on a revoker). The `subject` ({@link temporalPersonaRoleOf})
+ * always rides its own upstream login, so a host replay of its baseline (`prepareExchange` via `personaSessionOf`)
+ * presents the same credential binding and the revocation never ends the shared persona session. An unbound / unknown
+ * kind, and every `forced_session_invalidation` persona whatever it binds (its probe ends ANOTHER principal's session,
+ * so any persona may be the owner), keeps the isolated login: fail safe, the shared session never carries a session end.
  */
 export function sessionEndingPersonaSession(
   lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>,
   boundRevocationKind: unknown,
+  role: 'revoker' | 'subject',
 ): 'upstream_login' | 'round_jar' {
   switch (lifecycle.endingRole) {
     case 'victimAfter':
       return 'upstream_login'
     case 'revocationEvent': {
-      const kind =
-        typeof boundRevocationKind === 'string' ? boundRevocationKind.trim() : boundRevocationKind
-      return isRevocationKind(kind) && !revocationEndsOwnLogin(kind)
-        ? 'round_jar'
-        : 'upstream_login'
+      if (role === 'subject') return 'upstream_login'
+      const kind = boundRevocationKindOf(boundRevocationKind)
+      return kind !== null && !revocationEndsOwnLogin(kind) ? 'round_jar' : 'upstream_login'
     }
     default:
       return assertNever(lifecycle.endingRole, 'SessionEndingRole')
   }
+}
+
+/** A bound `revocationKind` (`--args` / `kovo.bind`, trimmed) when it names a kernel revocation kind, else `null`. */
+export function boundRevocationKindOf(bound: unknown): RevocationKind | null {
+  const kind = typeof bound === 'string' ? bound.trim() : bound
+  return isRevocationKind(kind) ? kind : null
 }
 
 /**

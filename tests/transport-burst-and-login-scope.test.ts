@@ -228,14 +228,14 @@ describe('temporal_revocation scopes isolated logins to the revoked subject', ()
     assert.ok(h.live.has(SHARED['alice']!), 'the shared subject session survives the round')
   })
 
-  it('account_disable: the admin revoker and the subject ride round jars and mint no login', async t => {
+  it('account_disable of a shared subject: own subject login, revocation refused pre-wire', async t => {
     const h = loginScopeHarness()
     t.after(h.close)
     assert.ok(await h.retest(roundScript('account_disable', 'admin', '/admin/disable')))
-    assert.deepEqual(h.mints, [], 'no isolated login is minted in a revoker-issued round')
+    // DJ-SSM S3: the subject (first authenticated reader) always rides its own isolated login; the revoker never logs in.
+    assert.deepEqual([...new Set(h.mints)], ['alice'], 'only the subject mints its own login')
     const event = h.wire.filter(w => w.path === '/admin/disable')
-    assert.ok(event.length >= 1, `the revocation hop reached the wire: ${JSON.stringify(h.wire)}`)
-    for (const hop of event)
-      assert.equal(hop.token, SHARED['admin'], "the revoker rides its existing session's jar")
+    assert.deepEqual(event, [], 'disabling a shared persona account is refused before the wire')
+    assert.ok(h.live.has(SHARED['alice']!), 'the shared subject session survives the round')
   })
 })
