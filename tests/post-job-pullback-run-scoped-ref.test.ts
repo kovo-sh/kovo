@@ -5,11 +5,11 @@
  * remote result into the `--branch` ref it was handed (the real remote-exec force-fetch shape).
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { trainGit } from '../scripts/lib/merge-infra-git.mts'
 import {
   type RemoteSessionPort,
   runRemoteSession,
@@ -19,10 +19,9 @@ const STREAM = 's1'
 const BRANCH = `agents/${STREAM}`
 
 function git(cwd: string, ...args: string[]): { ok: boolean; out: string; err: string } {
-  const r = spawnSync('git', ['-C', cwd, '-c', 'rerere.enabled=false', ...args], {
-    encoding: 'utf8',
-  })
-  return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() }
+  const r = trainGit(cwd, ['-c', 'rerere.enabled=false', ...args], process.env)
+  if (r.kind === 'fault') return { ok: false, out: '', err: r.detail }
+  return { ok: r.code === 0, out: r.stdout.trim(), err: r.stderr.trim() }
 }
 const must = (cwd: string, ...args: string[]): string => {
   const r = git(cwd, ...args)
@@ -35,7 +34,7 @@ function sandbox(t: TestContext) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
   const wt = join(dir, 'wt')
-  spawnSync('git', ['init', '-q', '-b', 'main', repo])
+  must(dir, 'init', '-q', '-b', 'main', repo)
   for (const [k, v] of [
     ['user.name', 't'],
     ['user.email', 't@t'],
