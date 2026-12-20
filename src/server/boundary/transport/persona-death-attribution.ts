@@ -17,10 +17,10 @@
  *   static value goes stale after the first one. A rewrite the hop's session jar adopts is custody following a
  *   rotation (rolling / re-sealed sessions), never a kill; only a rewrite custody will NOT carry (no jar) replaces the
  *   session under the persona. Evidence refused for a cookie effect is counted (`sessionCookieRefused`).
- * - Shared-route quarantine: a confirmed death blamed on a cookie kill quarantines its origin-qualified
- *   `(method, template)` for EVERY shared persona of the run (the route kills any shared session, e.g. a non-English
- *   logout `/abmelden`), and a kill the session-destructive vocabulary did not name emits
- *   `broker.session_vocabulary_miss` (the measurable trigger for retiring the vocabulary).
+ * - Shared-route quarantine: a confirmed death (or a re-auth that silently healed one) blamed on a cookie kill
+ *   quarantines its origin-qualified `(method, template)` for EVERY shared persona of the run (the route kills any
+ *   shared session, whatever its spelling: e.g. a non-English logout `/abmelden`) and emits
+ *   `broker.session_route_quarantined`. Wire evidence is the only session-destructive judge: no path vocabulary.
  */
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -28,8 +28,10 @@ import { setCookieLines } from '../../core/http/html-wire-codec.ts'
 import { parseSetCookie } from '../auth/persona-cookie-jar.ts'
 import { cookieSlotReaches } from '../../core/http/cookie-scope.ts'
 import { personaCredentialCarrier } from './persona-credential-carrier.ts'
-import { isSessionDestructiveRequest } from './session-destructive-vocabulary.ts'
 import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
+
+/** Storage event of a cookie-kill route quarantined for every shared persona of the run. */
+const SESSION_ROUTE_QUARANTINED_EVENT = 'broker.session_route_quarantined'
 
 /** Whether a `2xx` response is credential-dependent evidence (not declared shareable across principals). */
 export function credentialDependentResponse(headers: HeaderBag): boolean {
@@ -215,9 +217,9 @@ export class PersonaDeathAttribution {
   }
 
   /**
-   * A confirmed death blamed on `killer`: quarantine its `(method, template)` for every shared persona of the run (the
-   * route ends any shared session, not only the dead one's); a route the session-destructive vocabulary did not name
-   * is reported as `broker.session_vocabulary_miss`.
+   * A confirmed (or re-auth-healed) death blamed on `killer`: quarantine its `(method, template)` for every shared
+   * persona of the run (the route ends any shared session, not only the dead one's), reported as
+   * {@link SESSION_ROUTE_QUARANTINED_EVENT}.
    */
   quarantineSharedRoute(
     runKey: string,
@@ -225,12 +227,13 @@ export class PersonaDeathAttribution {
     killer: CookieKillSuspect,
     host: CustodyHost,
   ): void {
-    this.sharedRouteKills.add(`${runKey}\0${killer.method}\0${killer.template}`)
-    if (isSessionDestructiveRequest(killer.pathAndQuery, killer.method)) return
+    const key = `${runKey}\0${killer.method}\0${killer.template}`
+    if (this.sharedRouteKills.has(key)) return
+    this.sharedRouteKills.add(key)
     host.event(
-      'broker.session_vocabulary_miss',
-      `${killer.method} ${killer.template} ${killer.effect} persona "${deadHandle}"'s session cookie but the ` +
-        'session-destructive vocabulary does not name it; quarantined for every shared persona.',
+      SESSION_ROUTE_QUARANTINED_EVENT,
+      `${killer.method} ${killer.template} ${killer.effect} persona "${deadHandle}"'s session cookie; ` +
+        'quarantined for every shared persona of the run.',
       {
         ...{ persona: deadHandle, blamedPersona: killer.handle, method: killer.method },
         ...{ template: killer.template, effect: killer.effect },

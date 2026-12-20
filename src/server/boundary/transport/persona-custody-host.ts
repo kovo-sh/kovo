@@ -9,7 +9,6 @@ import {
   reauthErrorClass,
   type SessionExpiryReason,
 } from '../auth/session-liveness.ts'
-import { isSessionScopedEndRequest } from './session-destructive-vocabulary.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
@@ -197,26 +196,17 @@ export function createCustodyHost(io: {
 
 /**
  * Why a signed-out answer is the exchange's OWN doing (typed outcome of {@link exchangeSessionEnd}): the caller opted
- * this request into ending its session (`caller_revocation`, the attested `allowSessionDestructive` intent), or a
- * run-isolated session's hop the session shield admitted on the wire only as an end of that session itself
- * (`isolated_own_end`: `shouldBlockSessionDestructiveLogout` lets an isolated session-scoped end through without the
- * opt-in), or neither (`none`: the session ended under it). A response clearing the carried session cookie is NOT
- * self-end evidence: a server deletes a stale session cookie in the same signed-out answer that reports its own expiry,
- * so suppressing on it would leave the dead session unrefreshed, unfenced and silent.
+ * this request into ending its session (`caller_revocation`, the attested `allowSessionDestructive` intent), or not
+ * (`none`: the session ended under it, whatever route it hit: a rotatable round lease re-mints, a shared persona
+ * re-auths and its cookie-kill route is quarantined). A response clearing the carried session cookie is NOT self-end
+ * evidence: a server deletes a stale session cookie in the same signed-out answer that reports its own expiry, so
+ * suppressing on it would leave the dead session unrefreshed, unfenced and silent.
  */
-export type ExchangeSessionEnd = 'caller_revocation' | 'isolated_own_end' | 'none'
+export type ExchangeSessionEnd = 'caller_revocation' | 'none'
 
 /** Classify whether this exchange ended its own session ({@link ExchangeSessionEnd}) from admission facts only. */
-export function exchangeSessionEnd(x: {
-  readonly callerRevocation: boolean
-  readonly isolated: boolean
-  readonly pathAndQuery: string
-  readonly method: string
-}): ExchangeSessionEnd {
-  if (x.callerRevocation) return 'caller_revocation'
-  return x.isolated && isSessionScopedEndRequest(x.pathAndQuery, x.method)
-    ? 'isolated_own_end'
-    : 'none'
+export function exchangeSessionEnd(x: { readonly callerRevocation: boolean }): ExchangeSessionEnd {
+  return x.callerRevocation ? 'caller_revocation' : 'none'
 }
 
 /**
@@ -236,7 +226,6 @@ export function sessionExpiryTrigger(
 function selfEnded(ended: ExchangeSessionEnd): boolean {
   switch (ended) {
     case 'caller_revocation':
-    case 'isolated_own_end':
       return true
     case 'none':
       return false

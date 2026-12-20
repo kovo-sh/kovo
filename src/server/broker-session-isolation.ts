@@ -13,11 +13,6 @@ import {
   type SessionGeneration,
   sessionOwnSecrets,
 } from './boundary/transport/broker-session-generations.ts'
-import {
-  type GenerationId,
-  isolatedGenerationId,
-  type RoundOwnedGenerations,
-} from './boundary/transport/session-end-carriers.ts'
 
 export interface IsolatedPersonaSession {
   headers: Record<string, string>
@@ -646,32 +641,9 @@ export class IsolatedSessionCache {
     this.loginsByRun.delete(runId)
   }
 
-  /**
-   * C104a E4: the cached isolated login generations `assignmentId` minted in `runId` (its `session:` / `control:` keys,
-   * `resolveIsolatedSessionKey`), each with its own minted credential values. A blank assignment owns none.
-   */
-  roundOwnedGenerations(runId: string, assignmentId: string): RoundOwnedGenerations {
-    const trimmed = assignmentId.trim()
-    const out = new Map<GenerationId, ReadonlySet<string>>()
-    if (trimmed.length === 0) return out
-    const owner = isolatedKeyAssignment(trimmed)
-    for (const [key, entry] of this.entriesByRun.get(runId) ?? []) {
-      const [sessionKey = '', personaHandle = ''] = key.split('\0')
-      if (!sessionKey.startsWith(`session:${owner}:`) && !sessionKey.startsWith(`control:${owner}:`)) continue
-      const id = isolatedGenerationId({ personaHandle, entryHandle: brokerSessionHandle(key), label: entry.generation.label })
-      out.set(id, new Set(entry.generation.ownSecrets.map(secret => secret.value)))
-    }
-    return out
-  }
-
   /** Every cached isolated login generation's own + login-observed values in `runId`: run host custody (C104a E4). */
   generationCustody(runId: string): NamedSecret[] {
     return [...(this.entriesByRun.get(runId)?.values() ?? [])].flatMap(({ generation: g }) => [...g.ownSecrets, ...g.loginObserved])
-  }
-
-  /** The cached login generation one isolated session key rides (`null` = none cached: never a minted generation). */
-  generationOf(runId: string, sessionKey: string, personaHandle: string, origin: string): SessionGeneration | null {
-    return this.entriesByRun.get(runId)?.get(this.cacheKey(sessionKey, personaHandle, origin))?.generation ?? null
   }
 
   countForRun(runId: string): number {

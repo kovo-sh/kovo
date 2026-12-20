@@ -3,11 +3,10 @@
  * OWN responses attest (a `/me`-style identity read answered differently to two personas riding the same round's
  * isolated generations), scoped strictly to `(runKey, isolatedKey, handle)`. The same differential attestation as the
  * shared ledger (`persona-self-principal.ts`), but a separate store, so an isolated generation's principal id never
- * joins the shared personas' attested ids (`attestedPrincipalIds`) a round-isolated session end must never carry.
+ * joins the shared personas' attested ids.
  *
- * Readers: the round's login provenance (`isolated-login-provenance.ts`) admits an unverified JWS naming one of these
- * ids (minus every shared persona id and foreign `sub`), and the own-principal mutation veto still covers every session
- * of the account (an isolated login deactivating its own account kills the shared persona too).
+ * Readers: the own-principal mutation veto covers every session of the account (an isolated login deactivating its own
+ * account kills the shared persona too), and the admin-lane isolation veto (`persona-round-lease.ts`).
  */
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
@@ -51,11 +50,6 @@ export class IsolatedSelfPrincipalLedger {
     rounds.add(isolatedKey)
     this.rounds.set(x.runKey, rounds)
     this.ledger.observe({ ...x, runKey: roundScope(x.runKey, isolatedKey) }, response, host)
-  }
-
-  /** Every persona's attested own principal id on round `isolatedKey`'s isolated generations of run `runKey`. */
-  roundPrincipalIds(runKey: string, isolatedKey: string): ReadonlySet<string> {
-    return this.ledger.attestedPrincipalIds(roundScope(runKey, isolatedKey))
   }
 
   /** The own-principal mutation veto over ids `handle`'s isolated generations attested in any round of the run. */

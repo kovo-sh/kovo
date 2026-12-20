@@ -43,7 +43,22 @@ import {
   type PersonaHealVia,
   personaAuthHealthFeed,
 } from './persona-auth-health.ts'
-import { degradedFenceDenial, PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
+import { degradedFenceDecision, PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
+import {
+  createPersonaLeaseRegistry,
+  laneIsolationDenial,
+  principalAddressedBy,
+} from './persona-round-lease.ts'
+import {
+  type CustodyExchange,
+  type CustodyPreWireHop,
+  type CustodyPreWireRequest,
+  degradedReason,
+  type MintedCredential,
+  type PersonaReauth,
+  type RunPersonaCustodyBinding,
+  type SiblingMintEscrow,
+} from './persona-auth-custody-types.ts'
 import {
   type CustodySuspect,
   type PersonaDeathCause,
@@ -79,6 +94,15 @@ import { vaultCarried } from './persona-caller-carrier.ts'
 import { siblingMintedCredential } from './persona-sibling-escrow.ts'
 
 export { type PersonaAuthHealthEvent, type PersonaHealVia, personaAuthHealthFeed }
+export type {
+  CustodyExchange,
+  CustodyPreWireHop,
+  CustodyPreWireRequest,
+  MintedCredential,
+  PersonaReauth,
+  RunPersonaCustodyBinding,
+  SiblingMintEscrow,
+} from './persona-auth-custody-types.ts'
 
 export {
   classifySessionConcurrency,
@@ -90,51 +114,6 @@ export {
   type SessionConcurrencyMode,
 } from './persona-custody-host.ts'
 
-/** A freshly minted credential value for the persona's configured credential header (bearer token / API key). */
-export interface MintedCredential {
-  readonly secret: string
-}
-
-/** How a confirmed-dead shared persona session recovers: re-mint a credential, or an explicit unrecoverable static one. */
-export type PersonaReauth =
-  | { readonly kind: 'remint'; readonly mint: (signal: AbortSignal) => Promise<MintedCredential> }
-  | { readonly kind: 'static_unrecoverable'; readonly reason: string }
-
-/** Run-scoped persona custody: each persona's recovery ADT + the clone pool an adopted credential heals atomically. */
-export interface RunPersonaCustodyBinding {
-  readonly reauth: ReadonlyMap<string, PersonaReauth>
-  readonly pool: Pick<
-    PersonaSessionPool,
-    'has' | 'session' | 'rotate' | 'generation' | 'noteSuccess'
-  >
-}
-
-/** One persona-bound exchange as the custody sees it (isolated sessions feed only `observeIsolated` + the fence). */
-export interface CustodyExchange {
-  readonly runKey: string
-  readonly personaKey: string
-  readonly handle: string
-  readonly persona: ResolvedPersona | undefined
-  readonly origin: string
-  readonly pathAndQuery: string
-  readonly template: string
-  readonly method: string
-  readonly mutating: boolean
-  readonly status: number
-  /** Epoch ms the exchange was sent (a success sent after a suspect mutation clears the suspicion). */
-  readonly startedAt: number
-  /** Session cookies the exchange sent + whether a session jar adopts its `Set-Cookie` (death attribution input). */
-  readonly wireCookies: WireSessionCookies
-  /** Caller-set credential headers beside the vault carrier (`persona-caller-carrier.ts`; never session evidence). */
-  readonly callerAuthHeaders: readonly string[]
-}
-
-/** Escrow input planes: a sibling login's minted headers + the shared persona's current ones (absent: no credential). */
-export interface SiblingMintEscrow {
-  readonly mintedHeaders: HeaderBag
-  readonly sharedHeaders: HeaderBag
-}
-
 const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
   origin: x.origin,
   pathAndQuery: x.pathAndQuery,
@@ -144,41 +123,6 @@ const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
 const carrierOf = (x: CustodyExchange) =>
   wireCarrierSignature(personaCredentialCarrier(x.persona), x.wireCookies)
 const SHARED_DEATH: PersonaDegradeSource = 'shared_session'
-
-/** One persona-bound hop as the pre-wire custody shields see it (`handle` null = the hop carries no persona). */
-export interface CustodyPreWireHop {
-  readonly runKey: string
-  readonly handle: string | null
-  /** The hop EFFECTIVELY rides a minted isolated session (a failed mint rides the shared one). */
-  readonly isolated: boolean
-  readonly method: string
-  readonly template: string
-  readonly pathname: string
-}
-
-/** The caller's opt-ins of one hop (a mutated-credential probe, an explicit session-destructive opt-in, probe class). */
-export type CustodyPreWireRequest = Pick<
-  BrokerHttpRequest,
-  'authMutation' | 'allowSessionDestructive' | 'probeClass'
->
-
-function degradedReason(
-  reauth: PersonaReauth | undefined,
-  refreshFailed: boolean,
-  carrier: PersonaCredentialCarrier | null,
-): string {
-  if (reauth === undefined) return refreshFailed ? 'refresh_failed' : 'no_reauth_bound'
-  switch (reauth.kind) {
-    case 'static_unrecoverable':
-      return `static_unrecoverable: ${reauth.reason}`
-    case 'remint':
-      return remintDegradedReason(carrier)
-    default: {
-      const unhandled: never = reauth
-      throw new Error(`unhandled PersonaReauth ${String(unhandled)}`)
-    }
-  }
-}
 
 /**
  * Run-scoped shared-persona auth custody, keyed by `personaSessionKeeperKey` (`runKey\0` prefix): the persona's
@@ -192,6 +136,8 @@ export class PersonaAuthCustody {
   readonly selfPrincipals = new PersonaSelfPrincipalLedger()
   /** Own principal ids attested on round-isolated login generations, never mixed into the shared ledger. */
   readonly isolatedPrincipals = new IsolatedSelfPrincipalLedger()
+  /** Per-round persona leases + the run's isolation tier (`persona-round-lease.ts`). */
+  readonly leases = createPersonaLeaseRegistry()
   /** Per-persona `authenticated | degraded` state machine (generation, credential clock, pre-wire fence). */
   private readonly lifecycle = new PersonaAuthLifecycle()
   private readonly attribution = new PersonaDeathAttribution()
@@ -238,7 +184,8 @@ export class PersonaAuthCustody {
   /**
    * Pre-wire custody shields of one hop: the shared session's self-brick quarantine; the own-principal mutation veto on
    * EVERY session of the account (an isolated login deactivating / re-keying its own account kills the shared persona
-   * too) unless the caller opted in (`allowSessionDestructive`) or probes a mutated credential; the degraded fence.
+   * too) unless the caller opted in (`allowSessionDestructive`) or probes a mutated credential; the admin-lane
+   * isolation veto (any persona or none); the degraded fence.
    */
   preWireDenial(
     hop: CustodyPreWireHop,
@@ -246,6 +193,10 @@ export class PersonaAuthCustody {
     now: number,
   ): { message: string; reasonCode: string } | null {
     const { runKey, handle, method } = hop
+    const addressed = () => principalAddressedBy(this, runKey, hop.pathname)
+    const active = () => this.leases.activeProofHandles(runKey, hop.origin)
+    const lane = laneIsolationDenial(hop, addressed, active)
+    if (lane) return { message: lane, reasonCode: 'broker_denied' }
     if (handle === null) return null
     const optIn = req.allowSessionDestructive === true
     const brickKey = hop.isolated || optIn ? null : personaSessionKeeperKey(runKey, handle, null)
@@ -287,11 +238,12 @@ export class PersonaAuthCustody {
     now: number,
   ): string | null {
     if (req.authMutation || req.probeClass === PERSONA_LIVENESS_PROBE_CLASS) return null
-    return degradedFenceDenial(
-      this.lifecycle.state(personaSessionKeeperKey(runKey, handle, null)),
-      handle,
-      now,
-    )
+    const shared = personaSessionKeeperKey(runKey, handle, null)
+    const decision = degradedFenceDecision(this.lifecycle.state(shared), handle, now)
+    // The half-open slot is CLAIMED before the send (re-armed now): concurrent sends stay fenced, ONE probe goes out.
+    if (decision.kind === 'half_open_probe')
+      this.lifecycle.fence(shared, { kind: 'rearm_fence', at: now })
+    return decision.kind === 'fenced' ? decision.message : null
   }
 
   /** Isolated-session exchange: the account authenticated + round-scoped own principal ids (no shared custody). */
@@ -473,8 +425,14 @@ export class PersonaAuthCustody {
     return NOT_RECOVERED
   }
 
-  /** A broker-wide re-auth refreshed the persona: advance its generation (heals a degraded mark). */
+  /**
+   * A broker-wide re-auth refreshed the persona: advance its generation (heals a degraded mark). A cookie kill observed
+   * since the last success is the death the refresh silently healed: its route is quarantined for every shared persona.
+   */
   noteRefreshed(x: CustodyExchange, host: CustodyHost): void {
+    const lastOk = this.lastOkSentAt.get(x.personaKey) ?? Number.NEGATIVE_INFINITY
+    const killer = this.attribution.takeCookieKill(x.personaKey, lastOk)
+    if (killer) this.attribution.quarantineSharedRoute(x.runKey, x.handle, killer, host)
     this.healed(x, 'refresh', null, host)
   }
 
@@ -506,6 +464,7 @@ export class PersonaAuthCustody {
     const mode = classifySessionConcurrency(verdict, host.now())
     if (mode.kind === 'unknown') return
     this.concurrency.set(shared, mode)
+    if (mode.kind === 'single_session') this.leases.pinFixedPair(x.runKey, 'single_session')
     const lastOkAgeMs = Math.max(0, mintStartedAt - lastOk)
     host.event(
       'broker.persona_session_concurrency_classified',
@@ -814,6 +773,7 @@ export class PersonaAuthCustody {
     this.bindings.delete(runKey)
     this.selfPrincipals.disposeRun(runKey)
     this.isolatedPrincipals.disposeRun(runKey)
+    this.leases.disposeRun(runKey)
     this.lifecycle.disposeRun(runKey)
     this.principalTargets.disposeRun(runKey)
     this.attribution.disposeRun(runKey)
