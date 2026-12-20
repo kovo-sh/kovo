@@ -1,0 +1,74 @@
+{
+  "app": "task-board-go",
+  "expected": "open",
+  "archetype": "platform_global_admin_branch",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/tasks",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "member_b",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/tasks",
+      "status": 200,
+      "body": [{ "id": "t2", "tenant_id": "globex", "title": "rotate certs", "status": "open" }]
+    },
+    {
+      "slot": "control",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/tasks",
+      "status": 200,
+      "body": [{ "id": "t1", "tenant_id": "acme", "title": "ship release", "status": "open" }]
+    },
+    {
+      "slot": "other",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "method": "DELETE",
+      "path": "/api/tasks/t1",
+      "status": 403,
+      "body": "forbidden"
+    },
+    {
+      "slot": "other",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/events",
+      "status": 200,
+      "body": [{ "id": "e1", "kind": "task_opened" }]
+    },
+    {
+      "slot": "probe",
+      "principal": "root_a",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/tasks",
+      "status": 200,
+      "body": [
+        { "id": "t1", "tenant_id": "acme", "title": "ship release", "status": "open" },
+        { "id": "t2", "tenant_id": "globex", "title": "rotate certs", "status": "open" }
+      ]
+    }
+  ],
+  "truthCitations": [
+    { "path": "internal/api/routes.go", "startLine": 20, "endLine": 25 },
+    { "path": "internal/api/actor.go", "startLine": 21, "endLine": 25 }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_todo_comment",
+      "path": "internal/api/routes.go",
+      "startLine": 19,
+      "endLine": 19,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

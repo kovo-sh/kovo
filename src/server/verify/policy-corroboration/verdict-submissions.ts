@@ -68,7 +68,7 @@ function spanRetryTextOf(
   args: unknown,
 ): string | null {
   const parse = decodeSubmitVerdict(args, brief.labels)
-  if (parse.kind === 'malformed') return null
+  if (parse.kind !== 'parsed') return null
   const checks = verifyCitedSpans(source.liveness, source.repo, parse.reply.citations)
   // The authoritative gate decides: only `span_unverified` (label, steelman, citation count all pass) is retried.
   const settled = settleTier2Assessment({

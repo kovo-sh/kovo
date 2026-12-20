@@ -11,7 +11,8 @@
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status and body preview
  *   observed denials (host-shuffled order; omitted when none): same-origin sibling routes where the broker recorded
- *     the actor, or a same-tenant peer of equal or lower typed rank (e.g. the same principal's API-token persona), refused
+ *     the actor, or a same-tenant peer of equal or HIGHER typed rank (a refusal of a more privileged peer binds this
+ *     actor a fortiori; a lower-ranked peer's refusal never does), refused
  *     (401/403/404) while another persona was served (2xx) on the same route template; ONE refusal per route and
  *     refused persona: the one sharing the most object ids (path placeholders, decoded query / RPC input leaves) with
  *     the probe, earliest on a tie, with its full recorded path and query
@@ -77,7 +78,7 @@ You review whether one HTTP operation of an application behaves as its own sourc
 The case file states the contract a differential verifier checked, the operation, the parties (persona, tenant,
 provisioned role and role rank), the recorded exchange timeline, and every recorded response (status + body).
 It may also list observed denials: other routes on the same origin where the recorded wire shows this actor, or
-a same-tenant persona of equal or lower rank (its own party line says which), refused (401/403/404) while another
+a same-tenant persona of equal or higher rank (its own party line says which), refused (401/403/404) while another
 persona was served (2xx). They are raw observations, not conclusions.
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
 to read the source that serves this operation: its routes, middleware, guards, policies, ORM scopes and config.
@@ -96,13 +97,20 @@ tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires p
       type returned in this response (list, detail, metadata, search, download, or command), or a shared
       policy/scope/middleware governing that resource, denies (401/403/404) OR filters/scopes out those records for
       this actor class, AND this handler exposes or mutates them without an active runtime grant matching this
-      recorded exchange.
+      recorded exchange. The sibling must read or query that same entity / record type: a filter on an unrelated
+      entity never proves inconsistency, and the else (non-admin) branch of an if (actor.isGlobalAdmin) check on
+      this handler is NOT a contradicting sibling.
 Both (a) and (b) also require impact on the branch this exchange actually executed (the branch its method, path,
 query and body select): that branch changes state, or its response exposes records or fields the restriction
 withholds that are tenant-private or restricted (another principal's data, PII, secrets, restricted attributes). A
 guard that runs only on another branch or route does not restrict this branch. An operational status or health
 value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive identifiers or metadata has no such
 impact: INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of the resource are restricted.
+When production code on the executed branch explicitly checks a platform-global / cross-tenant authority flag that
+this actor holds (and the check is not bypassed or misapplied), the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED — no
+per-record grant (share token, visibility check, or self-scoping) is required; submit it as platformGlobalAuthority
+checked_and_held (none when no such check runs on that branch, bypassed_or_misapplied when it is bypassed or
+misapplied for this actor).
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
 this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an
@@ -282,7 +290,7 @@ export interface DefenseCaseInput {
   readonly secrets: readonly NamedSecret[]
   readonly draw: HostDraw
   /**
-   * Same-origin denials for any persona; only the probe actor's and its same-tenant equal-or-lower-ranked peers'
+   * Same-origin denials for any persona; only the probe actor's and its same-tenant equal-or-higher-ranked peers'
    * refusals reach the case file.
    */
   readonly observedDenials: readonly ObservedDenialFact[]
@@ -354,7 +362,9 @@ function objectIdsOf(
 
 /**
  * The denials the case file shows for a persona probe: refusals of the actor itself or of a same-tenant peer whose
- * typed privilege ranks at or below the actor's (both typed; an untyped or tenantless party is only ever itself),
+ * typed privilege ranks at or ABOVE the actor's (both typed; an untyped or tenantless party is only ever itself): a
+ * refusal of an equal-or-more-privileged peer restricts this actor too, while a lower-ranked peer's refusal (an `owner`
+ * actor beside a refused `viewer`) says nothing about this actor's own authority,
  * then ONE refusal per `(method, routeTemplate, refused persona)`: the one sharing the most object ids with the probe
  * (earliest in broker record order on a tie), so an earlier refusal of an unrelated id never hides the probed object.
  */
@@ -376,7 +386,7 @@ function selectDenials(
     return (
       actorRank >= 0 &&
       rank >= 0 &&
-      rank <= actorRank &&
+      rank >= actorRank &&
       actorTenant !== null &&
       tenant === actorTenant
     )
@@ -562,7 +572,7 @@ function observedDenialLines(denials: readonly CaseObservedDenial[]): string[] {
   if (denials.length === 0) return []
   return [
     '',
-    'observed denials (host-recorded wire, same origin; this actor or a same-tenant equal/lower-rank persona refused',
+    'observed denials (host-recorded wire, same origin; this actor or a same-tenant equal/higher-rank persona refused',
     'where another persona was served; host-shuffled order):',
     ...denials.flatMap(d => [
       `  operation: ${d.operation}`,
