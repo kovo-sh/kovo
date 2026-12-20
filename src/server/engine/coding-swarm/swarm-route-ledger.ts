@@ -322,7 +322,9 @@ export class SwarmRouteLedger {
    * `unprobed_route_families` fact the Root reads. Never a gate.
    */
   unprobedRouteFamilies(): string[] {
-    const observed = new Set([...this.routes.values()].map(r => extractRouteFamily(r.pathTemplate, undefined)))
+    const observed = new Set(
+      [...this.routes.values()].map(r => extractRouteFamily(r.pathTemplate, undefined)),
+    )
     return [...observed].filter(f => !this.probedFamilies.has(f)).sort()
   }
 
