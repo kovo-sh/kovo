@@ -637,8 +637,14 @@ async function sendHostControl(
     jar === 'control' && persona === ANONYMOUS_PERSONA && URL.canParse(req.url)
       ? await anonControlJarOf(state, new URL(req.url).origin)
       : jar
+  // A persona's round control rides the round's ONE per-persona resolver (the session its script hops ride); an
+  // anonymous round control keeps the round session, never keying the anonymous id into a persona session.
   const sessionKey =
-    rides === 'round' ? state.session : roundEphemeralJarSessionKey(state.session, rides)
+    rides !== 'round'
+      ? roundEphemeralJarSessionKey(state.session, rides)
+      : persona === ANONYMOUS_PERSONA
+        ? state.session
+        : state.personaSessionOf(persona)
   return sendWithOriginDownResend(
     async () =>
       dispatchPreparedExchange(core, state, {
