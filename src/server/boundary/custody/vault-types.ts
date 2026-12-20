@@ -155,4 +155,10 @@ export interface ResolvedPersona {
    * the persona's wire requests, never exact-secret needles, and attested for anonymous-control replay.
    */
   routingHeaders?: Record<string, string>
+  /**
+   * Operator-declared principal of a static `cookie` persona (0600 `.principal` sidecar, `persona-principal-sidecar.ts`):
+   * attested as its prober identity only while the vault sends its own cookie jar. Absent = undeclared (opaque jars
+   * then attest no identity, fail closed).
+   */
+  principalIdentifier?: string
 }

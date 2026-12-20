@@ -332,6 +332,13 @@ export const personaTenantRefSchema = z
   .transform(v => (v.length > 0 ? v : null))
   .nullable()
   .optional()
+
+/**
+ * Operator-declared principal identifier of a static `cookie` persona (e.g. the user id behind an opaque session-cookie
+ * jar that carries no JWT claims). Vault custody only: attested as the persona's prober identity solely while the vault
+ * itself sends that persona's cookie jar; never read from a request, a probe input, or a cookie value.
+ */
+export const personaPrincipalIdentifierSchema = z.string().trim().min(1).max(320).optional()
 export const personaPrivilegeSchema = z.enum(personaPrivileges).nullable().optional()
 
 /**
@@ -397,8 +404,16 @@ export const createPersona = z
     loginConfig: personaLoginConfigSchema.optional(),
     secret: z.string().min(1).max(4096),
     canaryMarkers: personaCanaryMarkers.default([]),
+    principalIdentifier: personaPrincipalIdentifierSchema,
   })
   .superRefine((val, ctx) => {
+    if (val.principalIdentifier !== undefined && val.authKind !== 'cookie') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['principalIdentifier'],
+        message: 'A declared principal identifier is only valid for a static cookie persona.',
+      })
+    }
     if (val.authKind === 'login') {
       if (!val.loginConfig) {
         ctx.addIssue({

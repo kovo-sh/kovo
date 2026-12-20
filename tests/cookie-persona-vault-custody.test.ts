@@ -8,15 +8,29 @@
  *   - FP clean twin: an opaque session cookie attests no identity (never a host-invented fingerprint); a script-supplied
  *     (forged) cookie is refused; a cross-persona (swapped) cookie value on a persona hop never binds that persona; a
  *     JWT cookie the vault does not send (an extra header shadowed by the primary) attests nothing.
+ *   - S3b: an opaque cookie-jar persona whose vault record declares a `principalIdentifier` (`.principal` sidecar) attests
+ *     it once its vault jar binds the hop; undeclared, a non-cookie persona, or no vault jar attests nothing, and a
+ *     credential rotation drops the declaration.
  * Defensive QA verification only: synthetic personas and a loopback listener.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it, test } from 'node:test'
 import {
   deriveVaultProberIdentities,
   personaCustodyIdentifiers,
 } from '../src/server/boundary/auth/vault-auth-custody-facts.ts'
+import { cliPersonaCreateInput, loadPersonaFile } from '../scripts/lib/cli-persona-file.ts'
+import { createPersona } from '../src/domain.ts'
+import {
+  createProjectPersona,
+  resolveRunPersonas,
+  updateProjectPersona,
+} from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -32,6 +46,7 @@ import {
 import { roundCredentialCustodyOf } from '../src/server/verify/coding-prove/prove-round-credential-custody.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -40,6 +55,8 @@ const jwt = (claims: Record<string, unknown>) =>
   `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url(claims)}.c2lnLW9ubHktZm9yLXNoYXBl`
 const OWNER_COOKIE = `sid=${jwt({ sub: 'user-owner-a-7c1' })}; theme=dark`
 const PEER_COOKIE = 'sid=opaque-peer-b-5f20d9e1'
+const MEMBER_COOKIE = 'session_id=opaque-member-c-90ab17'
+const MEMBER_PRINCIPAL = 'user-member-c-31'
 
 function persona(over: Partial<ResolvedPersona>): ResolvedPersona {
   return {
@@ -59,16 +76,23 @@ function persona(over: Partial<ResolvedPersona>): ResolvedPersona {
 test('vault-sent cookie jars bind host custody; only a vault JWT cookie sub attests identity', async t => {
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     const cookie = req.headers.cookie ?? ''
-    const authed = cookie.includes('sid=')
+    const authed = cookie.includes('sid=') || cookie.includes('session_id=')
     res.writeHead(authed ? 200 : 401, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ ok: authed }))
   })
   const origin = listener.origin
   const owner = persona({ handle: 'owner_a', originAllowlist: [origin], secret: OWNER_COOKIE })
   const peer = persona({ handle: 'peer_b', originAllowlist: [origin], secret: PEER_COOKIE })
+  const member = persona({
+    handle: 'member_c',
+    originAllowlist: [origin],
+    secret: MEMBER_COOKIE,
+    principalIdentifier: MEMBER_PRINCIPAL,
+  })
   const personas = new Map([
     ['owner_a', owner],
     ['peer_b', peer],
+    ['member_c', member],
   ])
   const grant: Grant = {
     origin,
@@ -81,6 +105,7 @@ test('vault-sent cookie jars bind host custody; only a vault JWT cookie sub atte
     secrets: [
       { value: OWNER_COOKIE, placeholder: '[redacted:owner_a]' },
       { value: PEER_COOKIE, placeholder: '[redacted:peer_b]' },
+      { value: MEMBER_COOKIE, placeholder: '[redacted:member_c]' },
     ],
   }
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
@@ -113,11 +138,14 @@ test('vault-sent cookie jars bind host custody; only a vault JWT cookie sub atte
 
   const ownerFact = await send('o1', 'owner_a', {})
   const peerFact = await send('p1', 'peer_b', {})
+  const memberFact = await send('m1', 'member_c', {})
   assert.equal(ownerFact.status, 200)
   assert.equal(peerFact.status, 200)
+  assert.equal(memberFact.status, 200)
   for (const [fact, handle] of [
     [ownerFact, 'owner_a'],
     [peerFact, 'peer_b'],
+    [memberFact, 'member_c'],
   ] as const) {
     const binding = fact.wireAuthCustody?.hostPersonaBinding
     assert.equal(binding?.kind, 'persona', handle)
@@ -128,21 +156,29 @@ test('vault-sent cookie jars bind host custody; only a vault JWT cookie sub atte
     )
   }
   // FP twin: a script-supplied (forged) `Cookie` is refused at admission; it never reaches the wire as a persona jar.
-  await assert.rejects(send('f1', undefined, { cookie: OWNER_COOKIE }), {
-    reasonCode: 'forbidden_header',
-  })
+  for (const forged of [OWNER_COOKIE, MEMBER_COOKIE])
+    await assert.rejects(send('f1', undefined, { cookie: forged }), {
+      reasonCode: 'forbidden_header',
+    })
   const vault = preRunVaultCustodyOf(factLog)
   assert.equal(vault.kind, 'attested')
   assert.deepEqual(vault.kind === 'attested' && [...vault.atomsByPersona.keys()].sort(), [
+    'member_c',
     'owner_a',
     'peer_b',
   ])
 
   const identities = deriveVaultProberIdentities(personas)
-  assert.deepEqual(Object.fromEntries(identities), { owner_a: ['user-owner-a-7c1'] })
+  assert.deepEqual(Object.fromEntries(identities), {
+    owner_a: ['user-owner-a-7c1'],
+    member_c: [MEMBER_PRINCIPAL],
+  })
   bindProberIdentityPort(factLog, identities)
   const ownerId = proberIdentityAttestationOf(factLog, 'owner_a')
   assert.deepEqual(ownerId.kind === 'attested' && [...ownerId.identities], ['user-owner-a-7c1'])
+  // S3b TP: the vault-declared principal of an opaque cookie jar attests once that jar binds the hop.
+  const memberId = proberIdentityAttestationOf(factLog, 'member_c')
+  assert.deepEqual(memberId.kind === 'attested' && [...memberId.identities], [MEMBER_PRINCIPAL])
   // An opaque session cookie names no principal: the identity stays unattested (fail closed), never a fingerprint.
   assert.deepEqual(proberIdentityAttestationOf(factLog, 'peer_b'), {
     kind: 'unattested',
@@ -223,5 +259,142 @@ describe('cookie persona vault custody fails closed (clean twin)', () => {
       ]),
     )
     assert.deepEqual(Object.fromEntries(ids), { owner_a: ['ua'], peer_b: ['ub'] })
+  })
+})
+
+describe('vault-declared principal of an opaque cookie persona (S3b)', () => {
+  it('attests only a cookie persona whose vault itself sends a cookie jar', () => {
+    const declared = { principalIdentifier: MEMBER_PRINCIPAL }
+    assert.deepEqual(personaCustodyIdentifiers(persona({ secret: MEMBER_COOKIE, ...declared })), [
+      MEMBER_PRINCIPAL,
+    ])
+    // Clean twin 1: the same opaque jar without a declaration fails closed (never an id minted from opaque bytes).
+    assert.deepEqual(personaCustodyIdentifiers(persona({ secret: MEMBER_COOKIE })), [])
+    // No vault jar on the wire, or a non-cookie persona (its `Cookie` extra header is not its credential): nothing.
+    for (const p of [
+      persona({ secret: '', ...declared }),
+      persona({ secret: 'sid=', ...declared }),
+      persona({ authKind: 'bearer', secret: 'opaque-token', ...declared }),
+      persona({
+        authKind: 'header',
+        headerName: 'X-Api-Key',
+        secret: 'opaque-key',
+        extraHeaders: { Cookie: MEMBER_COOKIE },
+        ...declared,
+      }),
+    ])
+      assert.deepEqual(personaCustodyIdentifiers(p), [], p.authKind)
+    // Clean twin 2: a declaration never crosses personas, even when another persona holds the same jar.
+    const ids = deriveVaultProberIdentities(
+      new Map([
+        ['member_c', persona({ handle: 'member_c', secret: MEMBER_COOKIE, ...declared })],
+        ['peer_b', persona({ handle: 'peer_b', secret: MEMBER_COOKIE })],
+      ]),
+    )
+    assert.deepEqual(Object.fromEntries(ids), { member_c: [MEMBER_PRINCIPAL] })
+  })
+
+  it('the vault create schema admits a declaration on static cookie personas only', () => {
+    const base = {
+      requestId: randomUUID(),
+      projectId: randomUUID(),
+      handle: 'member_c',
+      roleLabel: 'member',
+      originAllowlist: ['https://app-a.example'],
+      secret: MEMBER_COOKIE,
+    }
+    const ok = createPersona.parse({ ...base, authKind: 'cookie', principalIdentifier: ' u-1 ' })
+    assert.equal(ok.principalIdentifier, 'u-1')
+    for (const bad of [
+      { ...base, authKind: 'bearer', principalIdentifier: 'u-1' },
+      { ...base, authKind: 'cookie', principalIdentifier: '   ' },
+    ])
+      assert.equal(createPersona.safeParse(bad).success, false, JSON.stringify(bad.authKind))
+  })
+
+  it('a `--persona <handle>:<json>` file declares it on cookie personas only (fail closed otherwise)', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-cookie-principal-cli-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const file = (name: string, body: Record<string, unknown>) => {
+      const path = join(dir, name)
+      writeFileSync(path, JSON.stringify(body), { mode: 0o600 })
+      return path
+    }
+    const origin = 'https://app-a.example'
+    const ok = loadPersonaFile(
+      `member_c:${file('ok.json', { authKind: 'cookie', secret: MEMBER_COOKIE, principalIdentifier: MEMBER_PRINCIPAL })}`,
+      [origin],
+    )
+    const input = cliPersonaCreateInput(ok, randomUUID())
+    assert.equal(input.principalIdentifier, MEMBER_PRINCIPAL)
+    for (const [name, body] of [
+      [
+        'bearer.json',
+        { authKind: 'bearer', secret: 'opaque', principalIdentifier: MEMBER_PRINCIPAL },
+      ],
+      [
+        'login.json',
+        {
+          authKind: 'login',
+          secret: 'pw',
+          loginConfig: { adapter: 'imported' },
+          principalIdentifier: 'u',
+        },
+      ],
+      ['empty.json', { authKind: 'cookie', secret: MEMBER_COOKIE, principalIdentifier: ' ' }],
+      ['number.json', { authKind: 'cookie', secret: MEMBER_COOKIE, principalIdentifier: 31 }],
+    ] as const)
+      assert.throws(
+        () => loadPersonaFile(`member_c:${file(name, body)}`, [origin]),
+        /principalIdentifier/,
+        name,
+      )
+  })
+
+  it('round-trips through the vault sidecar; a credential rotation drops the declaration', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-cookie-principal-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const storage = openPrimedStore(dir)
+    t.after(() => storage.close())
+    const origin = 'https://app-a.example'
+    const { id: projectId } = storage.createProject({
+      requestId: randomUUID(),
+      name: 'Opaque cookie principal',
+      seeds: [origin],
+      environment: 'public',
+    })
+    const create = (handle: string, extra: { principalIdentifier?: string }) =>
+      createProjectPersona(
+        storage,
+        createPersona.parse({
+          requestId: randomUUID(),
+          projectId,
+          handle,
+          roleLabel: 'member',
+          originAllowlist: [origin],
+          authKind: 'cookie',
+          secret: MEMBER_COOKIE,
+          ...extra,
+        }),
+      ).id
+    const declaredId = create('member_c', { principalIdentifier: MEMBER_PRINCIPAL })
+    const undeclaredId = create('peer_b', {})
+    const resolved = resolveRunPersonas(storage, projectId, [declaredId, undeclaredId])
+    assert.equal(resolved.get('member_c')?.loginConfig, null)
+    assert.deepEqual(Object.fromEntries(deriveVaultProberIdentities(resolved)), {
+      member_c: [MEMBER_PRINCIPAL],
+    })
+    updateProjectPersona(storage, {
+      requestId: randomUUID(),
+      projectId,
+      personaId: declaredId,
+      roleLabel: 'member',
+      originAllowlist: [origin],
+      authKind: 'cookie',
+      secret: 'session_id=opaque-rotated-77',
+    } as never)
+    const rotated = resolveRunPersonas(storage, projectId, [declaredId])
+    assert.equal(rotated.get('member_c')?.principalIdentifier, undefined)
+    assert.deepEqual(personaCustodyIdentifiers(rotated.get('member_c')), [])
   })
 })

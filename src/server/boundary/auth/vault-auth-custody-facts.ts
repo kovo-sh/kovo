@@ -135,10 +135,23 @@ function vaultCookieValues(p: ResolvedPersona): readonly string[] {
 }
 
 /**
+ * The operator-declared principal of a static cookie persona (vault `.principal` sidecar), only while the vault itself
+ * sends that persona's cookie jar ({@link vaultCookieValues}): bound to the vault's own credential custody, never to a
+ * request-, probe- or cookie-supplied value. Undeclared (or no vault jar on the wire) attests nothing.
+ */
+function declaredCookiePrincipal(p: ResolvedPersona): readonly string[] {
+  const id = p.principalIdentifier?.trim()
+  return id && p.authKind === 'cookie' && vaultCookieValues(p).some(v => v.trim() !== '')
+    ? [id]
+    : []
+}
+
+/**
  * C50: vault custody identifiers of a run persona: its login identifier, the JWT `sub` of its session / secret and of
- * each cookie its vault sends ({@link vaultCookieValues}), and the RFC 7617 `Basic` user-id of each `Authorization`
+ * each cookie its vault sends ({@link vaultCookieValues}), the RFC 7617 `Basic` user-id of each `Authorization`
  * value its vault sends ({@link vaultAuthorizationValues}; decoded on the host, the password half never leaves the
- * codec). An opaque API key / token / session cookie attests no identity.
+ * codec), and a static cookie persona's operator-declared principal ({@link declaredCookiePrincipal}). An opaque API
+ * key / token / session cookie attests no identity on its own.
  */
 export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): readonly string[] {
   if (!p) return []
@@ -148,7 +161,8 @@ export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): reado
     ...vaultCookieValues(p),
   ])
   const basic = vaultAuthorizationValues(p).flatMap(v => basicAuthorizationUserId(v)?.trim() || [])
-  return basic.length === 0 ? ids : Object.freeze([...new Set([...ids, ...basic])].sort())
+  const declared = [...basic, ...declaredCookiePrincipal(p)]
+  return declared.length === 0 ? ids : Object.freeze([...new Set([...ids, ...declared])].sort())
 }
 
 /**
