@@ -55,7 +55,7 @@ import { gitTrailerLines, isConcreteReviewId, isRejectingFpCase } from './lib/ke
 import { AUTHOR_LAUNCH, proxyModelRefusal, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-review-launcher.mts'
 import { POOL_PREFLIGHT_GATE, runPoolPreflight } from './lib/kernel-review-pool-preflight.mts'
 import { recutCloserPreflightTip } from './lib/kernel-review-closer-preflight.mts'
-import { closureScanFailures, resetTeedLog } from './lib/kernel-review-closure-scan.mts'
+import { closureScanFailures, readTeedLog, resetTeedLog } from './lib/kernel-review-closure-scan.mts'
 import { redblueReceiptLines } from './lib/r305-review-receipt.mts'
 import { formatFinding, gatedVerdictDoc, parseVerdict, renderFindings, sanitizeText, summarizeTestFailure } from './lib/kernel-review-verdict.mts'
 import { REPRO_TIMEOUT_MS, gateRepros } from './lib/kernel-review-repro-gate.mts'
@@ -511,6 +511,14 @@ export async function runRedBlueLoop(options, deps = {}) {
     checkStep(res, `git ${args[0]}`, GIT_STEP_TIMEOUT_MS, GIT_READ_EXITS)
     return res.output.trim()
   }
+  /** `git` whose WHOLE output gates a verdict: read from the teed log, never the OUTPUT_TAIL_BYTES tail (fails open). */
+  const gitFull = async (args, logName) => {
+    const logPath = join(logDir, logName)
+    resetTeedLog(logPath)
+    const res = await run('git', args, { cwd: worktree, env, logPath, timeoutMs: GIT_STEP_TIMEOUT_MS })
+    checkStep(res, `git ${args[0]}`, GIT_STEP_TIMEOUT_MS, GIT_READ_EXITS)
+    return readTeedLog(logPath).trim()
+  }
   /** Best-effort HEAD for the DONE line only (`-` when unreadable); never gates a verdict. */
   const head = async () => {
     const res = await run('git', ['rev-parse', '--short', 'HEAD'], { cwd: worktree, env, timeoutMs: GIT_STEP_TIMEOUT_MS })
@@ -616,7 +624,8 @@ export async function runRedBlueLoop(options, deps = {}) {
     else if (closesTrailer && !reviewed.some((t) => t.includes(closesTrailer))) {
       fail(`the reviewer commit carrying ${trailer} lacks the git trailer ${closesTrailer} (both must be on one commit)`, 'format')
     }
-    const touched = (await git(['diff', '--name-only', `${preReviewHead}..HEAD`])).split('\n').filter(Boolean)
+    const touched = (await gitFull(['diff', '--name-only', `${preReviewHead}..HEAD`], `reviewer-files-r${reviewRounds}.log`))
+      .split('\n').filter(Boolean)
     const foreign = touched.filter((f) => !REVIEWER_WRITABLE_RE.test(f))
     if (foreign.length > 0) {
       fail(`reviewer commits touched non-parity files (independence breach): ${foreign.slice(0, 5).join(', ')}`, 'breach')
