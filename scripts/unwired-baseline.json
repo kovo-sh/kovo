@@ -53,6 +53,7 @@
     "src/server/kernel/causal/authority-edge-links.ts::foldIdentity",
     "src/server/kernel/causal/authority-edge-links.ts::inRunOf",
     "src/server/kernel/causal/authority-edge-links.ts::outsiderLink",
+    "src/server/kernel/causal/authority-edge-links.ts::redeemPlane",
     "src/server/kernel/causal/authority-edge-links.ts::relayPlane",
     "src/server/kernel/causal/authority-edge-links.ts::unattestedLink",
     "src/server/kernel/causal/authority-edge-links.ts::unionPlane",
@@ -263,6 +264,12 @@
     {
       "key": "src/server/kernel/causal/authority-edge-links.ts::outsiderLink",
       "owner": "pgi-w18-authority-edge-links",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/authority-edge-links.ts::redeemPlane",
+      "owner": "pgi-w110-authority-edge",
       "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
       "expires": "2027-01-31"
     },

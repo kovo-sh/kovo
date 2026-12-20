@@ -119,6 +119,7 @@ import {
   foldIdentity,
   inRunOf,
   outsiderLink,
+  redeemPlane,
   relayPlane,
   unattestedLink,
   unionPlane,
@@ -365,6 +366,8 @@ const ABLATION_AXES = ['origin', 'object', 'operation', 'requestPlane'] as const
  * also compares the whole request payload, which the twin's own host-minted canary always changes.
  */
 const SETUP_TWIN_AXES = ['origin', 'operation', 'requestPlane'] as const
+/** W1.10 P-B2: a prior-round prober hop repeats the probe's operation (`unattestedLink` minter exemption). */
+const PRIOR_PROBE_AXES = ['origin', 'operation'] as const
 
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return a.size === b.size && [...a].every(v => b.has(v))
@@ -491,8 +494,9 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   const inRun = inRunOf(input, sightedBefore)
   const hostExempt = (v: string): boolean =>
     inRun(v) || input.probedObjectIds.has(v) || (tenantHandle !== null && v === tenantHandle)
-  // Values the probe presents on any non-bound slot (`null`: a blind probe request may present anything).
-  const presented = candidatesOf(relayPlane(probe.sent), hostExempt)
+  // Values the probe presents on any non-bound slot (`null`: a blind probe request may present anything; W1.10 schema-word
+  // decoder readings the request never held are no redemption, `redeemPlane`).
+  const presented = candidatesOf(redeemPlane(probe.sent), hostExempt)
   // b1.2 / W1.6: the probe presents `v` at request slot `(plane, key)` exactly where the anchor's own request held it
   // (path segment `k` or query parameter `key`). Never a header or body value, never anchor-issued only.
   const anchorRequestSlot = (v: string): boolean =>
@@ -507,7 +511,7 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   const binds = (
     claim: Sealed,
     cite: Sealed,
-    axes: typeof ABLATION_AXES | typeof SETUP_TWIN_AXES,
+    axes: typeof ABLATION_AXES | typeof SETUP_TWIN_AXES | typeof PRIOR_PROBE_AXES,
   ): boolean => {
     const [a, b] = [refOf(claim), refOf(cite)]
     return a !== null && b !== null && !('kind' in view.bind(a, b, axes, { baseline: null }))
@@ -624,7 +628,8 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   }
 
   if (scope.kind === 'cross_tenant') {
-    const link = unattestedLink(input, { before, identityHit, sightedBefore, inRun })
+    const sameOperation = (h: Sealed): boolean => binds(h, probe, PRIOR_PROBE_AXES)
+    const link = unattestedLink(input, { before, identityHit, sightedBefore, inRun, sameOperation })
     if (link !== null) return veto('authority_unattested_link', link.exchangeId, link.why)
   }
   return Object.freeze({ kind: 'isolated', discharged: Object.freeze(discharged) })
