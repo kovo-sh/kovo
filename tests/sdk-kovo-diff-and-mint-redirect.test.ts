@@ -233,7 +233,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
   it('kovo.d.ts and the topic docs never offer a role on user.fetch', () => {
     const dts = renderKovoSdkDts()
     assert.ok(
-      dts.includes('fetch(url: string, init?: KovoFetchInit)') &&
+      dts.includes('fetch(url: string | KovoPageRequest, init?: KovoFetchInit)') &&
         dts.includes(
           "type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'>",
         ) &&
