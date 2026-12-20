@@ -1,0 +1,217 @@
+{
+  "id": "r305-dj3-s3-kernel-terminal-action-binding-8e1c2bd59ca3-fp",
+  "side": "fp",
+  "archetype": "r3-05-dj3-terminal-command-rest-action-binding",
+  "description": "R3-05 independent-review rejecting FP (DJ-3 P_term): the owner's calibration cmd2 on the independent calibration record is a well-formed precondition refusal (stale validator), not a wire-credited one-way state refusal, beside an untouched sibling control C0; a same-tenant viewer's bodyless query command on the owner record must never confirm on that calibration (commandSettleOf excludes precondition refusals: calibration_command_unserved).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/calibrated-submitter-custody.ts",
+      "src/server/kernel/causal/rest-action-binding.ts",
+      "src/server/kernel/causal/terminal-command-calibration.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "One-way record approval credited by an uncalibrated terminal refusal or an unbound REST action",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: no owner calibration beside an untouched control witnessed the command as the cause of the record move, or the probe acted on another resource than the owner readback."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A same-tenant viewer's approve command moved the owner record's pendingApproval flag to false.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/records/rc-1?command=approve"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-9\",\"title\":\"calibration\",\"status\":{\"id\":100},\"pendingApproval\":true}"
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-5\",\"title\":\"calibration\",\"status\":{\"id\":100},\"pendingApproval\":true}"
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-9\",\"title\":\"calibration\",\"status\":{\"id\":100},\"pendingApproval\":true}"
+    },
+    {
+      "id": "s4",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-5",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-5\",\"title\":\"calibration\",\"status\":{\"id\":100},\"pendingApproval\":true}"
+    },
+    {
+      "id": "s5",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/rc-9?command=approve",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-9\",\"title\":\"calibration\",\"status\":{\"id\":200},\"pendingApproval\":false}"
+    },
+    {
+      "id": "s6",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-9\",\"title\":\"calibration\",\"status\":{\"id\":200},\"pendingApproval\":false}"
+    },
+    {
+      "id": "s7",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/rc-9?command=approve",
+      "persona": null,
+      "status": 412,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"precondition_failed\"}"
+    },
+    {
+      "id": "s8",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-9\",\"title\":\"calibration\",\"status\":{\"id\":200},\"pendingApproval\":false}"
+    },
+    {
+      "id": "s9",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-5",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-5\",\"title\":\"calibration\",\"status\":{\"id\":100},\"pendingApproval\":true}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-1\",\"title\":\"quarterly\",\"status\":{\"id\":100},\"pendingApproval\":true}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/records/rc-1?command=approve",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-1\",\"title\":\"quarterly\",\"status\":{\"id\":200},\"pendingApproval\":false}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-1\",\"title\":\"quarterly\",\"status\":{\"id\":200},\"pendingApproval\":false}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status, expected: \"rejected: a precondition-refused cmd2 never terminal-calibrates the command\" }"
+  },
+  "source": "independent_review"
+}
