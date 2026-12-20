@@ -1952,6 +1952,49 @@ describe('DJ-DBDIFF S9: one party identity, one contrast-neutral guard, one tota
   })
 })
 
+describe('DJ-DBDIFF S9b (p0-8eb5c1420b): a served response never attests a mailbox as the sender own', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED }, planted: true } as const
+  const reason = (o: Scenario): string => miss(settle(o)).reason
+  /** A served owner `GET` answered with `body` (JSON). */
+  const served = (path: string, body: unknown): Raw => ({
+    ...wire(OWNER, 'GET', path, 200),
+    responseBody: JSON.stringify(body),
+  })
+  /** `extras` land strictly before `s0` on the round's counter, in order. */
+  const preS0 = (...extras: readonly Raw[]): Scenario => ({
+    ...flipped,
+    timeline: p => [...extras.map((x, i) => ex(`extra${i}`, x)), ...DEFAULT_TIMELINE(p)],
+  })
+  const share = (email: string): string => `${TARGET}/share?email=${email}`
+
+  test('clean twin: an owner share whose response echoes the request mailbox vetoes', () => {
+    const echoed = served(share('partner@corp.test'), { sharedWith: 'partner@corp.test' })
+    assert.equal(reason(preS0(echoed)), 'db_row_diff_victim_wire_write')
+    assert.equal(reason({ ...flipped, prior: [echoed] }), 'db_row_diff_victim_wire_write')
+  })
+
+  test('clean twin: an owner share to a mailbox an earlier owner directory read listed vetoes', () => {
+    const directory = served('/api/directory', { members: ['partner@corp.test'] })
+    const grant = served(share('partner@corp.test'), { ok: true })
+    assert.equal(reason(preS0(directory, grant)), 'db_row_diff_victim_wire_write')
+    assert.equal(reason({ ...flipped, prior: [directory, grant] }), 'db_row_diff_victim_wire_write')
+  })
+
+  test('paired TP: an owner exchange carrying its own s0-attested mailbox confirms', () => {
+    const profile = [
+      row('tasks', '9d2b7e4a-1c6f-4a8d-b3e5-7f0a2c4e6b18', owned(OWNER), {
+        title: ['text', 'owner@corp.test'],
+      }),
+    ]
+    const extra = { s0: profile, s1: profile, s2: profile, s3: profile }
+    const self = served(share('owner@corp.test'), { sharedWith: 'owner@corp.test' })
+    // Without the attesting s0 row the same exchange vetoes: the echo alone never makes the mailbox the owner's.
+    assert.equal(reason(preS0(self)), 'db_row_diff_victim_wire_write')
+    assert.equal(settle({ ...preS0(self), extra }).confirmed, true)
+    assert.equal(settle({ ...flipped, prior: [self], extra }).confirmed, true)
+  })
+})
+
 describe('DJ-DBDIFF S1 integrity primitives and registry', () => {
   test('host snapshot signatures verify under the key and fail closed when forged or malformed', () => {
     const rows = [row('records', PK, owned(OWNER), BASE)]

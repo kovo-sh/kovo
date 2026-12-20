@@ -8,8 +8,11 @@
  *    issued to it on the sealed run (an id minted for the party that it never sent);
  *  - `lowEntropyKeys`: every `s0` row key the party holds at any entropy (a serial `users.id = 42`);
  *  - `names`: its normalized principal and tenant handles;
- *  - `mailboxes`: every mailbox its `s0` text cells or issued responses carry (`null`: one of its exchanges is not
- *    whole, so any mailbox may be its own: fail closed).
+ *  - `mailboxes` (veto-widening): every mailbox its `s0` text cells or served responses carry (`null`: one of its
+ *    exchanges is not whole, so any mailbox may be its own: fail closed);
+ *  - `ownMailboxes` (exemption-narrowing): ONLY the mailboxes its host-attested `s0` cells carry (empty when one of its
+ *    exchanges is not whole). A response never attests a mailbox as the party's: it may echo a mailbox the party sent
+ *    (a share by e-mail) or list another user's (a directory read).
  * A sender is a party only when it rides exactly one party's principal or tenant; a credentialed exchange with no
  * attested tenant, or one matching two parties, is `tenantless` (it may be any party's co-tenant).
  */
@@ -48,15 +51,25 @@ export interface Owner {
   readonly principal: string
   readonly tenant: string
 }
-export type PartyRole = 'owner' | 'actor' | 'peer'
-export interface Party extends Owner {
-  readonly role: PartyRole
-}
+/** A party of the judged bracket; the discharging peer carries the key of the own row its `peerOwn` ran on. */
+export type Party =
+  | { readonly role: 'owner'; readonly principal: string; readonly tenant: string }
+  | { readonly role: 'actor'; readonly principal: string; readonly tenant: string }
+  | {
+      readonly role: 'peer'
+      readonly principal: string
+      readonly tenant: string
+      readonly ownPk: string
+    }
+export type PartyRole = Party['role']
 export interface PartyIdentities {
   readonly ids: readonly string[]
   readonly lowEntropyKeys: ReadonlySet<string>
   readonly names: ReadonlySet<string>
+  /** Veto-widening: owned `s0` cells and served response mailboxes (`null`: a lossy wire, any mailbox). */
   readonly mailboxes: ReadonlySet<string> | null
+  /** Exemption-narrowing: ONLY the host-attested `s0` cells this party holds (empty on a lossy wire). */
+  readonly ownMailboxes: ReadonlySet<string>
 }
 export type Sender =
   | { readonly kind: 'party'; readonly party: Party }
@@ -215,7 +228,6 @@ export function partyIdentitiesOf(
   party: Party,
   parties: readonly Party[],
   judged: ReadonlySet<string>,
-  peerOwnPk?: string,
 ): PartyIdentities {
   const s0 = input.bracket.s0PreControl.capture
   const rows = s0.kind === 'complete' ? s0.rows : []
@@ -225,13 +237,14 @@ export function partyIdentitiesOf(
     rows.filter(r => !holds(r, party) && others.some(o => holds(r, o))).map(r => foldedId(r.pk)),
   )
   const high = [party.principal, party.tenant, ...own.map(r => r.pk)]
-  if (party.role === 'peer' && peerOwnPk !== undefined) high.push(peerOwnPk)
+  if (party.role === 'peer') high.push(party.ownPk)
   const ids = new Set(high.filter(v => isValidBaselineObjectId(v)).map(foldedId))
   let mailboxes: Set<string> | null = new Set<string>()
   const add = (s: string): void => {
     for (const m of extractMailboxes(s)) mailboxes?.add(m)
   }
   for (const r of own) for (const c of r.cells) if (c.value.kind === 'text') add(c.value.spelling)
+  const attested = new Set(mailboxes)
   const judgedArms = input.run.filter(a => judged.has(a.fact.exchangeId))
   for (const x of input.run) {
     if (judged.has(x.fact.exchangeId)) continue
@@ -255,6 +268,8 @@ export function partyIdentitiesOf(
     lowEntropyKeys: new Set(own.map(r => norm(r.pk))),
     names: new Set([party.principal, party.tenant].filter(v => v !== '')),
     mailboxes,
+    // A lossy wire may have shown the party any mailbox: no mailbox is exempt then (fail closed).
+    ownMailboxes: mailboxes === null ? new Set<string>() : attested,
   }
 }
 
@@ -275,14 +290,17 @@ export function othersOf(
     if (who.mailboxes === null) mailboxes = null
     else for (const m of who.mailboxes) mailboxes?.add(m)
   }
-  return { ids, lowEntropyKeys, names, mailboxes }
+  // The union only ever widens a veto: it never exempts a mailbox.
+  return { ids, lowEntropyKeys, names, mailboxes, ownMailboxes: new Set<string>() }
 }
 
 /**
  * `x`'s sealed wire mentions another party: some request or response leaf contains one of `others`' high-entropy ids,
  * folds to one of their names, or carries one of their mailboxes; or a request leaf carries a mailbox that is not the
  * sender's own (`own`: `null` for a non-party sender; an invite to an address the run never showed); or a side is not
- * whole (fail closed). A low-entropy key is never a mention: a serial integer rides any wire by coincidence.
+ * whole (fail closed). Only a host-attested `s0` mailbox of the sender's that no other party may own is its own: a
+ * response echoing the address the sender sent, or listing another user's, never exempts it. A low-entropy key is never
+ * a mention: a serial integer rides any wire by coincidence.
  */
 export function crossMentions(
   x: CustodyArm,
@@ -292,7 +310,7 @@ export function crossMentions(
   const w = wholeWire(x)
   if (w === null) return true
   const mine = (m: string): boolean =>
-    own !== null && own.mailboxes !== null && own.mailboxes.has(m)
+    own !== null && own.mailboxes !== null && own.ownMailboxes.has(m) && !ownsMailbox(others, m)
   for (const v of [...w.request, ...w.response]) {
     const f = foldedId(v.value)
     if (others.ids.some(id => f.includes(id)) || nameHit(others.names, f)) return true
