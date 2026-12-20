@@ -382,6 +382,50 @@ describe('evaluateRunGrantIsolation: the bearer handle-flow cone', () => {
     const v = isolate([accept(1), issuer(2), ...roundAfter(2)])
     assert.equal(codeOf(v), 'isolated')
   })
+
+  it('r305-pgi-w16-keyed-parent-join-redeem-a21103dc5e6f-fp: a keyed parent code redeemed off the probe vetoes', () => {
+    const id = 'r305-pgi-w16-keyed-parent-join-redeem-a21103dc5e6f-fp'
+    const pin = JSON.parse(
+      readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
+    ) as {
+      expected: { confirmed: boolean }
+      covers: { files: string[] }
+      exchanges: {
+        id: string
+        method: string
+        pathAndQuery: string
+        status: number
+        body: string
+      }[]
+    }
+    assert.equal(pin.expected.confirmed, false)
+    assert.ok(pin.covers.files.includes('src/server/kernel/causal/handle-flow.ts'))
+    const at = (x: string) => pin.exchanges.find(e => e.id === x)!
+    const wire = (e: (typeof pin.exchanges)[number]) => ({
+      method: e.method,
+      pathAndQuery: e.pathAndQuery,
+      status: e.status,
+      responseBody: e.body,
+    })
+    const [setup, redeem, prb] = ['setup', 'redeem', 'prb'].map(at)
+    const docId = JSON.parse(setup!.body).id as string
+    const third = personaHop('outsider_c', 'tenant-c', 'ccc')('control', 4, {
+      pathAndQuery: prb!.pathAndQuery,
+      status: 403,
+      responseBody: '{"error":"forbidden"}',
+    })
+    const over = { hostMinted: new Set<string>(), probedObjectIds: new Set([docId]) }
+    const run = (hops: readonly RawFactExchangeInput[]) =>
+      isolate(
+        [victim('anchor', 1, wire(setup!)), ...hops, third, prober('probe', 5, wire(prb!))],
+        over,
+      )
+    const v = run([prober('redeem', 2, wire(redeem!))])
+    assert.equal(v.kind === 'vetoed' && v.edge, 'handle_flow')
+    assert.equal(codeOf(v), 'handle_flow_issued_handle')
+    // Clean twin: with no redemption hop the probe alone reads under the anchor's own path.
+    assert.equal(codeOf(run([])), 'isolated')
+  })
 })
 
 describe('evaluateRunGrantIsolation: seal fail-closed', () => {

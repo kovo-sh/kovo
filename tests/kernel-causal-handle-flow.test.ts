@@ -772,7 +772,7 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
     assert.equal(vetoKind(flow([ragged, write('{"title":"x7"}')])), 'issued_handle')
   })
 
-  it('R2 b′: same-origin cone hops drop path readings equal to any anchor request path segment', () => {
+  it('R2 b′: the same-origin probe drops path readings equal to any anchor request path segment', () => {
     const anchor = issuer('anchor', 1, '{"id":77,"href":"/api/v1/items/77"}', {
       method: 'POST',
       pathAndQuery: '/api/v1/items',
@@ -817,5 +817,25 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
       )
       assert.equal(vetoKind(v), 'issued_handle', path)
     }
+  })
+
+  it('R2 b′: a keyed parent code redeemed on a non-probe cone hop stays presented and vetoes', () => {
+    // The anchor is addressed under a capability-keyed parent whose key its response also issues as a join code.
+    const anchor = issuer('anchor', 1, '{"id":13,"joinCode":"jc_k7q2m9x4"}', {
+      method: 'POST',
+      pathAndQuery: '/api/groups/jc_k7q2m9x4/docs',
+      status: 201,
+    })
+    const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
+    const probe = bare('probe', 3, { pathAndQuery: '/api/groups/jc_k7q2m9x4/docs/13' })
+    for (const path of ['/join/jc_k7q2m9x4', '/invites/jc_k7q2m9x4/accept']) {
+      const redeem = bare('act', 2, { method: 'POST', pathAndQuery: path })
+      const v = flow([anchor, redeem, probe], 'probe', VAULT, subject)
+      assert.equal(vetoKind(v), 'issued_handle', path)
+      assert.equal(v.kind === 'veto' && 'hop' in v.veto ? v.veto.hop : '', 'act', path)
+      assert.equal(tokenOf(v), 'path:2', path)
+    }
+    // Twin: the probe alone reads under the anchor's own (prefix-aligned) path and clears.
+    assert.equal(vetoKind(flow([anchor, probe], 'probe', VAULT, subject)), 'clear')
   })
 })

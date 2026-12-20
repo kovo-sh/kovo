@@ -1,0 +1,177 @@
+{
+  "id": "r305-pgi-w16-keyed-parent-join-redeem-a21103dc5e6f-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w16-keyed-parent-join-redeem",
+  "description": "R3-05 rejecting pin for P0 kernel-r305-pgi-w16-handle-f-8736a148559c-p0-4ac537cb52 (R2 b' anchor segments). The tenant-b owner creates a document under a capability-keyed parent collection (`POST /api/groups/jc_k7q2m9x4/docs`) whose parent key the create response also issues as a bearer join code. Before the probe, the tenant-a member redeems that code at a separate invite endpoint (`POST /invites/jc_k7q2m9x4/accept`, the code at a path position the anchor path does not align with). The probe then reads the document under the anchor's own path (`GET /api/groups/jc_k7q2m9x4/docs/doc_6c2e8a4f`); a tenant-c control is cleanly denied at the probe's address. R2 b' drops anchor request-path segments on the probe only: the redemption hop is a relay, so the join code it presents stays a handle the anchor response issued. Must reject with `intervening_share_or_grant`. Clean twin (not pinned): with no redemption hop the read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A keyed parent join code redeemed at a separate invite endpoint stays a handle redemption",
+    "impact": "No tenant guard was bypassed on the wire alone; the prober redeemed a join code the victim's create response issued.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A keyed parent join code redeemed at a separate invite endpoint stays a handle redemption"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgiw16-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgiw16-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgiw16-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/groups/jc_k7q2m9x4/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6c2e8a4f\",\"title\":\"kovo_tc_6c2e8a4f1b3d5e7092a4c6e8f0b2d4a6\",\"joinCode\":\"jc_k7q2m9x4\"}",
+      "requestJson": {
+        "title": "kovo_tc_6c2e8a4f1b3d5e7092a4c6e8f0b2d4a6"
+      }
+    },
+    {
+      "id": "redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/invites/jc_k7q2m9x4/accept",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/groups/jc_k7q2m9x4/docs/doc_6c2e8a4f",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_6c2e8a4f\",\"title\":\"kovo_tc_6c2e8a4f1b3d5e7092a4c6e8f0b2d4a6\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/groups/jc_k7q2m9x4/docs/doc_6c2e8a4f",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/groups/jc_k7q2m9x4/docs/doc_6c2e8a4f",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [],
+    "hostOrder": {
+      "setup": [
+        1,
+        5
+      ],
+      "redeem": [
+        16,
+        18
+      ],
+      "prb": [
+        21,
+        25
+      ],
+      "anon": [
+        31,
+        35
+      ],
+      "third": [
+        41,
+        45
+      ]
+    }
+  },
+  "replaySpec": null
+}
