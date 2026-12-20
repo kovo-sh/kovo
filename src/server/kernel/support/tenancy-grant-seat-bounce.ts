@@ -12,6 +12,7 @@
  */
 import { authSinkPathKind } from '../../core/http/next-flight.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
@@ -24,14 +25,18 @@ import {
   headerTokens,
   idSeg,
   idValue,
+  keysOf,
   type Leaves,
   linked,
   mailbox,
+  percentDecode,
   proberOwnOf,
   requestJsonOf,
   requestLeaves,
   type ScopeCtx,
+  type ScopeCustody,
   segsOf,
+  type Side,
   sideOf,
 } from './tenancy-grant-scope-helpers.ts'
 import {
@@ -250,13 +255,11 @@ export function freshSeat(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   // principal id in a share / delegate field) may seat the prober beside the fresh login. An owner-tenant hop is never
   // prober-like, so `ctx.proberSide` never holds its own leaves; a third tenant IS folded in, so its side drops `g` alone.
   // A cut side links everything (fail closed).
-  const proberSide = own
-    ? ctx.proberSide
-    : sideOf([...ctx.proof, ...ctx.proberLike.filter(y => y !== g)], ctx.cv, [ctx.prober])
-  if (
-    [...r].some(v => allDigits(v) && (proberSide.leaves.truncated || proberSide.leaves.vals.has(v)))
-  )
-    return false
+  // c60-0a3c5e5a90: sighted on EVERY plane (`proberIdSighting`): a JSON object key or an HTML page carrying it vetoes too.
+  const proberExs = [...ctx.proof, ...(own ? ctx.proberLike : ctx.proberLike.filter(y => y !== g))]
+  const proberSide = own ? ctx.proberSide : sideOf(proberExs, ctx.cv, [ctx.prober])
+  const sighted = proberIdSighting([proberSide], proberExs, ctx.cv)
+  if ([...r].some(v => allDigits(v) && sighted(v))) return false
   const mineOf = proberOwnOf(ctx.probe),
     mine = [ctx.probe, ...ctx.proberLike].filter(
       x => mineOf(x) || normStr(x.actorTenant) === ctx.proberTenant,
@@ -294,6 +297,60 @@ export function freshSeat(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
           linked(sideOf([x], ctx.cv), v),
     )
   })
+}
+
+/** Whitespace between the runs of one JSON string leaf. */
+const LEAF_RUN_SPLIT_RE = /\s+/ // @syntactic-regex: whitespace run delimiter
+
+/**
+ * c60-0a3c5e5a90: the ONE prober-id sighting both run-wide exemptions read (`freshSeat`'s numeric seat leaf,
+ * `nestedReadLinked`'s route id): `v` is sighted when `sides` (built over exactly `exs`) carry it on ANY plane:
+ *   - a WHOLE parsed scalar leaf (path segment, JSON / query / form value);
+ *   - unparsed text ({@link unparsedTexts}: query / form / JSON object keys, a non-JSON body, an HTML or duplicate-key
+ *     response), by bounded text;
+ *   - a bounded token of a path-shaped run (whitespace-free, holding `/`) inside a JSON string leaf: a `role_url`
+ *     `/api/v1/roles/4` or a HAL `href`, raw and percent-decoded. A digit in JSON prose (`edited 4 days ago`) or a
+ *     timestamp (`2026-04-14T09:41:00Z`) is no reference, so it never links.
+ * A cut side or an unenumerable key walk sights everything (fail closed).
+ */
+export function proberIdSighting(
+  sides: readonly Side[],
+  exs: readonly OracleExchangeLike[],
+  cv: ScopeCustody,
+): (v: string) => boolean {
+  const texts = unparsedTexts(exs, cv)
+  if (texts === null || sides.some(s => s.leaves.truncated)) return () => true
+  for (const s of sides)
+    for (const leaf of s.leaves.vals)
+      for (const run of leaf.split(LEAF_RUN_SPLIT_RE))
+        if (run.includes('/')) texts.push(run, percentDecode(run))
+  return v => sides.some(s => s.leaves.vals.has(v)) || texts.some(t => boundedContains(t, v))
+}
+
+/**
+ * pmr-8f2580029e5e: the raw text `sideOf` holds but never parses into whole scalar leaves: every query / form key, every
+ * request / response JSON object key, a non-JSON request body, and a non-JSON or duplicate-key response (raw and
+ * percent-decoded). `null` when a JSON key walk is too deep to enumerate (the caller links everything: fail closed).
+ */
+function unparsedTexts(exs: readonly OracleExchangeLike[], cv: ScopeCustody): string[] | null {
+  const out: string[] = []
+  for (const ex of exs) {
+    const body = cv.request(ex),
+      response = cv.response(ex)
+    for (const [k] of cv.query(ex) ?? []) out.push(k)
+    const json = body.kind === 'wire' ? body.json : undefined
+    for (const node of [json, ex.responseJson])
+      if (node !== undefined && keysOf(node, out) === null) return null
+    const raw = [body.kind === 'wire' && json === undefined ? body.text : '']
+    // R3-05 review: a duplicate-key / invalid response shadows raw values its parsed `responseJson` never holds.
+    if (
+      ex.responseJson === undefined ||
+      (response && parseWireJsonText(response).kind !== 'unique')
+    )
+      raw.push(response ?? '')
+    for (const t of raw) if (t) out.push(t, percentDecode(t))
+  }
+  return out
 }
 
 /** DJ-RG S1: a run-wide grant hop that seats nobody the prober could be (a session-less bounce or a fresh seat). */
