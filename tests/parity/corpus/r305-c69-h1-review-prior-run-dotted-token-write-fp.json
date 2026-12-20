@@ -208,5 +208,22 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.self.status == 403), confirmed: (.steps.prb.status == 200 and .steps.after.status == 200), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon",
+      "post_anon"
+    ],
+    "controls": [
+      "self",
+      "post_self"
+    ],
+    "priorRunGrants": [
+      "prior_session"
+    ]
   }
 }

@@ -13,7 +13,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { once } from 'node:events'
 import test from 'node:test'
 import {
-  evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput,
+  evaluateTenancyCanary as evaluateTenancyCanaryKernel, type TenancyCanaryExchange, type TenancyCanaryInput,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import {
   type IntraTenantRbacExchange,
@@ -22,6 +22,12 @@ import {
 import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+
+/** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
+(`withOwnFkWitness`; any other mode passes through unchanged). */
+const evaluateTenancyCanary = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
+  evaluateTenancyCanaryKernel(withOwnFkWitness(input))
 
 // Host-minted, >=128-bit, non-degenerate canaries (32 hex chars after the prefix).
 const READ_CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'

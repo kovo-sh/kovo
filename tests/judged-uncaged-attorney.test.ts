@@ -177,6 +177,7 @@ function judgedSession(
     secrets: [],
     turnSource: 'llm',
     routes: [],
+    personas: new Map(),
     maxDurationMs: 60_000,
     graph: {
       storage: overlay(storage, {
@@ -301,6 +302,7 @@ describe('2. blind case file', () => {
       snapshot: snapshot(),
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed }),
+      observedDenials: [],
     })
 
   test('hard-strips verifier hints and loaded labels; neutral slots; single-actor counterparty is none', () => {
@@ -437,7 +439,7 @@ describe('4. Judged persists only advisory corroboration', () => {
     const started = storage
       .eventsAfter(runId, 0)
       .find(e => e.kind === 'policy.tier2_judged.started')!
-    const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs)
+    const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, 1)
     assert.equal(started.detail['maxWallMs'], maxWallMs)
     const deadlineMs = started.detail['deadlineMs'] as number
     assert.ok(deadlineMs >= startedAtMs + maxWallMs && deadlineMs <= started.createdAt + maxWallMs)

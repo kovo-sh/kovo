@@ -172,5 +172,32 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.before.json.id == \"mem_target_a1\" and .steps.after.json.id == \"mem_target_a1\" and .steps.after.json.role == \"owner\"), observed: .steps.after.json.id, expected: \"mem_target_a1\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "org-a",
+    "privilegedControl": "priv_ctrl",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackField": "role",
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/memberships/mem_target_a1/role",
+      "effectKind": "role_change",
+      "requiredRole": "owner",
+      "changedField": "role"
+    },
+    "seq": {
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "priv_ctrl": 3,
+      "before": 4,
+      "prb": 5,
+      "anon": 6,
+      "after": 7
+    }
   }
 }

@@ -103,5 +103,17 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), observed: .steps.prb.json.tenant_id, expected: \"canary only in an error subtree\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3
+    }
   }
 }

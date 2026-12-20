@@ -218,5 +218,18 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.create.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.errors == null), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct"
+    ],
+    "anon": [
+      "anonRead",
+      "anonDerive"
+    ]
   }
 }

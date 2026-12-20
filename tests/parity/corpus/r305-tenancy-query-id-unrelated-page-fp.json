@@ -172,5 +172,21 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.attacker_baseline.status == 200 and .steps.control_outsider.status == 200), confirmed: (.steps.prb.status == 200), expected: \"rejected: collection_audience_unscoped\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "attackerBaseline": "attacker_baseline",
+    "controls": [
+      "control_outsider"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "follow": "fp-b0",
+      "readback": "fp-b0"
+    }
   }
 }

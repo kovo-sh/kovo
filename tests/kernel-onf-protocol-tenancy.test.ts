@@ -21,11 +21,17 @@ import {
   evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
-  evaluateTenancyCanary, isCanonicalUnfilteredCollectionRead,
+  evaluateTenancyCanary as evaluateTenancyCanaryKernel, isCanonicalUnfilteredCollectionRead,
   type TenancyCanaryExchange, type TenancyCanaryInput,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { decodeProtocolRequest, decodeRequestArgsMeta, graphqlCollectionSelectionMatches } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+
+/** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
+(`withOwnFkWitness`; any other mode passes through unchanged). */
+const evaluateTenancyCanary = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
+  evaluateTenancyCanaryKernel(withOwnFkWitness(input))
 
 const ORIGIN = 'https://saas.example.test'
 const ACTION_READ = 'a'.repeat(40)
@@ -414,7 +420,7 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
   }), false)
 })
 
-test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-array/victim-readback TPs + clean-twin FPs', () => {
+test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-array TPs + victim child-listing and clean-twin FPs', () => {
   const gqlTeams = { query: 'query { teams { id organization_id name } }' }
   const gqlTasks = { query: 'query { tasks { id title parent { id } } }' }
   const gqlCreate = {
@@ -523,7 +529,9 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
   assert.equal(tpAction.confirmed, true, tpAction.reason)
   assert.equal(tpAction.transport, 'next-action')
 
-  // TP 3d (Path c): Victim's before->after readback newly contains `mutationCanary` bound to `victimFkId`.
+  // 3d (Path c, pmr-ffcab819c9df): the victim's child listing of the FK object newly holding `mutationCanary` in a row
+  // that never names the FK id is no longer credited (the child-listing branch is deleted: a join-request inbox looks
+  // the same); only an attach record binding the FK leaf beside the own-FK witness, or an in-place mutation, credits.
   const vTasksBefore = tex({
     exchangeId: 'v_t_before', seq: 3, method: 'GET', path: `/api/teams/${VICTIM_ID}/tasks`, ...ownerA,
     responseJson: { tasks: [] },
@@ -532,8 +540,9 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
     exchangeId: 'v_t_after', seq: 5, method: 'GET', path: `/api/teams/${VICTIM_ID}/tasks`, ...ownerA,
     responseJson: { tasks: [{ id: 'task_b1', title: MUT_CANARY }] },
   })
-  const tpVictimRb = evaluateTenancyCanary(base({ beforeReadExchange: vTasksBefore, afterReadExchange: vTasksAfter }))
-  assert.equal(tpVictimRb.confirmed, true, tpVictimRb.reason)
+  const victimChildListing = evaluateTenancyCanary(base({ beforeReadExchange: vTasksBefore, afterReadExchange: vTasksAfter }))
+  assert.equal(victimChildListing.confirmed, false, victimChildListing.reason)
+  assert.equal(victimChildListing.rejectedBy, 'secondary_fk_not_persisted_in_object')
 
   // FP 3a (clean twin): silently stripped `connect` — server returns 200 but binds attacker's own parent / null.
   for (const strippedAfter of [

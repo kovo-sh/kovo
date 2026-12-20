@@ -216,5 +216,16 @@
   },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.body != null), expected: \"rejected: missing_peer_isolation_denial_witness\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "peerIsolation": true,
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "attackerBaseline": "peer_list",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

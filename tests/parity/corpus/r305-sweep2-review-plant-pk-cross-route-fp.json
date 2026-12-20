@@ -103,5 +103,16 @@
       },
       "body": "<!doctype html><html><body><p>Sign in</p></body></html>"
     }
-  ]
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "plantedRow": {
+      "table": "articles",
+      "pk": "4127"
+    }
+  }
 }

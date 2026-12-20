@@ -157,5 +157,26 @@
   "proofReceipt": {
     "vulnClass": "bola",
     "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "item",
+    "victimCanary": "cat_shared_4e7a19",
+    "anchor": "victim_media",
+    "attackerBaseline": "attacker_media",
+    "before": "before_entries",
+    "after": "after_entries",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_media": 1,
+      "attacker_media": 2,
+      "before_entries": 3,
+      "prb": 4,
+      "after_entries": 5,
+      "anon": 6
+    }
   }
 }

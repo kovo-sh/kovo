@@ -39,6 +39,7 @@ import {
   assessSignedUrlMintDifferential,
   type SignedUrlMintExchange,
 } from '../src/server/kernel/support/signed-url-mint.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 
@@ -471,7 +472,7 @@ function sfkInput(over: SfkOver = {}): TenancyCanaryInput {
       },
     ),
   )
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: TEAM_A,
     mutationCanary: SFK_MUT,
@@ -501,7 +502,7 @@ function sfkInput(over: SfkOver = {}): TenancyCanaryInput {
     controlExchanges: over.controls ?? [],
     transcript: [vTeams, bTeams, before, probe, after, anon, ...(over.extra ?? [])],
     priorRunGrants: [],
-  }
+  })
 }
 const sfk = (over?: SfkOver): string => {
   const v = evaluateTenancyCanary(sfkInput(over))

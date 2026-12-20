@@ -7,12 +7,15 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   anchorFkColumns,
+  attachRecordsOf,
   baselineHoldsAnalog,
   fkLeafPathOf,
   objectReadbackCarries,
+  ownFkDifferentialHolds,
   probeCarriesFkLeaf,
-  recordBindsFkLeaf,
+  type CrossAttachArm,
   type FkLeafPath,
+  type OwnAttachArm,
 } from '../src/server/kernel/support/secondary-fk-leaf.ts'
 import { isValidBaselineObjectId } from '../src/server/kernel/support/value-provenance.ts'
 
@@ -48,7 +51,7 @@ describe('probe leg: the FK id sits at the whole fkLeafPath', () => {
 describe('attach leg: ONE readback record binds the FK and owns the canary', () => {
   const NONE = { tasks: [] }
   const binds = (data: unknown, p: string, before: unknown = NONE): boolean =>
-    recordBindsFkLeaf(data, before, path(p), V, CANARY)
+    attachRecordsOf(data, before, path(p), V, CANARY).length > 0
   it('binds a flat, relation-object, ORM-wrapped and to-many record', () => {
     assert.equal(binds({ tasks: [{ title: CANARY, team_id: V }] }, 'team_id'), true)
     assert.equal(binds({ title: CANARY, team: { id: V } }, 'team.id'), true)
@@ -73,51 +76,125 @@ describe('attach leg: ONE readback record binds the FK and owns the canary', () 
   })
 })
 
-describe('R3-05 P0: a same-shape pending / unapproved row is never a persisted attach or child', () => {
-  const binds = (data: unknown, before: unknown): boolean =>
-    recordBindsFkLeaf(data, before, path('team_id'), V, CANARY)
-  const row = (id: string, team: string, note: string, state: Record<string, unknown>) => ({
+describe("pmr-ffcab819c9df own-FK differential: the app's own rows are the reference (no state vocabulary)", () => {
+  const OWN1 = 'kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9'
+  const OWN2 = 'kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a'
+  const anchor = { teams: [{ id: V, name: 'Alpha', status: 'active' }] }
+  const baseline = { teams: [{ id: B, name: 'Beta', status: 'active' }] }
+  const cross = (after: unknown, before: unknown): CrossAttachArm => ({
+    data: after,
+    beforeData: before,
+    fkId: V,
+    canary: CANARY,
+    writerTenant: 'org-b',
+    relationRows: anchor,
+  })
+  const own = (control: unknown): OwnAttachArm => ({
+    data: control,
+    fkId: B,
+    canaries: [OWN1, OWN2],
+    writerTenant: 'org-b',
+    relationRows: baseline,
+  })
+  const holds = (
+    after: unknown,
+    control: unknown,
+    p = 'team_id',
+    before: unknown = { tasks: [] },
+  ) => ownFkDifferentialHolds(path(p), cross(after, before), own(control))
+  const row = (id: string, team: string, title: string, extra: Record<string, unknown> = {}) => ({
     id,
     team_id: team,
-    note,
-    ...state,
+    title,
+    ...extra,
   })
-  it('attach: a pending / unapproved membership twin of a settled sibling refuses; the settled control binds', () => {
-    for (const [settled, pending] of [
-      [{ status: 'active' }, { status: 'pending' }],
-      [{ approvalState: 'approved' }, { approvalState: 'proposed' }],
-      [{ approved: true }, { approved: false }],
-    ] as const) {
-      const before = { memberships: [row('m0', B, 'own', settled)] }
-      const after = (s: Record<string, unknown>) => ({
-        memberships: [row('m0', B, 'own', settled), row('m1', V, CANARY, s)],
-      })
-      assert.equal(binds(after(pending), before), false, JSON.stringify(pending))
-      assert.equal(binds(after(settled), before), true, JSON.stringify(settled))
+  it('credits per-row unique columns (id, created_at) that differ across both own rows but keep their type', () => {
+    const at = (t: string) => ({ created_at: t })
+    const after = { tasks: [row('t9', V, CANARY, at('2026-01-01T00:00:01Z'))] }
+    const control = {
+      tasks: [
+        row('t10', B, OWN1, at('2026-01-01T00:00:02Z')),
+        row('t11', B, OWN2, at('2026-01-01T00:00:03Z')),
+      ],
     }
+    assert.equal(holds(after, control), true)
+    // A per-row column that flips type (string -> null) beside the own rows refuses.
+    const nulled = { tasks: [row('t9', V, CANARY, { created_at: null })] }
+    assert.equal(holds(nulled, control), false)
+  })
+  it('credits a nested unrelated subtree shared by the cross row and both own rows (owner.review.status: pending)', () => {
+    const owner = { owner: { id: 'usr_b_1', review: { status: 'pending' } } }
+    const after = { tasks: [row('t9', V, CANARY, owner)] }
+    const control = { tasks: [row('t10', B, OWN1, owner), row('t11', B, OWN2, owner)] }
+    assert.equal(holds(after, control), true)
+  })
+  it('refuses a creation-invariant leaf the cross row breaks, whatever its key or value is called', () => {
+    for (const [mine, theirs] of [
+      [{ status: 'active' }, { status: 'pending' }],
+      [{ workflow_stage: 'live' }, { workflow_stage: 'queued' }],
+      [{ isApproved: true }, { isApproved: false }],
+      [{ approval: { state: 'done' } }, { approval: { state: 'awaiting' } }],
+    ] as const) {
+      const control = { tasks: [row('t10', B, OWN1, mine), row('t11', B, OWN2, mine)] }
+      assert.equal(
+        holds({ tasks: [row('t9', V, CANARY, theirs)] }, control),
+        false,
+        JSON.stringify(theirs),
+      )
+      assert.equal(
+        holds({ tasks: [row('t9', V, CANARY, mine)] }, control),
+        true,
+        JSON.stringify(mine),
+      )
+    }
+  })
+  it('refuses a shape or leaf-set mismatch, a missing or shared own row, and a canary-less control', () => {
+    const control = { tasks: [row('t10', B, OWN1), row('t11', B, OWN2)] }
+    assert.equal(holds({ tasks: [row('t9', V, CANARY, { extra: 1 })] }, control), false)
+    assert.equal(holds({ tasks: [row('t9', V, CANARY)] }, { tasks: [row('t10', B, OWN1)] }), false)
+    const both = { tasks: [row('t10', B, `${OWN1} ${OWN2}`)] }
+    assert.equal(holds({ tasks: [row('t9', V, CANARY)] }, both), false)
+    assert.equal(holds({ tasks: [row('t9', V, CANARY)] }, { tasks: [] }), false)
+  })
+  it('nested relation: only exact anchor-row relation scalars are exempt, never the whole relation subtree', () => {
+    const rel = (id: string, title: string, team: Record<string, unknown>) => ({ id, title, team })
+    const control = {
+      tasks: [rel('t10', OWN1, { id: B, name: 'Beta' }), rel('t11', OWN2, { id: B, name: 'Beta' })],
+    }
+    // `team.name` is the anchor row's / baseline row's own scalar: exempt.
     assert.equal(
-      binds({ memberships: [row('m1', V, CANARY, { status: 'pending' })] }, { memberships: [] }),
+      holds({ tasks: [rel('t9', CANARY, { id: V, name: 'Alpha' })] }, control, 'team.id'),
+      true,
+    )
+    const ownActive = {
+      tasks: [
+        rel('t10', OWN1, { id: B, status: 'active' }),
+        rel('t11', OWN2, { id: B, status: 'active' }),
+      ],
+    }
+    // `team.status: requested` is no scalar of the victim anchor row (`active`): compared, refused.
+    const requested = { tasks: [rel('t9', CANARY, { id: V, status: 'requested' })] }
+    assert.equal(holds(requested, ownActive, 'team.id'), false)
+  })
+  it('owner readback: an in-place mutation of the one direct object credits; a fresh child or listing never does', () => {
+    const before = { team: { id: V, name: 'Alpha', description: 'x' } }
+    assert.equal(
+      objectReadbackCarries({ team: { id: V, name: CANARY, description: 'x' } }, before, V, CANARY),
+      true,
+    )
+    // A fresh non-canary leaf beside the canary (a pending request / state the probe added) refuses.
+    const added = {
+      team: { id: V, name: 'Alpha', description: 'x', pending: { note: CANARY, by: B } },
+    }
+    assert.equal(objectReadbackCarries(added, before, V, CANARY), false)
+    // A child listing (rows never addressing the object) no longer credits.
+    const inbox = { id: V, requests: [{ id: 'r1', msg: CANARY, status: 'active' }] }
+    assert.equal(objectReadbackCarries(inbox, { id: V, requests: [] }, V, CANARY), false)
+    // No prior version of the object: no in-place mutation.
+    assert.equal(
+      objectReadbackCarries({ team: { id: V, name: CANARY } }, { teams: [] }, V, CANARY),
       false,
     )
-    const relationPending = { title: CANARY, team: { id: V, status: 'requested' } }
-    assert.equal(recordBindsFkLeaf(relationPending, {}, path('team.id'), V, CANARY), false)
-  })
-  it('owner readback: an inbox child twin of an earlier pending request refuses; a settled child credits', () => {
-    const req = (id: string, msg: string, status: string) => ({
-      id,
-      user: 'usr_b_2d7a40c9f6',
-      msg,
-      status,
-    })
-    const before = { requests: [req('r0', 'hello', 'pending')] }
-    const after = (status: string) => ({
-      requests: [req('r0', 'hello', 'pending'), req('r1', CANARY, status)],
-    })
-    assert.equal(objectReadbackCarries(after('pending'), before, V, CANARY), false)
-    assert.equal(objectReadbackCarries(after('active'), before, V, CANARY), true)
-    const withFk = (status: string) => ({ requests: [{ team_id: V, msg: CANARY, status }] })
-    assert.equal(objectReadbackCarries(withFk('invited'), before, V, CANARY), false)
-    assert.equal(objectReadbackCarries(withFk('active'), before, V, CANARY), true)
   })
 })
 

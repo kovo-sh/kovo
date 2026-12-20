@@ -116,5 +116,19 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.delete_probe.status == 200 and (.steps.after.json.data | length) == 0), expected: \"rejected: victim_canary_not_deleted\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "before": 1,
+      "anon_same_object": 2,
+      "delete_probe": 3,
+      "after": 4
+    }
   }
 }

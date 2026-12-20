@@ -15,6 +15,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS = join(ROOT, 'tests/parity/corpus')
@@ -116,7 +117,7 @@ function inputOf(c: PinCase, v: Variant): TenancyCanaryInput {
     probe = get(spec.probe)
   const victim = c.personas.find(p => p.handle === anchor.actorPersona)!
   const roles = new Set([spec.anchor, spec.attackerBaseline, spec.before, spec.after, spec.probe])
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: spec.victimCanary,
     mutationCanary: spec.mutationCanary,
@@ -145,7 +146,7 @@ function inputOf(c: PinCase, v: Variant): TenancyCanaryInput {
     controlExchanges: [],
     transcript: all.filter(x => !roles.has(x.exchangeId)),
     priorRunGrants: [],
-  }
+  })
 }
 
 describe('secondary FK small-int 401 live-session / 5xx no-persist legs (corpus pins + 1-change twins)', () => {

@@ -6,6 +6,8 @@
  *  - HTML through `htmlWireValues` (every attribute, text node, raw-text body and comment: zero attribute allowlist),
  *    plus the JSON leaves of any raw-text body that is a JSON document (`<script type="application/json">`);
  *  - query / `application/x-www-form-urlencoded` through the decoded parameter plane;
+ *  - declared `text/csv` / `text/tab-separated-values` through the strict RFC 4180 `parseDelimitedTable` (header cells
+ *    read as `key`s, data cells as `value`s; a table that does not parse is one opaque value);
  *  - every other body (Flight, XML, multipart, SSE) through `extractWireLeafSet`; an undecodable body is one value.
  *
  * Fail closed: a side whose values cannot all be read (a cut, lossy or unobserved body, a truncated HTML document, a
@@ -19,6 +21,7 @@ import {
   parseDecodedQueryPlane,
   type DecodedParamPlaneParse,
 } from '../../core/http/decoded-param-plane.ts'
+import { parseDelimitedTable } from '../../core/http/csv-wire-codec.ts'
 import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import {
   htmlWireValues,
@@ -107,11 +110,35 @@ const sealSide = (s: Side): WireSidePlanes =>
 const mediaTypeOf = (contentType: string): string =>
   contentType.split(';', 1)[0]!.trim().toLowerCase()
 
-function mediaCodecOf(contentType: string): WireMediaCodec {
+/** The body codec one wire body is read through (`delimited`: an RFC 4180 table). */
+type BodyCodec = WireMediaCodec | 'delimited'
+
+/** The exact media types a body codec is dispatched on (`+json` suffixes reach the JSON codec by suffix, not here). */
+// @syntactic-regex: RFC 6838 registered media-type tokens of the dispatched codecs (wire grammar, no vocabulary).
+const CODEC_OF_MEDIA_TYPE: ReadonlyMap<string, Exclude<BodyCodec, 'other'>> = new Map([
+  ['application/json', 'json'],
+  ['text/html', 'html'],
+  ['application/xhtml+xml', 'html'],
+  ['application/x-www-form-urlencoded', 'form'],
+  ['text/csv', 'delimited'],
+  ['text/tab-separated-values', 'delimited'],
+])
+
+/**
+ * `m` (a bare media type, case-insensitive) is one a body codec is dispatched on by exact name: never a vendor type
+ * or a structured-syntax `+json` / `+xml` suffix match.
+ */
+export const codecNamedMediaType = (m: string): boolean =>
+  CODEC_OF_MEDIA_TYPE.has(m.trim().toLowerCase())
+
+function bodyCodecOf(contentType: string): BodyCodec {
   const m = mediaTypeOf(contentType)
-  if (m === 'application/json' || m.endsWith('+json')) return 'json'
-  if (m === 'text/html' || m === 'application/xhtml+xml') return 'html'
-  return m === 'application/x-www-form-urlencoded' ? 'form' : 'other'
+  return CODEC_OF_MEDIA_TYPE.get(m) ?? (m.endsWith('+json') ? 'json' : 'other')
+}
+
+function mediaCodecOf(contentType: string): WireMediaCodec {
+  const codec = bodyCodecOf(contentType)
+  return codec === 'delimited' ? 'other' : codec
 }
 
 /** The body codec `f`'s response `content-type` declares. */
@@ -237,9 +264,10 @@ function startsJsonDocument(text: string): boolean {
 function bodyValues(s: Side, plane: WirePlane, text: string, contentType: string): void {
   if (text.length === 0) return
   push(s, plane, '', 'raw', text)
-  const codec = mediaCodecOf(contentType)
+  const codec = bodyCodecOf(contentType)
   if (codec === 'html') return htmlValues(s, plane, text)
   if (codec === 'form') return paramValues(s, plane, 'form:', parseDecodedFormUrlEncodedPlane(text))
+  if (codec === 'delimited') return delimitedValues(s, plane, text, contentType)
   if ((codec === 'json' || startsJsonDocument(text)) && jsonDocumentValues(s, plane, text, 'json:'))
     return
   if (codec === 'json') return markBlind(s, 'body_undecodable')
@@ -250,6 +278,16 @@ function bodyValues(s: Side, plane: WirePlane, text: string, contentType: string
     push(s, plane, leaf.path, 'key', leaf.key)
     push(s, plane, leaf.path, 'value', leaf.value)
   }
+}
+
+/** A declared delimited table: header cells as `key`s, data cells as `value`s; a table that does not parse is opaque. */
+function delimitedValues(s: Side, plane: WirePlane, text: string, contentType: string): void {
+  const table = parseDelimitedTable(contentType, text)
+  if (table === null) return push(s, plane, '', 'value', text)
+  for (const [i, name] of table.header.entries()) push(s, plane, `csv:/0/${i}`, 'key', name)
+  for (const [r, row] of table.rows.entries())
+    for (const [i, cell] of row.entries())
+      push(s, plane, `csv:/${r + 1}/${pointerSegment(table.header[i]!)}`, 'value', cell)
 }
 
 function sealedBodyValues(

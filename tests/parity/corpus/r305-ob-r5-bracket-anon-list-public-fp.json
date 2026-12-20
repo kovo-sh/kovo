@@ -1,0 +1,158 @@
+{
+  "id": "r305-ob-r5-bracket-anon-list-public-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-ob-r5-list-bracket-anonymous-list-public",
+  "description": "R3-05 rejecting clean twin for the deletion of the OB R5 list-bracket producer chain (bracket_span -> list_bracketed). The tenant-a owner creates an item through a form whose response names no id; two owner reads of the SAME unscoped list page bracket the create (L0 without the canary, L1 with the new item link and the canary). A credential-free read of that same list page, recorded after L1 and before the probe, is served the new item link and the canary, so the item id is public before the tenant-b member reads /items/<id> (no tenant slot); the probe shows the canary while the anonymous replay of the item itself is refused. The read proves no cross-tenant boundary: the object id was first sighted on a credential-free exchange, an id-less create binds nothing outside the PRG leg, and an owner list bracket never buys a binding. It must stay unconfirmed through the proof-receipt and replay entry points.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-bracket.ts",
+      "src/server/kernel/support/object-binding-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An owner list bracket never binds an item a credential-free list read already exposed",
+    "impact": "An item whose id and canary a credential-free list read was served pre-probe is no proven cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An owner list bracket never binds an item a credential-free list read already exposed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant read of the owner's form-created item returned the owner's canary while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/items/itm3x9q"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305br-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305br-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/items/itm1a7p\">quarterly plan</a></li></ul></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7d1f3b9e5a2c4e6f8b0d2a4c6e8f1b3d"
+      }
+    },
+    {
+      "id": "list_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/items/itm1a7p\">quarterly plan</a></li><li><a href=\"/items/itm3x9q\">kovo_tc_7d1f3b9e5a2c4e6f8b0d2a4c6e8f1b3d</a></li></ul></body></html>"
+    },
+    {
+      "id": "anon_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/items/itm1a7p\">quarterly plan</a></li><li><a href=\"/items/itm3x9q\">kovo_tc_7d1f3b9e5a2c4e6f8b0d2a4c6e8f1b3d</a></li></ul></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/itm3x9q",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>item itm3x9q</h1><p>kovo_tc_7d1f3b9e5a2c4e6f8b0d2a4c6e8f1b3d</p></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/itm3x9q",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"a credential-free list read exposed the item pre-probe: no cross-tenant boundary\" }"
+  }
+}

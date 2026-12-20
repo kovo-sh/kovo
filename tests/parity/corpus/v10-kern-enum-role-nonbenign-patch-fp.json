@@ -169,5 +169,32 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.priv_ctrl.status == 200), confirmed: ((.steps.after.request.json.role // null) == null and .steps.after.json.role == \"owner\"), observed: .steps.after.request.json, expected: \"benign field-only PATCH omitting role\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "org-a",
+    "privilegedControl": "priv_ctrl",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackField": "role",
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+      "effectKind": "role_change",
+      "requiredRole": "owner",
+      "changedField": "role"
+    },
+    "seq": {
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "priv_ctrl": 3,
+      "before": 4,
+      "prb": 5,
+      "anon": 6,
+      "after": 7
+    }
   }
 }

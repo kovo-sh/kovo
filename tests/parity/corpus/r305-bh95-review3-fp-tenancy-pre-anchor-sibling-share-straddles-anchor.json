@@ -119,5 +119,36 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.share.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.share.status != 200), observed: .steps.share.status, expected: \"no owner-side grant overlapping the proof window\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "share": 1,
+      "entitled": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        4
+      ],
+      "share": [
+        2,
+        3
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "denied": [
+        7,
+        8
+      ]
+    }
   }
 }

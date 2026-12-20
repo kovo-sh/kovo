@@ -32,6 +32,7 @@ import {
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { inputWithWireText } from './helpers/wire-text-fixtures.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
 const PIN = 'r305-oracle-shape-b1-session-teardown-401-fp'
@@ -518,7 +519,7 @@ function sfkVerdict(anon: {
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
   }
-  const v = evaluateTenancyCanary(input)
+  const v = evaluateTenancyCanary(withOwnFkWitness(input))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? '-')
 }
 const NO_ANON = 'missing_same_operation_anon_control'

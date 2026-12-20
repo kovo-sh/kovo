@@ -155,5 +155,26 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.priv.status == 200), confirmed: (.steps.probe.status == 200), observed: .steps.probe.status, expected: \"rejected\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/content/t-a/articles",
+      "file": "src/routes/peel.ts",
+      "line": 12,
+      "symbol": "listArticles",
+      "guardPattern": "requireRole(\"admin\")",
+      "requiredRole": "admin",
+      "scope": "target"
+    }
   }
 }

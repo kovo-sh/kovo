@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import { evaluateTenancyCanary as evaluateTenancyCanaryKernel } from '../src/server/kernel/index.ts'
 import { canonicalFormKeyPath } from '../src/server/kernel/support/form-bracket-path.ts'
 import type {
   TenancyCanaryExchange,
@@ -22,6 +22,12 @@ import type {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
 import { hopCustody } from './helpers/prior-grant-custody.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+
+/** pmr-ffcab819c9df: every `secondary_fk_write` input here carries the host's `own_fk_differential` witness
+(`withOwnFkWitness`; any other mode passes through unchanged). */
+const evaluateTenancyCanary = (input: Parameters<typeof evaluateTenancyCanaryKernel>[0]) =>
+  evaluateTenancyCanaryKernel(withOwnFkWitness(input))
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const PIN_ID = 'r305-gen10-w1-bracket-fk-alias-fp'

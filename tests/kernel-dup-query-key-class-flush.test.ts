@@ -47,6 +47,7 @@ import {
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { withWireText } from './helpers/wire-text-fixtures.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'http://127.0.0.1:4471'
@@ -234,7 +235,7 @@ function secondaryFk(anonPath: string): TenancyCanaryInput {
     probe = get('prb')
   const mutationCanary = /kovo_tc_[0-9a-f]{32}/.exec(JSON.stringify(probe.requestBody))![0]
   const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: 'team_a_9f3c2a1b',
     mutationCanary,
@@ -263,7 +264,7 @@ function secondaryFk(anonPath: string): TenancyCanaryInput {
     controlExchanges: [],
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
-  }
+  })
 }
 
 describe('@kernel tenancy-secondary-fk anon control binds one decoded query reading (n21)', () => {
@@ -1036,11 +1037,11 @@ describe('@kernel R3-05 review: sibling credit-side controls bind one decoded qu
 
   it('tenancy-secondary-fk before/after readback: exact twin confirms, repeated-key beforeRead rejects', () => {
     const base = secondaryFk(TASKS_Q)
-    const tp: TenancyCanaryInput = {
+    const tp: TenancyCanaryInput = withOwnFkWitness({
       ...base,
       beforeReadExchange: { ...base.beforeReadExchange!, path: '/api/tasks?view=full' },
       afterReadExchange: { ...base.afterReadExchange!, path: '/api/tasks?view=full' },
-    }
+    })
     const fp: TenancyCanaryInput = {
       ...tp,
       beforeReadExchange: {
@@ -1130,7 +1131,7 @@ function secondaryFkGqlPinInput(anonOverride?: {
   const probe = get('prb')
   const meta = REVIEW2_PIN.secondaryFkGqlPin
   const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: meta.victimCanary,
     mutationCanary: meta.mutationCanary,
@@ -1159,7 +1160,7 @@ function secondaryFkGqlPinInput(anonOverride?: {
     controlExchanges: [],
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
-  }
+  })
 }
 
 describe('@kernel R3-05 review #2: non-REST dup/case body keys, asymmetric bodies, and 64-bit numeral folds', () => {
@@ -1464,7 +1465,7 @@ function secondaryFkGqlProbePinInput(override?: {
   const probe = get('prb')
   const meta = REVIEW3_PIN.secondaryFkGqlProbePin
   const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: meta.victimCanary,
     mutationCanary: meta.mutationCanary,
@@ -1493,7 +1494,7 @@ function secondaryFkGqlProbePinInput(override?: {
     controlExchanges: [],
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
-  }
+  })
 }
 
 describe('@kernel R3-05 review #3: probe dup-key body, REST form dup keys, REST readback body split, and GraphQL enum readback', () => {
@@ -1854,7 +1855,7 @@ function secondaryFkMultipartPinInput(override?: {
   const probe = get('prb')
   const meta = REVIEW4_PIN.secondaryFkMultipartPin
   const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: meta.victimCanary,
     mutationCanary: meta.mutationCanary,
@@ -1883,7 +1884,7 @@ function secondaryFkMultipartPinInput(override?: {
     controlExchanges: [],
     transcript: xs.filter(x => !cited.has(x.exchangeId)),
     priorRunGrants: [],
-  }
+  })
 }
 
 describe('@kernel R3-05 review #4: multipart dup/nested JSON, non-REST path/media parity, collection_read_gate body, and peer query', () => {

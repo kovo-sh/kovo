@@ -98,5 +98,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 200 and .steps.anon_other_object.status == 404), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.setup.json.visibility != \"public\" and .steps.anon_other_object.json.id == .steps.prb.json.id), observed: .steps.prb.json.visibility, expected: \"private record with same-object anonymous denial\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_other_object"
+    ]
   }
 }

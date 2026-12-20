@@ -646,5 +646,23 @@
         }
       }
     }
-  ]
+  ],
+  "intraRbacPin": {
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/documents/doc_77/file",
+      "file": "src/routes/documents.ts",
+      "line": 28,
+      "symbol": "getDocumentFile",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    },
+    "privilegedControl": "owner_ctrl",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
+  }
 }

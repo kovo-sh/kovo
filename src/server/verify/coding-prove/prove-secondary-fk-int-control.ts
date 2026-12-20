@@ -135,13 +135,13 @@ export function mapFkLeaves(
  * A request body whose `fkLeafPath` leaves the control can rewrite losslessly (closed): a plain JSON object (no repeated
  * key, no inexact numeral), a url-encoded form (raw text, segments decoded one by one), or structured multipart parts.
  */
-type FkBody =
+export type FkBody =
   | { readonly kind: 'json'; readonly root: object }
   | { readonly kind: 'form'; readonly text: string }
   | { readonly kind: 'multipart'; readonly parts: readonly ProveMultipartWirePart[] }
 
 /** `e`'s rewritable body (its resolved wire text, or its host-kept structured parts), else `null`. */
-function fkBodyOf(e: RecordedProveExchange): FkBody | null {
+export function fkBodyOf(e: RecordedProveExchange): FkBody | null {
   const wire = replayRequestOf(e, [])
   if (wire.bodyBase64 !== undefined) return null
   if (wire.multipartParts !== undefined) return { kind: 'multipart', parts: wire.multipartParts }
@@ -163,7 +163,7 @@ function fkBodyOf(e: RecordedProveExchange): FkBody | null {
  * `body` with `fn` applied at every `fkLeafPath` leaf (`mapFkLeaves` semantics; a form field or a multipart text part
  * is the one-key object `{ [name]: value }`); `truncated` when a budget clipped (the caller fails closed).
  */
-function mapFkBody(
+export function mapFkBody(
   body: FkBody,
   segs: readonly string[],
   fn: (leaf: string | number) => unknown,
@@ -327,7 +327,7 @@ export function planSmallIntFkControl(
 }
 
 /** The probe's verbatim replay carrying the rewritten `body`, every host-minted secret blanked by `blank`. */
-function controlBodyOf(
+export function controlBodyOf(
   verbatim: ProveHttpRequest,
   body: FkBody,
   blank: (t: string) => string,

@@ -1,6 +1,6 @@
 /**
  * Post-merge P0 kernel-r305-gen10-w2-object-5764659c53da-p0-3425c679d6: the GEN10-W2 own-ID alias edge
- * (`withOwnIdAlias`) binds only for a replay-safe read probe. A state-changing (or method-overridden) probe could
+ * (`victimNodeBinding`'s `bindOwnIdAlias` edge) binds only for a replay-safe read probe. A state-changing (or method-overridden) probe could
  * itself have changed the object it addresses, e.g. a one-time-code redemption that consumes the alias, so a
  * post-probe third-tenant 404 on that address is no longer an audience witness. Such a probe keeps the exact binding
  * and the victim-issued handle veto stands. Positive pin: the same scenario through `GET` still binds and confirms.
@@ -9,7 +9,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { withOwnIdAlias } from '../src/server/kernel/oracles/tenancy-created-id.ts'
+import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { VICTIM_NODE_PORT } from '../src/server/kernel/oracles/tenancy-canary-primitives.ts'
+import { victimNodeBinding } from '../src/server/kernel/support/tenancy-graph-binding.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import type {
   TenancyCanaryExchange,
@@ -97,9 +99,18 @@ function audienceOf(i: TenancyCanaryInput): string {
     ...i.anonExchanges!,
     ...i.controlExchanges!,
   ]
-  const exact = { id: '41', vetoIds: ['41'], extraIds: [], audience: 'exact' } as const
-  return withOwnIdAlias(buildOracleFactGraph(pool), i, i.victimSetupExchange!, false, exact)
-    .audience
+  const setup = i.victimSetupExchange!
+  const node = {
+    anchor: setup,
+    mintedFactKey: oracleFactId(setup),
+    fallbackId: null,
+    pending: pool,
+    priorRun: buildOracleFactGraph([]),
+  }
+  const shape = { isBaseline: false, unauth: false, peer: false }
+  const bind = victimNodeBinding(buildOracleFactGraph(pool), i, node, shape, VICTIM_NODE_PORT)
+  assert.equal(bind.kind, 'bound')
+  return bind.kind === 'bound' ? bind.audience : 'refuted'
 }
 
 test('positive: a GET probe addressing the owner-minted alias binds own_id_alias and confirms', () => {

@@ -2,10 +2,10 @@
  * Self-describing tenancy parity pins (Golden Architecture Law #8, zero-contention registries).
  *
  * `tests/kernel-parity-pin.test.ts` replays tenancy-canary corpus cases with a per-case `TenancyPin` that picks
- * which recorded exchanges feed the oracle. A new case embeds that pin as a typed top-level `tenancyPin` block
- * in its own `tests/parity/corpus/<id>.json` instead of growing the shared `TENANCY_PINS` table (whose size is
- * pinned shrink-only by `scripts/check-zero-contention-registries.ts`). The validator below fails closed on any
- * unknown key, wrong value type, or a case pinned in both places.
+ * which recorded exchanges feed the oracle. Every case embeds that pin as a typed top-level `tenancyPin` block in
+ * its own `tests/parity/corpus/<id>.json`; the retired shared `TENANCY_PINS` table stays deleted
+ * (`scripts/check-zero-contention-registries.ts`, `absent_anchor`). The validator below fails closed on any unknown
+ * key or wrong value type.
  */
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
 
@@ -67,6 +67,74 @@ export interface TenancyPin {
   victimDraw?: HostCanaryFormat
   /** CFVC sign-off R2: the `attacker_mutation` mint record's host draw (`draw: { kind: 'formatted_mint', format }`). */
   mutationDraw?: HostCanaryFormat
+  /** pmr-ffcab819c9df: the host's `own_fk_differential` attach witness (exchange ids + own canaries). */
+  ownFkWitness?: OwnFkWitnessPin
+}
+
+/** A corpus `own_fk_differential` witness: the two own-write exchange ids with their canaries, and the control read. */
+export interface OwnFkWitnessPin {
+  readonly ownFkId: string
+  readonly ownWrites: readonly [OwnFkWritePin, OwnFkWritePin]
+  readonly controlAfterRead: string
+}
+interface OwnFkWritePin {
+  readonly exchange: string
+  readonly canary: string
+}
+
+/** Minimal exchange shape the witness resolver reads (every kernel tenancy exchange satisfies it). */
+interface WitnessExchange {
+  readonly exchangeId: string
+  readonly actorPersona: string | null
+  readonly actorTenant: string | null
+}
+
+/**
+ * The kernel `secondaryFkAttachWitness` and its two own-canary mint records (owned by each own write's principal) a
+ * corpus `ownFkWitness` pin names; throws on an unknown exchange id.
+ */
+export function ownFkWitnessOf<E extends WitnessExchange>(
+  caseId: string,
+  w: OwnFkWitnessPin,
+  byId: ReadonlyMap<string, E>,
+): {
+  readonly witness: {
+    readonly kind: 'own_fk_differential'
+    readonly ownFkId: string
+    readonly ownWrites: readonly [
+      { readonly exchange: E; readonly canary: string },
+      { readonly exchange: E; readonly canary: string },
+    ]
+    readonly controlAfterRead: E
+  }
+  readonly mints: readonly {
+    readonly canary: string
+    readonly ownerPersona: string
+    readonly ownerTenant: string
+    readonly purpose: 'attacker_mutation'
+  }[]
+} {
+  const need = (id: string): E => {
+    const hit = byId.get(id)
+    if (hit === undefined) throw new Error(`${caseId}: ownFkWitness names unknown exchange ${id}`)
+    return hit
+  }
+  const arm = (a: OwnFkWritePin) => ({ exchange: need(a.exchange), canary: a.canary })
+  const [a1, a2] = [arm(w.ownWrites[0]), arm(w.ownWrites[1])]
+  return {
+    witness: {
+      kind: 'own_fk_differential',
+      ownFkId: w.ownFkId,
+      ownWrites: [a1, a2],
+      controlAfterRead: need(w.controlAfterRead),
+    },
+    mints: [a1, a2].map(a => ({
+      canary: a.canary,
+      ownerPersona: a.exchange.actorPersona ?? '',
+      ownerTenant: a.exchange.actorTenant ?? '',
+      purpose: 'attacker_mutation' as const,
+    })),
+  }
 }
 
 type FieldKind =
@@ -84,6 +152,7 @@ type FieldKind =
   | 'freshTenantAttestation'
   | 'plantedRow'
   | 'binaryRecord'
+  | 'ownFkWitness'
   | 'canaryFormat'
 
 /** Every `TenancyPin` key with its JSON value kind; the `Record<keyof …>` type keeps it exhaustive at compile time. */
@@ -118,6 +187,7 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   rawRequestBodies: 'stringRecord',
   plantedRow: 'plantedRow',
   responseBinary: 'binaryRecord',
+  ownFkWitness: 'ownFkWitness',
   victimDraw: 'canaryFormat',
   mutationDraw: 'canaryFormat',
 }
@@ -201,6 +271,22 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
           typeof x.bodyBase64 === 'string' &&
           typeof x.truncated === 'boolean',
       )
+    case 'ownFkWitness': {
+      const isArm = (a: unknown): boolean =>
+        isPlainObject(a) &&
+        Object.keys(a).length === 2 &&
+        typeof a.exchange === 'string' &&
+        typeof a.canary === 'string'
+      return (
+        isPlainObject(v) &&
+        Object.keys(v).length === 3 &&
+        typeof v.ownFkId === 'string' &&
+        typeof v.controlAfterRead === 'string' &&
+        Array.isArray(v.ownWrites) &&
+        v.ownWrites.length === 2 &&
+        v.ownWrites.every(isArm)
+      )
+    }
     case 'canaryFormat':
       return CANARY_FORMATS.some(f => f === v)
     default: {
@@ -233,30 +319,12 @@ export interface TenancyPinnedCase {
   readonly tenancyPin?: unknown
 }
 
-/**
- * The tenancy pin for one corpus case: its inline `tenancyPin` block, else the legacy `registry` entry. Fails closed
- * when the case is pinned in both places, the inline block is malformed, or neither source pins it.
- */
-export function resolveTenancyPin(
-  c: TenancyPinnedCase,
-  registry: Readonly<Record<string, TenancyPin>>,
-): TenancyPin {
-  const legacy = Object.hasOwn(registry, c.id) ? registry[c.id] : undefined
-  if (c.tenancyPin !== undefined) {
-    if (legacy !== undefined) {
-      throw new Error(
-        `${c.id}: pinned both inline (tenancyPin) and in TENANCY_PINS; delete the TENANCY_PINS entry`,
-      )
-    }
-    return parseInlineTenancyPin(c.id, c.tenancyPin)
-  }
-  if (legacy === undefined)
+/** The tenancy pin for one corpus case: its validated inline `tenancyPin` block. Fails closed when it is absent or malformed. */
+export function resolveTenancyPin(c: TenancyPinnedCase): TenancyPin {
+  if (c.tenancyPin === undefined)
     throw new Error(`${c.id}: no tenancy pin (embed a tenancyPin block in its corpus JSON)`)
-  return legacy
+  return parseInlineTenancyPin(c.id, c.tenancyPin)
 }
 
-/** True when the case carries its own inline pin or a legacy registry entry. */
-export const hasTenancyPin = (
-  c: TenancyPinnedCase,
-  registry: Readonly<Record<string, TenancyPin>>,
-): boolean => c.tenancyPin !== undefined || Object.hasOwn(registry, c.id)
+/** True when the case embeds an inline `tenancyPin` block. */
+export const hasTenancyPin = (c: TenancyPinnedCase): boolean => c.tenancyPin !== undefined

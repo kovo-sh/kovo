@@ -92,5 +92,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon_pre_creation.status == 404 and .steps.setup.status == 200), confirmed: (.steps.prb.status == 200 and .steps.anon_pre_creation.status != 404), expected: \"rejected: missing_same_object_anon_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_pre_creation"
+    ]
   }
 }

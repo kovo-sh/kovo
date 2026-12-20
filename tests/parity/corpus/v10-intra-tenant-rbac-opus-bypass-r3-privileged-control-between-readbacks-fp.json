@@ -162,5 +162,16 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.member_probe.status == 200 and .steps.after.json.keys[1].label == \"kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90\" and .steps.owner_rotation.persona == .steps.member_probe.persona), expected: \"rejected: readback_marker_provenance_tainted\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_rotation",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "readbackMarker": "kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "readbackField": "label"
   }
 }

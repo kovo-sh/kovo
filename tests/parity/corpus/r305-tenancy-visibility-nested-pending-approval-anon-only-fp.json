@@ -145,5 +145,23 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: false, observed: .steps.prb.status, expected: \"rejected: only the anon control precedes the probe, no audience wordlist lifts the lexical veto\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object",
+      "anon_after_probe"
+    ],
+    "controls": [
+      "self_same_object"
+    ],
+    "seq": {
+      "setup": 1,
+      "anon_same_object": 2,
+      "prb": 3,
+      "self_same_object": 4,
+      "anon_after_probe": 5
+    }
   }
 }

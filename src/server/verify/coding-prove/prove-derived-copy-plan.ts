@@ -170,6 +170,7 @@ export function planDerivedCopySettlement(args: {
   return {
     probe,
     fkControl: { kind: 'none' },
+    ownFkControl: { kind: 'unarmed', reason: 'not_secondary_fk_write' },
     window: window.filter((e): e is RecordedProveExchange => e !== undefined),
     kernelInput,
   }

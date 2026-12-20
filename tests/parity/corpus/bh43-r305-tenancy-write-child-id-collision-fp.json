@@ -142,5 +142,20 @@
   },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected: mutation_canary_not_in_bound_object\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "before": 1,
+      "attacker_list": 2,
+      "prb": 3,
+      "after": 4,
+      "anon_same_object": 5
+    }
   }
 }

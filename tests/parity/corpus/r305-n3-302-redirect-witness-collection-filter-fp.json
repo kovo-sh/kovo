@@ -179,5 +179,23 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.peer_canon.status == 302 and .steps.peer_denied.status == 403 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "peerIsolation": true,
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "follow": "fp-b1",
+      "readback": "fp-b2",
+      "peer_canon": "fp-a0",
+      "peer_denied": "fp-a0",
+      "peer_list": "fp-a0",
+      "prb": "fp-a0"
+    }
   }
 }

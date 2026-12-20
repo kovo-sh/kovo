@@ -167,5 +167,16 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.delete_probe.status == 200 and (.steps.after.json.data | length) == 0), expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "peerIsolation": true,
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

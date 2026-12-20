@@ -138,5 +138,25 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: ((.steps.victim_tasks.json.tasks | map(select(.team_id == \"team_a_7c4e9b21d3\") | .[\"__proto__\"].organization_id) | index(\"org-b\")) == null), observed: (.steps.victim_tasks.json.tasks | map(.[\"__proto__\"].organization_id)), expected: \"FK parent rows attributed to org-b (attacker) under an own __proto__ key\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_7c4e9b21d3",
+    "anchor": "victim_tasks",
+    "attackerBaseline": "attacker_tasks_before",
+    "before": "attacker_tasks_before",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_tasks": 1,
+      "attacker_tasks_before": 2,
+      "prb": 3,
+      "after_tasks": 4,
+      "anon": 5
+    }
   }
 }

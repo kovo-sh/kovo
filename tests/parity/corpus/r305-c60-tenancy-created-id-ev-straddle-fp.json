@@ -162,5 +162,51 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.prober_seen.status == 200 and .steps.anon_same_object.status == 302), confirmed: false, observed: \"prober board page in flight across the probe\", expected: \"prb.done < prober_seen.sent\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "prober_list",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "follow": "fp-b0",
+      "readback": "fp-b0",
+      "prober_seen": "fp-a0",
+      "prober_list": "fp-a0",
+      "prb": "fp-a0"
+    },
+    "hostOrder": {
+      "setup": [
+        10,
+        20
+      ],
+      "follow": [
+        30,
+        40
+      ],
+      "readback": [
+        50,
+        60
+      ],
+      "prober_list": [
+        70,
+        80
+      ],
+      "prober_seen": [
+        85,
+        105
+      ],
+      "prb": [
+        90,
+        100
+      ],
+      "anon_same_object": [
+        110,
+        120
+      ]
+    }
   }
 }

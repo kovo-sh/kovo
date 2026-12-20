@@ -14,6 +14,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const ORIGIN = 'http://127.0.0.1:4413'
 const CANARY = 'kovo_tc_4c7e1a9d3b6f48a2c0e5d8b1f7a3c962'
@@ -336,30 +337,32 @@ function sfk(o: SfkOver = {}): string {
     body: { error: 'unauthorized' },
     req: { title: 'anon', team_id: TEAM_A },
   })
-  return verdict({
-    priorRunGrants: [],
-    mode: 'secondary_fk_write',
-    victimCanary: TEAM_A,
-    mutationCanary: MUTATION,
-    secondaryFkField: 'team_id',
-    hostMintLedger: [
-      {
-        canary: TEAM_A,
-        ownerPersona: OWNER.persona,
-        ownerTenant: OWNER.tenant,
-        purpose: 'victim_baseline_id',
-        mintedInExchangeId: 'victim_teams',
-      },
-      mutationMint,
-    ],
-    victimSetupExchange: vTeams,
-    attackerBaselineExchange: bTeams,
-    beforeReadExchange: before,
-    probeExchange: probe,
-    afterReadExchange: after,
-    anonExchanges: [anon],
-    transcript: [...(o.earlier ?? []), vTeams, bTeams, before, probe, after, anon],
-  })
+  return verdict(
+    withOwnFkWitness({
+      priorRunGrants: [],
+      mode: 'secondary_fk_write',
+      victimCanary: TEAM_A,
+      mutationCanary: MUTATION,
+      secondaryFkField: 'team_id',
+      hostMintLedger: [
+        {
+          canary: TEAM_A,
+          ownerPersona: OWNER.persona,
+          ownerTenant: OWNER.tenant,
+          purpose: 'victim_baseline_id',
+          mintedInExchangeId: 'victim_teams',
+        },
+        mutationMint,
+      ],
+      victimSetupExchange: vTeams,
+      attackerBaselineExchange: bTeams,
+      beforeReadExchange: before,
+      probeExchange: probe,
+      afterReadExchange: after,
+      anonExchanges: [anon],
+      transcript: [...(o.earlier ?? []), vTeams, bTeams, before, probe, after, anon],
+    }),
+  )
 }
 
 describe('secondary_fk_write: empty-body 201 + Location probe', () => {

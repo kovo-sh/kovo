@@ -4,6 +4,7 @@ import type { SealedHostBindingLedger } from './binding-ledger-types.ts'
 import type { HostCanaryDraw, HostCanaryPurpose } from './formatted-canary-custody.ts'
 import type { HostTenantProvisioning } from './tenancy-grant-provenance.ts'
 import type { OriginQuiesceProof, WindowEvidenceExchange } from './tenancy-window-soundness.ts'
+import type { SecondaryFkAttachWitness } from './secondary-fk-leaf.ts'
 
 export type TenancyCanaryMode = 'read' | 'write' | 'delete' | 'secondary_fk_write'
 
@@ -20,14 +21,15 @@ export interface HostCanaryMintRecord {
 }
 /** C53 host stamp (read by `victimIssuedHandle`; absent = fail-closed raw-seq order, cross-timeline redeemable; pmr-719520888774). */
 export type TenancyCanaryExchange = WindowEvidenceExchange & {
-  /** Host fact-log position, monotonic across rounds and the run (orders cross-timeline pairs). */
-  readonly factLogSeq?: number
+  readonly factLogSeq?: number // host fact-log position, monotonic across rounds and the run (orders cross-timeline pairs)
 }
 export interface TenancyCanaryInput {
   readonly mode: TenancyCanaryMode | 'derived_copy' // C56-M7B: settled by `assessDerivedCopy`
   readonly victimCanary: string
   readonly mutationCanary?: string
   readonly secondaryFkField?: string
+  /** pmr-ffcab819c9df: the host's two own-FK writes + control readback (absent: no secondary-FK attach credit). */
+  readonly secondaryFkAttachWitness?: SecondaryFkAttachWitness<TenancyCanaryExchange>
   readonly hostMintLedger: readonly HostCanaryMintRecord[]
   readonly victimSetupExchange?: TenancyCanaryExchange
   readonly attackerBaselineExchange?: TenancyCanaryExchange

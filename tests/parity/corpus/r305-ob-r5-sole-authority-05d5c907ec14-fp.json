@@ -1,0 +1,147 @@
+{
+  "id": "r305-ob-r5-sole-authority-05d5c907ec14-fp",
+  "side": "fp",
+  "archetype": "r305-ob-r5-foreign-held-container",
+  "description": "R3-05 independent review rejecting FP pin for OB-R5 sole graph authority (selector foreign_held veto now refutes at victim-node binding). Variant of r305-ob-r5-sole-authority-fp where the non-owner holder of the container id is the prober's OWN principal and its holding precedes the probe: the tenant-A owner creates a board and a canary card in it; the tenant-B member's own earlier listing already served the board id; the tenant-B member then reads the board and is served the nested canary card, with an anonymous 401 control. The board is visible to the prober's tenant before the probe, so it is no owner-exclusive victim object: the claim must stay unconfirmed through the proof-receipt and replay entry points.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-admission.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A container the prober's own listing already holds never binds the owner's nested object",
+    "impact": "A container id a non-owner exchange (the prober's own earlier listing) holds is no owner-exclusive victim object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A container the prober's own listing already holds never binds the owner's nested object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant read of the owner's board returned the owner's nested card while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/boards/brd4h8n"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "board",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"brd4h8n\"}",
+      "requestJson": {
+        "name": "q3 plan"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/brd4h8n/cards",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"crd2v6t\", \"board_id\": \"brd4h8n\", \"title\": \"kovo_tc_3d8a5f1c7e2b49d6a0c4e8f2b6d1a9c5\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d8a5f1c7e2b49d6a0c4e8f2b6d1a9c5"
+      }
+    },
+    {
+      "id": "peek",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"boards\": {\"first\": \"brd4h8n\"}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd4h8n",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"brd4h8n\", \"card\": {\"id\": \"crd2v6t\", \"title\": \"kovo_tc_3d8a5f1c7e2b49d6a0c4e8f2b6d1a9c5\"}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd4h8n",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"403\" }"
+  },
+  "source": "independent_review"
+}

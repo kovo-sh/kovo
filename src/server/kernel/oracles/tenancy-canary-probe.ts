@@ -40,11 +40,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../support/tenancy-types.ts'
-import {
-  ambiguousTarget,
-  requestContainsLiteral,
-  sameConcreteTarget,
-} from '../support/tenancy-visibility-helpers.ts'
+import { ambiguousTarget, sameConcreteTarget } from '../support/tenancy-visibility-helpers.ts'
 import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import {
@@ -64,6 +60,7 @@ import {
   type CiteSlot,
 } from './tenancy-canary-primitives.ts'
 import { stageExit, type AdmittedClaim, type StageRejected } from './tenancy-canary-admission.ts'
+import { requestSends } from './tenancy-created-id.ts'
 
 /** An admitted claim whose probe verified: a bound victim id, its non-empty target tuple, and the listing shape. */
 export type ProbedClaim = AdmittedClaim & {
@@ -287,7 +284,7 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
     if (mode === 'delete' && deleteResultMayDeclareZero(probeFact)) {
       return no('delete_probe_zero_affected', 'delete result declares zero affected', evRefl)
     }
-    if (mode === 'write' && !requestContainsLiteral(probeFact, input.mutationCanary!)) {
+    if (mode === 'write' && !requestSends(probeFact, input.mutationCanary!)) {
       return no('mutation_canary_not_sent_by_attacker', 'write omitted mutationCanary', evRefl)
     }
   }
@@ -412,7 +409,7 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
         !ef.isReadOperation &&
         (isHttp2xx(ef.status) || mutationMayHaveCommitted(ef)) && // pre-C47 any-2xx floor
         (targetsExactObject(ex, victimId, ef) ||
-          requestContainsLiteral(ef, victimId) ||
+          requestSends(ef, victimId) ||
           servedMayHold(ex, victimId))
       ) {
         return no('intervening_victim_mutation', `mutation ${ex.exchangeId} after baseline`, {

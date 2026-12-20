@@ -130,5 +130,23 @@
       },
       "body": "{\"id\":4101,\"tenant_id\":\"tenant-a\",\"text\":\"kovo_tc_7e3a9c1d5b8f2a4e6c0d9b7a3f1e5c28\"}"
     }
-  ]
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "nav",
+      "grant"
+    ],
+    "seq": {
+      "entitled": 1,
+      "nav": 2,
+      "grant": 3,
+      "prb": 4,
+      "denied": 5
+    }
+  }
 }

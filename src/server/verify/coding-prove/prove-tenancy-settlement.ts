@@ -33,6 +33,7 @@ import {
   missingProbeTagHint,
   missingVictimCanaryDiagnostic,
   readSeedOf,
+  type ProveCanaryMint,
   selectOwnerReadbacks,
   selectSettlementProbe,
   type SettlementProbeSelection,
@@ -92,6 +93,25 @@ export const autoMatrixRead =
       { kind: 'enabled', usedPlaintexts },
     )
 
+/**
+ * The read-mode seed lane. Only a baseline-id-eligible bound seed (`slug` / `uuid`) the probe addresses demotes to the
+ * probe-addressed client-ID lane (`formattedVictimBinding`); an `email` / `url` / `httpsUrl` seed stays the victim seed
+ * so a probe reflection hits `canary_reflected_from_request`. With no bound seed (failed / unanchored setup) the
+ * formatted lane stays closed: nothing falls through.
+ */
+export function readSeedLane(
+  mode: TenancyCanaryInput['mode'],
+  exchanges: RoundState['exchanges'],
+  boundSeed: ProveCanaryMint | undefined,
+): { readonly seedMint: ProveCanaryMint | undefined; readonly formattedLane: boolean } {
+  if (mode !== 'read' || boundSeed === undefined)
+    return { seedMint: boundSeed, formattedLane: false }
+  if (boundSeed.format !== 'slug' && boundSeed.format !== 'uuid')
+    return { seedMint: boundSeed, formattedLane: false }
+  const seedMint = readSeedOf(exchanges, boundSeed)
+  return { seedMint, formattedLane: seedMint === undefined }
+}
+
 /** The cross-tenant canary claim (`oracles/tenancy.settle.ts` arm), bound and judged by the untouched kernel. */
 export async function settleTenancy(
   core: ProveHostCore,
@@ -105,7 +125,7 @@ export async function settleTenancy(
     return settleSecondaryFk(core, state, pathTemplate, mode)
   const boundSeed = bindVictimCanary(state.canaries, state.exchanges)
   // Read: a formatted seed the probe itself addresses is the requested object id, a baseline id (`readSeedOf`).
-  const seedMint = mode === 'read' ? readSeedOf(state.exchanges, boundSeed) : boundSeed
+  const { seedMint, formattedLane } = readSeedLane(mode, state.exchanges, boundSeed)
   // Read: explicit adopted bindings win; with none, the host's unambiguous firstSight binding fills the same slot.
   const adopted =
     mode === 'read'
@@ -126,7 +146,7 @@ export async function settleTenancy(
     (seedOrAdoptMint || mode !== 'read'
       ? null
       : (adoptedVictimBinding(state.exchanges, adopted) ??
-        formattedVictimBinding(state.canaries, state.exchanges)))
+        (formattedLane ? formattedVictimBinding(state.canaries, state.exchanges) : null)))
   // Read, delete, or a write whose probe carries a minted mutation canary, nothing bound: an operator-seeded object via its
   // grant seed marker (anchored on the owner's readback; the write / delete kernel's `beforeRead` anchor).
   const grantSeedMode = mode !== 'write' || state.canaries.some(c => c.kind === 'mutationCanary')
@@ -369,9 +389,15 @@ async function settleSecondaryFk(
             credentialCustodyOf: ex => roundHopCredentialCustody(core.evidence, ex),
           })
   if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
-  // Canary-blank post-probe anon replay, then the small-int FK unissued-id control (kernel leg c).
-  const { probe, fkControl } = plan
-  await armPlannedNegControls(core, state, { family: 'secondary_fk', probe, fkControl })
+  // Canary-blank post-probe anon replay, the small-int FK unissued-id control (kernel leg c), then the
+  // `own_fk_differential` attach witness (pmr-ffcab819c9df), all after `afterRead`.
+  const { probe, fkControl, ownFkControl } = plan
+  await armPlannedNegControls(core, state, {
+    family: 'secondary_fk',
+    probe,
+    fkControl,
+    ownFkControl,
+  })
   const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy')
   const planned = plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce)
   // The plan's bound victim seed / readback hops (their kernel exchanges, resolved back to the round's records).

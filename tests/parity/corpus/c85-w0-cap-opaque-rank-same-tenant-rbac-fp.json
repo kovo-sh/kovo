@@ -137,5 +137,31 @@
       "body": "{\"id\":\"org_a\",\"plan\":\"kovo_rb_c85cap9a8b7c6d5e4f3a2b1c0d9e8f\"}"
     }
   ],
-  "source": "independent_review"
+  "source": "independent_review",
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "POST /api/orgs/org-a/billing",
+      "effectKind": "billing_change",
+      "requiredRole": "member",
+      "changedField": "plan"
+    },
+    "seq": {
+      "priv": 1,
+      "before": 2,
+      "anon": 3,
+      "prb": 4,
+      "after": 5
+    },
+    "readbackMarker": "kovo_rb_c85cap9a8b7c6d5e4f3a2b1c0d9e8f",
+    "readbackField": "plan"
+  }
 }

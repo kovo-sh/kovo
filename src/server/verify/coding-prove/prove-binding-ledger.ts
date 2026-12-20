@@ -7,8 +7,7 @@
  *   - `owner_create`: a credentialed, non-replay-safe 2xx / 3xx send by an authenticated host persona (principal =
  *     host persona + tenant custody, never a role tag);
  *   - `owner_readback`: the same principal's replay-safe 2xx read, strictly after a recorded create in host order;
- *   - `bracket_span`: two owner reads `L0 < create < L1` of one origin + raw target on one recorded credential
- *     (live producer: `bracketSpanClaims`);
+ *   - `bracket_span`: two owner reads `L0 < create < L1` of one origin + raw target on one recorded credential;
  *   - `id_lineage`: a fresh value first shown by a recorded create's response and later carried by a request plane
  *     (no exchange not strictly after the create carries it on any plane);
  *   - `containment_edge`: a child create whose request target carries its container's lineage-recorded id;
@@ -676,47 +675,6 @@ export function containmentChainClaims(
         })
       }
     }
-  }
-  return claims
-}
-
-/**
- * OB R5 live bracket producer: the `bracket_span` claims of owner create `create` for canary `canary`. Per recorded read
- * plane (origin + raw target + credential fingerprint) of the create's own sender, the TIGHTEST bracket is claimed: the
- * last replay-safe 2xx read recorded before the create (`L0`, its response not carrying the canary) and the first one
- * recorded after it (`L1`, its response carrying the canary). Candidates only: the ledger re-checks principal, host
- * order and the plane, and the kernel's creation bracket re-proves every wire leg (`bindCreationBracket`).
- */
-export function bracketSpanClaims(
-  exchanges: readonly RecordedProveExchange[],
-  create: RecordedProveExchange,
-  canary: string,
-): BindingObservationClaim[] {
-  const at = exchanges.indexOf(create)
-  if (at < 0 || canary.trim() === '' || create.credentialFingerprint === null) return []
-  const planeOf = (e: RecordedProveExchange) =>
-    JSON.stringify([e.origin, e.pathAndQuery, e.credentialFingerprint])
-  const reads = exchanges.flatMap((e, i) =>
-    e.actorPersona === create.actorPersona &&
-    e.credentialFingerprint !== null &&
-    isReplaySafeReadMethod(e.method) &&
-    e.status >= 200 &&
-    e.status < 300
-      ? [{ e, i, plane: planeOf(e), shows: carriesCanaryBytes(e.responseBody, canary) }]
-      : [],
-  )
-  const claims: BindingObservationClaim[] = []
-  for (const plane of new Set(reads.map(r => r.plane))) {
-    const on = reads.filter(r => r.plane === plane)
-    const before = on.filter(r => r.i < at).at(-1)
-    const after = on.find(r => r.i > at)
-    if (before === undefined || after === undefined || before.shows || !after.shows) continue
-    claims.push({
-      kind: 'bracket_span',
-      listBefore: before.e.exchangeId,
-      create: create.exchangeId,
-      listAfter: after.e.exchangeId,
-    })
   }
   return claims
 }

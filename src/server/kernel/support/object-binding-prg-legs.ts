@@ -19,7 +19,7 @@
  * credential-lineage read outside a flash slot rendered the canary on the node's page, and that the probe addresses
  * the node by one arm of `object-binding-prg-arms.ts` (path, alias routes / actions, scope / compound swaps, the owner
  * query pair, the third-tenant query-pk control, the baseline query delta; a same-tenant probe only beside the
- * owner-exclusive denial witness) or (write) the owner before / after readbacks.
+ * owner-exclusive denial witness), (write) the owner before / after readbacks, or (delete) the owner before-read.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
@@ -54,6 +54,7 @@ import {
   foreignSighted,
   hasDigit,
   inheritedScope,
+  isIdSegment,
   isRead,
   isRouteWord,
   isStaticWord,
@@ -119,17 +120,6 @@ function uriAncestorSlots(
   )
 }
 
-/** PRG create leg: the owner's create redirect `Location` names `node` as its ONE, terminal path slot. */
-export function prgCreatesNode(
-  view: BindingView,
-  mint: BindingExchange,
-  node: AttestedObjectId,
-): boolean {
-  const location = prgLocation(view, mint)
-  const hit = location === null ? null : uriNodeSlot(mint, location, node)
-  return hit !== null && hit.at.path.length === hit.depth + 1
-}
-
 /** PRG `Location` leg: the containers the owner's create redirect nests `node` under (`[]`: no sole PRG `Location`). */
 export function prgLocationLegs(
   view: BindingView,
@@ -177,6 +167,7 @@ export const PRG_ARM_LISTS: Readonly<Record<PrgArm, boolean>> = {
   tenant_selector: true,
   write_readback: false,
   alias_action: false,
+  delete_readback: false,
 }
 
 const NOT_PRG: PrgObjectLeg = { kind: 'not_prg' }
@@ -574,7 +565,7 @@ function prgSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | null {
  */
 export function prgStartIds(c: PrgSealedCase): readonly string[] {
   const mint = c.nodeMint
-  if (mint === null || c.prg.kind === 'delete' || !nonJsonCreate(c.view, mint)) return []
+  if (mint === null || !nonJsonCreate(c.view, mint)) return []
   const src = prgSource(c, mint)
   return src === null ? [] : [siteId(src.page)]
 }
@@ -643,6 +634,65 @@ function writeArm(
     : refuse('write_unlanded')
 }
 
+/**
+ * Delete arm (the ported legacy oracle-side PRG delete binding): the owner before-read is a lineage read of the node's page outside a flash
+ * slot, surely before the probe, rendering the canary ({@link rendersCanary}); the probe carries the node once, at the
+ * page index, under a {@link deleteScopeMatch} prefix, then route words; no named non-owner sighted the node. The delete
+ * bracket (the owner after-read) stays the oracle's.
+ */
+function deleteArm(
+  c: PrgLegCase,
+  o: PrgCreated,
+  segs: readonly string[],
+  claim: Extract<PrgClaim, { readonly kind: 'delete' }>,
+): PrgObjectLeg {
+  const bf = claim.ownerBefore
+  const k = bf === null ? -1 : o.lineage.indexOf(bf)
+  const bfSegs = bf === null ? null : pathOf(bf)
+  if (
+    bf === null ||
+    bfSegs === null ||
+    k < 0 ||
+    flashSlot(c, [o.mint, ...o.lineage], k + 1) ||
+    !surelyBefore(c.view, bf, c.probe) ||
+    bf.origin !== o.mint.origin ||
+    !rendersCanary(c, bf) ||
+    !idAddressedPage(bfSegs, o.page, o.id)
+  )
+    return refuse('no_owner_readback')
+  const i = o.page.index
+  const addressed =
+    segs[i] === o.id &&
+    segs.indexOf(o.id) === i &&
+    !segs.some(s => s === '.' || s === '..') &&
+    segs.slice(i + 1).every(isRouteWord) &&
+    deleteScopeMatch(o.page.segments.slice(0, i), segs.slice(0, i), o.mint, c.probe)
+  if (!addressed) return refuse('not_addressed')
+  if (foreignSighted(c, o.id, new Set())) return refuse('foreign_sighting')
+  return bound('delete_readback', bf)
+}
+
+/**
+ * The probe's scope prefix `prb` addresses the owner's `own` (legacy `deleteScopeMatch`): equal non-empty length, the same
+ * collection segment right before the node, and every other differing slot a `tenant_ref` swap ({@link tenantRefMatch})
+ * or a scope-id swap (digit-bearing id segments on both sides). Delete only: its bracket proves the owner object went away.
+ */
+const deleteScopeMatch = (
+  own: readonly string[],
+  prb: readonly string[],
+  owner: BindingExchange,
+  prober: BindingExchange,
+): boolean =>
+  own.length > 0 &&
+  own.length === prb.length &&
+  own.at(-1) === prb.at(-1) &&
+  own.every(
+    (s, i) =>
+      s === prb[i] ||
+      tenantRefMatch([s], [prb[i]!], owner, prober) ||
+      (isIdSegment(s) && isIdSegment(prb[i]!)),
+  )
+
 /** Legacy `htmlReadbackHolds` over the after-read (the mutation canary landed on the owner's page). */
 function writeLands(
   c: PrgLegCase,
@@ -686,13 +736,14 @@ function writeLands(
  *   1. the create sent the canary and its response never shows it;
  *   2. an owner credential-lineage read, outside a flash slot, renders the canary on the node's page (or on its
  *      collection route under ONE query pair valued the node) and no non-owner sent the canary before that readback;
- *   3. a write binds by the write arm; a same-tenant read needs the owner-exclusive denial witness (`peerDenials`);
+ *   3. a write binds by the write arm, a delete by the delete arm; a same-tenant read needs the owner-exclusive denial
+ *      witness (`peerDenials`);
  *   4. the probe (same origin, escape-free path) addresses the node by one read arm (`readArm`).
  * Pure: it narrows what the graph is asked and never credits a binding on its own.
  */
 export function prgObjectLeg(c: PrgLegCase): PrgObjectLeg {
   const mint = c.nodeMint
-  if (mint === null || c.prg.kind === 'delete' || !nonJsonCreate(c.view, mint)) return NOT_PRG
+  if (mint === null || !nonJsonCreate(c.view, mint)) return NOT_PRG
   if (c.prg.kind === 'read' && !nonJsonText(c.view, c.probe)) return NOT_PRG
   const created = prgCreated(c, mint)
   if (created === null) return NOT_PRG
@@ -700,6 +751,7 @@ export function prgObjectLeg(c: PrgLegCase): PrgObjectLeg {
   const segs = pathOf(c.probe)
   if (segs === null || c.probe.origin !== mint.origin) return refuse('not_addressed')
   if (c.prg.kind === 'write') return writeArm(c, created, segs, c.prg)
+  if (c.prg.kind === 'delete') return deleteArm(c, created, segs, c.prg)
   if (sameAttestedTenant(c.probe.tenant, mint.tenant) === 'distinct')
     return readArm(c, created, segs, { kind: 'cross_tenant' })
   const witnesses = peerDenials(c, created)

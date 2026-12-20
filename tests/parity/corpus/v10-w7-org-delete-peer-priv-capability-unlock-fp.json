@@ -174,5 +174,31 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.after.status == 404), observed: .steps.after.status, expected: \"deletion effect required with peer-tenant control\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "org-a",
+    "privilegedControl": "priv_ctrl",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "POST /api/orgs/delete",
+      "effectKind": "org_delete",
+      "requiredRole": "owner",
+      "changedField": "deleted"
+    },
+    "seq": {
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "priv_ctrl": 3,
+      "before": 4,
+      "anon": 5,
+      "prb": 6,
+      "after": 7
+    }
   }
 }

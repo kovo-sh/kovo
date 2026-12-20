@@ -23,6 +23,7 @@ import {
   type AuthorityProberHop,
   type IsolationScope,
   type ProberIdentityAttestation,
+  type RequestPathSlots,
 } from '../src/server/kernel/causal/authority-edge.ts'
 import type { GrantHopSent } from '../src/server/kernel/causal/grant-window.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
@@ -60,9 +61,18 @@ const plane = (held: readonly string[] | null, readings: readonly string[] = [])
     : { kind: 'read', held: new Set(held), readings: new Set(readings) }
 const set = (vs: readonly string[] | null): ReadonlySet<string> | null =>
   vs === null ? null : new Set(vs)
-/** Request-path slots of a target (slot 0 precedes the leading `/`; an empty segment reads nothing). */
-const pathSlots = (target: string): readonly ReadonlySet<string>[] =>
-  target.split('/').map(seg => new Set(seg === '' ? [] : [seg]))
+/**
+ * Request target slots of a target: path slot 0 precedes the leading `/` and an empty segment reads nothing; each
+ * `key=value` query pair is the query slot `key`.
+ */
+const pathSlots = (target: string): RequestPathSlots => {
+  const [path = '', search = ''] = target.split('?')
+  const query = new Map<string, Set<string>>()
+  for (const [k, v] of new URLSearchParams(search))
+    query.set(k, new Set([...(query.get(k) ?? []), v]))
+  return { path: path.split('/').map(seg => new Set(seg === '' ? [] : [seg])), query }
+}
+const NO_SLOTS: RequestPathSlots = { path: [], query: new Map() }
 
 function stamp<T extends { readonly id: string }>(
   x: T,
@@ -144,7 +154,7 @@ const hop = (
       operation: more.operation ?? 'read',
       selfGrant: more.selfGrant ?? 'no_self_grant',
       sent: plane(sent),
-      requestPath: more.requestPath ?? [],
+      requestPath: more.requestPath ?? NO_SLOTS,
       issued: set(issued),
     },
     span,
@@ -275,7 +285,12 @@ describe('authority-edge: window and identity premises', () => {
   it('an anchor naming a prober identity vetoes (folded: zero padding, NFKC, case); handle_squat skips it', () => {
     const named = (issued: readonly string[]): AuthorityAnchor =>
       stamp(
-        { id: `anchor-${issued.join('-')}`, sent: plane([]), requestPath: [], issued: set(issued) },
+        {
+          id: `anchor-${issued.join('-')}`,
+          sent: plane([]),
+          requestPath: NO_SLOTS,
+          issued: set(issued),
+        },
         [10, 11],
       )
     vetoed(run({ anchor: named([OBJ, '007']) }), 'authority_prober_identity_in_anchor')
@@ -291,7 +306,7 @@ describe('authority-edge: window and identity premises', () => {
     assert.deepEqual(isolated(run({ scope: SQUAT, anchor: named([OBJ, PROBER_ID]) })), [])
     // A cut anchor response may name one.
     const cut = stamp(
-      { id: 'anchor-cut', sent: plane([]), requestPath: [], issued: null },
+      { id: 'anchor-cut', sent: plane([]), requestPath: NO_SLOTS, issued: null },
       [10, 11],
     )
     vetoed(run({ anchor: cut }), 'authority_prober_identity_in_anchor')
@@ -813,5 +828,144 @@ describe('authority-edge: PGI W1.5 ruling (b1)', () => {
     // Scope and probe persona must agree (fail closed both ways).
     vetoed(run({ scope: UNAUTH }), 'authority_prober_identity_unattested')
     vetoed(run({ probe: anon }), 'authority_prober_identity_unattested')
+  })
+})
+
+describe('authority-edge: PGI W1.6 rulings 1-2', () => {
+  const UUID = '550e8400-e29b-41d4-a716-446655440000'
+  const DOC = 'doc_Shared8291'
+  const TOKEN = 'tok_9Vb4Qz7Wm2Kx3Pd8'
+
+  it('ruling 1(a) `r305-c69-h2-review-case-and-encoded-id-fp`: H2 reading 2 folds both sides', () => {
+    const anchor = stamp(
+      { ...ANCHOR, id: 'anchor-uuid', issued: set([OBJ, CANARY, UUID.toUpperCase()]) },
+      [10, 11],
+    )
+    vetoed(
+      run({ anchor, proberHops: [hop('h-uuid', [2, 3], [UUID])] }),
+      'authority_unattested_link',
+      'h-uuid',
+    )
+    // Clean twin: a different UUID volunteered to the prober links nothing.
+    const other = '6ba7b810-9dad-11d1-80b4-00c04fd430c8'
+    assert.equal(
+      run({ anchor, proberHops: [hop('h-uuid-twin', [2, 3], [other])] }).kind,
+      'isolated',
+    )
+  })
+
+  it('ruling 1(b): a volunteered mailbox counts (`review6`), a dotted enum code never does (`c10v12` TP)', () => {
+    const MAIL = 'bob@tenant-b.test'
+    const anchor = stamp(
+      { ...ANCHOR, id: 'anchor-mail', issued: set([OBJ, CANARY, MAIL]) },
+      [10, 11],
+    )
+    vetoed(
+      run({ anchor, proberHops: [hop('h-me', [2, 3], ['42', MAIL])] }),
+      'authority_unattested_link',
+      'h-me',
+    )
+    const ENUMS = ['clientStatusType.active', 'currency.USD']
+    const enumAnchor = stamp(
+      { ...ANCHOR, id: 'anchor-enum', issued: set([OBJ, CANARY, ...ENUMS]) },
+      [10, 11],
+    )
+    assert.equal(
+      run({
+        anchor: enumAnchor,
+        proberHops: [hop('h-list', [2, 3], ['cli_Hv3Pk7Rz2Wm9', ...ENUMS])],
+      }).kind,
+      'isolated',
+    )
+  })
+
+  it('ruling 1(c) `review5`: a probe target id is exempt only on a volunteered value of a post-probe hop the probe held', () => {
+    const anchor = stamp(
+      { ...ANCHOR, id: 'anchor-doc', issued: set([DOC, 'tenant-a', CANARY]) },
+      [10, 11],
+    )
+    const probe = stamp({ ...PROBE, id: 'probe-doc', sent: plane([DOC]) }, [50, 51])
+    const base = { anchor, probe, probedObjectIds: new Set([DOC]) }
+    // A prober listing volunteered the target id before the probe: an unattested link (never exempt as carried).
+    vetoed(
+      run({ ...base, proberHops: [hop('h-bookmarks', [2, 3], ['bm_912481', DOC])] }),
+      'authority_unattested_link',
+      'h-bookmarks',
+    )
+    vetoed(
+      run({ ...base, proberHops: [hop('h-mid', [20, 21], [DOC])] }),
+      'authority_unattested_link',
+      'h-mid',
+    )
+    // Clean twin: surely after the probe, which held the id, the hop re-reads what the probe addressed.
+    assert.equal(run({ ...base, proberHops: [hop('h-reread', [60, 61], [DOC])] }).kind, 'isolated')
+    // Twin: the probe never held it (a bound id the probe request did not carry), so a later hop still links.
+    const blindProbe = stamp({ ...probe, id: 'probe-doc-unheld', sent: plane([OBJ]) }, [50, 51])
+    vetoed(
+      run({ ...base, probe: blindProbe, proberHops: [hop('h-reread-unheld', [60, 61], [DOC])] }),
+      'authority_unattested_link',
+    )
+  })
+
+  it('ruling 2: an anonymous redirect replaying the probe request discharges as `probe_replay_redirect`', () => {
+    const at = {
+      span: [20, 21] as const,
+      method: 'GET',
+      actor: { grantor: 'null' } as const,
+      readSafety: 'sessionless_redirect' as const,
+    }
+    const bounce = cand('w-bounce', { ...at, sent: [OBJ], issued: ['/login'] })
+    assert.deepEqual(isolated(run({ candidates: [bounce] })), [
+      { exchangeId: 'w-bounce', discharge: 'probe_replay_redirect' },
+    ])
+    // Twins: an extra presented value (a relayed token), an extra reading, a credentialed actor, or a blind request.
+    for (const w of [
+      cand('w-bounce-token', { ...at, sent: [OBJ, TOKEN] }),
+      cand('w-bounce-reading', { ...at, sent: [OBJ], readings: ['k'] }),
+      cand('w-bounce-owner', {
+        ...at,
+        actor: { grantor: 'owner', persona: 'principal_a' },
+        sent: [OBJ],
+      }),
+      cand('w-bounce-outsider', {
+        ...at,
+        actor: { grantor: 'outsider', persona: 'p_c' },
+        sent: [OBJ],
+      }),
+      cand('w-bounce-blind', { ...at, sent: null }),
+    ])
+      vetoed(run({ candidates: [w] }), 'authority_undischarged_exchange', w.id)
+    // It still answers the wire: the probe redeeming a value the redirect first issued vetoes.
+    const probe = stamp({ ...PROBE, id: 'probe-bounce-mint', sent: plane([OBJ, TOKEN]) }, [50, 51])
+    vetoed(
+      run({ probe, candidates: [cand('w-bounce-mint', { ...at, sent: [OBJ], issued: [TOKEN] })] }),
+      'authority_minted_value_redeemed',
+    )
+  })
+
+  it('ruling 2: the anchor request-slot exemption covers query slots by name, never another key', () => {
+    const ORG = 'org_4Tn8Qe2Wd'
+    const anchor = stamp(
+      { ...ANCHOR, id: 'anchor-q', requestPath: pathSlots(`/api/docs?org=${ORG}`) },
+      [10, 11],
+    )
+    const probe = stamp(
+      {
+        ...PROBE,
+        id: 'probe-q',
+        sent: plane([OBJ, ORG]),
+        requestPath: pathSlots(`/api/docs/5?org=${ORG}`),
+      },
+      [50, 51],
+    )
+    const mint = cand('w-q', { span: [2, 3], issued: [ORG] })
+    assert.deepEqual(isolated(run({ anchor, probe, candidates: [mint] })), [
+      { exchangeId: 'w-q', discharge: 'residual_heuristic_debt' },
+    ])
+    const otherKey = stamp(
+      { ...anchor, id: 'anchor-q-other', requestPath: pathSlots(`/api/docs?team=${ORG}`) },
+      [10, 11],
+    )
+    vetoed(run({ anchor: otherKey, probe, candidates: [mint] }), 'authority_minted_value_redeemed')
   })
 })

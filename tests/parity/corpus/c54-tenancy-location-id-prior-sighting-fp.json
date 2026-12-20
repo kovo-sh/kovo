@@ -121,5 +121,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.browse.status == 200 and .steps.setup.status == 303 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

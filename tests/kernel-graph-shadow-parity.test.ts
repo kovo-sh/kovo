@@ -293,7 +293,7 @@ function prgClaimOf(pin: GraphPin, row: (id: string) => BindingExchange): PrgCla
   const e = pin.effect
   if (e === undefined) return { kind: 'read', baseline: null }
   return e.kind === 'delete'
-    ? { kind: 'delete' }
+    ? { kind: 'delete', ownerBefore: null }
     : {
         kind: 'write',
         ownerBefore: null,
@@ -584,7 +584,7 @@ test('OB-W2A prep 8 selector: the PRG leg vetoes no real tenancy TP and binds ev
     r.selections.filter(s => s.outcome === 'vetoed:prg_unbound').map(() => r.id),
   )
   assert.deepEqual(vetoed, [], 'a real tenancy TP is vetoed by the PRG leg (prg_unbound)')
-  const redirected = rows.filter(r => r.selections.some(s => s.outcome === 'redirect_created'))
+  const redirected = rows.filter(r => r.selections.some(s => s.prgBound))
   assert.ok(
     redirected.length > 0,
     'no real PRG-created TP reached the selector through the PRG leg',
