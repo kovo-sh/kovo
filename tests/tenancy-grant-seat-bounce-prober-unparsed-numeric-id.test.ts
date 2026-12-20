@@ -134,12 +134,23 @@ const seat = (persona: Persona, reqBody: Record<string, unknown>) =>
     ...body({ id: 'usr_9Xk2Lm', username: reqBody.username, role: reqBody.role }),
     factLogSeq: 7,
   })
-const CAROL_DELEGATE = { username: 'carol', email: 'carol@b.example', role: 'viewer', delegate_id: 731 }
+const CAROL_DELEGATE = {
+  username: 'carol',
+  email: 'carol@b.example',
+  role: 'viewer',
+  delegate_id: 731,
+}
 
 describe('freshSeat: a seat body naming a prober id seen on any plane keeps vetoing', () => {
   it('clean twins: a digit run only inside prober JSON prose / a timestamp still confirms', () => {
-    confirms('owner-tenant prose', verdict([proberMe, proberProse, seat('admin_b', CAROL_DELEGATE)]))
-    confirms('third-tenant prose', verdict([proberMe, proberProse, seat('admin_c', CAROL_DELEGATE)]))
+    confirms(
+      'owner-tenant prose',
+      verdict([proberMe, proberProse, seat('admin_b', CAROL_DELEGATE)]),
+    )
+    confirms(
+      'third-tenant prose',
+      verdict([proberMe, proberProse, seat('admin_c', CAROL_DELEGATE)]),
+    )
   })
   for (const [label, hop] of PLANES)
     it(`NC: the prober id on the ${label} plane keeps the veto (owner and third tenant)`, () => {
