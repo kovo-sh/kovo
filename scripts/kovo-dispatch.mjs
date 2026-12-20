@@ -87,8 +87,8 @@ import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-
 import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
 import { openWorkerExecSession, parseSessionMarker, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
-import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './lib/agent-docs-dispatch.mts'
-import { fileInLease, leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
+import { checkAgentDocsDispatch } from './lib/agent-docs-dispatch.mts'
+import { fileInLease } from './lib/kovo-dispatch-greening.mjs'
 import { retryLeaseWiden } from './lib/kovo-dispatch-lease-widen.mts'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
 import { PREMERGE_HEAD_UNATTESTED, preMergeSeamResult, runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
@@ -115,9 +115,9 @@ import { attachDeliverableResume } from './lib/deliverable-retry-resume.mts'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
 import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
 import {
-  SYNC_KERNEL_REVIEW_REASON_FLAG, SYNC_KERNEL_REVIEW_REASON_KEY, SYNC_KERNEL_REVIEW_REQUIRES_REASON,
-  syncKernelReviewOptInLines, syncKernelReviewReasonProblem, syncKernelReviewReasonTypeProblem,
+  SYNC_KERNEL_REVIEW_REASON_FLAG, SYNC_KERNEL_REVIEW_REASON_KEY, syncKernelReviewReasonTypeProblem,
 } from './lib/kovo-dispatch-sync-kernel-review.mts'
+import { validateDispatchJobs } from './lib/kovo-dispatch-job-validate.mts'
 import { parseJobDoneResultV1 } from './lib/harness-contracts.mts'
 import { branchStartTip, rescueWipSubject, SEAM_CONTRACT_PREAMBLE, withSeamContractPreamble } from './lib/kovo-dispatch-velocity.mjs'
 import {
@@ -132,7 +132,7 @@ import { classifySyntheticHandoff, formatTargetBranchPlan, readFreshHandoff, rep
 import { recordCooldownLease, retryPlacementLadder, targetBranchProblem, targetLockDir } from './lib/kovo-dispatch-helpers.mjs'
 import { ALLOW_RAW_SECURITY_TERMS_FLAG, formatBriefLintFailure, lintDispatchJobs } from './check-worker-brief.mjs'
 import { runDispatchValidate, VALIDATE_FLAG } from './lib/kovo-dispatch-validate.mts'
-import { applyDagSignoffOrigin, assertJamSignoffOrigin, createDispatchSignoffs } from './lib/kovo-dispatch-signoff.mts'
+import { applyDagSignoffOrigin, createDispatchSignoffs } from './lib/kovo-dispatch-signoff.mts'
 import { MILESTONE_ID_FLAG, ORIGIN_ROOM_FLAG, signoffOriginFields } from './lib/kovo-dispatch-signoff.mts'
 import { SNIPER_VERIFY_FLAG, normalizeSniperVerify, parseSniperVerifyFlag } from './lib/kovo-dispatch-sniper-verify.mts'
 import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, loadPoolConfig, shellQuote, validateBranchName } from './pool-scheduler.mjs'
@@ -273,7 +273,8 @@ export const USAGE = `Usage:
       "requires": [{"kind":"file","path":..}|{"kind":"export","file":..,"name":..}] checked on the node's baseSha
       before launch ($0; a miss fails the node with PREFLIGHT_MISSING_PREREQ).
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
-      --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]
+      --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>] [--sync-kernel-review --sync-kernel-review-reason
+      <text>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]   (every job check a launch runs: validateDispatchJobs)
       [${ALLOW_PROACTIVE_CYBER_FLAG}] [${ALLOW_DEEP_DAG_FLAG} <reason>] [--repo <dir>] [--any-room]   (latest = newest live run of
       this repo + room; the live DAG plus appended nodes passes the same DAG_PARALLELISM_VIOLATION gate)
 
@@ -725,7 +726,6 @@ export function parseDispatchArgs(
     opts.waveTitle ||= waveTitle
     opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
     applyDagSignoffOrigin(opts.dag, read.signoffOrigin, KovoDispatchUsageError) // manifest-wide originRoom/milestoneId
-    assertAgentDocsDispatchLeases(opts.dag, leaseGlobsOverlap, KovoDispatchUsageError, isGeminiAgentDocsAuthor)
     opts.allowDeepDagReason ??= allowDeepDagReason // the CLI flag wins over the manifest's
     opts.dagCriticalPath = gateDagParallelism(opts, notice)
     opts.jobs = opts.dag.filter((n) => n.job).map((n) => n.job)
@@ -738,10 +738,12 @@ export function parseDispatchArgs(
   const lanes = { mergePriority: opts.mergePriority, priority: opts.priority, waveTitle: opts.waveTitle || undefined }
   for (const line of applyDispatchDrumAutoTag(opts.jobs, { ...lanes, active: activeDrum })) notice?.(line)
   for (const job of opts.jobs) jobMergeLane(job, opts) // every drum vs its enqueued lane before any node runs
-  const syncReview = syncKernelReviewReasonProblem(opts) // ENCODE-ASYNC-R305-DEFAULT: the sync lane needs a reason
-  if (syncReview) throw Object.assign(new KovoDispatchUsageError(syncReview), { code: SYNC_KERNEL_REVIEW_REQUIRES_REASON })
-  for (const line of syncKernelReviewOptInLines(opts)) notice?.(line)
-  assertJamSignoffOrigin(opts.jobs, { readFile, UsageError: KovoDispatchUsageError }) // SIGNOFF_ORIGIN_MISSING, pre-spawn
+  // The one per-job validator --append also runs (agent-docs leases, sync-review reason + audit, sign-off origin).
+  const { syncKernelReview, syncKernelReviewReason } = opts
+  validateDispatchJobs(opts.dag ?? opts.jobs.map((job) => ({ job })), {
+    origin: { kind: 'launch', syncKernelReview, syncKernelReviewReason },
+    readFile, UsageError: KovoDispatchUsageError, notice: (line) => notice?.(line),
+  })
   if (opts.effort !== undefined && opts.jobs.length && opts.jobs.every((j) => isLocalCliModel(j.model))) {
     throw new KovoDispatchUsageError('--effort only applies to Claude jobs (every job here is codex/agy)')
   }

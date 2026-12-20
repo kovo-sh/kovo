@@ -1,5 +1,5 @@
 /**
- * `--append` runs the same design-jam sign-off origin check as a `--dag` launch (`assertJamSignoffOrigin`, via
+ * `--append` runs the same design-jam sign-off origin check as a `--dag` launch (`validateDispatchJobs`, via
  * `admitAppendSignoffOrigin` in the shared appender / runner `planAppend`): a DESIGN-JAM brief appended to a run
  * whose jobs declare no `originRoom` + `milestoneId` pair (or several) fails closed with SIGNOFF_ORIGIN_MISSING;
  * appended to a run declaring exactly one pair it inherits that pair and the runner registers its branch as a
