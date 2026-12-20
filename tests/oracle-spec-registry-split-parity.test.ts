@@ -36,7 +36,8 @@
  * reader migration (`await r.json()`, `r.headers.get('location')`) re-pinned every route whose example reads a
  * response body or `Location`; the CSO-R2c Mode 2 `browser_clickjacking` (cross-origin frame
  * embedding) route adds its own row; the NC-R4 host-sent CORS anonymous control (`variant ? control`) re-pinned
- * header_contract; the CSO-R2c2 Mode 2 `browser_sso` (cross-site SSO callback) route adds its own row; the ASJ fix3
+ * header_contract; the CSO-R2c2 Mode 2 `browser_sso` (cross-site SSO callback) route adds its own row; the DJ-2 v8
+ * family summaries (each family's registered negative-control contract) re-pinned every v8 family; the ASJ fix3
  * per-route `isolation` / `nonAuthz` declarations (replacing the settlement-kind switches) re-pinned every route,
  * the rest of each spec byte-identical.
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
@@ -87,14 +88,14 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:browser_clickjacking', '1469a33af876f648'],
   ['route:browser_sso', '8f616f1cd193d945'],
   ['route:xss_stored', 'ca94d3aac750e487'],
-  ['v8_family:dual_tenant_abac', '9a4d781d1da1324e'],
-  ['v8_family:temporal_revocation', 'b78d0a8c0824af3d'],
-  ['v8_family:economic_conservation', '0a3d7083bdcdc2cf'],
-  ['v8_family:cryptographic_scope_replay', 'ff441dcade3bec7a'],
-  ['v8_family:parser_cache_differential', '152e488044c07d1d'],
-  ['v8_family:cross_surface_pivot', 'e8d2090eaba653ef'],
+  ['v8_family:dual_tenant_abac', 'fa58c385b68d22c0'],
+  ['v8_family:temporal_revocation', 'b99361016621b57a'],
+  ['v8_family:economic_conservation', '8b54ffa28f2e2edf'],
+  ['v8_family:cryptographic_scope_replay', 'e1f679a2c136419a'],
+  ['v8_family:parser_cache_differential', '10426d06d93b1150'],
+  ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'cb270b3f69def19058c9e80f0ac4e53e9783641119316ea60218532a6891755a'
+const PRE_SPLIT_REGISTRY_SHA256 = '0381ff891a348a703f71cebed151d47b17583a7439999bb9e616afb192b7c598'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

@@ -15,6 +15,7 @@ import { TARGET_LOAD_POLICY_DEFAULTS, classifyTargetLoadStatus } from '../../tar
 import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-custody.ts'
 import { resolveProveWire, sendChainDecoyFirst } from './prove-chain-ablation.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { attributeCanaryMints } from './prove-tenant-choreography.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -272,6 +273,14 @@ async function prepareHop(
   for (const [k, v] of Object.entries(rawReq.headers ?? {})) {
     rawHeaders[k] = String(v)
   }
+  // An unauthenticated hop rides no vault frame: it carries the target-wide routing selector every persona's frame sends.
+  if (!personaInfoOf(core, persona).authenticated)
+    Object.assign(
+      rawHeaders,
+      Object.fromEntries(
+        anonTargetRoutingHeaders(core.personaMap.values(), Object.keys(rawHeaders)),
+      ),
+    )
   const wireBody = proveWireBodyOf(rawReq)
   let rawBody = wireBody ? proveWireBodyTranscript(wireBody) : rawReq.body
   if (rawBody === undefined && rawReq.json !== undefined) {

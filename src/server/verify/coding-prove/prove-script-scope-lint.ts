@@ -95,18 +95,24 @@ interface RoundRealmScope {
 
 let roundRealmScope: RoundRealmScope | undefined
 
-/** Value names a `declare global { ... }` block of a declaration file declares (`const kovo`, `const archive`). */
+/**
+ * Value names a declaration file declares: inside a `declare global { ... }` block (`kovo.d.ts`: `const kovo`,
+ * `const archive`) and at its top level (the realm lib's script-scope `declare var FormData`).
+ */
 function globalValueNamesOf(dts: ts.SourceFile): Set<string> {
   const names = new Set<string>()
-  for (const st of dts.statements) {
-    if (!ts.isModuleDeclaration(st) || st.name.text !== 'global' || st.body === undefined) continue
-    if (!ts.isModuleBlock(st.body)) continue
-    for (const g of st.body.statements) {
+  const collect = (statements: ts.NodeArray<ts.Statement>): void => {
+    for (const g of statements) {
       if (ts.isVariableStatement(g))
         for (const d of g.declarationList.declarations)
           if (ts.isIdentifier(d.name)) names.add(d.name.text)
       if (ts.isFunctionDeclaration(g) && g.name !== undefined) names.add(g.name.text)
     }
+  }
+  collect(dts.statements)
+  for (const st of dts.statements) {
+    if (!ts.isModuleDeclaration(st) || st.name.text !== 'global' || st.body === undefined) continue
+    if (ts.isModuleBlock(st.body)) collect(st.body.statements)
   }
   return names
 }
@@ -124,7 +130,13 @@ function roundRealmScopeOf(): RoundRealmScope {
   )
   const intrinsic = new Set(realmGlobalNames(createContext(Object.create(null) as object)))
   const sdk = ts.createSourceFile(SDK_FILENAME, renderKovoSdkDts(), ts.ScriptTarget.Latest, true)
-  const typed = globalValueNamesOf(sdk)
+  const realmLib = ts.createSourceFile(
+    AMBIENT_FILENAME,
+    KOVO_REALM_LIB_DECLARATIONS,
+    ts.ScriptTarget.Latest,
+    true,
+  )
+  const typed = new Set([...globalValueNamesOf(sdk), ...globalValueNamesOf(realmLib)])
   const decls = names
     .filter(n => IDENTIFIER_NAME_RE.test(n) && !typed.has(n))
     .map(n => `declare var ${n}: any;`)

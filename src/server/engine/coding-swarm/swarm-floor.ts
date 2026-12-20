@@ -729,7 +729,11 @@ function scriptOracleLine(r: ProveOracleDescriptor): string {
 
 const SCRIPT_ORACLE_LINES = [
   ...describeOracles().map(scriptOracleLine),
-  ...ORACLE_SPEC_REGISTRY.flatMap(s => (s.kind === 'v8_family' ? [`  ${s.canonicalName}`] : [])),
+  ...ORACLE_SPEC_REGISTRY.flatMap(s =>
+    s.kind === 'v8_family'
+      ? [`  ${s.canonicalName}${s.modes.map((m, i) => `${i ? ' ' : ': '}${m.mode}`).join('')}`]
+      : [],
+  ),
 ].join('\n')
 /** Every `kovo.*` sandbox member (`SDK_SURFACE_SPEC`, pinned to the runtime by the kovo.d.ts contract test). */
 const SCRIPT_MEMBERS_LINE = `kovo members: ${Object.keys(SDK_SURFACE_SPEC.members).join(' ')}`

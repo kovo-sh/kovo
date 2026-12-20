@@ -17,7 +17,10 @@
  * (`wire_lead.unbound`). Each bound anomaly whose operation no settled verdict retired is handed ONCE to the run's
  * `onAnomaly` sink (a host-authored board lead, `postWireFactLead`; `wire_lead.posted`). Run-wide `settledOps` are fed
  * solely by `proveDispositionOf` (`confirmed` / `not_applicable`, method-exact) and retire a posted anomaly on the same
- * operation (`wire_lead.retired.<kind>`).
+ * operation (`wire_lead.retired.<kind>`). A `status_split` that is the designed role partition (each attested role one
+ * consistent answer, every denial a 401 / 403) stays a raw delta fact but posts no lead
+ * (`route_ledger.status_split_role_partitioned`): same-role / cross-tenant splits, anonymous 2xx and unproved 2xx
+ * writes keep the board.
  */
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
@@ -485,6 +488,12 @@ export class SwarmRouteLedger {
     const origin = { kind: 'round', workerId: fold.workerId, roundId: fold.roundId } as const
     for (const f of facts) {
       const { kind, method, pathTemplate, sightings } = f
+      const entry = this.routes.get(`${method} ${pathTemplate}`)
+      if (kind === 'status_split' && entry !== undefined && this.rolePartitioned(entry)) {
+        // Designed role gating (each attested role one consistent answer, denials 401/403): a raw delta fact, no lead.
+        this.counter('route_ledger.status_split_role_partitioned')
+        continue
+      }
       const exchangeIds = sightings.map(s => s.exchangeId)
       const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
       this.open({ kind, method, pathTemplate, exchangeIds, origin, detail })
@@ -537,6 +546,25 @@ export class SwarmRouteLedger {
       this.surfaced.set(slot, rendered)
       return true
     })
+  }
+
+  /**
+   * Whether a route's split is the designed role partition, never a lead: every sighting is an attested authenticated
+   * persona with a host-attested role, each role drew exactly one status, and every non-2xx answer is a 401 / 403.
+   * A same-role split (cross-tenant included), an anonymous or unresolved sighting, or a 404 / 5xx answer stays a lead.
+   */
+  private rolePartitioned(entry: RouteEntry): boolean {
+    const answerByRole = new Map<string, string>()
+    for (const s of entry.sightings.values()) {
+      const role = s.authenticated ? (this.roster.get(s.persona)?.role ?? null) : null
+      if (role === null) return false
+      const answer = statusBucketOf(s.status) === '2xx' ? '2xx' : String(s.status)
+      if (answer !== '2xx' && answer !== '401' && answer !== '403') return false
+      const seen = answerByRole.get(role)
+      if (seen !== undefined && seen !== answer) return false
+      answerByRole.set(role, answer)
+    }
+    return answerByRole.size >= 2
   }
 
   private fact(

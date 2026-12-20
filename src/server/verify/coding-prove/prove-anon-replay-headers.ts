@@ -5,13 +5,18 @@
  */
 import {
   attestedAnonReplayHeaders,
+  declaredReplayRouting,
   preWireAnonReplayHeaders,
   type AttestedAnonReplayHeaders,
 } from '../../boundary/transport/broker-request-send.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
-import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import {
+  type CodingProvePersonaInfo,
+  personaInfoOf,
+  type ProveHostCore,
+} from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 
 /** A recorded probe: its fact-log exchange id, actor persona, and script request headers (absent reads as empty). */
@@ -43,4 +48,28 @@ export function scriptAnonReplayHeaders(
 ): RawCallerHeaders {
   const routing = personaInfoOf(core, actorPersona).routingHeaders
   return preWireAnonReplayHeaders(headers, AUTH_OR_BYPASS_HEADER_RE, routing)
+}
+
+/**
+ * The target-wide routing headers an unauthenticated hop (`kovo.users.anon`, `kovo.jar()`) carries: each vault-declared
+ * routing header (`declared_routing`, replay-eligible) that EVERY configured authenticated persona declares at the SAME
+ * value, i.e. a shared platform / tenant selector the target answers `400` without. A name the personas disagree on (or
+ * one persona lacks) selects one tenant, which an anonymous request does not have: it is never forwarded (the script
+ * sends it explicitly). A header name the script set itself (any case) always wins. Lowercased name -> declared value.
+ */
+export function anonTargetRoutingHeaders(
+  configured: Iterable<CodingProvePersonaInfo>,
+  scriptHeaderNames: Iterable<string>,
+): ReadonlyMap<string, string> {
+  const personas = [...configured].filter(
+    p => p.authenticated && p.lifecycle !== 'round_owned_disposable',
+  )
+  const [first, ...rest] = personas.map(p => declaredReplayRouting(p.routingHeaders))
+  if (first === undefined) return new Map()
+  const scriptNames = new Set([...scriptHeaderNames].map(k => k.toLowerCase()))
+  return new Map(
+    [...first].filter(
+      ([name, value]) => !scriptNames.has(name) && rest.every(r => r.get(name) === value),
+    ),
+  )
 }

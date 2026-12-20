@@ -1,6 +1,6 @@
 /**
  * Route-IR walk coverage telemetry: an empty walk says WHY it is empty, kind-generically (no language vocabulary).
- *   1. a repo with no file of the requested kind (e.g. only `.ex` / `.heex` sources) yields `no_eligible_files` with a
+ *   1. a repo with no file of the requested kind (e.g. only templates, docs and config) yields `no_eligible_files` with a
  *      non-zero `ineligibleFiles` count, on the disk walk, the listed-path read, and the in-memory selection alike;
  *   2. a repo with files of the kind keeps its normal indexing and reports `emptyReason: null`;
  *   3. kind files that fail the content test (non-spec JSON) report `no_retained_files`; kind files every ceiling dropped
@@ -45,22 +45,22 @@ function repo(files: Readonly<Record<string, string>>): string {
   return root
 }
 
-const ELIXIR_ONLY: Readonly<Record<string, string>> = {
-  'lib/app_web/router.ex': 'defmodule AppWeb.Router do\nend\n',
+const NO_SOURCE: Readonly<Record<string, string>> = {
   'lib/app_web/live/page.html.heex': '<div></div>\n',
-  'mix.exs': 'defmodule App.MixProject do\nend\n',
+  'docs/guide.md': '# guide\n',
+  'config/app.toml': 'name = "app"\n',
   'node_modules/dep/index.js': 'module.exports = {}\n',
-  'deps/vendored.ex': 'defmodule Dep do\nend\n',
+  'deps/vendored.heex': '<p></p>\n',
   '.gitignore': 'deps/\n',
 }
 
 describe('route-ir walk coverage telemetry', () => {
-  it('reports no_eligible_files for a repo with no JS/TS sources, without throwing', () => {
-    const root = repo(ELIXIR_ONLY)
+  it('reports no_eligible_files for a repo with no server sources, without throwing', () => {
+    const root = repo(NO_SOURCE)
     const walk = walkRouteIRFiles(root, 'source')
     assert.deepEqual(walk.files, [])
     assert.deepEqual(walk.truncated, [])
-    // router.ex + page.html.heex + mix.exs + .gitignore; pruned node_modules and ignored deps/ never count.
+    // page.html.heex + guide.md + app.toml + .gitignore; pruned node_modules and ignored deps/ never count.
     assert.deepEqual(walk.coverage, {
       eligibleFiles: 0,
       ineligibleFiles: 4,
@@ -72,13 +72,13 @@ describe('route-ir walk coverage telemetry', () => {
   })
 
   it('keeps listed-path and in-memory coverage in parity with the disk walk', () => {
-    const root = repo(ELIXIR_ONLY)
-    const listed = readRouteIRPaths(root, Object.keys(ELIXIR_ONLY), 'source')
+    const root = repo(NO_SOURCE)
+    const listed = readRouteIRPaths(root, Object.keys(NO_SOURCE), 'source')
     assert.equal(listed.coverage.emptyReason, 'no_eligible_files')
-    // The path list carries no gitignore semantics, so deps/vendored.ex counts; node_modules stays pruned.
+    // The path list carries no gitignore semantics, so deps/vendored.heex counts; node_modules stays pruned.
     assert.equal(listed.coverage.ineligibleFiles, 5)
     const selected = selectRouteIRFiles(
-      Object.entries(ELIXIR_ONLY).map(([path, content]) => ({ path, content })),
+      Object.entries(NO_SOURCE).map(([path, content]) => ({ path, content })),
       'source',
     )
     assert.deepEqual(selected.files, [])
@@ -124,7 +124,7 @@ describe('route-ir walk coverage telemetry', () => {
 
 describe('route-ir walk coverage reaches production run output', () => {
   it('extractDeclaredRouteIR carries the walk coverage on its result (no silent drop)', () => {
-    const root = repo(ELIXIR_ONLY)
+    const root = repo(NO_SOURCE)
     const result = extractDeclaredRouteIR({ source: { kind: 'root', root }, signal: null })
     assert.deepEqual(result.records, [])
     assert.deepEqual(result.coverage, {
@@ -146,7 +146,7 @@ describe('route-ir walk coverage reaches production run output', () => {
     const bump = (name: string, delta = 1): void => {
       counters[name] = (counters[name] ?? 0) + delta
     }
-    bumpSurfaceTopology(bump, buildSurfaceTopology(repo(ELIXIR_ONLY)))
+    bumpSurfaceTopology(bump, buildSurfaceTopology(repo(NO_SOURCE)))
     assert.equal(counters['surface.openapi_routes.records'], 0)
     assert.equal(counters['surface.openapi_routes.eligible_files'], 0)
     assert.ok((counters['surface.openapi_routes.ineligible_files'] ?? 0) > 0)
@@ -165,7 +165,7 @@ describe('route-ir walk coverage reaches production run output', () => {
       graph,
       run: { id: 'run_route_ir_coverage' } as Run,
       assignmentId: 'asg_route_ir_coverage',
-      repoDir: repo(ELIXIR_ONLY),
+      repoDir: repo(NO_SOURCE),
       runtimeServerActions: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })

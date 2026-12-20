@@ -120,20 +120,20 @@ describe('code-routes workspace scope', () => {
 })
 
 describe('route-IR source walk', () => {
-  test('reads JS/TS only: polyglot sources and tsconfig never consume the maxFiles budget', () => {
+  test('reads polyglot sources; tsconfig and non-source files never consume the maxFiles budget', () => {
     const files: Record<string, string> = {
       'tsconfig.json': '{}',
+      'README.md': '# app\n',
       'z/a.ts': 'export const a = 1\n',
       'z/b.mjs': 'export {}\n',
+      'a/f.java': 'class F {}\n',
     }
-    for (const ext of ['py', 'go', 'java', 'rb', 'php', 'rs'])
-      files[`a/f.${ext}`] = '"use server"\n'
     const root = fixture(files)
     const walk = walkRouteIRFiles(root, 'source', { ...DEFAULT_ROUTE_IR_BUDGET, maxFiles: 2 })
     assert.deepEqual(
       walk.files.map(f => f.path),
-      ['z/a.ts', 'z/b.mjs'],
+      ['a/f.java', 'z/a.ts'],
     )
-    assert.deepEqual(walk.truncated, [])
+    assert.deepEqual(walk.truncated, [{ budget: 'maxFiles', limit: 2, dropped: 1 }])
   })
 })
