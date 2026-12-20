@@ -7,7 +7,7 @@
  *       ambiguous header fails closed;
  *   (3) the plain-text verdict stays below `DEFAULT_SHELL_INLINE_BYTES` (a 30 KB hint clipped at the registered line
  *       ceiling), leads with `[<kind>]` from `proveDispositionOf`, carries the raw `kernel:` fields, the unified
- *       `timeline:` and the witness card's `docs:` pointer, and `--json` prints v2;
+ *       `timeline:` and no error-card `docs:` pointer, and `--json` prints v2;
  *   (4) `prove-rejection-disposition.ts` forwards no `diagnosticClass`.
  */
 import assert from 'node:assert/strict'
@@ -237,12 +237,11 @@ describe('(3) compact plain text + --json v2', () => {
       { exchangeId: 'x2-e2', method: 'PATCH', path: '/notes/7', status: 403 },
     ],
     savedSeq: 4,
-    errorCard: { kind: 'repeat', card: 'role_slot_gap' },
     recipe: null,
     repeatCount: null,
   }
 
-  it('renders the header, raw kernel fields, timeline, aligned frame and pointers below the inline cap', () => {
+  it('renders the header, raw kernel fields, timeline, aligned frame and saved pointer below the inline cap', () => {
     const text = renderProveRunPlainText(view)
     const kind = view.disposition.kind
     assert.notEqual(kind, 'confirmed')
@@ -269,9 +268,10 @@ describe('(3) compact plain text + --json v2', () => {
     assert.ok(lines.includes('  #2 x2-e2 403 PATCH /notes/7 diverged r1=200 r2=403'))
     assert.ok(lines.includes('  2 | \tkovo.http()'))
     assert.ok(lines.includes('    | \t^^^^'))
-    assert.ok(
-      lines.includes('docs: /kovo-sdk/errors/role_slot_gap.md'),
-      'the witness card, never the kind',
+    assert.equal(
+      lines.some(l => l.startsWith('docs: ')),
+      false,
+      'no error card pointer: the facts speak',
     )
     assert.equal(lines.at(-1), 'saved: /kovo-scratch/exchanges/p4.{js,out,json}')
     const hint = lines.find(l => l.startsWith('hint: ')) ?? ''

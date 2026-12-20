@@ -18,7 +18,6 @@ import {
   hostAnonControlGateOf,
   resolveAutoArmerPlan,
 } from '../src/server/verify/coding-prove/auto-armer/plan.ts'
-import { autoArmerPreflightLines } from '../src/server/verify/coding-prove/auto-armer/preflight.ts'
 import {
   HOST_ANON_REPLAY_ARMS,
   type SettlementArm,
@@ -113,28 +112,9 @@ test('anon gate: script-bound and unrouted controls are never advertised as host
     kind: 'declined',
     reason: 'unrouted_script_bound_controls',
   })
-  const [line] = autoArmerPreflightLines({ oracle: 'temporal_revocation' }, () => {})
-  assert.match(line!, /settles on kernel v8 family temporal_revocation; script-bound control role /)
-  assert.match(
-    line!,
-    /anonControl\); no host anonymous control \(unrouted_script_bound_controls\)$/,
-  )
 })
 
-test('preflight: the delete anonymous-control premise names only live victim custody', () => {
-  const lines = autoArmerPreflightLines({ oracle: 'cross_tenant_write', mode: 'delete' }, () => {})
-  const del = lines.find(l => l.includes('delete_anon_control'))
-  assert.ok(del?.includes('adoptRecordedValue-bound'), del ?? 'no delete_anon_control line')
-  assert.ok(!lines.some(l => l.includes('firstSight')), lines.join('\n'))
-})
-
-test('preflight parity: RBAC lists the twin disposal read then the anon control, as the twin broker sends them', () => {
-  const lines = autoArmerPreflightLines({ oracle: 'intra_tenant_rbac', mode: 'bfla' }, () => {})
-  const dry = lines.flatMap(l => /^host auto-brokered arm (\w+) /.exec(l)?.[1] ?? [])
-  assert.deepEqual(dry, ['twin_disposal_read', 'delete_anon_control'], lines.join('\n'))
-  const anonLine = lines.find(l => l.includes('delete_anon_control'))!
-  assert.ok(anonLine.includes('an HTTP DELETE probe'), anonLine)
-  assert.ok(anonLine.includes('disposable-twin form POST probe'), anonLine)
+test('RBAC twin broker sends the twin disposal read, then the anon control', () => {
   // The live broker on a disposable-twin form-POST round: control on twin 7, beforeRead on target 9, probe on 9.
   const origin = 'http://127.0.0.1:4000'
   const ex = (seq: number, roleTag: string, method: string, path: string, status: number) =>
@@ -158,7 +138,7 @@ test('preflight parity: RBAC lists the twin disposal read then the anon control,
   const live = rbacTwinProbeArms(state, { method: 'POST', resolvedUrl }, decoded, anon)
   assert.deepEqual(
     live.map(a => a.code),
-    dry,
+    ['twin_disposal_read', 'delete_anon_control'],
   )
   assert.equal(live[0]?.request.url, `${origin}/fixture-a/items/7`)
 })

@@ -54,7 +54,6 @@ import {
   resolveScratchMountArgs,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
-import { KOVO_SDK_ERROR_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-error-cards/index.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
@@ -376,13 +375,12 @@ describe('read-only /kovo-sdk mount', () => {
     try {
       const sdkDir = join(ws.shared.hostDir, 'kovo-sdk')
       const docs = Object.keys(KOVO_SDK_DOCS)
-      const nested = (d: string) => /^(examples|errors|oracles)\//.test(d)
+      const nested = (d: string) => /^(examples|oracles)\//.test(d)
       assert.deepEqual(docs.filter(d => !nested(d)).sort(), ['kovo.d.ts'])
       assert.ok(docs.includes('oracles/cross_tenant_read.md'))
       assert.ok(docs.includes('examples/index.md'))
-      // Every `/kovo-sdk/errors/*` rejection card the shipped docs point at is in the one mounted table.
-      for (const doc of Object.keys(KOVO_SDK_ERROR_DOCS)) assert.ok(docs.includes(doc), doc)
-      assert.ok(docs.includes('errors/index.md'))
+      // The retired `/kovo-sdk/errors/*` rejection cards are never mounted (rejections project raw typed facts).
+      assert.equal(docs.some(d => d.startsWith('errors/')), false)
       for (const doc of docs)
         assert.equal(readFileSync(join(sdkDir, doc), 'utf8'), KOVO_SDK_DOCS[doc]!(), doc)
       assert.equal(readFileSync(join(sdkDir, 'kovo.d.ts'), 'utf8'), renderKovoSdkDts())
@@ -403,9 +401,7 @@ describe('read-only /kovo-sdk mount', () => {
     const cat = await unmounted.readOnly(['cat', oracleDoc], null)
     assert.deepEqual(cat, { exitCode: 0, text: KOVO_SDK_DOCS['oracles/cross_tenant_read.md']!() })
     const ls = await unmounted.readOnly(['ls', '/kovo-sdk'], null)
-    assert.deepEqual(ls, { exitCode: 0, text: 'errors\nexamples\nkovo.d.ts\noracles' })
-    const card = await unmounted.readOnly(['cat', '/kovo-sdk/errors/index.md'], null)
-    assert.deepEqual(card, { exitCode: 0, text: KOVO_SDK_ERROR_DOCS['errors/index.md']!() })
+    assert.deepEqual(ls, { exitCode: 0, text: 'examples\nkovo.d.ts\noracles' })
     const missing = await unmounted.readOnly(['cat', '/kovo-sdk/nope.md'], null)
     assert.equal(missing?.exitCode, 1)
   })

@@ -22,7 +22,6 @@ import {
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
-import { KOVO_REALM_LIB_DECLARATIONS } from '../src/server/verify/coding-prove/prove-realm-lib-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import {
   buildProveSandboxGlobals,
@@ -293,11 +292,10 @@ describe('read-only DOM: HTML form-control fidelity', { skip: LINKEDOM_MISSING }
 })
 
 describe('agent-facing DOM / FormData surface', () => {
-  it('the realm lib types FormData; kovo.d.ts names it only in the FormData carriers', () => {
+  it('kovo.d.ts names FormData only in the FormData carriers', () => {
     const dts = renderKovoSdkDts()
     // A second `FormData` value beside lib.dom.d.ts is `Cannot redeclare block-scoped variable` under tsc --strict.
     assert.doesNotMatch(dts, /\b(?:const|var) FormData\b/)
-    assert.match(KOVO_REALM_LIB_DECLARATIONS, /declare var FormData: \{ new \(form\?: object/)
     assert.match(
       dts,
       /form\?: Record<string, string \| number \| boolean \| readonly \(string \| number \| boolean\)\[\] \| null \| undefined> \| URLSearchParams \| FormData/,

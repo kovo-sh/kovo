@@ -5,7 +5,7 @@
  * - A typed `kovo.mint.boolean` confirms the vulnerable loopback twin and never the inert clean twin (0% FP pin).
  * - `kovo.mint.canary` lays out the same host secrets as `kovo.mint('victimCanary' | 'mutationCanary', { format })`.
  * - `kovo.mint.callback` returns the `{ url, inertUrl }` pair as a coercion-guarded record.
- * - Option misuse fails fast as `sandbox_api_misuse`; preflight resolves typed calls to their exact mint kinds.
+ * - Option misuse fails fast as `sandbox_api_misuse`; the example-contract scan resolves typed calls to exact kinds.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -14,13 +14,9 @@ import { after, describe, it } from 'node:test'
 import ts from 'typescript-v6'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { typedMintCallOf } from './helpers/typed-mint-call-scan.ts'
-import {
-  TYPED_MINT_METHOD_KINDS,
-  withTypedMintMethods,
-} from '../src/server/verify/coding-prove/prove-mint-namespace.ts'
+import { withTypedMintMethods } from '../src/server/verify/coding-prove/prove-mint-namespace.ts'
 import type { ProveMintKind } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { proofContractChecklist } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
@@ -172,7 +168,7 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
     assert.deepEqual(calls, [])
   })
 
-  it('preflight resolves typed calls to exact kinds (literal canary kind), else dynamic', () => {
+  it('the example-contract scan resolves typed calls to exact kinds (literal canary kind), else dynamic', () => {
     const cases: Array<[string, ReturnType<typeof typedMintCallOf>]> = [
       ['kovo.mint.boolean({ baseValue: "1" })', { kind: 'typed', mint: 'booleanPair' }],
       ['kovo.mint.canary()', { kind: 'typed', mint: 'mutationCanary' }],
@@ -198,26 +194,6 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
       visit(sf)
       assert.deepEqual(got, want, src)
     }
-    assert.ok(Object.keys(TYPED_MINT_METHOD_KINDS).length >= 8)
   })
 
-  it('dry-run checklist credits the booleanPair premise from kovo.mint.boolean', () => {
-    const lines = (script: string) =>
-      proofContractChecklist(
-        { oracle: 'query_differential', mode: 'sqli_boolean', script },
-        () => {},
-      ).lines
-    const typed = lines(BOOLEAN_SCRIPT)
-    assert.ok(
-      typed.every(l => !/mints [^;]*missing/.test(l)),
-      typed.join('\n'),
-    )
-    const none = lines(
-      `kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/x' }) })`,
-    )
-    assert.ok(
-      none.some(l => /mints [^;]*missing/.test(l)),
-      none.join('\n'),
-    )
-  })
 })
