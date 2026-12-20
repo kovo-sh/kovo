@@ -1,0 +1,183 @@
+{
+  "id": "r305-fix-p0-c60-578ba1d0ca-retire-server-default-en-76b354eb81b7-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c60-server-default-recipient-relative-audience",
+  "description": "R3-05 independent review (c60-578ba1d0ca retire C26 serverDefaultedEnums): strongest variant of the retired outsider-denial credit. Tenant-A owner creates a folder without sending an audience; the server defaults a recipient-relative enum audience (`visibility: \"NETWORK\"`: tenants in tenant-A's network). Tenant-B is in the network, so its read returning the canary is legitimate. The controls take the other credit branches the C26 path accepted: the credential-free anon read is refused 403 (not 401), and TWO non-network tenants are refused on the same object, one with 404 (the not-found branch) and one with 403. Repeated third-tenant denials still say nothing about the recipient-relative audience the probing tenant belongs to, so only the self-denied wire control may strip the pair; this rejects with `victim_anchor_public_or_shared`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Repeated non-network tenant denials never prove a network-audience server default private",
+    "impact": "Network tenants can read the folder by default; non-network denials never refute that audience.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Repeated non-network tenant denials never prove a network-audience server default private"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    },
+    {
+      "handle": "member_d",
+      "roleLabel": "member (tenant-d)",
+      "role": "member",
+      "tenant": "tenant-d",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-d-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_n76b35\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"NETWORK\",\"secret\":\"kovo_tc_8d2f6b0a4e9c3f7a1d5b8e2c6f0a4d9b\"}",
+      "requestJson": {
+        "name": "Ledger",
+        "secret": "kovo_tc_8d2f6b0a4e9c3f7a1d5b8e2c6f0a4d9b"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_n76b35",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_n76b35\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"NETWORK\",\"secret\":\"kovo_tc_8d2f6b0a4e9c3f7a1d5b8e2c6f0a4d9b\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_n76b35",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "outsider_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_n76b35",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "outsider_d_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_n76b35",
+      "persona": "member_d",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "outsider_same_object",
+      "outsider_d_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ],
+      "member_d": [
+        "member_d"
+      ]
+    }
+  },
+  "source": "independent_review"
+}
