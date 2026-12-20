@@ -16,9 +16,10 @@
  * Sharding: a round is ~5 ms of real host CPU (a fresh proof realm, the sandbox toolkit, settlement) and the corpus x
  * variants product is ~31k rounds, so no single file fits the fast gate. Shard `k` of `N` (N = the shard files present,
  * indices contiguous from 0: adding a file rebalances, no list to maintain) owns the FP fixtures whose corpus file
- * name hashes (sha256, first 32 bits) to `k` modulo `N`, and replays each under EVERY variant. Inside a shard every
- * (variant, chunk) job runs concurrently on `workerFanout()` worker threads. `tests/dj-prove-cross-oracle-parity.test.ts`
- * pins the partition (contiguous shards, every FP fixture in exactly one non-empty shard).
+ * name hashes (sha256, first 32 bits) to `k` modulo `N`, and replays each under EVERY variant. A shard replays in-process
+ * (no per-shard worker threads): the fast-test scheduler already runs the shard files in parallel, so a per-shard
+ * fan-out would oversubscribe the host N x. `tests/dj-prove-cross-oracle-parity.test.ts` pins the partition (contiguous
+ * shards, every FP fixture in exactly one non-empty shard).
  *
  * Pinned per shard and variant: 0 confirmed rounds AND 0 single candidates confirming (no `settled` /
  * `ambiguous_multi_oracle` counter fires: an FP transcript never confirms under ANY applicable candidate, so the set
@@ -29,7 +30,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
@@ -41,17 +42,12 @@ import {
   type SealedProbe,
   type SealedRoundFacts,
 } from '../../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { ModuleWorkerPool, workerFanout } from './module-worker-pool.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
-
-process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const TESTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(TESTS_DIR, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
 const ANON = 'anonymous'
-/** Fixtures per worker job: small enough that a shard's jobs spread evenly over the worker lanes. */
-const CHUNK_SIZE = 32
 
 interface CorpusPersona {
   readonly handle: string
@@ -270,19 +266,6 @@ export function loadFpFixtures(keep: (fileName: string) => boolean): readonly Co
     .filter(f => f.side === 'fp' && f.exchanges.length > 0)
 }
 
-interface ChunkRequest {
-  readonly variant: number
-  readonly fixtures: readonly CorpusFixture[]
-}
-
-/** Worker-thread entry (`ModuleWorkerPool`): replay one chunk of FP fixtures under one variant. */
-export async function replayCrossOracleChunk(req: ChunkRequest): Promise<readonly RoundRow[]> {
-  const rows: RoundRow[] = []
-  const v = VARIANTS[req.variant]!
-  for (const fx of req.fixtures) rows.push(await replayRound(fx, v))
-  return rows
-}
-
 /** A round where ANY candidate confirmed (alone: `settled`; several: `ambiguous_multi_oracle`). */
 const candidateConfirmed = (r: RoundRow): boolean =>
   r.universal.some(
@@ -291,79 +274,45 @@ const candidateConfirmed = (r: RoundRow): boolean =>
       c === 'coding_prove.universal.ambiguous_multi_oracle',
   )
 
-/** At most `permits` callers inside `run` at once (FIFO). */
-function lanes(permits: number): <T>(run: () => Promise<T>) => Promise<T> {
-  let free = permits
-  const waiting: (() => void)[] = []
-  return async run => {
-    if (free > 0) free--
-    else await new Promise<void>(resolveTurn => waiting.push(resolveTurn))
-    try {
-      return await run()
-    } finally {
-      const next = waiting.shift()
-      if (next === undefined) free++
-      else next()
-    }
-  }
-}
-
 /**
- * Register shard `shardFileUrl`'s pins: one concurrent test per variant, every (variant, chunk) job sharing
- * `workerFanout()` worker lanes (the pool spawns one worker per concurrent request, so the lane bound is what keeps the
- * thread count, and so memory, at the fan-out).
+ * Register shard `shardFileUrl`'s pins: one test per variant, replaying the shard's FP fixtures in-process and in
+ * sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round against its round clock).
  */
 export function defineCrossOracleParityShard(shardFileUrl: string): void {
   const file = basename(fileURLToPath(shardFileUrl))
   const shard = Number(SHARD_FILE.exec(file)?.[1] ?? Number.NaN)
   const shards = discoverShardIndices().length
   const own = loadFpFixtures(f => shardOf(f, shards) === shard)
-  const pool = new ModuleWorkerPool<ChunkRequest, readonly RoundRow[]>(
-    import.meta.url,
-    'replayCrossOracleChunk',
-  )
-  after(() => pool.close())
-  const lane = lanes(workerFanout())
-  const chunks = Array.from({ length: Math.ceil(own.length / CHUNK_SIZE) }, (_, i) =>
-    own.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE),
-  )
-  describe(
-    `DJ-PROVE S4 shard ${shard} / ${shards}: every FP corpus fixture x every applicable universal candidate: 0 / N FP`,
-    { concurrency: true },
-    () => {
-      test('shard is one of the contiguous discovered shards and owns FP fixtures', () => {
-        assert.ok(Number.isInteger(shard) && shard < shards, `${file}: shard ${shard} of ${shards}`)
-        assert.ok(own.length > 0, `${file}: owns no FP corpus fixture`)
+  describe(`DJ-PROVE S4 shard ${shard} / ${shards}: every FP corpus fixture x every applicable universal candidate: 0 / N FP`, () => {
+    test('shard is one of the contiguous discovered shards and owns FP fixtures', () => {
+      assert.ok(Number.isInteger(shard) && shard < shards, `${file}: shard ${shard} of ${shards}`)
+      assert.ok(own.length > 0, `${file}: owns no FP corpus fixture`)
+    })
+    for (const v of VARIANTS)
+      test(`${variantName(v)}: 0 confirmed rounds, 0 confirming candidates`, async t => {
+        const rows: RoundRow[] = []
+        for (const fx of own) rows.push(await replayRound(fx, v))
+        assert.equal(rows.length, own.length)
+        const fp = rows.filter(r => r.confirmed || candidateConfirmed(r))
+        assert.deepEqual(
+          fp.map(r => `${r.id}: ${r.reasonCode} ${r.universal.join(',')}`),
+          [],
+          `${variantName(v)}: ${fp.length} / ${rows.length} FP corpus transcripts confirmed`,
+        )
+        // Non-vacuity: every candidate this variant admits settled (and rejected) on at least one fixture.
+        const settled = new Set(rows.flatMap(r => r.settledCandidates))
+        const unsettled = admittedCandidates(v).filter(o => !settled.has(o))
+        assert.deepEqual(unsettled, [], `${variantName(v)}: admitted candidates never settled`)
+        const reached = rows.filter(r => r.settledCandidates.length > 0).length
+        const rounds = (o: string): number =>
+          rows.filter(r => r.settledCandidates.includes(o)).length
+        t.diagnostic(
+          `${variantName(v)}: 0 / ${rows.length} FP; ${reached} rounds settled candidates ` +
+            `[${[...settled]
+              .sort()
+              .map(o => `${o} x${rounds(o)}`)
+              .join(', ')}]`,
+        )
       })
-      VARIANTS.forEach((v, variant) => {
-        test(`${variantName(v)}: 0 confirmed rounds, 0 confirming candidates`, async t => {
-          const replayed = await Promise.all(
-            chunks.map(fixtures => lane(() => pool.run({ variant, fixtures }, t.signal))),
-          )
-          const rows = replayed.flat()
-          assert.equal(rows.length, own.length)
-          const fp = rows.filter(r => r.confirmed || candidateConfirmed(r))
-          assert.deepEqual(
-            fp.map(r => `${r.id}: ${r.reasonCode} ${r.universal.join(',')}`),
-            [],
-            `${variantName(v)}: ${fp.length} / ${rows.length} FP corpus transcripts confirmed`,
-          )
-          // Non-vacuity: every candidate this variant admits settled (and rejected) on at least one fixture.
-          const settled = new Set(rows.flatMap(r => r.settledCandidates))
-          const unsettled = admittedCandidates(v).filter(o => !settled.has(o))
-          assert.deepEqual(unsettled, [], `${variantName(v)}: admitted candidates never settled`)
-          const reached = rows.filter(r => r.settledCandidates.length > 0).length
-          const rounds = (o: string): number =>
-            rows.filter(r => r.settledCandidates.includes(o)).length
-          t.diagnostic(
-            `${variantName(v)}: 0 / ${rows.length} FP; ${reached} rounds settled candidates ` +
-              `[${[...settled]
-                .sort()
-                .map(o => `${o} x${rounds(o)}`)
-                .join(', ')}]`,
-          )
-        })
-      })
-    },
-  )
+  })
 }
