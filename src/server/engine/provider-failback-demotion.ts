@@ -18,20 +18,26 @@ import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
 export type ProviderFailbackFaultKind = 'stall_timeout' | 'rate_limited' | 'server' | 'stream_drop'
 
 /** Failback demotion bounds (`PROVIDER_FAILBACK_BACKOFF_BOUNDS`). */
-export type ProviderFailbackPolicy = { readonly [K in keyof typeof PROVIDER_FAILBACK_BACKOFF_BOUNDS]: number }
+export type ProviderFailbackPolicy = {
+  readonly [K in keyof typeof PROVIDER_FAILBACK_BACKOFF_BOUNDS]: number
+}
 
 /** A failback state transition, returned to the caller for typed telemetry (the router itself never does I/O). */
 export type ProviderFailbackEvent =
   | {
-    readonly kind: 'demoted'
-    readonly profileId: string
-    readonly fault: ProviderFailbackFaultKind
-    readonly consecutiveFaults: number
-    readonly cooldownMs: number
-    readonly sticky: boolean
-    readonly stickyConsecutiveFaults: number
-  }
-  | { readonly kind: 'recovered'; readonly profileId: string; readonly priorConsecutiveFaults: number }
+      readonly kind: 'demoted'
+      readonly profileId: string
+      readonly fault: ProviderFailbackFaultKind
+      readonly consecutiveFaults: number
+      readonly cooldownMs: number
+      readonly sticky: boolean
+      readonly stickyConsecutiveFaults: number
+    }
+  | {
+      readonly kind: 'recovered'
+      readonly profileId: string
+      readonly priorConsecutiveFaults: number
+    }
 
 /** The leading candidate was demoted behind a healthy sibling (failback suppressed). */
 export interface ProviderFailbackDemotedLead {
@@ -83,11 +89,20 @@ function failbackFaultKind(kind: ProviderCircuitFailureKind): ProviderFailbackFa
 }
 
 /** Drop (and report) a demotion whose post-expiry recovery held fault-free for one full escalated cooldown. */
-function settle(providerId: string, state: FailbackDemotionState, now: number, events: ProviderFailbackEvent[]): FailbackDemotion | null {
+function settle(
+  providerId: string,
+  state: FailbackDemotionState,
+  now: number,
+  events: ProviderFailbackEvent[],
+): FailbackDemotion | null {
   const d = state.demotion
   if (d === null || d.recoveredAtMs === null || now - d.recoveredAtMs < d.cooldownMs) return d
   state.demotion = null
-  events.push({ kind: 'recovered', profileId: providerId, priorConsecutiveFaults: d.consecutiveFaults })
+  events.push({
+    kind: 'recovered',
+    profileId: providerId,
+    priorConsecutiveFaults: d.consecutiveFaults,
+  })
   return null
 }
 
@@ -108,10 +123,23 @@ export function noteFailbackFaultEpisode(
   const prior = settle(providerId, state, now, events)
   const consecutiveFaults = (prior?.consecutiveFaults ?? 0) + 1
   const sticky = consecutiveFaults >= policy.stickyConsecutiveStalls
-  const cooldownMs = sticky ? policy.stickyCooldownMs : Math.min(policy.ceilingMs, policy.floorMs * 2 ** (consecutiveFaults - 1))
-  state.demotion = { kind: sticky ? 'sticky' : 'cooling', consecutiveFaults, lastFaultAtMs: now, cooldownMs, recoveredAtMs: null }
+  const cooldownMs = sticky
+    ? policy.stickyCooldownMs
+    : Math.min(policy.ceilingMs, policy.floorMs * 2 ** (consecutiveFaults - 1))
+  state.demotion = {
+    kind: sticky ? 'sticky' : 'cooling',
+    consecutiveFaults,
+    lastFaultAtMs: now,
+    cooldownMs,
+    recoveredAtMs: null,
+  }
   events.push({
-    kind: 'demoted', profileId: providerId, fault, consecutiveFaults, cooldownMs, sticky,
+    kind: 'demoted',
+    profileId: providerId,
+    fault,
+    consecutiveFaults,
+    cooldownMs,
+    sticky,
     stickyConsecutiveFaults: policy.stickyConsecutiveStalls,
   })
   return events
@@ -128,7 +156,8 @@ export function noteFailbackSuccess(
   if (policy === null) return []
   const events: ProviderFailbackEvent[] = []
   const d = settle(providerId, state, now, events)
-  if (d !== null && d.recoveredAtMs === null && startedAtMs >= d.lastFaultAtMs + d.cooldownMs) state.demotion = { ...d, recoveredAtMs: now }
+  if (d !== null && d.recoveredAtMs === null && startedAtMs >= d.lastFaultAtMs + d.cooldownMs)
+    state.demotion = { ...d, recoveredAtMs: now }
   return events
 }
 
@@ -154,6 +183,7 @@ export function rankFailbackCandidates<T extends { readonly id: string }>(
   if (demoted.length === 0) return { ranked: candidates, failbackDemoted: null }
   const tail = demoted.sort((a, b) => a.until - b.until).map(d => d.c)
   const first = candidates[0]!
-  const failbackDemoted = lead.length > 0 && lead[0] !== first ? { profileId: first.id, toProfileId: lead[0]!.id } : null
+  const failbackDemoted =
+    lead.length > 0 && lead[0] !== first ? { profileId: first.id, toProfileId: lead[0]!.id } : null
   return { ranked: [...lead, ...tail], failbackDemoted }
 }

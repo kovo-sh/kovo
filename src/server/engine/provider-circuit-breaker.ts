@@ -353,7 +353,8 @@ export class ProviderCircuitBreakerRouter {
     const sessionKey = this.resolveSessionKey(session)
     if (!candidates.length) return { ordered: [], allOpenFallback: false, probeProviderId: null, sessionKey, failbackDemoted: null }
     const now = this.now()
-    const { ranked, failbackDemoted } = rankFailbackCandidates(this.config.failback, candidates, id => this.providers.get(id)?.failback, now)
+    const failbackOf = (id: string) => this.providers.get(id)?.failback
+    const { ranked, failbackDemoted } = rankFailbackCandidates(this.config.failback, candidates, failbackOf, now)
     const routable: T[] = []
     const shed: T[] = []
     let openSkipped = 0

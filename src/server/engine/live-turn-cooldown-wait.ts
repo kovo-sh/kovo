@@ -58,7 +58,11 @@ export async function awaitCoolingSibling<T extends { readonly id: string }>(
   }
   const horizonMs = input.horizon.remainingMs()
   if (soonestId === null || soonestMs > horizonMs) return null
-  const waitMs = spreadSiblingWakeMs({ waitMs: soonestMs, budgetLeftMs: horizonMs, random: defaultRuntimeEnv().random })
+  const waitMs = spreadSiblingWakeMs({
+    waitMs: soonestMs,
+    budgetLeftMs: horizonMs,
+    random: defaultRuntimeEnv().random,
+  })
   try {
     input.storage.event(
       input.run.id,

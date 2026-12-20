@@ -31,7 +31,11 @@ import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import { redact, redactSignedUrlQueryParams, type NamedSecret } from '../redact.ts'
 import { registerRunDisposer } from '../run-disposers.ts'
 import { WireCatalogCapacity, type WireCatalogStats } from './wire-catalog-capacity.ts'
-import { CapturedWireVault, decodeWireResponsePayload, templateKeyOf } from './captured-wire-vault.ts'
+import {
+  CapturedWireVault,
+  decodeWireResponsePayload,
+  templateKeyOf,
+} from './captured-wire-vault.ts'
 import { extractDeepEntityIds, type DeepExtractedEntityId } from './persona-object-ledger.ts'
 
 export interface WireExemplar {

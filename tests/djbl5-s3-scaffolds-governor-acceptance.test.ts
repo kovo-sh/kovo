@@ -34,7 +34,10 @@ import { isMutableHeaderSlot } from '../src/server/protocol/slot-codec-framings.
 
 function sharedRouter() {
   const clock = { t: 1_000_000 }
-  const router = new ProviderCircuitBreakerRouter({ ...RUN_SHARED_COOLDOWN_POLICY, now: () => clock.t })
+  const router = new ProviderCircuitBreakerRouter({
+    ...RUN_SHARED_COOLDOWN_POLICY,
+    now: () => clock.t,
+  })
   return { clock, router }
 }
 
@@ -56,7 +59,11 @@ describe('M7 governor: one fault episode never double-escalates', () => {
     clock.t += 10
     router.recordFailure('a', { kind: 'quota', status: 402, startedAtMs: sentAt })
     clock.t += 10
-    const overlapping = router.recordFailure('a', { kind: 'stall_timeout', isStallTimeout: true, startedAtMs: sentAt + 5 })
+    const overlapping = router.recordFailure('a', {
+      kind: 'stall_timeout',
+      isStallTimeout: true,
+      startedAtMs: sentAt + 5,
+    })
     assert.deepEqual(overlapping, [], 'overlapping evidence never opens a demotion episode')
     const ordered = router.orderCandidates([{ id: 'a' }, { id: 'b' }]).ordered.map(c => c.id)
     assert.deepEqual(ordered, ['a', 'b'], 'no demotion: candidate order is untouched')
@@ -66,9 +73,17 @@ describe('M7 governor: one fault episode never double-escalates', () => {
     const { clock, router } = sharedRouter()
     const sentAt = clock.t
     clock.t += 40_000
-    const first = router.recordFailure('a', { kind: 'stall_timeout', isStallTimeout: true, startedAtMs: sentAt })
+    const first = router.recordFailure('a', {
+      kind: 'stall_timeout',
+      isStallTimeout: true,
+      startedAtMs: sentAt,
+    })
     clock.t += 2_000
-    const second = router.recordFailure('a', { kind: 'stall_timeout', isStallTimeout: true, startedAtMs: sentAt + 1 })
+    const second = router.recordFailure('a', {
+      kind: 'stall_timeout',
+      isStallTimeout: true,
+      startedAtMs: sentAt + 1,
+    })
     assert.equal(first.length, 1)
     assert.deepEqual(second, [])
     assert.equal(router.getProviderState('a'), 'CLOSED')
@@ -80,10 +95,18 @@ describe('M7 governor: one fault episode never double-escalates', () => {
     const { clock, router } = sharedRouter()
     const firstSent = clock.t
     clock.t += 40_000
-    router.recordFailure('a', { kind: 'stall_timeout', isStallTimeout: true, startedAtMs: firstSent })
+    router.recordFailure('a', {
+      kind: 'stall_timeout',
+      isStallTimeout: true,
+      startedAtMs: firstSent,
+    })
     const secondSent = clock.t + 1
     clock.t += 40_000
-    const second = router.recordFailure('a', { kind: 'stall_timeout', isStallTimeout: true, startedAtMs: secondSent })
+    const second = router.recordFailure('a', {
+      kind: 'stall_timeout',
+      isStallTimeout: true,
+      startedAtMs: secondSent,
+    })
     assert.equal(second.length, 1)
     const ev = second[0]!
     assert.ok(ev.kind === 'demoted' && ev.sticky && ev.consecutiveFaults === 2)
@@ -104,13 +127,25 @@ function seamHarness(onComplete: (result: unknown) => void): V9Option7ExecutionS
       event: () => undefined,
       run: (id: string) => ({ id, approvedPersonaIds: ['victim'], budgetUsd: 5, spentUsd: 0 }),
     },
-    v9AdjudicatorTransportOf: () => () => Promise.reject(new Error('fixture: no adjudicator egress')),
+    v9AdjudicatorTransportOf: () => () =>
+      Promise.reject(new Error('fixture: no adjudicator egress')),
     v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
     allowedOrigins: ['http://app.test:8080'],
     principals: [
-      { id: 'victim', tenantId: 'tenant-a', role: 'admin', privilegeTier: 'high', authState: 'active', multiTenant: false },
+      {
+        id: 'victim',
+        tenantId: 'tenant-a',
+        role: 'admin',
+        privilegeTier: 'high',
+        authState: 'active',
+        multiTenant: false,
+      },
     ],
-    swarmRuntime: { persistSwarmLead: () => {}, factLog: new HostFactLog(), personas: new Map([['victim', {}]]) },
+    swarmRuntime: {
+      persistSwarmLead: () => {},
+      factLog: new HostFactLog(),
+      personas: new Map([['victim', {}]]),
+    },
     transcript: { directory: dir, sessionId: 'session-1' },
     onComplete: (result: unknown) => onComplete(result),
   }
@@ -120,20 +155,34 @@ function seamHarness(onComplete: (result: unknown) => void): V9Option7ExecutionS
 describe('live circuit telemetry', () => {
   test('the completed run result carries the run circuit live snapshot, not hardcoded zeros', async () => {
     const runId = 'djbl5-s3-live-circuit'
-    let projected: { circuitBreakerSnapshot?: ReturnType<typeof runProviderCircuitSnapshot> } | null = null
+    let projected: {
+      circuitBreakerSnapshot?: ReturnType<typeof runProviderCircuitSnapshot>
+    } | null = null
     const engine: KovoEngine = {
       id: 'circuit-engine',
       async run(_rt, cfg) {
         const circuit = runProviderCircuit(runId)
         for (let i = 0; i < 3; i++) circuit.recordFailure('flash', { kind: 'server', status: 503 })
         return {
-          engineId: 'circuit-engine', target: cfg.target, confirmedCount: 0, nonAuthzConfirmedCount: 0,
-          confirmedByOracle: {}, distinct2xxOps: 0, twoXxRate: 0, turnsUsed: 0, spendUsd: 0, elapsedSec: 0,
+          engineId: 'circuit-engine',
+          target: cfg.target,
+          confirmedCount: 0,
+          nonAuthzConfirmedCount: 0,
+          confirmedByOracle: {},
+          distinct2xxOps: 0,
+          twoXxRate: 0,
+          turnsUsed: 0,
+          spendUsd: 0,
+          elapsedSec: 0,
         }
       },
     }
     try {
-      const ok = await runCodingSwarmOnSeam(seamHarness(r => void (projected = r as never)), { id: runId } as never, engine)
+      const ok = await runCodingSwarmOnSeam(
+        seamHarness(r => void (projected = r as never)),
+        { id: runId } as never,
+        engine,
+      )
       assert.equal(ok, true)
       const snap = projected!.circuitBreakerSnapshot!
       assert.equal(snap.providers.flash?.state, 'OPEN')
@@ -154,13 +203,25 @@ describe('framing header unification', () => {
   test('every protocol framing header is an immutable slot and never a principal credential', () => {
     const allow = new Set(PROTOCOL_FRAMING_HEADERS)
     for (const name of PROTOCOL_FRAMING_HEADERS) {
-      assert.equal(isMutableHeaderSlot(name, allow), false, `${name} is protocol framing, never an entity slot`)
+      assert.equal(
+        isMutableHeaderSlot(name, allow),
+        false,
+        `${name} is protocol framing, never an entity slot`,
+      )
       assert.equal(isNonCredentialShapingHeader(name), true, `${name} is request shaping`)
-      assert.equal(isPrincipalCredentialHeader(name, new Set([name])), false, `${name} never becomes identity`)
+      assert.equal(
+        isPrincipalCredentialHeader(name, new Set([name])),
+        false,
+        `${name} never becomes identity`,
+      )
     }
     assert.ok(PROTOCOL_FRAMING_HEADERS.includes('x-trpc-source'))
     assert.ok(PROTOCOL_FRAMING_HEADERS.includes('apollo-require-preflight'))
-    assert.equal(isMutableHeaderSlot('x-team-id', new Set(['x-team-id'])), true, 'tenant context stays a slot')
+    assert.equal(
+      isMutableHeaderSlot('x-team-id', new Set(['x-team-id'])),
+      true,
+      'tenant context stays a slot',
+    )
   })
 
   test('x-csrftoken is a sensitive header name (redacted like x-csrf-token)', () => {

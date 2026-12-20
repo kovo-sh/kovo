@@ -207,7 +207,9 @@ describe('runSwarmDeterministicFloor broker/kernel throw handling', () => {
       // Host runtime adapter shape: an Error carrying the closed-enum wire denial as its typed `code`.
       sendThrow: (_p, url) =>
         url.endsWith('/c')
-          ? Object.assign(new Error('broker denied http://127.0.0.1:9'), { code: 'budget_exhausted' })
+          ? Object.assign(new Error('broker denied http://127.0.0.1:9'), {
+              code: 'budget_exhausted',
+            })
           : undefined,
     })
     const l = ledger()
