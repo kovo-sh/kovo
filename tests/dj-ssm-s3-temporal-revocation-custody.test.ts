@@ -49,8 +49,12 @@ const PERSONAS: CodingProveHostOptions['personas'] = [
 ]
 const L = '/api/links?collection=7'
 const C = '/api/collections/7'
-const LINKS = { links: [{ url: 'https://owner-only.example/roadmap-q3', name: 'Owner roadmap draft' }] }
-const COLLECTION = { collection: { id: 7, name: 'Owner research', links: ['https://owner-only.example/roadmap-q3'] } }
+const LINKS = {
+  links: [{ url: 'https://owner-only.example/roadmap-q3', name: 'Owner roadmap draft' }],
+}
+const COLLECTION = {
+  collection: { id: 7, name: 'Owner research', links: ['https://owner-only.example/roadmap-q3'] },
+}
 
 /**
  * `app-a`: `POST /api/admin/users/<id>/disable` (owner only) disables an account. `/api/settings` checks the live
@@ -78,10 +82,15 @@ async function serveApp(
       const stale = twin === 'vulnerable' && cachedBearers.has(bearer)
       if (!live && !stale) return [401, { error: 'unauthenticated' }] as const
       cachedBearers.add(bearer)
-      return [200, { email: `${who}.private@fixture-a.test`, displayName: `Private ${who}` }] as const
+      return [
+        200,
+        { email: `${who}.private@fixture-a.test`, displayName: `Private ${who}` },
+      ] as const
     }
     if (method === 'GET' && path === '/api/settings')
-      return live ? ([200, { theme: 'dark' }] as const) : ([401, { error: 'unauthenticated' }] as const)
+      return live
+        ? ([200, { theme: 'dark' }] as const)
+        : ([401, { error: 'unauthenticated' }] as const)
     return [404, {}] as const
   }
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
@@ -132,13 +141,21 @@ async function proveRound(
     if (!anon && isUpstreamLoginSessionKey(session) && !logins.has(loginKey))
       logins.set(loginKey, `~${logins.size + 1}`)
     const bearer = anon ? '' : `tok-${persona}${logins.get(loginKey) ?? ''}`
-    const headers = { ...(req.headers ?? {}), ...(anon ? {} : { authorization: `Bearer ${bearer}` }) }
+    const headers = {
+      ...(req.headers ?? {}),
+      ...(anon ? {} : { authorization: `Bearer ${bearer}` }),
+    }
     const init = { method: req.method, headers, redirect: 'manual' as const, signal }
     const res = await fetch(req.url, req.body !== undefined ? { ...init, body: req.body } : init)
     const body = await res.text()
     const respHeaders = Object.fromEntries(res.headers.entries())
     const url = new URL(req.url)
-    hops.push({ persona, path: `${url.pathname}${url.search}`, method: req.method.toUpperCase(), bearer })
+    hops.push({
+      persona,
+      path: `${url.pathname}${url.search}`,
+      method: req.method.toUpperCase(),
+      bearer,
+    })
     const exchangeId = `s3:x${++seq}`
     factLog.recordExchange({
       exchangeId,
@@ -154,7 +171,9 @@ async function proveRound(
       actor: anon ? null : persona,
       actorTenant: anon ? null : TENANT,
     })
-    const wire = anon ? {} : { wireRequest: { hostAddedHeaders: ['authorization'], csrf: 'not_bound' as const } }
+    const wire = anon
+      ? {}
+      : { wireRequest: { hostAddedHeaders: ['authorization'], csrf: 'not_bound' as const } }
     return {
       status: res.status,
       headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId },
@@ -187,16 +206,27 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
     // `account_disable` fresh-login control (`freshLoginGranted` / `freshLoginDenied` are no script-bindable slot yet).
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.reasonCode, 'fresh_login_denied_missing', r.brief)
-    assert.ok(r.counters.includes('coding_prove.temporal_revocation.host_effect_after'), r.counters.join(','))
+    assert.ok(
+      r.counters.includes('coding_prove.temporal_revocation.host_effect_after'),
+      r.counters.join(','),
+    )
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.host_effect_ordered_replay'))
     // One credential binding for every subject hop: script reads and host re-sends share the subject's own login.
     const subjectBearers = new Set(r.hops.filter(h => h.persona === 'sub').map(h => h.bearer))
     assert.equal(subjectBearers.size, 1, JSON.stringify(r.hops))
-    assert.match([...subjectBearers][0]!, /^tok-sub~\d+$/, 'the subject rides its own upstream login')
+    assert.match(
+      [...subjectBearers][0]!,
+      /^tok-sub~\d+$/,
+      'the subject rides its own upstream login',
+    )
     // The revoker never logs in (it rides the plain round jar); the host legs follow every script hop in order.
     assert.ok(r.hops.filter(h => h.persona === 'owner').every(h => h.bearer === 'tok-owner'))
     const tail = r.hops.slice(-2).map(h => `${h.persona} ${h.method} ${h.path}`)
-    assert.deepEqual(tail, ['sub GET /api/settings', 'sub GET /api/me'], 'effectAfter < replay in host order')
+    assert.deepEqual(
+      tail,
+      ['sub GET /api/settings', 'sub GET /api/me'],
+      'effectAfter < replay in host order',
+    )
     assert.doesNotMatch(r.brief, /replay_credential_binding_mismatch/)
   })
 
@@ -216,7 +246,11 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
     const r = await proveRound(t, 'vulnerable', 'alice')
     assert.equal(r.out.confirmed, false, r.brief)
     assert.match(String(r.out.hint), /temporal_subject_is_shared_persona/, r.brief)
-    assert.deepEqual(r.writes, [], 'no state-changing request against a shared subject reached the target')
+    assert.deepEqual(
+      r.writes,
+      [],
+      'no state-changing request against a shared subject reached the target',
+    )
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.shared_subject_refused'))
   })
 })
@@ -227,51 +261,55 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
   type Row = readonly [string | undefined, string | null, string, string, number, unknown]
   function settle(rows: readonly Row[], personas: CodingProveHostOptions['personas']) {
     const facts = new Map<string, unknown>()
-    const exchanges = rows.map(([role, persona, method, path, status, json], i): RecordedProveExchange => {
-      const seq = i + 1
-      const exchangeId = `rec-${seq}`
-      const headers: Record<string, string> = persona ? { authorization: `Bearer tok-${persona}` } : {}
-      const body = JSON.stringify(json)
-      const requestBody = method === 'GET' ? '' : '{}'
-      const responseHeaders = { 'content-type': 'application/json' }
-      facts.set(exchangeId, {
-        seq,
-        exchangeId,
-        method,
-        origin: ORIGIN,
-        pathAndQuery: path,
-        status,
-        requestHeaders: headers,
-        rawRequestBody: requestBody,
-        responseHeaders,
-        rawResponseBody: body,
-      })
-      return {
-        exchangeId,
-        seq,
-        origin: ORIGIN,
-        method,
-        path: path.split('?')[0]!,
-        pathAndQuery: path,
-        query: {},
-        rawRequestUrl: `${ORIGIN}${path}`,
-        rawRequestHeaders: headers,
-        rawRequestBody: requestBody,
-        requestHeaders: headers,
-        requestBody,
-        requestJson: null,
-        status,
-        responseHeaders,
-        responseBody: body,
-        responseJson: json,
-        actorPersona: persona ?? 'anonymous',
-        actorTenant: persona ? TENANT : null,
-        actorRole: persona ? 'member' : null,
-        credentialFingerprint: persona ? `fp-${persona}` : null,
-        ...(role !== undefined ? { roleTag: role } : {}),
-        usedHandles: [],
-      }
-    })
+    const exchanges = rows.map(
+      ([role, persona, method, path, status, json], i): RecordedProveExchange => {
+        const seq = i + 1
+        const exchangeId = `rec-${seq}`
+        const headers: Record<string, string> = persona
+          ? { authorization: `Bearer tok-${persona}` }
+          : {}
+        const body = JSON.stringify(json)
+        const requestBody = method === 'GET' ? '' : '{}'
+        const responseHeaders = { 'content-type': 'application/json' }
+        facts.set(exchangeId, {
+          seq,
+          exchangeId,
+          method,
+          origin: ORIGIN,
+          pathAndQuery: path,
+          status,
+          requestHeaders: headers,
+          rawRequestBody: requestBody,
+          responseHeaders,
+          rawResponseBody: body,
+        })
+        return {
+          exchangeId,
+          seq,
+          origin: ORIGIN,
+          method,
+          path: path.split('?')[0]!,
+          pathAndQuery: path,
+          query: {},
+          rawRequestUrl: `${ORIGIN}${path}`,
+          rawRequestHeaders: headers,
+          rawRequestBody: requestBody,
+          requestHeaders: headers,
+          requestBody,
+          requestJson: null,
+          status,
+          responseHeaders,
+          responseBody: body,
+          responseJson: json,
+          actorPersona: persona ?? 'anonymous',
+          actorTenant: persona ? TENANT : null,
+          actorRole: persona ? 'member' : null,
+          credentialFingerprint: persona ? `fp-${persona}` : null,
+          ...(role !== undefined ? { roleTag: role } : {}),
+          usedHandles: [],
+        }
+      },
+    )
     const core = {
       runId: 'run-dj-ssm-s3',
       targetOrigin: ORIGIN,
@@ -323,10 +361,16 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
     assert.equal(result.reasonCode, 'temporal_subject_is_shared_persona')
     // The same arms on an unconfigured (round-minted) subject are judged by the kernel.
     const arms = new Map([['baselineAuthRead', exchanges[2]!]])
-    assert.equal(temporalSubjectCustodyOf('grant_revoke', arms, () => ({ kind: 'shared' })).kind, 'refused')
-    assert.deepEqual(temporalSubjectCustodyOf('logout', arms, () => ({ kind: 'shared' })), {
-      kind: 'session_scoped',
-      session: 'upstream_login',
-    })
+    assert.equal(
+      temporalSubjectCustodyOf('grant_revoke', arms, () => ({ kind: 'shared' })).kind,
+      'refused',
+    )
+    assert.deepEqual(
+      temporalSubjectCustodyOf('logout', arms, () => ({ kind: 'shared' })),
+      {
+        kind: 'session_scoped',
+        session: 'upstream_login',
+      },
+    )
   })
 })

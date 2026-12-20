@@ -28,7 +28,7 @@ import {
 /** Host-attested provenance of one persona: a run-shared account, or a principal provisioned for the round. */
 export type PersonaProvenance = { readonly kind: 'shared' } | { readonly kind: 'round_provisioned' }
 
-export const TEMPORAL_SUBJECT_IS_SHARED_PERSONA = 'temporal_subject_is_shared_persona'
+const TEMPORAL_SUBJECT_IS_SHARED_PERSONA = 'temporal_subject_is_shared_persona'
 
 export type TemporalSubjectCustody =
   | { readonly kind: 'session_scoped'; readonly session: 'upstream_login' }
@@ -40,7 +40,7 @@ export type TemporalSubjectCustody =
     }
 
 /** Whether a revocation of `kind` acts on the subject's account or grant (every session of it), not one login token. */
-export function revocationActsOnAccount(kind: RevocationKind): boolean {
+function revocationActsOnAccount(kind: RevocationKind): boolean {
   switch (kind) {
     case 'logout':
     case 'token_revoke':
@@ -56,7 +56,7 @@ export function revocationActsOnAccount(kind: RevocationKind): boolean {
 }
 
 /** Typed refusal hint (persona ids and the kind only, never a credential or body). */
-export function sharedSubjectHint(kind: RevocationKind, persona: string): string {
+function sharedSubjectHint(kind: RevocationKind, persona: string): string {
   return (
     `${TEMPORAL_SUBJECT_IS_SHARED_PERSONA}: a ${kind} revocation acts on persona "${persona}"'s account, which ` +
     'every other round shares; revoke a principal provisioned for this round instead ' +

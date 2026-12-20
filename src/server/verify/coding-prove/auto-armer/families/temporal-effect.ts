@@ -44,12 +44,18 @@ const only = <T>(xs: readonly T[]): T | null => (xs.length === 1 ? xs[0]! : null
 function revocationAnchorOf(
   pool: readonly RecordedProveExchange[],
   exchanges: readonly RecordedProveExchange[],
-): { readonly revocation: RecordedProveExchange; readonly replayed: string; readonly diff: boolean } | null {
+): {
+  readonly revocation: RecordedProveExchange
+  readonly replayed: string
+  readonly diff: boolean
+} | null {
   const anchor = temporalDiffAnchorOf(exchanges)
   if (anchor !== null)
     return { revocation: anchor.probe, replayed: temporalSurfaceOf(anchor.afterRead), diff: true }
   const revocation = only(
-    pool.filter(e => !isUnauthenticatedPersonaId(e.actorPersona) && !isReplaySafeReadMethod(e.method)),
+    pool.filter(
+      e => !isUnauthenticatedPersonaId(e.actorPersona) && !isReplaySafeReadMethod(e.method),
+    ),
   )
   const anon = only(pool.filter(e => isUnauthenticatedPersonaId(e.actorPersona)))
   if (revocation === null || anon === null) return null

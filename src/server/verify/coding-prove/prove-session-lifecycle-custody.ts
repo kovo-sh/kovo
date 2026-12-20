@@ -138,7 +138,9 @@ export function temporalPersonaRoleOf(
 }
 
 /** The round's structural subject persona ({@link temporalPersonaRoleOf}), `null` while none is attested. */
-export function temporalSubjectPersonaOf(exchanges: readonly RecordedProveExchange[]): string | null {
+export function temporalSubjectPersonaOf(
+  exchanges: readonly RecordedProveExchange[],
+): string | null {
   const first = [...exchanges]
     .sort((a, b) => a.seq - b.seq)
     .find(e => !isUnauthenticatedPersonaId(e.actorPersona))

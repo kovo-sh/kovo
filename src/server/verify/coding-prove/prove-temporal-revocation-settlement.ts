@@ -142,7 +142,11 @@ function causalTemporalArms(exchanges: readonly RecordedRoundExchange[]): Causal
     [
       'postRevokeReplay',
       'the read of that surface after the revocation',
-      () => orderedReplays(reads.filter(e => !before(e)), on('anonControl')),
+      () =>
+        orderedReplays(
+          reads.filter(e => !before(e)),
+          on('anonControl'),
+        ),
     ],
     [
       'effectBefore',

@@ -165,7 +165,10 @@ describe('roundSessionLifecycleOf: which rounds ride per-round upstream logins',
     if (revocation.kind !== 'session_ending') return
     // Only the revoker of a grant / share revocation rides the plain jar; the subject always rides its own login.
     assert.equal(sessionEndingPersonaSession(revocation, ' grant_revoke ', 'revoker'), 'round_jar')
-    assert.equal(sessionEndingPersonaSession(revocation, ' grant_revoke ', 'subject'), 'upstream_login')
+    assert.equal(
+      sessionEndingPersonaSession(revocation, ' grant_revoke ', 'subject'),
+      'upstream_login',
+    )
     assert.equal(sessionEndingPersonaSession(revocation, 'logout', 'revoker'), 'upstream_login')
     assert.equal(sessionEndingPersonaSession(revocation, 'not-a-kind', 'revoker'), 'upstream_login')
   })
