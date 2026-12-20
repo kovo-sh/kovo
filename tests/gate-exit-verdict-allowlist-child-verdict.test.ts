@@ -54,16 +54,35 @@ test('static-rc grades a static lane through its declared exits: a usage exit 2 
 test('a gate-exit predicate grading a shell status is flagged; a parse that reads the run is not', () => {
   const head = "import { childVerdict, closeExit, shellExit } from './merge-infra-verdict.mts'\n"
   const flagged = (body: string) => check(exitAllowlist, { 'scripts/lib/x.mts': head + body })
-  assert.equal(flagged("export const f = rc => childVerdict(shellExit(rc), 'lane', code => code === 0)\n").length, 1)
-  assert.equal(flagged("export const f = rc => childVerdict(shellExit(rc), 'lane', code => code)\n").length, 1)
   assert.equal(
-    flagged("export function f(rc) {\n  const exit = shellExit(rc)\n  return childVerdict(exit, 'l', () => true)\n}\n")
+    flagged("export const f = rc => childVerdict(shellExit(rc), 'lane', code => code === 0)\n")
       .length,
     1,
   )
-  assert.deepEqual(flagged("export const f = (rc, o) => childVerdict(shellExit(rc), 'l', c => (c ? null : o))\n"), [])
-  assert.deepEqual(flagged("export const f = rc => childVerdict(shellExit(rc), 'l', () => null)\n"), [])
-  assert.deepEqual(flagged("export const f = r => childVerdict(closeExit(r.status, r.signal, ''), 'git', c => c === 0)\n"), [])
+  assert.equal(
+    flagged("export const f = rc => childVerdict(shellExit(rc), 'lane', code => code)\n").length,
+    1,
+  )
+  assert.equal(
+    flagged(
+      "export function f(rc) {\n  const exit = shellExit(rc)\n  return childVerdict(exit, 'l', () => true)\n}\n",
+    ).length,
+    1,
+  )
+  assert.deepEqual(
+    flagged("export const f = (rc, o) => childVerdict(shellExit(rc), 'l', c => (c ? null : o))\n"),
+    [],
+  )
+  assert.deepEqual(
+    flagged("export const f = rc => childVerdict(shellExit(rc), 'l', () => null)\n"),
+    [],
+  )
+  assert.deepEqual(
+    flagged(
+      "export const f = r => childVerdict(closeExit(r.status, r.signal, ''), 'git', c => c === 0)\n",
+    ),
+    [],
+  )
 })
 
 test('the live tree: no gate grades a shell status with a predicate; no gate runs a for-of guard from the candidate', () => {

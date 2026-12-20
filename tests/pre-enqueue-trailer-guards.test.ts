@@ -49,7 +49,7 @@ const realGit = (cwd: string, args: string[]) => {
   return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim() }
 }
 
-test('a branch that rewrites a trailer guard to exit 0 is still graded by main\'s guard (base-pinned)', () => {
+test("a branch that rewrites a trailer guard to exit 0 is still graded by main's guard (base-pinned)", () => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-trailer-pinned-'))
   try {
     const repo = join(root, 'repo')

@@ -63,14 +63,13 @@ function lexicalInit(name: string, ref: ts.Node): ts.Expression | null {
 
 /** What a loop header binds `name` to (undefined: `scope` is no loop binding `name`). */
 function loopBinding(scope: ts.Node, name: string): ts.Expression | null | undefined {
-  const header =
-    ts.isForOfStatement(scope) || ts.isForInStatement(scope) || ts.isForStatement(scope)
-      ? scope.initializer
-      : undefined
+  const iterated = ts.isForOfStatement(scope) || ts.isForInStatement(scope)
+  if (!iterated && !ts.isForStatement(scope)) return undefined
+  const header = scope.initializer
   if (header === undefined || !ts.isVariableDeclarationList(header)) return undefined
   const d = header.declarations.find(decl => bindsName(decl.name, name))
   if (d === undefined) return undefined
-  return ts.isForStatement(scope) ? (d.initializer ?? null) : scope.expression
+  return iterated ? scope.expression : (d.initializer ?? null)
 }
 
 function bindsName(binding: ts.BindingName, name: string): boolean {

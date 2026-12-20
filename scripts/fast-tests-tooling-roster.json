@@ -87,9 +87,6 @@
     "tests/node-compile-cache-unified.test.ts": [
       "spawns"
     ],
-    "tests/pre-enqueue-trailer-guards.test.ts": [
-      "slow"
-    ],
     "tests/pre-gate-oxfmt-sha.test.ts": [
       "spawns"
     ],

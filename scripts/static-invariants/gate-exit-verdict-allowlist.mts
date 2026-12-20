@@ -69,7 +69,8 @@ function boundNames(fn: ts.ArrowFunction | ts.FunctionExpression): Set<string> {
   for (const p of fn.parameters) bind(p.name)
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) || ts.isParameter(node)) bind(node.name)
-    if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name) names.add(node.name.text)
+    if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name)
+      names.add(node.name.text)
     ts.forEachChild(node, visit)
   }
   visit(fn.body)
@@ -80,7 +81,10 @@ function boundNames(fn: ts.ArrowFunction | ts.FunctionExpression): Set<string> {
 function isReference(id: ts.Identifier): boolean {
   const p = id.parent
   if (ts.isPropertyAccessExpression(p) && p.name === id) return false
-  if ((ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isPropertyDeclaration(p)) && p.name === id)
+  if (
+    (ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isPropertyDeclaration(p)) &&
+    p.name === id
+  )
     return false
   return !(ts.isLabeledStatement(p) || ts.isBreakOrContinueStatement(p))
 }

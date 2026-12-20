@@ -88,7 +88,12 @@ export function runCommitTrailerGuards(
       for (const g of COMMIT_TRAILER_GUARDS) {
         if (!existsSync(join(wt, g.script))) continue
         // main's guard (never the branch's) reads THIS tree's commits through `--root wt`.
-        const grader = { base: main, entry: g.script, args: ['--base', main, '--root', wt], subject: [] }
+        const grader = {
+          base: main,
+          entry: g.script,
+          args: ['--base', main, '--root', wt],
+          subject: [],
+        }
         const r = runBasePinnedGrader(grader, {
           cwd: wt,
           env,
