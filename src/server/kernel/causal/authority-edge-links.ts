@@ -31,6 +31,35 @@ export function relayPlane(sent: GrantHopSent): ReadonlySet<string> | null {
   }
 }
 
+const isDigit = (c: string): boolean => c >= '0' && c <= '9'
+const isLower = (c: string | undefined): boolean => c !== undefined && c >= 'a' && c <= 'z'
+const isUpper = (c: string): boolean => c >= 'A' && c <= 'Z'
+/** W1.7 handle floor (local copy of `handle-flow-cone.ts`'s): `>= 6` chars holding a digit or a lower-to-upper step. */
+const isHandleShaped = (t: string): boolean =>
+  t.length >= 6 && [...t].some((c, i) => isDigit(c) || (isUpper(c) && isLower(t[i - 1])))
+/** W1.10: a short decoder reading with no digit, `@` or handle shape (a schema key such as `description`). */
+const isSchemaWord = (v: string): boolean => v.length < 16 && !/[0-9@]/.test(v) && !isHandleShaped(v)
+
+/**
+ * W1.10 the probe's redemption plane (`authority_minted_value_redeemed`; `null` = blind): every `held` value plus each
+ * decoder reading that is held or no schema word. A schema-word reading the request never held (a JSON key the decoder
+ * split out) is no redeemed value; a held value, a handle-shaped token, any digit or `@`, or a `>= 16` char reading
+ * still vetoes. Only this rule reads it: the identity hit and both link readings stay on `relayPlane`.
+ */
+export function redeemPlane(sent: GrantHopSent): ReadonlySet<string> | null {
+  switch (sent.kind) {
+    case 'blind':
+      return null
+    case 'read':
+      return new Set([
+        ...sent.held,
+        ...[...sent.readings].filter(r => sent.held.has(r) || !isSchemaWord(r)),
+      ])
+    default:
+      return unreachable(sent)
+  }
+}
+
 /** Values the request literally carried (a blind request held nothing). Exemption polarity only. */
 function heldPlane(sent: GrantHopSent): ReadonlySet<string> {
   switch (sent.kind) {
@@ -128,6 +157,8 @@ interface LinkReads {
   readonly identityHit: (values: ReadonlySet<string> | null) => boolean
   readonly sightedBefore: (v: string, w: Sealed) => boolean
   readonly inRun: (v: string) => boolean
+  /** W1.10: the hop binds the probe on the sealed origin and operation axes (`view.bind`). */
+  readonly sameOperation: (h: Sealed) => boolean
 }
 
 /**
@@ -164,6 +195,11 @@ export function inRunOf(
  * whose request-path leaf a pre-anchor owner exchange freshly server-issued before it (first sighting, never sent by
  * that owner), for a value the probe response also discloses and no owner request (anchor included) may hold.
  *
+ * W1.10 P-B2 (minter-only exemption): for a hop surely before the anchor that binds the probe's origin and operation
+ * (`sameOperation`), each pre-anchor owner exchange that freshly minted the hop's request-path leaf (`leafMinters`) drops
+ * out of reading 2's carried side for that hop only; the anchor and every other owner exchange stay carried, and
+ * reading 1 is unchanged.
+ *
  * Reading 2 compares identity folds (NFKC, case, decimal zero-padding) of both sides, so it only over-matches. Its
  * exemptions are exact: in-run seeds (`inRunOf`: host mints and owner-planted canaries) on either side; on the
  * volunteered side only, the hop's own request values, the claimed-leak re-read, and a bound probe target id
@@ -181,7 +217,7 @@ export function unattestedLink(
   input: LinkEdgeInput,
   reads: LinkReads,
 ): { readonly exchangeId: string; readonly why: string } | null {
-  const { before, identityHit, sightedBefore, inRun } = reads
+  const { before, identityHit, sightedBefore, inRun, sameOperation } = reads
   const { anchor, probe } = input
   const owners = input.candidates.filter(
     w => w.actor.grantor === 'owner' && w.refusal === 'may_have_taken_effect' && !before(probe, w),
@@ -196,39 +232,45 @@ export function unattestedLink(
   }
   const folded = (vs: string[] | null): string[] | null =>
     vs === null ? null : vs.map(foldIdentity)
-  const carried = [
-    unionPlane(relayPlane(anchor.sent), anchor.issued),
-    ...owners.map(w => relayPlane(w.sent)),
-  ].map(o => folded(candidatesOf(o, inRun)))
+  const anchorCarried = folded(candidatesOf(unionPlane(relayPlane(anchor.sent), anchor.issued), inRun))
+  const ownerCarried = owners.map(w => ({ id: w.id, c: folded(candidatesOf(relayPlane(w.sent), inRun)) }))
   const probeHeld = heldPlane(probe.sent)
   const ownerRequests = [
     anchor.sent,
     ...input.candidates.filter(w => w.actor.grantor === 'owner').map(w => w.sent),
   ].map(relayPlane)
   const ownerMayHold = (v: string): boolean => ownerRequests.some(r => r === null || r.has(v))
-  // A pre-anchor owner exchange freshly server-issued the hop's request-path leaf before the hop was sent.
-  const leafMintedForHop = (h: LinkHop): boolean => {
+  // The pre-anchor owner exchanges that freshly server-issued the hop's request-path leaf before the hop was sent.
+  const leafMinters = (h: LinkHop): ReadonlySet<string> => {
     const leaf = h.requestPath.path.at(-1)
-    if (leaf === undefined) return false
-    return [...leaf].some(l =>
-      owners.some(w => {
-        const sent = relayPlane(w.sent)
-        return (
-          w.issued !== null &&
-          w.issued.has(l) &&
-          sent !== null &&
-          !sent.has(l) &&
-          !sightedBefore(l, w) &&
-          before(w, anchor) &&
-          before(w, h)
-        )
-      }),
+    if (leaf === undefined) return EMPTY
+    return new Set(
+      owners
+        .filter(w => {
+          const sent = relayPlane(w.sent)
+          return [...leaf].some(
+            l =>
+              w.issued !== null &&
+              w.issued.has(l) &&
+              sent !== null &&
+              !sent.has(l) &&
+              !sightedBefore(l, w) &&
+              before(w, anchor) &&
+              before(w, h),
+          )
+        })
+        .map(w => w.id),
     )
   }
   for (const h of input.proberHops) {
     if (h.id === probe.id || h.refusal === 'clean_refusal') continue
     const own = heldPlane(h.sent)
-    const leakRead = h.operation === 'read' && leafMintedForHop(h)
+    const leafRead = leafMinters(h).size > 0
+    const leakRead = h.operation === 'read' && leafRead
+    // W1.10 P-B2: a pre-anchor hop binding the probe's origin and operation that re-read an owner's fresh mint is that
+    // minter's own earlier round: only that minter's request plane leaves the carried side (never the anchor's).
+    const minters = before(h, anchor) && sameOperation(h) ? leafMinters(h) : EMPTY
+    const carried = [anchorCarried, ...ownerCarried.filter(o => !minters.has(o.id)).map(o => o.c)]
     const sameClaimedLeak = (v: string): boolean =>
       leakRead && probe.issued !== null && probe.issued.has(v) && !ownerMayHold(v)
     // W1.7: no undischarged candidate straddles the hop (each is refused, surely before the probe or surely after `h`).
