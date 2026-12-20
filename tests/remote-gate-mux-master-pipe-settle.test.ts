@@ -92,7 +92,12 @@ test('runRemoteGate: a failed muxed scp and the cleanup ssh settle while their f
   const calls = join(dir, 'gate-calls.log')
   const shim = (name: string, tail: string[]) => {
     const bin = join(dir, `gate-${name}`)
-    const lines = ['#!/bin/sh', `echo "${name} $*" >> "${calls}"`, 'sleep 30 >/dev/null &', `echo "$!" >> "${log}"`]
+    const lines = [
+      '#!/bin/sh',
+      `echo "${name} $*" >> "${calls}"`,
+      'sleep 30 >/dev/null &',
+      `echo "$!" >> "${log}"`,
+    ]
     writeFileSync(bin, [...lines, ...tail].join('\n'))
     chmodSync(bin, 0o755)
     return bin
@@ -127,7 +132,10 @@ test('runRemoteGate: a failed muxed scp and the cleanup ssh settle while their f
     assert.equal(masters.length, 2)
     assert.ok(masters.every(alive), 'the gate settled while both fresh masters still hold stderr')
   } finally {
-    for (const pid of readPid(log).split('\n').map(Number).filter(p => p > 0))
+    for (const pid of readPid(log)
+      .split('\n')
+      .map(Number)
+      .filter(p => p > 0))
       if (alive(pid)) process.kill(pid, 'SIGTERM')
   }
 })
