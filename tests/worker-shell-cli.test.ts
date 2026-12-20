@@ -201,6 +201,22 @@ describe('worker shell_exec session op', () => {
       'grandchild survived timeout',
     )
   })
+
+  test('the timeout settles even when a setsid() descendant escapes the group holding the pipes', async () => {
+    const pidFile = join(scratch, 'setsid.pid')
+    const res = await run({
+      command: `setsid sh -c 'echo $$ > ${pidFile}; exec sleep 96' & until [ -s ${pidFile} ]; do sleep 0.05; done; echo started`,
+      timeoutMs: 1_000,
+    })
+    try {
+      assert.equal(res.timedOut, true)
+      assert.equal(res.exitCode, 124)
+      assert.equal(res.truncated ? '' : res.stdout, 'started\n')
+    } finally {
+      const pid = Number(readFileSync(pidFile, 'utf8').trim())
+      if (pid > 0 && pidAlive(pid)) process.kill(pid, 'SIGKILL')
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------

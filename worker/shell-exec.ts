@@ -231,6 +231,10 @@ export function createShellExecRunner(options: ShellExecRunnerOptions = {}) {
       const timer = setTimeout(() => {
         timedOut = true
         killProcessGroup(child.pid)
+        // A setsid()/daemonized descendant escapes the group yet still holds stdout/stderr, so 'close' would
+        // never fire: release our pipe ends so the deadline always settles the turn.
+        child.stdout.destroy()
+        child.stderr.destroy()
       }, timeoutMs)
       const fail = (error: unknown) => {
         if (settled) return
