@@ -33,7 +33,16 @@ test('serve records a held-out seed before boot; --certify --seeds reuse is refu
   const served = spawnAsync(
     t,
     process.execPath,
-    [RUN_TS, 'serve', '--app', 'acme-saas', '--seed', String(SEED), '--out-dir', join(scratch, 'out')],
+    [
+      RUN_TS,
+      'serve',
+      '--app',
+      'acme-saas',
+      '--seed',
+      String(SEED),
+      '--out-dir',
+      join(scratch, 'out'),
+    ],
     {
       cwd: REPO,
       env: {
@@ -52,7 +61,8 @@ test('serve records a held-out seed before boot; --certify --seeds reuse is refu
   )
   // serve runs until signalled: the exposure write happens before boot, so stop it once it lands.
   while (!existsSync(store)) {
-    if (exited) assert.fail(`serve exited before recording exposure:\n${(exited as SpawnAsyncResult).stderr}`)
+    if (exited)
+      assert.fail(`serve exited before recording exposure:\n${(exited as SpawnAsyncResult).stderr}`)
     await delay(20)
   }
   stop.abort()
