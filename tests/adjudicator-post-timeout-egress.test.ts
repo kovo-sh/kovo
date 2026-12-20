@@ -67,7 +67,10 @@ function phase1TimedOut(): Fixture {
     audit: () => {},
     personas: new Map(),
   }
-  const broker = new RequestBroker({ rejectUnauthorized: false, storage: { event: () => {} } as never })
+  const broker = new RequestBroker({
+    rejectUnauthorized: false,
+    storage: { event: () => {} } as never,
+  })
   const factLog = new HostFactLog()
   const budget = { exceeded: false }
   let n = 0
@@ -137,7 +140,12 @@ describe('post-worker adjudicator egress after Phase 1 timed out', () => {
     const f = phase1TimedOut()
     hits.length = 0
     const phase1 = createV9BrokerTransport(f.egress)
-    const err: unknown = await phase1({ origin, method: 'GET', path: '/api/status', headers: {} }).then(
+    const err: unknown = await phase1({
+      origin,
+      method: 'GET',
+      path: '/api/status',
+      headers: {},
+    }).then(
       () => null,
       (e: unknown) => e,
     )

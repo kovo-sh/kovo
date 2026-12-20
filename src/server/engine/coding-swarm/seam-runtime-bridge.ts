@@ -418,7 +418,12 @@ export function buildCodingSwarmRuntimeFromSeam(
   const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
   const coverage = bindSeamCoverage(st, contract, personas.summaries)
   const personaIds = new Set(personas.prove.map(p => p.id))
-  const { send, proveSend } = createSeamSend(st, personaIds, coverage.observeExchange, seam.v9Transport!)
+  const { send, proveSend } = createSeamSend(
+    st,
+    personaIds,
+    coverage.observeExchange,
+    seam.v9Transport!,
+  )
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
   const repoRoot = targetModeRepoRoot(contract.targetMode)
   const vault = createSeamVaultPort(st, allowedOrigins)
