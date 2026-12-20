@@ -134,11 +134,15 @@ const LEXICON: AudienceLexicon = Object.freeze({
   objectHasPublicShareIntent,
 })
 const isAnonFact = (f: FactExchange): boolean => !isNamedTenant(normStr(f.tenant))
-/** DJ-K1: a fact's anonymous-replay arm (facts carry no broker fingerprint; wire custody atoms stand in for it). */
-const anonArmOfFact = (f: FactExchange): AnonReplayArm => ({
+/**
+ * DJ-K1: a fact's anonymous-replay arm in its sealed fact graph (facts carry no broker fingerprint; wire custody atoms
+ * stand in for it).
+ */
+const anonArmOfFact = (f: FactExchange, graph: EvidenceFactGraph): AnonReplayArm => ({
   labelledAnon: isAnonFact(f),
   fingerprint: null,
   fact: f,
+  graph,
 })
 const AUTH_DENIED = Object.freeze({ kind: 'auth_denied' as const })
 
@@ -468,7 +472,7 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
     )
   }
   const anonDenied = pre.filter(f =>
-    isAnonReplayRefused(anonArmOfFact(f), AUTH_DENIED, mayServeCanary(f, q.canary, hv)),
+    isAnonReplayRefused(anonArmOfFact(f, q.graph), AUTH_DENIED, mayServeCanary(f, q.canary, hv)),
   )
   // I3: only the prober's own self-denied differential credits; an outsider / third-tenant denial never does.
   const selfDeniedCandidates = pre.filter(
@@ -682,7 +686,7 @@ function writeProtectedReadPairs(q: AnchorWireControlQuery): string[] {
     f =>
       replay(f) &&
       isAnonReplayRefused(
-        anonArmOfFact(f),
+        anonArmOfFact(f, q.graph),
         { kind: 'write_protected', ambientFree: !ambient(f) && !ambient(probe) },
         mayServeCanary(f, q.canary, hv),
       ),

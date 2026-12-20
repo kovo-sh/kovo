@@ -21,11 +21,12 @@
  *     ({@link anonStateRefused}) is the only path that
  *     credits a non-refusal status, and a `5xx` there is admitted only when the owner's read anchor is provably
  *     auth-gated: a credential-free anon replay of that read got a clean refusal and a non-owner principal was denied it.
- *   - DJ-7 S2e followed login bounce (`followed-login-bounce.ts`, only when the arm carries its sealed fact graph): a
- *     same-origin anonymous redirect whose followed anonymous landing is a standalone single-credential login form,
+ *   - DJ-7 S2e followed login bounce (`followed-login-bounce.ts`, over the arm's REQUIRED sealed fact graph, so every
+ *     caller reads it alike; pmr-76a4ff907d03): a same-origin anonymous redirect whose followed anonymous landing is a standalone single-credential login form,
  *     while a credentialed principal got `2xx` on the same request, is auth-shaped for a `guest_bound` arm and credits
  *     `denied_or_not_found` (any method) and a READ `state` arm (a write / delete still needs the state witness). Every
- *     refusal resting on it names its landings (`landingIds`) for the caller to bind; a failed reading names its gap.
+ *     refusal resting on it names its landings (`landingIds`); {@link isAnonReplayRefused} credits it only when each
+ *     landing was sent after the redirect completed (sealed host order); a failed reading names its gap.
  *   - Leak: the caller's own canary reader decides `leaks` for every scope and mode (a refusal that serves the principal_b
  *     canary is a leak, never a control).
  *
@@ -33,6 +34,7 @@
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { isAuthDenied } from '../fact-graph/predicates.ts'
+import { evaluateObligationTree, need } from '../primitives/index.ts'
 import { isLoginBounce } from './login-bounce.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { anonStateRefused, type AnonStateRefusalInput } from './anon-refusal-witness.ts'
@@ -47,18 +49,29 @@ import {
   sameQueryReading,
 } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from './tenant-identity.ts'
+import { sealFactTranscript } from './tenancy-wire-primitives.ts'
 import type { TenancyCanaryExchange } from './tenancy-types.ts'
 import { foldStatus, returnToRedirectResidue } from './typed-outcome.ts'
 
-/** One anonymous replay arm: the caller's principal-label reading, the broker fingerprint, and the sequenced fact. */
-export interface AnonReplayArm {
+/**
+ * The identity plane of an anonymous arm: the caller's principal-label reading, the broker fingerprint, and the
+ * sequenced fact. Enough for {@link anonIdentityOf}; never a refusal reading (that needs an {@link AnonReplayArm}).
+ */
+export interface AnonIdentityArm {
   /** The caller's own principal-label reading of the arm (exchange labels or fact tenant). */
   readonly labelledAnon: boolean
   /** Broker credential fingerprint as recorded (`''` / `null`: none). */
   readonly fingerprint: string | null
   readonly fact: FactExchange
-  /** DJ-7 S2e: the sealed fact graph the arm sits in (absent: no followed login-bounce reading). */
-  readonly graph?: EvidenceFactGraph
+}
+
+/**
+ * One anonymous replay arm: its identity plane plus the sealed fact graph it sits in. The graph is required
+ * (pmr-76a4ff907d03): the DJ-7 S2e followed login-bounce reading is part of the one refusal reading, so no caller can
+ * get a different verdict for the same arm by omitting it.
+ */
+export interface AnonReplayArm extends AnonIdentityArm {
+  readonly graph: EvidenceFactGraph
 }
 
 /**
@@ -111,17 +124,19 @@ const STATE: AnonReplayRefusal = Object.freeze({ kind: 'refused', basis: 'state'
 const gap = (cause: AnonReplayGap): AnonReplayRefusal =>
   Object.freeze({ kind: 'not_refused', cause })
 
-/** The arm of a tenancy exchange and its sequenced fact (labels, fingerprint, fact, and its sealed fact graph). */
-export const anonArmOf = (
-  ex: TenancyCanaryExchange,
-  f: FactExchange,
-  graph?: EvidenceFactGraph,
-): AnonReplayArm => ({
+/** The identity plane of a tenancy exchange and its sequenced fact (labels, fingerprint, fact). */
+export const anonIdentityArmOf = (ex: TenancyCanaryExchange, f: FactExchange): AnonIdentityArm => ({
   labelledAnon: isAnonExchange(ex),
   fingerprint: ex.credentialFingerprint ?? null,
   fact: f,
-  ...(graph === undefined ? {} : { graph }),
 })
+
+/** The replay arm of a tenancy exchange: its identity plane and the sealed fact graph its fact sits in. */
+export const anonArmOf = (
+  ex: TenancyCanaryExchange,
+  f: FactExchange,
+  graph: EvidenceFactGraph,
+): AnonReplayArm => ({ ...anonIdentityArmOf(ex, f), graph })
 
 /**
  * DJ-7 S2 identity of an anonymous arm: `credential_free` (no wire credential atom at all), `guest_bound` (anonymous by
@@ -131,7 +146,7 @@ export const anonArmOf = (
 export type AnonIdentity = 'credential_free' | 'guest_bound' | 'credentialed'
 
 /** The {@link AnonIdentity} of `a` (see module doc). */
-export function anonIdentityOf(a: AnonReplayArm): AnonIdentity {
+export function anonIdentityOf(a: AnonIdentityArm): AnonIdentity {
   if (!a.labelledAnon || normStr(a.fingerprint) !== '') return 'credentialed'
   const custody = a.fact.wireAuthCustody
   const entries = credentialHeaderEntries(a.fact)
@@ -175,7 +190,7 @@ function cookieOnlyHeaderPlane(
 }
 
 /** Wire-attested credential-free anonymous arm (see module doc): never a guest-bound one. */
-export const isCredentialFreeAnon = (a: AnonReplayArm): boolean =>
+export const isCredentialFreeAnon = (a: AnonIdentityArm): boolean =>
   anonIdentityOf(a) === 'credential_free'
 
 /** A guest-bound arm's own auth-shaped refusal: wire `401` or a login / IdP bounce (else only a followed bounce credits). */
@@ -243,7 +258,7 @@ function anchorAuthGated(w: AnonStateRefusalInput): boolean {
   for (const x of w.exchanges) {
     const f = w.factOf(x)
     if (!f || !replaysAnchor(f, af) || !w.before(af, f) || w.mayServe(x, w.victimCanary)) continue
-    if (isCredentialFreeAnon(anonArmOf(x, f))) anon ||= cleanAnchorRefusal(f)
+    if (isCredentialFreeAnon(anonIdentityArmOf(x, f))) anon ||= cleanAnchorRefusal(f)
     else if (
       !isAnonExchange(x) &&
       normStr(x.actorPersona) !== '' &&
@@ -267,12 +282,12 @@ export function anonReplayRefusal(
   if (id === 'credentialed') return gap('not_credential_free')
   if (isMethodOverridden(f)) return gap('method_overridden')
   if (leaks) return gap('leaks')
-  const followed = arm.graph === undefined ? null : followedLoginBounce(f, arm.graph, anonLanding)
-  const landings = followed?.kind === 'bounce' ? followed.landingIds : null
+  const followed = followedLoginBounce(f, arm.graph, anonLanding)
+  const landings = followed.kind === 'bounce' ? followed.landingIds : null
   // A guest arm with no auth-shaped status of its own rests EVERY credit on the followed bounce's landings.
   const guestViaBounce = id === 'guest_bound' && !authShapedRefusal(f)
   if (guestViaBounce && landings === null)
-    return gap(followed?.kind === 'none' ? followed.gap : 'not_refused')
+    return gap(followed.kind === 'none' ? followed.gap : 'not_refused')
   const refused = (basis: 'status' | 'state', viaBounce: boolean): AnonReplayRefusal =>
     landings !== null && (viaBounce || guestViaBounce)
       ? Object.freeze({ kind: 'refused', basis: 'followed_bounce', landingIds: landings })
@@ -312,9 +327,21 @@ export function anonReplayRefusal(
   }
 }
 
+/** C78-W3A `Before`: sealed host order places `a` strictly before `b` (unsealed / concurrent / unordered: never). */
+const BEFORE = need({ kind: 'before', a: 'a', b: 'b' }, 'followed_landing_not_after_redirect')
+const sealedBefore = (a: FactExchange, b: FactExchange): boolean => {
+  const v = sealFactTranscript([a, b])
+  return (
+    !!v &&
+    evaluateObligationTree(BEFORE, v, { arms: { a: a.exchangeId, b: b.exchangeId }, groups: {} }).ok
+  )
+}
+
 /**
- * Whether `arm` is a refused anonymous replay under `scope` (see {@link anonReplayRefusal}). A `followed_bounce` refusal
- * never credits here: a boolean reader cannot bind its landings (read {@link anonReplayRefusal} and bind them instead).
+ * Whether `arm` is a refused anonymous replay under `scope` (see {@link anonReplayRefusal}). DJ-7 S2e
+ * (pmr-210d3d4f2a8d): a `followed_bounce` refusal credits only when every landing it names resolves in the arm's sealed
+ * graph and was sent after the arm's redirect completed (a FOLLOWED landing in sealed host order, never an earlier page
+ * view). The graph is a required arm member (pmr-76a4ff907d03), so every oracle reads this one bound credit alike.
  */
 export const isAnonReplayRefused = (
   arm: AnonReplayArm,
@@ -322,5 +349,12 @@ export const isAnonReplayRefused = (
   leaks: boolean,
 ): boolean => {
   const r = anonReplayRefusal(arm, scope, leaks)
-  return r.kind === 'refused' && r.basis !== 'followed_bounce'
+  return (
+    r.kind === 'refused' &&
+    (r.basis !== 'followed_bounce' ||
+      r.landingIds.every(id => {
+        const g = arm.graph.exchangesById.get(id)
+        return g !== undefined && sealedBefore(arm.fact, g)
+      }))
+  )
 }

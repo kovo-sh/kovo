@@ -407,7 +407,10 @@ test('FP2: a community record (third tenant served on the probed route) keeps th
 
 test('FP3: a same-tenant peer round never credits a third-tenant denial', () => {
   rejectsShared(runRead({ peer: true }), 'peer boolean flag')
-  rejectsShared(runRead({ peer: true, reported: INTERNAL }), 'peer internal')
+  // De-mixed (F3b): a second unsent DRV002 boolean beside it, paired with its confirming cross-tenant twin.
+  const flags = { ...DRV002, is_archived: false }
+  confirms(runRead({ reported: flags }), 'paired: cross-tenant, two unsent boolean flags')
+  rejectsShared(runRead({ peer: true, reported: flags }), 'peer, two unsent boolean flags')
 })
 
 // DJ-WIRE-ANCHOR F1: each lower-role twin is paired with its equal-role confirming twin (same route, status, liveness).
@@ -439,10 +442,9 @@ test('FP5: recipient grants, outsider-audience keys and victim-sent flags keep t
   for (const live of [{ is_shared: true }, { shared_with_team: true }])
     rejectsShared(runRead({ reported: { ...DRV002, ...live } }), JSON.stringify(live))
   rejectsShared(runRead({ sent: DRV002, reported: { private: false } }), 'victim-sent flag')
-  rejectsShared(
-    runRead({ sent: { visibility: 'ORGANIZATION' }, reported: { private: false } }),
-    'victim-sent visibility',
-  )
+  // De-mixed (F3b): the victim sent the very DRV002 boolean the record reports (paired: unsent, it confirms).
+  confirms(runRead({ reported: DRV002 }), 'paired: unsent DRV002 flag')
+  rejectsShared(runRead({ sent: DRV002, reported: DRV002 }), 'victim-sent DRV002 flag')
 })
 
 test('FP5: a credential-free (unauth) probe never runs the wire controls', () => {

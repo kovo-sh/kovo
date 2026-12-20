@@ -2,8 +2,8 @@
 /**
  * DJ-7 S2e Wave-0 paired acceptance spec: the wire-proven FOLLOWED login bounce (`followed-login-bounce.ts`) and its
  * wiring into the one anonymous-replay refusal primitive (`anon-replay-refusal.ts`). Every gap code has a unit pin; every
- * credited reading has a paired clean twin that differs in one wire fact and is refused; an arm without its fact graph
- * reads exactly as before (HEAD equivalence). Facts are built by the real oracle fact adapter (sealed custody included).
+ * credited reading has a paired clean twin that differs in one wire fact and is refused; the arm's fact graph is a
+ * required member (pmr-76a4ff907d03), and a graph that never followed the bounce reads exactly as before (HEAD equivalence). Facts are built by the real oracle fact adapter (sealed custody included).
  *
  * `objectIds` scoping (brief requirement): the fact builder's `objectIds` are structured ids only (`entityId`, UUID /
  * prefixed path segments, id-keyed query parameters, id-keyed JSON fields), never raw HTML text, so an incidental number
@@ -540,17 +540,14 @@ describe('DJ-7 S2f custom-element form wrapper under the credential gate', () =>
 })
 
 describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
-  const armOf = (w: World, withGraph: boolean): AnonReplayArm =>
-    withGraph
-      ? anonArmOf(w.ex('denied'), w.fact('denied'), w.graph)
-      : anonArmOf(w.ex('denied'), w.fact('denied'))
+  const armOf = (w: World): AnonReplayArm => anonArmOf(w.ex('denied'), w.fact('denied'), w.graph)
 
   it('POST denied_or_not_found: admin-login shape and localized numeric login path both confirm', () => {
     for (const target of ['/admin/login', '/en/123/789-login/']) {
       const w = world(pool(bounce(target), landing(LOGIN, { path: target })))
       assert.equal(w.fact('denied').isReadOperation, false)
       assert.deepEqual(
-        anonReplayRefusal(armOf(w, true), DENIED, false),
+        anonReplayRefusal(armOf(w), DENIED, false),
         VIA_LANDING('landing#4'),
         target,
       )
@@ -564,23 +561,23 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
         landing(page(`<p>Catalogue</p><dialog>${LOGIN_FORM}</dialog>`), { path: '/explore' }),
       ),
     )
-    assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), NOT_REFUSED)
+    assert.deepEqual(anonReplayRefusal(armOf(w), DENIED, false), NOT_REFUSED)
     const r = followedLoginBounce(w.fact('denied'), w.graph, isAnonLanding)
     assert.equal(r.kind === 'none' ? r.gap : r.kind, 'not_credential_gate')
   })
 
-  it('GET read bounce: a read state arm credits STATUS; a write state arm still needs the state witness', () => {
+  it('GET read bounce: a read state arm credits via its landing; a write state arm still needs the state witness', () => {
     const get = (e: Ex): Ex => ({ ...e, method: 'GET' })
     const w = world([get(OWNER), get(PROBE), get(bounce('/admin/login')), landing(LOGIN)])
     assert.equal(w.fact('denied').isReadOperation, true)
     assert.deepEqual(
-      anonReplayRefusal(armOf(w, true), stateScope(w.fact('denied')), false),
+      anonReplayRefusal(armOf(w), stateScope(w.fact('denied')), false),
       VIA_LANDING('landing#4'),
     )
-    assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), VIA_LANDING('landing#4'))
+    assert.deepEqual(anonReplayRefusal(armOf(w), DENIED, false), VIA_LANDING('landing#4'))
     const post = world(pool(bounce('/admin/login'), landing(LOGIN)))
     assert.deepEqual(
-      anonReplayRefusal(armOf(post, true), stateScope(post.fact('denied')), false),
+      anonReplayRefusal(armOf(post), stateScope(post.fact('denied')), false),
       NOT_REFUSED,
     )
     // Clean twin of the read: the credentialed principals were redirected too.
@@ -596,7 +593,7 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
       landing(LOGIN),
     ])
     assert.deepEqual(
-      anonReplayRefusal(armOf(twin, true), stateScope(twin.fact('denied')), false),
+      anonReplayRefusal(armOf(twin), stateScope(twin.fact('denied')), false),
       NOT_REFUSED,
     )
   })
@@ -608,8 +605,8 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
       { kind: 'unauthenticated' },
       { kind: 'write_protected', ambientFree: true },
     ] as const)
-      assert.deepEqual(anonReplayRefusal(armOf(w, true), scope, false), NOT_REFUSED, scope.kind)
-    assert.equal(anonReplayRefusal(armOf(w, true), DENIED, true).kind, 'not_refused')
+      assert.deepEqual(anonReplayRefusal(armOf(w), scope, false), NOT_REFUSED, scope.kind)
+    assert.equal(anonReplayRefusal(armOf(w), DENIED, true).kind, 'not_refused')
   })
 
   it('guest_bound arm: a followed bounce is auth-shaped; its clean twin (persona-only landing) is not', () => {
@@ -626,27 +623,28 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
     } as unknown as OracleExchangeLike['wireAuthCustody']
     const g = bounce('/portal/gate', { extra: { wireAuthCustody: custody } })
     const w = world(pool(g, landing(LOGIN, { path: '/portal/gate' })))
-    assert.equal(anonIdentityOf(armOf(w, true)), 'guest_bound')
-    assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), VIA_LANDING('landing#4'))
+    assert.equal(anonIdentityOf(armOf(w)), 'guest_bound')
+    assert.deepEqual(anonReplayRefusal(armOf(w), DENIED, false), VIA_LANDING('landing#4'))
     // A guest POST state arm still needs the state witness: the followed bounce credits only a READ state arm.
     assert.deepEqual(
-      anonReplayRefusal(armOf(w, true), stateScope(w.fact('denied')), false),
+      anonReplayRefusal(armOf(w), stateScope(w.fact('denied')), false),
       NOT_REFUSED,
     )
-    assert.deepEqual(anonReplayRefusal(armOf(w, false), DENIED, false), NOT_REFUSED)
+    // The same guest arm in a graph that never followed the bounce (no landing recorded) earns no credit, and
     // pmr-210d3d4f2a8d: a guest arm's failed followed reading names its own typed gap.
+    assert.deepEqual(anonReplayRefusal(armOf(world(pool(g))), DENIED, false), {
+      kind: 'not_refused',
+      cause: 'no_anon_landing',
+    })
     const twin = world(pool(g, landing(LOGIN, { path: '/portal/gate', persona: 'owner_a' })))
-    assert.deepEqual(anonReplayRefusal(armOf(twin, true), DENIED, false), {
+    assert.deepEqual(anonReplayRefusal(armOf(twin), DENIED, false), {
       kind: 'not_refused',
       cause: 'no_anon_landing',
     })
   })
 
-  it('absent graph: the arm reads exactly as HEAD did (no graph key, no followed credit)', () => {
-    const w = world(pool(bounce('/admin/login'), landing(LOGIN)))
-    const bare = armOf(w, false)
-    assert.equal('graph' in bare, false)
-    assert.deepEqual(bare, { labelledAnon: true, fingerprint: null, fact: w.fact('denied') })
+  it('graph required: a graph that never followed the bounce reads exactly as HEAD did (no followed credit)', () => {
+    const w = world(pool(bounce('/admin/login')))
     const scopes: readonly AnonRefusalScope[] = [
       DENIED,
       stateScope(w.fact('denied')),
@@ -655,12 +653,13 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
       { kind: 'write_protected', ambientFree: false },
     ]
     for (const scope of scopes)
-      assert.deepEqual(anonReplayRefusal(bare, scope, false), NOT_REFUSED, scope.kind)
+      assert.deepEqual(anonReplayRefusal(armOf(w), scope, false), NOT_REFUSED, scope.kind)
     // A graph carrying no followed bounce changes nothing either (401 stays the HEAD reading).
     const u = world(pool({ ...bounce('/admin/login'), status: 401, headers: JSONH }))
-    assert.deepEqual(
-      anonReplayRefusal(anonArmOf(u.ex('denied'), u.fact('denied'), u.graph), DENIED, false),
-      anonReplayRefusal(anonArmOf(u.ex('denied'), u.fact('denied')), DENIED, false),
-    )
+    assert.deepEqual(anonReplayRefusal(armOf(u), DENIED, false), { kind: 'refused', basis: 'status' })
+    // pmr-76a4ff907d03: no caller can build a graph-less arm, so no oracle reads the same arm differently.
+    void (() =>
+      // @ts-expect-error the sealed fact graph is a required AnonReplayArm member
+      anonArmOf(w.ex('denied'), w.fact('denied')))
   })
 })

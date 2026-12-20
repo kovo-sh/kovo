@@ -10,6 +10,11 @@
 import type { SealedHostBindingLedger } from '../../src/server/kernel/support/binding-ledger-types.ts'
 import type { RunGrantCustodyInput } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
+import type {
+  CarriedPlantedRowRef,
+  PlantedRowRef,
+} from '../../src/server/verify/coding-prove/prove-db-plant-binding.ts'
+import { decodeKisPlantedRow } from '../../src/server/verify/replay/kis-planted-row-codec.ts'
 
 export interface TenancyPin {
   mode: 'read' | 'write' | 'delete' | 'secondary_fk_write' | 'derived_copy'
@@ -59,8 +64,11 @@ export interface TenancyPin {
   }
   /** QA-A1A78DA5D R3-05 review: raw wire request body strings per exchange id (preserves duplicate JSON keys). */
   rawRequestBodies?: Readonly<Record<string, string>>
-  /** SWEEP2-PLANT-ROW-PK-CUSTODY R3-05 review: the host-planted DB row on the victim mint record (`plantedRow`). */
-  plantedRow?: { readonly table: string; readonly pk: string }
+  /**
+   * SWEEP2-PLANT-ROW-PK-CUSTODY R3-05 review: the host-planted DB row on the victim mint record (`plantedRow`); DJ-WIRE-ANCHOR
+   * F3b: a host custody row also carries its pk's wire address `carrier` (the kernel reads only a carried row as `custody`).
+   */
+  plantedRow?: PlantedRowRef | CarriedPlantedRowRef
   /** PGT-E0B R3-05 review: host binary response custody (`responseBinary`) per exchange id (base64 export bytes). */
   responseBinary?: Readonly<
     Record<string, { readonly bodyBase64: string; readonly truncated: boolean }>
@@ -365,12 +373,7 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
         v.noPreRunCrossTenantLinks === true
       )
     case 'plantedRow':
-      return (
-        isPlainObject(v) &&
-        Object.keys(v).length === 2 &&
-        typeof v.table === 'string' &&
-        typeof v.pk === 'string'
-      )
+      return isPinPlantedRow(v)
     case 'binaryRecord':
       return isRecordOf(
         v,
@@ -413,6 +416,23 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
       throw new Error(`unhandled tenancy pin field kind ${String(never)}`)
     }
   }
+}
+
+/**
+ * A pinned `{ table, pk }` row, or (F3b) a custody row with its `carrier`, validated by the live KIS capsule codec: a
+ * custody-tagged capsule of the row with that carrier decodes (one carrier shape check, never a second validator).
+ */
+function isPinPlantedRow(v: unknown): boolean {
+  if (!isPlainObject(v) || typeof v.table !== 'string' || typeof v.pk !== 'string') return false
+  const keys = Object.keys(v).length
+  if (keys === 2) return true
+  const capsule = {
+    plantedRow: { table: v.table, pk: v.pk },
+    plantedRowSlot: 'custody',
+    plantedRowOwnerFk: 'owned',
+    plantedRowCarrier: v.carrier,
+  }
+  return keys === 3 && v.carrier !== undefined && decodeKisPlantedRow(capsule).ok
 }
 
 const isPinField = (key: string): key is keyof TenancyPin => Object.hasOwn(TENANCY_PIN_FIELDS, key)

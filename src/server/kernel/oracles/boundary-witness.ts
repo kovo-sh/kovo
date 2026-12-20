@@ -67,10 +67,10 @@ import {
 import { sameConcreteObject } from './tenancy-visibility.ts'
 import {
   anonArmOf,
-  anonReplayRefusal,
+  anonIdentityArmOf,
+  isAnonReplayRefused,
   isCredentialFreeAnon,
   type AnonRefusalScope,
-  type AnonReplayRefusal,
 } from '../support/anon-replay-refusal.ts'
 import { isAttestedRefusal, isRefusedExchange } from '../support/canonical-refusal.ts'
 
@@ -251,7 +251,7 @@ const exactReplayRefusal400 = (
  */
 const anonReturnToRefusal: typeof exactReplayRefusal400 = (x, f, pf, v) => {
   const residue =
-    isCredentialFreeAnon(anonArmOf(x, f)) &&
+    isCredentialFreeAnon(anonIdentityArmOf(x, f)) &&
     f.isReadOperation &&
     pf.isReadOperation &&
     isHttp2xx(pf.status) &&
@@ -299,11 +299,9 @@ export const isRefusedControl: typeof exactReplayRefusal400 = (x, f, pf, v) =>
   exactReplayRefusal400(x, f, pf, v) ||
   anonReturnToRefusal(x, f, pf, v)
 /**
- * E1: denied, leak-free same-object anon replay ({@link anonReplayRefusal}; DJ-K1: the leak veto runs in EVERY mode).
- * DJ-7 S2e: a refusal resting on a followed login bounce credits only when every landing it names was sent after the
- * anon redirect completed ({@link creditedRefusal}). The exact-replay `400` / return-to readings stay anonymous-only
- * extras. With none, `unsat` is the first candidate's window diff iff every candidate failed its window (a candidate past
- * the window failed on binding / denial).
+ * E1: denied, leak-free same-object anon replay ({@link isAnonReplayRefused}; DJ-K1: the leak veto runs in EVERY mode).
+ * The exact-replay `400` / return-to readings stay anonymous-only extras. With none, `unsat` is the first candidate's
+ * window diff iff every candidate failed its window (a candidate past the window failed on binding / denial).
  */
 function sameObjectAnonControl(
   w: BoundaryWitnessInput,
@@ -347,37 +345,19 @@ function sameObjectAnonControl(
       ? dataPayloadMayContainCanary(anon, af, victimCanary)
       : rawResponseContainsCanary(anon, victimCanary)
     const v = { canary: victimCanary, ids: targetIds }
-    const refusal = isBaseline
-      ? anonReplayRefusal(arm, { kind: 'auth_denied' }, leaked)
-      : anonReplayRefusal(arm, e1Scope(w, anon, af, anchorFact), leaked)
-    const denied =
-      creditedRefusal(graph, af, refusal) ||
-      (!isBaseline &&
-        !leaked &&
-        isCredentialFreeAnon(arm) &&
-        !isMethodOverridden(af) &&
-        (exactReplayRefusal400(anon, af, pf, v) || anonReturnToRefusal(anon, af, pf, v)))
+    const denied = isBaseline
+      ? isAnonReplayRefused(arm, { kind: 'auth_denied' }, leaked)
+      : isAnonReplayRefused(arm, e1Scope(w, anon, af, anchorFact), leaked) ||
+        (!leaked &&
+          isCredentialFreeAnon(arm) &&
+          !isMethodOverridden(af) &&
+          (exactReplayRefusal400(anon, af, pf, v) || anonReturnToRefusal(anon, af, pf, v)))
     // R3-05: an empty id is an uncitable witness and stays a miss (pre-C85 truthiness).
     if (denied)
       return anon.exchangeId ? { exchangeId: anon.exchangeId } : { exchangeId: null, unsat: null }
   }
   return { exchangeId: null, unsat: pastWindow ? null : windowUnsat }
 }
-/**
- * DJ-7 S2e: `refusal` credits the anon arm `af` only when every followed login-bounce landing it rests on resolves in the
- * sealed graph and was sent after `af` completed (a FOLLOWED landing in sealed host order, never an earlier page view).
- */
-const creditedRefusal = (
-  graph: EvidenceFactGraph,
-  af: FactExchange,
-  refusal: AnonReplayRefusal,
-): boolean =>
-  refusal.kind === 'refused' &&
-  (refusal.basis !== 'followed_bounce' ||
-    refusal.landingIds.every(id => {
-      const g = graph.exchangesById.get(id)
-      return g !== undefined && sealedBefore(af, g)
-    }))
 /** C78-W3A `Before` over the pair's sealed view: `a` completed before `b` was sent (unsealed / concurrent: never). */
 const sealedBefore = (a: FactExchange, b: FactExchange): boolean => {
   const v = sealFactTranscript([a, b])

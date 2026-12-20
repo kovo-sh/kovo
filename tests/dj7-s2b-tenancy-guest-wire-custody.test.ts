@@ -34,9 +34,10 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/index.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
+import type { EvidenceFactGraph, FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
   anonArmOf,
+  anonIdentityArmOf,
   anonIdentityOf,
   anonReplayRefusal,
   type AnonIdentity,
@@ -520,14 +521,19 @@ const LIVE_GUEST_HEADERS = {
 const recorded = (factLog: HostFactLog) =>
   ({ kind: 'recorded', factLog, recordedIds: new Set<string>() }) as const
 
-function factOf(x: TenancyCanaryExchange): FactExchange {
-  const f = buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))
+function sealed(x: TenancyCanaryExchange): {
+  readonly graph: EvidenceFactGraph
+  readonly f: FactExchange
+} {
+  const graph = buildOracleFactGraph([x])
+  const f = graph.exchangesById.get(oracleFactId(x))
   assert.ok(f, 'the tenancy fact graph sealed the exchange')
-  return f
+  return { graph, f }
 }
+const factOf = (x: TenancyCanaryExchange): FactExchange => sealed(x).f
 
 function identityOf(x: TenancyCanaryExchange): AnonIdentity {
-  return anonIdentityOf(anonArmOf(x, factOf(x)))
+  return anonIdentityOf(anonIdentityArmOf(x, factOf(x)))
 }
 
 /** The broker-redacted live request plane (S2d): the jar `cookie` is stripped, its name kept as broker attestation. */
@@ -551,8 +557,9 @@ function redactedArm(
     wireRequest: { hostAddedHeaders: attested, csrf: 'host_bound' as const },
   }
   const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
-  const f: FactExchange = { ...factOf(x), hasAuthHeaders: true, attestedAuthHeaders: attested }
-  return { x, arm: anonArmOf(x, f) }
+  const s = sealed(x)
+  const f: FactExchange = { ...s.f, hasAuthHeaders: true, attestedAuthHeaders: attested }
+  return { x, arm: anonArmOf(x, f, s.graph) }
 }
 
 describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane', () => {
