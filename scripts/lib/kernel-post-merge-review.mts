@@ -141,7 +141,10 @@ import {
 } from './kernel-post-merge-review-result.mts'
 import { type Git, landingRange } from './kernel-post-review-supersession.mts'
 import type { PostReviewScanResult } from './kernel-post-review-scan.ts'
-import { demoteCosmeticOnlyP0s, proveCosmeticRange } from './kernel-post-review-cosmetic-findings.mts'
+import {
+  demoteCosmeticOnlyP0s,
+  proveCosmeticRange,
+} from './kernel-post-review-cosmetic-findings.mts'
 import {
   type ReviewSpawnFailure,
   type ScopeProbe,
@@ -617,7 +620,9 @@ async function runKernelPostMergeReview(
   try {
     const reviewed = await reviewOnce({ ...o, priorGateFailures: started?.priorGateFailures ?? [] })
     // Reviewer P0s over a host-proven format/emit-equivalent range settle as P1 advisories, never p0 churn.
-    const cosmetic = demoteCosmeticOnlyP0s(reviewed, () => proveCosmeticRange(o.repoDir, o.base, o.head))
+    const cosmetic = demoteCosmeticOnlyP0s(reviewed, () =>
+      proveCosmeticRange(o.repoDir, o.base, o.head),
+    )
     if (cosmetic.demoted) say('R305_POST_MERGE_COSMETIC_DEMOTED', `p0_to_p1=${cosmetic.demoted}`)
     const result = cosmetic.result
     if (result.kind === 'error') return error(result.reason, result.errorClass, result.gateFailures)

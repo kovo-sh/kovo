@@ -26,9 +26,17 @@ export type CosmeticRangeProof =
   | { readonly kind: 'behavioral'; readonly reason: string }
 
 /** Prove `base..head` non-behavioral in `rootDir` (see the module doc); every doubt is `behavioral`. */
-export function proveCosmeticRange(rootDir: string, base: string, head: string): CosmeticRangeProof {
+export function proveCosmeticRange(
+  rootDir: string,
+  base: string,
+  head: string,
+): CosmeticRangeProof {
   const diff = gateGitProbe(rootDir, ['diff', '--no-renames', '--name-only', base, head])
-  if (!diff.ok) return { kind: 'behavioral', reason: `git diff ${base.slice(0, 12)}..${head.slice(0, 12)} failed` }
+  if (!diff.ok)
+    return {
+      kind: 'behavioral',
+      reason: `git diff ${base.slice(0, 12)}..${head.slice(0, 12)} failed`,
+    }
   const files = diff.stdout.split('\n').filter(Boolean).sort()
   const kernel: Array<ReadonlySet<string>> = []
   for (const ref of [base, head]) {
@@ -38,8 +46,18 @@ export function proveCosmeticRange(rootDir: string, base: string, head: string):
   }
   if (!files.some(f => kernel.some(k => k.has(f))))
     return { kind: 'behavioral', reason: 'range touches no kernel-manifest file' }
-  const fmt = partitionFormatEquivalentKernelFiles({ rootDir, baseRef: base, headRef: head, kernelFiles: files })
-  const emit = partitionEmitEquivalentKernelFiles({ rootDir, baseRef: base, headRef: head, kernelFiles: fmt.behavioral })
+  const fmt = partitionFormatEquivalentKernelFiles({
+    rootDir,
+    baseRef: base,
+    headRef: head,
+    kernelFiles: files,
+  })
+  const emit = partitionEmitEquivalentKernelFiles({
+    rootDir,
+    baseRef: base,
+    headRef: head,
+    kernelFiles: fmt.behavioral,
+  })
   if (emit.behavioral.length === 0) return { kind: 'cosmetic', files }
   const why = emit.failures.map(f => `${f.file}: ${f.reason}`).join('; ')
   return { kind: 'behavioral', reason: `${emit.behavioral.length} behavioral file(s): ${why}` }
@@ -58,20 +76,21 @@ const DEMOTABLE: ReadonlySet<RedblueFinding['provenance']['kind']> = new Set([
 export function demoteCosmeticOnlyP0s(
   result: ReviewResult,
   prove: () => CosmeticRangeProof,
-): { result: ReviewResult; demoted: number; proof: CosmeticRangeProof | null } {
-  if (result.kind !== 'rejected') return { result, demoted: 0, proof: null }
+): { result: ReviewResult; demoted: number } {
+  if (result.kind !== 'rejected') return { result, demoted: 0 }
   const demotable = (f: RedblueFinding) => DEMOTABLE.has(f.provenance.kind)
-  if (!result.blocking.some(demotable)) return { result, demoted: 0, proof: null }
+  if (!result.blocking.some(demotable)) return { result, demoted: 0 }
   const proof = prove()
-  if (proof.kind === 'behavioral') return { result, demoted: 0, proof }
+  if (proof.kind === 'behavioral') return { result, demoted: 0 }
   const note = `host-proven format/emit-equivalent range (${proof.files.length} file(s)), non-blocking`
-  const demoted = result.blocking
-    .filter(demotable)
-    .map(f => ({ ...reclassify(f, 'hardening_advisory', f.provenance), summary: `${note}: ${f.summary ?? ''}` }))
+  const demoted = result.blocking.filter(demotable).map(f => ({
+    ...reclassify(f, 'hardening_advisory', f.provenance),
+    summary: `${note}: ${f.summary ?? ''}`,
+  }))
   const blocking = result.blocking.filter(f => !demotable(f))
   const advisories = [...result.advisories, ...demoted].sort((a, b) => a.index - b.index)
   const settled: ReviewResult = blocking.length
     ? { ...result, blocking, advisories }
     : { kind: 'advisory', advisories, source: result.source }
-  return { result: settled, demoted: demoted.length, proof }
+  return { result: settled, demoted: demoted.length }
 }

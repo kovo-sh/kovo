@@ -23,7 +23,10 @@ const MERGE_GATE_NOTES = 'refs/notes/merge-gate'
 /** The committed kernel manifest at `ref`, or why it is unusable (absent or malformed: callers fail closed). */
 export function kernelManifestAt(rootDir: string, ref: string): ReadonlySet<string> | string {
   try {
-    return readKernelManifestAtGitRef(rootDir, ref) ?? `no scripts/kernel-manifest.json at ${ref.slice(0, 12)}`
+    return (
+      readKernelManifestAtGitRef(rootDir, ref) ??
+      `no scripts/kernel-manifest.json at ${ref.slice(0, 12)}`
+    )
   } catch (err) {
     if (err instanceof KernelManifestError) return err.message
     throw err
@@ -144,7 +147,8 @@ export function resolvePostReviewSupersessions<E extends SupersedableEntry>(o: {
     if (!mb.ok || mb.out === claim.commit)
       return `${at}: superseding commit predates (is an ancestor of) the pending commit, or ancestry is unknown`
     const before = windowOf(entry.commit)
-    if (typeof before === 'string') return `${at}: review window of ${entry.reviewId} unresolved (${before})`
+    if (typeof before === 'string')
+      return `${at}: review window of ${entry.reviewId} unresolved (${before})`
     const after = windowOf(claim.commit)
     if (typeof after === 'string') return `${at}: superseding review window unresolved (${after})`
     const omitted = before.kernelFiles.filter(f => !after.files.has(f))
@@ -162,8 +166,10 @@ export function resolvePostReviewSupersessions<E extends SupersedableEntry>(o: {
   }
   // An id is closed when it has a closed obligation and none open (one id may be pending on several commits).
   const closerOf = (id: string): string | null =>
-    open.some(e => e.reviewId === id) ? null : (closed.find(e => e.reviewId === id)?.closedBy ?? null)
-  for (let moved = true; moved; ) {
+    open.some(e => e.reviewId === id)
+      ? null
+      : (closed.find(e => e.reviewId === id)?.closedBy ?? null)
+  for (let moved = true; moved;) {
     moved = false
     for (const [entry, claims] of valid) {
       const done = claims.find(c => c.newIds.every(id => closerOf(id) !== null))
@@ -171,7 +177,13 @@ export function resolvePostReviewSupersessions<E extends SupersedableEntry>(o: {
       open.splice(open.indexOf(entry), 1)
       valid.delete(entry)
       const supersession = { kind: 'closed', by: done.newIds, commit: done.commit } as const
-      closed.push({ ...entry, closed: true, closedBy: closerOf(done.newIds[0]!), closeFailures: [], supersession })
+      closed.push({
+        ...entry,
+        closed: true,
+        closedBy: closerOf(done.newIds[0]!),
+        closeFailures: [],
+        supersession,
+      })
       moved = true
     }
   }
@@ -197,6 +209,8 @@ function reviewWindow(
   const files = new Set(diff.out.split('\n').filter(Boolean))
   // Over-approximate the kernel set (HEAD ∪ both window ends): a wider old-id set only makes coverage stricter.
   const sets = [headKernel, ...[range.base, range.head].map(r => kernelManifestAt(rootDir, r))]
-  const kernelFiles = [...files].filter(f => sets.some(s => typeof s !== 'string' && s.has(f))).sort()
+  const kernelFiles = [...files]
+    .filter(f => sets.some(s => typeof s !== 'string' && s.has(f)))
+    .sort()
   return { files, kernelFiles }
 }

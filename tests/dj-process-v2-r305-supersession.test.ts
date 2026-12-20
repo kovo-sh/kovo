@@ -51,7 +51,10 @@ function makeRepo(t: { after: (fn: () => void) => void }) {
   }
   const manifest = { version: 1, files: [KA, KB], entries: [] }
   put('scripts/kernel-manifest.json', `${JSON.stringify(manifest, null, 2)}\n`)
-  put('tsconfig.json', '{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "strict": true } }\n')
+  put(
+    'tsconfig.json',
+    '{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "strict": true } }\n',
+  )
   put(KA, 'export function a(x: number): number {\n  return x + 1\n}\n')
   put(KB, 'export function b(x: number): number {\n  return x + 2\n}\n')
   git('init', '-q', '-b', 'main')
@@ -76,14 +79,19 @@ function makeRepo(t: { after: (fn: () => void) => void }) {
     const doc = { id: caseId, side: kind, expected: { confirmed: kind === 'tp' } }
     put(`tests/parity/corpus/${caseId}.json`, `${JSON.stringify(doc)}\n`)
     git('add', '-A')
-    git('commit', '-q', '-m', `test(parity): close\n\nCloses-post-review: ${id}\nReviewed-by: claude-opus-5-5 ${caseId}`)
+    git(
+      'commit',
+      '-q',
+      '-m',
+      `test(parity): close\n\nCloses-post-review: ${id}\nReviewed-by: claude-opus-5-5 ${caseId}`,
+    )
     return git('rev-parse', 'HEAD')
   }
   type Entry = {
     reviewId: string
     closedBy: string | null
     closeFailures: string[]
-    supersession: { kind: string; by?: string[] }
+    supersession: { kind: string; by?: string[]; commit?: string }
   }
   const listPending = () => {
     const r = spawnSync(process.execPath, [CHECK, '--list-pending', '--root', repo, '--json'], {
@@ -91,15 +99,24 @@ function makeRepo(t: { after: (fn: () => void) => void }) {
       env,
     })
     assert.equal(r.status, 0, r.stderr)
-    return JSON.parse(r.stdout) as { ok: boolean; open: Entry[]; closed: Entry[]; violations: string[] }
+    return JSON.parse(r.stdout) as {
+      ok: boolean
+      open: Entry[]
+      closed: Entry[]
+      violations: string[]
+    }
   }
   const failOnPending = () =>
-    spawnSync(process.execPath, [CHECK, '--fail-on-pending', '--root', repo], { encoding: 'utf8', env })
+    spawnSync(process.execPath, [CHECK, '--fail-on-pending', '--root', repo], {
+      encoding: 'utf8',
+      env,
+    })
   return { repo, env, land, close, listPending, failOnPending }
 }
 
 const OLD = 'feat(kernel): optimistic\n\nPost-review: pending old-rev'
-const NEW = 'fix(kernel): follow-up\n\nPost-review: pending new-rev\nSupersedes-post-review: old-rev'
+const NEW =
+  'fix(kernel): follow-up\n\nPost-review: pending new-rev\nSupersedes-post-review: old-rev'
 
 test('positive: a covering superseding review closes old-id exactly when it closes cleanly', t => {
   const r = makeRepo(t)
@@ -108,8 +125,16 @@ test('positive: a covering superseding review closes old-id exactly when it clos
   const pending = r.listPending()
   assert.deepEqual(pending.open.map(e => e.reviewId).sort(), ['new-rev', 'old-rev'])
   const old = pending.open.find(e => e.reviewId === 'old-rev')!
-  assert.deepEqual(old.supersession, { kind: 'pending', by: ['new-rev'], commit: old.supersession.commit })
-  assert.equal(r.failOnPending().status, 1, '--fail-on-pending is never weakened while either id is open')
+  assert.deepEqual(old.supersession, {
+    kind: 'pending',
+    by: ['new-rev'],
+    commit: old.supersession.commit,
+  })
+  assert.equal(
+    r.failOnPending().status,
+    1,
+    '--fail-on-pending is never weakened while either id is open',
+  )
 
   const closer = r.close('new-rev')
   const done = r.listPending()
@@ -126,7 +151,10 @@ test('negative pin 1: a superseding window omitting ONE kernel file of old-id fa
   r.land([KA], NEW)
   r.close('new-rev')
   const scan = r.listPending()
-  assert.deepEqual(scan.open.map(e => e.reviewId), ['old-rev'])
+  assert.deepEqual(
+    scan.open.map(e => e.reviewId),
+    ['old-rev'],
+  )
   const old = scan.open[0]!
   assert.equal(old.supersession.kind, 'none')
   assert.ok(
@@ -147,7 +175,10 @@ test('negative pin 2: old-id stays open while the superseding review is pending 
   assert.equal(scan.open.find(e => e.reviewId === 'old-rev')!.supersession.kind, 'pending')
   assert.equal(r.failOnPending().status, 1)
   // The dispatcher folds old-rev into new-rev's ONE review instead of starting a second one.
-  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: r.repo, encoding: 'utf8' }).stdout.trim()
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: r.repo,
+    encoding: 'utf8',
+  }).stdout.trim()
   const outcomes = await dispatchKernelPostReviews({
     repoDir: r.repo,
     stateDir: join(r.repo, '..', 'orch'),
@@ -156,18 +187,27 @@ test('negative pin 2: old-id stays open while the superseding review is pending 
     env: r.env,
     say: () => {},
   })
-  assert.deepEqual(
-    outcomes.map(o => [o.kind, 'id' in o ? o.id : null]).sort(),
-    [
-      ['dispatched', 'new-rev'],
-      ['superseded', 'old-rev'],
-    ],
-  )
+  assert.deepEqual(outcomes.map(o => [o.kind, 'id' in o ? o.id : null]).sort(), [
+    ['dispatched', 'new-rev'],
+    ['superseded', 'old-rev'],
+  ])
 })
 
 const finding = (over: Partial<RedblueFinding>): RedblueFinding => ({
-  ...{ index: 1, file: KA, line: 2, invariant: null, probeClass: null, summary: 'kernel FP', reproTest: null },
-  ...{ classification: 'blocking_fp_regression', severity: 'P0', provenance: { kind: 'reviewer_typed' } },
+  ...{
+    index: 1,
+    file: KA,
+    line: 2,
+    invariant: null,
+    probeClass: null,
+    summary: 'kernel FP',
+    reproTest: null,
+  },
+  ...{
+    classification: 'blocking_fp_regression',
+    severity: 'P0',
+    provenance: { kind: 'reviewer_typed' },
+  },
   ...over,
 })
 const rejected = (blocking: RedblueFinding[]): ReviewResult => ({
@@ -180,10 +220,16 @@ const rejected = (blocking: RedblueFinding[]): ReviewResult => ({
 test('churn pin: a formatting-only range never files a blocking P0; behavioral and host-attested P0s stay', t => {
   const r = makeRepo(t)
   const git = (...a: string[]) =>
-    spawnSync('git', ['-c', 'commit.gpgsign=false', ...a], { cwd: r.repo, encoding: 'utf8', env: r.env })
-      .stdout.trim()
+    spawnSync('git', ['-c', 'commit.gpgsign=false', ...a], {
+      cwd: r.repo,
+      encoding: 'utf8',
+      env: r.env,
+    }).stdout.trim()
   const base = git('rev-parse', 'HEAD')
-  writeFileSync(join(r.repo, KA), 'export function a(x: number): number {\n\n    return x + 1;\n}\n')
+  writeFileSync(
+    join(r.repo, KA),
+    'export function a(x: number): number {\n\n    return x + 1;\n}\n',
+  )
   git('commit', '-q', '-am', 'style: oxfmt sweep')
   const cosmetic = git('rev-parse', 'HEAD')
   const proof = proveCosmeticRange(r.repo, base, cosmetic)
