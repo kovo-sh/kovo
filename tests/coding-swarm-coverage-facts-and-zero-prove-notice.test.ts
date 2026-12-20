@@ -173,7 +173,11 @@ describe('Root untouched-surface raw facts', () => {
     t.observeRead('/repos/app-a/src/a.ts')
     t.observeRead('src/b.ts')
     assert.deepEqual(t.progress(), { inspected: 2, total: 4, dirsTouched: 1, dirsTotal: 3 })
-    assert.deepEqual(t.untouchedDirs(), ['./', 'lib/'], 'sorted set diff of every dir minus touched')
+    assert.deepEqual(
+      t.untouchedDirs(),
+      ['./', 'lib/'],
+      'sorted set diff of every dir minus touched',
+    )
     const snapshot = {
       version: 1,
       whiteBox: true,

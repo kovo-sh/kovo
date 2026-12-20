@@ -416,7 +416,10 @@ export class SwarmRouteLedger {
 
   /** Both raw route-coverage queries in one read (the `route-coverage.json` spill and the footer counts). */
   coverage(): RouteLedgerCoverage {
-    return { unprovedLive2xxOps: this.unprovedLive2xxOps(), routeStrataGaps: this.routeStrataGaps() }
+    return {
+      unprovedLive2xxOps: this.unprovedLive2xxOps(),
+      routeStrataGaps: this.routeStrataGaps(),
+    }
   }
 
   foldExplore(fold: RouteLedgerFold): RouteLedgerDelta {

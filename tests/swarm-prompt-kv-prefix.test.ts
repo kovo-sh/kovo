@@ -159,7 +159,10 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
     )
     assert.ok(head.includes(ROOT_RUNWAY_FRAMING), 'static runway framing sits in the Root head')
     assert.equal(staticHead(child).includes(ROOT_RUNWAY_FRAMING), false, 'children get no framing')
-    assert.match(head, /unproved_2xx_ops .*untested_strata_ops .*route_coverage=\/kovo-shared\/route-coverage\.json/s)
+    assert.match(
+      head,
+      /unproved_2xx_ops .*untested_strata_ops .*route_coverage=\/kovo-shared\/route-coverage\.json/s,
+    )
   })
 
   test('boundary-strata and unproved-2xx doctrine ride the opening tails, never the static heads', () => {

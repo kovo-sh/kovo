@@ -52,7 +52,12 @@ const PERSONAS: readonly LedgerPersona[] = [
 ]
 
 let seq = 0
-const ex = (persona: string, method: string, path: string, status: number): ExploreScriptExchange => ({
+const ex = (
+  persona: string,
+  method: string,
+  path: string,
+  status: number,
+): ExploreScriptExchange => ({
   exchangeId: `e${(seq += 1)}`,
   persona,
   method,
@@ -78,7 +83,10 @@ function ledgerOf(): { ledger: SwarmRouteLedger; fold: (xs: ExploreScriptExchang
 }
 
 const prove = (opId: string) =>
-  proveDispositionOf({ oracle: 'cross_tenant_read', opId }, { confirmed: false, reasonCode: 'enforced_control' })
+  proveDispositionOf(
+    { oracle: 'cross_tenant_read', opId },
+    { confirmed: false, reasonCode: 'enforced_control' },
+  )
 
 describe('SwarmRouteLedger route-coverage queries', () => {
   it('unprovedLive2xxOps lists a multi-stratum 2xx until a prove settles that exact METHOD /template', () => {
@@ -113,9 +121,15 @@ describe('SwarmRouteLedger route-coverage queries', () => {
     fold([ex('owner', 'GET', '/api/docs/1', 200), ex('peer', 'GET', '/api/docs/1', 200)])
     const opId = 'GET /api/docs/1'
     ledger.settleProve(
-      proveDispositionOf({ oracle: 'cross_tenant_read', opId }, { confirmed: false, errorClass: 'http_error' }),
+      proveDispositionOf(
+        { oracle: 'cross_tenant_read', opId },
+        { confirmed: false, errorClass: 'http_error' },
+      ),
     )
-    assert.deepEqual(ledger.unprovedLive2xxOps().map(r => r.op), ['GET /api/docs/:id'])
+    assert.deepEqual(
+      ledger.unprovedLive2xxOps().map(r => r.op),
+      ['GET /api/docs/:id'],
+    )
   })
 
   it('routeStrataGaps flags untested strata and GET collections with no write sibling', () => {
@@ -130,7 +144,11 @@ describe('SwarmRouteLedger route-coverage queries', () => {
     const gaps = ledger.routeStrataGaps()
     assert.deepEqual(
       gaps.find(g => g.op === 'GET /api/notes/:id'),
-      { kind: 'missing_strata', op: 'GET /api/notes/:id', missing: ['tenant=t1,role=r-low', 'tenant=t2,role=r-mid'] },
+      {
+        kind: 'missing_strata',
+        op: 'GET /api/notes/:id',
+        missing: ['tenant=t1,role=r-low', 'tenant=t2,role=r-mid'],
+      },
     )
     assert.ok(gaps.some(g => g.kind === 'no_write_sibling' && g.op === 'GET /api/notes'))
     assert.equal(
@@ -146,8 +164,16 @@ describe('SwarmRouteLedger route-coverage queries', () => {
     fold([ex('lower', 'GET', '/api/notes/1', 403), ex('mid', 'GET', '/api/notes/1', 404)])
     fold([ex('owner', 'POST', '/api/notes', 201)])
     const after = ledger.routeStrataGaps()
-    assert.equal(after.some(g => g.op === 'GET /api/notes/:id'), false, 'every configured stratum tested')
-    assert.equal(after.some(g => g.op === 'GET /api/notes'), true, 'still missing strata')
+    assert.equal(
+      after.some(g => g.op === 'GET /api/notes/:id'),
+      false,
+      'every configured stratum tested',
+    )
+    assert.equal(
+      after.some(g => g.op === 'GET /api/notes'),
+      true,
+      'still missing strata',
+    )
     assert.equal(
       after.some(g => g.kind === 'no_write_sibling' && g.op === 'GET /api/notes'),
       false,
@@ -197,7 +223,11 @@ function rootOf(routes: RouteCoverageFacts) {
 
 const FACTS: RouteCoverageFacts = {
   unprovedLive2xxOps: [
-    { op: 'GET /api/docs/:id', strata2xx: ['tenant=t1,role=r-high', 'tenant=t1,role=r-low'], sightings: [] },
+    {
+      op: 'GET /api/docs/:id',
+      strata2xx: ['tenant=t1,role=r-high', 'tenant=t1,role=r-low'],
+      sightings: [],
+    },
   ],
   routeStrataGaps: [
     { kind: 'missing_strata', op: 'GET /api/notes', missing: ['tenant=t1,role=r-low'] },
@@ -211,20 +241,29 @@ describe('Root route-coverage spill and footer', () => {
   it('spills route-coverage.json atomically and appends the raw counts + path to the footer tail', () => {
     const { root, counters } = rootOf(FACTS)
     root.spillRouteCoverage()
-    assert.equal(counters.at(-1), 'root.route_coverage.plane_unbound', 'an unbound plane is counted')
+    assert.equal(
+      counters.at(-1),
+      'root.route_coverage.plane_unbound',
+      'an unbound plane is counted',
+    )
     const before = root.hostFacts()
-    assert.match(before, / unproved_2xx_ops=1 untested_strata_ops=2$/, 'no path cited before a spill')
+    assert.match(
+      before,
+      / unproved_2xx_ops=1 untested_strata_ops=2$/,
+      'no path cited before a spill',
+    )
     const hostDir = tmp()
     root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })
     root.spillRouteCoverage()
     assert.deepEqual(JSON.parse(readFileSync(join(hostDir, ROUTE_COVERAGE_FILE), 'utf8')), FACTS)
-    assert.deepEqual(readdirSync(hostDir), [ROUTE_COVERAGE_FILE], 'atomic write leaves no temp file')
+    assert.deepEqual(
+      readdirSync(hostDir),
+      [ROUTE_COVERAGE_FILE],
+      'atomic write leaves no temp file',
+    )
     const footer = root.hostFacts()
     assert.ok(footer.startsWith(before), 'append-only footer tail')
-    assert.equal(
-      footer.slice(before.length),
-      ' route_coverage=/kovo-shared/route-coverage.json',
-    )
+    assert.equal(footer.slice(before.length), ' route_coverage=/kovo-shared/route-coverage.json')
   })
 
   it('elides every route-coverage segment at zero', () => {

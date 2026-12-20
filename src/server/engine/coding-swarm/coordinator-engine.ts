@@ -363,7 +363,10 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
         ...coverage,
         unprobedRouteFamilies: () => routeLedger.unprobedRouteFamilies(),
-        routeCoverage: () => ({ ...routeLedger.coverage(), untouchedDirs: coverage.untouchedDirs() }),
+        routeCoverage: () => ({
+          ...routeLedger.coverage(),
+          untouchedDirs: coverage.untouchedDirs(),
+        }),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
         counter,
