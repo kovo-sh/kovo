@@ -13,6 +13,8 @@
  *                         `auth_missing` error is newer than the latest `review_done`, or an unreplayed range is
  *                         `review_orphaned` (post-merge-review-ledger reviewBlindness; orphans are ledgered first by
  *                         recordOrphanedReviews); reports the unreplayed errored ranges (`--replay-errors` work list).
+ *   postMergeReplayStopped — errored ranges whose auto-replay stopped on a repeated failure signature
+ *                         (post-merge-review-replay-stop.mts): blocking until an owner fixes the cause and replays.
  *   strayConsumers      — `merge-train-queue.mjs consume` processes whose parent does not hold the queue lock, or
  *                         reparented to init (ppid 1) for longer than the longest expected batch.
  *   jobDoneHookFailures — `<state>/job-done-hook-failures.jsonl` records (kovo-dispatch `JOB_DONE_HOOK_FAILED`: a
@@ -35,6 +37,7 @@ import {
   type ProcessRow,
 } from './merge-train-dispatch-owners.mts'
 import { type ReviewBlindness, reviewBlindness } from './post-merge-review-ledger.mts'
+import { type ReplayStop, replayStopNote, replayStops } from './post-merge-review-replay-stop.mts'
 import { recordOrphanedReviews } from './post-merge-review-writer.mts'
 
 import { DISPATCH_REJECTIONS_FILE } from './dispatch-rejection-ledger.mts'
@@ -133,6 +136,8 @@ export interface SilentFailures {
   postMergeLedgerMalformed: number
   /** POST_MERGE_REVIEW_BLIND alarm; null while the post-merge review is not blind. */
   postMergeReviewBlind: PostMergeReviewBlind | null
+  /** Errored ranges whose auto-replay stopped on a repeated failure signature (post-merge-review-replay-stop.mts). */
+  postMergeReplayStopped: ReplayStop[]
   strayConsumers: StrayConsumer[]
   jobDoneHookFailures: JobDoneHookFailure[]
   jobDoneHookFailuresMalformed: number
@@ -402,6 +407,8 @@ export function findReviewGaps(deps: SilentFailureDeps) {
     .filter(e => !covered.has(e.branch))
     .map(e => ({ branch: e.branch, sha: e.sha, landedAt: e.updatedAt, reason: e.reason ?? '' }))
   const b = reviewBlindness(records)
+  const stops = replayStops(records)
+  const replayStopped = b.errored.flatMap(r => stops.get(r.reviewId) ?? [])
   const blind: PostMergeReviewBlind | null = b.blind
     ? {
         why: b.why,
@@ -410,7 +417,7 @@ export function findReviewGaps(deps: SilentFailureDeps) {
         firstErrorAt: b.errored[0]?.outcomeAt ?? null,
       }
     : null
-  return { gaps, malformed: malformed + torn, blind }
+  return { gaps, malformed: malformed + torn, blind, replayStopped }
 }
 
 export function findStrayConsumers(deps: SilentFailureDeps): StrayConsumer[] {
@@ -434,7 +441,10 @@ export function collectSilentFailures(deps: SilentFailureDeps): SilentFailures {
   const review = findReviewGaps(deps)
   const strayConsumers = findStrayConsumers(deps)
   const hooks = readJobDoneHookFailures(deps.stateDir, deps.nowMs, deps.entries)
-  const lists = [rej.list, unownedFailed, unpushedMain, review.gaps, strayConsumers, hooks.list]
+  const lists = [
+    ...[rej.list, unownedFailed, unpushedMain, review.gaps, review.replayStopped],
+    ...[strayConsumers, hooks.list],
+  ]
   return {
     dispatchRejections: rej.list,
     dispatchRejectionsMalformed: rej.malformed,
@@ -443,6 +453,7 @@ export function collectSilentFailures(deps: SilentFailureDeps): SilentFailures {
     postMergeReviewGaps: review.gaps,
     postMergeLedgerMalformed: review.malformed,
     postMergeReviewBlind: review.blind,
+    postMergeReplayStopped: review.replayStopped,
     strayConsumers,
     jobDoneHookFailures: hooks.list,
     jobDoneHookFailuresMalformed: hooks.malformed,
@@ -501,6 +512,8 @@ export function silentFailureLines(s: SilentFailures): string[] {
         ` orphaned=${blind.orphaned}` +
         ` first=${blind.firstErrorAt ?? '-'} (replay: node scripts/check-post-merge-review.mts --replay-errors)`,
     )
+  for (const r of s.postMergeReplayStopped)
+    lines.push(`  SILENT post_merge_review_replay_stopped: ${r.reviewId} ${replayStopNote(r)}`)
   if (s.strayConsumers.length) {
     const what = s.strayConsumers.map(
       c => `pid=${c.pid} ppid=${c.ppid} age=${age(c.ageMs)} ${c.why}`,

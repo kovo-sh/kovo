@@ -39,7 +39,7 @@ import { join } from 'node:path'
 import { claudeAuthWarning } from './dispatch-claude-auth.mts'
 import { CYBER_SHADOWING_ENV, OPUS_CYBER_MODEL, loadCyberEnv } from './dispatch-cyber-env.mts'
 import type { CyberEnv } from './dispatch-cyber-env.mts'
-import { outageGate, readOutage } from './review-proxy-outage.mts'
+import { REVIEWER_OUTAGE_REASON, outageGate, readOutage } from './review-proxy-outage.mts'
 import type { OutageState } from './review-proxy-outage.mts'
 import { resolveStateDir } from './post-merge-review-ledger.mts'
 import { REMOTE_PATH_PREFIX, remoteDirExpr, remoteLayoutDir, remoteTmpExpr } from './kovo-paths.mts'
@@ -526,8 +526,7 @@ export function createReviewRouter(
   }
 }
 
-/** Reason prefix of a review whose reviewer routes answered a typed quota outage (replayable, never review_failed). */
-export const REVIEWER_OUTAGE_REASON = 'reviewer_outage'
+export { REVIEWER_OUTAGE_REASON }
 
 /**
  * Fail-closed reason when no route produced a review: every attempt + every skipped node, never an empty pass.

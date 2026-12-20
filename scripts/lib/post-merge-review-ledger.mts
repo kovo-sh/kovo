@@ -19,6 +19,8 @@
  *                                                     `review_failed`). The first three are infra classes that
  *                                                     post-merge-review-auto-replay.mts re-dispatches.
  *   review_skipped { reviewId, base, head, landed, reason } (intentional skip; covers `landed`, never a gap)
+ *   review_replay_stopped { reviewId, signature, errorAt } (two consecutive replay errors of the range shared one
+ *                                                     failure signature: auto-replay stops, post-merge-review-replay-stop)
  *   findings_filed { reviewId, base, head, ids }     (terminal settlement of a rejected async kernel review range: its
  *                                                     P0 finding rows persisted in the SAME write; that range never
  *                                                     runs again, `rangeSettled`)
@@ -67,6 +69,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
+import type { ReviewReplayStoppedRecord } from './post-merge-review-replay-stop.mts'
 import { type ReviewAttempt, foldReviewStates } from './post-merge-review-state.mts'
 import type { KernelReviewerRoute } from './kernel-review-route.mts'
 
@@ -330,6 +333,7 @@ export type LedgerRecord =
   | CloseRecord
   | ReviewEventRecord
   | ReviewSkippedRecord
+  | ReviewReplayStoppedRecord
   | P0OwnerRecord
   | P0DeferredRecord
   | P0DeferralLiftedRecord
