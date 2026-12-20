@@ -82,7 +82,10 @@ const judge = (dir: string, tip: string, run: GitRun = spawnGitRun(dir)) =>
 
 const reverted = (tip: string) => ({ kind: 'pending', tip, reason: 'reverted_on_mainline' })
 
-const TWO_FILES: ReadonlyArray<Record<string, string>> = [{ 'one.txt': 'one\n' }, { 'two.txt': 'two\n' }]
+const TWO_FILES: ReadonlyArray<Record<string, string>> = [
+  { 'one.txt': 'one\n' },
+  { 'two.txt': 'two\n' },
+]
 
 describe('a per-commit revert series undoes a multi-commit landing', () => {
   it('merge landing: git revert c2 c1 is reverted_on_mainline', () => {
@@ -197,7 +200,10 @@ describe("the dispatcher's --after-branch gate stays parked behind a series-reve
     const r = landingRepo(TWO_FILES)
     mergeNoFf(r.dir)
     revertEach(r.dir, r.commits[1]!, r.commits[0]!)
-    assert.match(await gate(r.dir, registeredAt), new RegExp(`branch:${BRANCH}\\(.*reverted_on_mainline`))
+    assert.match(
+      await gate(r.dir, registeredAt),
+      new RegExp(`branch:${BRANCH}\\(.*reverted_on_mainline`),
+    )
   })
 })
 

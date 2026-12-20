@@ -343,15 +343,20 @@ const isLiteralText = (
 const isFunctionInit = (e: ts.Expression | undefined): boolean =>
   e !== undefined && (ts.isArrowFunction(e) || ts.isFunctionExpression(e))
 
-/** The nearest named function-like declaration enclosing `n` (a function, method, or function-valued binding). */
+/** `p`'s name when it is a function-like declaration (a function, method, or function-valued binding), else null. */
+function functionName(p: ts.Node): ts.PropertyName | ts.BindingName | null {
+  if (ts.isFunctionDeclaration(p)) return p.name ?? null
+  if (ts.isMethodDeclaration(p)) return p.name
+  if ((ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p)) && isFunctionInit(p.initializer))
+    return p.name
+  return null
+}
+
+/** The nearest named function-like declaration enclosing `n`. */
 function scopeOf(n: ts.Node): string {
   for (let p: ts.Node | undefined = n.parent; p; p = p.parent) {
-    const named =
-      ts.isFunctionDeclaration(p) ||
-      ts.isMethodDeclaration(p) ||
-      ((ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p)) && isFunctionInit(p.initializer))
-    if (named && p.name !== undefined && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)))
-      return p.name.text
+    const name = functionName(p)
+    if (name !== null && (ts.isIdentifier(name) || ts.isStringLiteral(name))) return name.text
   }
   return TOP
 }
