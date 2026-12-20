@@ -154,7 +154,9 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
 })
 
 test('SIGUSR2 writes one structured diagnostic to stderr and the process keeps running', async t => {
-  const moduleUrl = pathToFileURL(resolve(import.meta.dirname, '../scripts/lib/cli-signal-report.ts')).href
+  const moduleUrl = pathToFileURL(
+    resolve(import.meta.dirname, '../scripts/lib/cli-signal-report.ts'),
+  ).href
   // The real handler on the real stderr; a later listener proves the process outlives the signal it just handled.
   const script = `import { installCliSignalReport } from ${JSON.stringify(moduleUrl)}
 const state = { runId: 'run-diag-1', stage: 'scan', runPhase: 'investigation', runStatus: 'running' }
@@ -174,7 +176,10 @@ process.kill(process.pid, 'SIGUSR2')`
   assert.match(res.stdout, /alive-after-signal/)
   const lines = res.stderr.split('\n').filter(l => l.startsWith('[kovo] diagnostic '))
   assert.equal(lines.length, 1)
-  const snapshot = JSON.parse(lines[0]!.slice('[kovo] diagnostic '.length)) as Record<string, unknown>
+  const snapshot = JSON.parse(lines[0]!.slice('[kovo] diagnostic '.length)) as Record<
+    string,
+    unknown
+  >
   assert.equal(snapshot.kind, 'kovo.cli.diagnostic')
   assert.equal(snapshot.signal, 'SIGUSR2')
   assert.equal(snapshot.runId, 'run-diag-1')
