@@ -382,7 +382,8 @@ describe('3. citations resolve only at the pinned intake commit', () => {
       'verified',
     )
     assert.equal(verdictOf(pin, { path: 'src/keys.js', startLine: 2, endLine: 2 }), 'prose_only')
-    assert.equal(verdictOf(pin, { path: 'src/keys.js', startLine: 2, endLine: 3 }), 'prose_only')
+    // A leading `//` comment above a live statement verifies: one executable line suffices.
+    assert.equal(verdictOf(pin, { path: 'src/keys.js', startLine: 2, endLine: 3 }), 'verified')
     assert.equal(verdictOf(pin, { path: 'README.md', startLine: 2, endLine: 2 }), 'prose_only')
     assert.equal(verdictOf(pin, { path: 'src/keys.js', startLine: 6, endLine: 6 }), 'prose_only')
     // Dirty tree: the comment becomes code and an untracked file appears; only committed source counts.
@@ -417,6 +418,57 @@ describe('3. citations resolve only at the pinned intake commit', () => {
     )
     for (const path of ['../etc/passwd', '/etc/passwd', 'src/../src/keys.js', 'src\\keys.js', ''])
       assert.equal(verdictOf(pin, { path, startLine: 1, endLine: 1 }), 'path_escape', path)
+  })
+
+  test('multi-line spans verify when any cited line is executable; pure comment/prose/text-block spans fail closed', t => {
+    const repo = gitRepo(t, {
+      'src/query.ts': [
+        '/*',
+        ' * Tenant scoping helpers.',
+        ' */',
+        '// every read is scoped to the caller tenant',
+        '// (see the policy doc)',
+        'export function listItems(db, user) {',
+        '  // scope by tenant',
+        '  const rows = db.select("items") /* tenant filter */',
+        '    .where({ tenantId: user.tenantId })',
+        '  return rows',
+        '}',
+        '',
+      ].join('\n'),
+      'src/Rules.java': [
+        'class Rules {',
+        '  // owners only:',
+        '  // members are denied',
+        '  void init() { rule("rotate", Role.OWNER); }',
+        '}',
+        '',
+      ].join('\n'),
+      'src/Resource.java': [
+        'class Resource {',
+        '  @Operation(description = """',
+        '      Only owners may rotate keys.',
+        '      Members get 403.',
+        '      """)',
+        '  public void rotate() { guard.requireOwner(); svc.rotate(); }',
+        '}',
+        '',
+      ].join('\n'),
+      'README.md': '# Keys\nOnly owners may rotate keys.\n',
+    })
+    const pin = pinned(repo)
+    assert.equal(verdictOf(pin, { path: 'src/query.ts', startLine: 1, endLine: 5 }), 'prose_only')
+    assert.equal(verdictOf(pin, { path: 'src/query.ts', startLine: 6, endLine: 11 }), 'verified')
+    assert.equal(verdictOf(pin, { path: 'src/Rules.java', startLine: 2, endLine: 4 }), 'verified')
+    assert.equal(
+      verdictOf(pin, { path: 'src/Resource.java', startLine: 2, endLine: 6 }),
+      'verified',
+    )
+    assert.equal(
+      verdictOf(pin, { path: 'src/Resource.java', startLine: 3, endLine: 4 }),
+      'prose_only',
+    )
+    assert.equal(verdictOf(pin, { path: 'README.md', startLine: 1, endLine: 2 }), 'prose_only')
   })
 })
 
