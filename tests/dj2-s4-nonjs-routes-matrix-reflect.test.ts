@@ -147,6 +147,35 @@ describe('(b) role-partitioned status_split demotion', () => {
     )
     assert.equal(h.counters['route_ledger.status_split_role_partitioned'], undefined)
   })
+
+  it('a later same-role sighting that breaks a held role partition posts the lead in any arrival order', () => {
+    const path = '/api/projects/1'
+    const orders = [
+      [
+        [ex('adminA', 'GET', path, 200), ex('memberA', 'GET', path, 403)],
+        [ex('memberB', 'GET', path, 200)],
+      ],
+      [
+        [ex('memberB', 'GET', path, 200), ex('memberA', 'GET', path, 403)],
+        [ex('adminA', 'GET', path, 200)],
+      ],
+      [
+        [
+          ex('adminA', 'GET', path, 200),
+          ex('memberA', 'GET', path, 403),
+          ex('memberB', 'GET', path, 200),
+        ],
+      ],
+    ]
+    for (const folds of orders) {
+      const h = ledger()
+      for (const exchanges of folds) h.fold(exchanges)
+      assert.deepEqual(
+        h.leads.map(l => `${l.kind} ${l.method} ${l.pathTemplate}`),
+        ['status_split GET /api/projects/:id'],
+      )
+    }
+  })
 })
 
 describe('(c) live doctrine cues', () => {
