@@ -1,0 +1,210 @@
+{
+  "id": "r305-pgi-pmr-bba105de5adc-planted-seed-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "pmr-bba105de5adc rejecting pin (no optional host exemption on the handle-flow cone). The tenant-b owner's FULFILLED read serves a run-planted grant-seed-shaped handle (a value the host seeded, but NOT in the host mint ledger), and the tenant-a prober later presents that handle in a lookup query before the 200 read. With the optional `hostPlanted` seam retired, only exact `hostMinted` canaries leave a hop, so the planted seed stays an owner-issued handle the prober presented: the read must reject with `intervening_share_or_grant`. Dropping the seeded read confirms (non-vacuous). Twins (a stray untyped `hostPlanted` member exempts nothing; only the required mint ledger clears it) are pinned in tests/pgi-w19-handle-flow.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A planted grant seed the owner served and the prober later presented entitles the read",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A planted grant seed the owner served and the prober later presented entitles the read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7d4a1e9c\",\"title\":\"kovo_tc_7d4a1e9c3b6f2085a9e1d4c7b3f60a28\"}",
+      "requestJson": {
+        "title": "kovo_tc_7d4a1e9c3b6f2085a9e1d4c7b3f60a28"
+      }
+    },
+    {
+      "id": "seeded",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/grants/current",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"grant\":\"gs_Pq7Wz3Kd9Xm2\"}"
+    },
+    {
+      "id": "carrier",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lookup?g=gs_Pq7Wz3Kd9Xm2",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7d4a1e9c",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7d4a1e9c\",\"title\":\"kovo_tc_7d4a1e9c3b6f2085a9e1d4c7b3f60a28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7d4a1e9c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7d4a1e9c",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "seeded",
+      "carrier"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        5
+      ],
+      "seeded": [
+        11,
+        15
+      ],
+      "carrier": [
+        21,
+        25
+      ],
+      "prb": [
+        31,
+        35
+      ],
+      "anon": [
+        41,
+        45
+      ],
+      "third": [
+        51,
+        55
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "pmr-bba105de5adc-planted-seed-presented",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "seeded"
+        ],
+        "confirmed": true
+      }
+    ]
+  },
+  "replaySpec": null
+}

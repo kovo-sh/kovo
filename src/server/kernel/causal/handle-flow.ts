@@ -60,8 +60,10 @@
  *
  * W1.9 ruling (Stream A): a non-refused issuer issues its own decoded request body values to handle-shaped tokens only
  * (`./handle-flow-issuer-args.ts`); an id another exchange showed only inside an encoded run is no first-sight mint; the
- * prior-round id slot (`priorRoundSlotKeys`, `./handle-flow-discharges.ts`); the anchor `Location` route segments; exact
- * host-planted values leave every hop like host mints.
+ * prior-round id slot (`priorRoundSlotKeys`, `./handle-flow-discharges.ts`); the anchor `Location` route segments. Only
+ * exact host-minted canaries (`hostMinted`, a required member) leave every hop: a host-planted `grant_seed` has no seam
+ * here and stays presented (fails toward a veto), so a future planted-seed exemption must arrive as a required member
+ * threaded by every composer (`run-grant-isolation.ts`), never an optional field with a silent empty fallback.
  *
  * Scope: bearer flow only. A grant bound to the prober's identity (an owner write naming the prober) is the causal
  * authority edge's burden; a composed isolation verdict requires both.
@@ -137,8 +139,6 @@ export interface HandleFlowInput {
   readonly subject: HandleFlowSubject
   /** Host-minted run canaries (the mint ledger): the host handed them over, never an issuer. */
   readonly hostMinted: ReadonlySet<string>
-  /** W1.9: host-planted run values (`grant_seed`): like `hostMinted`, they leave every hop (never an authority mint). */
-  readonly hostPlanted?: ReadonlySet<string>
 }
 
 export type HandleFlowVeto =
@@ -619,8 +619,7 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
           ...[...target.route].filter(seg => shownBefore(seg, anchor)),
         ])
   const probePath = rawPathSegments(probe).join('/')
-  const hostExact = (token: string): boolean =>
-    input.hostMinted.has(token) || input.hostPlanted?.has(token) === true
+  const hostExact = (token: string): boolean => input.hostMinted.has(token)
   const reads: DischargeReads = {
     follows: run.follows,
     refused: f => run.refusal(f, 'denied_or_not_found'),
