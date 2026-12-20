@@ -82,6 +82,14 @@ const HOST_AUTO_BROKERED_ARMS: Readonly<Record<TenancyHopMode, readonly HostAuto
   write: [
     ATTACKER_BASELINE,
     {
+      code: 'owner_baseline_reread',
+      placement: 'pre_probe',
+      role: 'untagged',
+      premise:
+        'a canary-less write round whose owner created nothing in-round and read the entity exactly once ' +
+        '(GET / HEAD beforeRead): that read replayed before the controls',
+    },
+    {
       code: 'control_first_anon',
       placement: 'pre_probe',
       role: 'anon',

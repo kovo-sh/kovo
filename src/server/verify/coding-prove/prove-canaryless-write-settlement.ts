@@ -26,9 +26,10 @@
  * only), for a probe that carries ONE 128-bit host delta mint or none (a mint-free write arms K6's small-domain
  * transition): the kernel's `host_planted` entity custody then judges the owner's earliest read as the entity anchor,
  * so the owner needs a SECOND (baseline) read before the probe (`planted_row_reread_missing`), and a small-domain
- * write a third (the stability re-read). DJ2-S5: when the anchor is the owner's only tagged read, the baseline is the
- * owner's latest pre-probe re-read of the anchor's exact request (the host's CONTROL_FIRST `post_control_reread`), so a
- * compact script never repeats the owner GET by hand; none stays `planted_row_reread_missing`.
+ * write a third (the stability re-read). DJ2-S5 / DJ-3 S2: when the anchor is the owner's only tagged read, the baseline
+ * is a host-recorded pre-probe re-read of the anchor's exact request (the host's CONTROL_FIRST `owner_baseline_reread`
+ * and `post_control_reread`), so a compact script never repeats the owner GET by hand (`plantedReReadOf`, mint-aware);
+ * none stays `planted_row_reread_missing`.
  * A round that minted an owner canary which never bound still settles here on such a planted anchor (the planted row,
  * not the unbound mint, is the owner object), and only then.
  * Here a typed-delta arm confirms ALONE (no legacy canary kernel behind it), so it must bind the entity's own tenant:
@@ -42,8 +43,8 @@ import {
   armCausalTenancyDelta,
   evaluateCausalProofWithKis,
   probeDeltaMint,
-  seededCreateOf,
 } from './prove-causal-authz-settlement.ts'
+import { seededCreateOf } from './prove-causal-seed-anchor.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import { anonControlOf } from './prove-cross-tenant-control-planner.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
@@ -131,7 +132,12 @@ export async function settleCanarylessCausalWrite(
   const readback = brokered.afterRead ?? reads.afterRead
   const baseline =
     planted && reads.beforeRead?.exchangeId === create.exchangeId
-      ? plantedReReadOf(state.exchanges, create, probe)
+      ? plantedReReadOf(
+          state.exchanges,
+          create,
+          probe,
+          probeDeltaMint(state.deltaMints.values(), probe),
+        )
       : reads.beforeRead
   if (reads.beforeRead === undefined || readback === undefined)
     return unarmed('owner_readback_missing')
@@ -180,17 +186,22 @@ export async function settleCanarylessCausalWrite(
 }
 
 /**
- * DJ2-S5: the baseline of a planted anchor that is the owner's only tagged read: the owner's latest pre-probe re-read
- * of the anchor's exact request (the host's CONTROL_FIRST `post_control_reread`, or an untagged script re-read), so a
- * compact script never repeats the owner GET by hand. None: `undefined` (`planted_row_reread_missing`, fail closed).
- * The host only cites the recorded hop; the kernel's `host_planted` custody judges the anchor < baseline order.
+ * DJ2-S5 / DJ-3 S2: the baseline of a planted anchor that is the owner's only tagged read, among the owner's pre-probe
+ * re-reads of the anchor's exact request (the host's CONTROL_FIRST `owner_baseline_reread` / `post_control_reread`, or
+ * untagged script re-reads), mint-aware:
+ *  - a probe carrying a host delta mint (or an ambiguous one, which arming refuses) needs only a baseline: the latest;
+ *  - a mint-free probe arms K6's small-domain transition, whose stability re-read is the owner's latest repeat strictly
+ *    AFTER the baseline: the baseline is the second-latest, so the latest stays the stability re-read.
+ * None: `undefined` (`planted_row_reread_missing`, fail closed). The host only cites recorded hops; the kernel's
+ * `host_planted` custody judges the anchor < baseline < stability order.
  */
 function plantedReReadOf(
   exchanges: readonly RecordedProveExchange[],
   anchor: RecordedProveExchange,
   probe: RecordedProveExchange,
+  mint: ReturnType<typeof probeDeltaMint>,
 ): RecordedProveExchange | undefined {
-  return exchanges.findLast(
+  const reReads = exchanges.filter(
     e =>
       e.seq > anchor.seq &&
       e.seq < probe.seq &&
@@ -200,6 +211,7 @@ function plantedReReadOf(
       e.pathAndQuery === anchor.pathAndQuery &&
       (e.requestBody ?? '') === (anchor.requestBody ?? ''),
   )
+  return reReads.at(mint === null ? -2 : -1)
 }
 
 /** A round's entity anchor: the owner's setup, a seeded / planted owner read (`planted`: host DB custody only). */
