@@ -375,8 +375,10 @@ describe('W1.9 item 3: trailing-slash Location route segments (wave2c-location-s
       responseHeaders: { 'content-type': 'text/html' },
       responseBody: `<html><body><input name="title" value="${CANARY}"></body></html>`,
     })
-    const v = (before: readonly RawFactExchangeInput[], after: readonly RawFactExchangeInput[] = []) =>
-      kind(flow([...before, create(cap), ...after, reader], { probedObjectIds: ['3'] }))
+    const v = (
+      before: readonly RawFactExchangeInput[],
+      after: readonly RawFactExchangeInput[] = [],
+    ) => kind(flow([...before, create(cap), ...after, reader], { probedObjectIds: ['3'] }))
     // Clean twin: only the prober's own earlier read served the slug, so the route credit holds.
     assert.equal(v([ownSlug]), 'clear')
     // Mixed provenance: the owner also served it before the anchor, or between the anchor and the probe.
