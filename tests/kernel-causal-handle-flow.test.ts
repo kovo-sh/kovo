@@ -73,7 +73,7 @@ function hop(
     ...(unstamped ? {} : { sentOrder: seq * 4, doneOrder: seq * 4 + 1 }),
     origin: ORIGIN,
     method: 'GET',
-    pathAndQuery: '/api/docs/13',
+    pathAndQuery: '/api/docs/1307',
     status: 200,
     requestHeaders: ACCEPT,
     responseHeaders: JSON_HEADERS,
@@ -163,6 +163,7 @@ function flow(
     vault,
     unstampedAxis: opts.unstampedAxis ?? 'none',
     subject: { anchor, probedObjectIds: new Set(opts.probedObjectIds ?? []) },
+    hostMinted: new Set(),
   }
   return traceCausalHandleFlow(input)
 }
@@ -262,7 +263,7 @@ describe('handle-flow cone: B1 run-axis order', () => {
   const issuer = (seq: number, over: Parameters<typeof hop>[2] = {}) =>
     victimHop('issuer', seq, {
       pathAndQuery: '/api/loans',
-      responseBody: '{"items":[{"id":13}]}',
+      responseBody: '{"items":[{"id":1307}]}',
       ...over,
     })
 
@@ -324,11 +325,11 @@ describe('handle-flow cone: principal-state edge (all methods)', () => {
     ]) {
       const share = victimHop('share', 0, {
         method: 'POST',
-        pathAndQuery: '/timesheet/13/share',
+        pathAndQuery: '/timesheet/1307/share',
         responseHeaders: { 'content-type': 'text/html' },
         responseBody: body,
       })
-      const probe = proberHop('probe', 1, { pathAndQuery: '/api/docs/13?code=inv_8k2p9q' })
+      const probe = proberHop('probe', 1, { pathAndQuery: '/api/docs/1307?code=inv_8k2p9q' })
       assert.equal(vetoKind(flow([share, probe, controlHop('control', 2)])), 'issued_handle', body)
     }
   })
@@ -348,7 +349,7 @@ describe('handle-flow cone: per-persona pre_run_vault carriers and blind issuers
       [{ name: 'sid', h: 'h-bbb2' }],
     ),
   })
-  const path = '/en/timesheet/13/edit'
+  const path = '/en/timesheet/1307/edit'
   const control = controlHop('control', 2, { pathAndQuery: path })
 
   it('a vault-only cookie and a control-ablated path clear past a truncated sibling page', () => {
@@ -422,7 +423,7 @@ describe('handle-flow cone: per-persona pre_run_vault carriers and blind issuers
 describe('handle-flow cone: control-ablated token invariant and clean denials', () => {
   const issuer = victimHop('issuer', 0, {
     pathAndQuery: '/api/loans',
-    responseBody: '{"items":[{"id":13}]}',
+    responseBody: '{"items":[{"id":1307}]}',
   })
   const probe = proberHop('probe', 2)
 
@@ -434,7 +435,7 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
     const early = controlHop('control', 0, { sentOrder: 0, doneOrder: 1 })
     const late = victimHop('issuer', 1, {
       pathAndQuery: '/api/loans',
-      responseBody: '{"items":[{"id":13}]}',
+      responseBody: '{"items":[{"id":1307}]}',
     })
     assert.equal(vetoKind(flow([early, late, probe])), 'issued_handle')
     const victimControl = controlHop('control', 1, { tenant: 'tenant-b' })
@@ -446,7 +447,7 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
   it('one control must cover the whole match: two controls each covering one value never discharge', () => {
     const both = victimHop('issuer', 0, {
       pathAndQuery: '/api/loans',
-      responseBody: '{"items":[{"id":13,"pin":"4821"}]}',
+      responseBody: '{"items":[{"id":1307,"pin":"4821"}]}',
     })
     const pinned = proberHop('probe', 3, {
       requestHeaders: { ...ACCEPT, cookie: 'sid=aaa', 'x-share-pin': '4821' },
@@ -457,7 +458,7 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
       requestHeaders: { ...ACCEPT, cookie: 'sid=ccc', 'x-share-pin': '4821' },
     })
     const v = flow([both, pathOnly, pinOnly, pinned])
-    assert.equal(v.kind === 'veto' && v.veto.kind === 'issued_handle' && v.veto.token.token, '13')
+    assert.equal(v.kind === 'veto' && v.veto.kind === 'issued_handle' && v.veto.token.token, '1307')
     const whole = controlHop('c3', 2, {
       requestHeaders: { ...ACCEPT, cookie: 'sid=ccc', 'x-share-pin': '4821' },
     })
@@ -467,12 +468,12 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
   it('a clean denial issuer hands nothing over; a denial that sets a cookie still issues', () => {
     const denied = victimHop('issuer', 0, {
       status: 403,
-      responseBody: '{"error":"forbidden","id":13}',
+      responseBody: '{"error":"forbidden","id":1307}',
     })
     assert.equal(vetoKind(flow([denied, probe])), 'clear')
     const cookieDenial = victimHop('issuer', 0, {
       status: 403,
-      responseHeaders: { ...JSON_HEADERS, 'set-cookie': 'tok=13; Path=/' },
+      responseHeaders: { ...JSON_HEADERS, 'set-cookie': 'tok=1307; Path=/' },
       responseBody: '{"error":"forbidden"}',
     })
     assert.equal(vetoKind(flow([cookieDenial, probe])), 'issued_handle')
@@ -487,6 +488,7 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
       vault: VAULT,
       unstampedAxis: 'none',
       subject: { anchor: all[0]!, probedObjectIds: new Set() },
+      hostMinted: new Set(),
     })
     assert.deepEqual(v, { kind: 'veto', veto: { kind: 'unsealed' } })
   })
@@ -527,36 +529,36 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
     // W1.7: the probe itself never orders by fact-log sequence (a raced run-wide issuer may have reached it).
     const probeFirst = [
       bare('probe', 1, { unstamped: true }),
-      issuer('late', 2, '{"t":"13"}', { unstamped: true }),
+      issuer('late', 2, '{"t":"1307"}', { unstamped: true }),
     ]
     assert.equal(vetoKind(flow(probeFirst, 'probe', VAULT, SINGLE)), 'issued_handle')
   })
 
   it('R2: the probe bound id the anchor carries and the anchor path prefix leave the presented tokens', () => {
-    const anchor = issuer('anchor', 1, '{"id":13}', { method: 'POST', pathAndQuery: '/api/docs' })
+    const anchor = issuer('anchor', 1, '{"id":1307}', { method: 'POST', pathAndQuery: '/api/docs' })
     const run = [anchor, bare('probe', 3)]
-    const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
+    const subject = { anchorId: 'anchor', probedObjectIds: ['1307'] }
     assert.equal(vetoKind(flow(run)), 'issued_handle')
     assert.equal(vetoKind(flow(run, 'probe', VAULT, subject)), 'clear')
     // Never a credential plane: the same id on a non-vault cookie still matches the anchor.
-    const cookie = [anchor, bare('probe', 3, { requestHeaders: { cookie: 'sid=aaa; pref=13' } })]
+    const cookie = [anchor, bare('probe', 3, { requestHeaders: { cookie: 'sid=aaa; pref=1307' } })]
     assert.equal(vetoKind(flow(cookie, 'probe', VAULT, subject)), 'issued_handle')
   })
 
   it('R2: a cone hop drops only the path segments byte-matching the anchor request path prefix', () => {
-    const anchor = issuer('anchor', 1, '{"id":13}', { pathAndQuery: '/api/docs/13' })
-    const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
-    const act = bare('act', 2, { pathAndQuery: '/api/docs/13/setpublic' })
+    const anchor = issuer('anchor', 1, '{"id":1307}', { pathAndQuery: '/api/docs/1307' })
+    const subject = { anchorId: 'anchor', probedObjectIds: ['1307'] }
+    const act = bare('act', 2, { pathAndQuery: '/api/docs/1307/setpublic' })
     assert.equal(vetoKind(flow([anchor, act, bare('probe', 3)], 'probe', VAULT, subject)), 'clear')
     // Twins: the prefix diverges before the id, or the hop rides another origin.
-    const shifted = bare('act', 2, { pathAndQuery: '/api/v2/docs/13/setpublic' })
+    const shifted = bare('act', 2, { pathAndQuery: '/api/v2/docs/1307/setpublic' })
     assert.equal(
       vetoKind(flow([anchor, shifted, bare('probe', 3)], 'probe', VAULT, subject)),
       'issued_handle',
     )
     const foreign = bare('act', 2, {
       origin: 'http://127.0.0.1:4200',
-      pathAndQuery: '/api/docs/13/setpublic',
+      pathAndQuery: '/api/docs/1307/setpublic',
     })
     assert.equal(
       vetoKind(flow([anchor, foreign, bare('probe', 3)], 'probe', VAULT, subject)),
@@ -569,7 +571,7 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
     const run = [
       early,
       issuer('issuer', 2, `{"t":"${TOK}"}`),
-      bare('probe', 3, { pathAndQuery: `/api/docs/13?t=${TOK}` }),
+      bare('probe', 3, { pathAndQuery: `/api/docs/1307?t=${TOK}` }),
     ]
     assert.equal(vetoKind(flow(run)), 'clear')
     // A credential-less anonymous hop's earlier presentation counts too.
@@ -586,7 +588,7 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
 
   it('R4: raw markup is not an issued value (an attribute name matches nothing once decoded)', () => {
     const html = { responseHeaders: { 'content-type': 'text/html' } }
-    const probe = bare('probe', 2, { pathAndQuery: `/api/docs/13?t=${TOK}` })
+    const probe = bare('probe', 2, { pathAndQuery: `/api/docs/1307?t=${TOK}` })
     assert.equal(
       vetoKind(flow([issuer('issuer', 1, `<div ${TOK}="1">x</div>`, html), probe])),
       'clear',
@@ -610,12 +612,12 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
     })
     // Presented as a field name only: matched against decoded values (the control name is a key).
     assert.equal(
-      vetoKind(flow([form, bare('probe', 2, { pathAndQuery: `/api/docs/13?${TOK}=1` })])),
+      vetoKind(flow([form, bare('probe', 2, { pathAndQuery: `/api/docs/1307?${TOK}=1` })])),
       'clear',
     )
     // Presented as a value: every decoded value and key matches.
     assert.equal(
-      vetoKind(flow([form, bare('probe', 2, { pathAndQuery: `/api/docs/13?q=${TOK}` })])),
+      vetoKind(flow([form, bare('probe', 2, { pathAndQuery: `/api/docs/1307?q=${TOK}` })])),
       'issued_handle',
     )
   })
@@ -632,7 +634,7 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
     assert.equal(vetoKind(flow([iss, viaAuth])), 'clear')
     // Twin: the same value on a query plane splits into runs and matches.
     assert.equal(
-      vetoKind(flow([iss, bare('probe', 2, { pathAndQuery: `/api/docs/13?pref=abc.def:${TOK}` })])),
+      vetoKind(flow([iss, bare('probe', 2, { pathAndQuery: `/api/docs/1307?pref=abc.def:${TOK}` })])),
       'issued_handle',
     )
   })
@@ -642,10 +644,10 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
     const probe = bare('probe', 3, { requestHeaders: { ...COOKIE, 'x-code': TOK } })
     assert.equal(vetoKind(flow([pub, issuer('issuer', 2, `{"code":"${TOK}"}`), probe])), 'clear')
     // W1.7 R7′: on a request-target plane the public read must also have linked the hop's exact target.
-    const query = bare('probe', 3, { pathAndQuery: `/api/docs/13?t=${TOK}` })
+    const query = bare('probe', 3, { pathAndQuery: `/api/docs/1307?t=${TOK}` })
     const run = (p: RawFactExchangeInput) => [p, issuer('issuer', 2, `{"code":"${TOK}"}`), query]
     assert.equal(vetoKind(flow(run(pub))), 'issued_handle')
-    const linked = `{"code":"${TOK}","href":"/api/docs/13?t=${TOK}"}`
+    const linked = `{"code":"${TOK}","href":"/api/docs/1307?t=${TOK}"}`
     assert.equal(vetoKind(flow(run({ ...pub, responseBody: linked }))), 'clear')
     // Twins: an authenticated issuer acted first, or the anonymous response was cut.
     const first = [
@@ -722,7 +724,7 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
       responseHeaders: { 'content-type': 'application/json; charset=utf-8' },
     })
     const probe = bare('probe', 3, {
-      pathAndQuery: '/api/docs/13',
+      pathAndQuery: '/api/docs/1307',
       requestHeaders: { ...COOKIE, accept: 'application/json', 'x-share-pin': '4821' },
     })
     const v = flow([pins, probe])
@@ -811,18 +813,18 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
     const anchor = issuer(
       'anchor',
       1,
-      '{"id":13,"share":"/s/qwertyzx","invite":"/invites/inv_8k2p9q/accept"}',
+      '{"id":1307,"share":"/s/qwertyzx","invite":"/invites/inv_8k2p9q/accept"}',
       {
         method: 'POST',
         pathAndQuery: '/api/v2/docs',
         status: 201,
       },
     )
-    const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
-    for (const path of ['/s/qwertyzx', '/invites/inv_8k2p9q/accept', '/api/v2/docs/13/setpublic']) {
+    const subject = { anchorId: 'anchor', probedObjectIds: ['1307'] }
+    for (const path of ['/s/qwertyzx', '/invites/inv_8k2p9q/accept', '/api/v2/docs/1307/setpublic']) {
       const act = bare('act', 2, { pathAndQuery: path })
       const v = flow(
-        [anchor, act, bare('probe', 3, { pathAndQuery: '/api/v2/docs/13' })],
+        [anchor, act, bare('probe', 3, { pathAndQuery: '/api/v2/docs/1307' })],
         'probe',
         VAULT,
         subject,
@@ -833,13 +835,13 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
 
   it('R2 b′: a keyed parent code redeemed on a non-probe cone hop stays presented and vetoes', () => {
     // The anchor is addressed under a capability-keyed parent whose key its response also issues as a join code.
-    const anchor = issuer('anchor', 1, '{"id":13,"joinCode":"jc_k7q2m9x4"}', {
+    const anchor = issuer('anchor', 1, '{"id":1307,"joinCode":"jc_k7q2m9x4"}', {
       method: 'POST',
       pathAndQuery: '/api/groups/jc_k7q2m9x4/docs',
       status: 201,
     })
-    const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
-    const probe = bare('probe', 3, { pathAndQuery: '/api/groups/jc_k7q2m9x4/docs/13' })
+    const subject = { anchorId: 'anchor', probedObjectIds: ['1307'] }
+    const probe = bare('probe', 3, { pathAndQuery: '/api/groups/jc_k7q2m9x4/docs/1307' })
     for (const path of [
       '/join/jc_k7q2m9x4',
       '/invites/jc_k7q2m9x4/accept',
