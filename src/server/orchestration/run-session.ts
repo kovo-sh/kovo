@@ -89,10 +89,7 @@ import {
   discoverKovoLabDbConnections,
   type KovoLabDbScope,
 } from '../runtime/lab/lab-db-scope-kovo.ts'
-import {
-  bindLabDbSnapshotPort,
-  labDbSnapshotScopeFromEnv,
-} from '../runtime/lab/lab-db-snapshot-binding.ts'
+import { bindLabDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
 import { isAttachableOrigin } from '../runtime/lab/target-log-reader.ts'
 import { OOB_DIRECT_TARGET, type OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
 import { backfillRoleDenialLedgerFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
@@ -156,8 +153,8 @@ export function runFsSentinelBinding(mount: LabFsSentinelMount | undefined): Sea
 }
 
 /**
- * DJ-DBDIFF: a live run's lab DB row snapshot port: the containers its LabRunner booted (`kovo_lab`), else a launcher's
- * `KOVO_LAB_DB_SNAPSHOT_MAP` scope, else an attachable loopback target's compose project; none -> `unavailable`.
+ * DJ-DBDIFF: a live run's lab DB row snapshot port: the containers its LabRunner booted (`kovo_lab`), else an
+ * attachable loopback target's compose project; none -> `unavailable`.
  */
 function runDbSnapshotBinding(
   lab: ReturnType<NonNullable<ReturnType<typeof peekSharedLabRunner>>['oobPeerTopologyFor']>,
@@ -168,8 +165,9 @@ function runDbSnapshotBinding(
   const scope: KovoLabDbScope | null =
     lab !== undefined
       ? { kind: 'kovo_lab', runId }
-      : (labDbSnapshotScopeFromEnv(env, origin) ??
-        (isAttachableOrigin(origin) ? { kind: 'attach_origin', origin } : null))
+      : isAttachableOrigin(origin)
+        ? { kind: 'attach_origin', origin }
+        : null
   if (scope === null) return { kind: 'unavailable', reason: 'run_no_lab_db' }
   const exec: DbPlantExecutor = { run: (argv, signal) => runEngineArgv(argv, signal, 'lab', env) }
   return bindLabDbSnapshotPort({
