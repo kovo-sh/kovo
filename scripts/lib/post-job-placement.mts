@@ -720,6 +720,8 @@ const sessionPort = (c: Ctx): RemoteSessionPort => ({
   jobKind: POST_JOB_KIND.session,
   scheduler: args => scheduler(c, args),
   git: (cwd, args) => git(c, cwd, args),
+  env: c.env,
+  say: c.say,
 })
 
 /**

@@ -4,7 +4,9 @@
  * into the session's own spawnSync-shaped result) and the pull-back of its commits onto agents/<stream>. A leaf:
  * post-job-placement.mts imports it through `RemoteSessionPort`, never the reverse.
  */
+import { randomBytes } from 'node:crypto'
 import { KOVO_TMPDIR_SHELL_PRELUDE } from './kovo-tmpdir.mjs'
+import { deleteBranchAt } from './merge-infra-git.mts'
 import { CANONICAL_LAYOUT } from './pool-registry.mts'
 
 /** A spawnSync-shaped run result (`null` status = killed by a signal / spawn error). */
@@ -104,6 +106,10 @@ export interface RemoteSessionPort {
   /** `node <dispatcher pool-scheduler.mjs> ...args`. */
   readonly scheduler: (args: readonly string[]) => SpawnResult
   readonly git: (cwd: string, args: readonly string[]) => { ok: boolean; out: string; err: string }
+  /** The env the scratch-ref CAS delete runs git with (merge-infra-git `trainGit`). */
+  readonly env: Record<string, string | undefined>
+  /** One operator log line (a kept scratch ref after a CAS miss). */
+  readonly say: (line: string) => void
 }
 /** The job-done fields a session reads (post-job-placement `PostJobRef`). */
 interface SessionJob {
@@ -114,7 +120,11 @@ interface SessionJob {
 /** `fellBack`: the remote was unreachable before anything ran (the caller decides the fallback). */
 type RemoteSession = { readonly fellBack: string } | { readonly result: SpawnResult }
 
-/** Fast-forward agents/<stream> (checked out in the local worktree) onto the pulled-back sha; null = done. */
+/**
+ * Fast-forward agents/<stream> (checked out in the local worktree) onto the pulled-back sha; null = done. The run's own
+ * scratch ref is removed only while it still points at the fetched `sha` (compare-and-swap): a moved ref or a faulted
+ * delete keeps it and logs one line, and a failed fast-forward keeps it as the recovery ref the error names.
+ */
 function fastForwardPulled(
   job: SessionJob,
   sha: string,
@@ -123,13 +133,24 @@ function fastForwardPulled(
 ): string | null {
   const on = port.git(job.localWorktree, ['symbolic-ref', '-q', 'HEAD'])
   if (on.out !== `refs/heads/${job.branch}`)
-    return `worktree ${job.localWorktree} is not on ${job.branch}`
+    return `worktree ${job.localWorktree} is not on ${job.branch} (kept on ${scratch})`
   const ff = port.git(job.localWorktree, ['merge', '--ff-only', '--quiet', sha])
   if (!ff.ok)
     return `git merge --ff-only ${sha.slice(0, 12)}: ${ff.err.split('\n').pop()} (kept on ${scratch})`
-  port.git(port.repoRoot, ['branch', '-D', scratch])
+  const del = deleteBranchAt(port.repoRoot, scratch, sha, port.env)
+  if (del.kind === 'moved')
+    port.say(`[kovo-dispatch] POST_JOB_SCRATCH_KEPT ref=${scratch} moved=${del.tip.slice(0, 12)} fetched=${sha.slice(0, 12)}`)
+  else if (del.kind === 'infra_fault')
+    port.say(`[kovo-dispatch] POST_JOB_SCRATCH_KEPT ref=${scratch} fault=${del.fault}: ${del.detail}`)
   return null
 }
+
+/**
+ * The run-scoped pull-back ref: the scheduler force-fetches the session's result into it, so it must never be a ref
+ * an earlier run on the same stream still owns (a kept recovery ref after a failed fast-forward).
+ */
+const scratchRef = (stream: string): string =>
+  `kovo-post-job/${stream}/${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`
 
 /** Run `spec` on the placed node `p` (remote-exec of the branch head) and pull its commits back. */
 export function runRemoteSession(
@@ -142,7 +163,7 @@ export function runRemoteSession(
   const head = port.git(port.repoRoot, ['rev-parse', '--verify', '--quiet', ref]).out
   if (!SHA_RE.test(head))
     return { result: { status: 1, stdout: '', stderr: `cannot resolve ${job.branch}` } }
-  const scratch = `kovo-post-job/${job.stream}`
+  const scratch = scratchRef(job.stream)
   const args = ['remote-exec', '--host', p.host, '--node-name', p.node, '--repo', port.repoRoot]
   args.push('--base-ref', head, '--job-name', `post-job-${job.stream}`, '--job-kind', port.jobKind)
   args.push('--branch', scratch, '--cmd', remoteSessionCommand(spec), '--json')
