@@ -483,7 +483,10 @@ test('every scan failure with --json is exactly one kovo.agent/v1 envelope', asy
   const env = JSON.parse(r.stdout)
   assert.equal(env.status, 'error')
   assert.equal(env.data.message, 'configure a model', 'no createProject: or MODEL_REQUIRED: prefix')
-  assert.deepEqual(env.remediation.map((r: { command: string | null }) => r.command), ['kovo setup --json --model-key'])
+  assert.deepEqual(
+    env.remediation.map((r: { command: string | null }) => r.command),
+    ['kovo setup --json --model-key'],
+  )
 })
 
 test('kovo runs list --json is an envelope, also when there are no runs', async t => {

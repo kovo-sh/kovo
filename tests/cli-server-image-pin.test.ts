@@ -167,7 +167,11 @@ test('exact pin: kovo up runs sha-<7 hex> and accepts a server whose revision is
   assert.equal(r.out.data.kovoImage, 'ghcr.io/kovo-sh/kovo:sha-aaaaaaa')
   assert.equal(r.out.data.workerImage, 'ghcr.io/kovo-sh/kovo-worker:sha-aaaaaaa')
   assert.deepEqual(r.out.data.warnings, [])
-  assert.deepEqual(r.out.data.server.pinned, { kind: 'exact', tag: 'sha-aaaaaaa', commit: CLI_COMMIT })
+  assert.deepEqual(r.out.data.server.pinned, {
+    kind: 'exact',
+    tag: 'sha-aaaaaaa',
+    commit: CLI_COMMIT,
+  })
   const recorded = serverPin.serverStatus(r.ctx, r.home)
   assert.equal(
     recorded.running.revision,
@@ -178,7 +182,14 @@ test('exact pin: kovo up runs sha-<7 hex> and accepts a server whose revision is
   assert.equal(r.out.status, 'ok')
   const inspects = r.calls.filter(c => c.args[0] === 'inspect').map(c => c.args)
   assert.deepEqual(inspects, [
-    ['inspect', '--format', '{{json .Config.Labels}}', '--type', 'image', 'ghcr.io/kovo-sh/kovo:sha-aaaaaaa'],
+    [
+      'inspect',
+      '--format',
+      '{{json .Config.Labels}}',
+      '--type',
+      'image',
+      'ghcr.io/kovo-sh/kovo:sha-aaaaaaa',
+    ],
     ['inspect', '--format', '{{json .Config.Labels}}', '--type', 'container', 'kovoid'],
   ])
 })
@@ -192,7 +203,9 @@ test('mismatch: kovo up --json stops with one kovo.agent/v1 error naming both ve
   assert.equal(r.out.exitCode, 1)
   assert.match(
     r.out.data.message,
-    new RegExp(`not started: the server image \\S+:sha-aaaaaaa is v0\\.0\\.6, commit ${OTHER_COMMIT}`),
+    new RegExp(
+      `not started: the server image \\S+:sha-aaaaaaa is v0\\.0\\.6, commit ${OTHER_COMMIT}`,
+    ),
   )
   assert.match(
     r.out.data.message,
@@ -293,28 +306,57 @@ test('a refused image is never started: no compose up, no pin file, the last ver
   assert.equal(code, 1)
   const out = JSON.parse(output())
   assert.equal(out.schemaVersion, 'kovo.agent/v1')
-  assert.match(out.data.message, /^Kovo was not started: the server image ghcr\.io\/kovo-sh\/kovo:v0\.0\.6 is v0\.0\.6/)
+  assert.match(
+    out.data.message,
+    /^Kovo was not started: the server image ghcr\.io\/kovo-sh\/kovo:v0\.0\.6 is v0\.0\.6/,
+  )
   assert.match(out.data.message, /--tag v0\.0\.6 overrides the pin/)
   assert.deepEqual(out.data.server.checked, { kind: 'image', image: 'ghcr.io/kovo-sh/kovo:v0.0.6' })
   const composeUp = docker.calls.filter(c => c.args[0] === 'compose' && c.args.includes('up'))
   assert.deepEqual(composeUp, [], 'the refused image never reaches docker compose up')
   assert.equal(readFileSync(pinFile, 'utf8'), before, 'the stack files keep the verified image')
-  assert.deepEqual(serverPin.serverStatus(ctx, good.home).running, verified, 'status still reports the running server')
+  assert.deepEqual(
+    serverPin.serverStatus(ctx, good.home).running,
+    verified,
+    'status still reports the running server',
+  )
 })
 
 test('release pin: a final release promoted by digest from its prerelease keeps the rc label and is accepted', async t => {
   assert.equal(serverPin.releaseVersionMatches('v0.0.6', 'v0.0.6'), true)
   assert.equal(serverPin.releaseVersionMatches('v0.0.6', 'v0.0.6-rc.1'), true)
   assert.equal(serverPin.releaseVersionMatches('v0.0.6', 'v0.0.6-beta-2.1'), true)
-  for (const label of [null, 'v0.0.5', 'v0.0.5-rc.1', 'v0.0.60', 'v0.0.6.1', 'v0.0.6-', 'v0.0.6-rc..1', 'v0.0.6+build', 'dev']) {
+  for (const label of [
+    null,
+    'v0.0.5',
+    'v0.0.5-rc.1',
+    'v0.0.60',
+    'v0.0.6.1',
+    'v0.0.6-',
+    'v0.0.6-rc..1',
+    'v0.0.6+build',
+    'dev',
+  ]) {
     assert.equal(serverPin.releaseVersionMatches('v0.0.6', label), false, String(label))
   }
-  assert.equal(serverPin.releaseVersionMatches('v0.0.6-rc.2', 'v0.0.6-rc.1'), false, 'a prerelease pin needs its own label')
+  assert.equal(
+    serverPin.releaseVersionMatches('v0.0.6-rc.2', 'v0.0.6-rc.1'),
+    false,
+    'a prerelease pin needs its own label',
+  )
   assert.equal(serverPin.releaseVersionMatches('v0.0.6-rc.1', 'v0.0.6-rc.1'), true)
 
-  const promoted = await up(t, { kind: 'package' }, { [VERSION]: `${version.DEFAULT_IMAGE_TAG}-rc.1`, [REVISION]: OTHER_COMMIT })
+  const promoted = await up(
+    t,
+    { kind: 'package' },
+    { [VERSION]: `${version.DEFAULT_IMAGE_TAG}-rc.1`, [REVISION]: OTHER_COMMIT },
+  )
   assert.equal(promoted.code, 0)
   assert.equal(promoted.out.status, 'ok')
-  const unrelated = await up(t, { kind: 'package' }, { [VERSION]: 'v0.0.1-rc.1', [REVISION]: OTHER_COMMIT })
+  const unrelated = await up(
+    t,
+    { kind: 'package' },
+    { [VERSION]: 'v0.0.1-rc.1', [REVISION]: OTHER_COMMIT },
+  )
   assert.equal(unrelated.code, 1)
 })
