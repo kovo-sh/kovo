@@ -205,7 +205,7 @@ describe('R3-05 P0 db80fca2dc81: an unattested same-response enclosure never bin
     assert.equal(verdict(input()), 'derivation_source_unbound')
   })
 
-  it('clean twin: P_b is principal_a\'s own container, its only P_b control a role-gated other route', () => {
+  it("clean twin: P_b is principal_a's own container, its only P_b control a role-gated other route", () => {
     const P = 'itm_c5p9'
     const parentRead = ex('parentRead', 55, PROBER, 'GET', `/api/admin/items/${P}`, 403, {
       error: 'forbidden',
@@ -217,7 +217,7 @@ describe('R3-05 P0 db80fca2dc81: an unattested same-response enclosure never bin
 })
 
 describe('OB R5 containment stays the one parent binding path @kernel', () => {
-  it('the same round with P_b sealed as principal_b\'s container confirms', () => {
+  it("the same round with P_b sealed as principal_b's container confirms", () => {
     const v = assessDerivedCopy(input({ ledger: ATTESTED }))
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.evidence.controlExchangeId, 'direct')
@@ -235,7 +235,16 @@ describe('OB R5 containment stays the one parent binding path @kernel', () => {
   })
 
   it('an anonymous replay of the parent clone served rejects', () => {
-    const anonDerive = ex('anonDerive', 70, null, 'POST', `${I}/${PARENT}/clone`, 201, { id: 'itm_x' }, {})
+    const anonDerive = ex(
+      'anonDerive',
+      70,
+      null,
+      'POST',
+      `${I}/${PARENT}/clone`,
+      201,
+      { id: 'itm_x' },
+      {},
+    )
     const i = input({ ledger: ATTESTED, over: { anonDerive } })
     assert.equal(verdict(i), 'public_route_or_anon_canary_leak')
   })
