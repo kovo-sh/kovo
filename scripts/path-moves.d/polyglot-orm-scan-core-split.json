@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/discovery/audit/orm-adapters/polyglot-ruby-go-java.ts",
+      "to": "src/server/discovery/audit/orm-adapters/polyglot-orm-scan-core.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}

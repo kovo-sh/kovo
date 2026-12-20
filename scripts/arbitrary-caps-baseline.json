@@ -101,7 +101,7 @@
       "ARBITRARY-SLICE": 2,
       "WORDLIST-REGEX": 1
     },
-    "src/server/discovery/audit/orm-adapters/polyglot-ruby-go-java.ts": { "ARBITRARY-SLICE": 2 },
+    "src/server/discovery/audit/orm-adapters/polyglot-orm-scan-core.ts": { "ARBITRARY-SLICE": 2 },
     "src/server/discovery/audit/orm-adapters/python-django-sqla.ts": { "ARBITRARY-SLICE": 5 },
     "src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts": { "ARBITRARY-SLICE": 6 },
     "src/server/discovery/audit/policy-callee-guards.ts": {
