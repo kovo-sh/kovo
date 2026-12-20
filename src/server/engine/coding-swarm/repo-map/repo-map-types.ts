@@ -97,6 +97,7 @@ export type RepoMapFailReason =
   | 'wall_exhausted'
   | 'no_file'
   | 'malformed'
+  | 'empty_routes'
   | 'provider_error'
   | 'workspace_error'
 

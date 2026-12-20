@@ -11,7 +11,8 @@
  *   - A sandbox fault (the workspace shell itself is unavailable) ends the recon at once: `failed: workspace_error`.
  *   - Settlement: on every reply without a tool call the host reads `/kovo-scratch/repo-map.json` and validates it
  *     (`validateRepoMapArtifact` against `/kovo-shared/repo-files.txt` + host line counts); a missing / malformed file
- *     is answered with the raw reason. After the wrap-up notice, or when the model answered the previous notice
+ *     or one with zero valid routes (`empty_routes`: a `routes: []` skeleton never publishes) is answered with the raw
+ *     reason. After the wrap-up notice, or when the model answered the previous notice
  *     without running a tool, the host grants ONE final write turn (`repo_map.final_write_retry.<kind>`) so the
  *     discovered map is never silently discarded; a reply after it without a valid file ends the recon (fail
  *     closed, no loop). A valid file written before the wall still publishes. A reply whose whole text is a valid map
@@ -123,7 +124,7 @@ function repoIndexOf(plane: RunSharedPlane, repoRoot: string): RepoIndex | null 
 
 type FileCheck =
   | { readonly kind: 'valid'; readonly artifact: RepoMapArtifact; readonly refsDropped: number }
-  | { readonly kind: 'no_file' | 'malformed'; readonly detail: string }
+  | { readonly kind: 'no_file' | 'malformed' | 'empty_routes'; readonly detail: string }
 
 const SCRATCH_DOC = `/kovo-scratch/${REPO_MAP_DOC}`
 
@@ -141,7 +142,14 @@ function checkRepoMapText(text: string, repo: RepoIndex, where: string): FileChe
       kind: 'malformed',
       detail: `${where} is not a ${REPO_MAP_SCHEMA} object with routes / authFiles / highValue arrays`,
     }
-  return { kind: 'valid', ...valid }
+  if (valid.kind === 'empty_routes')
+    return {
+      kind: 'empty_routes',
+      detail:
+        `${where} has 0 valid routes (refs_dropped=${valid.refsDropped}); a map publishes only with >= 1 ` +
+        'METHOD /path route whose handler {file, line} is in repo-files.txt',
+    }
+  return { kind: 'valid', artifact: valid.artifact, refsDropped: valid.refsDropped }
 }
 
 async function checkRepoMapFile(hostFile: string, repo: RepoIndex): Promise<FileCheck> {

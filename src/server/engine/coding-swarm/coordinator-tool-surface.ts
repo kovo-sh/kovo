@@ -190,7 +190,8 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         enum: [...ROOT_TERMINAL_DISPOSITIONS],
         description:
           'Use verified when high-value areas have been proven or ruled out: while runway remains, first check ' +
-          'the untouched surface in [host progress] (dirs_touched, tier0_open, unprobed_route_families).',
+          'the untouched surface in [host progress] (dirs_touched, tier0_open, unprobed_route_families, ' +
+          'unprobed_routes, unprobed_write_routes, no_write_sibling; route_coverage is the jq-able file of full lists).',
       },
       summary: { type: 'string', description: 'What was covered, confirmed and left open.' },
     },
