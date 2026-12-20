@@ -79,6 +79,9 @@ export type {
   VaultHeaderNames,
 } from './broker-exchange-hop-custody.ts'
 
+/** Storage event: a persona exchange's session-jar lineage is unattested (its broker-stated `JarLineageGap`). */
+const JAR_LINEAGE_UNATTESTED_EVENT = 'broker.jar_lineage.unattested'
+
 /** Exchange-stage layer of `RequestBroker` (shared H1/H2 hop steps + jar/CSRF capture). */
 export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyBase {
   /**
@@ -557,7 +560,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       personaHandle: personaHandle ?? null,
       provenance: s.wireCredentialProvenance,
     })
-    return {
+    const result: BrokerExchangeResult = {
       origin: s.initialOrigin,
       finalOrigin: url.origin,
       redirectOrigins: hops.redirectOrigins,
@@ -602,11 +605,20 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
       jarLineage: this.mintExchangeJarLineage(s, runKey),
-      ...(response.setCookieLineTruncated === true ? { responseSetCookieHeaderTruncated: true } : {}),
+      ...(response.setCookieLineTruncated === true
+        ? { responseSetCookieHeaderTruncated: true }
+        : {}),
       ...projectBrokerSseCapture(store, runKey, response.sseCapture, effectiveSecrets, sseOpen),
       ...wire,
       wireAuth,
     }
+    // DJ-RCP S2: a persona exchange the broker could not attest names its gap on the run log (truncation telemetry).
+    const lineage = result.jarLineage
+    if (lineage?.kind === 'unattested' && lineage.reason !== 'no_persona')
+      store?.event(runKey === 'default' ? null : runKey, JAR_LINEAGE_UNATTESTED_EVENT, 'Jar lineage unattested.', {
+        reason: lineage.reason,
+      })
+    return result
   }
 
   /** DJ-RCP S2: the exchange's sealed jar lineage (a typed gap whenever the broker cannot attest it). */

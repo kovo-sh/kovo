@@ -433,7 +433,10 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       if (!this.bindJarSecretSlot(base, `cookie:${key}`, label, entry.value, bindOpts)) continue
       const writes: JarCookieWrite[] = []
       if (!base.cookies.has(key))
-        for (const oldest of [...base.cookies.keys()].slice(0, Math.max(0, base.cookies.size - maxCookies + 1))) {
+        for (const oldest of [...base.cookies.keys()].slice(
+          0,
+          Math.max(0, base.cookies.size - maxCookies + 1),
+        )) {
           this.releaseJarSecretSlot(base, `cookie:${oldest}`, bindOpts.retiredSecrets)
           writes.push({ kind: 'delete', key: oldest })
         }
@@ -564,7 +567,9 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     if (!resolved.session && !resolved.persona) return []
     const jar = this.sessionJars.get(resolved.jarKey)
     if (!jar) return []
-    return URL.canParse('/', origin) ? browserMirrorCookiesOf(jar.cookies.values(), new URL('/', origin)) : []
+    return URL.canParse('/', origin)
+      ? browserMirrorCookiesOf(jar.cookies.values(), new URL('/', origin))
+      : []
   }
 
   protected clearRefreshedJarCookies(

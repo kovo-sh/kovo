@@ -18,6 +18,7 @@ import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
+import { normalizeRunKey } from '../transport/broker-types.ts'
 import {
   type PlaywrightBrowserContext as BrowserContext,
   type PlaywrightLivePage as Page,
@@ -239,11 +240,16 @@ export async function openIsolatedLivePage(
   const blockedOrigins = new Set<string>()
   const wsTap = new BrowserWsVisitLedger(
     observation =>
-      storage?.event(req.runId, 'browser.ws.frames_observed', 'Browser WebSocket frames observed.', {
-        ...observation,
-        url: redact(observation.url, secrets),
-      }),
-    browserWsPrincipalOf(req.runId, grant, req.persona),
+      storage?.event(
+        req.runId,
+        'browser.ws.frames_observed',
+        'Browser WebSocket frames observed.',
+        {
+          ...observation,
+          url: redact(observation.url, secrets),
+        },
+      ),
+    browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
   const wireVault = new BrowserWirePlaceholderVault()
   const scrub = (text: string): string => req.scrub(redact(text, secrets))

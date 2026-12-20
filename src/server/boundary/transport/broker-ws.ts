@@ -676,7 +676,9 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           throw err
         })
         // Slot held for the whole session, quiesce hop until the `101`; a persona socket is a DJ-RCP principal channel.
-        const channel = personaHandle ? this.lineageRegistry.beginExternalChannel(wsScopeRunKey, personaHandle) : null
+        const channel = personaHandle
+          ? this.lineageRegistry.beginExternalChannel(wsScopeRunKey, personaHandle)
+          : null
         const sentFrames = sendMessages.length + gqlFrames.length > 0
         ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel?.close(sentFrames))
         const gate: WsMutationGate = {

@@ -121,7 +121,8 @@ export function captureJarCookiesAndCsrf(
       status: response.status,
       existingEntryKey: existing !== undefined,
       action: item.action,
-      singleEntryForName: [...jar.cookies.values()].filter(c => c.name === item.entry.name).length === 1,
+      singleEntryForName:
+        [...jar.cookies.values()].filter(c => c.name === item.entry.name).length === 1,
       oldValue: existing?.value ?? '',
       newValue: item.entry.value,
     })

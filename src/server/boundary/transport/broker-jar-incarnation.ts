@@ -74,7 +74,8 @@ export function createPrincipalLineageRegistry(): PrincipalLineageRegistry {
     let run = principals.get(runKey)
     if (!run) principals.set(runKey, (run = new Map()))
     let state = run.get(personaHandle)
-    if (!state) run.set(personaHandle, (state = { principalEpoch: floor, hopStartSeq: floor, inFlight: 0 }))
+    if (!state)
+      run.set(personaHandle, (state = { principalEpoch: floor, hopStartSeq: floor, inFlight: 0 }))
     return state
   }
   const open = (runKey: string, personaHandle: string) => {
@@ -160,7 +161,8 @@ export function bumpJarOnPersonaDrift(
 ): void {
   const seen = PERSONA_UPDATED_AT_BY_CELL.get(jar.lineage)
   PERSONA_UPDATED_AT_BY_CELL.set(jar.lineage, personaUpdatedAtMs)
-  if (seen !== undefined && seen !== personaUpdatedAtMs) bumpJarIncarnation(registry, jar.runId, jar)
+  if (seen !== undefined && seen !== personaUpdatedAtMs)
+    bumpJarIncarnation(registry, jar.runId, jar)
 }
 
 /** One write of a jar's cookie map. */
@@ -205,6 +207,7 @@ export function writeJarCookies(
 }
 
 /** RFC 7519 §4.1 time / uniqueness claims a re-issued token refreshes without changing its principal. */
+// @syntactic-regex: jws-registered-claims — the closed RFC 7519 §4.1 iat / exp / nbf / jti set.
 const JWS_REFRESH_CLAIMS: ReadonlySet<string> = new Set(['iat', 'exp', 'nbf', 'jti'])
 
 /** The decoded JWS claims set minus {@link JWS_REFRESH_CLAIMS}, serialized in wire order; `null` = not a JWS object. */
@@ -236,7 +239,8 @@ export function isToleratedCookieRotation(params: {
 }): boolean {
   const { status, oldValue, newValue } = params
   if (status < 400 || status > 499 || status === 401 || status === 407) return false
-  if (!params.existingEntryKey || params.action !== 'set' || !params.singleEntryForName) return false
+  if (!params.existingEntryKey || params.action !== 'set' || !params.singleEntryForName)
+    return false
   const oldStrength = cookieValueStrength(oldValue)
   const newStrength = cookieValueStrength(newValue)
   if (oldStrength < 2 || newStrength < 2) return false
@@ -285,18 +289,27 @@ export function computeSentCookieSources(params: {
   for (const [name, value] of wire) {
     if (params.mergedCookies.get(name) !== value) return { kind: 'gap', reason: 'foreign_cookie' }
     if (!jarNames.has(name)) {
-      sources.push({ name, source: 'vault', entryKeyHmac: params.hmac(JSON.stringify(['vault', name, value])) })
+      sources.push({
+        name,
+        source: 'vault',
+        entryKeyHmac: params.hmac(JSON.stringify(['vault', name, value])),
+      })
       continue
     }
     const entries = params.eligibleJarEntries.get(name) ?? []
     if (entries.length !== 1) return { kind: 'gap', reason: 'cookie_shadowed' }
-    sources.push({ name, source: 'jar', entryKeyHmac: params.hmac(JSON.stringify(['jar', entries[0]!.key])) })
+    sources.push({
+      name,
+      source: 'jar',
+      entryKeyHmac: params.hmac(JSON.stringify(['jar', entries[0]!.key])),
+    })
   }
   sources.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   return { kind: 'sources', sources }
 }
 
 /** RFC 9110 / 9112 framing, representation and negotiation headers (never a principal or tenancy selector). */
+// @syntactic-regex: http-framing-headers — closed RFC 9110 / 9112 framing + representation field names.
 const FRAMING_HEADERS: ReadonlySet<string> = new Set([
   'content-length',
   'content-type',
@@ -318,6 +331,7 @@ const FRAMING_HEADERS: ReadonlySet<string> = new Set([
   'priority',
 ])
 /** The closed RFC 9110 §13.1 precondition set. */
+// @syntactic-regex: http-preconditions — the closed RFC 9110 §13.1 conditional request fields.
 const PRECONDITION_HEADERS: ReadonlySet<string> = new Set([
   'if-match',
   'if-none-match',
@@ -378,8 +392,11 @@ export interface HopJarLineageFacts {
  */
 export class ExchangeJarLineage {
   #gap: BrokerJarLineageGap | null = null
-  #first: { readonly hop: PrincipalHop; readonly incarnationAtSend: number; readonly cell: JarLineageCell } | null =
-    null
+  #first: {
+    readonly hop: PrincipalHop
+    readonly incarnationAtSend: number
+    readonly cell: JarLineageCell
+  } | null = null
   #latest: { readonly hop: PrincipalHop; readonly facts: HopJarLineageFacts | null } | null = null
   #hops = 0
 
@@ -399,17 +416,28 @@ export class ExchangeJarLineage {
     this.#hops += 1
     if (facts === null) this.gap('no_jar')
     else if (facts.sent.kind === 'gap') this.gap(facts.sent.reason)
-    this.#first ??= facts === null ? null : { hop, incarnationAtSend: facts.cell.value, cell: facts.cell }
+    this.#first ??=
+      facts === null ? null : { hop, incarnationAtSend: facts.cell.value, cell: facts.cell }
     this.#latest = { hop, facts }
     return hop
   }
 
   /** Seal the exchange's lineage at projection (`jar` = the jar the exchange keeps after its last capture). */
-  mint(registry: PrincipalLineageRegistry, runKey: string, personaHandle: string, jar: SessionJar): Readonly<JarLineage> {
+  mint(
+    registry: PrincipalLineageRegistry,
+    runKey: string,
+    personaHandle: string,
+    jar: SessionJar,
+  ): Readonly<JarLineage> {
     if (this.#gap !== null) return mintJarLineage({ kind: 'gap', reason: this.#gap })
     const first = this.#first
     const latest = this.#latest
-    if (first === null || latest === null || latest.facts === null || latest.facts.sent.kind !== 'sources')
+    if (
+      first === null ||
+      latest === null ||
+      latest.facts === null ||
+      latest.facts.sent.kind !== 'sources'
+    )
       return mintJarLineage({ kind: 'gap', reason: 'no_jar' })
     // A settle-time jar re-bind (a detached jar merged into its live sibling) reads as a fresh incarnation.
     const incarnationAtSettle =

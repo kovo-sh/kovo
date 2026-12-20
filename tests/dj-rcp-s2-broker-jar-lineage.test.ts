@@ -115,7 +115,8 @@ function attested(res: BrokerExchangeResult): Attested {
 
 /** Epoch of `persona` in `runKey` as a fresh hop would read it (the probe hop never bumps). */
 function epochOf(runKey: string, handle: string): number {
-  return principalLineage.beginHop(runKey, handle).settle({ bumpEpoch: false }).principalEpochAtSettle
+  return principalLineage.beginHop(runKey, handle).settle({ bumpEpoch: false })
+    .principalEpochAtSettle
 }
 
 describe('DJ-RCP S2 incarnation registry', () => {
@@ -129,7 +130,13 @@ describe('DJ-RCP S2 incarnation registry', () => {
       role: 'default',
       runScoped: true,
     }
-    const fields = { session: 'p', persona: 'p', scopeRevision: 0, roundBaseKey: null, vaultRefreshedAt: undefined }
+    const fields = {
+      session: 'p',
+      persona: 'p',
+      scopeRevision: 0,
+      roundBaseKey: null,
+      vaultRefreshedAt: undefined,
+    }
     const first = newSessionJar(registry, resolved, fields)
     const recreated = newSessionJar(registry, resolved, fields)
     assert.ok(recreated.lineage.value > first.lineage.value)
@@ -146,8 +153,21 @@ describe('DJ-RCP S2 incarnation registry', () => {
     const registry = createPrincipalLineageRegistry()
     const base = newSessionJar(
       registry,
-      { jarKey: 'k', assignmentKey: 'a', runId: 'r', assignmentId: 'w', role: 'default', runScoped: true },
-      { session: 'p', persona: 'p', scopeRevision: 0, roundBaseKey: null, vaultRefreshedAt: undefined },
+      {
+        jarKey: 'k',
+        assignmentKey: 'a',
+        runId: 'r',
+        assignmentId: 'w',
+        role: 'default',
+        runScoped: true,
+      },
+      {
+        session: 'p',
+        persona: 'p',
+        scopeRevision: 0,
+        roundBaseKey: null,
+        vaultRefreshedAt: undefined,
+      },
     )
     const w1 = workerCsrfHandle(base, 'w1')
     const w2 = workerCsrfHandle(base, 'w2')
@@ -165,7 +185,11 @@ describe('DJ-RCP S2 incarnation registry', () => {
     assert.equal(b.inFlightAtSend, 1)
     const settledA = a.settle({ bumpEpoch: false })
     assert.ok(settledA.startSeqAtSettle > a.startSeqAtSend)
-    assert.deepEqual(a.settle({ bumpEpoch: true }), settledA, 'settle is idempotent (first outcome wins)')
+    assert.deepEqual(
+      a.settle({ bumpEpoch: true }),
+      settledA,
+      'settle is idempotent (first outcome wins)',
+    )
     assert.equal(b.settle({ bumpEpoch: false }).principalEpochAtSettle, b.principalEpochAtSend)
   })
 
@@ -193,7 +217,11 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
     const h = harness((_url, n) => ok(n === 0 ? { 'set-cookie': `pref=${STRONG_A}; Path=/` } : {}))
     const one = attested(await h.get('/api/a'))
     assert.ok(one.incarnationAtSettle > one.incarnationAtSend, 'the Set-Cookie write moved the jar')
-    assert.equal(one.principalEpochAtSettle, one.principalEpochAtSend + 1, 'Set-Cookie bumps the principal')
+    assert.equal(
+      one.principalEpochAtSettle,
+      one.principalEpochAtSend + 1,
+      'Set-Cookie bumps the principal',
+    )
     const two = attested(await h.get('/api/b'))
     assert.equal(two.incarnationAtSend, one.incarnationAtSettle)
     assert.equal(two.incarnationAtSettle, two.incarnationAtSend)
@@ -216,9 +244,7 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
 
   test('CE-1: a redirect intermediate Set-Cookie moves incarnation and epoch across the exchange', async () => {
     const h = harness((_url, n) =>
-      n === 0
-        ? ok({ location: '/landing', 'set-cookie': `step=${STRONG_A}; Path=/` }, 302)
-        : ok(),
+      n === 0 ? ok({ location: '/landing', 'set-cookie': `step=${STRONG_A}; Path=/` }, 302) : ok(),
     )
     const res = await h.get('/start')
     assert.equal(res.status, 200)
@@ -244,20 +270,36 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
 
   test('CE-16: a persona page socket is a channel; only client frames bump the epoch', () => {
     const runId = `run-dj-rcp-s2-ws-${(runSeq += 1)}`
-    const grant = { scopePolicy: { runId } }
-    const ledger = new BrowserWsVisitLedger(() => {}, browserWsPrincipalOf(runId, grant, 'member_a'))
+    const ledger = new BrowserWsVisitLedger(
+      () => {},
+      browserWsPrincipalOf(runId, 'member_a'),
+    )
     const before = epochOf(runId, 'member_a')
     const frame = (direction: 'c2s' | 's2c', seq: number) =>
-      ({ provenance: 'browser_observed', connectionId: 'c1', seq, direction, opcode: 'text', byteLength: 1, sha256: '0' }) as const
+      ({
+        provenance: 'browser_observed',
+        connectionId: 'c1',
+        seq,
+        direction,
+        opcode: 'text',
+        byteLength: 1,
+        sha256: '0',
+      }) as const
     ledger.open({ connectionId: 'c1', url: 'wss://app.lineage.example/ws' })
     ledger.frame(frame('s2c', 0))
-    ledger.close({ provenance: 'browser_observed', connectionId: 'c1', closedBy: 'server', code: 1000, reason: null })
+    ledger.close({
+      provenance: 'browser_observed',
+      connectionId: 'c1',
+      closedBy: 'server',
+      code: 1000,
+      reason: null,
+    })
     assert.equal(epochOf(runId, 'member_a'), before, 'a read-only socket never bumps')
     ledger.open({ connectionId: 'c1', url: 'wss://app.lineage.example/ws' })
     ledger.frame(frame('c2s', 0))
     ledger.flush()
     assert.equal(epochOf(runId, 'member_a'), before + 1)
-    assert.deepEqual(browserWsPrincipalOf(runId, grant, null), { kind: 'anonymous' })
+    assert.deepEqual(browserWsPrincipalOf(runId, null), { kind: 'anonymous' })
   })
 
   test('CE-18: a 403 re-issue of a strong cookie is tolerated (no incarnation move); a 200 re-issue is not', async () => {
@@ -271,7 +313,10 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
     await h.get('/a')
     const tolerated = attested(await h.get('/b'))
     assert.equal(tolerated.incarnationAtSettle, tolerated.incarnationAtSend)
-    assert.ok(tolerated.principalEpochAtSettle > tolerated.principalEpochAtSend, 'the epoch still moves')
+    assert.ok(
+      tolerated.principalEpochAtSettle > tolerated.principalEpochAtSend,
+      'the epoch still moves',
+    )
     const moved = attested(await h.get('/c'))
     assert.ok(moved.incarnationAtSettle > moved.incarnationAtSend)
   })
@@ -325,7 +370,8 @@ describe('DJ-RCP S2 pure lineage rules', () => {
       newValue: STRONG_B,
     }
     assert.equal(isToleratedCookieRotation(base), true)
-    for (const status of [200, 302, 401, 407, 500]) assert.equal(isToleratedCookieRotation({ ...base, status }), false)
+    for (const status of [200, 302, 401, 407, 500])
+      assert.equal(isToleratedCookieRotation({ ...base, status }), false)
     assert.equal(isToleratedCookieRotation({ ...base, existingEntryKey: false }), false)
     assert.equal(isToleratedCookieRotation({ ...base, action: 'delete' }), false)
     assert.equal(isToleratedCookieRotation({ ...base, singleEntryForName: false }), false)
@@ -339,7 +385,11 @@ describe('DJ-RCP S2 pure lineage rules', () => {
   })
 
   test('CE-12/CE-20: the context digest ignores framing / broker / CSRF headers and keeps tenancy selectors', () => {
-    const digest = (headers: Record<string, string>, browserOriginated = false, injected?: string) =>
+    const digest = (
+      headers: Record<string, string>,
+      browserOriginated = false,
+      injected?: string,
+    ) =>
       computeNonCookieContextHeaderDigest({
         headers,
         requestOrigin: origin,
@@ -349,7 +399,10 @@ describe('DJ-RCP S2 pure lineage rules', () => {
       })
     const base = digest({ accept: 'application/json', 'x-org-id': 'o1' })
     assert.equal(digest({ accept: 'text/html', 'x-org-id': 'o1', 'x-kovo-trace-id': 't9' }), base)
-    assert.equal(digest({ 'x-org-id': 'o1', 'if-none-match': '"e"', cookie: 'a=1', 'x-csrf-token': 'z' }), base)
+    assert.equal(
+      digest({ 'x-org-id': 'o1', 'if-none-match': '"e"', cookie: 'a=1', 'x-csrf-token': 'z' }),
+      base,
+    )
     assert.equal(digest({ 'x-org-id': 'o1', 'x-app-csrf': 'q' }, false, 'X-App-Csrf'), base)
     assert.notEqual(digest({ 'x-org-id': 'o2' }), base)
     assert.equal(digest({ 'x-org-id': 'o1', origin, referer: `${origin}/deep/page` }), base)
@@ -392,9 +445,19 @@ describe('DJ-RCP S2 pure lineage rules', () => {
     const one = sources('j1', 'v1')
     const jarRotated = sources('j2', 'v1')
     const vaultRotated = sources('j1', 'v2')
-    assert.ok(one.kind === 'sources' && jarRotated.kind === 'sources' && vaultRotated.kind === 'sources')
-    assert.equal(jarRotated.sources[0]!.entryKeyHmac, one.sources[0]!.entryKeyHmac, 'jar = entry key')
-    assert.notEqual(vaultRotated.sources[1]!.entryKeyHmac, one.sources[1]!.entryKeyHmac, 'vault = value')
+    assert.ok(
+      one.kind === 'sources' && jarRotated.kind === 'sources' && vaultRotated.kind === 'sources',
+    )
+    assert.equal(
+      jarRotated.sources[0]!.entryKeyHmac,
+      one.sources[0]!.entryKeyHmac,
+      'jar = entry key',
+    )
+    assert.notEqual(
+      vaultRotated.sources[1]!.entryKeyHmac,
+      one.sources[1]!.entryKeyHmac,
+      'vault = value',
+    )
     assert.deepEqual(sources('j1', 'v1', [entry('j1'), entry('j0', '/api')]), {
       kind: 'gap',
       reason: 'cookie_shadowed',
@@ -414,7 +477,10 @@ describe('DJ-RCP S2 pure lineage rules', () => {
 
   test('CE-21: only a single raw Set-Cookie line past the ceiling reads as cut, never a long joined value', () => {
     const long = `big=${'x'.repeat(HEADER_VALUE_CEILING_CHARS + 1)}`
-    assert.equal(rawHeaderCustody(['Set-Cookie', long], { 'set-cookie': [long] }).setCookieLineTruncated, true)
+    assert.equal(
+      rawHeaderCustody(['Set-Cookie', long], { 'set-cookie': [long] }).setCookieLineTruncated,
+      true,
+    )
     const lines = Array.from({ length: 64 }, (_, i) => `c${i}=${'y'.repeat(60)}`)
     const joined = rawHeaderCustody(
       lines.flatMap(line => ['Set-Cookie', line]),

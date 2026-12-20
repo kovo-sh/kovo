@@ -304,7 +304,12 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     }
     const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
     for (const entry of jar?.cookies.values() ?? []) {
-      const one = { cookies: [entry], url, isCrossOriginHop: hop.isCrossOriginHop, activeMethod: hop.activeMethod }
+      const one = {
+        cookies: [entry],
+        url,
+        isCrossOriginHop: hop.isCrossOriginHop,
+        activeMethod: hop.activeMethod,
+      }
       if (selectEligibleJarCookies(one).size === 0) continue
       eligibleJarEntries.set(entry.name, [...(eligibleJarEntries.get(entry.name) ?? []), entry])
     }

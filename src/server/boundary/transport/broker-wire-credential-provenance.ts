@@ -16,12 +16,12 @@ import type {
 import { HEADER_VALUE_CEILING_CHARS, joinedHeaderValue } from './broker-response-custody.ts'
 
 export function normalizeHeaders(headers: IncomingHttpHeaders | HeaderBag): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [k, v] of Object.entries(headers ?? {})) {
     if (v === undefined) continue
-    out[k.toLowerCase()] = joinedHeaderValue(v).slice(0, HEADER_VALUE_CEILING_CHARS)
+    out.set(k.toLowerCase(), joinedHeaderValue(v).slice(0, HEADER_VALUE_CEILING_CHARS))
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 /**

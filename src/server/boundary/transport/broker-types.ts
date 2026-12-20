@@ -636,7 +636,6 @@ export function routeTemplateForPath(pathname: string): string {
     .join('/')
 }
 
-
 export type AggregateRateBucket = {
   tokens: number
   lastRefill: number

@@ -6,6 +6,7 @@
  */
 import { createHash, randomInt } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
+import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
@@ -467,7 +468,7 @@ export async function runIsolatedVisit(
           url: redact(observation.url, secrets),
         },
       ),
-    browserWsPrincipalOf(req.runId, grant, req.persona),
+    browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
 
   // Validated before any browser/proxy exists: an over-budget bundle throws `SessionBundleRejectedError` to the caller

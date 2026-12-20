@@ -15,7 +15,6 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { principalLineage } from '../transport/broker-jar-types.ts'
-import { normalizeRunKey } from '../transport/broker-types.ts'
 
 export type BrowserWsFrameDirection = 'c2s' | 's2c'
 
@@ -186,14 +185,9 @@ export type BrowserWsPrincipal =
     }
   | { readonly kind: 'anonymous' }
 
-/** The page-socket principal of a visit: its persona's channel on the shared lineage registry (run key as a broker hop's). */
-export function browserWsPrincipalOf(
-  runId: string | null | undefined,
-  grant: { readonly scopePolicy?: { readonly runId?: string | null | undefined } | undefined },
-  persona: string | null | undefined,
-): BrowserWsPrincipal {
+/** The page-socket principal of a visit: its persona's channel on the shared lineage registry (`runKey` as its hops'). */
+export function browserWsPrincipalOf(runKey: string, persona: string | null | undefined): BrowserWsPrincipal {
   if (!persona) return { kind: 'anonymous' }
-  const runKey = normalizeRunKey(runId ?? grant.scopePolicy?.runId)
   return { kind: 'persona', openChannel: () => principalLineage.beginExternalChannel(runKey, persona) }
 }
 
