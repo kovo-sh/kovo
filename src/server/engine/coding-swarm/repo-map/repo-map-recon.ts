@@ -160,7 +160,11 @@ async function checkRepoMapFile(hostFile: string, repo: RepoIndex): Promise<File
  * only when every ref resolves (`refsDropped === 0`: one path outside repo-files.txt or past its file's end rejects
  * the whole reply), then persisted atomically to the scratch file so the file stays the one source of truth.
  */
-function adoptInlineMap(text: string, hostFile: string, repo: RepoIndex): Extract<FileCheck, { kind: 'valid' }> | null {
+function adoptInlineMap(
+  text: string,
+  hostFile: string,
+  repo: RepoIndex,
+): Extract<FileCheck, { kind: 'valid' }> | null {
   const inline = checkRepoMapText(text, repo, 'the reply')
   if (inline.kind !== 'valid' || inline.refsDropped > 0) return null
   writeFileAtomic(hostFile, text.endsWith('\n') ? text : `${text}\n`, SHARED_FILE_MODE)

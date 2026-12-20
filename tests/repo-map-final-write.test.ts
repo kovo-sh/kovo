@@ -178,7 +178,10 @@ describe('Turn-0 repo map: output-token truncation', () => {
   test('a reply whose text is a valid map is persisted and publishes', async () => {
     const h = harness()
     const doc = turn0GoodMap('ruby-rails', 'ruby-rails/') as { routes: unknown[] }
-    const o = await launch(h, scriptedLlm(h, fromList([bashTurn('true'), textTurn(JSON.stringify(doc))])))
+    const o = await launch(
+      h,
+      scriptedLlm(h, fromList([bashTurn('true'), textTurn(JSON.stringify(doc))])),
+    )
     assert.equal(o.kind, 'published', JSON.stringify(o))
     assert.equal(o.artifact.routes.length, doc.routes.length)
     assert.equal(h.counts.get('repo_map.inline_adopted'), 1)
@@ -197,7 +200,10 @@ describe('Turn-0 repo map: output-token truncation', () => {
       stateChanging: false,
     }
     const bad = JSON.stringify({ ...doc, routes: [...doc.routes, ghost] })
-    const o = await launch(h, scriptedLlm(h, fromList([textTurn(bad), textTurn(bad), textTurn(bad)])))
+    const o = await launch(
+      h,
+      scriptedLlm(h, fromList([textTurn(bad), textTurn(bad), textTurn(bad)])),
+    )
     assert.deepEqual(o, {
       kind: 'failed',
       reason: 'no_file',
