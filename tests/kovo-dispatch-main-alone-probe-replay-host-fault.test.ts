@@ -1,9 +1,10 @@
 /**
  * QA bug hunt 76b419362 (P1): the main-alone probe read the Proof-GT replay's exit through an identity mapping, so an
- * exit 2 (scripts/proof-gt-replay.mts's top-level catch: a runtime throw, OOM) became a cacheable `red` main.
+ * exit 2 (then scripts/proof-gt-replay.mts's catch-all for a runtime throw, OOM) became a cacheable `red` main.
  * main-health-verdict.mts caches `red` per main sha: every member is held / bounced and an LLM repair runs against a
- * green tree until main moves. Only exit 1 is the replay's verdict on the tree. Drives the real probe child on a
- * scratch repo whose main carries a loopback replay stub: exit 2 probes a never-cached `fault`, exit 1 (the clean
+ * green tree until main moves. The replay's declared vocabulary (PROOF_GT_REPLAY_EXITS) now splits a host fault
+ * (75) from a kernel throw (2, a verdict). Drives the real probe child on a scratch repo whose main carries a
+ * loopback replay stub: the host-fault exit 75 probes a never-cached `fault`, exit 1 (the clean
  * twin of the verdict path) still probes `red`, exit 0 probes `green`.
  */
 import assert from 'node:assert/strict'
@@ -66,12 +67,12 @@ function probe(name: string, replayExit: number): MainAloneVerdict {
   return JSON.parse(r.stdout) as MainAloneVerdict
 }
 
-test('a replay exit 2 (its top-level catch: no verdict) probes a never-cached fault, not a cached red', async () => {
-  const v = probe('replay-exit-2', 2)
+test('a replay host-fault exit 75 (no verdict) probes a never-cached fault, not a cached red', async () => {
+  const v = probe('replay-exit-75', 75)
   assert.equal(v.kind, 'fault', JSON.stringify(v))
   assert.match(
     v.kind === 'fault' ? v.why : '',
-    /^inconclusive no_verdict: proof-gt-replay: exited 2/,
+    /^inconclusive setup: proof-gt-replay: exit 75 /,
   )
   // main-health-verdict re-probes a fault on the next ask: the host fault clears without main moving.
   const verdicts: MainAloneVerdict[] = [v, { kind: 'green', main: v.main }]

@@ -18,7 +18,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseUnifiedDiff, readProtectedPathspecDiff, resolveCommitBaseRef } from './check-contract-change.ts'
 import type { ParsedDiffHunk } from './check-contract-change.ts'
 import { KERNEL_TEST_RE } from './test-tiers.ts'
-import { gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
+import { GATE_GIT_READ_FAILED_EXIT, gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
+import { gateExits } from './lib/merge-infra-verdict.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CORPUS_DIR = 'tests/parity/corpus/'
@@ -217,6 +218,15 @@ Options:
   --json                   Emit structured JSON result
   -h, --help               Show this help
 `
+
+/**
+ * main()'s exit vocabulary (callers grade this gate through it): 0 pass, 1 verdict flip without its trailer; 2 usage
+ * and GATE_GIT_READ_FAILED_EXIT (a verdict-bearing git read failed) name no verdict.
+ */
+export const VERDICT_FLIP_EXITS = gateExits({
+  verdicts: { 0: 'pass', 1: 'fail' },
+  faults: { usage: 2, gitRead: GATE_GIT_READ_FAILED_EXIT },
+})
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   let rootDir = REPO_ROOT

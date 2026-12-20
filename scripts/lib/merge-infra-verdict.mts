@@ -188,21 +188,68 @@ export class VerdictExits<T> {
   readonly codes: readonly number[]
   /** The verdict of a listed exit (null: the run named no verdict, e.g. its result line is missing). */
   readonly read: (code: number) => T | null
+  /** Exits the gate itself names as faults (usage, host fault, git read): no verdict, never a branch FAIL. */
+  readonly faults: ReadonlyMap<number, string>
 
   /** Only the module's factories construct one (nominal: a bare `{ codes, read }` or function is never accepted). */
-  private constructor(codes: readonly number[], read: (code: number) => T | null) {
+  private constructor(
+    codes: readonly number[],
+    read: (code: number) => T | null,
+    faults: ReadonlyMap<number, string>,
+  ) {
     this.codes = codes
     this.read = read
+    this.faults = faults
     for (const c of codes)
       if (!Number.isInteger(c) || c < 0 || exitFault(c, 'verdict exit') !== null)
         throw new Error(`verdictExits: exit ${c} is an infra fault, never a verdict`)
+    for (const [c, name] of faults)
+      if (!Number.isInteger(c) || c < 0 || codes.includes(c))
+        throw new Error(`gateExits: fault exit ${c} (${name}) is also a verdict exit`)
     Object.freeze(this)
   }
 
   /** @internal the factories below; a fault exit (gateVerdict's fixed table) throws at construction. */
-  static of<T>(codes: readonly number[], read: (code: number) => T | null): VerdictExits<T> {
-    return new VerdictExits(Object.freeze([...codes]), read)
+  static of<T>(
+    codes: readonly number[],
+    read: (code: number) => T | null,
+    faults: ReadonlyMap<number, string> = new Map(),
+  ): VerdictExits<T> {
+    return new VerdictExits(Object.freeze([...codes]), read, faults)
   }
+
+  /**
+   * The same declared vocabulary (verdict and fault exits) whose verdict also reads the run's output: `read` sees
+   * the declared verdict of a listed exit and may return null (the run printed no verdict).
+   */
+  reading<U>(read: (code: number, verdict: T) => U | null): VerdictExits<U> {
+    return VerdictExits.of(
+      this.codes,
+      code => {
+        const v = this.read(code)
+        return v === null ? null : read(code, v)
+      },
+      this.faults,
+    )
+  }
+}
+
+/**
+ * A gate script's own exit vocabulary, declared (exported) next to its main(): `verdicts` maps each verdict exit to
+ * its verdict, `faults` names each exit the gate uses for "no verdict" (usage, host fault, git read). Callers import
+ * the declaration and pass it to gateVerdict / syncGateVerdict; never a local guess (guarded by
+ * scripts/static-invariants/gate-exit-verdict-allowlist.mts).
+ */
+export function gateExits<
+  const M extends Readonly<Record<number, NonNullable<unknown>>>,
+  const F extends Readonly<Record<string, number>>,
+>(decl: { readonly verdicts: M; readonly faults: F }): VerdictExits<M[keyof M]> {
+  const verdicts = new Map<number, M[keyof M]>()
+  for (const key of Object.keys(decl.verdicts))
+    verdicts.set(Number(key), decl.verdicts[key as keyof M])
+  const faults = new Map<number, string>()
+  for (const [name, code] of Object.entries(decl.faults)) faults.set(code, name)
+  return VerdictExits.of([...verdicts.keys()], code => verdicts.get(code) ?? null, faults)
 }
 
 /** `verdictExits({ 0: 'pass', 1: 'fail' })`: each listed exit IS the verdict; any other exit names none. */
@@ -258,6 +305,9 @@ export function gateVerdict<T>(rc: number, label: string, exits: VerdictExits<T>
     )
   const fault = exitFault(rc, label)
   if (fault) return fault
+  const declared = exits.faults.get(rc)
+  if (declared !== undefined)
+    return inconclusive('no_verdict', `${label}: exit ${rc} (declared ${declared} fault, no verdict)`)
   if (!exits.codes.includes(rc))
     return inconclusive(
       'no_verdict',

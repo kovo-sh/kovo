@@ -24,8 +24,10 @@ import {
   loadKernelManifestStrict,
   readKernelManifestAtGitRef,
 } from './kernel-manifest-membership.ts'
+import { gateExits } from './lib/merge-infra-verdict.mts'
 import {
   GATE_GIT_MAX_BUFFER_BYTES,
+  GATE_GIT_READ_FAILED_EXIT,
   GateGitReadError,
   gateGitProbe,
   gateGitRead,
@@ -291,6 +293,15 @@ Options:
   --json         Emit structured JSON result
   -h, --help     Show this help
 `
+
+/**
+ * main()'s exit vocabulary (callers grade this gate through it): 0 pass, 1 violation (unknown kernel membership fails
+ * closed as one); 2 usage and GATE_GIT_READ_FAILED_EXIT (a verdict-bearing git read failed) name no verdict.
+ */
+export const CONTRACT_CHANGE_EXITS = gateExits({
+  verdicts: { 0: 'pass', 1: 'fail' },
+  faults: { usage: 2, gitRead: GATE_GIT_READ_FAILED_EXIT },
+})
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   let rootDir = REPO_ROOT

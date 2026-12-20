@@ -3,10 +3,11 @@
  * the `remoteVerifyCmd` pool verifier.
  *
  * Every child exit is observed as a typed ChildExit (scripts/lib/merge-infra-verdict.mts `closeExit`). The verifier's
- * only verdict is the remote command's own nonce-framed `$?`, read through `gateVerdict` (= `childVerdict` over
- * `shellExit`): rc 0 passes, any other plain rc fails; 75 (infra fault), 124 (timeout), 126 / 127 (did not run) and
- * > 128 (killed) name no verdict and become a transport `error` (nothing recorded, the next tick retries), never a
- * recorded `failed`. A scheduler child's own exit only ever feeds diagnostic text.
+ * only verdict is the remote command's own nonce-framed `$?`, read through `gateVerdict` with the command's declared
+ * vocabulary (REMOTE_VERIFY_CMD_EXITS): rc 0 passes, any other plain rc fails; 75 (infra fault), 76 (stranded),
+ * 124 (timeout), 126 / 127 (did not run) and > 128 (killed) name no verdict and become a transport `error` (nothing
+ * recorded, the next tick retries), never a recorded `failed`. A scheduler child's own exit only ever feeds
+ * diagnostic text.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -15,10 +16,10 @@ import {
   type ChildExit,
   childVerdict,
   closeExit,
+  exitFault,
   foldInfraVerdict,
   gateVerdict,
   verdictExitsReading,
-  WORKER_GATE_EXITS,
 } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 
@@ -110,18 +111,23 @@ function frameRc(output: string, nonce: string): number | null {
   return rc !== '' && [...rc].every(c => c >= '0' && c <= '9') ? Number(rc) : null
 }
 
-/** The remote command's framed `$?` -> verify result; a gate fault (no verdict) is a transport error. */
+/**
+ * The `remoteVerifyCmd` exit contract (scripts/post-land-orchestrator.mts header, step 1): the trigger's free-form
+ * shell command's `$?` is its verdict: 0 pass, every other ordinary exit fail (a typecheck's 2 included); only the
+ * shell's own fault statuses (exitFault: 75 / 76 / 124 / 126 / 127 / > 128) name none.
+ */
+export const REMOTE_VERIFY_CMD_EXITS = verdictExitsReading(
+  Array.from({ length: 256 }, (_, code) => code).filter(
+    code => exitFault(code, 'remoteVerifyCmd') === null,
+  ),
+  code => (code === 0 ? 'pass' : 'fail'),
+)
+
+/** The remote command's framed `$?` -> verify result; a shell fault status (no verdict) is a transport error. */
 function remoteVerdict(rc: number, node: string): VerifyResult {
-  // A verify command is a gate (`--job worker-gate`): 0 pass, 1 fail; any other `$?` names no verdict.
-  const verdict = gateVerdict<VerifyResult>(
-    rc,
-    `remoteVerifyCmd on ${node}`,
-    verdictExitsReading(WORKER_GATE_EXITS.codes, code =>
-      code === 0 ? { kind: 'pass', node } : { kind: 'fail', node, rc: code },
-    ),
-  )
-  return foldInfraVerdict<VerifyResult, VerifyResult>(verdict, {
-    conclusive: v => v,
+  const verdict = gateVerdict(rc, `remoteVerifyCmd on ${node}`, REMOTE_VERIFY_CMD_EXITS)
+  return foldInfraVerdict<'pass' | 'fail', VerifyResult>(verdict, {
+    conclusive: v => (v === 'pass' ? { kind: 'pass', node } : { kind: 'fail', node, rc }),
     inconclusive: (fault, detail) => ({ kind: 'error', detail: `${fault}: ${detail}` }),
   })
 }

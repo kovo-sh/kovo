@@ -28,6 +28,32 @@ import type {
 } from './proof-gt-cassette.mts'
 import { denseReplayResults } from './proof-gt-pair-accounting.mts'
 
+/**
+ * The replayed subject (the tree's own kernel, `replayCassette`) threw on a well-formed cassette: a verdict on that
+ * tree (scripts/proof-gt-replay.mts exit 2), unlike a ProofGtCassetteError (the bundle) or a replay-process fault.
+ */
+export class ProofGtKernelThrew extends Error {
+  override name = 'ProofGtKernelThrew'
+}
+
+/** One record's replay; any throw other than the bundle's own ProofGtCassetteError is the kernel throwing. */
+function replayOrKernelThrew(
+  replay: (record: ProofGtCassetteRecord, select: ProofGtReplaySelection) => ProofGtRecordOutcome,
+  record: ProofGtCassetteRecord,
+  select: ProofGtReplaySelection,
+): ProofGtRecordOutcome {
+  try {
+    return replay(record, select)
+  } catch (err) {
+    if (err instanceof ProofGtCassetteError) throw err
+    throw new ProofGtKernelThrew(`${record.where}: kernel threw during replay: ${errorText(err)}`, {
+      cause: err,
+    })
+  }
+}
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
 /** Parent -> replay process. */
 type Task =
   | { readonly kind: 'replay'; readonly index: number; readonly record: ProofGtCassetteRecord }
@@ -36,7 +62,7 @@ type Task =
 type Reply =
   | { readonly kind: 'ready' }
   | { readonly kind: 'result'; readonly index: number; readonly outcome: ProofGtRecordOutcome }
-  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'failed'; readonly message: string; readonly kernelThrew: boolean }
   | { readonly kind: 'done'; readonly maxRssBytes: number }
 
 const ENTRY = fileURLToPath(import.meta.url)
@@ -52,9 +78,9 @@ if (process.argv[1] === ENTRY && process.send !== undefined) {
       case 'replay': {
         let outcome: ProofGtRecordOutcome
         try {
-          outcome = replayCassetteRecord(task.record, select)
+          outcome = replayOrKernelThrew(replayCassetteRecord, task.record, select)
         } catch (err) {
-          send({ kind: 'failed', message: err instanceof Error ? err.message : String(err) })
+          send({ kind: 'failed', message: errorText(err), kernelThrew: err instanceof ProofGtKernelThrew })
           return
         }
         send({ kind: 'result', index: task.index, outcome })
@@ -131,7 +157,7 @@ export async function replayCassettesParallel(
   if (exhausted) {
     const { replayCassetteRecord } = await import('./proof-gt-cassette.mts')
     return foldOutcomes(
-      head.map(record => replayCassetteRecord(record!, select)),
+      head.map(record => replayOrKernelThrew(replayCassetteRecord, record!, select)),
       [],
     )
   }
@@ -190,7 +216,11 @@ export async function replayCassettesParallel(
             feed()
             return
           case 'failed':
-            reject(new Error(reply.message))
+            reject(
+              reply.kernelThrew
+                ? new ProofGtKernelThrew(reply.message)
+                : new ProofGtCassetteError(reply.message),
+            )
             return
           case 'done':
             finished = true

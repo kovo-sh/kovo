@@ -240,7 +240,7 @@ function readReplayReport(reportPath: string, exitCode: number): ReplayRan | nul
 
 /**
  * `--baseline` args for the last conclusive report. A report from another schema (pre-upgrade `last.json`) is retired:
- * proof-gt-replay refuses it (exit 2), and since only a conclusive run refreshes `last.json`, keeping it would wedge
+ * proof-gt-replay refuses it (usage exit 64), and since only a conclusive run refreshes `last.json`, keeping it would wedge
  * every later replay. An unparseable file is still passed so proof-gt-replay fails closed on it.
  */
 function baselineArgs(baseline: string): string[] {
