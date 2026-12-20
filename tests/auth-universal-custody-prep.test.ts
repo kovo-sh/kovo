@@ -4,6 +4,7 @@
  * exact-tuple allow/deny for a self-hosted IdP refresh endpoint. Pure loopback, no browser binary.
  */
 import assert from 'node:assert/strict'
+import { egressVerdict, refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -11,8 +12,6 @@ import { performance } from 'node:perf_hooks'
 import test from 'node:test'
 import {
   classifyInteractiveCapturedOrigins,
-  evaluateBrowserSessionProxyOrigin,
-  resolveBrowserSessionEgressPolicy,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { traceCredentialProvenance } from '../src/server/boundary/auth/credential-provenance.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
@@ -371,7 +370,7 @@ test('custody manifest enforcement: the self-hosted IdP rotate endpoint is allow
 
   // Wired through the unattended refresher's strict egress predicate.
   const policyFor = (custodyManifest?: typeof manifest) =>
-    resolveBrowserSessionEgressPolicy({
+    refreshPolicy({
       // `.local` self-hosted IdP: admitted only in local-lab mode.
       targetUrl: new URL(APP),
       allowLocalLab: true,
@@ -379,7 +378,7 @@ test('custody manifest enforcement: the self-hosted IdP rotate endpoint is allow
       ...(custodyManifest ? { custodyManifest } : {}),
     })
   const evaluate = (policy: ReturnType<typeof policyFor>, method: string, url: string) =>
-    evaluateBrowserSessionProxyOrigin(policy, new URL(url).origin, method, new URL(url)).allowed
+    egressVerdict(policy, new URL(url).origin, method, new URL(url)).allowed
   assert.equal(evaluate(policyFor(manifest), 'POST', `${IDP}/oauth/rotate`), true)
   assert.equal(
     evaluate(policyFor(), 'POST', `${IDP}/oauth/rotate`),

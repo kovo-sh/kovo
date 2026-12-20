@@ -17,7 +17,8 @@ import {
   cookieSlotReaches,
 } from '../src/server/core/http/cookie-scope.ts'
 import { buildImportedBundle } from '../src/server/boundary/auth/persona-auth-cookies.ts'
-import { createTargetRequestObserver } from '../src/server/boundary/auth/browser-session-headers.ts'
+import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
+import { refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { sessionCookieEffect } from '../src/server/boundary/transport/persona-death-attribution.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 
@@ -131,20 +132,25 @@ const fakeRequest = (url: string, headers: Record<string, string>) => ({
 
 test('n6: the refresh observer never captures credentials of a sibling port or scheme on the target host', () => {
   const target = 'https://app.scope.example'
-  const observer = createTargetRequestObserver(new Set([target]), target)
-  observer.onRequest(
+  const observer = createAuthWireObserver({
+    policy: refreshPolicy({ targetUrl: new URL(target), allowLocalLab: false }),
+    exactOriginHeadersOnly: true,
+    recordCustody: false,
+    onNavigationOrigin: undefined,
+  })
+  observer.observeRouted(
     fakeRequest('http://app.scope.example:9999/api', {
       authorization: 'Bearer sibling_port_token',
     }),
   )
-  observer.onRequest(
+  observer.observeRouted(
     fakeRequest('http://app.scope.example/api', { authorization: 'Bearer plain_scheme_token' }),
   )
-  assert.deepEqual(observer.observedHeaders, {})
-  assert.deepEqual(observer.observedHeadersByOrigin, {})
-  observer.onRequest(
+  assert.deepEqual(observer.snapshot().flatHeaders, {})
+  assert.equal(observer.snapshot().headersByOrigin.size, 0)
+  observer.observeRouted(
     fakeRequest('https://app.scope.example/api', { authorization: 'Bearer target_token_value' }),
   )
-  assert.deepEqual(observer.observedHeaders, { Authorization: 'Bearer target_token_value' })
-  assert.deepEqual(Object.keys(observer.observedHeadersByOrigin), [target])
+  assert.deepEqual(observer.snapshot().flatHeaders, { Authorization: 'Bearer target_token_value' })
+  assert.deepEqual([...observer.snapshot().headersByOrigin.keys()], [target])
 })

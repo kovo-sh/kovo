@@ -1,8 +1,7 @@
 /**
- * Interactive login capture helpers: request observation, navigation error surfacing, captured
- * origin classification, and capture summaries (split from `browser-session-auth.ts`).
+ * Interactive login capture helpers: navigation error surfacing, captured origin classification, and capture
+ * summaries (split from `browser-session-auth.ts`; request observation lives in `auth-wire-observer.ts`).
  */
-import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import {
   isMultiTenantPublicSuffix,
@@ -10,10 +9,7 @@ import {
   registrableApex,
 } from '../../public-suffix.ts'
 import type { BrowserStorageBundle, PlaywrightStorageState } from '../custody/vault.ts'
-import {
-  validateAndNormalizeOriginEntry,
-  wwwSiblingOrigin,
-} from './browser-session-auth-origins.ts'
+import { validateAndNormalizeOriginEntry, wwwSiblingOrigin } from './auth-origin-policy.ts'
 import type { CaptureSummary, InteractiveCaptureMetadata } from './browser-session-auth-types.ts'
 
 // ---------------------------------------------------------------------------
@@ -39,62 +35,6 @@ export function formatInteractiveNavigationError(err: unknown, attemptedUrl: str
     return `Timed out while loading ${attemptedUrl}. You can retry or enter another URL in the address bar.`
   }
   return `Failed to load ${attemptedUrl}: ${firstLine.replace(/^page\.goto:\s*/i, '').slice(0, 220)}`
-}
-
-export function createInteractiveRequestObserver(onNavigationOrigin?: (origin: string) => void): {
-  observedRequestOrigins: Set<string>
-  headersByOrigin: Map<string, Record<string, string>>
-  onRequest: (req: unknown) => void
-} {
-  const observedRequestOrigins = new Set<string>()
-  const headersByOrigin = new Map<string, Record<string, string>>()
-
-  const onRequest = (rawReq: unknown) => {
-    if (!rawReq || typeof rawReq !== 'object') return
-    const req = rawReq as {
-      url?: () => string
-      headers?: () => Record<string, string>
-      isNavigationRequest?: () => boolean
-      resourceType?: () => string
-    }
-    if (typeof req.url !== 'function') return
-    let reqUrl: URL
-    try {
-      reqUrl = new URL(req.url())
-    } catch {
-      return
-    }
-    if (reqUrl.protocol !== 'https:' && reqUrl.protocol !== 'http:') return
-    const normOrigin = normalizeScopeOrigin(reqUrl.origin)
-    if (!normOrigin) return
-    observedRequestOrigins.add(normOrigin)
-
-    // Record intermediate 302/308 document redirect hops (e.g. apex -> www. and app -> IdP -> callback)
-    // that Chromium's `framenavigated` event skips because only the final committed document fires it.
-    const isDocNav =
-      (typeof req.isNavigationRequest === 'function' && req.isNavigationRequest()) ||
-      (typeof req.resourceType === 'function' && req.resourceType() === 'document')
-    if (isDocNav) {
-      onNavigationOrigin?.(normOrigin)
-    }
-
-    if (typeof req.headers !== 'function') return
-    const hdrs = req.headers()
-    for (const [name, value] of Object.entries(hdrs)) {
-      if (!isSessionCaptureHeader(name)) continue
-      const trimmed = typeof value === 'string' ? value.trim() : ''
-      if (!trimmed || /[\r\n\0]/.test(trimmed)) continue
-      const canonical = name.toLowerCase() === 'authorization' ? 'Authorization' : name
-      let bucket = headersByOrigin.get(normOrigin)
-      if (!bucket) {
-        bucket = {}
-        headersByOrigin.set(normOrigin, bucket)
-      }
-      bucket[canonical] = trimmed
-    }
-  }
-
-  return { observedRequestOrigins, headersByOrigin, onRequest }
 }
 
 export async function detectInteractiveProxyResponseError(

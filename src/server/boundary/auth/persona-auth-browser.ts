@@ -34,8 +34,9 @@ import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
-import { SessionLivenessError, observeWireBearer } from './session-liveness.ts'
-import { isOriginInScope } from './persona-auth-cookies.ts'
+import { SessionLivenessError } from './session-liveness.ts'
+import type { AuthOriginPolicy } from './auth-origin-policy.ts'
+import type { AuthWireObserver } from './auth-wire-observer.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import {
   joinRunRefreshFlight,
@@ -102,24 +103,18 @@ export async function resolveValidatedFormHosts(
   return pinnedHosts
 }
 
-/**
- * Per-login authenticated host-loopback proxy for `persona-auth.ts` Chromium contexts.
- * Ensures zero unproxied browser egress, enforces SSRF/metadata/CONNECT-port/scope rules,
- * and dials only validated pinned IP addresses.
- */
 /** Form/OIDC login context egress guard: exact allowed origins, loopback-only `ws:`, host SSRF safety. */
 export async function installFormContextEgressGuards(
   deps: PersonaAuthStrategyDeps,
   context: PlaywrightFormContext,
-  allowedOrigins: ReadonlySet<string>,
-  scopeForSubresources: readonly string[],
+  policy: AuthOriginPolicy,
 ): Promise<void> {
   await installBrowserContextEgressGuards(context, {
     blockedReason: 'Blocked by Kovo scope.',
     allowPlaintextWebSocket: url => isLoopbackLiteral(url.hostname),
     allowWebSocket: async url =>
-      allowedOrigins.has(url.origin) &&
-      (await deps.browserHostSafety(url.origin, scopeForSubresources)).safe,
+      policy.isExactAllowlisted(url.origin) &&
+      (await deps.browserHostSafety(url.origin, policy.targetOrigins)).safe,
     wsFrames: {
       kind: 'auto_forward',
       reason: 'persona form/OIDC login: auth custody, not a probe visit',
@@ -127,19 +122,17 @@ export async function installFormContextEgressGuards(
   })
 }
 
-/** Scope, pinning, and wire-bearer state shared by the form/OIDC login request router. */
+/** `form_login` policy, DNS pins, and the wire observer shared by the form/OIDC login request router. */
 export interface FormLoginRouteGuard {
-  originAllowlist: readonly string[]
-  allowedOrigins: ReadonlySet<string>
-  scopeForSubresources: readonly string[]
-  pinnedHosts: ReadonlyMap<string, readonly string[]>
-  wireBearers: Map<string, Record<string, string>>
-  interceptedBearer: Set<string>
+  readonly policy: AuthOriginPolicy
+  readonly pinnedHosts: ReadonlyMap<string, readonly string[]>
+  readonly observer: AuthWireObserver
 }
 
 /**
- * Form/OIDC login request router: records in-scope wire bearers and only
- * continues exact-allowed (or read-only in-scope subresource) requests whose DNS still matches the pins.
+ * Form/OIDC login request router: records wire bearers through the auth wire observer and only continues
+ * requests the `form_login` policy admits (exact-allowed, or a read-only in-scope non-document subresource)
+ * whose DNS still matches the pins.
  */
 export async function installFormLoginRouteGuard(
   deps: PersonaAuthStrategyDeps,
@@ -148,13 +141,7 @@ export async function installFormLoginRouteGuard(
 ): Promise<void> {
   await context.route('**/*', async route => {
     const reqUrl = route.request().url()
-    const bearer = observeWireBearer(
-      guard.wireBearers,
-      reqUrl,
-      route.request().headers?.(),
-      origin => isOriginInScope(origin, guard.originAllowlist),
-    )
-    if (bearer) guard.interceptedBearer.add(bearer)
+    guard.observer.observeRouted(route.request())
     let parsed: URL
     try {
       parsed = new URL(reqUrl)
@@ -181,24 +168,16 @@ export async function installFormLoginRouteGuard(
       const origin = parsed.origin
       const method = (route.request().method?.() ?? 'GET').toUpperCase()
       const resourceType = route.request().resourceType?.() ?? 'document'
-      const isReadOnly = method === 'GET' || method === 'HEAD'
-      const exactAllowed = guard.allowedOrigins.has(origin)
-      const inScopeSubresource =
-        isReadOnly &&
-        resourceType !== 'document' &&
-        isOriginInScope(origin, guard.scopeForSubresources)
-      // Plaintext HTTP is only reachable for an exact allowlisted origin (loopback lab).
-      if (parsed.protocol === 'http:' && !exactAllowed) {
-        await route.abort('blockedbyclient')
-        return
-      }
-      if (!exactAllowed && !inScopeSubresource) {
+      // The policy admits exact origins (any method; plaintext only exactly) and read-only in-scope origins; a
+      // routed in-scope (non-exact) request must additionally be a subresource, never a document navigation.
+      const verdict = guard.policy.evaluateEgress({ origin, method, url: parsed })
+      if (!verdict.allowed || (!guard.policy.isExactAllowlisted(origin) && resourceType === 'document')) {
         await route.abort('blockedbyclient')
         return
       }
       // Re-check DNS immediately before connect: empty/unknown resolution is refused, and a
       // host pinned at launch must still resolve to the pinned address set.
-      const safety = await deps.browserHostSafety(origin, guard.scopeForSubresources)
+      const safety = await deps.browserHostSafety(origin, guard.policy.targetOrigins)
       if (!safety.safe) {
         await route.abort('blockedbyclient')
         return

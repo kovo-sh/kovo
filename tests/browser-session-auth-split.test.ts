@@ -9,7 +9,6 @@ import { describe, test } from 'node:test'
 import * as facade from '../src/server/boundary/auth/browser-session-auth.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
-  BrowserSessionEgressPolicy,
   BrowserSessionRefreshBlockedCode,
   BrowserStorageBundle,
   CaptureKeyInput,
@@ -35,14 +34,14 @@ import type {
   StartInteractiveCaptureOptions,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import * as interactive from '../src/server/boundary/auth/browser-session-auth-interactive.ts'
-import * as origins from '../src/server/boundary/auth/browser-session-auth-origins.ts'
+import * as origins from '../src/server/boundary/auth/auth-origin-policy.ts'
+import * as refresh from '../src/server/boundary/auth/browser-session-auth-refresh.ts'
 import * as types from '../src/server/boundary/auth/browser-session-auth-types.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
 // Compile-time pin: every pre-split type export still resolves through the facade.
 type PreSplitFacadeTypes = [
   BrowserSessionChromiumLaunchOptions,
-  BrowserSessionEgressPolicy,
   BrowserSessionRefreshBlockedCode,
   BrowserStorageBundle,
   CaptureKeyInput,
@@ -84,18 +83,12 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'MAX_CAPTURE_TTL_MS',
   'MAX_CONCURRENT_CAPTURES',
   'classifyInteractiveCapturedOrigins',
-  'cookieMatchesAllowedOrigins',
-  'createBrowserSessionProxy',
-  'evaluateBrowserSessionProxyOrigin',
-  'evaluateInteractiveCaptureOrigin',
-  'filterStorageStateForRefresh',
   'formatChromiumSandboxLaunchError',
   'formatInteractiveNavigationError',
   'getCaptureEscrowStore',
   'isVerifyPathModifiedByRun',
   'refreshBrowserSession',
   'registerBrowserSessionPersonaFromAction',
-  'resolveBrowserSessionEgressPolicy',
   'startInteractiveLoginCapture',
   'summarizeBrowserStorageBundle',
   'updateBrowserSessionPersonaFromAction',
@@ -224,7 +217,7 @@ describe('browser-session-auth facade split', () => {
     )
     assert.equal(facade.summarizeBrowserStorageBundle, interactive.summarizeBrowserStorageBundle)
     assert.equal(facade.wwwSiblingOrigin, origins.wwwSiblingOrigin)
-    assert.equal(facade.isVerifyPathModifiedByRun, origins.isVerifyPathModifiedByRun)
+    assert.equal(facade.isVerifyPathModifiedByRun, refresh.isVerifyPathModifiedByRun)
     assert.equal(facade.BrowserSessionRefreshBlockedError, types.BrowserSessionRefreshBlockedError)
   })
 

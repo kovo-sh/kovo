@@ -3,19 +3,14 @@
  * real-port broker validation (Docker control endpoint deny), and port-443-only host asset patterns.
  */
 import assert from 'node:assert/strict'
+import { egressVerdict, interactivePolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { connect } from 'node:net'
 import { test } from 'node:test'
-import {
-  isInteractiveConnectPortAllowed,
-  isInteractiveTargetOrigin,
-  withInteractiveOperatorGrant,
-} from '../src/server/boundary/auth/browser-session-auth-origins.ts'
-import type { InteractiveCaptureOriginPolicy } from '../src/server/boundary/auth/browser-session-auth-origins.ts'
+import type { AuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
 import {
   classifyInteractiveCapturedOrigins,
-  evaluateInteractiveCaptureOrigin,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { isAssetOriginAllowed } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { EgressDeniedError, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
@@ -117,14 +112,14 @@ test('P1-5 gateway: local-lab admits non-public dials only for literals or expli
 })
 
 test('P1-5 interactive capture: local addresses + plaintext only on target origins; CONNECT to target ports + 443', () => {
-  const policy = {
+  const policy = interactivePolicy({
     allowLocalLab: true,
     targetOrigins: ['http://127.0.0.1:3000'],
     scopePolicy: undefined,
-  }
+  })
   const verdict = (raw: string) => {
     const url = new URL(raw)
-    return evaluateInteractiveCaptureOrigin(policy, url.origin, 'GET', url).allowed
+    return egressVerdict(policy, url.origin, 'GET', url).allowed
   }
   assert.equal(verdict('http://127.0.0.1:3000/login'), true)
   assert.equal(
@@ -136,35 +131,35 @@ test('P1-5 interactive capture: local addresses + plaintext only on target origi
   assert.equal(verdict('https://127.0.0.1:8443/'), false, 'non-target loopback literal')
   assert.equal(verdict('https://192.168.1.20/'), false, 'non-target LAN literal')
   assert.equal(verdict('http://cdn.example.test/x.js'), false, 'plaintext to a non-target origin')
-  assert.equal(isInteractiveTargetOrigin(policy, 'http://127.0.0.1:3000'), true)
-  assert.equal(isInteractiveTargetOrigin(policy, 'http://127.0.0.1:3001'), false)
+  assert.equal(policy.isExactAllowlisted('http://127.0.0.1:3000'), true)
+  assert.equal(policy.isExactAllowlisted('http://127.0.0.1:3001'), false)
 
-  assert.equal(isInteractiveConnectPortAllowed(policy, 3000, '127.0.0.1'), true)
-  assert.equal(isInteractiveConnectPortAllowed(policy, 443, 'accounts.example.test'), true)
-  assert.equal(isInteractiveConnectPortAllowed(policy, 6379, '127.0.0.1'), false)
-  assert.equal(isInteractiveConnectPortAllowed(policy, 2375, 'rebind.attacker.test'), false)
-  const publicPolicy = {
+  assert.equal(policy.connectAllowed('127.0.0.1', 3000), true)
+  assert.equal(policy.connectAllowed('accounts.example.test', 443), true)
+  assert.equal(policy.connectAllowed('127.0.0.1', 6379), false)
+  assert.equal(policy.connectAllowed('rebind.attacker.test', 2375), false)
+  const publicPolicy = interactivePolicy({
     allowLocalLab: false,
     targetOrigins: ['https://app.example.test'],
     scopePolicy: undefined,
-  }
-  assert.equal(isInteractiveConnectPortAllowed(publicPolicy, 3000, 'app.example.test'), false)
+  })
+  assert.equal(publicPolicy.connectAllowed('app.example.test', 3000), false)
 })
 
 test('interactive capture: an operator-typed IdP hop (same host, other port) is granted and stays an IdP origin', () => {
   const app = 'http://127.0.0.1:3000'
   const idp = 'http://127.0.0.1:4100'
-  const policy: InteractiveCaptureOriginPolicy = {
+  const policy = interactivePolicy({
     allowLocalLab: true,
     targetOrigins: [app],
     scopePolicy: undefined,
-  }
-  const verdict = (p: InteractiveCaptureOriginPolicy, raw: string) => {
+  })
+  const verdict = (p: AuthOriginPolicy, raw: string) => {
     const url = new URL(raw)
-    return evaluateInteractiveCaptureOrigin(p, url.origin, 'GET', url).allowed
+    return egressVerdict(p, url.origin, 'GET', url).allowed
   }
   assert.equal(verdict(policy, `${idp}/authorize`), false, 'ungranted local IdP origin is refused')
-  const granted = withInteractiveOperatorGrant(policy, idp)
+  const granted = policy.withOperatorGrant(idp)
   assert.equal(
     verdict(granted, `${idp}/authorize`),
     true,
@@ -172,7 +167,7 @@ test('interactive capture: an operator-typed IdP hop (same host, other port) is 
   )
   assert.equal(verdict(granted, 'http://127.0.0.1:6379/'), false, 'other local ports stay refused')
   assert.deepEqual(policy.targetOrigins, [app], 'grant never mutates the base policy')
-  assert.equal(withInteractiveOperatorGrant(granted, idp), granted, 'repeat grant is idempotent')
+  assert.equal(granted.withOperatorGrant(idp), granted, 'repeat grant is idempotent')
 
   const meta = classifyInteractiveCapturedOrigins({
     targetOrigin: app,

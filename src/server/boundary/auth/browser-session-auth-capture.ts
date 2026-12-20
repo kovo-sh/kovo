@@ -29,14 +29,13 @@ import type {
   PlaywrightCdpSessionLike,
 } from './browser-session-auth-capture-input.ts'
 import {
-  createInteractiveRequestObserver,
   detectInteractiveProxyResponseError,
   formatInteractiveNavigationError,
 } from './browser-session-auth-interactive.ts'
-import {
-  admitBrowserHttpUrl,
-  withInteractiveOperatorGrant,
-} from './browser-session-auth-origins.ts'
+import { resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import type { AuthOriginPolicy, AuthPolicyCell } from './auth-origin-policy.ts'
+import { buildObservedHeaderMaps, createAuthWireObserver } from './auth-wire-observer.ts'
+import type { AuthWireObservation, AuthWireObserver } from './auth-wire-observer.ts'
 import type {
   CaptureSessionState,
   CaptureStreamEvent,
@@ -47,17 +46,10 @@ import type {
   PlaywrightPageLike,
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
-import { buildObservedHeaderMaps } from './browser-session-headers.ts'
 import { fingerprintLoginShell, storageStateTokenCandidates } from './session-liveness.ts'
-import {
-  captureCustodyManifest,
-  createCustodyExchangeRecorder,
-} from './observed-custody-manifest.ts'
+import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
-import {
-  mainFrameNavigationResponse,
-  type BrowserDocumentResponse,
-} from './browser-session-auth-document.ts'
+import type { BrowserDocumentResponse } from './browser-session-auth-document.ts'
 
 /** Normalized capture geometry/TTL resolved by `startInteractiveLoginCapture` from its options + defaults. */
 export interface InteractiveCaptureGeometry {
@@ -68,10 +60,6 @@ export interface InteractiveCaptureGeometry {
   readonly ttlMs: number
 }
 
-type InteractiveCapturePolicy = Parameters<
-  InteractiveCaptureHost['evaluateInteractiveCaptureOrigin']
->[0]
-type InteractiveRequestObserver = ReturnType<typeof createInteractiveRequestObserver>
 
 interface InteractiveCaptureResources {
   readonly proxy: EgressLoopbackProxy
@@ -101,8 +89,8 @@ async function openInteractiveCaptureResources(
   host: InteractiveCaptureHost,
   options: StartInteractiveCaptureOptions,
   geometry: InteractiveCaptureGeometry,
-  interactivePolicy: InteractiveCapturePolicy,
-  onRequest: InteractiveRequestObserver['onRequest'],
+  cell: AuthPolicyCell,
+  observer: AuthWireObserver,
 ): Promise<InteractiveCaptureResources> {
   const { viewport } = geometry
   let proxy: EgressLoopbackProxy | undefined
@@ -112,10 +100,7 @@ async function openInteractiveCaptureResources(
 
   const launch = options.launchBrowser ?? host.launchDefaultBrowserSessionChromium
   try {
-    proxy = await host.createInteractiveCaptureProxy({
-      policy: interactivePolicy,
-      resolveHost: options.resolveHost,
-    })
+    proxy = await host.createAuthBrowserProxy(cell, { resolveHost: options.resolveHost, timeoutMs: undefined })
     browser = await launch(buildPlaywrightChromiumLaunchOptions())
     context = await newHardenedBrowserContext(browser, {
       viewport,
@@ -125,9 +110,9 @@ async function openInteractiveCaptureResources(
       serviceWorkers: 'block',
       proxy: proxy.proxyConfig,
     })
-    await host.installInteractiveCaptureContextGuards(context, interactivePolicy)
+    await host.installAuthContextGuards(context, cell)
     page = await context.newPage()
-    page.on?.('request', onRequest)
+    observer.attach(page)
     return { proxy, browser, context, page }
   } catch (err) {
     await page?.close().catch(() => undefined)
@@ -185,28 +170,24 @@ function buildScreencastFrame(
   }
 }
 
+/** An operator address-bar navigation: admitted under the policy with its origin granted (the grant it returns). */
 function admitInteractiveNavigationUrl(
-  host: InteractiveCaptureHost,
-  interactivePolicy: InteractiveCapturePolicy,
+  policy: AuthOriginPolicy,
   rawUrl: string,
-): URL {
-  const parsed = admitBrowserHttpUrl(rawUrl, interactivePolicy.allowLocalLab, 'Navigation URL')
-  const verdict = host.evaluateInteractiveCaptureOrigin(
-    withInteractiveOperatorGrant(interactivePolicy, parsed.origin),
-    parsed.origin,
-    'GET',
-    parsed,
-  )
+): { readonly parsed: URL; readonly granted: AuthOriginPolicy } {
+  const parsed = policy.admitUrl(rawUrl, 'Navigation URL')
+  const granted = policy.withOperatorGrant(parsed.origin)
+  const verdict = granted.evaluateEgress({ origin: parsed.origin, method: 'GET', url: parsed })
   if (!verdict.allowed) {
     throw new Error(verdict.reason)
   }
-  return parsed
+  return { parsed, granted }
 }
 
 function buildCapturedBrowserBundle(
   storageState: PlaywrightStorageState,
   meta: InteractiveCaptureMetadata,
-  headersByOrigin: InteractiveRequestObserver['headersByOrigin'],
+  headersByOrigin: AuthWireObservation['headersByOrigin'],
   custodyManifest: ObservedCustodyManifest,
   livenessCalibration?: BrowserLivenessCalibration,
 ): BrowserStorageBundle {
@@ -351,28 +332,30 @@ export async function runInteractiveLoginCapture(
   const expiresAt = createdAt + ttlMs
 
   const initialAllowedOrigins = [targetUrl.origin, ...(options.allowedOrigins ?? [])]
-  // Live grant list shared with the proxy + context guards; operator address-bar navigations append to it.
-  const grantedOrigins = [...initialAllowedOrigins, ...(options.idpOrigins ?? [])]
-  const interactivePolicy: InteractiveCapturePolicy = {
-    allowLocalLab,
-    targetOrigins: grantedOrigins,
-    scopePolicy: options.scopePolicy,
+  // Live policy slot shared with the proxy + context guards; operator address-bar navigations swap in a grant.
+  const cell: AuthPolicyCell = {
+    current: resolveAuthOriginPolicy({
+      profile: 'interactive_capture',
+      targetUrl,
+      allowlist: options.allowedOrigins ?? [],
+      allowLocalLab,
+      idpOrigins: options.idpOrigins,
+      scopePolicy: options.scopePolicy,
+      custodyManifest: undefined,
+    }),
   }
   const visitedDocOrigins = new Set<string>()
   const recordVisitedUrl = createVisitedUrlRecorder(visitedDocOrigins, allowLocalLab)
   recordVisitedUrl(targetUrl.origin)
 
-  const { observedRequestOrigins, headersByOrigin, onRequest } = createInteractiveRequestObserver(
-    origin => visitedDocOrigins.add(origin),
-  )
+  const observer = createAuthWireObserver({
+    policy: cell.current,
+    exactOriginHeadersOnly: false,
+    recordCustody: true,
+    onNavigationOrigin: origin => visitedDocOrigins.add(origin),
+  })
 
-  const resources = await openInteractiveCaptureResources(
-    host,
-    options,
-    geometry,
-    interactivePolicy,
-    onRequest,
-  )
+  const resources = await openInteractiveCaptureResources(host, options, geometry, cell, observer)
   const { context, page } = resources
   let cdp: PlaywrightCdpSessionLike | undefined
 
@@ -382,7 +365,6 @@ export async function runInteractiveLoginCapture(
   let lastTitle = ''
   let lastNavigationError: string | null = null
   let completedMeta: InteractiveCaptureMetadata | null = null
-  let latestDocument: BrowserDocumentResponse | undefined
   let anonymous: { status: number; fingerprint: string | null } | undefined
   const { listeners, emit } = createCaptureEmitter()
   let disposing: Promise<void> | null = null
@@ -403,13 +385,6 @@ export async function runInteractiveLoginCapture(
     void cleanupResources('expired', 'Capture session timed out after TTL.')
   }, ttlMs)
   ttlTimer.unref?.()
-
-  const custodyRecorder = createCustodyExchangeRecorder()
-  page.on?.('response', (value: unknown) => {
-    custodyRecorder.onResponse(value)
-    const response = mainFrameNavigationResponse(page, value)
-    if (response) latestDocument = response
-  })
 
   page.on?.('framenavigated', (frame?: unknown) => {
     if (state !== 'active' || !page) return
@@ -501,7 +476,7 @@ export async function runInteractiveLoginCapture(
       initialAllowedOrigins,
       finalUrl: current,
       visitedDocOrigins,
-      observedRequestOrigins,
+      observedRequestOrigins: observer.snapshot().requestOrigins,
       storageState,
       allowLocalLab,
       custodyManifest,
@@ -577,8 +552,8 @@ export async function runInteractiveLoginCapture(
     },
     async navigate(rawUrl: string): Promise<{ url: string }> {
       assertActive()
-      const parsed = admitInteractiveNavigationUrl(host, interactivePolicy, rawUrl)
-      if (!grantedOrigins.includes(parsed.origin)) grantedOrigins.push(parsed.origin)
+      const { parsed, granted } = admitInteractiveNavigationUrl(cell.current, rawUrl)
+      cell.current = granted
       try {
         const navRes = await page.goto(parsed.toString(), CAPTURE_NAVIGATION_OPTIONS)
         const proxyErr = await detectInteractiveProxyResponseError(navRes, parsed.toString())
@@ -607,10 +582,10 @@ export async function runInteractiveLoginCapture(
       try {
         const rawState = await context.storageState()
         const storageState = normalizePlaywrightStorageState(rawState)
-        const custodyManifest = captureCustodyManifest(await custodyRecorder.settle())
+        const custodyManifest = captureCustodyManifest(await observer.settleCustody())
         const meta = computeMetadata(storageState, custodyManifest)
         completedMeta = meta
-        const capturedDocument = latestDocument
+        const capturedDocument = observer.snapshot().latestDocument
         const calibration =
           `${meta.verifyOrigin}${meta.verifyPath}` === targetUrl.href &&
           meta.verifyPath.length <= SESSION_LIVENESS_BUDGET.maxVerifyPathChars
@@ -619,9 +594,9 @@ export async function runInteractiveLoginCapture(
         return buildCapturedBrowserBundle(
           storageState,
           meta,
-          headersByOrigin,
+          observer.snapshot().headersByOrigin,
           custodyManifest,
-          capturedDocument === latestDocument ? calibration : undefined,
+          capturedDocument === observer.snapshot().latestDocument ? calibration : undefined,
         )
       } finally {
         await cleanupResources('completed')
