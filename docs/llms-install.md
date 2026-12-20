@@ -316,9 +316,10 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    of at startup, and to skip any SMTP check at startup. If the app cannot start without reaching them, leave OIDC
    sign-in or email unset in the lab, boot without it, and tell the user which feature the scan cannot cover.
 2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
-   inside the lab. Use it for services Kovo does not fake, such as Stripe, GitHub (REST API and OAuth apps), Slack,
-   Twilio, AWS, Linear, Shopify, Clerk, Vercel, MongoDB Atlas and AI APIs. Use it only when the app's SDK can be
-   pointed at it with config or env alone (a base URL or host setting); never patch app code.
+   inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github`
+   (REST API and OAuth apps), `stripe` and `slack` (and `clerk`, which Emulate 0.15.0 fails, see below). For any
+   other vendor, use step 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a
+   base URL or host setting); never patch app code.
 3. **Anything else local: a stand-in container**, such as a database or object store, when neither Kovo nor
    Emulate covers it.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
@@ -428,9 +429,23 @@ the seed is a made-up fake, never a real credential:
 Point the app at Emulate through its own settings: Octokit `baseUrl`, the OAuth authorize and token URLs, or the
 SDK's base URL env var. stripe-node has no base-URL env var; it needs its `host`, `port` and `protocol` constructor
 options, so use Emulate for Stripe only if the app already passes those from config. Emulate also seeds extra
-default users (`admin`, `ghost`); they are not app data. Do not alias real vendor host names (`api.stripe.com`,
-`github.com`) on the lab network: Kovo's server joins that network and would resolve them too. If the app hardcodes
-a vendor host with no setting to change it, use step 4 for that service.
+default users (`admin`, `ghost`); they are not app data.
+
+Never give a lab service a dotted name that looks like a public host: no network alias, `hostname`,
+`container_name` or service name such as `api.stripe.com`, `github.com` or `my-app.clerk.accounts.dev`. Kovo's
+server joins the lab network and would resolve that name to your container too. `kovo lab boot` refuses any dotted
+name unless it ends in `.test`, `.internal` or `.localhost` (for example `stripe.lab.test`); a name without a dot,
+such as `emulate`, is always fine. If the app hardcodes a vendor host with no setting to change it, use step 4 for
+that service.
+
+After the app answers, `kovo lab boot` checks every service in `--service` from Kovo's own container on the lab
+network: it sends a random credential Kovo never seeded, shaped like the vendor's keys, to a route that needs one
+(`github` `GET /user`, `stripe` `GET /v1/customers`, `slack` `POST /api/auth.test`, `clerk` `GET /v1/users`). Only a
+401 or 403 (for Slack, `invalid_auth`) passes. A service that answers 2xx accepts any credential, so every
+cross-account finding against it would be made up: the boot fails (`data.stage` `health`) and names the service.
+Emulate 0.15.0's `clerk` has no strict mode and always fails this check: use the real Clerk in test mode (step 4)
+instead. Any other answer, or no answer, also fails the boot. A service Kovo cannot check is refused before the
+lab starts.
 
 Clerk: `CLERK_API_URL` points the backend SDK at Emulate. The publishable key encodes the host of the frontend API,
 so encode a dotted lab name (such as `clerk.lab.test`) and add it as a network alias of the `emulate` service
@@ -462,7 +477,9 @@ Kovo checks the file before it starts anything, and refuses:
 - `external` volumes or networks (the lab gets its own);
 - an `emulate` service (or one built from `.kovo/emulate/`) without `--host 0.0.0.0`, without `--service`, or not
   seeded from a read-only `.kovo/emulate.config.json` in which every service sets `strict_scopes: true` (see
-  "Emulate" above);
+  "Emulate" above), or that lists a service other than `github`, `stripe`, `slack` or `clerk` in `--service`;
+- a dotted network alias, `hostname`, `container_name` or service name, unless it ends in `.test`, `.internal` or
+  `.localhost`;
 - published ports bound to anything but `127.0.0.1` (write `"127.0.0.1:3000:3000"`, not `"3000:3000"`). Kovo
   reaches the app over the lab network, so the app does not need a published port at all; `expose` is enough.
   On the Linux Kovo VM, Kovo forwards each `127.0.0.1` port from this computer's `127.0.0.1`, so

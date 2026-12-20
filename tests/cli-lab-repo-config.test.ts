@@ -298,10 +298,10 @@ const GOOD_COMMAND = [
 test('Emulate: a strict seed passes; a service without strict_scopes, stripe without api_keys, or a missing one is refused', t => {
   const f = fixture(t, { '.kovo/emulate.config.json': JSON.stringify(SEED_OK) })
   const check = (svc: unknown) =>
-    emulate.emulateSeedViolations(
-      { services: { mock: svc } },
+    emulate.checkEmulateLab(
+      { services: { mock: svc }, networks: { default: { name: 'lab_default' } } },
       { root: f.repo, hostRoot: f.repo, text: '' },
-    )
+    ).violations
   assert.deepEqual(check(emulateService(f.repo, GOOD_COMMAND)), [])
 
   const loose = {
@@ -325,10 +325,10 @@ test('Emulate: a strict seed passes; a service without strict_scopes, stripe wit
 test('Emulate: the command must listen on 0.0.0.0, name its services and read the read-only JSON seed', t => {
   const f = fixture(t, { '.kovo/emulate.config.json': JSON.stringify(SEED_OK) })
   const check = (svc: unknown) =>
-    emulate.emulateSeedViolations(
-      { services: { emulate: svc } },
+    emulate.checkEmulateLab(
+      { services: { emulate: svc }, networks: { default: { name: 'lab_default' } } },
       { root: f.repo, hostRoot: f.repo, text: '' },
-    )
+    ).violations
   const problems = check({
     ...emulateService(f.repo, ['start', '--seed', '/cfg/seed.json']),
     build: undefined,

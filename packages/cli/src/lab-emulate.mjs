@@ -2,16 +2,36 @@
 // GitHub's REST API emulated offline). By default Emulate treats an unknown, stale or bogus token as the first seeded
 // user, so a bogus bearer token can read another user's data with 200: a fabricated cross-account finding. Every
 // service the sidecar runs must therefore come from a seed that sets `strict_scopes: true` (Stripe also `api_keys`).
+// A seed flag is a claim, not proof (Emulate 0.15.0's Clerk has no strict mode at all), so once the lab is up Kovo
+// sends each service a random credential it never seeded from its own container on the lab network
+// (`probeEmulateCredentials`): a service that accepts it fails the boot.
 //
 // The CLI has no YAML parser, so the seed is JSON (Emulate reads `--seed` as YAML or JSON): `.kovo/emulate.config.json`,
 // mounted read-only at the `--seed` path, is the one file Kovo checks and the one file Emulate reads. The command must
 // name its services (`--service`: without it Emulate starts every service, unseeded) and listen on 0.0.0.0.
 // Everything is read from the engine's normalized compose model, never from raw YAML.
+import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { locateLine } from './lab-compose-policy.mjs'
+import { entryNetwork } from './lab-entry.mjs'
+import { containerNetworks, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceContainer } from './lab-network.mjs'
 
-/** @typedef {import('./lab-compose-policy.mjs').LabViolation} LabViolation */
+/**
+ * @typedef {import('./lab-compose-policy.mjs').LabViolation} LabViolation
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {import('./lab-entry.mjs').EntryNetwork} EntryNetwork
+ * @typedef {'http' | 'slack'} EmulateRefusal how a service says no to a credential: `http` answers 401/403; `slack`
+ *   is Slack's Web API, which answers HTTP 200 `{ ok: false, error: 'invalid_auth' }`
+ * @typedef {{ method: 'GET' | 'POST', path: string, prefix: string, refusal: EmulateRefusal }} EmulateProbeRoute
+ * @typedef {EmulateProbeRoute & { composeService: string, network: EntryNetwork, service: string, port: number }}
+ *   EmulateProbe one Emulate service to probe: `composeService` is the lab service running Emulate, `service` the
+ *   Emulate service name, `port` its pinned seed port
+ * @typedef {{ violations: LabViolation[], probes: EmulateProbe[] }} EmulateCheck `probes` is complete only when
+ *   `violations` is empty
+ * @typedef {{ kind: 'refuses_bogus' }
+ *   | { kind: 'failed', composeService: string, fixBy: 'compose_file' | 'kovo', hint: string }} EmulateProbeResult
+ */
 
 /** Where the lab keeps Emulate's Dockerfile and seed, relative to the repo. */
 const EMULATE_DIR = ['.kovo', 'emulate']
@@ -19,6 +39,29 @@ const SEED_FILE = ['.kovo', 'emulate.config.json']
 const SEED_SHOWN = '.kovo/emulate.config.json'
 /** The only top-level seed key that is not an Emulate service (named tokens). */
 const SEED_TOKENS_KEY = 'tokens'
+/**
+ * The Emulate services Kovo allows, each with one route that needs a credential (read from emulate@0.15.0's sources).
+ * Every one takes `Authorization: Bearer <credential>`; `prefix` gives the random credential the vendor's key shape, so
+ * a service that only checks the shape cannot pass. A service missing here is refused: Kovo never assumes it safe.
+ * @type {Readonly<Record<string, EmulateProbeRoute>>}
+ */
+const EMULATE_PROBE_ROUTES = Object.freeze({
+  clerk: { method: 'GET', path: '/v1/users', prefix: 'sk_test_', refusal: 'http' },
+  github: { method: 'GET', path: '/user', prefix: 'ghp_', refusal: 'http' },
+  slack: { method: 'POST', path: '/api/auth.test', prefix: 'xoxb-', refusal: 'slack' },
+  stripe: { method: 'GET', path: '/v1/customers', prefix: 'sk_test_', refusal: 'http' },
+})
+/**
+ * `node -e` probe run inside the Kovo server container: one request carrying the bogus bearer credential, printing
+ * `{ status, ok, error }` (`ok` / `error` from a JSON body, else null). Redirects are not followed.
+ */
+const PROBE_SCRIPT =
+  'const[u,m,t,ms]=process.argv.slice(1);' +
+  'fetch(u,{method:m,headers:{authorization:"Bearer "+t},redirect:"manual",signal:AbortSignal.timeout(Number(ms))})' +
+  '.then(async r=>{let b=null;try{b=await r.json()}catch{}' +
+  'console.log(JSON.stringify({status:r.status,ok:typeof b?.ok==="boolean"?b.ok:null,' +
+  'error:typeof b?.error==="string"?b.error:null}))},' +
+  'e=>{console.error(String(e?.cause?.code??e?.name??e));process.exit(1)})'
 
 const pathApi = p => (/^[A-Za-z]:[\\/]/.test(p) ? win32 : posix)
 const sameEnginePath = (a, b) => {
@@ -41,16 +84,19 @@ function flagValue(command, names) {
 }
 
 /**
- * Every Emulate problem in a normalized lab model. A service is an Emulate sidecar when it is named `emulate` or builds
- * from `.kovo/emulate/` (the layout the install guide prescribes).
+ * Every Emulate problem in a normalized lab model, and the bogus-credential probe of each Emulate service it runs. A
+ * service is an Emulate sidecar when it is named `emulate` or builds from `.kovo/emulate/` (the layout the install
+ * guide prescribes).
  * @param {any} model `docker compose config --format json` output
  * @param {{ root: string, hostRoot: string, text: string }} opts `root`: the repo as the engine sees it; `hostRoot`:
  *   the same repo on the host (where the seed is read); `text`: the original compose file (line pointers only)
- * @returns {LabViolation[]}
+ * @returns {EmulateCheck}
  */
-export function emulateSeedViolations(model, { root, hostRoot, text }) {
+export function checkEmulateLab(model, { root, hostRoot, text }) {
   /** @type {LabViolation[]} */
   const out = []
+  /** @type {EmulateProbe[]} */
+  const probes = []
   const services = model?.services && typeof model.services === 'object' ? model.services : {}
   const emulateDir = pathApi(root).join(root, ...EMULATE_DIR)
   const seedPath = pathApi(root).join(root, ...SEED_FILE)
@@ -72,6 +118,24 @@ export function emulateSeedViolations(model, { root, hostRoot, text }) {
         ['--service', 'command'],
       )
     }
+    for (const service of listed.filter(s => !Object.hasOwn(EMULATE_PROBE_ROUTES, s))) {
+      add(
+        'command',
+        `runs Emulate's ${service}, which Kovo cannot check for accepting bogus credentials (it checks ` +
+          `${Object.keys(EMULATE_PROBE_ROUTES).join(', ')})`,
+        `Remove ${service} from \`--service\` and use the real ${service} in test mode, listed in .kovo/lab.json.`,
+        [service, '--service', 'command'],
+      )
+    }
+    const network = entryNetwork(model, name)
+    if (network === null) {
+      add(
+        'networks',
+        'is on no lab network, so Kovo cannot check that Emulate refuses bogus credentials',
+        'Remove its `network_mode` / `networks` override.',
+        ['network_mode', 'networks'],
+      )
+    }
     const seed = flagValue(command, ['--seed'])
     const mount = (Array.isArray(svc.volumes) ? svc.volumes : []).find(v => v?.target === seed)
     if (seed === null || seed === '' || mount?.type !== 'bind' || !sameEnginePath(seedPath, mount.source) || mount.read_only !== true) {
@@ -83,31 +147,53 @@ export function emulateSeedViolations(model, { root, hostRoot, text }) {
       )
       continue
     }
-    for (const problem of seedProblems(hostRoot, listed))
+    const read = readSeed(hostRoot)
+    if (read.kind === 'problem') {
+      out.push({ service: name, path: `${SEED_SHOWN} (file)`, problem: read.problem, fix: read.fix, line: null })
+      continue
+    }
+    for (const problem of seedProblems(read.seed, listed))
       out.push({ service: name, path: `${SEED_SHOWN} ${problem.key}`, problem: problem.problem, fix: problem.fix, line: null })
+    for (const service of listed) {
+      const route = EMULATE_PROBE_ROUTES[service]
+      const port = read.seed[service]?.port
+      if (route !== undefined && network !== null && validPort(port))
+        probes.push({ ...route, composeService: name, network, service, port })
+    }
   }
-  return out
+  return { violations: out, probes }
 }
 
+const validPort = port => Number.isInteger(port) && port > 0 && port < 65536
+
 /**
- * Problems in the host copy of the JSON seed: every listed service, and every other seeded service, needs an object
- * with `strict_scopes: true`, a pinned `port` and a `baseUrl`; Stripe also a non-empty `api_keys`.
- * @param {string} hostRoot @param {string[]} listed services named by `--service`
- * @returns {{ key: string, problem: string, fix: string }[]}
+ * The host copy of the JSON seed.
+ * @param {string} hostRoot
+ * @returns {{ kind: 'seed', seed: Record<string, any> } | { kind: 'problem', problem: string, fix: string }}
  */
-function seedProblems(hostRoot, listed) {
+function readSeed(hostRoot) {
   const file = join(hostRoot, ...SEED_FILE)
   if (!existsSync(file) || !statSync(file).isFile())
-    return [{ key: '(file)', problem: `${SEED_SHOWN} does not exist`, fix: 'Write the Emulate seed as JSON there.' }]
+    return { kind: 'problem', problem: `${SEED_SHOWN} does not exist`, fix: 'Write the Emulate seed as JSON there.' }
   let seed
   try {
     seed = JSON.parse(readFileSync(file, 'utf8'))
   } catch (error) {
     const why = String(error?.message ?? error).slice(0, 200)
-    return [{ key: '(file)', problem: `${SEED_SHOWN} is not valid JSON (${why})`, fix: 'Fix the JSON.' }]
+    return { kind: 'problem', problem: `${SEED_SHOWN} is not valid JSON (${why})`, fix: 'Fix the JSON.' }
   }
   if (seed === null || typeof seed !== 'object' || Array.isArray(seed))
-    return [{ key: '(file)', problem: `${SEED_SHOWN} is not a JSON object`, fix: 'Write one object keyed by service.' }]
+    return { kind: 'problem', problem: `${SEED_SHOWN} is not a JSON object`, fix: 'Write one object keyed by service.' }
+  return { kind: 'seed', seed }
+}
+
+/**
+ * Problems in the seed: every listed service, and every other seeded service, needs an object with
+ * `strict_scopes: true`, a pinned `port` and a `baseUrl`; Stripe also a non-empty `api_keys`.
+ * @param {Record<string, any>} seed @param {string[]} listed services named by `--service`
+ * @returns {{ key: string, problem: string, fix: string }[]}
+ */
+function seedProblems(seed, listed) {
   const names = [...new Set([...listed, ...Object.keys(seed).filter(k => k !== SEED_TOKENS_KEY)])].sort()
   const out = []
   for (const name of names) {
@@ -130,10 +216,121 @@ function seedProblems(hostRoot, listed) {
         fix: 'Set `"api_keys": ["sk_test_..."]` to the fake key the app is configured with.',
       })
     }
-    if (!(Number.isInteger(entry.port) && entry.port > 0 && entry.port < 65536))
+    if (!validPort(entry.port))
       out.push({ key: `${name}.port`, problem: `${name} has no pinned \`port\``, fix: `Set \`"port"\` on ${name} (e.g. 4009 for stripe).` })
     if (typeof entry.baseUrl !== 'string' || entry.baseUrl === '')
       out.push({ key: `${name}.baseUrl`, problem: `${name} has no \`baseUrl\``, fix: `Set \`"baseUrl": "http://emulate:<port>"\` on ${name}.` })
   }
   return out
+}
+
+/**
+ * Prove, from inside the Kovo server container on the lab network, that every Emulate service refuses a random
+ * credential Kovo never seeded. Only a 401/403 (Slack: `invalid_auth`) passes; any 2xx means the service accepts
+ * bogus credentials and every cross-account finding against it would be fabricated; any other answer is unproven.
+ * Both fail the boot. A probe that gets no HTTP answer is retried until `deadline` (at least one attempt).
+ * The Kovo container must already be on each probe's network.
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
+ * @param {{ kovoId: string, project: string, probes: EmulateProbe[], deadline: number }} where
+ * @returns {Promise<EmulateProbeResult>}
+ */
+export async function probeEmulateCredentials(ctx, engine, { kovoId, project, probes, deadline }) {
+  for (const probe of probes) {
+    const { composeService, service, port, method, path } = probe
+    const fail = (fixBy, hint) => ({ kind: 'failed', composeService, fixBy, hint })
+    const container = await serviceContainer(engine, project, composeService)
+    if (container.kind === 'failed') {
+      return fail(
+        'compose_file',
+        `Kovo could not check that Emulate's ${service} refuses bogus credentials: ${container.reason}. ` +
+          `Fix ${composeService} using its log tail, then retry.`,
+      )
+    }
+    const ip = (await containerNetworks(engine, container.id))?.[probe.network.name]?.IPAddress
+    if (typeof ip !== 'string' || ip === '') {
+      const where = `${composeService}'s address on ${probe.network.name}`
+      return fail('kovo', `Kovo could not read ${where}, so it cannot check Emulate's ${service}.`)
+    }
+    const url = `http://${ip.includes(':') ? `[${ip}]` : ip}:${port}${path}`
+    const credential = `${probe.prefix}kovo_bogus_${randomBytes(18).toString('hex')}`
+    const verdict = await bogusVerdict(ctx, engine, kovoId, url, method, credential, probe.refusal, deadline)
+    const asked = `${method} ${path} on port ${port}`
+    switch (verdict.kind) {
+      case 'refused':
+        continue
+      case 'accepted':
+        return fail(
+          'compose_file',
+          `Emulate's ${service} (service ${composeService}) answered ${asked} with ${verdict.status} to a random credential ` +
+            `Kovo never seeded, so it treats any credential as a real user and every cross-account finding against it ` +
+            `would be fabricated. Remove ${service} from \`--service\` and from ${SEED_SHOWN}, use the real ${service} ` +
+            'in test mode (listed in .kovo/lab.json) instead, then retry.',
+        )
+      case 'unproven':
+        return fail(
+          'compose_file',
+          `Kovo could not prove that Emulate's ${service} (service ${composeService}) refuses bogus credentials: ${asked} ` +
+            `${verdict.reason}. Make ${composeService} serve ${service} on port ${port} with \`strict_scopes: true\`, then retry.`,
+        )
+      default:
+        throw new Error(`unexpected Emulate verdict ${JSON.stringify(verdict)}`)
+    }
+  }
+  return { kind: 'refuses_bogus' }
+}
+
+/**
+ * One service's answer to the bogus credential.
+ * @returns {Promise<{ kind: 'refused' } | { kind: 'accepted', status: number } | { kind: 'unproven', reason: string }>}
+ */
+async function bogusVerdict(ctx, engine, kovoId, url, method, credential, refusal, deadline) {
+  for (let attempt = 0; ; attempt++) {
+    const remaining = deadline - ctx.now()
+    if (remaining <= 0 && attempt > 0) break
+    const res = await engine.docker(
+      ['exec', kovoId, 'node', '-e', PROBE_SCRIPT, url, method, credential, String(LAB_PROBE_ATTEMPT_TIMEOUT_MS)],
+      { timeoutMs: Math.max(remaining, LAB_PROBE_ATTEMPT_TIMEOUT_MS) },
+    )
+    const answer = res.code === 0 ? parseAnswer(res.stdout) : null
+    if (answer !== null) return judge(answer, refusal)
+    if (deadline - ctx.now() <= 0) return { kind: 'unproven', reason: `got no HTTP answer (${lastLine(res)})` }
+    await ctx.sleep(LAB_PROBE_PAUSE_MS)
+  }
+  return { kind: 'unproven', reason: 'got no HTTP answer before the boot deadline' }
+}
+
+/** @returns {{ status: number, ok: boolean | null, error: string | null } | null} */
+function parseAnswer(stdout) {
+  let parsed
+  try {
+    parsed = JSON.parse(String(stdout).trim())
+  } catch {
+    return null
+  }
+  const { status, ok, error } = parsed ?? {}
+  if (!(Number.isInteger(status) && status >= 100 && status < 600)) return null
+  return { status, ok: typeof ok === 'boolean' ? ok : null, error: typeof error === 'string' ? error : null }
+}
+
+/**
+ * @param {{ status: number, ok: boolean | null, error: string | null }} answer @param {EmulateRefusal} refusal
+ * @returns {{ kind: 'refused' } | { kind: 'accepted', status: number } | { kind: 'unproven', reason: string }}
+ */
+function judge({ status, ok, error }, refusal) {
+  if (status === 401 || status === 403) return { kind: 'refused' }
+  const success = status >= 200 && status < 300
+  switch (refusal) {
+    case 'http':
+      break
+    case 'slack':
+      if (success && ok === false) {
+        return error === 'invalid_auth'
+          ? { kind: 'refused' }
+          : { kind: 'unproven', reason: `answered ${status} with error ${JSON.stringify(error)}, not invalid_auth` }
+      }
+      break
+    default:
+      throw new Error(`unexpected refusal ${JSON.stringify(refusal)}`)
+  }
+  return success ? { kind: 'accepted', status } : { kind: 'unproven', reason: `answered ${status}, not 401 or 403` }
 }
