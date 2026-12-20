@@ -247,3 +247,29 @@ test('R3-05 r305-qa-3e3142deb-broker-cut-action-gzip-fp: broker-cut gzip probe a
   assert.equal(runChain(true).confirmed, false, 'broker-cut gzip action must reject')
   assert.equal(runChain(false).confirmed, true, 'clean whole twin must confirm')
 })
+
+test('a blind 304 (no matched issuing 200) seals complete yet earns no credit; a bodiless 204 keeps it', () => {
+  const log = new HostFactLog({ runId: 'run-ep-dec18-blind-304' })
+  const conditional = { ...EXCHANGE.reqHeaders, 'if-none-match': '"rev-7"' }
+  log.recordBrokerExchange('blind_304', REQUEST, {
+    ...EXCHANGE,
+    status: 304,
+    reqHeaders: conditional,
+    respHeaders: { etag: '"rev-7"' },
+    body: '',
+    bodyTruncated: false,
+  })
+  log.recordBrokerExchange('no_content', REQUEST, {
+    ...EXCHANGE,
+    status: 204,
+    respHeaders: {},
+    body: '',
+    bodyTruncated: false,
+  })
+  const sealed = sealHostFactEvidence(log, null)
+  const ref = sealed.view.ref('blind_304')
+  if ('suffix' in ref) assert.fail(`blind_304 must seal into the view, got ${ref.suffix}`)
+  assert.equal(sealed.view.envelope(ref).kind, 'complete')
+  assert.equal(assessHostFactCredit(sealed, 'blind_304'), false)
+  assert.equal(assessHostFactCredit(sealed, 'no_content'), true)
+})

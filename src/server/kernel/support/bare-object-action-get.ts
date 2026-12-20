@@ -13,8 +13,10 @@
  * `v1`; the probed object or an ancestor it lives under: `/orgs/7/addmember` flips access to `/orgs/7/docs/9` too)
  * followed by ONE digit-free segment that is not the probe route's own next segment; a `4xx` refusal committed nothing.
  */
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { isEffectiveGrant } from '../oracles/tenancy-visibility.ts'
 import { idSeg, segsOf } from './tenancy-grant-scope-helpers.ts'
 import { foldStatus, outcomeIsClientRejection, outcomeIsOk } from './typed-outcome.ts'
 
@@ -72,4 +74,16 @@ export function bareObjectActionGet(
     )
   })
   return onProofRoute && acknowledgement(f, sealedResponse)
+}
+
+/**
+ * The shared in-window grant veto every oracle window scan calls (never `isEffectiveGrant` alone): an effective share /
+ * grant, or an undeclared bare `GET` / `HEAD` action on the proof route whose response is read through `f`'s own custody
+ * seal (a statusless fact seals as `0`; an unsealable or cut response is `null`, which fails closed as an action).
+ */
+export function inWindowGrantVetoes(ex: OracleExchangeLike, f: FactExchange, probePath: string): boolean {
+  if (isEffectiveGrant(f, ex.isShareOrGrantMutation)) return true
+  const sealedResponse = (): string | null =>
+    sealFactCustodyView([{ ...f, status: f.status ?? 0 }])?.responseText(f) ?? null
+  return bareObjectActionGet(ex, f, probePath, sealedResponse)
 }

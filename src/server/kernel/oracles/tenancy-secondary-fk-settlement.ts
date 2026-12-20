@@ -36,11 +36,8 @@ import { foldTranscriptEntryOutcome } from '../support/typed-outcome.ts'
 import { isAnonExchange } from '../support/tenant-identity.ts'
 import type { TenancyCanaryVerdict } from './tenancy-canary-primitives.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
-import {
-  buildOracleFactGraph,
-  isEffectiveGrant,
-  servedCustodyMayHold,
-} from './tenancy-visibility.ts'
+import { buildOracleFactGraph, servedCustodyMayHold } from './tenancy-visibility.ts'
+import { inWindowGrantVetoes } from '../support/bare-object-action-get.ts'
 import {
   dataPayloadContainsCanary,
   emptyEvidence,
@@ -332,7 +329,8 @@ export function settleSecondaryFkControls(
     excluded.add(ek)
     const ef = graph.exchangesById.get(ek)
     if (!ef) continue
-    if (order.mayLieIn(ef, null, afterFact) && isEffectiveGrant(ef, ex.isShareOrGrantMutation)) {
+    // EP-PROBE-ISO P0-3: an undeclared bare `GET` action on the probe route is an in-window grant too.
+    if (order.mayLieIn(ef, null, afterFact) && inWindowGrantVetoes(ex, ef, input.probeExchange.path)) {
       const grant = fail('intervening_share_or_grant', `share/grant ${ex.exchangeId}`, {
         ...evPub,
         interveningShareFree: false,
