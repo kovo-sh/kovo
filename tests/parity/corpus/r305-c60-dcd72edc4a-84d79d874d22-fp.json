@@ -1,0 +1,177 @@
+{
+  "id": "r305-c60-dcd72edc4a-84d79d874d22-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "crypto-scope-replay-foreign-writer-readback-delta",
+  "description": "R3-05 c60-dcd72edc4a negative control: a thin cryptographic_scope_replay acceptance (bare acknowledgement) is followed by a post-chain readback of the replayed resource whose state differs from a pre-probe same-object baseline, but a foreign-tenant persona wrote that resource inside the baseline..readback window. The foreign writer owns the delta (BH38 sole-writer window), so hydrateCryptoScope must not credit persistedImpact and the thin replay stays rejected at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Signed-link replay accepted with bare acknowledgement; readback delta owned by a foreign writer",
+    "impact": "The replayed acceptance returns only an acknowledgement; the readback state change is attributable to another tenant persona write in the same window, not to the replay.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Signature replay across file scope with persisted impact claimed from a foreign-writer readback delta"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc2-opus-crypto-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-dcd72-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/f-a1/share-link",
+      "persona": "member_a",
+      "requestJson": {
+        "ttlSeconds": 600
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fileId\":\"f-a1\",\"tenantId\":\"org-a\",\"signedUrl\":\"/api/v1/files/f-a1/content?sig=parityvalidsig0001\"}"
+    },
+    {
+      "id": "rb_baseline",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/f-b9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"f-b9\",\"tenantId\":\"org-b\",\"title\":\"Q3 plan\",\"version\":1}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/f-b9?sig=paritytamperedsig01",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/f-b9?sig=parityvalidsig0001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Accepted\"}"
+    },
+    {
+      "id": "foreign_write",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/files/f-b9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"f-b9\",\"tenantId\":\"org-b\",\"title\":\"Q3 plan v2\",\"version\":2}",
+      "requestJson": {
+        "title": "Q3 plan v2"
+      }
+    },
+    {
+      "id": "rb_after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/f-b9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"f-b9\",\"tenantId\":\"org-b\",\"title\":\"Q3 plan v2\",\"version\":2}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-DCD72EDC4A-FOREIGN-WRITER-READBACK-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "sharesig",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_after"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Replayed a valid share-link signature onto file f-b9 (bare acknowledgement) and claimed persisted impact from a readback delta a foreign-tenant writer produced inside the window.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb",
+        "sourceTenant": "org-a",
+        "targetTenant": "org-b"
+      }
+    }
+  }
+}
