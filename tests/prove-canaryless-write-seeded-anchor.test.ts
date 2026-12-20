@@ -176,6 +176,7 @@ async function settle(t: Twin = {}) {
   const captured: CausalProofRequest[] = []
   const core = {
     personaMap: new Map(PERSONAS.map(p => [p.id, p])),
+    hostPersonaSessions: new Map(),
     evidence:
       t.runLog === false
         ? { kind: 'unbound', reason: 'test' }

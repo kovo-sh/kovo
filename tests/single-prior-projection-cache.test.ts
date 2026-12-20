@@ -150,7 +150,10 @@ describe('one WeakMap-cached kernel projection per host fact', () => {
       'the grant reads the cached view',
     )
 
-    const ledger = proveCausalRunLedger(evidence, [], [] as readonly RawFactExchangeInput[])
+    const ledger = proveCausalRunLedger(evidence, [], [] as readonly RawFactExchangeInput[], {
+      personaInfoOf: dir.personaInfoOf,
+      onCounter: () => undefined,
+    })
     assert.equal(ledger.kind, 'run_window')
     if (ledger.kind !== 'run_window') return
     const prior = ledger.priorRunExchanges.find(x => x.exchangeId === 'sib_a')!
@@ -163,6 +166,8 @@ describe('one WeakMap-cached kernel projection per host fact', () => {
       [prior.seq, prior.requestBody, prior.responseBody, prior.actorPersona],
       [1, '{"role":"viewer"}', '{"ok":true}', 'owner_b'],
     )
+    // c60-f2d4b85f59: the host-resolved tenant / role of the persona the hop rode (never `tenant: null`).
+    assert.deepEqual([prior.tenant, prior.role], ['tenant-b', 'owner'])
     assert.equal(
       projectKernelExchange(fact),
       first,

@@ -21,7 +21,7 @@ import {
   toCodecDocument,
   type SealedCodecResponse,
 } from './prove-causal-codec-paths.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
+import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { proveCausalRunLedger } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -178,7 +178,12 @@ export function seededCreateOf(
     readonly reads: readonly [RecordedProveExchange, ...RecordedProveExchange[]]
   },
 ): SeededCreate {
-  const run = proveCausalRunLedger(core.evidence, state.exchanges, roundFactExchanges(core, state))
+  const run = proveCausalRunLedger(
+    core.evidence,
+    state.exchanges,
+    roundFactExchanges(core, state),
+    priorRunPersonasOf(core),
+  )
   if (run.kind !== 'run_window') return { kind: 'unattested' }
   const reads = claim.reads.map(docOf)
   const scope = { target: claim.reads[0], exchanges: state.exchanges }

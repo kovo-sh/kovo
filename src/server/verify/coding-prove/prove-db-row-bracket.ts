@@ -45,7 +45,7 @@ import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
-import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
+import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import { isObjectNode, losslessJsonOf, type JsonNode } from './prove-lossless-wire-body.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -404,7 +404,8 @@ function originQuiesceOf(
 /**
  * Arm the round's DB row-diff claim on `probe` (module doc): reads `s2PostProbe` (when the probe's dispatch did not)
  * and `s3Persist`, cites every round exchange strictly inside `(s0, s1)` as a control, and seals the request on the
- * round's own host axis (the prior run rides `runWide`, unstamped on that axis, with its host-attested tenant). `not_applicable`: no bracket around this probe.
+ * round's own host axis (the prior run rides `runWide`, unstamped on that axis, with its host-attested tenant).
+ * `not_applicable`: no bracket around this probe.
  */
 export async function armDbRowDiffRequest(
   core: ProveHostCore,
@@ -450,12 +451,18 @@ export async function armDbRowDiffRequest(
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return { kind: 'unarmed', reason: `tenancy_${tenancy.reason}` }
   const roundLedger = roundFactExchanges(core, state)
-  const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger)
+  const run = proveCausalRunLedger(
+    core.evidence,
+    state.exchanges,
+    roundLedger,
+    priorRunPersonasOf(core),
+  )
   if (run.kind === 'round_unstamped')
     return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
-  // The run's fact-log sequence (sealed beside the prior run), on the round's own host ticks: the bracket's snapshot
-  // spans and these exchanges share one counter (prior-run arms are never ordered against a snapshot).
-  // Each hop also carries its host persona custody (tenant / role): the kernel credits only an attested actor.
+  // The round's own hops on its host ticks (the one counter the bracket's snapshot spans share), stamped with their
+  // round persona custody (tenant / role). Prior-run hops ride `run.priorRunExchanges`, each stamped by
+  // `proveCausalRunLedger` with the tenant / role of the persona incarnation it rode (sealed unstamped on the round's
+  // axis below); the kernel fails closed on a credentialed hop with no attested tenant.
   const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
   const ledger = (run.kind === 'run_window' ? run.ledger : roundLedger).map(raw => {
     const ex = byId.get(raw.exchangeId)
@@ -467,17 +474,11 @@ export async function armDbRowDiffRequest(
     }
   })
   // One host-order axis (the round's counter, shared with the snapshot spans): a prior-run exchange has no stamp on it,
-  // so it seals unstamped (never ordered after the probe or a snapshot) instead of on the run-wide axis. It carries its
-  // host-attested tenant / role (the incarnation it rode), so a co-tenant share or join is matched by tenant.
-  const custody = new Map(
-    priorRunGrantsOf(core, state.exchanges).priorRunGrants.map(g => [g.exchangeId, g] as const),
-  )
+  // so it seals unstamped (never ordered after the probe or a snapshot) instead of on the run-wide axis.
   const priorRunExchanges = (run.kind === 'run_window' ? run.priorRunExchanges : []).map(raw => ({
     ...raw,
     sentOrder: null,
     doneOrder: null,
-    tenant: custody.get(raw.exchangeId)?.actorTenant ?? null,
-    role: custody.get(raw.exchangeId)?.actorRole ?? null,
   }))
   const first = Math.min(probe.seq, ...controls.map(e => e.seq))
   const judged = state.exchanges.filter(e => e.seq >= first)

@@ -864,7 +864,8 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
     const read = settle({ ...flipped, planted: true, prior: [wire(ACTOR, 'GET', TARGET, 200)] })
     assert.equal(read.confirmed, false)
     assert.equal(miss(read).reason, 'causal_prior_grant_unproven:actor_reads_row')
-    // A refused read is no grant; an earlier round's write to the row is the run's own claim, never a grant signal.
+    // A refused read is no grant. DJ-DBDIFF S6: an earlier round's served write to the row is no exempt re-probe either
+    // (its body may carry a join the bracket cannot see), so it vetoes like any other prior actor write.
     const refused = settle({ ...flipped, planted: true, prior: [wire(ACTOR, 'GET', TARGET, 403)] })
     assert.equal(refused.confirmed, true)
     const wrote = settle({
@@ -872,7 +873,8 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
       planted: true,
       prior: [wire(ACTOR, 'PATCH', TARGET, 200, { exported: false })],
     })
-    assert.equal(wrote.confirmed, true)
+    assert.equal(wrote.confirmed, false)
+    assert.equal(miss(wrote).reason, 'db_row_diff_actor_prior_write')
     // A served join of the row is another operation on it (a grant), never the run's own re-probe.
     const joined = settle({
       ...flipped,
@@ -1037,6 +1039,198 @@ describe('DJ-DBDIFF P0: an earlier served actor write vetoes the bracket (follow
     assert.equal(vulnerable({ ...relink, ...smuggled(calRelink) }).confirmed, true)
   })
 })
+
+/**
+ * Moves the round exchange `id` into the run's prior-run exchanges (another round's counter) with its host stamps
+ * unchanged; the sealed run's transcript `seq` stays ascending (prior run first).
+ */
+function intoPriorRun(req: CrossTenantDeltaRequest, id: string): CrossTenantDeltaRequest {
+  const moved = req.ledger.find(r => r.exchangeId === id)
+  assert.ok(moved, `no round exchange ${id}`)
+  const prior = [...req.runWide.priorRunExchanges, moved]
+  const ledger = req.ledger.filter(r => r !== moved)
+  return {
+    ...req,
+    ledger: ledger.map((r, i) => ({ ...r, seq: prior.length + i + 1 })),
+    runWide: { ...req.runWide, priorRunExchanges: prior.map((r, i) => ({ ...r, seq: i + 1 })) },
+  }
+}
+
+describe('DJ-DBDIFF S6: round-vs-run clocks and body smuggling never bypass the actor prior-write veto', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED } } as const
+  const AMOUNT: Cells = { ...BASE, amount: ['signed_int', '250'] }
+  const join = wire(ACTOR, 'POST', '/api/relations/join', 200, { kind: 'member' })
+  const stageReason = (req: CrossTenantDeltaRequest, bracket: DbRowDiffBracket): string => {
+    const r = stage(req, bracket, KEY)
+    return r.confirmed ? 'confirmed' : r.reasonCode
+  }
+  /** principal_a's in-round own-row calibration `calibrate` of the probe `{ amount: 250 }`. */
+  const calibrated = (
+    calibrate: Raw,
+    extra?: Scenario['extra'],
+    probe: Raw = patchTarget(200, { amount: 250 }),
+  ): Scenario => ({
+    probe,
+    target: { s2: AMOUNT, s3: AMOUNT },
+    calibration: { actorPk: OWN_PK, pre: BASE, post: AMOUNT },
+    ...(extra === undefined ? {} : { extra }),
+    timeline: p => [
+      snap('calPre'),
+      ex('calibrate', calibrate),
+      snap('calPost'),
+      ...DEFAULT_TIMELINE(p),
+    ],
+  })
+
+  test('clean twin: a prior-run actor write stamped after the probe on another counter vetoes', () => {
+    // The probe rides the round's counter at sent 50 / done 55; the prior-run join's ticks are numerically later.
+    const { req, bracket } = scenario({ ...flipped, planted: true, prior: [join] })
+    const [prior] = req.runWide.priorRunExchanges
+    assert.ok(prior)
+    const later = {
+      ...req,
+      runWide: {
+        ...req.runWide,
+        priorRunExchanges: [{ ...prior, sentOrder: 60, doneOrder: 61 }],
+      },
+    }
+    assert.equal(stageReason(later, bracket), 'db_row_diff_actor_prior_write')
+    assert.equal(
+      miss(createKernel().evaluateCausalProof(later)).reason,
+      'db_row_diff_actor_prior_write',
+    )
+  })
+
+  test('clean twin: a prior-run same-route write with another body is never an exempt re-probe', () => {
+    const smuggle = settle({
+      ...flipped,
+      planted: true,
+      prior: [wire(ACTOR, 'PATCH', TARGET, 200, { action: 'join' })],
+    })
+    assert.equal(miss(smuggle).reason, 'db_row_diff_actor_prior_write')
+    const extra = settle({
+      ...flipped,
+      planted: true,
+      prior: [patchTarget(200, { exported: true, action: 'join' })],
+    })
+    assert.equal(miss(extra).reason, 'db_row_diff_actor_prior_write')
+  })
+
+  test('clean twin: a control on the prior-run counter never orders inside the bracket', () => {
+    const { req, bracket } = scenario({ ...flipped, planted: true })
+    assert.equal(stageReason(req, bracket), 'confirmed')
+    assert.equal(stageReason(intoPriorRun(req, 'outsider'), bracket), 'db_row_diff_order_violation')
+  })
+
+  test('clean twin: a calibration on the prior-run counter is unsound and its write vetoes', () => {
+    const { req, bracket } = scenario({
+      ...calibrated(wire(ACTOR, 'PATCH', OWN_TARGET, 200, { amount: 250 })),
+      planted: true,
+    })
+    assert.equal(stageReason(req, bracket), 'confirmed')
+    assert.equal(
+      stageReason(intoPriorRun(req, 'calibrate'), bracket),
+      'db_row_diff_actor_prior_write',
+    )
+  })
+
+  test('clean twin: a calibration carrying a field the probe does not is no calibration', () => {
+    const extraField = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { action: 'join', amount: 250 })
+    priorWriteVeto(settle({ ...calibrated(extraField), planted: true }))
+    const otherValue = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { amount: 250, ref: ASSIGNEE_1 })
+    const probe = patchTarget(200, { amount: 250, ref: ASSIGNEE_0 })
+    priorWriteVeto(settle({ ...calibrated(otherValue, undefined, probe), planted: true }))
+  })
+
+  test('clean twin: a calibration whose wire names the owner, or that moves an owner row, vetoes', () => {
+    const named = {
+      ...wire(ACTOR, 'PATCH', OWN_TARGET, 200, { amount: 250 }),
+      responseBody: JSON.stringify({ ok: true, sharedWith: OWNER.tenant }),
+    }
+    priorWriteVeto(settle({ ...calibrated(named), planted: true }))
+    const sibling = (cells: Cells) => row('records', ASSIGNEE_0, owned(OWNER), cells)
+    const extra = { calPre: [sibling(BASE)], calPost: [sibling(FLIPPED)] }
+    const calibrate = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { amount: 250 })
+    priorWriteVeto(settle({ ...calibrated(calibrate, extra), planted: true }))
+  })
+
+  test('paired TP: an exact-body calibration (the actor row key where the probe names the target) stays exempt', () => {
+    const exact = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { amount: 250 })
+    assert.equal(vulnerable(calibrated(exact)).confirmed, true)
+    const keyed = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { amount: 250, ref: OWN_PK })
+    const probe = patchTarget(200, { amount: 250, ref: PK })
+    assert.equal(vulnerable(calibrated(keyed, undefined, probe)).confirmed, true)
+    // An in-round actor write strictly after the probe is no grant the bracket judged.
+    const later = vulnerable({
+      ...flipped,
+      timeline: p => [...DEFAULT_TIMELINE(p), ex('later', join)],
+    })
+    assert.equal(later.confirmed, true)
+  })
+})
+
+describe('DJ-DBDIFF S6-r2: byte-exact re-probe and the tenantless prior-run hop', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED }, planted: true } as const
+  const probe = patchTarget(200, { exported: true })
+  const withHeaders = (raw: Raw, headers: Record<string, string>): Raw => ({
+    ...raw,
+    requestHeaders: { ...raw.requestHeaders, ...headers },
+  })
+
+  test("paired TP: the actor's byte-exact prior-run re-probe is exempt from both run vetoes", () => {
+    // `actorPriorWrite` and `actorReadsRow` (the re-probe's path names the row) share the one `reProbe`.
+    assert.equal(settle({ ...flipped, prior: [probe] }).confirmed, true)
+    // Session capture and broker-owned headers (a rotated cookie, an anti-forgery token, framing) never vary a replay.
+    const rotated = withHeaders(probe, {
+      cookie: 'sid=attacker-2',
+      'x-csrf-token': 'csrf-2',
+      'content-length': '17',
+    })
+    assert.equal(settle({ ...flipped, prior: [rotated] }).confirmed, true)
+  })
+
+  test('clean twin: a byte-equal body with a differing shaping request header is no re-probe', () => {
+    const smuggled = settle({
+      ...flipped,
+      prior: [withHeaders(probe, { 'x-join-group': 'member' })],
+    })
+    priorWriteVeto(smuggled)
+    const negotiated = settle({ ...flipped, prior: [withHeaders(probe, { accept: 'text/csv' })] })
+    priorWriteVeto(negotiated)
+  })
+
+  test("clean twin: a co-tenant's byte-exact replay of the probe is no re-probe", () => {
+    const coTenant: Raw = { ...probe, actorPersona: 'attacker-peer' }
+    priorWriteVeto(settle({ ...flipped, prior: [coTenant] }))
+  })
+
+  test('clean twin: a credentialed prior-run hop with no attested tenant fails closed', () => {
+    const stranger: Who = { persona: 'stranger', tenant: 'tenant-x' }
+    const write: Raw = {
+      ...wire(stranger, 'POST', '/api/relations/join', 200, { kind: 'member' }),
+      tenant: null,
+    }
+    const wrote = settle({ ...flipped, prior: [write] })
+    assert.equal(wrote.confirmed, false)
+    assert.equal(miss(wrote).reason, 'db_row_diff_victim_wire_write')
+    const read: Raw = { ...wire(stranger, 'GET', TARGET, 200), tenant: null }
+    const reads = settle({ ...flipped, prior: [read] })
+    assert.equal(reads.confirmed, false)
+    assert.equal(miss(reads).reason, 'causal_prior_grant_unproven:actor_reads_row')
+    // A credential-free hop (no actor, no tenant) stays skipped; an attested third tenant's own read is no reach.
+    const anon = settle({ ...flipped, prior: [wire(null, 'POST', '/api/relations/join', 200, {})] })
+    assert.equal(anon.confirmed, true)
+    assert.equal(
+      settle({ ...flipped, prior: [wire(stranger, 'GET', TARGET, 200)] }).confirmed,
+      true,
+    )
+  })
+})
+
+function priorWriteVeto(r: ReturnType<typeof settle>): void {
+  assert.equal(r.confirmed, false)
+  assert.equal(miss(r).reason, 'db_row_diff_actor_prior_write')
+}
 
 describe('DJ-DBDIFF S1 integrity primitives and registry', () => {
   test('host snapshot signatures verify under the key and fail closed when forged or malformed', () => {

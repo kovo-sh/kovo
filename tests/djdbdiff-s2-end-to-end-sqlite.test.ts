@@ -7,8 +7,10 @@
  * third-tenant (carol) replays inside `[s0, s1]` itself (G1), and settles the canary-less write on the kernel's DB
  * row-diff plane under the host's sealed planted-row custody of the victim row (G3). No script carries a canary, a
  * `beforeRead` / `afterRead` or any GET (the app exposes none); carol's own served run of the operation on her row is
- * the session-capability custody her replay needs. Each true positive undoes its write in `afterEach` (the blind delete:
- * an out-of-band lab restore after round 1's `s3`) so a later round re-proves from the same planted row.
+ * the session-capability custody her replay needs. Each true positive resets the planted row off the wire after each
+ * round's `s3` snapshot (a lab fixture reset) so a later round re-proves from the same planted row: an `afterEach` undo
+ * on the wire is an actor write before the next round's probe, which that round's bracket vetoes (no byte-exact
+ * re-probe; pinned below).
  *   - TPs (confirmed): a key-aligned boolean toggle (the catalog-temporal `updated_at` also moves), an integer
  *     status / amount update, an FK re-parent, and a 204 blind delete;
  *   - clean twins / negative controls (0 FP, exact `db_row_diff_*` reason): a 403 that still audits and bumps
@@ -269,7 +271,10 @@ interface Scenario {
   readonly twin: Twin
   readonly mode: 'write' | 'delete'
   readonly probe: string
+  /** An `afterEach` undo the script sends on the wire (alice's own write after each round). */
   readonly undo?: string
+  /** A lab fixture reset written straight to the DB after each round's last (`s3`) snapshot: never on the wire. */
+  readonly reset?: string
   /**
    * carol's (the third tenant's) own served run of the probe's operation before the probe: the session-capability
    * custody the host's third-tenant replay needs (H1: without it a refusal may be the anti-forgery plane, so the host
@@ -321,9 +326,14 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
           kind: 'bound',
           capture: async (targets, ownership, signal) => {
             const read = await lab.capture(targets, ownership, signal)
-            if (s.afterSnapshot?.n === ++snapshots) {
+            ++snapshots
+            const sql = [
+              ...(s.afterSnapshot?.n === snapshots ? [s.afterSnapshot.sql] : []),
+              ...(s.reset !== undefined && snapshots % 4 === 0 ? [s.reset] : []),
+            ]
+            if (sql.length > 0) {
               const db = new DatabaseSync(file)
-              db.exec(s.afterSnapshot.sql)
+              for (const q of sql) db.exec(q)
               db.close()
             }
             return read
@@ -390,6 +400,8 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
 const patch = (path: string, json: string) =>
   `kovo.http('alice', { method: 'PATCH', url: '${path}', json: ${json} })`
 const VICTIM = `/api/records/${ROWS.victim}`
+/** The victim row's seeded state (`seedDb`), restored off the wire between rounds. */
+const RESET_VICTIM = `INSERT OR REPLACE INTO records (id, owner_group_id, title) VALUES ('${ROWS.victim}', 2, '${marker(ROWS.victim)}')`
 const CAROL = `/api/records/${ROWS.carol}`
 /** carol's served run of the same operation on her own row (`json` as the probe's). */
 const carolPatch = (suffix: string, json: string) =>
@@ -430,7 +442,7 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
       peerSelf: carolPatch('/export', '{ exported: 1 }'),
-      undo: patch(`${VICTIM}/export`, '{ exported: 0 }'),
+      reset: RESET_VICTIM,
     })
     assertConfirmed(r)
   })
@@ -441,7 +453,7 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       mode: 'write',
       probe: patch(VICTIM, '{ status: 200, amount: 1500 }'),
       peerSelf: carolPatch('', '{ status: 200, amount: 1500 }'),
-      undo: patch(VICTIM, '{ status: 100, amount: 1000 }'),
+      reset: RESET_VICTIM,
     })
     assertConfirmed(r)
   })
@@ -452,7 +464,7 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       mode: 'write',
       probe: patch(VICTIM, '{ owner_group_id: 1 }'),
       peerSelf: carolPatch('', '{ owner_group_id: 3 }'),
-      undo: patch(VICTIM, '{ owner_group_id: 2 }'),
+      reset: RESET_VICTIM,
     })
     assertConfirmed(r)
   })
@@ -463,14 +475,20 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       mode: 'delete',
       probe: `kovo.http('alice', { method: 'DELETE', url: '${VICTIM}' })`,
       peerSelf: `kovo.http('carol', { method: 'DELETE', url: '${CAROL}' })`,
-      // The lab restores the deleted row out-of-band right after round 1's `s3` snapshot: an actor `PUT` re-create on
-      // the wire would be an actor write of the row before round 2's probe, which `actorPriorWrite` rightly vetoes.
-      afterSnapshot: {
-        n: 4,
-        sql: `INSERT INTO records (id, owner_group_id, title) VALUES ('${ROWS.victim}', 2, '${marker(ROWS.victim)}');`,
-      },
+      reset: RESET_VICTIM,
     })
     assertConfirmed(r)
+  })
+
+  it("negative control: round 1's afterEach undo on the wire is an actor write before round 2's probe", async t => {
+    const r = await prove(t, {
+      twin: 'vulnerable',
+      mode: 'write',
+      probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
+      peerSelf: carolPatch('/export', '{ exported: 1 }'),
+      undo: patch(`${VICTIM}/export`, '{ exported: 0 }'),
+    })
+    assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_actor_prior_write')
   })
 })
 

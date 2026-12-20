@@ -11,9 +11,10 @@
  *  - custody: the row exists in `s0` and `s1`, owned by a host persona of another tenant (never a shared, foreign-FK,
  *    unproven or actor-owned row), and that principal / tenant never wrote on the sealed run's wire (no share or
  *    grant the actor could hold);
- *  - actor custody: the actor's principal / tenant sent no served, unrefused write not strictly after the probe (a
- *    follow, join or self-enrollment that may have granted it the row), save the run's own re-probe of the row and
- *    its sound own-row calibration (`actorPriorWrite`, `db-row-diff-run-vetoes.ts`);
+ *  - actor custody: the actor's principal / tenant sent no served, unrefused write other than a round exchange
+ *    strictly after the probe (a follow, join or self-enrollment that may have granted it the row; a prior-run write
+ *    never orders on the round's counter), save its sound own-row calibration of the probe's exact request
+ *    (`actorPriorWrite`, `db-row-diff-run-vetoes.ts`);
  *  - addressing: the row's primary key is a high-entropy object id (`isValidBaselineObjectId`) the probe's request
  *    target carries as a decoded path segment or query value, so the bracket judges the row the probe targets, never
  *    a row an unrelated write moved as a side effect. A low-entropy key (a small serial integer) never addresses: any
@@ -62,10 +63,12 @@ import {
   actorPriorWrite,
   armPlace,
   before,
+  calibrationWireSound,
   isDecodedWrite,
   norm,
   probeAddresses,
   probeRequestValues,
+  roundIdsOf,
   sameOperation,
   victimWrote,
   type Owner,
@@ -236,12 +239,17 @@ function integrity(b: DbRowDiffBracket, signingKey: string | null): Bracketed | 
   return { s0, s1, s2, s3 }
 }
 
-/** `s0 ≺ every control ≺ s1 ≺ probe ≺ s2 ≺ s3`, each link strict on host spans. */
-function ordered(input: DbRowDiffStageInput): boolean {
+/**
+ * `s0 ≺ every control ≺ s1 ≺ probe ≺ s2 ≺ s3`, each link strict on host spans, the probe and every control on the
+ * round's own counter (a prior-run arm's stamps are another round's ticks: they never order by numeric coincidence).
+ */
+function ordered(input: DbRowDiffStageInput, roundIds: ReadonlySet<string>): boolean {
   const b = input.bracket
   const [s0, s1, s2, s3] = [b.s0PreControl, b.s1PreProbe, b.s2PostProbe, b.s3Persist].map(snapPlace)
   const probe = armPlace(input.probe)
   return (
+    roundIds.has(input.probe.fact.exchangeId) &&
+    input.controls.every(c => roundIds.has(c.fact.exchangeId)) &&
     input.controls.every(c => before(s0!, armPlace(c)) && before(armPlace(c), s1!)) &&
     before(s0!, s1!) &&
     before(s1!, probe) &&
@@ -388,28 +396,51 @@ function markerCredit(
   return { kind: 'text_marker', column: hit.column }
 }
 
+/** Some row the owner (principal or tenant) holds in either read appears, disappears or moves between them. */
+function ownerRowsMoved(pre: IndexedSnapshot, post: IndexedSnapshot, owner: Owner): boolean {
+  const owners = (r: IndexedRow): boolean => {
+    const o = r.row.owner
+    return (
+      o.kind === 'owned' &&
+      (norm(o.principal) === owner.principal || norm(o.tenant) === owner.tenant)
+    )
+  }
+  for (const [key, r] of [...pre.rows, ...post.rows]) {
+    if (!owners(r)) continue
+    const [a, b] = [pre.rows.get(key), post.rows.get(key)]
+    if (a === undefined || b === undefined || rowMoved(a, b) !== false) return true
+  }
+  return false
+}
+
+type CalibrationReads = { readonly pre: IndexedRow; readonly post: IndexedRow }
+
 /**
- * principal_a's own-row calibration: sound host facts entirely before `s0` (pre ≺ actor exchange ≺ post ≺ s0), the
- * same operation by the probe's actor, served, on another row of the target table the actor owns. Returns the actor
- * row's pre / post reads (`Code`: the calibration is not sound).
+ * principal_a's own-row calibration: sound host facts entirely before `s0` (pre ≺ actor exchange ≺ post ≺ s0) on the
+ * round's own counter, the same operation by the probe's actor carrying the probe's exact query / body
+ * (`calibrationWireSound`), served, on another row of the target table the actor owns, while no row of the judged row's
+ * owner moved. Returns the actor row's pre / post reads (`Code`: the calibration is not sound).
  */
 function calibrationReads(
   input: DbRowDiffStageInput,
   cal: DbRowDiffCalibration,
   actor: Owner,
-  signingKey: string | null,
-): { readonly pre: IndexedRow; readonly post: IndexedRow } | Code {
+  owner: Owner,
+  roundIds: ReadonlySet<string>,
+): CalibrationReads | Code {
   const unsound = 'db_row_diff_calibration_unsound'
   const b = input.bracket
   const arm = input.calibrationActor
   if (arm === null || arm.fact.exchangeId === input.probe.fact.exchangeId) return unsound
+  if (!calibrationWireSound(arm, cal, input.probe, b.targetPk, owner, roundIds)) return unsound
   const ids = [b.s0PreControl, b.s1PreProbe, b.s2PostProbe, b.s3Persist].map(s => s.snapshotId)
   if (ids.includes(cal.preSnapshot.snapshotId) || ids.includes(cal.postSnapshot.snapshotId))
     return unsound
   if (cal.preSnapshot.snapshotId === cal.postSnapshot.snapshotId) return unsound
-  const pre = indexSnapshot(cal.preSnapshot, signingKey)
-  const post = indexSnapshot(cal.postSnapshot, signingKey)
+  const pre = indexSnapshot(cal.preSnapshot, input.signingKey)
+  const post = indexSnapshot(cal.postSnapshot, input.signingKey)
   if (typeof pre === 'string' || typeof post === 'string') return unsound
+  if (ownerRowsMoved(pre, post, owner)) return unsound
   if (!sameScope(cal.preSnapshot, b.s0PreControl) || !sameScope(cal.postSnapshot, b.s0PreControl))
     return unsound
   const at = armPlace(arm)
@@ -443,7 +474,7 @@ function calibrationReads(
 
 /** The calibration reproduced `column`'s exact `from → to` transition on the actor's own row. */
 function calibrationReproduces(
-  reads: { readonly pre: IndexedRow; readonly post: IndexedRow },
+  reads: CalibrationReads,
   column: string,
   valueClass: DbRowValueClass,
   from: Cell,
@@ -471,7 +502,7 @@ function typedCredit(
   input: DbRowDiffStageInput,
   r1: IndexedRow,
   changed: readonly { readonly column: string; readonly after: DbCellObservation }[],
-  actor: Owner,
+  reads: CalibrationReads | Code | null,
   values: ProbeRequestValues,
 ): DbRowDiffCredit | Code {
   const typed = changed.filter(c => creditClassOf(c.after.valueClass) === 'typed')
@@ -486,9 +517,7 @@ function typedCredit(
     return keyAligned || (isValidBaselineObjectId(spelling) && values.carried.has(spelling))
   })
   if (bound !== undefined) return { kind: 'typed_intent', column: bound.column }
-  const cal = input.bracket.calibration
-  if (cal === undefined) return 'db_row_diff_unattributed_change'
-  const reads = calibrationReads(input, cal, actor, input.signingKey)
+  if (reads === null) return 'db_row_diff_unattributed_change'
   if (typeof reads === 'string') return reads
   const reproduced = typed.find(c => {
     const from = r1.cells.get(c.column)
@@ -510,7 +539,8 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   const b = input.bracket
   const br = integrity(b, input.signingKey)
   if (typeof br === 'string') return reject(br)
-  if (!ordered(input)) return reject('db_row_diff_order_violation')
+  const roundIds = roundIdsOf(input)
+  if (!ordered(input, roundIds)) return reject('db_row_diff_order_violation')
   if (!quiesced(b)) return reject('db_row_diff_origin_not_quiesced')
   if (windowIntruded(input)) return reject('db_row_diff_window_intruded')
   const probe = input.probe
@@ -541,11 +571,10 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
     return reject('db_row_diff_control_not_denied')
   if (victimWrote(input, owner)) return reject('db_row_diff_victim_wire_write')
   const cal = b.calibration
-  const calibrated =
-    cal !== undefined && typeof calibrationReads(input, cal, actor, input.signingKey) !== 'string'
-      ? cal
-      : null
-  if (actorPriorWrite(input, actor, calibrated)) return reject('db_row_diff_actor_prior_write')
+  const reads = cal === undefined ? null : calibrationReads(input, cal, actor, owner, roundIds)
+  const calibrated = cal !== undefined && reads !== null && typeof reads !== 'string' ? cal : null
+  if (actorPriorWrite(input, actor, owner, calibrated, roundIds))
+    return reject('db_row_diff_actor_prior_write')
   const preMoved = rowMoved(r0, r1)
   if (preMoved === 'scope') return reject('db_row_diff_scope_mismatch')
   if (preMoved) return reject('db_row_diff_control_mutated_victim')
@@ -563,7 +592,7 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   if (changed.length === 0) return reject('db_row_diff_no_creditable_change')
   const marker = b.probeMarkerRef
   const text = marker === undefined ? null : markerCredit(input, br, changed, marker, owner, actor)
-  const credit = text ?? typedCredit(input, r1, changed, actor, values)
+  const credit = text ?? typedCredit(input, r1, changed, reads, values)
   return typeof credit === 'string'
     ? reject(credit)
     : Object.freeze({ confirmed: true, credit: Object.freeze(credit) })

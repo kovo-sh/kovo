@@ -228,6 +228,7 @@ async function settle(t: Twin) {
   const counters: string[] = []
   const core = {
     personaMap: new Map(personas.map(p => [p.id, p])),
+    hostPersonaSessions: new Map(),
     evidence:
       t.runLog === false
         ? { kind: 'unbound', reason: 'test' }
@@ -344,6 +345,7 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
     const counters: string[] = []
     const core = {
       personaMap: new Map(PERSONAS.map(p => [p.id, p])),
+      hostPersonaSessions: new Map(),
       evidence: { kind: 'unbound', reason: 'test' },
       onCounter: (name: string) => counters.push(name),
     } as unknown as ProveHostCore

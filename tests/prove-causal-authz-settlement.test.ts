@@ -51,6 +51,7 @@ function coreWith(personas: readonly CodingProvePersonaInfo[]) {
   const counters: string[] = []
   const core = {
     personaMap: new Map(personas.map(p => [p.id, p])),
+    hostPersonaSessions: new Map(),
     evidence: { kind: 'unbound' },
     onCounter: (name: string) => counters.push(name),
   } as unknown as ProveHostCore

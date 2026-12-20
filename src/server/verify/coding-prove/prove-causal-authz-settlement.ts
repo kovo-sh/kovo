@@ -51,6 +51,7 @@ import { custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import {
   personaInfoOf,
+  priorRunPersonasOf,
   type CodingProvePersonaInfo,
   type ProveHostCore,
 } from './prove-host-core.ts'
@@ -267,7 +268,7 @@ async function armSmallDomainTransition(
   const roundLedger = roundFactExchanges(core, state)
   const run =
     plan.custody.kind === 'cross_tenant'
-      ? proveCausalRunLedger(core.evidence, state.exchanges, roundLedger)
+      ? proveCausalRunLedger(core.evidence, state.exchanges, roundLedger, priorRunPersonasOf(core))
       : null
   if (run?.kind === 'round_unstamped') return unarmed('run_ledger_round_unstamped')
   const ledger = run?.kind === 'run_window' ? run.ledger : roundLedger
@@ -465,7 +466,12 @@ export async function armCausalTenancyDelta(
   if (controls.kind === 'unarmed') return unarmed(controls.reason)
   const { anon, outsider, refused } = controls
   const roundLedger = roundFactExchanges(core, state)
-  const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger)
+  const run = proveCausalRunLedger(
+    core.evidence,
+    state.exchanges,
+    roundLedger,
+    priorRunPersonasOf(core),
+  )
   if (run.kind === 'round_unstamped') return unarmed('run_ledger_round_unstamped')
   const ledger = run.kind === 'run_window' ? run.ledger : roundLedger
   const actorTenant = personaInfoOf(core, actor).tenant
