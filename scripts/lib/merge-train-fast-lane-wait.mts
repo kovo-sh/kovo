@@ -6,7 +6,7 @@
  * fast lane never parks the train). `--status` shows the live wait.
  */
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const WAIT_FILE = 'fast-lane-wait.json'
 const WAIT_SCHEMA = 'kovo.merge-train.fast-lane-wait/v1'
@@ -54,6 +54,15 @@ export function readFastLaneWait(
   const rec = JSON.parse(text) as FastLaneWait | null
   if (rec?.schema !== WAIT_SCHEMA || !Number.isInteger(rec.pid)) return null
   return alive(rec.pid) ? rec : null
+}
+
+/**
+ * The live wait a consumer holding the flock yields to: the marker in the gate state dir, i.e. the directory of the
+ * consumer's `main-red.lock`. The one reader for every yield point: the rolling train's cycle boundary
+ * (merge-train-queue.mjs `drainRollingTrain`) and the speculative pipeline's in-cycle claims (merge-train-speculative.mts).
+ */
+export function fastLaneWaitBeside(redLockPath: string): FastLaneWait | null {
+  return readFastLaneWait(dirname(redLockPath))
 }
 
 /** The file's text, or null when it is absent (a single read: no exists-then-read race with a concurrent unlink). */
