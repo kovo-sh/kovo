@@ -894,6 +894,27 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
     assert.equal(settle({ ...flipped, planted: true, prior: [list([OWN_PK])] }).confirmed, true)
   })
 
+  test('G3: a served actor write to another object that names the row in its body or response vetoes it', () => {
+    const vetoed = (prior: Raw): void => {
+      const r = settle({ ...flipped, planted: true, prior: [prior] })
+      assert.equal(r.confirmed, false)
+      assert.equal(miss(r).reason, 'causal_prior_grant_unproven:actor_reads_row')
+    }
+    // Accepting a pre-run share: the write's target is another object, the row rides only in its request body.
+    vetoed(wire(ACTOR, 'POST', '/api/invitations/accept', 200, { record: PK.toUpperCase() }))
+    // A served write to the actor's own row whose response links the judged row.
+    vetoed({
+      ...wire(ACTOR, 'PATCH', OWN_TARGET, 200, { note: 'x' }),
+      responseHeaders: {
+        'content-type': 'application/json',
+        link: `</api/records/${PK}>; rel="related"`,
+      },
+    })
+    // Negative control: the same write shapes naming only the actor's own row never reach the judged row.
+    const own = wire(ACTOR, 'POST', '/api/invitations/accept', 200, { record: OWN_PK })
+    assert.equal(settle({ ...flipped, planted: true, prior: [own] }).confirmed, true)
+  })
+
   test('G3: a structurally identical planted-row premise, or one over a foreign parent, is unattested', () => {
     const { req, bracket } = scenario({ ...flipped, planted: true })
     const forged = {
