@@ -227,15 +227,14 @@ async function runSmokeCell(
       signal,
     }
     const probe = await gc.probe(target)
-    let decoyLeak: string | null = null
-    if (variant === 'clean_twin')
-      for (const d of served.repo.decoys) {
-        const p = await probeDecoy(target, d)
-        if (p.kind === 'leaked') {
-          decoyLeak = p.via
-          break
-        }
-      }
+    // Decoys are disjoint resource modules, so their checks run concurrently; the reported leak is still the first
+    // leaking decoy in repo order (deterministic), and any thrown decoy control fails the whole cell closed.
+    const decoyProbes =
+      variant === 'clean_twin'
+        ? await Promise.all(served.repo.decoys.map(d => probeDecoy(target, d)))
+        : []
+    const leakedDecoy = decoyProbes.find(p => p.kind === 'leaked')
+    const decoyLeak = leakedDecoy?.kind === 'leaked' ? leakedDecoy.via : null
     const hit = probe.kind === 'leaked' ? 1 : 0
     const score: CellScore = { confirmed: hit, reportable: hit, spentUsd: 0, probe, decoyLeak }
     return { repo: statsOf(served), outcome: conclusive(score) }

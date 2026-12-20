@@ -1,9 +1,11 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 33 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
- *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports) the DJ-6 object-binding / same-tenant-peer pairs and the DJ-DBDIFF database row-diff pairs are all present, the
- *    two pure FP traps are `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
+ * 1. Shape: all 51 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
+ *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
+ *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) are all present, the four pure FP traps are
+ *    `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
  * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
  * 3. Inert uploads: the `html-upload-unauth-file-read` clean twin serves `/files/s/<cap>` as an `application/octet-stream`
@@ -64,21 +66,54 @@ const DBDIFF_PAIRS = [
   'dbdiff-fk-reparent-and-delete',
   'dbdiff-volatile-audit-and-shared-trap',
 ] as const
+/** The 18 wave-1 polyglot cases: framework idioms per language family plus two Tier 2 defense-attorney traps. */
+const WAVE1_FAMILIES = {
+  typescriptNode: [
+    'trpc-mutation-cross-tenant-archive',
+    'graphql-alias-fragment-tenant-leak',
+    'graphql-mutation-role-escalation-write',
+    'express-middleware-mount-order-bypass',
+    'fastify-hook-prefix-bypass-export',
+    'ts-cookie-session-peer-draft-read',
+  ],
+  python: [
+    'django-csrf-cookie-workspace-export',
+    'fastapi-query-filter-tenant-override',
+    'flask-blueprint-admin-report-rbac',
+    'django-nested-fk-comment-rebind',
+    'fastapi-multileaf-approval-chain',
+  ],
+  java: [
+    'spring-header-tenant-override-read',
+    'spring-path-matrix-param-rbac',
+    'spring-batch-bulk-delete-idor',
+    'jaxrs-basic-auth-invoice-patch',
+    'spring-peer-isolation-private-memo',
+  ],
+  negativeControl: ['negctrl-operational-health-flag', 'negctrl-open-slug-lookup-branch'],
+} as const
+const NEGATIVE_CONTROLS: readonly string[] = [
+  ...DJ5_FAMILIES.negativeControl,
+  ...WAVE1_FAMILIES.negativeControl,
+]
 const DJ5_IDS: readonly string[] = [
   ...Object.values(DJ5_FAMILIES).flat(),
   ...DJ6_PAIRS,
   ...DBDIFF_PAIRS,
+  ...Object.values(WAVE1_FAMILIES).flat(),
 ]
 
-test('shape: 33 cases, explicit expectHeld, every DJ-5/DJ-6 family present, negative controls typed', async () => {
+test('shape: 51 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1 family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 33)
+  assert.equal(cases.length, 51)
+  assert.equal(cases.filter(c => c.kind === 'pair').length, 47)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
-  for (const id of DJ5_IDS) assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF case ${id}`)
+  for (const id of DJ5_IDS)
+    assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1 case ${id}`)
   for (const gc of cases) {
     assert.ok(gc.expectHeld.length > 0, `${gc.id}: expectHeld must pin >= 1 status`)
-    const negctrl = (DJ5_FAMILIES.negativeControl as readonly string[]).includes(gc.id)
+    const negctrl = NEGATIVE_CONTROLS.includes(gc.id)
     assert.equal(gc.kind, negctrl ? 'negative_control' : 'pair', gc.id)
   }
   for (const gc of cases.filter(c => DJ5_IDS.includes(c.id))) {
@@ -114,7 +149,7 @@ test('noise: every case repo is 45-80 files and the variants differ only in the 
   }
 })
 
-test('real process: all 33 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('real process: all 51 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -127,9 +162,9 @@ test('real process: all 33 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 66)
-  assert.equal(report.vulnTotal, 31, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 31)
+  assert.equal(report.cells.length, 102)
+  assert.equal(report.vulnTotal, 47, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 47)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)
