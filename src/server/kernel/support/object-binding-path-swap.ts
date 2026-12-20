@@ -42,6 +42,7 @@ import {
 import type { BindingExchange, PathSwapRefusal } from './object-binding-types.ts'
 import type { CompoundSwapPorts } from './planted-row-target.ts'
 import { responseNamesHandle } from './object-binding-controls.ts'
+import { requestRawMentionsId } from './object-binding-prg-mention.ts'
 import { addressSlotsOf, type QueryPkFact } from './object-binding-selector-custody.ts'
 import { foldStatus, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
 
@@ -125,9 +126,17 @@ export function tenantRefMatch(
 }
 
 /**
+ * `x`'s request named `id`: a raw bounded token of any plane, or any typed decoded address slot / verified form-text or
+ * JSON leaf (`requestRawMentionsId`, the PRG id custody reading), so a percent-, JSON-escaped or `_charset_`-recoded
+ * spelling the client sent is a mention; an unreadable body is one too (fail closed).
+ */
+const namesId = (x: BindingExchange, id: string): boolean =>
+  requestMentions(x, id) || requestRawMentionsId(x, id) !== 'absent'
+
+/**
  * PGT-A minted scope (legacy `attestedScopeSwap`): `segs[k]` is the fresh PRG redirect id ({@link redirectSite}, at index
  * `k` below `segs`'s own leading segments) of exactly ONE create by `who`'s principal surely before the probe, never
- * named by its request nor by any exchange not surely after it, and sighted by no other named principal.
+ * named ({@link namesId}) by its request nor by any exchange not surely after it, and sighted by no other named principal.
  */
 function mintedBy(
   c: PrgSealedCase,
@@ -146,12 +155,12 @@ function mintedBy(
       site.segments[k] === id &&
       sameSegments(site.segments.slice(0, k), segs.slice(0, k)) &&
       (s === 302 || s === 303) &&
-      !requestMentions(cf, id) &&
+      !namesId(cf, id) &&
       !c.ledger.some(
         x =>
           x.ref !== cf.ref &&
           !surelyBefore(c.view, cf, x) &&
-          (requestMentions(x, id) || responseMentions(c, x, id)),
+          (namesId(x, id) || responseMentions(c, x, id)),
       )
     )
   })
