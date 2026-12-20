@@ -66,6 +66,39 @@ export function spawnEngineArgv(
   })
 }
 
+/** The newest bytes of an engine command's output (`logs` merges stderr), with how much was cut from the head. */
+export interface EngineArgvTail {
+  readonly bytes: Buffer
+  /** Bytes were dropped from the head: the first line of `bytes` may be partial. */
+  readonly truncated: boolean
+  readonly totalBytes: number
+}
+
+/** Tail-keep chunk ring: holds at most `max` bytes plus the one chunk being compacted, never the whole stream. */
+class TailBytes {
+  private readonly chunks: Buffer[] = []
+  private size = 0
+  total = 0
+  private readonly max: number
+
+  constructor(max: number) {
+    this.max = max
+  }
+
+  push(chunk: Buffer): void {
+    this.total += chunk.length
+    this.chunks.push(chunk)
+    this.size += chunk.length
+    while (this.chunks.length > 1 && this.size - this.chunks[0]!.length >= this.max)
+      this.size -= this.chunks.shift()!.length
+  }
+
+  bytes(): Buffer {
+    const all = Buffer.concat(this.chunks)
+    return all.length > this.max ? all.subarray(all.length - this.max) : all
+  }
+}
+
 /** Run an admitted engine argv in a process group that is reaped on completion or cancellation. */
 export async function runEngineArgv(
   argv: readonly string[],
@@ -73,6 +106,21 @@ export async function runEngineArgv(
   role: SandboxRuleRole,
   env: NodeJS.ProcessEnv,
 ): Promise<string> {
+  const out = await runEngineArgvTail(argv, signal, role, env, Number.POSITIVE_INFINITY)
+  return out.bytes.toString('utf8')
+}
+
+/**
+ * `runEngineArgv` keeping only the newest `maxBytes` of output (and of the failure stderr): a long log streams through
+ * a bounded tail-keep ring instead of buffering whole, and the cut is reported (`truncated`), never silent.
+ */
+export async function runEngineArgvTail(
+  argv: readonly string[],
+  signal: AbortSignal | undefined,
+  role: SandboxRuleRole,
+  env: NodeJS.ProcessEnv,
+  maxBytes: number,
+): Promise<EngineArgvTail> {
   signal?.throwIfAborted()
   const args = [...argv]
   const { verb, cli } = admitEngineArgv(args, role, env)
@@ -82,23 +130,30 @@ export async function runEngineArgv(
     env: cli.env,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  const stdoutChunks: Buffer[] = []
-  const stderrChunks: Buffer[] = []
+  const stdout = new TailBytes(maxBytes)
+  const stderr = new TailBytes(maxBytes)
   // `logs` replays the container's stderr on the CLI's stderr: it is body output, merged in arrival order (`2>&1`).
   const stderrIsPayload = verb === 'logs'
-  child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
+  child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
   child.stderr?.on('data', (chunk: Buffer) => {
-    stderrChunks.push(chunk)
-    if (stderrIsPayload) stdoutChunks.push(chunk)
+    stderr.push(chunk)
+    if (stderrIsPayload) stdout.push(chunk)
   })
-  return await new Promise<string>((resolvePromise, reject) => {
+  return await new Promise<EngineArgvTail>((resolvePromise, reject) => {
     if (signal) teardown.use(addAbortListener(signal, () => reject(signal.reason)))
     child.once('error', reject)
     child.once('close', (code, exitSignal) => {
-      if (code === 0) return resolvePromise(Buffer.concat(stdoutChunks).toString('utf8'))
-      const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
+      if (code === 0) {
+        const bytes = stdout.bytes()
+        return resolvePromise({
+          bytes,
+          truncated: bytes.length < stdout.total,
+          totalBytes: stdout.total,
+        })
+      }
+      const stderrText = stderr.bytes().toString('utf8').trim()
       const status = code === null ? `signal ${exitSignal ?? 'unknown'}` : `exit ${code}`
-      reject(new Error(`Docker command failed (${verb}): ${stderr || status}`))
+      reject(new Error(`Docker command failed (${verb}): ${stderrText || status}`))
     })
   })
 }

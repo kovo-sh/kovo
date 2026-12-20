@@ -21,6 +21,12 @@ import {
   LAB_BOOT_LOG_TAIL_LINES,
   LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
 } from '../../run-safety-budgets.ts'
+import {
+  LAB_EXIT_DIAGNOSTIC_BYTES,
+  LAB_EXIT_INSPECT_TIMEOUT_MS,
+  LAB_EXIT_LOG_BYTES,
+} from '../../core/budgets/run-safety-budgets-lab.ts'
+import * as logSanitizer from './log-sanitizer.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, assertSafeLabNamedVolumeMount } from './lab-proxy-spec.ts'
 import type { LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
@@ -576,13 +582,6 @@ export function labServiceMemoryRequest(
   return declared ?? (isPrimary ? `${LAB_PRIMARY_DEFAULT_MEMORY_BYTES / 1024 ** 2}m` : undefined)
 }
 
-/** Physical bound on the container-state excerpt folded into a boot failure (healthcheck output can be large). */
-const LAB_EXIT_DIAGNOSTIC_BYTES = 4_096
-/** Wall-clock bound on each post-failure `docker inspect` / `docker logs` (the boot signal may already be spent). */
-const LAB_EXIT_INSPECT_TIMEOUT_MS = 5_000
-/** Physical bound on the exit-log excerpt folded into a boot failure (the newest bytes are kept; a note marks the cut). */
-const LAB_EXIT_LOG_BYTES = 4_096
-
 const labContainerStateSchema = z.object({
   Status: z.string(),
   ExitCode: z.number(),
@@ -602,25 +601,29 @@ const labContainerStateSchema = z.object({
 type LabContainerState = z.infer<typeof labContainerStateSchema>
 
 /**
- * Bounded `docker logs --tail` excerpt of a failed lab container. The engine runner merges the container's stdout AND
- * stderr for `logs` (arrival order), so a crash trace written to stderr is never lost; a logs failure is reported.
+ * Bounded, newline-aligned `docker logs --tail` excerpt of a failed lab container, redacted by the log-only sanitizer
+ * (its env values are secrets; a sidecar's SQL literals are masked). `logs` merges stdout AND stderr; a failure is reported.
  */
-async function labContainerExitLogs(docker: DockerRunner, containerName: string): Promise<string> {
-  let raw: string
+async function labContainerExitLogs(
+  docker: DockerRunner,
+  containerName: string,
+  premask: (line: string) => string,
+): Promise<string> {
+  let raw: string, env: readonly string[]
   try {
-    raw = await docker(
-      ['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), containerName],
-      AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS),
-    )
+    const signal = AbortSignal.timeout(LAB_EXIT_INSPECT_TIMEOUT_MS)
+    raw = await docker(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), containerName], signal)
+    env = await logSanitizer.labContainerEnvValues(docker, containerName, signal)
   } catch (logsErr) {
     return `logs unavailable: ${logsErr instanceof Error ? logsErr.message : String(logsErr)}`
   }
-  const text = raw.trimEnd()
-  if (!text) return 'logs: (empty)'
-  const bytes = Buffer.from(text, 'utf8')
-  if (bytes.length <= LAB_EXIT_LOG_BYTES) return `logs(tail ${LAB_BOOT_LOG_TAIL_LINES}):\n${text}`
-  const tail = bytes.subarray(bytes.length - LAB_EXIT_LOG_BYTES).toString('utf8')
-  return `logs(tail ${LAB_BOOT_LOG_TAIL_LINES}, truncated: last ${LAB_EXIT_LOG_BYTES} of ${bytes.length} bytes):\n${tail}`
+  const sanitizer = logSanitizer.createTargetLogSanitizer(logSanitizer.labEnvSecretSources(env))
+  const tail = logSanitizer.redactedLogTail(raw.trimEnd(), LAB_EXIT_LOG_BYTES, sanitizer, premask)
+  if (!tail.text) return 'logs: (empty)'
+  const cut = tail.truncated
+    ? `, truncated: last ${LAB_EXIT_LOG_BYTES} of ${tail.totalBytes} bytes`
+    : ''
+  return `logs(tail ${LAB_BOOT_LOG_TAIL_LINES}${cut}):\n${tail.text}`
 }
 
 /** The container's `State`, or the inspect failure (reported, never swallowed). */
@@ -680,7 +683,7 @@ export async function withLabContainerExitDiagnostics(
   const inspected = await inspectLabContainerState(docker, containerName)
   const detail =
     inspected.kind === 'state' ? describeLabContainerState(inspected.state) : inspected.detail
-  const logs = await labContainerExitLogs(docker, containerName)
+  const logs = await labContainerExitLogs(docker, containerName, line => line)
   return new Error(`${message} (lab container ${containerName}: ${detail}; ${logs})`, {
     cause: err,
   })
@@ -709,7 +712,7 @@ export async function withLabSidecarExitDiagnostics(
     const detail =
       inspected.kind === 'state' ? describeLabContainerState(inspected.state) : inspected.detail
     notes.push(
-      `(lab sidecar ${containerName}: ${detail}; ${await labContainerExitLogs(docker, containerName)})`,
+      `(lab sidecar ${containerName}: ${detail}; ${await labContainerExitLogs(docker, containerName, logSanitizer.maskSqlLiterals)})`,
     )
   }
   if (notes.length === 0) return err instanceof Error ? err : new Error(message)
