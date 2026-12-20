@@ -33,7 +33,8 @@
  * attempt's own verdict) never spends an attempt: nothing is ledgered.
  *
  * Infra fault (retryable, never terminal): an attempt that never wrote a worker RESULT (pool unavailable, timeout,
- * OOM: `no-result`) or never spawned (`spawn-error`) says nothing about the P0 itself. It ledgers
+ * OOM: `no-result`), never spawned (`spawn-error`), or whose outcome could not be read (`decide-fault`: a throw while
+ * deciding, e.g. an unreadable merge-train queue, a killed git, a ledger read fault) says nothing about the P0 itself. It ledgers
  * `p0_attempt_fault { pid: this supervisor, fault }` and logs `POST_MERGE_P0_ATTEMPT_FAULT` once: the P0 folds to
  * unowned and the unowned-retry timer re-dispatches it under its ledger-derived backoff (post-merge-p0-retry-schedule.mts:
  * a fault counts toward the failure streak, so a P0 whose attempts keep faulting is exhausted, never looped). `dispatchOne` never claims a `needs_owner` P0 again (a close or an operator's claim ends it). Only a
@@ -105,6 +106,8 @@ export type P0WidenDecision =
   | { kind: 'gate-failed'; exit: number; reason: string }
   /** Infra fault: no worker RESULT marker (pool unavailable, timeout, OOM): retryable, never `p0_needs_owner`. */
   | { kind: 'no-result'; reason: string }
+  /** Infra fault while deciding (unreadable queue, killed git, ledger read): retryable, never `p0_needs_owner`. */
+  | { kind: 'decide-fault'; reason: string }
   | { kind: 'no-request' }
   /** `requested`: the worker's LEASE_WIDEN paths once parsed (the needs-owner alert names them), else []. */
   | { kind: 'ineligible'; reason: string; requested: string[] }
@@ -135,6 +138,8 @@ function skipReason(d: Exclude<P0WidenDecision, { kind: 'widen' }>): string {
       return `first attempt committed but its gate failed (exit ${d.exit}); ${d.reason}`
     case 'no-result':
       return `no worker result: ${d.reason}`
+    case 'decide-fault':
+      return `decision faulted: ${d.reason}`
     case 'no-request':
       return 'no widen request found'
     case 'ineligible':
@@ -284,6 +289,7 @@ export async function decideP0Widen(
     case 'progressed':
     case 'gate-failed':
     case 'no-result':
+    case 'decide-fault':
     case 'widen':
       return d
     default:
@@ -432,7 +438,8 @@ export async function superviseP0Attempts(
     const end = { text: attemptText, exit: first.code }
     decision = await decideP0Widen({ repo, stateDir, id, argv, env: deps.env }, end, deps)
   } catch (err) {
-    decision = { kind: 'ineligible', reason: message(err), requested: [] }
+    // A throw is an infra fault (queue / git / ledger unreadable), never an ineligibility verdict.
+    decision = { kind: 'decide-fault', reason: message(err) }
   }
   const stream = p0WidenedStream(id)
   if (decision.kind !== 'widen') {
@@ -441,6 +448,8 @@ export async function superviseP0Attempts(
     deps.say(line)
     if (decision.kind === 'no-result')
       attemptFault(p0Stream(id), 'no-result', `first attempt: ${decision.reason}`)
+    else if (decision.kind === 'decide-fault')
+      attemptFault(p0Stream(id), 'decide-fault', `first attempt: ${decision.reason}`)
     else if (decision.kind === 'gate-failed') attemptFailed(p0Stream(id), decision.exit, offset)
     else if (decision.kind !== 'progressed') {
       const files = 'requested' in decision ? decision.requested : []
@@ -482,11 +491,8 @@ export async function superviseP0Attempts(
   try {
     progress = await p0BranchProgress(repo, stream, deps.env)
   } catch (err) {
-    needsOwner(
-      stream,
-      `lease-widened retry ${stream}: branch progress unreadable: ${message(err)}`,
-      [],
-    )
+    const why = `lease-widened retry ${stream}: branch progress unreadable: ${message(err)}`
+    attemptFault(stream, 'decide-fault', why)
     return second.code
   }
   if (committed(progress)) {
