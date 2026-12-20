@@ -52,10 +52,10 @@ import {
   createV9DurableTranscriptWriter,
   type Option7TurnEntry,
   type Option7TurnRecord,
-  readTurnUsage,
   type TranscriptDurability,
   type V9DurableTranscriptWriter,
 } from '../live-transcript-writer.ts'
+import { readTurnUsage } from '../../core/usage/turn-usage.ts'
 import { PrincipalScopeDeniedError } from '../proxy-grid.ts'
 import type { RuntimeCoverageBinding } from '../runtime-coverage-binding.ts'
 import { SeamBrokerRefusal } from './broker-refusal.ts'
