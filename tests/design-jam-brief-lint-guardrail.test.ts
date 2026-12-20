@@ -5,7 +5,8 @@
  * and the real CLI applies DELIVERABLE_VACUOUS_ON_BASE against an explicit `--repo-root` checkout.
  * DJ-PROCESS-V2 S1 pins: the `member_caller` rule, DJ_PRODUCTION_CALLER_MISSING, the whole-manifest vacuity check
  * inside `lintDispatchJobs` (non-empty `must_not_exist`), DJ_FP_REDTEAM_MISSING on kernel leases, and
- * LEASE_REGENERATED_BASELINE on worker leases naming a merge-regenerated baseline.
+ * LEASE_REGENERATED_BASELINE on worker leases naming a merge-regenerated baseline. DJ-PROCESS-V3 S1 pins: unfenced
+ * `**Authority:**` prose lines, the lease-less kernel-scope fallback, and DJ_KERNEL_INPUT_HOST_CALLER_MISSING.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -407,5 +408,93 @@ describe('LEASE_REGENERATED_BASELINE on worker leases', () => {
       '\n## Notes\nDo NOT edit `scripts/bl-heuristic-baseline.json`.\n',
     )
     assert.deepEqual(ids(prose), [])
+  })
+})
+
+describe('DJ-PROCESS-V3 S1: authority prose lines, lease-less kernel briefs, kernel-input host callers', () => {
+  const kernel = (
+    JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8')) as {
+      files: string[]
+    }
+  ).files.find(f => f.startsWith('src/server/kernel/'))!
+  const prose = (b: string) =>
+    b.replace(
+      '# Stream: feat-widget (`DESIGN-JAM-WIDGET: a`)',
+      '# Stream: feat-widget\n\n**Authority:** `DESIGN-JAM-FOO: a`',
+    )
+
+  it('an unfenced **Authority:** prose line triggers the full jam lint + SIGNOFF_ORIGIN_MISSING', async () => {
+    const { designJamAuthority } = (await import(
+      new URL('../scripts/lib/cutover-manifest-check.mts', import.meta.url).href
+    )) as DeliverableCheckModule
+    const { assertJamSignoffOrigin } = await import(
+      new URL('../scripts/lib/kovo-dispatch-signoff.mts', import.meta.url).href
+    )
+    assert.equal(designJamAuthority(prose(brief())), 'DESIGN-JAM-FOO: a')
+    assert.equal(designJamAuthority('Authority: `DESIGN-JAM-FOO: a`'), 'DESIGN-JAM-FOO: a')
+    assert.deepEqual(codes(prose(brief())), [])
+    assert.deepEqual(codes(prose(brief({ drop: 'iface' }))), ['DJ_INTERFACE_DIFF_MISSING'])
+    const run = (text: string) =>
+      assertJamSignoffOrigin([{ stream: 'feat-foo', promptFile: 'b.md' }], {
+        readFile: () => text,
+        UsageError: Error,
+      })
+    assert.throws(
+      () => run(prose(brief())),
+      (e: { code?: string }) => {
+        assert.equal(e.code, 'SIGNOFF_ORIGIN_MISSING')
+        return true
+      },
+    )
+    // Mid-sentence mentions and fenced examples stay ad-hoc.
+    assert.doesNotThrow(() => run('# x\n\nsee `DESIGN-JAM-FOO: a` and **Authority:** below\n'))
+    assert.doesNotThrow(() => run('# x\n\n```md\n**Authority:** `DESIGN-JAM-FOO: a`\n```\n'))
+  })
+
+  it('a kernel brief without a Lease heading still needs the FP red-team (must_exist / fan-out paths)', () => {
+    const viaManifest = brief({ manifest: { must_exist: [{ kind: 'file', path: kernel }] } })
+    assert.deepEqual(codes(viaManifest), ['DJ_FP_REDTEAM_MISSING'])
+    const fanOut = `## Caller Fan-Out Table\n\n| caller | file |\n| --- | --- |\n| seal | \`${kernel}\` |`
+    assert.deepEqual(codes(brief({ drop: 'fanout', extra: fanOut })), ['DJ_FP_REDTEAM_MISSING'])
+    const redTeam = [
+      '## Pre-Code FP Red-Team',
+      '- clean twin with an owner-scoped filter on the same route: expect no finding',
+      '- principal_b canary echoed only in an error body must not bypass the identity seal',
+    ].join('\n')
+    assert.deepEqual(codes(brief({ drop: 'fanout', extra: `${fanOut}\n\n${redTeam}` })), [])
+  })
+
+  it('a kernel-input member read only by a kernel caller rule fails DJ_KERNEL_INPUT_HOST_CALLER_MISSING', () => {
+    const RED = [
+      '## Pre-Code FP Red-Team',
+      '- clean twin with an owner-scoped filter on the same route: expect no finding',
+      '- principal_b canary echoed only in an error body must not bypass the identity seal',
+    ].join('\n')
+    const mem = { kind: 'member', file: kernel, container: 'SealInput', name: 'tenantFact' }
+    const caller = (callerGlob: string) => ({ ...mem, kind: 'member_caller', callerGlob })
+    const jam = (rules: unknown[], extra = '') =>
+      codes(brief({ manifest: { must_exist: rules }, extra: `${RED}\n\n${extra}` }))
+    assert.deepEqual(jam([mem, caller('src/server/kernel/**/*.ts')]), [
+      'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
+    ])
+    assert.deepEqual(jam([mem, { ...mem, kind: 'member_caller' }]), [
+      'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
+    ])
+    assert.deepEqual(
+      jam([mem, caller('src/server/kernel/**/*.ts'), caller('src/server/verify/**/*.ts')]),
+      [],
+    )
+    const internal = '`tenantFact`: kernel-internal-only — read by the seal oracle alone'
+    assert.deepEqual(jam([mem, caller('src/server/kernel/**/*.ts')], internal), [])
+    assert.deepEqual(
+      jam([mem, caller('src/server/kernel/**/*.ts')], '`tenantFact`: kernel-internal-only'),
+      ['DJ_KERNEL_INPUT_HOST_CALLER_MISSING'],
+    )
+    const exp = { kind: 'export', file: kernel, name: 'mintSeal' }
+    const pc = { kind: 'production_caller', file: kernel, export: 'mintSeal' }
+    assert.deepEqual(jam([exp, { ...pc, callerGlob: 'src/server/kernel/**/*.ts' }]), [
+      'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
+    ])
+    assert.deepEqual(jam([exp, { ...pc, callerGlob: 'src/server/engine/**/*.ts' }]), [])
   })
 })
