@@ -408,7 +408,11 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
       assert.equal(nextRedirect(target), want, `next ${target}`)
       assert.equal(nextFlight.isAuthRedirectTarget(target), want, `canonical ${target}`)
       const res = { status: 302, headers: { Location: target } }
-      assert.equal(decodeRestResponse(res, READ).outcome, want ? 'denied' : 'ok', `rest 3xx ${target}`)
+      assert.equal(
+        decodeRestResponse(res, READ).outcome,
+        want ? 'denied' : 'ok',
+        `rest 3xx ${target}`,
+      )
       for (const [name, d] of [
         ['jsonrpc-ws', decodeWsResponse(res)],
         ['socketio', decodeSocketIoResponse(res, READ)],
@@ -452,7 +456,8 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
       assert.equal(flight(code.toLowerCase()), 'rsc_auth_denial', `flight ${code} lower`)
       assert.equal(classifyErrorCode(code), 'denied', `rest code ${code}`)
       assert.equal(
-        decodeRestResponse({ status: 200, headers: {}, json: { code }, bodyText: '' }, READ).outcome,
+        decodeRestResponse({ status: 200, headers: {}, json: { code }, bodyText: '' }, READ)
+          .outcome,
         'denied',
         `rest envelope ${code}`,
       )
