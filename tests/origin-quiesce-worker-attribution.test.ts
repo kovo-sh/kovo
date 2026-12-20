@@ -107,7 +107,7 @@ function seamHarness() {
     visited: new Set(),
     bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
   }
-  const { proveSend } = createSeamSend(st, new Set(), () => {})
+  const { proveSend } = createSeamSend(st, new Set(), () => {}, st.seam.v9Transport!)
   const rounds = createSeamRoundCustody(st, proveSend)
   const close = () => (broker.disposeRun(RUN), broker.closeTransport())
   return { broker, st, counters, sent, events, rounds, close }

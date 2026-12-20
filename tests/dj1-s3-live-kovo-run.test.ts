@@ -112,6 +112,7 @@ function loopbackSeam(onComplete: V9Option7ExecutionSeam['onComplete']) {
       run: (id: string) => ({ id, approvedPersonaIds: ['alice'], budgetUsd: 5, spentUsd: 0 }),
     },
     v9Transport: loopbackTransport,
+    v9AdjudicatorTransportOf: () => loopbackTransport,
     allowedOrigins: [origin],
     principals: [
       {
@@ -167,7 +168,7 @@ async function attorneyKovoRun(
     scriptId,
     leadId: 'lead-1',
     signal: new AbortController().signal,
-    timeoutMs: 5_000,
+    passDeadlineMs: Date.now() + 5_000,
   })
 }
 

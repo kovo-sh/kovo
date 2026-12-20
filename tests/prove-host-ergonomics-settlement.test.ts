@@ -414,6 +414,7 @@ describe('single settlement', () => {
           browser: null,
           v9CrossOriginRead: null,
           v9CrossSiteOrigin: null,
+          v9AdjudicatorTransportOf: () => () => Promise.reject(new Error('fixture: no adjudicator egress')),
           storage: {
             event() {},
             run: id => ({ id, approvedPersonaIds: [] }),

@@ -479,7 +479,8 @@ export interface AttorneyKovoRunCall {
   readonly scriptId: string
   readonly leadId: string
   readonly signal: AbortSignal
-  readonly timeoutMs: number
+  /** The Judged pass wall's epoch deadline: the round's wall clock and the adjudicator egress run limit. */
+  readonly passDeadlineMs: number
 }
 
 const ATTORNEY_KOVO_RUN_DISPOSED =
@@ -509,7 +510,8 @@ export async function liveReadOnlyKovoRun(
       args: args.args ?? null,
       leadId: call.leadId,
       signal: call.signal,
-      timeoutMs: call.timeoutMs,
+      timeoutMs: Math.max(1, call.passDeadlineMs - Date.now()),
+      passDeadlineMs: call.passDeadlineMs,
     })
     switch (res.kind) {
       case 'ran':
@@ -733,7 +735,7 @@ export function bindLiveAttorney(
                     scriptId: `r${++exploreSeq}`,
                     leadId: brief.leadId,
                     signal: callSignal,
-                    timeoutMs: Math.max(1, input.deadlineMs - Date.now()),
+                    passDeadlineMs: input.deadlineMs,
                   })
                 : `unknown tool ${call.function.name}: use bash or ${SUBMIT_VERDICT_TOOL_NAME}`
           messages.push({ role: 'tool', tool_call_id: call.id, content })

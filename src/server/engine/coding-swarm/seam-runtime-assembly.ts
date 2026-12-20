@@ -33,7 +33,11 @@ import {
   grantProvePersonaAttestationsOf,
 } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-web-response.ts'
-import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
+import {
+  readRawCapture,
+  type EngineHttpResponse,
+  type Option7HttpTransport,
+} from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
@@ -251,13 +255,16 @@ function resolveSendPersona(
   )
 }
 
-/** `broker.send` over the run's ONE broker transport (approval grant, `prod_readonly`, origin budget breaker). */
+/**
+ * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
+ * `seam.v9Transport`, or the post-worker adjudicator's own egress (`seam.v9AdjudicatorTransportOf`).
+ */
 export function createSeamSend(
   st: SeamBridgeState,
   personaIds: ReadonlySet<string>,
   observe: (exchange: ResponseExchange) => void,
+  transport: Option7HttpTransport,
 ): { send: SeamSend; proveSend: SeamProveSend } {
-  const transport = st.seam.v9Transport!
   const recoveryFor = resolveOriginRecoveryPolicies(st.runId)
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)

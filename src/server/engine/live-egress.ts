@@ -45,7 +45,7 @@ import {
 } from '../protocol/wire-target.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
-import { BudgetExceededError } from '../runtime/llm/provider.ts'
+import { runLimitErrorOf } from './run-limit-error.ts'
 import type { Run } from '../store.ts'
 import {
   liveExchangeWallClock,
@@ -271,10 +271,8 @@ export function assertRunLimit(
   deadline: RunDeadline,
 ): void {
   const reason = checkRunLimit(host, runId, metrics, deadline)
-  if (reason === 'budget_exhausted')
-    throw new BudgetExceededError('Run spend or request budget exceeded.')
-  if (reason === 'timed_out') throw new Error('Run duration limit reached.')
-  if (reason === 'aborted') throw new Error('Run aborted.')
+  // Typed refusal (`run_duration_limit` / `run_budget_limit` / `run_aborted`): never an untyped transport error.
+  if (reason !== null && reason !== 'completed') throw runLimitErrorOf(reason)
 }
 
 export function toBrokerRequest(

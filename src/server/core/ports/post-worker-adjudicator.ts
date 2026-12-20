@@ -17,6 +17,11 @@ export interface AdjudicatorExploreRequest {
   readonly signal: AbortSignal
   /** The round's wall-clock bound (the attorney's remaining pass wall). */
   readonly timeoutMs: number
+  /**
+   * The Judged pass wall's epoch deadline (`resolveTier2JudgedWallMs`): the handle's OWN egress run limit, never
+   * Phase 1's expired wall. A hop past it fails with the typed `run_duration_limit` code.
+   */
+  readonly passDeadlineMs: number
 }
 
 /** A round's end: it ran (its outcome), or the handle was already disposed (zero requests sent). */
