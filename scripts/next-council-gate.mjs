@@ -61,8 +61,10 @@ import {
 } from './lib/next-council-ledger.mjs'
 import { baseApp, homeNodeFor, loadWarmFarmTopology } from './lib/warm-farm-topology.mjs'
 import { canonicalFleet } from './lib/warm-farm-topology.mjs'
+import { renderSummary } from './next-council-summary.mts'
 
 export { countCouncils, parsePrioritiesCouncilState } from './lib/next-council-ledger.mjs'
+export { renderSummary } from './next-council-summary.mts'
 
 export const SCHEMA = 'kovo.next-council-gate/v1'
 /** The warm-farm certification fleet (operator config `KOVO_CANONICAL_APPS`; an empty fleet never certifies). */
@@ -662,28 +664,6 @@ export async function collectSignals(o) {
 // ---------------------------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------------------------
-
-export function renderSummary(r) {
-  const lines = [`next-council-gate: ${r.action} (${r.reason})`]
-  if (r.action === 'REFRESH_DATA_FIRST') {
-    lines.push(`  stale: ${r.staleReasons.join(', ')}`)
-    lines.push(`  refresh: ${r.refreshPlan.map(p => `${p.app}@${p.node ?? 'any_node'}`).join(' ')}`)
-  }
-  const staleLaunched = r.signals?.staleLaunchedCouncils ?? []
-  if (staleLaunched.length)
-    lines.push(`  stale launched (not in priorities.md): ${staleLaunched.join(' ')}`)
-  if (r.action === 'AUTO_BL_AUDIT')
-    lines.push(`  bl-audit: src/server/${r.recommendedCluster} -> ${r.researchRoom}`)
-  if (r.action === 'RECOMMEND_TRAJECTORY_AUDIT')
-    lines.push(`  trajectory-audit: ${r.trajectoryAudit.reasons.join(', ')} -> ${r.instruction}`)
-  for (const c of r.candidates ?? []) {
-    lines.push(
-      `  #${c.rank} [${c.impactScore}] ${c.topic} — ${c.title} (${c.trigger}, ${c.leaseStatus})`,
-    )
-    for (const e of c.evidence.slice(0, 3)) lines.push(`      · ${e}`)
-  }
-  return lines.join('\n')
-}
 
 function numFlag(raw, flag, { min = 0, int = true } = {}) {
   if (raw === undefined) return undefined
