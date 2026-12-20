@@ -177,26 +177,52 @@ function pageOf(view: BindingView, x: BindingExchange): Page | null {
 }
 
 /**
+ * The member slot role of the mint's own collection: the path slot right below the mint's request path, on the page's
+ * origin (`POST /notes` -> `/notes/<id>`; `null`: another origin or an undecodable path).
+ */
+function mintMemberRole(mint: BindingExchange, page: BindingExchange): string | null {
+  let at: URL
+  let base: URL
+  try {
+    at = new URL(mint.request.target, mint.origin)
+    base = new URL(page.request.target, page.origin)
+  } catch {
+    return null
+  }
+  const collection = requestPathSegments(`${at.pathname}${at.search}`)
+  if (at.origin !== base.origin || collection === null) return null
+  return JSON.stringify(['path', collection.length, collection.map(x => x.toLowerCase())])
+}
+
+/**
  * OB R7-3: the ONE id `L1` newly shows over `L0`, the credit candidate of `object-binding-bracket-credit.ts` (`null` on
  * any doubt): both are complete, balanced pages ({@link pageOf}) and, over every slot role, the values `L1` shows and
- * `L0` did not are exactly one value (slot-role agreement), spelled as its own object key. Candidate only:
- * {@link bindCreationBracket} re-proves every leg of the bracket on it.
+ * `L0` did not are exactly one value (slot-role agreement), spelled as its own object key.
+ *
+ * OB R9 mint custody: a value newly LINKED on `L1` is not yet newly MINTED. A silent create whose new row links only a
+ * pre-existing object (the assignee's profile `/users/77`, the shared folder `/folders/9`) shows exactly one new value
+ * too. So every `L1` link slot carrying the id must be the member slot of the mint's own collection
+ * ({@link mintMemberRole}: `POST /notes` mints `/notes/<id>`); a reference into any other collection, a query slot or
+ * a deeper slot never credits. Candidate only: {@link bindCreationBracket} re-proves every leg of the bracket on it.
  */
 export function bracketFreshId(
   view: BindingView,
   l0: BindingExchange,
+  mint: BindingExchange,
   l1: BindingExchange,
 ): AttestedObjectId | null {
   const before = pageOf(view, l0)
   const after = pageOf(view, l1)
-  if (before === null || after === null) return null
+  const member = mintMemberRole(mint, l1)
+  if (before === null || after === null || member === null) return null
   const old = new Set(before.links.map(l => JSON.stringify([l.role, l.value])))
   const fresh = new Set(
     after.links.flatMap(l => (old.has(JSON.stringify([l.role, l.value])) ? [] : [l.value])),
   )
   const [id] = fresh
   const key = fresh.size === 1 ? objectBindingKey(victimPrivateObjectHandle(id!)) : null
-  return key !== null && key === id ? key : null
+  if (key === null || key !== id) return null
+  return after.links.every(l => l.value !== key || l.role === member) ? key : null
 }
 
 /** Every raw occurrence range of `needle` in `text`. */
