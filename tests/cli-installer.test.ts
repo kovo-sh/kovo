@@ -9,7 +9,7 @@
  * Sigstore TUF repo on the network). Never touches the real registry, GitHub or home dir.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -26,7 +26,9 @@ import {
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
+
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const INSTALL_SH = join(ROOT, 'install', 'install.sh')
@@ -40,7 +42,10 @@ const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 
 function findNpmCli(): string | null {
   const bin = dirname(process.execPath)
-  for (const candidate of [join(bin, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), join(bin, 'npm')]) {
+  for (const candidate of [
+    join(bin, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    join(bin, 'npm'),
+  ]) {
     if (!existsSync(candidate)) continue
     const real = realpathSync(candidate)
     if (real.endsWith('.js')) return real
@@ -120,7 +125,10 @@ function buildFixtures(dir: string): Omit<Fixture, 'server' | 'base' | 'requests
     const root = join(dir, `pack-${version}`)
     cpSync(CLI_PKG, join(root, 'package'), { recursive: true })
     const pkgPath = join(root, 'package', 'package.json')
-    writeFileSync(pkgPath, `${JSON.stringify({ ...JSON.parse(readFileSync(pkgPath, 'utf8')), version }, null, 2)}\n`)
+    writeFileSync(
+      pkgPath,
+      `${JSON.stringify({ ...JSON.parse(readFileSync(pkgPath, 'utf8')), version }, null, 2)}\n`,
+    )
     const bytes = tarGz(root, 'package', join(dir, `cli-${version}.tgz`))
     packs.set(version, {
       bytes,
@@ -162,11 +170,15 @@ function serve(req: { url?: string }, res: import('node:http').ServerResponse, b
       _id: '@kovo-sh/cli',
       name: '@kovo-sh/cli',
       'dist-tags': distTags,
-      time: { created: now, modified: now, ...Object.fromEntries(VERSIONS.map((v) => [v, now])) },
+      time: { created: now, modified: now, ...Object.fromEntries(VERSIONS.map(v => [v, now])) },
       versions: Object.fromEntries(
-        VERSIONS.map((v) => {
+        VERSIONS.map(v => {
           const pack = fx.packs.get(v)!
-          const dist = { tarball: `${registry}/tarballs/cli-${v}.tgz`, integrity: pack.integrity, shasum: pack.shasum }
+          const dist = {
+            tarball: `${registry}/tarballs/cli-${v}.tgz`,
+            integrity: pack.integrity,
+            shasum: pack.shasum,
+          }
           return [v, { ...manifest, _id: `@kovo-sh/cli@${v}`, version: v, dist }]
         }),
       ),
@@ -180,7 +192,8 @@ function serve(req: { url?: string }, res: import('node:http').ServerResponse, b
     return res.end(bytes)
   }
   if (path === `/node/v${NODE_VERSION}/${fx.runtime.name}`) return res.end(fx.runtime.bytes)
-  if (path === `/node/v${NODE_VERSION}/SHASUMS256.txt`) return res.end(`${fx.runtime.sha256}  ${fx.runtime.name}\n`)
+  if (path === `/node/v${NODE_VERSION}/SHASUMS256.txt`)
+    return res.end(`${fx.runtime.sha256}  ${fx.runtime.name}\n`)
   if (path === '/codeload/kovo-sh/kovo/tar.gz/test-branch') return res.end(fx.sourceTarball)
   res.writeHead(404, { 'content-type': 'application/json' })
   res.end('{"error":"not found"}')
@@ -204,8 +217,12 @@ function newCase(mode: Mode = {}) {
       KOVO_INSTALL_TEST_CLI_BASE_URL: `${base}/codeload`,
       KOVO_INSTALL_TEST_NPM_REGISTRY_URL: `${base}/registry`,
     },
-    requests: () => fx.requests.filter((r) => r.startsWith(`/${scope}/`)).map((r) => r.slice(scope.length + 1)),
-    npmLog: () => (existsSync(join(fx.dir, `npm-${scope}.log`)) ? readFileSync(join(fx.dir, `npm-${scope}.log`), 'utf8') : ''),
+    requests: () =>
+      fx.requests.filter(r => r.startsWith(`/${scope}/`)).map(r => r.slice(scope.length + 1)),
+    npmLog: () =>
+      existsSync(join(fx.dir, `npm-${scope}.log`))
+        ? readFileSync(join(fx.dir, `npm-${scope}.log`), 'utf8')
+        : '',
   }
 }
 
@@ -218,10 +235,7 @@ function cleanEnv(): Record<string, string> {
   return env
 }
 
-function runInstaller(
-  c: ReturnType<typeof newCase>,
-  extra: Record<string, string> = {},
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function runInstaller(t: TestContext, c: ReturnType<typeof newCase>, extra: Record<string, string> = {}) {
   const env = {
     ...cleanEnv(),
     HOME: c.home,
@@ -231,15 +245,7 @@ function runInstaller(
     ...c.urls,
     ...extra,
   }
-  return new Promise((done, fail) => {
-    const child = spawn('sh', [INSTALL_SH, '--no-setup'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', (d) => (stdout += d))
-    child.stderr.on('data', (d) => (stderr += d))
-    child.on('error', fail)
-    child.on('close', (code) => done({ code, stdout, stderr }))
-  })
+  return spawnAsync(t, 'sh', [INSTALL_SH, '--no-setup'], { cwd: c.home, env, signal: t.signal })
 }
 
 describe('install.sh', { skip, concurrency: true }, () => {
@@ -250,45 +256,70 @@ describe('install.sh', { skip, concurrency: true }, () => {
       requests.push(req.url ?? '/')
       serve(req, res, fx.base)
     })
-    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
+    await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok))
     const address = server.address()
     assert.ok(address && typeof address === 'object')
     fx = { ...buildFixtures(dir), server, base: `http://127.0.0.1:${address.port}`, requests }
   })
   after(async () => {
-    await new Promise((ok) => fx.server.close(ok))
+    const { server } = fx
+    server.closeAllConnections()
+    await new Promise(ok => server.close(ok))
     rmSync(fx.dir, { recursive: true, force: true })
   })
 
-  test('default path installs @kovo-sh/cli from the registry at the exact `latest` version, then audits it', async () => {
+  test('default path installs @kovo-sh/cli from the registry at the exact `latest` version, then audits it', async (t) => {
     const c = newCase()
-    const res = await runInstaller(c)
-    assert.equal(res.code, 0, res.stderr)
+    const res = await runInstaller(t, c)
+    assert.equal(res.status, 0, res.stderr)
     assert.match(res.stderr, /installed Kovo CLI \(@kovo-sh\/cli@0\.0\.7\)/)
     assert.match(res.stderr, /verified registry signatures for @kovo-sh\/cli@0\.0\.7/)
 
     const cliDir = join(c.home, '.kovo', 'cli')
     assert.equal(JSON.parse(readFileSync(join(cliDir, 'package.json'), 'utf8')).version, LATEST)
-    assert.ok(!existsSync(join(cliDir, 'install.json')), 'an npm install writes no git-ref metadata')
+    assert.ok(
+      !existsSync(join(cliDir, 'install.json')),
+      'an npm install writes no git-ref metadata',
+    )
     assert.ok(!existsSync(join(c.home, '.npm')), 'the npm cache stays inside ~/.kovo')
-    assert.deepEqual(readdirSync(join(c.home, '.kovo')).filter((n) => n.startsWith('.install-tmp.')), [])
+    assert.deepEqual(
+      readdirSync(join(c.home, '.kovo')).filter(n => n.startsWith('.install-tmp.')),
+      [],
+    )
 
     const reqs = c.requests()
     // curl normalizes the escape to `%2F`; the registry accepts either case.
-    assert.ok(reqs.some((r) => r.toLowerCase() === '/registry/-/package/@kovo-sh%2fcli/dist-tags'), reqs.join('\n'))
+    assert.ok(
+      reqs.some(r => r.toLowerCase() === '/registry/-/package/@kovo-sh%2fcli/dist-tags'),
+      reqs.join('\n'),
+    )
     assert.ok(reqs.includes('/registry/tarballs/cli-0.0.7.tgz'), reqs.join('\n'))
-    assert.ok(!reqs.some((r) => r.startsWith('/codeload/')), 'never touches the GitHub source tarball')
-    assert.ok(!reqs.some((r) => /cli-0\.0\.(6|8)/.test(r)), 'downloads only the exact latest version')
+    assert.ok(
+      !reqs.some(r => r.startsWith('/codeload/')),
+      'never touches the GitHub source tarball',
+    )
+    assert.ok(!reqs.some(r => /cli-0\.0\.(6|8)/.test(r)), 'downloads only the exact latest version')
 
     const npmLog = c.npmLog()
-    const install = npmLog.split('\n').find((l) => l.startsWith('install '))
+    const install = npmLog.split('\n').find(l => l.startsWith('install '))
     assert.ok(install, npmLog)
     assert.match(install, /^install @kovo-sh\/cli@0\.0\.7 /)
-    for (const flag of ['--ignore-scripts', '--save-exact', '--global=false', `--registry ${c.urls.KOVO_INSTALL_TEST_NPM_REGISTRY_URL}`]) {
+    for (const flag of [
+      '--ignore-scripts',
+      '--save-exact',
+      '--global=false',
+      `--registry ${c.urls.KOVO_INSTALL_TEST_NPM_REGISTRY_URL}`,
+    ]) {
       assert.ok(install.includes(flag), `npm install missing ${flag}: ${install}`)
     }
-    assert.ok(install.includes(`--@kovo-sh:registry=${c.urls.KOVO_INSTALL_TEST_NPM_REGISTRY_URL}`), install)
-    assert.ok(npmLog.split('\n').some((l) => l.startsWith('audit signatures ')), npmLog)
+    assert.ok(
+      install.includes(`--@kovo-sh:registry=${c.urls.KOVO_INSTALL_TEST_NPM_REGISTRY_URL}`),
+      install,
+    )
+    assert.ok(
+      npmLog.split('\n').some(l => l.startsWith('audit signatures ')),
+      npmLog,
+    )
 
     const version = spawnSync(join(c.home, '.kovo', 'bin', 'kovo'), ['--version'], {
       env: { ...cleanEnv(), HOME: c.home },
@@ -298,68 +329,78 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.equal(version.stdout.trim(), LATEST)
   })
 
-  test('KOVO_INSTALL_REF keeps the GitHub source tarball path and never asks the registry', async () => {
+  test('KOVO_INSTALL_REF keeps the GitHub source tarball path and never asks the registry', async (t) => {
     const c = newCase()
-    const res = await runInstaller(c, { KOVO_INSTALL_REF: 'test-branch' })
-    assert.equal(res.code, 0, res.stderr)
+    const res = await runInstaller(t, c, { KOVO_INSTALL_REF: 'test-branch' })
+    assert.equal(res.status, 0, res.stderr)
     const reqs = c.requests()
     assert.ok(reqs.includes('/codeload/kovo-sh/kovo/tar.gz/test-branch'), reqs.join('\n'))
-    assert.ok(!reqs.some((r) => r.startsWith('/registry/')), reqs.join('\n'))
+    assert.ok(!reqs.some(r => r.startsWith('/registry/')), reqs.join('\n'))
     assert.equal(c.npmLog(), '')
     const meta = JSON.parse(readFileSync(join(c.home, '.kovo', 'cli', 'install.json'), 'utf8'))
     assert.equal(meta.ref, 'test-branch')
   })
 
-  test('an npm failure (sha512 integrity mismatch) stops with a clear error and never falls back to GitHub', async () => {
+  test('an npm failure (sha512 integrity mismatch) stops with a clear error and never falls back to GitHub', async (t) => {
     const c = newCase({ tamperTarball: true })
     const marker = join(c.home, '.kovo', 'cli', 'previous-install')
     mkdirSync(dirname(marker), { recursive: true })
     writeFileSync(marker, 'keep')
-    const res = await runInstaller(c)
-    assert.notEqual(res.code, 0)
-    assert.match(res.stderr, /npm could not install @kovo-sh\/cli@0\.0\.7 from http:\/\/127\.0\.0\.1:\d+\/case\d+\/registry/)
+    const res = await runInstaller(t, c)
+    assert.notEqual(res.status, 0)
+    assert.match(
+      res.stderr,
+      /npm could not install @kovo-sh\/cli@0\.0\.7 from http:\/\/127\.0\.0\.1:\d+\/case\d+\/registry/,
+    )
     assert.match(res.stderr, /EINTEGRITY|integrity/i)
-    assert.ok(!c.requests().some((r) => r.startsWith('/codeload/')), 'no GitHub fallback')
+    assert.ok(!c.requests().some(r => r.startsWith('/codeload/')), 'no GitHub fallback')
     assert.ok(!c.npmLog().includes('audit signatures'))
     assert.equal(readFileSync(marker, 'utf8'), 'keep', 'the previous install is untouched')
   })
 
-  test('an invalid registry signature from `npm audit signatures` fails closed', async () => {
+  test('an invalid registry signature from `npm audit signatures` fails closed', async (t) => {
     const c = newCase()
     const marker = join(c.home, '.kovo', 'cli', 'previous-install')
     mkdirSync(dirname(marker), { recursive: true })
     writeFileSync(marker, 'keep')
-    const res = await runInstaller(c, { KOVO_FAKE_AUDIT: 'invalid' })
-    assert.notEqual(res.code, 0)
+    const res = await runInstaller(t, c, { KOVO_FAKE_AUDIT: 'invalid' })
+    assert.notEqual(res.status, 0)
     assert.match(res.stderr, /npm audit signatures could not verify @kovo-sh\/cli@0\.0\.7/)
     assert.equal(readFileSync(marker, 'utf8'), 'keep')
-    assert.ok(!c.requests().some((r) => r.startsWith('/codeload/')))
+    assert.ok(!c.requests().some(r => r.startsWith('/codeload/')))
   })
 
-  test("a user npm setting that hides the release is named, not bypassed", async () => {
+  test('a user npm setting that hides the release is named, not bypassed', async (t) => {
     const c = newCase()
     writeFileSync(join(c.home, '.npmrc'), 'before=2000-01-01T00:00:00.000Z\n')
-    const res = await runInstaller(c)
-    assert.notEqual(res.code, 0)
+    const res = await runInstaller(t, c)
+    assert.notEqual(res.status, 0)
     assert.match(res.stderr, /your npm config sets before=/)
     assert.match(res.stderr, /npm could not install @kovo-sh\/cli@0\.0\.7/)
-    const install = c.npmLog().split('\n').find((l) => l.startsWith('install '))
+    const install = c
+      .npmLog()
+      .split('\n')
+      .find(l => l.startsWith('install '))
     assert.ok(install && !install.includes('--before'), 'the installer never overrides `before`')
   })
 
-  test('a non-plain `latest` dist-tag is refused before npm runs', async () => {
+  test('a non-plain `latest` dist-tag is refused before npm runs', async (t) => {
     const c = newCase({ latest: '0.0.8-rc.1' })
-    const res = await runInstaller(c)
-    assert.notEqual(res.code, 0)
+    const res = await runInstaller(t, c)
+    assert.notEqual(res.status, 0)
     assert.match(res.stderr, /has no plain X\.Y\.Z `latest` version \(got '0\.0\.8-rc\.1'\)/)
     assert.equal(c.npmLog(), '')
   })
 
-  test('non-loopback test overrides are refused before any download', async () => {
-    for (const key of ['KOVO_INSTALL_TEST_NPM_REGISTRY_URL', 'KOVO_INSTALL_TEST_NODE_BASE_URL', 'KOVO_INSTALL_TEST_CLI_BASE_URL']) {
+  test('non-loopback test overrides are refused before any download', async (t) => {
+    for (const key of [
+      'KOVO_INSTALL_TEST_NPM_REGISTRY_URL',
+      'KOVO_INSTALL_TEST_NODE_BASE_URL',
+      'KOVO_INSTALL_TEST_CLI_BASE_URL',
+    ]) {
       const c = newCase()
-      const res = await runInstaller(c, { [key]: 'https://registry.example.test' })
-      assert.equal(res.code, 1, key)
+      const res = await runInstaller(t, c, { [key]: 'https://registry.example.test' })
+      assert.equal(res.status, 1, key)
       assert.match(res.stderr, /KOVO_INSTALL_TEST_\* URLs must be http:\/\/127\.0\.0\.1 fixtures/)
       assert.deepEqual(c.requests(), [])
       assert.ok(!existsSync(join(c.home, '.kovo', 'cli')))
@@ -377,10 +418,18 @@ test('install.sh and install.ps1 pin the same runtime, registry, package and npm
   for (const text of [posix, win]) {
     assert.ok(text.includes("'https://registry.npmjs.org'"))
     assert.ok(text.includes("'@kovo-sh/cli'"))
-    assert.ok(text.includes('/-/package/') && text.includes('@kovo-sh%2fcli'), 'reads the `latest` dist-tag')
+    assert.ok(
+      text.includes('/-/package/') && text.includes('@kovo-sh%2fcli'),
+      'reads the `latest` dist-tag',
+    )
     assert.ok(text.includes('KOVO_INSTALL_TEST_NPM_REGISTRY_URL'))
     assert.ok(text.includes("'9.5.0'"))
-    for (const flag of ['--ignore-scripts', '--save-exact', '--global=false', '--@kovo-sh:registry=']) {
+    for (const flag of [
+      '--ignore-scripts',
+      '--save-exact',
+      '--global=false',
+      '--@kovo-sh:registry=',
+    ]) {
       assert.ok(text.includes(flag), flag)
     }
     assert.ok(!text.includes('releases/latest'), 'no GitHub release lookup on the default path')
