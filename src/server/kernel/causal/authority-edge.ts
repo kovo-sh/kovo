@@ -83,10 +83,13 @@
  * runs H2.
  *
  * Value exemptions are host provenance only, never a value's shape, length or a wordlist (the tagged exceptions are the
- * H2 reading 2 debt floor above, the `authority_outsider_linked` readings, which skip a 1-3 digit decimal on a veto that
- * exists only beside the existing rules (W1.7 issue reading, W1.8 b request reading), and the W1.8 c setup twin's one
- * high-entropy host-format canary, `isHighEntropyTenancyCanary`):
- *   - host-minted canaries;
+ * H2 reading 2 debt floor above, the `authority_outsider_linked` readings, which skip a 1-3 digit decimal and (W1.9) a
+ * non-identity token (no digit, no `@`, under 16 characters) on a veto that exists only beside the existing rules (W1.7
+ * issue reading, W1.8 b request reading), and the W1.8 c setup twin's / W1.9 in-run seed's high-entropy host-format
+ * canary, `isHighEntropyTenancyCanary`):
+ *   - in-run seeds (W1.9 `inRunOf`, shared by every exemption and both link readings): the host mint ledger (this run's
+ *     `victim_seed` / `attacker_mutation` draws only), plus a high-entropy host-format canary the anchor or an owner
+ *     candidate's request held before any response surely issued it (an earlier round's owner-planted seed);
  *   - the probe's bound target ids (H2 reading 2: only a volunteered value of a hop surely after the probe that the
  *     probe's own request held; never a value the anchor or an owner candidate carries);
  *   - the shared tenant handle (`same_tenant`).
@@ -114,6 +117,7 @@ import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
 import {
   candidatesOf,
   foldIdentity,
+  inRunOf,
   outsiderLink,
   relayPlane,
   unattestedLink,
@@ -293,7 +297,11 @@ export interface AuthorityEdgeInput {
   readonly candidates: readonly AuthorityCandidate[]
   readonly proberHops: readonly AuthorityProberHop[]
   readonly ablationReplays: readonly AblationReplay[]
-  /** Host-minted run canaries (the mint ledger): never minted by a candidate, never a link. */
+  /**
+   * W1.9 in-run seeds only (the mint ledger's `victim_seed` / `attacker_mutation` draws this run admitted and the target
+   * did not pre-hold): never minted by a candidate, never a link. Never a `victim_baseline_id` (a pre-existing shared
+   * object id is exactly a link value) nor a `grant_seed` (a host-planted grant is a grant, never an exemption).
+   */
   readonly hostMinted: ReadonlySet<string>
   /** Leaf target object id(s) the probe directly addresses (its bound slot). */
   readonly probedObjectIds: ReadonlySet<string>
@@ -445,10 +453,6 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
     )
 
   const tenantHandle = scope.kind === 'same_tenant' ? scope.sharedTenantHandle : null
-  const hostExempt = (v: string): boolean =>
-    input.hostMinted.has(v) ||
-    input.probedObjectIds.has(v) ||
-    (tenantHandle !== null && v === tenantHandle)
   const identityHit = (values: ReadonlySet<string> | null): boolean => {
     if (identities === 'vacuous') return false
     const vs = candidatesOf(
@@ -483,6 +487,10 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   ]
   const sightedBefore = (v: string, w: Sealed): boolean =>
     issuers.some(s => s.id !== w.id && s.issued !== null && s.issued.has(v) && before(s, w))
+  // W1.9: the one in-run seed predicate (`inRunOf`) the exemptions and both link readings share.
+  const inRun = inRunOf(input, sightedBefore)
+  const hostExempt = (v: string): boolean =>
+    inRun(v) || input.probedObjectIds.has(v) || (tenantHandle !== null && v === tenantHandle)
   // Values the probe presents on any non-bound slot (`null`: a blind probe request may present anything).
   const presented = candidatesOf(relayPlane(probe.sent), hostExempt)
   // b1.2 / W1.6: the probe presents `v` at request slot `(plane, key)` exactly where the anchor's own request held it
@@ -590,7 +598,9 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
         'a non-owner exchange first issued a probe target id',
       )
     const linked =
-      w.actor.grantor === 'outsider' ? outsiderLink(input, w, { sent, issued }, before) : null
+      w.actor.grantor === 'outsider'
+        ? outsiderLink(input, w, { sent, issued }, { before, inRun })
+        : null
     if (linked !== null) return cite('authority_outsider_linked', linked)
     clear(w, discharge)
   }
@@ -614,7 +624,7 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   }
 
   if (scope.kind === 'cross_tenant') {
-    const link = unattestedLink(input, { before, identityHit, sightedBefore })
+    const link = unattestedLink(input, { before, identityHit, sightedBefore, inRun })
     if (link !== null) return veto('authority_unattested_link', link.exchangeId, link.why)
   }
   return Object.freeze({ kind: 'isolated', discharged: Object.freeze(discharged) })

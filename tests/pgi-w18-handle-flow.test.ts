@@ -343,6 +343,7 @@ describe('W1.8 item 3: exact host-minted canaries leave every hop', () => {
           isEffectiveGrant: 'non_grant',
           bareObjectActionGet: 'not_bare_action_get',
           inertGrantObjectRead: 'not_inert_grant_object_read',
+          thirdPartyReach: 'may_reach',
         }),
         unstampedAxis: 'none',
         priorRunExchangeIds: new Set(),

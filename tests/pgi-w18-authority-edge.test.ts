@@ -264,6 +264,7 @@ const NON_GRANT: GrantShape = {
   isEffectiveGrant: 'non_grant',
   bareObjectActionGet: 'not_bare_action_get',
   inertGrantObjectRead: 'not_inert_grant_object_read',
+  thirdPartyReach: 'may_reach',
 }
 const EFFECTIVE: GrantShape = { ...NON_GRANT, isEffectiveGrant: 'effective_grant' }
 const INERT_GRANT_READ: GrantShape = {

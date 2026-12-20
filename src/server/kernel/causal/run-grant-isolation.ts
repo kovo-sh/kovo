@@ -47,8 +47,9 @@
  * `refused_outsider_read` judgment), each candidate's `outcome`, request path slots and (W1.8) `timeline` (an unstamped
  * prior-run exchange off the `single_timeline` axis), the anchor's actor, and each prober hop's `selfGrant`. The host
  * adapter's per-exchange {@link GrantShape} (the Residual Heuristic (Debt) `isEffectiveGrant` verdict, the
- * `bareObjectActionGet` acknowledgement read and the W1.8 `inertGrantObjectRead` read) feeds both, and either of the
- * first two makes a pre-anchor candidate's residual filter an `effective_grant`.
+ * `bareObjectActionGet` acknowledgement read, the W1.8 `inertGrantObjectRead` read and the W1.9 `thirdPartyReach` read)
+ * folds into one W1.9 read clearance (`grantVerdictOf`) that a candidate's `readSafety` and its pre-anchor / unstamped
+ * residual filter read identically; a prober hop's `selfGrant` still reads the raw bare-action-or-effective shape.
  *
  * A veto cites the intervening exchange through the typed citation adapter
  * (`./adapters/tenancy-run-grant-adapter.ts`): every reason ends with `: run-wide grant <id>`.
@@ -100,13 +101,17 @@ import {
  *  - `isEffectiveGrant`: Residual Heuristic (Debt), the legacy word-based verdict; deletion trigger in `authority-edge.ts`;
  *  - `bareObjectActionGet`: the `support/bare-object-action-get.ts` acknowledgement read against the probe route;
  *  - `inertGrantObjectRead` (W1.8 b): the `support/tenancy-third-party-reach.ts` `inertGrantObjectRead` read (a plain
- *    REST read of one grant object record by short decimal id that hands over no value: `GET /api/roles/1`). It only
- *    lifts an in-window `inert_safe_read`'s effective-grant bar; every other wire fact of that judgment still holds.
+ *    REST read of one grant object record by short decimal id that hands over no value: `GET /api/roles/1`);
+ *  - `thirdPartyReach` (W1.9): `unreaching_third_party` exactly when the `support/tenancy-third-party-reach.ts`
+ *    `thirdPartyReachOf` read is `unreaching_safe_read` (a named third tenant's plain REST read the whole run shows
+ *    cannot have reached the prober); anything else `may_reach`. Read only for a prior-run exchange.
+ * The last two only lift the effective-grant bar ({@link grantVerdictOf}); every other wire fact of a judgment still holds.
  */
 export interface GrantShape {
   readonly isEffectiveGrant: 'effective_grant' | 'non_grant'
   readonly bareObjectActionGet: 'bare_action_get' | 'not_bare_action_get'
   readonly inertGrantObjectRead: 'inert_grant_object_read' | 'not_inert_grant_object_read'
+  readonly thirdPartyReach: 'unreaching_third_party' | 'may_reach'
 }
 
 export type RunGrantIsolationInput = WithRunGrantCustody<{
@@ -243,15 +248,33 @@ const sessionless = (f: FactExchange): boolean =>
   f.isAnonymous && !f.hasAuthHeaders && (f.wireAuthCustody?.wireCredentialAtoms.length ?? 0) === 0
 
 /**
- * b1.1: an in-window candidate is `inert_safe_read` only when every wire fact rules a state change out (W1.8 b: an
- * effective grant only when the adapter attests an `inertGrantObjectRead`). Otherwise a cookie-less, non-grant exchange
+ * W1.9 unified read clearance, the one grant verdict of a non-prober candidate that both {@link readSafetyOf} and the
+ * pre-anchor / unstamped residual filter read: `effective_grant` iff a bare object action `GET`, or an effective grant
+ * that is neither an attested `inertGrantObjectRead` nor (prior-run only) an `unreaching_third_party` read. The prober's
+ * own `selfGrant` never reads it (a prober hop that may have self-granted stays {@link grantLike}).
+ */
+function grantVerdictOf(shape: GrantShape, priorRun: boolean): 'effective_grant' | 'non_grant' {
+  if (shape.bareObjectActionGet === 'bare_action_get') return 'effective_grant'
+  const cleared =
+    shape.inertGrantObjectRead === 'inert_grant_object_read' ||
+    (priorRun && shape.thirdPartyReach === 'unreaching_third_party')
+  return shape.isEffectiveGrant === 'effective_grant' && !cleared ? 'effective_grant' : 'non_grant'
+}
+
+/**
+ * b1.1: an in-window candidate is `inert_safe_read` only when every wire fact rules a state change out (W1.9: and its
+ * unified {@link grantVerdictOf} read clearance is `non_grant`). Otherwise a cookie-less, non-grant exchange
  * for which every request fact of a safe read holds and that is a clean complete `client_rejection` is a
  * `refused_sessionless_read` (W1.7) when sessionless, else a `refused_outsider_read` (W1.8 b; the authority edge
  * discharges it only for a third tenant). Any other sessionless, cookie-less, non-grant exchange is
  * `sessionless_cookieless` (the authority edge discharges it only when it replays the probe's own request values).
  * Anything else `may_change_state`.
  */
-function readSafetyOf(view: FactCustodyView, f: FactExchange, shape: GrantShape): ReadSafety {
+function readSafetyOf(
+  view: FactCustodyView,
+  f: FactExchange,
+  grant: 'effective_grant' | 'non_grant',
+): ReadSafety {
   const method = f.method.toUpperCase()
   const safeRead =
     (method === 'GET' || method === 'HEAD') &&
@@ -261,9 +284,7 @@ function readSafetyOf(view: FactCustodyView, f: FactExchange, shape: GrantShape)
     !mintsCookie(f) &&
     responseHeader(f, 'refresh') === '' &&
     emptyRequestBody(view, f) &&
-    shape.bareObjectActionGet === 'not_bare_action_get' &&
-    (shape.isEffectiveGrant === 'non_grant' ||
-      shape.inertGrantObjectRead === 'inert_grant_object_read')
+    grant === 'non_grant'
   const envelope = envelopeOf(view, f)
   if (
     safeRead &&
@@ -272,14 +293,18 @@ function readSafetyOf(view: FactCustodyView, f: FactExchange, shape: GrantShape)
     responseHeader(f, 'location') === ''
   )
     return INERT
-  if (responseHeaderValues(f, 'set-cookie').length > 0 || mintsCookie(f) || grantLike(shape))
+  if (
+    responseHeaderValues(f, 'set-cookie').length > 0 ||
+    mintsCookie(f) ||
+    grant === 'effective_grant'
+  )
     return MAY_CHANGE
   const refusedRead = safeRead && isCleanWireRefusal(f, 'client_rejection', envelope)
   if (!sessionless(f)) return refusedRead ? REFUSED_OUTSIDER_READ : MAY_CHANGE
   return refusedRead ? REFUSED_SESSIONLESS_READ : SESSIONLESS_COOKIELESS
 }
 
-/** A bare object action `GET` or an effective grant (either opens a pre-anchor candidate's residual filter). */
+/** A bare object action `GET` or an effective grant: a prober hop's `selfGrant` read (never the W1.9 read clearance). */
 const grantLike = (shape: GrantShape): boolean =>
   shape.isEffectiveGrant === 'effective_grant' || shape.bareObjectActionGet === 'bare_action_get'
 
@@ -470,7 +495,10 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
   const candidates = others
     .filter(f => !isProber(f))
     .map((f): AuthorityCandidate => {
-      const shape = input.grantShapeOf(f)
+      const grant = grantVerdictOf(
+        input.grantShapeOf(f),
+        input.priorRunExchangeIds.has(f.exchangeId),
+      )
       return {
         id: f.exchangeId,
         method: f.method,
@@ -478,11 +506,8 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
         refusal: refusalOf(custodyView, f),
         sent: sentOfF(f),
         issued: issuedOfF(f),
-        residualGrantFilter: {
-          kind: 'residual_heuristic_debt',
-          isEffectiveGrant: grantLike(shape) ? 'effective_grant' : 'non_grant',
-        },
-        readSafety: readSafetyOf(custodyView, f, shape),
+        residualGrantFilter: { kind: 'residual_heuristic_debt', isEffectiveGrant: grant },
+        readSafety: readSafetyOf(custodyView, f, grant),
         requestPath: pathOfF(f),
         outcome: isServed(custodyView, f) ? 'served' : 'not_served',
         timeline: timelineOf(f),
