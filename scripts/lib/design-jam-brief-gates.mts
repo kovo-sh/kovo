@@ -33,7 +33,8 @@
  *   DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING
  *                                a scope path whose lowercase text carries a codec token (`CODEC_PATH_TOKENS`: parser,
  *                                classifier, hint predicate, route/spec converter) without a `Single-Source Codec
- *                                Audit` heading / line naming the authoritative helper (backticked symbol or path)
+ *                                Audit` heading / line naming the authoritative helper (backticked symbol, or a path
+ *                                resolving to an existing `src/` / `scripts/` file)
  *                                reused or deleted in the same stream
  *   DJ_KERNEL_INPUT_HOST_CALLER_MISSING
  *                                a `must_exist` `export` / `member` rule on a `src/server/kernel/**` file whose paired
@@ -48,9 +49,10 @@
  *                                (`MERGE_REGENERATED_SHARED_MANIFESTS`: the bl-heuristic / unwired baselines, the
  *                                kernel manifest) outside a ratchet/baseline stream: the merge train regenerates them
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { matchesGlob } from 'node:path'
+import { join, matchesGlob } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   DEFAULT_PRODUCTION_CALLER_GLOB,
   designJamAuthority,
@@ -423,7 +425,38 @@ function isCodecPath(token: string): boolean {
   return CODEC_PATH_TOKENS.some(t => lower.includes(t))
 }
 
-const NAMED_HELPER = /`[^`\s]*[\w$][^`\s]*`|[\w.-]*\/[\w./-]*\w/
+/** The checkout this gate module lives in: helper paths resolve against it (no tree walk, one stat per token). */
+const GATE_REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const HELPER_ROOTS = Object.freeze(['src/', 'scripts/'])
+/** A backticked exported-symbol name: `parseWidget`, `parseWidget()`, `Codec.decode`. */
+const SYMBOL_NAME = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\(\))?$/
+const BACKTICKED = /`([^`\s]+)`/g
+const BARE_PATH = /[\w.-]*\/[\w./-]*\w/g
+
+/** A repo path (optional `./` prefix, `:line` suffix) resolving to an existing file under `src/` or `scripts/`. */
+function isExistingHelperPath(token: string): boolean {
+  const path = token.replace(/^\.\//, '').replace(/:\d+(?::\d+)?$/, '')
+  if (!HELPER_ROOTS.some(r => path.startsWith(r)) || path.split('/').includes('..')) return false
+  try {
+    return statSync(join(GATE_REPO_ROOT, path)).isFile()
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR')
+      return false
+    throw e
+  }
+}
+
+/**
+ * The authoritative helper is named: a backticked exported-symbol name, or a (backticked or bare) repo path that
+ * resolves to an existing `src/` / `scripts/` file. Slash-joined prose ('N/A', 'and/or', 'reused/deleted') resolves
+ * to no file and names nothing.
+ */
+function namesHelper(text: string): boolean {
+  const ticked = [...text.matchAll(BACKTICKED)].map(m => m[1]!)
+  if (ticked.some(t => SYMBOL_NAME.test(t) || isExistingHelperPath(t))) return true
+  return [...text.replace(BACKTICKED, ' ').matchAll(BARE_PATH)].some(m => isExistingHelperPath(m[0]))
+}
+
 const REUSE_OR_DELETE = /\b(?:reus(?:e|es|ed|ing)|delet(?:e|es|ed|ing))\b/i
 
 function codecAuditPresent(lines: readonly BriefLine[]): boolean {
@@ -432,7 +465,7 @@ function codecAuditPresent(lines: readonly BriefLine[]): boolean {
     /\bsingle[\s-]source\s+codec\s+audit\b/i,
     t =>
       REUSE_OR_DELETE.test(t) &&
-      NAMED_HELPER.test(t.replace(/^.*single[\s-]source\s+codec\s+audit\b/i, '')),
+      namesHelper(t.replace(/^.*single[\s-]source\s+codec\s+audit\b/i, '')),
   )
 }
 

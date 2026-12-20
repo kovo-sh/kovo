@@ -582,7 +582,7 @@ describe('DJ-PROCESS-V4 S1: end-to-end chain test, single-source codec audit, 3-
     const section = [
       lease('src/app/widget-parser.ts'),
       '## Single-Source Codec Audit',
-      '- deletes `scripts/lib/old-widget-parser.mts` in this stream',
+      '- deletes `scripts/lib/cutover-manifest-check.mts` in this stream',
     ].join('\n\n')
     assert.deepEqual(codes(brief({ extra: section })), [])
     assert.deepEqual(codes(brief({ extra: lease('src/app/widget.ts') })), [])
