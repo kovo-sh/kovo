@@ -23,15 +23,8 @@ import {
   type HopCookieBinding,
   type VaultHeaderNames,
 } from './broker-exchange-stages.ts'
-import {
-  type FormTokenConsumedFact,
-  rejectedFormSubmit,
-  harvestFormCompanions,
-} from './broker-jar-csrf.ts'
 import { BrokerH2ExchangeBase } from './broker-exchange-h2.ts'
 import type { Grant, RequestBroker } from './broker.ts'
-import { shouldBlockSessionDestructiveLogout } from './session-destructive-path.ts'
-import { NO_SESSION_END_BODY, sessionEndBodyOf } from './session-end-carriers.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 
@@ -55,8 +48,6 @@ interface H1HopState extends ExchangeHopState {
   csrfCarriers: CsrfWireCarriers
   /** ABN R6: the latest hop's CSRF wire binding (`bindCsrfCarrier`). */
   csrfWireBinding: WireCsrfBinding | null
-  /** Form companions this hop attached; surfaced only when the app rejects the submit. */
-  formConsumed: FormTokenConsumedFact | null
   readonly redirectPaths: string[]
   stripSensitiveHeaders: boolean
   stripEntityHeaders: boolean
@@ -82,7 +73,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       redirectPaths: [],
       csrfCarriers: [],
       csrfWireBinding: null,
-      formConsumed: null,
       stripSensitiveHeaders: false,
       stripEntityHeaders: false,
       redirect: 0,
@@ -113,10 +103,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     const sinceGeneration = this.csrfGeneration
     super.captureExchangeJar(s, grant, method, body)
     if (!s.jar) return
-    // Same-`<form>` hidden-input custody rides the form-field token this capture wrote (multi-token / nonce forms).
-    harvestFormCompanions(...[s.jar, sinceGeneration, s.url, s.response.body ?? ''], raw =>
-      this.decodeCsrfToken(raw),
-    )
     const storage = this.options.storage ?? grant.storage
     this.settleCapturedCsrfPairs(s.jar, s.url, sinceGeneration, storage, s.extraSecrets)
   }
@@ -177,8 +163,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         body: multipart || typeof bodyForHop !== 'string' ? undefined : bodyForHop,
         multipartParts: multipart ? req.multipartParts : undefined,
         personaHandle: includePersona ? (personaHandle ?? null) : null,
-        ...(req.allowSessionDestructive === true ? { allowSessionDestructive: true } : {}),
-        ...(s.effectivePersona.isolatedKey !== null ? { isolatedPersonaSession: true } : {}),
         scopeHook: req.scopeHook ?? null,
         redirectHop: true,
         isRaceBurst: options.raceBurst === true,
@@ -326,7 +310,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     s.csrfCarriers = mergeCsrfWireCarriers(s.csrfCarriers, bound.carriers)
     s.csrfWireBinding = bound.wireBinding
     s.vaultHeaderNames = bound.vaultHeaderNames
-    s.formConsumed = bound.formConsumed
 
     s.wireCredentialProvenance = buildWireCredentialProvenance({
       outboundHeaders,
@@ -377,27 +360,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       // A `#fragment` is client-side only and never reaches the wire: drop it before hop admission so a fragment
       // redirect is not mistaken for an out-of-scope hop (which would purge the run's session jars).
       nextUrl.hash = ''
-      // Never follow a persona-carrying same-origin hop into logout / signout: the 3xx stays the final
-      // recorded exchange so the live persona session is not revoked by a redirect (shared admission predicate).
-      // 301-303 rewrite to a bodyless GET; 307/308 re-send the caller body (judged by the isolated-session exemption).
-      const hopKeepsBody = response.status === 307 || response.status === 308
-      const hopCarriesPersona = s.includePersona && nextUrl.origin === s.initialOrigin
-      const hopRequest = {
-        pathAndQuery: `${nextUrl.pathname}${nextUrl.search}`,
-        body: hopKeepsBody
-          ? sessionEndBodyOf(s.activeBody, s.cleanHeaders, (req.multipartParts?.length ?? 0) > 0)
-          : NO_SESSION_END_BODY,
-        callerHeaders: s.cleanHeaders,
-      }
-      const blockLogoutHop = shouldBlockSessionDestructiveLogout({
-        account: this.hopAccountCustody(s, req, grant, hopRequest, hopCarriesPersona),
-        request: hopRequest,
-        ...(hopKeepsBody ? { method: s.activeMethod } : {}),
-        allowSessionDestructive: req.allowSessionDestructive === true,
-        hasAuthMutation: Boolean(req.authMutation),
-        session: this.sessionEndCustody(s, req, grant),
-      })
-      if (blockLogoutHop) return
       s.url = nextUrl
       // Local-lab containment: Tier-3 auto-approval is bound to the isolated lab origin, so a
       // redirect must never carry it to an external host — even if that host was (mis)scoped.
@@ -475,8 +437,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         s.response = httpResponse(ctx)
         this.checkH1Hop(s, req, grant)
         this.observeExchangeResponse(s, req, grant)
-        const rejected = rejectedFormSubmit(s.formConsumed, s.response.status)
-        if (rejected) this.noteFormTokenConsumed(s, grant, rejected)
       },
       'session-refresh': async ctx => {
         // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 session-expired, Clerk signed-out):

@@ -71,7 +71,6 @@ function hop(jar: SessionJar, over: Partial<CsrfCarrierHop> = {}): CsrfCarrierHo
 const ports = {
   decodeToken: (raw: string) => raw,
   registerSecret: () => undefined,
-  emit: () => undefined,
 }
 const ANON_TOK = 'anon-csrf-4e1b7a9c3d5f2e80'
 

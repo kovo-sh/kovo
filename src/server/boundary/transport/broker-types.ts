@@ -55,6 +55,7 @@ import type { DeclaredQuotaPolicy } from './rate-limit-headers.ts'
 import type { BrokerRejection } from '../../core/fx/index.ts'
 import { HEADER_VALUE_CEILING_CHARS, joinedHeaderValue } from './broker-response-custody.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
+import type { PersonaLane } from './persona-round-lease.ts'
 
 export interface PublicObservation extends PreparedObservation {
   origin: string
@@ -130,8 +131,10 @@ export interface BrokerHttpRequest {
    */
   browserInitiator?: BrowserRequestInitiator
   authMutation?: BrokerAuthMutation
-  /** Deliberate revocation testing only: lets a persona request reach a logout / signout path (default false). */
+  /** Deliberate revocation testing only: skips the self-brick / own-principal vetoes, never re-auths (default false). */
   allowSessionDestructive?: boolean
+  /** Host-only persona lane (`persona-round-lease.ts`); absent = undeclared (isolated round hops lease as `prove`). */
+  lane?: PersonaLane
   /**
    * Opt out of session-expiry auto re-auth for this exchange (default false): an expired-session response is returned
    * as-is instead of triggering a persona re-login + retry (blind seed probes against unknown mounts).

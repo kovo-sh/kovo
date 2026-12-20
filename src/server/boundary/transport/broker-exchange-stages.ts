@@ -54,8 +54,6 @@ import {
 } from './broker-types.ts'
 import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
 import { capturedBodyText, readCompleteBrokerBody } from './broker-captured-body.ts'
-import { recordSessionGuardAdmission, sessionGuardDecision } from './session-destructive-path.ts'
-import { sessionEndBodyOf } from './session-end-carriers.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
@@ -103,11 +101,21 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     })
     const scopeRunKey = this.resolveScopeRunKey(req, grant)
     s.telemetryRunId = scopeRunKey === 'default' ? null : scopeRunKey
-    // Self-brick quarantine (shared session), own-principal mutation (any session of the account), degraded fence.
+    const personaHandle = s.includePersona ? (s.personaHandle ?? null) : null
+    const isolatedKey = s.effectivePersona.isolatedKey
+    // A persona hop riding a run-isolated round login holds that round's lease (released with its round session jar).
+    if (personaHandle !== null && isolatedKey !== null)
+      s.personaLease ??= this.authCustody.leases.acquire({
+        ...{ runKey: scopeRunKey, lane: req.lane ?? 'prove', handle: personaHandle },
+        ...{ assignmentId: req.assignmentId?.trim() ?? '', roundKey: req.session?.trim() ?? '' },
+        ...{ origin: s.initialOrigin, isolatedKey },
+      })
+    // Self-brick quarantine (shared session), own-principal mutation (any session of the account), admin-lane
+    // isolation, degraded fence.
     const custodyDenial = this.authCustody.preWireDenial(
       {
-        ...{ runKey: scopeRunKey, handle: s.includePersona ? (s.personaHandle ?? null) : null },
-        ...{ isolated: s.effectivePersona.isolatedKey !== null, method: lease.method },
+        ...{ runKey: scopeRunKey, handle: personaHandle, lane: req.lane ?? null },
+        ...{ isolated: isolatedKey !== null, method: lease.method, origin: s.url.origin },
         ...{
           template: routeCircuitKey(s.url.origin, s.hopRouteTemplate),
           pathname: s.url.pathname,
@@ -121,36 +129,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       const code = reasonCode === PERSONA_DEGRADED_REASON ? reasonCode : 'persona_custody_shield'
       this.denyExchangeHop(s, req, grant, lease.method, message, code)
     }
-    // Effective-isolation re-check: admission saw only the DECLARED isolated session; an unisolatable persona rides the
-    // shared persona headers, so its session end is denied here; a minted one proves every carrier against custody.
-    const guardPath = `${s.url.pathname}${s.url.search}`
-    const hasMultipart = (req.multipartParts?.length ?? 0) > 0
-    const guardBody = sessionEndBodyOf(lease.body, s.cleanHeaders, hasMultipart)
-    const guardCarriers = {
-      pathAndQuery: guardPath,
-      body: guardBody,
-      callerHeaders: s.cleanHeaders,
-    }
-    const personaHandle = s.includePersona ? s.personaHandle : null
-    const guard = sessionGuardDecision(
-      {
-        ...{ method: lease.method, personaHandle, authMutation: req.authMutation },
-        ...{ allowSessionDestructive: req.allowSessionDestructive, headers: s.cleanHeaders },
-        ...{ body: lease.body, multipartParts: req.multipartParts },
-      },
-      guardPath,
-      this.sessionEndCustody(s, req, grant),
-      this.hopAccountCustody(s, req, grant, guardCarriers, Boolean(personaHandle)),
-      this.isolatedRevocationCustody(s, req, grant, Boolean(personaHandle)),
-    )
-    if (guard.kind === 'denied')
-      this.denyExchangeHop(s, req, grant, lease.method, guard.reason, 'session_destructive_logout')
-    const storage = this.options.storage ?? grant.storage
-    recordSessionGuardAdmission(
-      (kind, message, detail) => storage?.event?.(s.telemetryRunId, kind, message, detail),
-      guard,
-      { method: lease.method, url: s.url },
-    )
     const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
     const waited = (s.quiesceStamp?.lockWaitMs ?? 0) + quiesce.stamp.lockWaitMs
     s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
@@ -232,6 +210,12 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     this.vaultCookieReissues.disposeRun(normalizeRunKey(runId))
   }
 
+  /** Round end also releases every persona round lease of that round session label. */
+  override releaseRoundSessionJar(runId: string, session: string): number {
+    this.authCustody.leases.release(normalizeRunKey(runId), session.trim())
+    return super.releaseRoundSessionJar(runId, session)
+  }
+
   /** Always-on persona session sentinel + session-expiry auto-refresh (`runPersonaSessionSentinel`). */
   protected async refreshExchangePersona(
     ctx: ExchangeCtx,
@@ -276,7 +260,12 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       s.evidenceInvalid = 'stale_generation'
     const recovery = await runPersonaSessionSentinel({
       ...{ keeper: this.personaSessionKeeper(), custody: this.authCustody, exchange, signal },
-      ...{ isolated: !shared, callerSignal: s.signal },
+      // The current lease (a later fixed-pair pin is visible); a disposed run's late hop keeps its acquired lease.
+      lease:
+        shared || !s.personaLease
+          ? null
+          : (this.authCustody.leases.lease(s.personaLease.id) ?? s.personaLease),
+      callerSignal: s.signal,
       callerRevocation: req.allowSessionDestructive === true,
       // A mutated credential's rejection is the probe's evidence: an auth-mutated hop never re-auths or retries.
       autoReauth: req.disableAutoReauth !== true && !reauthAttempted && !req.authMutation,
@@ -552,6 +541,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       quiesceStamp: null,
       quiesceAdmitted: false,
       evidenceInvalid: null,
+      personaLease: null,
       rawBody: '',
       wireRequestBody: null,
       extraSecrets: [],

@@ -4,7 +4,6 @@
  * control denied, old credential explicitly denied after, the canary credential mints a fresh session for the same
  * principal that an accepted read presents). Clean twins: `202` pending confirmation, unchanged password, current
  * credential presented, missing anonymous control, a pre-existing canary, a probe riding the control-minted session.
- * The session-destructive shield keeps every non-rotatable scan persona (shared or isolated session) off rotation paths.
  * Pins: `tests/parity/corpus/r305-c56-credential-rotation-pending-202-fp.json` `c13Pins`.
  */
 import assert from 'node:assert/strict'
@@ -12,11 +11,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import {
-  mintedSessionEndCustody,
-  SHARED_SESSION_END_CUSTODY,
-} from '../src/server/boundary/transport/session-end-carriers.ts'
-import { sessionDestructiveLogoutDenial } from '../src/server/boundary/transport/session-destructive-path.ts'
 import {
   evaluateCredentialRotation,
   evaluateProtocolStateOracle,
@@ -235,21 +229,6 @@ describe('credential_rotation (@kernel)', () => {
     }
     rejects(shifted, 'intervening_mutation')
     rejects(withArm(chain(), 'oldCredentialLogin', { seq: 0 }), 'ordering')
-  })
-})
-
-describe('session-destructive shield: rotation stays off non-rotatable scan personas', () => {
-  const req = { personaHandle: 'alice', method: 'POST' }
-  it('denies a password change from the shared persona session and from an isolated session of it', () => {
-    const isolated = mintedSessionEndCustody({
-      personaHandle: 'alice',
-      sessionHeaders: { authorization: 'Bearer iso-session-token-0001' },
-      hostCustody: [],
-    })
-    for (const session of [SHARED_SESSION_END_CUSTODY, isolated]) {
-      const denied = sessionDestructiveLogoutDenial(req, '/account/change-password', session)
-      assert.equal(denied?.matchedRule, 'session_guard:self_credential_rotation')
-    }
   })
 })
 

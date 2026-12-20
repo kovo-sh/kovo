@@ -1,7 +1,6 @@
 /**
  * Request-broker exchange hop-custody layer: the mutable per-exchange hop state plus the hop steps
- * that bind persona/jar cookies and resolve per-hop credential custody (session-end, account,
- * isolated revocation). Split out of `broker-exchange-stages.ts` (behavior-preserving).
+ * that bind persona/jar cookies. Split out of `broker-exchange-stages.ts` (behavior-preserving).
  */
 import {
   type injectPersonaHeadersOntoOutbound,
@@ -35,18 +34,8 @@ import {
 import { addVaultSecretDigests } from './broker-ephemeral-tokens.ts'
 import { type JarCaptureHost, syncObservedJarCsrf } from './broker-exchange-cookie-stage.ts'
 import { BrokerWsBase } from './broker-ws.ts'
-import {
-  type IsolatedRevocationCustody,
-  mintedSessionEndCustody,
-  SHARED_SESSION_END_CUSTODY,
-  type SessionEndCustody,
-  type SessionEndRequest,
-  UNHELD_ISOLATED_REVOCATION,
-} from './session-end-carriers.ts'
-import type { AccountCustody } from './broker-session-generations.ts'
-import { brokerHopAccountCustody } from './broker-hop-account-custody.ts'
-import { getPrincipalCustodyStore } from '../custody/principal.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
+import type { PersonaRoundLease } from './persona-round-lease.ts'
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
 
@@ -90,6 +79,8 @@ export interface ExchangeHopState {
   quiesceAdmitted: boolean
   /** The hop is an expiry sent under a superseded persona credential generation (custody generation check). */
   evidenceInvalid: 'stale_generation' | null
+  /** The persona round lease the exchange rides (`null` = no persona, or the shared persona session). */
+  personaLease: PersonaRoundLease | null
   /** Secrets minted during this exchange (isolated re-mint, rotated/retired jar values) to redact too. */
   readonly extraSecrets: NamedSecret[]
   readonly defaultRps: number
@@ -292,90 +283,5 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       )
     }
     return binding
-  }
-
-  /**
-   * The session the hop EFFECTIVELY rides for the session-end shield: shared (incl. a failed isolated mint that fell
-   * back to the shared headers), else the minted isolated session against every other host-custody value of the run.
-   */
-  protected sessionEndCustody(
-    s: ExchangeHopState,
-    req: BrokerHttpRequest,
-    grant: Grant,
-  ): SessionEndCustody {
-    const sessionHeaders = s.effectivePersona.personaHeaders
-    if (s.effectivePersona.isolatedKey === null || !s.personaHandle || !sessionHeaders)
-      return SHARED_SESSION_END_CUSTODY
-    const hostCustody = this.hopHostCustody(s, req, grant)
-    return mintedSessionEndCustody({ personaHandle: s.personaHandle, sessionHeaders, hostCustody })
-  }
-
-  /** Every host-custody credential value of the hop's run (vault personas, run secrets, principal, isolated login
-   * generations and minted custody). */
-  private hopHostCustody(s: ExchangeHopState, req: BrokerHttpRequest, grant: Grant): NamedSecret[] {
-    const runKey = this.resolveScopeRunKey(req, grant)
-    const principals = getPrincipalCustodyStore(runKey)?.scrubDescriptors() ?? []
-    const generations = this.isolatedSessions.generationCustody(runKey)
-    return [
-      ...s.secrets,
-      ...this.getRegisteredSecrets(runKey),
-      ...principals,
-      ...generations,
-      ...s.extraSecrets,
-    ]
-  }
-
-  /**
-   * Per-hop ON-WIRE account custody (`broker-session-generations.ts`): a hop carrying persona credentials rides a
-   * `shared_immutable` scan persona account, or `isolated_generation` when it rides exactly its own cached isolated
-   * login generation (`isolated-login-provenance.ts`); an unbound hop is `round_owned_rotatable` unless a carrier holds
-   * custody, carrying whether its target names a shared persona's attested own principal id (refused by the shield).
-   */
-  protected hopAccountCustody(
-    s: ExchangeHopState,
-    req: BrokerHttpRequest,
-    grant: Grant,
-    request: SessionEndRequest,
-    carriesPersona: boolean,
-  ): AccountCustody {
-    const { isolatedKey, personaHeaders: sessionHeaders } = s.effectivePersona
-    const hop = {
-      ...{ runKey: this.resolveScopeRunKey(req, grant), isolatedKey, sessionHeaders },
-      ...{
-        personaHandle: s.personaHandle ?? '',
-        origin: s.initialOrigin,
-        pathname: s.url.pathname,
-      },
-      hostCustody: this.hopHostCustody(s, req, grant),
-    }
-    const deps = { isolatedSessions: this.isolatedSessions, authCustody: this.authCustody }
-    return brokerHopAccountCustody(deps, grant, hop, request, carriesPersona)
-  }
-
-  /**
-   * C104a E4 Step 4b pre-send custody: `held` only for a hop riding NO persona that re-enters its caller's live
-   * exclusive hold (`leaseToken` on the lease's own origin, `holding` on the run barrier) under a non-blank assignment,
-   * with that assignment's own isolated login generations; anything else (or an unknown lease) is `unheld`.
-   */
-  protected isolatedRevocationCustody(
-    s: ExchangeHopState,
-    req: BrokerHttpRequest,
-    grant: Grant,
-    carriesPersona: boolean,
-  ): IsolatedRevocationCustody {
-    const assignment = req.assignmentId?.trim() ?? ''
-    const token = req.leaseToken
-    if (carriesPersona || !token || !assignment || s.url.origin !== s.initialOrigin)
-      return UNHELD_ISOLATED_REVOCATION
-    const runKey = this.resolveScopeRunKey(req, grant)
-    let holding: boolean
-    try {
-      holding = this.originQuiesce.holdDeadlineMs(runKey, token).kind === 'holding'
-    } catch {
-      return UNHELD_ISOLATED_REVOCATION // unknown / disposed lease: fail closed (enterHop surfaces the barrier error)
-    }
-    if (!holding) return UNHELD_ISOLATED_REVOCATION
-    const roundOwnedGenerations = this.isolatedSessions.roundOwnedGenerations(runKey, assignment)
-    return { kind: 'held', roundOwnedGenerations, hostCustody: this.hopHostCustody(s, req, grant) }
   }
 }

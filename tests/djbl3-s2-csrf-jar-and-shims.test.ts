@@ -68,7 +68,6 @@ function hopOf(
 const ports = {
   decodeToken: (raw: string) => raw,
   registerSecret: () => undefined,
-  emit: () => undefined,
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')

@@ -1,11 +1,11 @@
 /**
  * C75 M12 wire keeper refresh (in-process, no network): keeper-refresh suppression of a signed-out answer reads only
  * admission facts (`exchangeSessionEnd`): the caller's attested revocation opt-in (`allowSessionDestructive` ->
- * `callerRevocation`) or a run-isolated session's own session-scoped end the shield admits without it. The wire fact
+ * `callerRevocation`) only; a rotatable round lease's own logout re-mints like any other expiry. The wire fact
  * `exchangeSessionCookieEffect` (did the response clear the carried session cookie?) is NOT self-end evidence
  * (pmr-16ad1f63e3aa): a server that expired the session on its side deletes the stale cookie in the same login
  * redirect, so a shared persona's cookie-clearing signed-out answer still refreshes, whatever the path spells. The
- * strict RFC 9110 safe-method set the session shields share keeps `QUERY` out.
+ * strict RFC 9110 safe-method set of the principal shields keeps `QUERY` out.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -22,10 +22,8 @@ import {
 } from '../src/server/boundary/transport/persona-custody-host.ts'
 import { exchangeSessionCookieEffect } from '../src/server/boundary/transport/persona-death-attribution.ts'
 import { runPersonaSessionSentinel } from '../src/server/boundary/transport/persona-session-sentinel.ts'
-import {
-  isSessionDestructiveRequest,
-  SAFE_METHODS,
-} from '../src/server/boundary/transport/session-destructive-vocabulary.ts'
+import { createPersonaLeaseRegistry } from '../src/server/boundary/transport/persona-round-lease.ts'
+import { SAFE_METHODS } from '../src/server/boundary/transport/persona-self-principal.ts'
 import {
   NOT_RECOVERED,
   type PersonaRecoveryOutcome,
@@ -67,6 +65,13 @@ function fakeHost(): CustodyHost {
   }
 }
 
+/** A rotatable isolated round lease of `alice` (the broker acquires one per isolated round login hop). */
+const roundLease = () =>
+  createPersonaLeaseRegistry().acquire({
+    ...{ runKey: RUN, lane: 'prove', handle: 'alice', assignmentId: 'a1' },
+    ...{ roundKey: 'r1:1', origin: ORIGIN, isolatedKey: 'session:a1:r1:1' },
+  })
+
 /** Drive the always-on sentinel as the broker does on a signed-out `302`; counts broker-wide refreshes. */
 async function signedOutRefreshes(
   path: string,
@@ -77,7 +82,8 @@ async function signedOutRefreshes(
   const refreshes = { count: 0 }
   await runPersonaSessionSentinel({
     ...{ keeper: new PersonaSessionKeeper({ now: () => 20 }), custody: new PersonaAuthCustody() },
-    ...{ exchange: exchange(path), signal: SIGNED_OUT, isolated, callerRevocation },
+    ...{ exchange: exchange(path), signal: SIGNED_OUT, callerRevocation },
+    lease: isolated ? roundLease() : null,
     ...{ autoReauth: true, livenessProbe: false, personaHeaders: { Cookie: 'sid=a1' } },
     response: { headers, body: '', mediaType: 'text/html' },
     host: fakeHost(),
@@ -101,13 +107,14 @@ test('a signed-out answer that leaves the carried session cookie alive still ref
       assert.equal(await signedOutRefreshes(path, headers), 1, `${path} ${JSON.stringify(headers)}`)
 })
 
-test('an isolated session ending itself on an admitted session-scoped end never refreshes', async () => {
-  for (const headers of [CLEARS_SID, UNTOUCHED])
-    assert.equal(
-      await signedOutRefreshes('/logout', headers, false, true),
-      0,
-      JSON.stringify(headers),
-    )
+test('a rotatable round lease ending its own session re-mints it, whatever the route spells', async () => {
+  for (const path of ['/logout', '/abmelden'])
+    for (const headers of [CLEARS_SID, UNTOUCHED])
+      assert.equal(
+        await signedOutRefreshes(path, headers, false, true),
+        1,
+        `${path} ${JSON.stringify(headers)}`,
+      )
 })
 
 test('the wire fact is the exchange response clearing the cookie it SENT, path-independent', () => {
@@ -128,36 +135,22 @@ test('a caller-declared revocation suppresses keeper refresh with no cookie to c
   )
 })
 
-test('exchangeSessionEnd: caller revocation, then an isolated own end, else none', () => {
-  const end = (pathAndQuery: string, callerRevocation: boolean, isolated: boolean) =>
-    exchangeSessionEnd({ callerRevocation, isolated, pathAndQuery, method: 'GET' })
-  assert.equal(end('/api/feed', true, false), 'caller_revocation')
-  assert.equal(end('/logout', false, true), 'isolated_own_end')
-  assert.equal(end('/logout-all', false, true), 'none', 'a bulk end is never an isolated own end')
-  assert.equal(end('/logout', false, false), 'none', 'a shared logout needs the opt-in')
-  assert.equal(end('/api/feed', false, true), 'none')
+test('exchangeSessionEnd: caller revocation, else none', () => {
+  assert.equal(exchangeSessionEnd({ callerRevocation: true }), 'caller_revocation')
+  assert.equal(exchangeSessionEnd({ callerRevocation: false }), 'none', 'no path vocabulary')
 })
 
 test('sessionExpiryTrigger suppresses only a signed-out answer the exchange ended itself', () => {
-  assert.equal(sessionExpiryTrigger('login_redirect', 'isolated_own_end'), null)
-  assert.equal(sessionExpiryTrigger('clerk_signed_out', 'isolated_own_end'), null)
   assert.equal(sessionExpiryTrigger('login_redirect', 'caller_revocation'), null)
   assert.equal(sessionExpiryTrigger('clerk_signed_out', 'caller_revocation'), null)
   assert.equal(sessionExpiryTrigger('login_redirect', 'none'), 'status')
-  assert.equal(sessionExpiryTrigger('http_401', 'isolated_own_end'), 'status')
+  assert.equal(sessionExpiryTrigger('http_401', 'none'), 'status')
   assert.equal(sessionExpiryTrigger('http_401', 'caller_revocation'), 'status')
-  assert.equal(sessionExpiryTrigger('rpc_login_redirect', 'isolated_own_end'), 'soft200')
+  assert.equal(sessionExpiryTrigger('rpc_login_redirect', 'caller_revocation'), 'soft200')
   assert.equal(sessionExpiryTrigger('spa_login_shell', 'none'), 'soft200')
 })
 
-test('the shared strict safe-method set excludes QUERY and keeps the pre-wire shield closed', () => {
+test('the strict safe-method set of the principal shields excludes QUERY', () => {
   assert.deepEqual([...SAFE_METHODS].sort(), ['GET', 'HEAD', 'OPTIONS', 'TRACE'])
   assert.equal(SAFE_METHODS.has('QUERY'), false)
-  assert.equal(isSessionDestructiveRequest('/api/rotate-token', 'QUERY'), true)
-  assert.equal(isSessionDestructiveRequest('/api/rotate-token', 'GET'), false)
-  assert.equal(
-    isSessionDestructiveRequest('/logout', 'GET'),
-    true,
-    'the pre-wire logout shield is intact',
-  )
 })

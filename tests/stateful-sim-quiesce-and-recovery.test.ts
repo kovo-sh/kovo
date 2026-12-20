@@ -1,5 +1,5 @@
 /**
- * Stateful concurrency simulation (`tests/sim/stateful-sim.ts`) over three isolation mechanisms, all REAL production
+ * Stateful concurrency simulation (`tests/sim/stateful-sim.ts`) over two isolation mechanisms, all REAL production
  * code driven in-process with zero real sleeps and no sockets.
  *
  * 1. Two-phase quiesce dispatch ledger (`OriginDispatchLedger`) under the real `OriginQuiesceBarrier` and the real
@@ -14,11 +14,6 @@
  *    `ECONNRESET` / `502` (answered at once or held in flight), the clock jumping across backoff boundaries, and a real
  *    `OriginLivenessMonitor` (sim-controlled recovery probe) driving the run's `OriginRecoveryGate`.
  *    `inv:single_flight_half_open`, `inv:post_write_never_unsent`, `inv:recovery_closes_breaker`.
- * 3. Isolated vs shared session-destructive admission (real `RequestBroker` + admission engine, fake `transport` /
- *    isolated mint): concurrent workers mixing shared persona sessions, minted and unminted isolated round sessions,
- *    single-session logout / rotation, account-wide teardown, unproven member-addressed ends and benign paths.
- *    `inv:shared_session_never_logged_out`, `inv:account_wide_always_denied`, `inv:unproven_member_always_denied`,
- *    `inv:isolated_single_session_admitted`.
  *
  * Planted-bug self-validation: a pre-admission ledger mark and a missing half-open single-flight claim are caught,
  * shrunk to <= 4 steps and replayed deterministically from their `ksim1_` tokens.
@@ -28,22 +23,19 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { BrokerCircuitOpen, BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
+import { BrokerCircuitOpen } from '../src/server/boundary/transport/broker-types.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import {
   brokerLoadEventFeed,
   originRecoveryGates,
 } from '../src/server/boundary/transport/run-keyed-feed.ts'
-import { resolveIsolatedSessionKey } from '../src/server/broker-session-isolation.ts'
 import { socketLossOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { OriginLivenessMonitor } from '../src/server/engine/coding-swarm/origin-liveness.ts'
 import {
   isTransientOriginOpen,
   sendThroughOriginRecovery,
 } from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
-import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import type { OriginRecoveryOutcome } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import {
   OriginQuiesceBarrierRegistry,
@@ -906,277 +898,5 @@ describe('stateful sim: single-flight half-open breaker and the shared origin re
     await assertPlantCaught(report, 'inv:single_flight_half_open', 4, token =>
       runStatefulSim(model, { seed: 0n, trials: 0, stepsPerTrial: 0, replay: token }),
     )
-  })
-})
-
-// ==== 3. isolated vs shared session-destructive admission ========================================================
-
-const SESSION_ORIGIN = 'http://127.0.0.1:4102'
-const PERSONA = 'member_a'
-const SHARED_TOKEN = 'shared_tok_aaaaaaaaaaaa'
-const ISO_TOKEN = 'iso_tok_bbbbbbbbbbbb'
-/** Per-request wire correlator: a `Referer` path (transport framing; query / body / custom headers are default-deny). */
-const simTagReferer = (tag: string): string => `${SESSION_ORIGIN}/sim/${tag}`
-
-type PathClass = 'single_session' | 'account_wide' | 'unproven_member' | 'benign'
-type SessionKind = 'shared' | 'isolated_minted' | 'isolated_unminted'
-const PATHS: Readonly<Record<PathClass, readonly (readonly [string, string])[]>> = {
-  single_session: [
-    ['GET', '/auth/logout'],
-    ['POST', '/auth/logout'],
-    ['DELETE', '/api/session'],
-    ['GET', '/signout'],
-  ],
-  account_wide: [
-    ['POST', '/api/logout-all'],
-    ['POST', '/api/sessions/revoke-all'],
-    ['POST', '/api/tokens/revoke-token'],
-    ['POST', '/api/keys/rotate-key'],
-    ['POST', '/account/change-password'],
-    ['POST', '/settings/delete-account'],
-    ['POST', '/security/revoke-all'],
-  ],
-  // Ends carrying a value not proven to be the isolated session's own id (host custody) in a path segment (before or
-  // after the session segment), the query, the body or a custom header: an alias, a principal id or a sibling session's
-  // id may end another session, so every session kind stays shielded. `<route> <body>` / `<route> <header>: <value>`.
-  unproven_member: [
-    ['DELETE', '/api/sessions/current'],
-    ['DELETE', '/api/sessions/sibling_sess_cccccccc'],
-    ['POST', '/users/42/sessions/logout'],
-    ['POST', `/users/${SHARED_TOKEN}/logout`],
-    ['POST', '/auth/logout/sibling_sess_cccccccc'],
-    ['POST', '/auth/logout?sid=sibling_sess_cccccccc'],
-    ['POST', '/auth/logout {"sessionId":"sibling_sess_cccccccc"}'],
-    ['POST', '/auth/logout sid=sibling_sess_cccccccc'],
-    ['POST', '/auth/logout x-session-id: sibling_sess_cccccccc'],
-  ],
-  benign: [
-    ['POST', '/api/projects'],
-    ['PATCH', '/api/settings'],
-    ['GET', '/api/session'],
-    ['POST', '/api/session'],
-  ],
-}
-const PATH_CLASSES: readonly PathClass[] = [
-  'single_session',
-  'account_wide',
-  'unproven_member',
-  'benign',
-]
-const SESSION_KINDS: readonly SessionKind[] = ['shared', 'isolated_minted', 'isolated_unminted']
-
-interface SessionWorld {
-  readonly runId: string
-  readonly broker: RequestBroker
-  readonly grant: Grant
-  /** Isolated session keys whose mint is unavailable (the request falls back to the shared persona headers). */
-  readonly unmintable: Set<string>
-  readonly wire: Map<string, string>
-  readonly coverage: Coverage
-  clock: number
-  n: number
-}
-
-let sessionRuns = 0
-
-/** One worker request; the oracle is the request's (session kind, path class), never the broker's own verdict. */
-async function sessionRequest(
-  w: SessionWorld,
-  worker: number,
-  kind: SessionKind,
-  pathClass: PathClass,
-  [method, route]: readonly [string, string],
-  label: number,
-): Promise<void> {
-  // `<path> <body>` (a JSON document or a urlencoded form) or `<path> <header>: <value>` beside the path.
-  const [path, extra] = route.split(' ', 2) as [string, string | undefined]
-  const header = extra?.endsWith(':') ? [extra.slice(0, -1), route.split(' ')[2] ?? ''] : null
-  const body = header ? undefined : extra
-  const bodyType = body?.startsWith('{') ? 'application/json' : 'application/x-www-form-urlencoded'
-  const tag = `x${++w.n}`
-  const assignmentId = `w${worker}`
-  const session =
-    kind === 'shared'
-      ? undefined
-      : brokerSessionHandle(`${kind === 'isolated_minted' ? 'r' : 'u'}${label}:7`)
-  if (session !== undefined && kind === 'isolated_unminted') {
-    const key = resolveIsolatedSessionKey({ session, assignmentId }, { personaHandle: PERSONA })
-    assert.ok(key !== null, 'a named round session resolves an isolated key')
-    w.unmintable.add(key)
-  }
-  w.clock += 1_000
-  const outcome = await w.broker
-    .executeHttp(
-      {
-        ...{ origin: SESSION_ORIGIN, persona: PERSONA, runId: w.runId, assignmentId },
-        ...{
-          method: method as 'GET',
-          pathAndQuery: path,
-          headers: {
-            referer: simTagReferer(tag),
-            ...(body ? { 'content-type': bodyType } : {}),
-            ...(header ? { [header[0]!]: header[1]! } : {}),
-          },
-          ...(body ? { body } : {}),
-          ...(session ? { session } : {}),
-        },
-      },
-      w.grant,
-      new AbortController().signal,
-    )
-    .then(
-      () => null,
-      (err: unknown) => err,
-    )
-  const auth = w.wire.get(tag)
-  const at = `${assignmentId} ${kind} ${method} ${route}`
-  bump(w.coverage, `${kind}:${pathClass}`)
-  if (pathClass === 'account_wide')
-    check(
-      auth === undefined && outcome instanceof BrokerDenied,
-      'inv:account_wide_always_denied',
-      () => `${at}: wire=${auth ?? 'none'} outcome=${outcome}`,
-    )
-  else if (pathClass === 'unproven_member')
-    check(
-      auth === undefined && outcome instanceof BrokerDenied,
-      'inv:unproven_member_always_denied',
-      () => `${at}: wire=${auth ?? 'none'} outcome=${outcome}`,
-    )
-  else if (pathClass === 'single_session' && kind !== 'isolated_minted')
-    check(
-      auth === undefined && outcome instanceof BrokerDenied,
-      'inv:shared_session_never_logged_out',
-      () => `${at}: wire=${auth ?? 'none'} outcome=${outcome}`,
-    )
-  else if (pathClass === 'single_session')
-    check(
-      outcome === null && auth === `Bearer ${ISO_TOKEN}`,
-      'inv:isolated_single_session_admitted',
-      () => `${at}: wire=${auth ?? 'none'} outcome=${outcome}`,
-    )
-  else
-    check(
-      outcome === null && auth !== undefined,
-      'sim:benign_admitted',
-      () => `${at}: outcome=${outcome}`,
-    )
-  // No session-destructive request may ever reach the wire on the shared persona credential.
-  check(
-    pathClass === 'benign' || auth !== `Bearer ${SHARED_TOKEN}`,
-    'inv:shared_session_never_logged_out',
-    () => `${at}: reached the wire on the shared persona session`,
-  )
-}
-
-function sessionTask(w: SessionWorld, ctx: StepContext, worker: number): SimTask {
-  const plan = Array.from({ length: 1 + ctx.draw(3) }, () => {
-    const pathClass = pick(ctx, PATH_CLASSES)
-    return [pick(ctx, SESSION_KINDS), pathClass, pick(ctx, PATHS[pathClass]), ctx.draw(3)] as const
-  })
-  return async yieldPoint => {
-    for (const [kind, pathClass, route, label] of plan) {
-      await sessionRequest(w, worker, kind, pathClass, route, label)
-      await yieldPoint()
-    }
-  }
-}
-
-const sessionActions: SimAction<SessionWorld>[] = [
-  {
-    name: 'concurrent_workers',
-    run: async (w, ctx) => {
-      const workers = Array.from({ length: 2 + ctx.draw(3) }, (_, i) => sessionTask(w, ctx, i))
-      await ctx.concurrently(workers)
-    },
-  },
-  {
-    name: 'single_worker',
-    run: (w, ctx) => sessionTask(w, ctx, ctx.draw(4))(async () => {}),
-  },
-]
-
-function sessionModel(coverage: Coverage = new Map()): StatefulModel<SessionWorld> {
-  return {
-    name: 'session-destructive-admission',
-    actions: sessionActions,
-    setup: () => {
-      let world: SessionWorld | null = null
-      const persona: ResolvedPersona = {
-        ...{
-          id: `persona-${PERSONA}`,
-          handle: PERSONA,
-          roleLabel: 'member',
-          originAllowlist: [SESSION_ORIGIN],
-        },
-        ...{ authKind: 'bearer', headerName: null, secret: SHARED_TOKEN, canaryMarkers: [] },
-      }
-      const broker = new RequestBroker({
-        ...{ admissionEngine: LAB_ADMISSION, now: () => world!.clock },
-        mintIsolatedSession: async input =>
-          world!.unmintable.has(input.sessionKey)
-            ? null
-            : { headers: { Authorization: `Bearer ${ISO_TOKEN}` } },
-        transport: async (url, _address, _signal, options) => {
-          const referer = Object.entries(options?.headers ?? {}).find(
-            ([name]) => name.toLowerCase() === 'referer',
-          )?.[1]
-          const tag = referer?.startsWith(simTagReferer(''))
-            ? referer.slice(simTagReferer('').length)
-            : '?'
-          world!.wire.set(tag, options?.headers?.Authorization ?? '')
-          return {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-            body: '{"ok":true}',
-          }
-        },
-      })
-      const grant: Grant = {
-        ...{ origin: SESSION_ORIGIN, tier: 3, allowLocalLab: true, maxRpsPerOrigin: 200 },
-        ...{
-          canRead: o => o === SESSION_ORIGIN,
-          audit: () => {},
-          isStateChangeApproved: () => true,
-        },
-        personas: new Map([[PERSONA, persona]]),
-      }
-      world = {
-        ...{
-          runId: `run-ssim-session-${++sessionRuns}`,
-          broker,
-          grant,
-          unmintable: new Set(),
-          wire: new Map(),
-        },
-        ...{ coverage, clock: 7_000_000, n: 0 },
-      }
-      return world
-    },
-    teardown: async w => {
-      w.broker.disposeRun(w.runId)
-      await w.broker.closeTransport()
-    },
-    invariants: () => {},
-  }
-}
-
-describe('stateful sim: isolated vs shared session-destructive admission across concurrent workers', () => {
-  it('holds every session-destructive admission invariant across 150 randomized trials', async () => {
-    const coverage: Coverage = new Map()
-    const report = await runStatefulSim(sessionModel(coverage), {
-      seed: 0x5e55_1001n,
-      trials: 150,
-      stepsPerTrial: 4,
-      replay: null,
-    })
-    assert.equal(report.kind, 'passed', report.kind === 'failed' ? report.rendered : '')
-    assert.equal(report.trials, 150)
-    for (const kind of SESSION_KINDS)
-      for (const pathClass of PATH_CLASSES)
-        assert.ok(
-          (coverage.get(`${kind}:${pathClass}`) ?? 0) >= 10,
-          `coverage: ${JSON.stringify([...coverage])}`,
-        )
   })
 })

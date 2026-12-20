@@ -1036,7 +1036,7 @@ describe('shared H1/H2 CSRF carrier binder', () => {
 
   for (const transport of ['h1', 'h2'] as const) {
     describe(`shared CSRF carrier binder over ${transport}`, () => {
-      test('urlencoded + multipart submits carry the form-field token and same-form companions', async () => {
+      test('urlencoded + multipart submits carry the form-field token only (no server-scraped companions)', async () => {
         await withTransport(transport, async (send, twin) => {
           const session = `${transport}-form`
           await send({ method: 'GET', pathAndQuery: '/form', ...scope(session) })
@@ -1054,19 +1054,20 @@ describe('shared H1/H2 CSRF carrier binder', () => {
           const [form, multipart] = twin.submits
           assert.ok(form && multipart, 'both submits reached the twin')
           assert.ok(multipart.contentType.startsWith('multipart/form-data; boundary='))
-          for (const [submit, nonce, title] of [
-            [form, twin.nonces.at(-2), 'first'],
-            [multipart, twin.nonces.at(-1), 'second'],
+          for (const [submit, title] of [
+            [form, 'first'],
+            [multipart, 'second'],
           ] as const) {
             assert.deepEqual(
               submit.fields.get(CANARY_FIELD),
               [FIELD_TOKEN],
               'form-field token bound once',
             )
-            assert.deepEqual(
+            // Same-form hidden siblings ride a real-browser capture replay, never a broker-side HTML scrape.
+            assert.equal(
               submit.fields.get('nonce'),
-              [nonce],
-              'same-form companion nonce attached',
+              undefined,
+              'no scraped same-form companion attached',
             )
             assert.deepEqual(submit.fields.get('title'), [title], 'caller field verbatim')
           }

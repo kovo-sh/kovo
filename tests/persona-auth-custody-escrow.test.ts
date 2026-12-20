@@ -1,8 +1,6 @@
 /**
  * Rung-1 loopback: always-on persona auth custody over a real 127.0.0.1 app and the real broker pipeline.
  *
- * - The self-credential lifecycle shield denies an unopted shared-persona `POST /api/current-user/reset-token/` before
- *   any byte reaches the app.
  * - An ordinary 401 on a restricted route probes the persona's known-good liveness endpoint, finds it alive, and
  *   publishes 0 `[auth_degraded]`.
  * - A same-principal JWT rotated in-band by a `2xx` persona mutation is escrowed; the later confirmed session death (known-good
@@ -26,8 +24,6 @@ import {
   type PersonaAuthHealthEvent,
   personaAuthHealthFeed,
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
-import { sessionDestructiveLogoutDenial } from '../src/server/boundary/transport/session-destructive-path.ts'
-import { SHARED_SESSION_END_CUSTODY } from '../src/server/boundary/transport/session-end-carriers.ts'
 import { bindPersonaAuthNotes } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -132,50 +128,6 @@ function setup(runId: string) {
   }
   return { token, persona, broker, events, health, send, dispose }
 }
-
-test('shield: unopted shared-persona self-credential rotation is denied before the wire', async () => {
-  const t = setup('c46-shield')
-  try {
-    const before = seen.length
-    await assert.rejects(
-      t.send('POST', '/api/current-user/reset-token/'),
-      /self-credential rotation/,
-    )
-    assert.equal(seen.length, before, 'the reset-token request never reached the app')
-    const rule = sessionDestructiveLogoutDenial(
-      { personaHandle: 'member', method: 'POST' },
-      '/api/current-user/reset-token/',
-      SHARED_SESSION_END_CUSTODY,
-    )
-    assert.equal(rule?.matchedRule, 'session_guard:self_credential_rotation')
-    assert.equal(
-      sessionDestructiveLogoutDenial(
-        { personaHandle: 'member', method: 'GET' },
-        '/api/current-user/reset-token/',
-        SHARED_SESSION_END_CUSTODY,
-      ),
-      null,
-    )
-    const optIn = { personaHandle: 'member', method: 'POST', allowSessionDestructive: true }
-    assert.equal(
-      sessionDestructiveLogoutDenial(
-        optIn,
-        '/api/current-user/reset-token/',
-        SHARED_SESSION_END_CUSTODY,
-      ),
-      null,
-    )
-    assert.ok(
-      sessionDestructiveLogoutDenial(
-        { personaHandle: 'member', method: 'GET' },
-        '/logout',
-        SHARED_SESSION_END_CUSTODY,
-      ),
-    )
-  } finally {
-    t.dispose()
-  }
-})
 
 test('liveness: an ordinary 401 on a restricted route leaves the session healthy (0 false [auth_degraded])', async () => {
   const t = setup('c46-restricted')

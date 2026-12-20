@@ -1,25 +1,12 @@
 /**
  * Broker lifecycle custody (Auth Broker Gap 2): positive + clean-twin pins for
  *  1. `egress_no_address`: a DNS-pinned hop with no dialable validated address fails closed with a typed code;
- *  2. `round_owned_account`: a round-owned hop's account sub-judgement in `sessionGuardOutcome`;
- *  3. typed principal match: a cross-principal revocation's caller credential headers are attributed to the target
- *     generation by provenance, never by comparing the caller's own header values against themselves;
- *  4. the `credential_redemption` redeemed token leaf sealed to `(run, round, origin)`.
+ *  2. the `credential_redemption` redeemed token leaf sealed to `(run, round, origin)`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { UNADDRESSED_SHARED_PRINCIPAL } from '../src/server/boundary/transport/broker-session-generations.ts'
 import { preferredPinnedAddress } from '../src/server/boundary/transport/broker-helpers.ts'
 import { BrokerDenied, type PublicAddress } from '../src/server/boundary/transport/broker-types.ts'
-import { sessionGuardOutcome } from '../src/server/boundary/transport/session-destructive-path.ts'
-import {
-  type IsolatedRevocationCustody,
-  isolatedGenerationId,
-  isolatedRevocationTarget,
-  SHARED_SESSION_END_CUSTODY,
-  type SessionEndRequest,
-  unboundRequestAccountCustody,
-} from '../src/server/boundary/transport/session-end-carriers.ts'
 import type { ProtocolReadArm } from '../src/server/kernel/oracles/protocol-state.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ProveEvidenceBinding } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -66,71 +53,6 @@ describe('preferredPinnedAddress: egress_no_address', () => {
       assert.equal(err.reasonCode, 'egress_no_address')
       assert.equal(transportReasonCodeOf(err), 'egress_no_address', 'surfaced to the prove script')
     }
-  })
-})
-
-const GEN_TOKEN = 'gen_tok_round_owned_0001'
-const VAULT_TOKEN = 'vault_tok_cccccccccccc'
-const G0 = isolatedGenerationId({ personaHandle: 'alice', entryHandle: 'h', label: 'G0' })
-const held: IsolatedRevocationCustody = {
-  kind: 'held',
-  roundOwnedGenerations: new Map([[G0, new Set([GEN_TOKEN])]]),
-  hostCustody: [{ placeholder: '[redacted:alice]', value: VAULT_TOKEN }],
-}
-
-describe('sessionGuardOutcome: round_owned_account vs round_owned_generation', () => {
-  const judge = (path: string, body: unknown) => {
-    const request: SessionEndRequest = {
-      pathAndQuery: path,
-      body: { kind: 'json', text: JSON.stringify(body) },
-      callerHeaders: { authorization: 'Bearer wire_minted_round_account_tok' },
-    }
-    return sessionGuardOutcome({
-      account: unboundRequestAccountCustody(
-        request,
-        held.hostCustody,
-        UNADDRESSED_SHARED_PRINCIPAL,
-      ),
-      request,
-      method: 'POST',
-      allowSessionDestructive: false,
-      hasAuthMutation: false,
-      session: SHARED_SESSION_END_CUSTODY,
-      revocation: held,
-    })
-  }
-
-  test('positive: a wire-minted round-owned account may tear itself down', () => {
-    assert.deepEqual(judge('/account/change-password', { confirm: 'yes' }), {
-      kind: 'round_owned_admitted',
-      effect: 'account_wide_teardown',
-    })
-  })
-
-  test("clean twin: a round-owned generation's credential is judged as the persona account", () => {
-    assert.equal(judge('/account/change-password', { token: GEN_TOKEN }).kind, 'blocked')
-  })
-})
-
-describe('isolatedRevocationTarget: typed principal match', () => {
-  const logout = (callerHeaders: Record<string, string>): SessionEndRequest => ({
-    pathAndQuery: '/logout',
-    body: { kind: 'none' },
-    callerHeaders,
-  })
-  const custody = held as Extract<IsolatedRevocationCustody, { kind: 'held' }>
-
-  test("positive: a credential header carrying the target generation's minted value", () => {
-    assert.equal(
-      isolatedRevocationTarget(logout({ authorization: `Bearer ${GEN_TOKEN}` }), custody),
-      G0,
-    )
-    assert.equal(isolatedRevocationTarget(logout({ cookie: `sid=${GEN_TOKEN}` }), custody), G0)
-  })
-
-  test('clean twin: a second credential header naming another principal fails closed', () => {
-    const headers = { cookie: `sid=${GEN_TOKEN}`, authorization: 'Bearer other_principal_tok_9' }
-    assert.equal(isolatedRevocationTarget(logout(headers), custody), null)
   })
 })
 

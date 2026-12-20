@@ -15,7 +15,7 @@
  * numeric GID, `--add-host <alias>:127.0.0.1` (the container's own loopback only), `--userns keep-id:uid=<n>,gid=<n>`
  * with positive numeric ids, and `relabel=private` (SELinux `:Z`) on an already-validated bind `--mount`.
  *
- * c58 launch forms: `logs [--timestamps] --tail <n>` for bounded log reads. `--env-file`, `image load` and custom
+ * c58 launch forms: `logs --tail <n>` for bounded crash diagnostics. `--env-file`, `image load` and custom
  * `seccomp=` profiles stay refused: no production launcher emits them, so the admission boundary never widens for
  * them (re-admit one only together with its live producer). `--mount` key aliases
  * (`src`/`source`, `dst`/`destination`/`target`, `ro`/`readonly`) canonicalise to one field each; naming one field
@@ -460,22 +460,14 @@ const INSPECT = grammar(
 )
 
 /**
- * Bounded, read-only log tail of one lab container (boot-failure diagnostics, the sanitized target log reader):
- * `--tail <n>` is required so an unbounded log never streams into the host, `--timestamps` only prefixes each line
- * (host-side time filtering), `--follow` / `--since` stay refused, and a relay's forwarded traffic is never read.
+ * Bounded, read-only log tail of one lab container (boot-failure diagnostics): `--tail <n>` is required so an
+ * unbounded log never streams into the host, and a relay's forwarded traffic is never read.
  */
-const LOGS = grammar(
-  [
-    ['--tail', POSITIVE_INT, 'n'],
-    ['--timestamps', BOOL, 't'],
-  ],
-  true,
-  (parsed, role, fail) => {
-    if (role === 'relay') fail('forbidden_value', 'relay container logs are never read')
-    if (!parsed.values.has('--tail')) fail('missing_required', 'logs require a bounded --tail')
-    requirePositionals(parsed, fail, 1, 1, 'one container')
-  },
-)
+const LOGS = grammar([['--tail', POSITIVE_INT, 'n']], true, (parsed, role, fail) => {
+  if (role === 'relay') fail('forbidden_value', 'relay container logs are never read')
+  if (!parsed.values.has('--tail')) fail('missing_required', 'logs require a bounded --tail')
+  requirePositionals(parsed, fail, 1, 1, 'one container')
+})
 
 const PULL = grammar([['--quiet', BOOL, 'q']], true, positionals(1, 1, 'an image'))
 

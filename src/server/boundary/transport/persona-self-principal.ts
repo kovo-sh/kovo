@@ -29,7 +29,14 @@ import { BrokerDenied } from './broker-types.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
 import type { CustodyHost } from './persona-custody-host.ts'
-import { SAFE_METHODS } from './session-destructive-vocabulary.ts'
+
+/**
+ * The strict RFC 9110 §9.2.1 safe-method set of the persona principal shields (this own-principal mutation fence and
+ * the admin-lane isolation veto): every other method is state-changing. `QUERY` is deliberately EXCLUDED (unlike
+ * `core/http/method-semantics.ts` `isSafeMethod`): a body-carrying `QUERY` stays fenced.
+ */
+// @syntactic-regex: rfc9110-safe-methods-strict
+export const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
 
 /** One shared-persona exchange as the ledger sees it (a subset of the custody's `CustodyExchange`). */
 export interface SelfPrincipalExchange {
@@ -373,8 +380,8 @@ export class PersonaSelfPrincipalLedger {
 
   /**
    * Whether `pathname` names ANY shared persona's attested own principal id of run `runKey` in a collection its record
-   * may live in: a hop riding no persona (anonymous or a round-owned wire-minted account) that ends or tears down that
-   * principal's sessions reaches the shared persona's account even though it carries no persona credential.
+   * may live in (the admin-lane isolation veto, `persona-round-lease.ts`): a hop reaches that persona's account
+   * whatever credential it carries.
    */
   sharedPrincipalAddressedBy(runKey: string, pathname: string): SharedPrincipalAddress {
     const prefix = `${runKey}\0`
@@ -384,18 +391,6 @@ export class PersonaSelfPrincipalLedger {
         return { kind: 'addressed', handle: selfKey.slice(prefix.length) }
     }
     return UNADDRESSED_SHARED_PRINCIPAL
-  }
-
-  /**
-   * Every shared persona's differentially attested own principal id in run `runKey`: a principal id a round-isolated
-   * login's session end must never carry (`isolated-login-provenance.ts`), whatever collection it would address.
-   */
-  attestedPrincipalIds(runKey: string): ReadonlySet<string> {
-    const prefix = `${runKey}\0`
-    const out = new Set<string>()
-    for (const [selfKey, ids] of this.selfIds)
-      if (selfKey.startsWith(prefix)) for (const id of ids.keys()) out.add(id)
-    return out
   }
 
   /** The attested own principal id of `selfKey` that `pathname` names in a collection its record may live in. */

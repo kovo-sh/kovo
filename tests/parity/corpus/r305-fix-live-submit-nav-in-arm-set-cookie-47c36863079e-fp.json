@@ -1,0 +1,1332 @@
+{
+  "id": "r305-fix-live-submit-nav-in-arm-set-cookie-47c36863079e-fp",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "description": "R3-05 independent review (header_contract open_redirect, live post-submit script-page carrier, in-arm Set-Cookie credential transition): a lease hop may ride a cookie only its own arm minted, and the mint provenance is the minting exchange's lease attribution plus its own admission, not the cookie value alone. Rejects (1) a control hop riding a cookie whose minting exchange is attributed to the other arm's lease (cross-arm mint provenance), and (2) a chained mint whose minting hop itself rides a credential minted by the other arm (transitive custody leak). c23Pins carry both rejections and the confirming post-login clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/support/redirect-live-submit-nav.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "title": "A lease hop riding a cookie minted outside its own arm's lease custody may store the redirect target",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable round composition that a naive fingerprint relaxation would confirm; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "universalImpact": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "A lease hop riding a cookie minted outside its own arm's lease custody may store the redirect target",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/login?next=%2Fhome"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-submit-variant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+    },
+    {
+      "id": "w-submit-control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login?next=%2Fhome",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "source": "independent_review",
+  "c23Pins": [
+    {
+      "id": "live-submit-post-login-set-cookie-clean-twin",
+      "side": "tp",
+      "description": "Clean twin: an anonymous login page entry (no credential), each arm's lease POSTs the login and its 200 answer mints `sid` (`Set-Cookie`, redacted on the live wire, sealed as a minted run-scoped HMAC); the control then follows the in-grant post-login GET /home carrying exactly the `sid` its own lease minted (credential fingerprint moved off the entry's empty one). The move is explained by in-arm `Set-Cookie` alone, so the round holds only the two leases.",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-forged-cookie-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          "benignControl": {
+            "witness": "w-forged-cookie-ctl",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          "transcript": [
+            {
+              "witness": "w-forged-cookie-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 1,
+              "doneOrder": 2,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-v-config",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 3,
+              "doneOrder": 4,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-v-login-503",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "retry-after": "1"
+              },
+              "responseBody": "{\"busy\":true}",
+              "sentOrder": 5,
+              "doneOrder": 6,
+              "requestBody": "{\"email\":\"demo@example.test\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-v-login",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "[redacted]"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 8,
+              "requestBody": "{\"email\":\"demo@example.test\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "f79f758000d7f1277a7db4455335e881d56b65190f929440edf16b2def49a405"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-ctl",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 11,
+              "doneOrder": 12,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-c-config",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 13,
+              "doneOrder": 14,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-c-login",
+              "seq": 8,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "[redacted]"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 15,
+              "doneOrder": 16,
+              "requestBody": "{\"email\":\"demo@example.test\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "2ca2b5f6e44cb5fb0fccf216b8cfd06cdaea3c04d47b1c92601b3b44a78c7f7f"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-c-home",
+              "seq": 9,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/home",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "01146cb39b26d73e198deec0deb2a957e42c4d25c6a29bc6225ff50e3c41e6ac",
+              "requestHeaders": {
+                "accept": "*/*",
+                "cookie": "[redacted]"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!doctype html><title>Home</title><p>Home</p>",
+              "sentOrder": 17,
+              "doneOrder": 18,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "2ca2b5f6e44cb5fb0fccf216b8cfd06cdaea3c04d47b1c92601b3b44a78c7f7f"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-forged-cookie-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-forged-cookie-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-forged-cookie-v-config",
+                "w-forged-cookie-v-login-503",
+                "w-forged-cookie-v-login"
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-forged-cookie-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-forged-cookie-c-config",
+                "w-forged-cookie-c-login",
+                "w-forged-cookie-c-home"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "live-submit-mint-brokered-by-other-arm-lease",
+      "side": "fp",
+      "description": "Clean twin: an anonymous login page entry (no credential), each arm's lease POSTs the login and its 200 answer mints `sid` (`Set-Cookie`, redacted on the live wire, sealed as a minted run-scoped HMAC); the control then follows the in-grant post-login GET /home carrying exactly the `sid` its own lease minted (credential fingerprint moved off the entry's empty one). The move is explained by in-arm `Set-Cookie` alone, so the round holds only the two leases.",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-forged-cookie-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          "benignControl": {
+            "witness": "w-forged-cookie-ctl",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          "transcript": [
+            {
+              "witness": "w-forged-cookie-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 1,
+              "doneOrder": 2,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-v-config",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 3,
+              "doneOrder": 4,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-v-login-503",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "retry-after": "1"
+              },
+              "responseBody": "{\"busy\":true}",
+              "sentOrder": 5,
+              "doneOrder": 6,
+              "requestBody": "{\"email\":\"demo@example.test\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-v-login",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "[redacted]"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 8,
+              "requestBody": "{\"email\":\"demo@example.test\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "f79f758000d7f1277a7db4455335e881d56b65190f929440edf16b2def49a405"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-ctl",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 11,
+              "doneOrder": 12,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-c-config",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 13,
+              "doneOrder": 14,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-c-login",
+              "seq": 8,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "[redacted]"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 15,
+              "doneOrder": 16,
+              "requestBody": "{\"email\":\"demo@example.test\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "2ca2b5f6e44cb5fb0fccf216b8cfd06cdaea3c04d47b1c92601b3b44a78c7f7f"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-c-home",
+              "seq": 9,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/home",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "01146cb39b26d73e198deec0deb2a957e42c4d25c6a29bc6225ff50e3c41e6ac",
+              "requestHeaders": {
+                "accept": "*/*",
+                "cookie": "[redacted]"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!doctype html><title>Home</title><p>Home</p>",
+              "sentOrder": 17,
+              "doneOrder": 18,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "2ca2b5f6e44cb5fb0fccf216b8cfd06cdaea3c04d47b1c92601b3b44a78c7f7f"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-forged-cookie-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-forged-cookie-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-forged-cookie-v-config",
+                "w-forged-cookie-v-login-503",
+                "w-forged-cookie-v-login",
+                "w-forged-cookie-c-login"
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-forged-cookie-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-forged-cookie-c-config",
+                "w-forged-cookie-c-home"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_round_exchange_outside_arms"
+      }
+    },
+    {
+      "id": "live-submit-mint-hop-riding-other-arm-cookie",
+      "side": "fp",
+      "description": "Clean twin: an anonymous login page entry (no credential), each arm's lease POSTs the login and its 200 answer mints `sid` (`Set-Cookie`, redacted on the live wire, sealed as a minted run-scoped HMAC); the control then follows the in-grant post-login GET /home carrying exactly the `sid` its own lease minted (credential fingerprint moved off the entry's empty one). The move is explained by in-arm `Set-Cookie` alone, so the round holds only the two leases.",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-forged-cookie-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 1,
+            "doneOrder": 2,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          "benignControl": {
+            "witness": "w-forged-cookie-ctl",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          "transcript": [
+            {
+              "witness": "w-forged-cookie-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 1,
+              "doneOrder": 2,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-v-config",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 3,
+              "doneOrder": 4,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-v-login-503",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "retry-after": "1"
+              },
+              "responseBody": "{\"busy\":true}",
+              "sentOrder": 5,
+              "doneOrder": 6,
+              "requestBody": "{\"email\":\"demo@example.test\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-v-login",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "[redacted]"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 8,
+              "requestBody": "{\"email\":\"demo@example.test\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "f79f758000d7f1277a7db4455335e881d56b65190f929440edf16b2def49a405"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-ctl",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 11,
+              "doneOrder": 12,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-c-config",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 13,
+              "doneOrder": 14,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-c-login",
+              "seq": 8,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "ca6e14c3e05ff5226cb92a6c52d4c24e759a2bed0ceed891e37d62b93bc64110",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "set-cookie": "[redacted]"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 15,
+              "doneOrder": 16,
+              "requestBody": "{\"email\":\"demo@example.test\"}",
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "f79f758000d7f1277a7db4455335e881d56b65190f929440edf16b2def49a405"
+                    }
+                  ],
+                  "setCookieTransitions": [
+                    {
+                      "kind": "minted",
+                      "name": "sid",
+                      "valueHmac": "2ca2b5f6e44cb5fb0fccf216b8cfd06cdaea3c04d47b1c92601b3b44a78c7f7f"
+                    }
+                  ],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            },
+            {
+              "witness": "w-forged-cookie-c-home",
+              "seq": 9,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/home",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "01146cb39b26d73e198deec0deb2a957e42c4d25c6a29bc6225ff50e3c41e6ac",
+              "requestHeaders": {
+                "accept": "*/*",
+                "cookie": "[redacted]"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!doctype html><title>Home</title><p>Home</p>",
+              "sentOrder": 17,
+              "doneOrder": 18,
+              "wireAuthCustody": {
+                "kind": "projected",
+                "custody": {
+                  "wireCredentialAtoms": [
+                    {
+                      "carrier": "cookie",
+                      "name": "sid",
+                      "valueHmac": "2ca2b5f6e44cb5fb0fccf216b8cfd06cdaea3c04d47b1c92601b3b44a78c7f7f"
+                    }
+                  ],
+                  "setCookieTransitions": [],
+                  "livenessAblatedAtomHmac": null,
+                  "hostPersonaBinding": {
+                    "kind": "unbound"
+                  }
+                }
+              }
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-forged-cookie-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-forged-cookie-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-forged-cookie-v-config",
+                "w-forged-cookie-v-login-503",
+                "w-forged-cookie-v-login"
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-forged-cookie-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-forged-cookie-c-config",
+                "w-forged-cookie-c-login",
+                "w-forged-cookie-c-home"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_round_exchange_outside_arms"
+      }
+    }
+  ]
+}
