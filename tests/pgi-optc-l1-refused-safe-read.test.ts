@@ -162,7 +162,10 @@ describe('isRefusedCookielessSafeRead: the predicate', () => {
         false,
         JSON.stringify(o),
       )
-    assert.equal(isRefusedCookielessSafeRead(factOf(refusedRead()), 'complete', () => false), false)
+    assert.equal(
+      isRefusedCookielessSafeRead(factOf(refusedRead()), 'complete', () => false),
+      false,
+    )
   })
 })
 
