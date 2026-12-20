@@ -5,7 +5,9 @@
  * An obligation is a `Post-review: pending <review-id>` trailer (or the implicit `expedited-<sha12>` of every
  * `Expedited-kernel-fix:` commit). It closes ONLY via a commit (not a strict ancestor of the pending commit) carrying
  * BOTH `Closes-post-review: <review-id>` AND a concrete `Reviewed-by: <model-id> <case-id>` whose case is a
- * rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) in the scanned corpus.
+ * rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) in the scanned corpus, or (fail
+ * closed) through a `Supersedes-post-review: <review-id>` follow-up whose own review window covers every kernel file
+ * of it and whose own pending ids all closed (kernel-post-review-supersession.mts).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
@@ -18,8 +20,14 @@ import {
   parseClosesPostReviewTrailers,
   parseExpeditedOverrideTrailer,
   parsePostReviewPendingTrailers,
+  parseSupersedesPostReviewTrailers,
   trailerValues,
 } from './kernel-post-review.ts'
+import {
+  type PostReviewSupersession,
+  type SupersessionClaim,
+  resolvePostReviewSupersessions,
+} from './kernel-post-review-supersession.mts'
 import { extractModelFamily, isConcreteReviewerModelId } from './override-attestation.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -208,6 +216,7 @@ interface PostReviewLedger {
   commits: ScannedCommit[]
   pendings: Array<{ reviewId: string; commit: ScannedCommit }>
   closers: Map<string, ScannedCommit[]>
+  supersessions: SupersessionClaim[]
   malformed: PostReviewScanResult['malformed']
 }
 
@@ -223,6 +232,7 @@ function readPostReviewLedger(rootDir: string, logArgs: readonly string[]): Post
   const malformed: PostReviewScanResult['malformed'] = []
   const pendings: PostReviewLedger['pendings'] = []
   const closers = new Map<string, ScannedCommit[]>()
+  const supersessions: SupersessionClaim[] = []
   for (const commit of commits) {
     const pending = parsePostReviewPendingTrailers(commit.message)
     for (const reviewId of pending.pending) pendings.push({ reviewId, commit })
@@ -241,8 +251,25 @@ function readPostReviewLedger(rootDir: string, logArgs: readonly string[]): Post
       malformed.push({ commit: commit.sha, trailer: `Post-review: ${trailer}` })
     for (const trailer of closes.malformed)
       malformed.push({ commit: commit.sha, trailer: `Closes-post-review: ${trailer}` })
+    // A superseding commit must register its own review: the one tip-diff review that replaces `<old-id>`'s.
+    const supersedes = parseSupersedesPostReviewTrailers(commit.message)
+    const newIds = [
+      ...pending.pending,
+      ...(expedited.valid ? [expeditedPostReviewId(commit.sha)] : []),
+    ]
+    for (const oldId of supersedes.ids) {
+      if (newIds.length > 0 && !newIds.includes(oldId))
+        supersessions.push({ oldId, commit: commit.sha, newIds })
+      else
+        malformed.push({
+          commit: commit.sha,
+          trailer: `Supersedes-post-review: ${oldId} (the commit must register its own, different Post-review: pending id)`,
+        })
+    }
+    for (const trailer of supersedes.malformed)
+      malformed.push({ commit: commit.sha, trailer: `Supersedes-post-review: ${trailer}` })
   }
-  return { commits, pendings, closers, malformed }
+  return { commits, pendings, closers, supersessions, malformed }
 }
 
 /** First candidate that validly closes the post-review registered by `pendingSha` against `corpus`, plus every rejection. */
@@ -280,6 +307,8 @@ export interface PostReviewEntry {
   closedBy: string | null
   /** Why candidate closing commits for this ID were rejected (empty when closed or never attempted). */
   closeFailures: string[]
+  /** `Supersedes-post-review:` state: a `pending` obligation is folded into its superseding review (no own review). */
+  supersession: PostReviewSupersession
 }
 
 export interface PostReviewScanResult {
@@ -407,15 +436,22 @@ export function scanPostReviewWindow(opts: ScanPostReviewsOptions): PostReviewSc
       closed: closedBy !== null,
       closedBy: closedBy?.sha ?? null,
       closeFailures: closedBy ? [] : closeFailures,
+      supersession: { kind: 'none' },
     }
     ;(closedBy ? closed : open).push(entry)
   }
-  return done({
-    ok: open.length === 0,
-    window: window.label,
-    scannedCommits: ledger.commits.length,
+  const resolved = resolvePostReviewSupersessions({
+    rootDir,
     open,
     closed,
+    claims: ledger.supersessions,
+  })
+  return done({
+    ok: resolved.open.length === 0,
+    window: window.label,
+    scannedCommits: ledger.commits.length,
+    open: resolved.open,
+    closed: resolved.closed,
     malformed,
     violations: [],
   })
@@ -434,12 +470,19 @@ export function formatPostReviewReport(result: PostReviewScanResult): string {
     lines.push(
       `  - OPEN ${e.reviewId} (commit ${e.commit.slice(0, 12)}, age ${e.ageHours}h${e.ageHours > 24 ? ', OVERDUE >24h' : ''})`,
     )
+    if (e.supersession.kind === 'pending')
+      lines.push(
+        `      superseded by ${e.supersession.by.join(', ')} (${e.supersession.commit.slice(0, 12)}): open until that review closes`,
+      )
     for (const f of e.closeFailures) lines.push(`      rejected closure ${f}`)
   }
-  for (const e of result.closed)
+  for (const e of result.closed) {
+    const via =
+      e.supersession.kind === 'closed' ? ` via superseding ${e.supersession.by.join(', ')}` : ''
     lines.push(
-      `  - closed ${e.reviewId} (commit ${e.commit.slice(0, 12)} -> ${e.closedBy!.slice(0, 12)})`,
+      `  - closed ${e.reviewId} (commit ${e.commit.slice(0, 12)} -> ${e.closedBy!.slice(0, 12)}${via})`,
     )
+  }
   for (const m of result.malformed)
     lines.push(`  - warning: malformed trailer in ${m.commit.slice(0, 12)}: ${m.trailer}`)
   if (result.open.length > 0) {
