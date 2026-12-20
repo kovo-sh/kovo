@@ -17,8 +17,9 @@
  * Stale R3-05 reviews ride along (`staleKernelReviews`, never changing the stall verdict or exit): `staleKernelReviews`
  * (pure) lists every async kernel post-merge review of the post-merge review ledger (post-merge-review-state.mts fold,
  * `kernel-<id>` review ids) still unreviewed (`started`, `errored`, `orphaned`) whose first start is at least
- * `KERNEL_REVIEW_SLA_MIN` old; an unreadable start time is reported stale (`ageMin: null`, fail closed). A malformed
- * ledger line still prints the verdict but exits 2 (the stale list cannot be trusted).
+ * `KERNEL_REVIEW_SLA_MIN` old; an unreadable start time is reported stale (`ageMin: null`, fail closed). Malformed
+ * ledger lines are skipped and counted (`LEDGER_BAD_LINES n=…` on stderr, `ledgerBadLines` in --json): a stall still
+ * exits 1; exit 2 only when the ledger has lines and none could be read (`watchdogExitCode`).
  *
  *   node scripts/lib/merge-train-stall-watchdog.mts [--json]   # exit 0 healthy, 1 stalled, 2 usage / unreadable queue
  *                                                               # or review ledger; text mode adds R305_REVIEW_STALE lines
@@ -194,18 +195,32 @@ function main(argv: readonly string[]): number {
   const v = evaluateConsumerStall(consumerStallInput(q, consumer?.pid ?? null, nowMs, claimerAlive))
   const ledger = readLedger(ledgerPath(resolveStateDir()))
   const stale = staleKernelReviews(foldReviewStates(ledger.records).values(), nowMs)
+  const badLines = ledger.malformed
   process.stdout.write(
     json
-      ? `${JSON.stringify({ ...v, staleKernelReviews: stale })}\n`
+      ? `${JSON.stringify({ ...v, staleKernelReviews: stale, ledgerBadLines: badLines })}\n`
       : [consumerStallLine(v), ...stale.map(staleKernelReviewLine)].map(l => `${l}\n`).join(''),
   )
-  if (ledger.malformed > 0) {
+  if (badLines > 0)
     process.stderr.write(
-      `merge-train-stall-watchdog: post-merge review ledger has ${ledger.malformed} malformed line(s); staleKernelReviews is untrusted\n`,
+      `${LEDGER_BAD_LINES} n=${badLines}: post-merge review ledger has ${badLines} malformed line(s) skipped; ` +
+        `staleKernelReviews may be incomplete\n`,
     )
-    return 2
-  }
-  return v.kind === 'stalled' ? 1 : 0
+  return watchdogExitCode(v, { records: ledger.records.length, malformed: badLines })
+}
+
+export const LEDGER_BAD_LINES = 'LEDGER_BAD_LINES'
+
+/**
+ * The CLI exit: a stall always exits 1 (malformed ledger lines are skipped and counted, never masking a stall);
+ * exit 2 only when the ledger has lines but none could be read (the stale list is wholly untrusted); else 0.
+ */
+function watchdogExitCode(
+  v: ConsumerStallVerdict,
+  ledger: { readonly records: number; readonly malformed: number },
+): 0 | 1 | 2 {
+  if (v.kind === 'stalled') return 1
+  return ledger.malformed > 0 && ledger.records === 0 ? 2 : 0
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
