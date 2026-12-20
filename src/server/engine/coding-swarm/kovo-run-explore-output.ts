@@ -17,6 +17,9 @@
  * `[auto-settle]` + the exact `--prove ... --from r<N>` command a promotion runs now (its verdict follows the round's
  * output; with `--json` as a second JSON document of the stream), else `auto_settle:` with the bail / repeat / abort
  * fact or, fail closed, the ambiguous reading's copy-paste candidate override list.
+ *
+ * Target logs: a round whose `kovo.targetLogs` is bound and that saw a 5xx or an empty-body 422 renders ONE `hint:`
+ * line pointing at the redacted log read (JSON: `hint`); a clean round or an unbound reader renders none.
  */
 import { existsSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -210,6 +213,16 @@ const autoRefusedThenDoneJson = ({ verdict: v, ...row }: AutoRefusedThenDoneRow)
   verdict: v.kind === 'kernel_confirmed' ? { kind: v.kind } : v,
 })
 
+const TARGET_LOGS_HINT =
+  "hint: opaque 5xx/422 in this round; inspect redacted logs via await kovo.targetLogs({ since: 'round' })"
+
+/** The round's one opaque-failure hint: `kovo.targetLogs` is bound and an exchange answered 5xx or an empty 422. */
+function targetLogsHintOf(out: ExploreScriptOutcome): readonly string[] {
+  if (out.targetLogs !== 'bound') return []
+  const opaque = out.exchanges.some(ex => ex.status >= 500 || (ex.status === 422 && ex.bytes === 0))
+  return opaque ? [TARGET_LOGS_HINT] : []
+}
+
 function artifactsOf(
   id: string,
   out: ExploreScriptOutcome,
@@ -265,6 +278,7 @@ export function renderExploreOutput(
   autoSettle: AutoSettlePlan,
 ): string {
   const artifacts = artifactsOf(id, out, plane)
+  const hint = targetLogsHintOf(out)
   if (json) {
     const rows: readonly ProveExploreExchange[] = out.exchanges
     const exchanges = rows.map((ex, i) => ({
@@ -304,6 +318,7 @@ export function renderExploreOutput(
         ? { autoRefusedThenDone: out.autoRefusedThenDone.map(autoRefusedThenDoneJson) }
         : {}),
       ...(autoSettle.kind !== 'none' ? { autoSettle: autoSettleJson(id, autoSettle) } : {}),
+      ...(hint.length > 0 ? { hint: hint[0] } : {}),
       artifacts,
     }
     return JSON.stringify(doc, null, 2)
@@ -313,6 +328,7 @@ export function renderExploreOutput(
     ...(out.autoMatrix ?? []).flatMap(row => renderAutoMatrixRow(id, row)),
     ...(out.autoRefusedThenDone ?? []).map(renderAutoRefusedThenDoneRow),
     ...renderAutoSettlePlan(id, autoSettle),
+    ...hint,
   ]
   const cleanup = (out.cleanupWarnings ?? []).map(renderCleanupWarningLine)
   return [...cleanup, table, ...hitLines, renderArtifactFooter(artifacts)].join('\n')

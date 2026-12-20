@@ -93,6 +93,7 @@ import {
 } from './unsat-callsite-table.ts'
 import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import { roundMintApi } from './prove-host-mints.ts'
+import { createProveLogsApi } from './prove-logs.ts'
 import {
   bindDiffPageResponse,
   kovoDiffApi,
@@ -106,6 +107,7 @@ import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
 import { offerCrossSiteTokensBeforeDispatch } from './prove-cross-site-redeemed-tokens.ts'
 import {
   buildCrossSiteDiffRecord,
+  exchangeHostSpanOf,
   recordCrossSiteClickjackingRound,
   recordCrossSitePage,
   recordCrossSiteRound,
@@ -318,6 +320,7 @@ export function openRoundSandbox(
   readonly diffCalls: readonly DiffCallRecord[]
 } {
   const roundAbort = new AbortController()
+  const openedAtMs = crossSiteHostNow() // `kovo.targetLogs({ since: 'round' })` (same host clock as exchange spans)
   const cleanupWarnings: ProofCleanupWarning[] = []
   const diffCalls: DiffCallRecord[] = []
   const plan = roundSessionPlan(round, sessionSeq, input)
@@ -427,6 +430,21 @@ export function openRoundSandbox(
     })
   }
   const mint = roundMintApi(core, state, usedPlaintexts, input.mode)
+  io.onTargetLogs(core.targetLogs.kind)
+  const targetLogs = createProveLogsApi({
+    port: core.targetLogs,
+    phase:
+      round === 0
+        ? { kind: 'explore', startedAtMs: openedAtMs, scratch: io.logScratch ?? null }
+        : { kind: 'proof' },
+    exchangeSpanOf: id => {
+      const ex = state.exchanges.find(e => e.exchangeId === id)
+      return ex === undefined ? 'unknown' : (exchangeHostSpanOf(ex) ?? 'unstamped')
+    },
+    scrub,
+    signal: state.signal,
+    onCounter: core.onCounter,
+  })
   const jar = openRoundAuthJars({
     core,
     state,
@@ -598,6 +616,7 @@ export function openRoundSandbox(
       onOriginOpened: close => crossSiteClosers.push(close),
       onPageOpened: record => recordCrossSitePage(state, record),
     }),
+    targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
     bind: (raw: unknown) => bindRound(raw),

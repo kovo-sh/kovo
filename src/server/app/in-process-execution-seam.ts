@@ -47,6 +47,7 @@ import { composeSafeCpFilter } from '../core/safe-cp-filter.ts'
 import { isLoopbackLiteral } from '../core/ports/floor-and-load.ts'
 import type { RuntimeWireTemplate } from '../core/ports/kovo-scan-runtime.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
+import type { ProveLogsPort } from '../verify/coding-prove/prove-logs.ts'
 import type { V9Option7ExecutionSeam } from '../engine/index.ts'
 import { buildV9LiveSeam } from '../engine/live-adapters.ts'
 import { splitV9PrincipalScope } from '../engine/live-bootstrap.ts'
@@ -233,6 +234,8 @@ export interface InProcessExecutionSeamOptions {
    * target). Omitted declares the target host-colocated (`host_local_tmp`, counted `seam.in_process.fs_sentinel_*`).
    */
   readonly fsSentinel?: SeamFsSentinelBinding
+  /** `kovo.targetLogs` reader (a loopback target's own ring); omitted => the run's LabRunner / attach reader. */
+  readonly targetLogs?: ProveLogsPort
   /**
    * Operator wire templates (`--templates-json`) seeded as session routes on the target origin: the seam vault, the
    * `/surface/` read and the projection list them beside the broker-observed catalog. A malformed template throws.
@@ -714,6 +717,7 @@ export async function createInProcessExecutionSeam(
     const seam: V9Option7ExecutionSeam = {
       ...live,
       v9FsSentinel: fsSentinel,
+      v9TargetLogs: opts.targetLogs ?? live.v9TargetLogs,
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).

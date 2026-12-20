@@ -336,6 +336,8 @@ export async function retestProveScript(
     // host temp file the containerized trial build cannot reach (an unreachable sentinel would read as a false `fixed`).
     fsSentinels: { kind: 'unavailable', reason: 'gate6_retest_no_lab_fs_sentinel_mount' },
     credentialVault: { kind: 'unavailable', reason: 'gate6_retest_no_credential_vault' },
+    // A retest replays a `--prove` script (no explore round): `kovo.targetLogs` answers `proof_round` regardless.
+    targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     onCounter,
   })
   if (!host.routesOracle(artifact.oracle)) {

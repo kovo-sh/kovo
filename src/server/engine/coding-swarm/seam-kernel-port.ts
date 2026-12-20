@@ -93,6 +93,7 @@ import { assertNever, horizonEngineBounds, resolveRunTimeHorizon } from './seam-
 import { publishHostConfirmedProof, type HostReceiptRef } from './shared-plane-receipts.ts'
 import { roundCancelOf } from './seam-worker-identity.ts'
 import { createSeamRoundCustody } from './seam-round-custody.ts'
+import { seamLogsPort } from './seam-logs-port.ts'
 
 export { createSeamRoundCustody, type SeamRoundCustody } from './seam-round-custody.ts'
 
@@ -277,6 +278,7 @@ export function createSeamKernelPort(
     // The seam's declared sentinel binding: a containerized lab target reaches only its mounted sentinel tree.
     fsSentinels: seamFsSentinelPort(st.seam.v9FsSentinel, name => st.bump(name)),
     credentialVault: seamCredentialVaultPort(st.seam, st.runId, allowedOrigins, n => st.bump(n)),
+    targetLogs: seamLogsPort(st.seam, name => st.bump(name)),
     getRoleDenialWitnesses: createRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),

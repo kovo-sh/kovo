@@ -90,6 +90,7 @@ import { createWorkerShellPool, type WorkerShellPool } from './worker-shell-pool
 import { resolveSwarmContextBudget } from './swarm-worker.ts'
 import { proveArtifactStorageRow } from '../verify/coding-prove/prove-artifact.ts'
 import { bindHostReceiptPersistence } from './coding-swarm/seam-host-receipt.ts'
+import { sessionTargetLogs } from './coding-swarm/seam-logs-port.ts'
 import {
   assertNever,
   createStallCreditedRunTimeHorizon,
@@ -304,6 +305,7 @@ export function buildV9LiveSeam(
 
   return {
     storage: host.storage, v9Transport, v9AdjudicatorTransportOf, v9Llm, v9WebSocketTransport,
+    v9TargetLogs: sessionTargetLogs(session), // `kovo.targetLogs`: the shared LabRunner's sanitized reader
     // Real rendered visits (the prove host's `kovo.browser`); each visit exchange persists through the run's canonical exchange recorder.
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),
     // The CORS browser witness: Mode 2 cross-site reads on the same run browser + approved-origin grant.
