@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
+import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page-jar.ts'
 import type { WireTapBrokerScope } from '../src/server/boundary/browser/wire-tap.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {

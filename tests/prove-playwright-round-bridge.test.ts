@@ -44,7 +44,7 @@ import type {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { resolveJarKey } from '../src/server/boundary/transport/broker-jar.ts'
-import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
+import { liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page-jar.ts'
 import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
 import {
   RUN_SESSION_CALLER,
