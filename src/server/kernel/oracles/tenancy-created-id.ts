@@ -571,7 +571,7 @@ function nonEchoingCreatedBinding(
     return UNBOUND
   // G1: a probe addressing K outside a query-free path (a form body `Id=<pk>`) binds through the W1-W5 leg alone.
   if (!tenantRefPathMatch(b.path, p.path, bf, pf) || ![bf, pf].every(queryFree))
-    return formWriteBinding(graph, mf, w, run)
+    return formWriteBinding(graph, mf, w, run, pathSegments(p.path))
   const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges),
     segs = pathSegments(p.path)
   const at =
@@ -585,18 +585,21 @@ function nonEchoingCreatedBinding(
 }
 /**
  * G1: the ONE created id whose W1-W5 form write leg ({@link formWriteLeg}) holds for a `write` whose probe addresses
- * it outside a query-free path; `holds` stays false (the settlement judges the leg's records itself).
+ * it outside a query-free path; `holds` stays false (the settlement judges the leg's records itself). A probe path
+ * segment naming the id (case-folded, or any `%`-escaped segment) keeps it on the path arm, which already refused it.
  */
 function formWriteBinding(
   graph: EvidenceFactGraph,
   mf: FactExchange,
   w: CreatedBindingInput,
   run: SealedRun | null,
+  probeSegs: readonly string[],
 ): NonEchoingVerdict {
   const keys = createdIdKeys(pathSegments(mf.pathTemplate).at(-1))
   if (w.mode !== 'write' || keys === null || !createSendsCanary(mf, w.victimCanary)) return UNBOUND
+  const onPath = (id: string) => probeSegs.some(s => s.includes('%') || normStr(s) === normStr(id))
   const legs = createdIdCandidates(mf, keys, w.victimCanary, graph.exchanges, false).flatMap(id => {
-    const leg = formWriteLeg(graph, w, id, run)
+    const leg = onPath(id) ? null : formWriteLeg(graph, w, id, run)
     return leg === null ? [] : [{ id, leg }]
   })
   const [one] = legs
