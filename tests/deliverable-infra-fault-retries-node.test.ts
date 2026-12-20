@@ -142,7 +142,7 @@ const factGit: GitRun = args => {
 }
 
 /** A failed `s1` node with a dependent `s2`, its row carrying the deliverable infra fault. */
-function dagFixture(name: string, recheck: HostDeliverableVerdict | null) {
+function dagFixture(name: string, resumed: { exit: number; detail: string | null } | null) {
   const lines: string[] = []
   const calls: string[] = []
   const failure: NodeFailure = {
@@ -156,10 +156,10 @@ function dagFixture(name: string, recheck: HostDeliverableVerdict | null) {
       calls.push('land')
       return { exit: 0, detail: null }
     },
-    recheckDeliverable: recheck
-      ? () => {
-          calls.push('recheck')
-          return recheck
+    resumeJobDone: resumed
+      ? async () => {
+          calls.push('resume')
+          return resumed
         }
       : null,
   }
@@ -186,42 +186,38 @@ test('dag: a deliverable infra fault is a transient retry, never a drop', () => 
   assert.equal(salvageDecision({ detail: DELIVERABLE_CHECK_FAILED_DETAIL, land }, 2).kind, 'skip')
 })
 
-test('dag: the node and its dependents are kept: recheck passes, ONE landing, node ok', async () => {
-  const fx = dagFixture('pass', { ok: true, why: 'ok' })
+test('dag: the node and its dependents are kept: the resumed job-done chain lands, node ok', async () => {
+  const fx = dagFixture('pass', { exit: 0, detail: null })
   const out = await onDagNodeFailed('s1', fx.failure, fx.deps)
   assert.deepEqual(out, { exit: 0, detail: null, salvaged: true })
-  assert.deepEqual(fx.calls, ['recheck', 'land']) // the deliverable check re-runs BEFORE the landing
+  // job-done resumes at the deliverable step and lands through its own first-pass path: never the bare land()
+  assert.deepEqual(fx.calls, ['resume'])
   const log = fx.lines.join('\n')
   assert.match(log, /downstream=1 .*salvage=retry:transient:deliverable-check-infra-fault/)
   assert.match(
     log,
-    /DELIVERABLE_INFRA_SALVAGE_RETRY id=s1 branch=agents\/s1 sha=a{12} .*recheck=pass/,
+    /DELIVERABLE_INFRA_SALVAGE_RETRY id=s1 branch=agents\/s1 sha=a{12} .*job-done resumed/,
   )
 })
 
-test('dag: a recheck FAIL, a second fault, or no recheck wired never lands (fail closed)', async () => {
-  const red = dagFixture('red', {
-    ok: false,
-    detail: DELIVERABLE_CHECK_FAILED_DETAIL,
-    why: 'exit=1',
-  })
+test('dag: a resumed FAIL, a second fault, or no resume wired never lands (fail closed)', async () => {
+  const red = dagFixture('red', { exit: 1, detail: DELIVERABLE_CHECK_FAILED_DETAIL })
   assert.deepEqual(await onDagNodeFailed('s1', red.failure, red.deps), {
-    exit: 1, // the recheck named a verdict: the branch's FAIL
+    exit: 1, // the resumed chain named a verdict: the branch's FAIL
     detail: DELIVERABLE_CHECK_FAILED_DETAIL,
     salvaged: false,
   })
-  assert.deepEqual(red.calls, ['recheck'])
+  assert.deepEqual(red.calls, ['resume'])
   const again = dagFixture('again', {
-    ok: false,
+    exit: INFRA_FAULT_EXIT,
     detail: DELIVERABLE_CHECK_INFRA_FAULT_DETAIL,
-    why: 'still saturated',
   })
   assert.deepEqual(await onDagNodeFailed('s1', again.failure, again.deps), {
     exit: INFRA_FAULT_EXIT,
     detail: DELIVERABLE_CHECK_INFRA_FAULT_DETAIL,
     salvaged: false,
   })
-  assert.deepEqual(again.calls, ['recheck'])
+  assert.deepEqual(again.calls, ['resume'])
   const unwired = dagFixture('unwired', null)
   assert.deepEqual(await onDagNodeFailed('s1', unwired.failure, unwired.deps), {
     exit: INFRA_FAULT_EXIT,
@@ -231,6 +227,6 @@ test('dag: a recheck FAIL, a second fault, or no recheck wired never lands (fail
   assert.deepEqual(unwired.calls, [])
   assert.match(
     unwired.lines.join('\n'),
-    /DELIVERABLE_INFRA_SALVAGE_RETRY id=s1 .*skipped=recheck-unwired/,
+    /DELIVERABLE_INFRA_SALVAGE_RETRY id=s1 .*skipped=resume-unwired/,
   )
 })

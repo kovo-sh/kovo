@@ -574,15 +574,19 @@ export async function runJobDone(argv, deps = {}) {
   const job = ctx.jobs?.[env.JOB_NAME]
   if (!job) return 0
   const node = env.JOB_NODE || 'local'
+  // `--resume-from deliverable` (a DAG deliverable infra-fault retry): the first pass already cleared every step
+  // before the deliverable check on this job, so the rerun starts there at exit 0 and every later gate runs as usual.
+  const resumed = resumeFromDeliverable(argv)
   let logText = ''
   try {
-    logText = env.JOB_LOG ? readFileSync(env.JOB_LOG, 'utf8') : ''
+    logText = env.JOB_LOG && !resumed ? readFileSync(env.JOB_LOG, 'utf8') : ''
   } catch {
     logText = ''
   }
   const markers = parseJobLog(logText)
   // Missing / non-integer JOB_EXIT is a failure (exit 1), never NaN (which JSON-serializes to null).
-  const transportExit = /^\d+$/.test(String(env.JOB_EXIT ?? '').trim()) ? Number(env.JOB_EXIT) : 1
+  const exitArg = String(env.JOB_EXIT ?? '').trim()
+  const transportExit = resumed ? 0 : /^\d+$/.test(exitArg) ? Number(exitArg) : 1
   /** @type {import('./harness-contracts.mts').JobDoneResultV1} */
   const result = {
     schema: JOB_DONE_RESULT_SCHEMA,
@@ -597,7 +601,7 @@ export async function runJobDone(argv, deps = {}) {
   }
   const say = line => stderr.write(`${line}\n`)
 
-  if (result.exit === 0 && job.out) {
+  if (result.exit === 0 && job.out && !resumed) {
     if (markers.resultText) {
       mkdirSync(dirname(job.out), { recursive: true })
       writeFileSync(
@@ -865,6 +869,15 @@ export async function runJobDone(argv, deps = {}) {
     )
   }
   return writeJobDoneResult(ctx, job, result)
+}
+
+/** `--resume-from <step>`: null (a first pass) or `deliverable`; any other step is a usage error. */
+function resumeFromDeliverable(argv) {
+  const i = argv.indexOf('--resume-from')
+  if (i < 0) return false
+  if (argv[i + 1] !== 'deliverable')
+    throw new KovoDispatchUsageError(`job-done --resume-from supports only 'deliverable'`)
+  return true
 }
 
 /** Writer-side contract check (never emit an off-contract file), then the job's result file; returns 0. */
