@@ -137,6 +137,7 @@ export type RootFooterKey =
   | 'untested_strata_ops'
   | 'unprobed_routes'
   | 'notfound_only_routes'
+  | 'no_write_sibling'
   | 'prove_thrash_max'
   | 'route_coverage'
 
@@ -162,10 +163,11 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unprobed_route_families: 'wire-observed route prefixes no prove has named yet',
   unproved_2xx_ops:
     'operations an anonymous persona or two or more distinct (tenant, role) strata got a 2xx on that no prove settled',
-  untested_strata_ops:
-    'operations missing a configured (tenant, role) stratum, or GET collections with no write sibling sent',
+  untested_strata_ops: 'operations missing a configured (tenant, role) stratum',
   unprobed_routes: 'wire-discovered METHOD /template no explore round sent and no prove named',
   notfound_only_routes: 'explored routes every sighting of which answered 404',
+  no_write_sibling:
+    'GET collections with no write (POST/PUT/PATCH/DELETE) sent on them or their /:id',
   prove_thrash_max: '<n>(<op>) the operation with the most non-confirmed proves, never confirmed',
   route_coverage:
     'path of route-coverage.json with the full unprovedLive2xxOps, routeStrataGaps, untouchedDirs, unprobedRoutes, ' +

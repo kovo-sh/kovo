@@ -160,6 +160,7 @@ const fullFacts: RootFooterFacts = {
   untestedStrataOps: 1,
   unprobedRoutes: 4,
   notFoundOnlyRoutes: 1,
+  noWriteSiblingOps: 2,
   topThrash: '3(GET /a)',
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
