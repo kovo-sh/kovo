@@ -23,7 +23,7 @@
  * decoy) always prints `ACCOUNTING_BROKEN` and a live-doc caution banner. Bundle provenance (stamps, else snapshot HTTP
  * `Date` headers) heads the live doc, with a STALE banner past `--max-age-hours` (default 6) or when undatable.
  *
- * Exits (PROOF_GT_REPLAY_EXITS, imported by every caller that grades a tree with this replay): 0 ok, 1 when
+ * Exits (PROOF_GT_REPLAY_EXITS in lib/proof-gt-replay-exits.mts, imported by every caller that grades a tree with this replay): 0 ok, 1 when
  * `--fail-on-fp` and the gate fails (a decoy confirms or is not explicitly rejected) or when
  * `--fail-on-accounting-broken` and `accountingHealth` is broken, 2 when the replayed tree's own kernel throws on a
  * well-formed cassette (ProofGtKernelThrew: a verdict on that tree), 64 usage, 75 host fault (an unreadable /
@@ -64,14 +64,9 @@ import {
   PROOF_GT_REPORT_SCHEMA,
   type ProofGtVerdictKind,
 } from './lib/proof-gt-pair-accounting.mts'
-import { gateExits, INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { PROOF_GT_REPLAY_USAGE_EXIT } from './lib/proof-gt-replay-exits.mts'
 import { ProofGtKernelThrew, replayCassettesParallel } from './lib/proof-gt-replay-worker.mts'
-
-/** This replay's exit vocabulary (header): callers grade its exit through this declaration, never a local guess. */
-export const PROOF_GT_REPLAY_EXITS = gateExits({
-  verdicts: { 0: 'pass', 1: 'fail', 2: 'kernel_threw' },
-  faults: { usage: 64, host: INFRA_FAULT_EXIT },
-})
 
 const USAGE =
   'Usage: node scripts/proof-gt-replay.mts [--cassettes <path>] [--baseline <prev.json>] [--bucket <reason>] ' +
@@ -519,7 +514,7 @@ async function main(): Promise<number> {
 /** The top-level catch's exit: only a kernel throw is a verdict; usage and every other throw name none. */
 function errorExit(error: unknown): number {
   if (error instanceof ProofGtKernelThrew) return 2
-  if (error instanceof UsageError) return 64
+  if (error instanceof UsageError) return PROOF_GT_REPLAY_USAGE_EXIT
   return INFRA_FAULT_EXIT
 }
 
