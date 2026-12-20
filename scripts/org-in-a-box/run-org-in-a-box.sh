@@ -83,7 +83,8 @@ first_untraversable() {
 }
 ORG_MOUNT_DIR="$(mktemp -d "$STAGE_PARENT/kovo-org-sim-mount.XXXXXX")" \
   || die "cannot create org-sim mount staging dir under '$STAGE_PARENT' (set ORG_SIM_STAGE_PARENT)"
-cp "$DIR"/*.mjs "$ORG_MOUNT_DIR/" && chmod 0644 "$ORG_MOUNT_DIR"/*.mjs && chmod 0755 "$ORG_MOUNT_DIR" \
+# Copy `*.mts` too: Node runs the typed sibling modules (e.g. `mock-llm-sse.mts`) natively.
+cp "$DIR"/*.mjs "$DIR"/*.mts "$ORG_MOUNT_DIR/" && chmod 0644 "$ORG_MOUNT_DIR"/*.mjs "$ORG_MOUNT_DIR"/*.mts && chmod 0755 "$ORG_MOUNT_DIR" \
   || { rm -rf "$ORG_MOUNT_DIR"; die "cannot stage org-sim modules into $ORG_MOUNT_DIR"; }
 if blocked="$(first_untraversable "$ORG_MOUNT_DIR")"; then
   rm -rf "$ORG_MOUNT_DIR"
