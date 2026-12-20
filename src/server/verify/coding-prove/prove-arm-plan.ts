@@ -23,8 +23,9 @@ export type CounterSink = (name: string, delta?: number) => void
  *   the peer's `forgery_plane_render` (a read), `owner_baseline_reread` (an adopted entity's single owner read
  *   replayed), `control_first_anon`, `control_first_peer`, then `post_control_reread`;
  * - post-probe tenancy arms (`prove-causal-arm-broker.ts`): `owner_probe_readback` (the owner's view of the probe's
- *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses) and `after_read_replay`
- *   (the owner's bodiless `beforeRead` replayed after a write / delete probe).
+ *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses), `after_read_replay`
+ *   (the owner's bodiless `beforeRead` replayed after a write / delete probe) and `after_read_reread` (DJ-3: that
+ *   owner readback replayed once more after it, the persistence witness `afterAgain` of a write).
  */
 export type ArmDemandCode =
   | 'delete_anon_control'
@@ -40,6 +41,7 @@ export type ArmDemandCode =
   | 'prober_listing'
   | 'prober_source_read'
   | 'after_read_replay'
+  | 'after_read_reread'
 
 /** Where an arm sits relative to the probe on the host order. */
 export type ArmPlacement = 'pre_probe' | 'post_probe' | 'sandwich_replay'
