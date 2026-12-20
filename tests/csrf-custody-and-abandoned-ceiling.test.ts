@@ -144,7 +144,6 @@ function makeJar(): SessionJar {
 const ports = {
   decodeToken: (raw: string) => decodeURIComponent(raw),
   registerSecret: () => undefined,
-  emit: () => undefined,
 }
 
 function hop(jar: SessionJar, over: Partial<CsrfCarrierHop> = {}): CsrfCarrierHop {

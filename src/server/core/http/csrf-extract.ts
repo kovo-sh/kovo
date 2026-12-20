@@ -121,8 +121,8 @@ function firstCsrfMeta(
  * same classifier the receipt kernel's token-absence veto reads): the first canonical field (any input type, any opaque
  * value — a UUID `_csrf` included) wins over every generic carrier. The generic fallback is the first `type="hidden"`
  * field whose final name segment is exactly `token` (`form_token`, `formToken`) with a non-ordinal value. Other hidden
- * inputs of the same `<form>` (single-use nonces) are echoed structurally by the jar's same-form companion custody, not
- * guessed here by name.
+ * inputs of the same `<form>` (single-use nonces) ride a real-browser capture replay verbatim, never guessed here by
+ * name.
  */
 function firstHiddenCsrfField(tokens: readonly HtmlToken[]): CsrfFormFieldToken | null {
   let generic: CsrfFormFieldToken | null = null
