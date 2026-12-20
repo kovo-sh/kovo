@@ -129,6 +129,7 @@ import { type P0GateResult, p0DispatchGate } from './post-merge-p0-subsystem-loc
 import { type P0DeferRule, p0DeferPath, readP0DeferRules } from './post-merge-p0-defer-rules.mts'
 import { p0DeferRuleFor } from './post-merge-p0-chain-breaker.mts'
 import { type P0Chain, repoP0Brief, p0ChainLine, p0ChainOf } from './post-merge-p0-brief.mts'
+import { readProcessTable } from './merge-train-dispatch-owners.mts'
 import {
   type P0BranchProgress,
   type P0TrainPresence,
@@ -502,7 +503,14 @@ async function dispatchOne(
   try {
     record({ kind: 'p0_claimed', id: f.id, stream, pid: claimant.pid, reclaim, ts: nowIso() })
     const kernel = [f, ...all].some(x => isKernelFile(repo, x.file))
-    const brief = repoP0Brief(repo, f, { kernel, chain: chain.chain, members: all, stall })
+    const built = repoP0Brief(
+      repo,
+      f,
+      { kernel, chain: chain.chain, members: all, stall },
+      { processes: () => readProcessTable(), say: deps.say },
+    )
+    if (built.kind === 'escalate') return fail(`deliverable check: ${built.detail}`)
+    const { brief } = built
     const templateLint = lintWorkerBrief(brief.template)
     if (!templateLint.ok)
       return fail(`brief lint: ${templateLint.findings.map(x => `${x.id}@${x.line}`).join(',')}`)

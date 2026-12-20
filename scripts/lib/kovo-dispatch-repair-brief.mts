@@ -36,6 +36,8 @@ import {
 } from './merge-gate-phases.mts'
 import type { SessionVerdict } from './kovo-dispatch-review-commit.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
+import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
+import { briefFileOriginal, repairDeliverableCheck } from './repair-deliverable-check.mts'
 
 const require = createRequire(import.meta.url)
 
@@ -119,6 +121,34 @@ export function buildRepairPrompt({
     ...(touchesKernel ? ['', ...KERNEL_PARITY_CASE_BRIEF_LINES] : []),
     ...(autoSalvage ? ['', autoSalvageBrief(autoSalvage)] : []),
   ].join('\n')
+}
+
+/**
+ * The auto-repair brief as dispatched (kovo-dispatch-dag.mjs `repairMergeFailedRow` redispatch): any repair prompt
+ * (mechanical, bounded, opus-review, escalated) plus the stream's `## Deliverable Check` (repair-deliverable-check.mts):
+ * the job's own brief section verbatim, else the branch-path manifest over `main...agents/<stream>`. A cutover-shaped
+ * stream's repair without it is rejected by the dispatch brief lint on every attempt. `escalate`: no section buildable.
+ */
+export function autoRepairBrief(
+  prompt: string,
+  o: {
+    readonly stream: string
+    readonly branch: string
+    /** The job's own dispatched brief (plan job `promptFile`), null when the plan has no job for the row. */
+    readonly originalPromptFile: string | null
+    readonly repo: string
+    readonly say: (line: string) => void
+  },
+): { readonly kind: 'brief'; readonly text: string } | EscalateDecision {
+  const original = o.originalPromptFile
+  const check = repairDeliverableCheck({
+    stream: o.stream,
+    originals: () => (original ? [briefFileOriginal(original, `stream=${o.stream}`)] : []),
+    diff: { repo: o.repo, base: `refs/heads/${REPAIR_BASE_REF}`, head: `refs/heads/${o.branch}` },
+    tag: '[kovo-dispatch] AUTO_REPAIR',
+    say: o.say,
+  })
+  return check.kind === 'escalate' ? check : { kind: 'brief', text: `${prompt}${check.text}` }
 }
 
 /**
