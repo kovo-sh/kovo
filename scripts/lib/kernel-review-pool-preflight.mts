@@ -5,7 +5,8 @@
  * (post-land-pool-verifier `poolRemoteRun`: `pick --job worker-gate --exclude-node local`, the pick's lease held across
  * `remote-exec --base-ref <head>`), the same wire `runPoolFuzz` uses for the pre-round fuzz.
  *
- * The node's checkout has no `main`, so the gate's base is exported as `KOVO_GATE_BASE_REF=<base sha>` (the caller
+ * The node's checkout has no `main`, so the gate's base is exported as `KOVO_GATE_BASE_REF=<base sha>` (and
+ * `KOVO_CONTRACT_BASE`, overriding the job script's head-valued export; the caller
  * passes the merge-base the local `main` default resolved to). The gate child runs under `timeout -k` for the
  * caller's step budget. Verdict (`InfraVerdict<number>`, merge-infra-verdict `gateVerdict`):
  *   conclusive(rc): the gate ran to a verdict exit on a node (0 = green, 1 = red; WORKER_GATE_EXITS);
@@ -44,10 +45,15 @@ export interface PoolPreflightResult {
   readonly output: string
 }
 
-/** The node-side command: the gate under the caller's wall budget, against an explicit base sha. */
+/**
+ * The node-side command: the gate under the caller's wall budget, against an explicit base sha. `KOVO_CONTRACT_BASE`
+ * is pinned to the same base: the node's job script exports it as the review HEAD, and worker-gate prefers it for the
+ * contract-change / verdict-flip checks (base === HEAD would skip both).
+ */
 export function poolPreflightCommand(base: string, timeoutMs: number): string {
   const sec = Math.max(1, Math.ceil(timeoutMs / 1000))
-  return `KOVO_GATE_BASE_REF=${shellQuote(base)} timeout -k 10 ${sec} ${POOL_PREFLIGHT_GATE}`
+  const b = shellQuote(base)
+  return `KOVO_GATE_BASE_REF=${b} KOVO_CONTRACT_BASE=${b} timeout -k 10 ${sec} ${POOL_PREFLIGHT_GATE}`
 }
 
 /** Run the approval preflight on a pool node at `head` (see the module doc); never on this host. */

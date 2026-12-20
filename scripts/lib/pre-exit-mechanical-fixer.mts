@@ -8,7 +8,8 @@
  *      when that is safe (target free, no other tracked file references the old name, HEAD amendable); otherwise the
  *      exact rename is reported.
  *      A file the job brief's `## Deliverable Check` pins (a `must_exist` file / anchor, or an `exit_commands` argv
- *      argument) is never moved: the brief lives outside the repo, so `git grep` cannot see that reference.
+ *      argument) is never moved and yields no action: the brief lives outside the repo, so `git grep` cannot see that
+ *      reference, and a rename request would make the host deliverable gate fail.
  *   2. Summaries of the worktree's own `check-unwired.ts --json` and `check-contract-change.ts --json` (exact unwired
  *      export keys / missing `Contract-change:` IDs) plus a focused micro-repair brief for the caller.
  *
@@ -179,8 +180,6 @@ export function deliverablePinnedPaths(brief: string): ReadonlySet<string> {
   return pinned
 }
 
-const PINNED_REASON = "pinned by the brief's Deliverable Check"
-
 function renameTicketTests(
   wt: string,
   base: string,
@@ -188,14 +187,13 @@ function renameTicketTests(
 ): PreExitMechAction[] {
   const actions: PreExitMechAction[] = []
   for (const from of addedFiles(wt, base, 'tests/').filter(f => TEST_FILE_RE.test(f))) {
+    // A Deliverable-Check-pinned test keeps its name: no action, so no repair line can ask for a rename the
+    // host deliverable gate would then fail as DELIVERABLE_MISSING.
+    if (pinned.has(from)) continue
     const to = ticketTestRename(from)
     if (!to) continue
     const needed = (reason: string) =>
       actions.push({ kind: 'test_rename_needed', from, to, reason })
-    if (pinned.has(from)) {
-      needed(PINNED_REASON)
-      continue
-    }
     if (ticketPrefixOf(basename(to))) {
       needed(
         `renamed basename ${basename(to)} still carries a ticket prefix; pick a contract/domain name`,
