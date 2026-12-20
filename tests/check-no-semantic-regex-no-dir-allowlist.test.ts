@@ -68,6 +68,7 @@ test('no directory-prefix waiver is exported and the allowlist holds exact .ts f
   assert.equal(isSyntacticAllowlisted('protocol/codecs/new-codec.ts'), false)
   assert.equal(isSyntacticAllowlisted('core/http/auth-custody-facts.ts'), true)
   assert.equal(isSyntacticAllowlisted('core/http/credential-headers.ts'), true)
+  assert.equal(isSyntacticAllowlisted('core/http/auth-denial-codes.ts'), true)
 })
 
 test('a tagged semantic regex under core/ or protocol/codecs/ is still a hit (tag ignored outside exact files)', () => {
@@ -111,6 +112,80 @@ test('real process clean twin: the same tagged sources in the exact allowlisted 
     {
       'src/server/core/http/credential-headers.ts': TAGGED_SEMANTIC_WORDLIST,
       'src/server/core/http/auth-custody-facts.ts': TAGGED_SEMANTIC_REGEX,
+    },
+    root => {
+      const { status, output } = runGate(root)
+      assert.equal(status, 0, output)
+      assert.match(output, /PASS/)
+    },
+  )
+})
+
+// DJ-BL5-S1: laundering shapes that hid prose matchers from the AST scan.
+const LETTER_CLASS_REGEX = 'export const R = /unauthori[z]ed|forbidd[e]n/\n'
+const CODE_TABLE = [
+  '// @syntactic-regex: wire-grammar',
+  'export const T = Object.freeze({ UNAUTHORIZED: 1, FORBIDDEN: 2, PERMISSION_DENIED: 3, SESSION_EXPIRED: 4 })',
+  '',
+].join('\n')
+const WIRE_GRAMMAR = 'export const NEXT_ACTION_ID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{2})?$/i\n'
+
+const invariantsOf = (source: string, rel = 'core/http/new-matcher.ts') =>
+  scanSemanticSource(source, { rel }).hits.map(h => h.invariant)
+
+test('letter classes, escapes, and UPPER_SNAKE code tables are hits; wire grammar is not', () => {
+  assert.deepEqual(invariantsOf(LETTER_CLASS_REGEX), ['NO-SEMANTIC-REGEX'])
+  assert.deepEqual(invariantsOf('const R = /[Aa]dmin|[Oo]wner/\n'), ['NO-SEMANTIC-REGEX'])
+  assert.deepEqual(invariantsOf('const R = new RegExp("forbidd\\x65n|ses\\u0073ion")\n'), [
+    'NO-SEMANTIC-REGEX',
+  ])
+  assert.deepEqual(invariantsOf(CODE_TABLE), ['NO-SEMANTIC-WORDLIST-MATCHER'])
+  assert.deepEqual(invariantsOf(WIRE_GRAMMAR), [])
+  // Clean twin: the tagged code table inside its exact allowlisted file is exempt.
+  assert.deepEqual(invariantsOf(CODE_TABLE, 'core/http/auth-denial-codes.ts'), [])
+  // Clean twin: an UPPER_SNAKE table with no semantic vocabulary is no word list.
+  assert.deepEqual(
+    invariantsOf('const T = { NOT_FOUND: 1, BAD_REQUEST: 2, PARSE_ERROR: 3, TIMEOUT: 4 }\n'),
+    [],
+  )
+})
+
+test('RegExp aliases / parens, any split delimiter, and exported regex-source strings are hits', () => {
+  assert.deepEqual(invariantsOf('const R = RegExp\nexport const X = new R("admin|owner")\n'), [
+    'NO-SEMANTIC-REGEX',
+  ])
+  assert.deepEqual(invariantsOf('export const X = new (globalThis.RegExp)("tenant|workspace")\n'), [
+    'NO-SEMANTIC-REGEX',
+  ])
+  assert.deepEqual(invariantsOf("export const W = 'admin/owner/tenant/role'.split('/')\n"), [
+    'NO-SEMANTIC-WORDLIST-MATCHER',
+  ])
+  assert.deepEqual(invariantsOf("export const SRC = 'admin|owner'\n"), ['NO-SEMANTIC-REGEX'])
+  // Clean twins: prose (whitespace) and a non-exported or vocabulary-free alternation are not regex sources.
+  assert.deepEqual(invariantsOf("export const MSG = 'Ask an admin | owner to grant access'\n"), [])
+  assert.deepEqual(invariantsOf("export const SRC = 'json|xml|yaml'\n"), [])
+})
+
+test('real process: letter-class regex and code table outside the allowlist fail; wire grammar passes', () => {
+  withFixtureRepo(
+    {
+      'src/server/core/http/new-matcher.ts': LETTER_CLASS_REGEX,
+      'src/server/protocol/codecs/new-codes.ts': CODE_TABLE,
+    },
+    root => {
+      const { status, output } = runGate(root)
+      assert.equal(status, 1, output)
+      assert.match(output, /src\/server\/core\/http\/new-matcher\.ts:\d+ \[NO-SEMANTIC-REGEX\]/)
+      assert.match(
+        output,
+        /src\/server\/protocol\/codecs\/new-codes\.ts:\d+ \[NO-SEMANTIC-WORDLIST-MATCHER\]/,
+      )
+    },
+  )
+  withFixtureRepo(
+    {
+      'src/server/core/http/next-flight.ts': WIRE_GRAMMAR,
+      'src/server/core/http/auth-denial-codes.ts': CODE_TABLE,
     },
     root => {
       const { status, output } = runGate(root)

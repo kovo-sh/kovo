@@ -8,6 +8,7 @@
     "files": [
       "src/server/composite-receipt.ts",
       "src/server/core/http/next-flight.ts",
+      "src/server/core/http/auth-denial-codes.ts",
       "src/server/kernel/invariants/victim-setup-idor.ts",
       "src/server/kernel/support/typed-outcome.ts",
       "src/server/protocol/codecs/jsonrpc-ws.ts",

@@ -15,6 +15,7 @@ import {
   type SynthPolicy,
 } from './policies.ts'
 import { exercisedKeys, mutateToolCalls } from './schema-synth.ts'
+import { isRepoMapReconRequest, repoMapReconCalls } from './repo-map-recon-reply.ts'
 import {
   encodeShellCalls,
   shellManifest,
@@ -454,6 +455,19 @@ export async function createSynthLlmServer(
       }
       if (!view.stream) return sendJson(res, 200, responsesJson(ping))
       await writeSseReply(res, ping, undefined, { sleep })
+      return
+    }
+    if (shellTool && isRepoMapReconRequest(body)) {
+      // The Turn-0 repo-map recon is answered outside the case policy (`repo-map-recon-reply.ts`).
+      const recon: WireReply = {
+        responseId: `resp_recon_${++st.seq}`,
+        model,
+        text: '',
+        calls: prepareCalls(repoMapReconCalls(wireView, shellTool), st.seq),
+        usage,
+      }
+      if (!view.stream) return sendJson(res, 200, responsesJson(recon))
+      await writeSseReply(res, recon, undefined, { sleep })
       return
     }
     observeRequest(st, view, raw)

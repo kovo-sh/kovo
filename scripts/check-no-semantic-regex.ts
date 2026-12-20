@@ -12,8 +12,12 @@
  *     resolved through same-file `const` initializers (bounded depth) so building the pattern elsewhere in the
  *     file does not launder it.
  *   - `NO-SEMANTIC-WORDLIST-MATCHER` (anti-laundering) — an array literal (incl. `new Set([...])` /
- *     `new Map([...])` bodies) holding >= 4 string literals, or a `'a b c d'.split(...)` string, whose words
- *     carry >= 3 distinct lexicon stems (`CATEGORY_TOKENS`, `AUTH_CHECK_TOKENS`, ...).
+ *     `new Map([...])` bodies) holding >= 4 string literals, an object literal with >= 4 `UPPER_SNAKE` keys
+ *     (`{ UNAUTHORIZED: 1, PERMISSION_DENIED: 2, ... }`), or a split string (any non-identifier delimiter), whose
+ *     words carry >= 3 distinct lexicon stems (`CATEGORY_TOKENS`, `AUTH_CHECK_TOKENS`, ...).
+ *   - Laundering closures for rule 1: `\x` / `\u` escapes decode and single-letter classes (`[e]`) collapse before
+ *     the stem search; `RegExp` reached through parens, casts, or a same-file `const` alias still counts; an exported
+ *     regex-source string (`export const X = 'admin|owner'`: alternation, no whitespace) counts at its declaration.
  *   - `MONOTONIC-RATCHET` — per-file, per-rule counts are compared against `scripts/semantic-regex-ratchet.json`:
  *     a file absent from the ratchet must have 0 violations; a count above its baseline fails. Decreases pass
  *     (lower the baseline with `--update-baseline`).
@@ -42,6 +46,7 @@ import { listRepoTree, readRepoTreeFile } from './lib/fast-test-repo-snapshot.mt
 import { comparePooledRuleCounts, loadLiveShimPooling, loadRepoMoveLedger, pooledGroupLabel } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
+import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
 
 export type SemanticRuleId = 'NO-SEMANTIC-REGEX' | 'NO-SEMANTIC-WORDLIST-MATCHER'
 export type SemanticInvariantId = SemanticRuleId | 'MONOTONIC-RATCHET' | 'TOMBSTONE'
@@ -73,6 +78,8 @@ export const SYNTACTIC_ALLOWLIST_FILES: ReadonlySet<string> = new Set([
   // Wave BL-4: tracked wire-token sets (RFC 6749 / OIDC `error` codes; non-credential shaping header names).
   'core/http/auth-custody-facts.ts',
   'core/http/credential-headers.ts',
+  // DJ-BL5-S1: exact structured auth-denial wire codes (`UNAUTHORIZED`, `PERMISSION_DENIED`), whole-string lookup only.
+  'core/http/auth-denial-codes.ts',
 ])
 
 export const MIN_REGEX_STEMS = 2
@@ -121,14 +128,24 @@ export interface SemanticCheckReport {
 // Stem extraction
 // ---------------------------------------------------------------------------------------------------------------
 
+/** `\xHH` / `\uHHHH` / `\u{H..}` escapes decoded to the letters they spell (an escape never splits a word). */
+function decodeCharEscapes(source: string): string {
+  return source.replace(/\\(?:x([0-9A-Fa-f]{2})|u\{([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4}))/g, (m, x?: string, ub?: string, u?: string) => {
+    const code = Number.parseInt(x ?? ub ?? u ?? '', 16)
+    return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : m
+  })
+}
+
 /**
- * Normalizes regex source so syntax cannot split a word: group openers / closers vanish (`adm(?:in)` -> `admin`),
- * two-case single-letter classes collapse (`[Aa]dmin` -> `admin`), escapes (`\b`, `\s`, `\w`, ...) become separators.
+ * Normalizes regex source so syntax cannot split a word: `\x` / `\u` escapes decode (`forbidd\x65n` -> `forbidden`),
+ * group openers / closers vanish (`adm(?:in)` -> `admin`), a single-letter class collapses (`[e]`, `[Aa]` -> the
+ * letter), and escapes (`\b`, `\s`, `\w`, ...) become separators. Deferred: multi-letter classes (`[sz]`) stay word
+ * breaks until their two pre-existing hits (one in a hard-fenced kernel file) are deleted; the ratchet cannot rise.
  */
 function normalizeRegexSource(source: string): string {
-  return source
+  return decodeCharEscapes(source)
     .replace(/\\[bBdDsSwWnrtfv]/g, ' ')
-    .replace(/\[([A-Za-z])([A-Za-z])\]/g, (m, a: string, b: string) => (a.toLowerCase() === b.toLowerCase() ? a : m))
+    .replace(/\[([A-Za-z]+)\]/g, (m, letters: string) => (new Set(letters.toLowerCase()).size === 1 ? letters[0]! : m))
     .replace(/\(\?(?:[:=!]|<[=!]|<[A-Za-z_]\w*>)?/g, '')
     .replace(/[()]/g, '')
     .replace(/\\(.)/g, '$1')
@@ -168,9 +185,16 @@ function syntacticTagOf(lines: readonly string[], line0: number): string | null 
   return null
 }
 
-const isRegExpCallee = (expr: ts.Expression): boolean =>
-  (ts.isIdentifier(expr) && expr.text === 'RegExp') ||
-  (ts.isPropertyAccessExpression(expr) && expr.name.text === 'RegExp' && ts.isIdentifier(expr.expression) && /^(?:globalThis|window|global)$/.test(expr.expression.text))
+/** `RegExp`, `globalThis.RegExp` (any parens / casts), or a same-file `const` alias of either (bounded depth). */
+function isRegExpCallee(expr: ts.Expression, consts: ReadonlyMap<string, ts.Expression>, depth = 0): boolean {
+  const e = unwrapExpression(expr)
+  if (ts.isIdentifier(e)) {
+    if (e.text === 'RegExp') return true
+    const init = consts.get(e.text)
+    return init !== undefined && depth < MAX_CONST_RESOLVE_DEPTH && isRegExpCallee(init, consts, depth + 1)
+  }
+  return ts.isPropertyAccessExpression(e) && e.name.text === 'RegExp' && ts.isIdentifier(unwrapExpression(e.expression))
+}
 
 function stringLikeText(node: ts.Node): string | null {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
@@ -210,7 +234,18 @@ function collectConsts(sf: ts.SourceFile): Map<string, ts.Expression> {
   return consts
 }
 
-/** Words of a string-literal word list (array elements, or a `'a b c'.split(...)` receiver). */
+/** Non-identifier delimiter of a split word list (`'a/b/c'.split('/')`, `'a b'.split(' ')`): any delimiter is honoured. */
+const NON_IDENT_CHUNK_RE = /[^A-Za-z0-9_$]+/
+/** `UPPER_SNAKE` property name of a keyed code table (`{ UNAUTHORIZED: 1, PERMISSION_DENIED: 2 }`). */
+const UPPER_SNAKE_KEY_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/
+
+function propertyKeyText(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) return name.text
+  if (ts.isComputedPropertyName(name)) return stringLikeText(name.expression)
+  return null
+}
+
+/** Words of a string-literal word list (array elements, `UPPER_SNAKE` object-table keys, or a split string receiver). */
 function wordlistStrings(node: ts.Node): string[] | null {
   if (ts.isArrayLiteralExpression(node)) {
     const strings: string[] = []
@@ -221,13 +256,43 @@ function wordlistStrings(node: ts.Node): string[] | null {
     }
     return strings.length >= MIN_WORDLIST_STRINGS ? strings : null
   }
+  if (ts.isObjectLiteralExpression(node)) {
+    // A keyed table (`Object.freeze({ UNAUTHORIZED: 'x', FORBIDDEN: 'y', ... })`) is a word list over its keys.
+    const keys: string[] = []
+    for (const prop of node.properties) {
+      if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue
+      const key = propertyKeyText(prop.name)
+      if (key !== null && UPPER_SNAKE_KEY_RE.test(key)) keys.push(key)
+    }
+    return keys.length >= MIN_WORDLIST_STRINGS ? keys : null
+  }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'split') {
     const s = stringLikeText(node.expression.expression)
     if (s === null) return null
-    const parts = s.split(/[\s,|;]+/).filter(Boolean)
+    const parts = s.split(NON_IDENT_CHUNK_RE).filter(Boolean)
     return parts.length >= MIN_WORDLIST_STRINGS ? parts : null
   }
   return null
+}
+
+/** Regex-source text: an alternation with no raw whitespace (`'admin|owner'`), never prose. */
+const isRegexSourceText = (text: string): boolean => text.includes('|') && !/\s/.test(text)
+
+/** Pattern text of an exported string-like `const` (literal / template / `+` concat), else `null`. */
+function exportedSourceText(
+  node: ts.VariableStatement,
+  decl: ts.VariableDeclaration,
+  consts: ReadonlyMap<string, ts.Expression>,
+): string | null {
+  const exported = node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) === true
+  if (!exported || (node.declarationList.flags & ts.NodeFlags.Const) === 0 || !decl.initializer) return null
+  const init = unwrapExpression(decl.initializer)
+  const stringLike = ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init) || ts.isTemplateExpression(init)
+  if (!stringLike && !ts.isBinaryExpression(init)) return null
+  const parts: string[] = []
+  collectPatternText(init, consts, 0, parts)
+  const text = parts.join('')
+  return isRegexSourceText(text) ? text : null
 }
 
 export interface ScanOptions {
@@ -273,14 +338,20 @@ export function scanSemanticSource(source: string, opts: ScanOptions): { hits: S
       const body = node.text.slice(1, node.text.lastIndexOf('/'))
       const stems = regexSemanticStems(body)
       if (stems.length >= MIN_REGEX_STEMS) report('NO-SEMANTIC-REGEX', node, stems, 'regex literal')
-    } else if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && isRegExpCallee(node.expression)) {
+    } else if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && isRegExpCallee(node.expression, (consts ??= collectConsts(sf)))) {
       const arg = node.arguments?.[0]
       if (arg) {
-        consts ??= collectConsts(sf)
         const parts: string[] = []
         collectPatternText(arg, consts, 0, parts)
         const stems = regexSemanticStems(parts.join(' '))
         if (stems.length >= MIN_REGEX_STEMS) report('NO-SEMANTIC-REGEX', node, stems, 'RegExp(...) construction')
+      }
+    } else if (ts.isVariableStatement(node)) {
+      // An exported regex-source string (`export const X = 'admin|owner'`) launders a pattern across files.
+      for (const decl of node.declarationList.declarations) {
+        const text = exportedSourceText(node, decl, (consts ??= collectConsts(sf)))
+        const stems = text === null ? [] : regexSemanticStems(text)
+        if (stems.length >= MIN_REGEX_STEMS) report('NO-SEMANTIC-REGEX', decl, stems, 'exported regex-source string')
       }
     } else {
       const words = wordlistStrings(node)
