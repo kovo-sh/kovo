@@ -344,6 +344,39 @@ export type PersonaLifecycle = (typeof personaLifecycles)[number]
 /** Omitted on create = `shared`; omitted on update = keep the stored lifecycle. */
 export const personaLifecycleSchema = z.enum(personaLifecycles).optional()
 
+/**
+ * Persona custody policy (vault `.lifecycle` sidecar v2): which proof lane may sign in as the persona. `recon_only`
+ * accounts feed navigation/recon and never a prove round; `prove_lane` accounts are the prove rounds' actors;
+ * `round_disposable_pool` is a `round_owned_disposable` pool account; `shared_any` (every v1 / sidecar-less persona)
+ * may serve any lane. A recon and a prove persona sharing one `tenantRef` fail preflight closed
+ * (`PERSONA_CUSTODY_TENANT_COLLISION`): a recon write would otherwise land inside the prove lane's tenant.
+ */
+export const personaCustodyPolicies = ['recon_only', 'prove_lane', 'round_disposable_pool', 'shared_any'] as const
+export type PersonaCustodyPolicy = (typeof personaCustodyPolicies)[number]
+
+/** The custody a lifecycle implies when no explicit policy was declared (a pool persona is pool custody). */
+export function custodyPolicyOfLifecycle(lifecycle: PersonaLifecycle): PersonaCustodyPolicy {
+  switch (lifecycle) {
+    case 'shared':
+      return 'shared_any'
+    case 'round_owned_disposable':
+      return 'round_disposable_pool'
+    default: {
+      const never: never = lifecycle
+      throw new Error(`unknown persona lifecycle: ${String(never)}`)
+    }
+  }
+}
+
+/**
+ * Where a persona's tenant came from: the operator's typed `tenantRef` (`declared`), a tenant parsed out of the
+ * free-text role label (`label_fallback`, counted by its caller's `onLabelFallback`), or none (`unscoped`).
+ */
+export type PersonaTenancyScope =
+  | { readonly kind: 'declared'; readonly tenant: string }
+  | { readonly kind: 'label_fallback'; readonly tenant: string }
+  | { readonly kind: 'unscoped' }
+
 export const createPersona = z
   .object({
     requestId: id,

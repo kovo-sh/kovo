@@ -4,13 +4,15 @@
  * DEL-LEGACY W2A-2: relocated from the retired live tenancy verifier (`verify/inline/live-tenancy-verifier-shared.ts`)
  * so the live seam's `host-tenancy-helpers.ts` keeps one authoritative persona-directory / own-scope builder.
  */
+import type { PersonaTenancyScope } from '../../../../domain/persona.ts'
 import type { ResolvedPersona } from '../../../boundary/custody/vault.ts'
 import { rankRole } from '../../../core/auth/persona-rank.ts'
 import { isRealTenant } from '../../../core/auth/unauthenticated-persona.ts'
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import type { RecordedRequestExchange } from '../../../core/ports/recorded-exchange.ts'
 import { resolvePersonaIdentity } from '../../../oracle-invariants.ts'
-import { classifyPersonaMetadata } from '../../../persona-privilege.ts'
+import { personaTenancyScopeOf } from '../../../persona-privilege.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import type { BaselineOwnScopeOf } from '../../inline/live-tenancy-baseline-helpers.ts'
 import { personaCredentialFingerprint } from '../../inline/live-dynamic-role-premises.ts'
 
@@ -22,6 +24,8 @@ export interface HostPersonaIdentity {
   readonly canaryMarkers: readonly string[]
   readonly email: string
   readonly credentialFingerprint: string
+  /** Where `tenant` came from (`declared` tenantRef vs a role-label `label_fallback`). */
+  readonly tenancyScope: PersonaTenancyScope
 }
 export { HOST_MARKER_RE } from '../../../../domain/seed-recipe.ts'
 const norm = (s: string | null | undefined): string =>
@@ -41,19 +45,27 @@ function resolveHostRole(p: ResolvedPersona): { role: string | null; roleRank: n
   return role ? { role, roleRank: rankRole(role) } : { role: null, roleRank: -1 }
 }
 
+/**
+ * Host identity per vault persona (keyed by grant key and handle). Every persona whose tenant rests on role-label text
+ * rather than a typed `tenantRef` is reported once to `onLabelFallback`.
+ */
 export function buildPersonaDirectory(
   personas: ReadonlyMap<string, ResolvedPersona>,
+  onLabelFallback: (handle: string) => void,
 ): Map<string, HostPersonaIdentity> {
   const map = new Map<string, HostPersonaIdentity>()
   for (const [key, p] of personas) {
-    const cls = classifyPersonaMetadata({
-      handle: p.handle,
-      roleLabel: p.roleLabel,
-      privilege: p.privilege ?? null,
-      tenantRef: p.tenantRef ?? null,
-    })
-    const rawTenant = norm(p.tenantRef) || norm(cls.tenants[0])
-    const tenant = isRealTenant(rawTenant) ? rawTenant : null
+    const tenancyScope = personaTenancyScopeOf(
+      {
+        handle: p.handle,
+        roleLabel: p.roleLabel,
+        privilege: p.privilege ?? null,
+        tenantRef: p.tenantRef ?? null,
+      },
+      onLabelFallback,
+    )
+    const tenant =
+      tenancyScope.kind !== 'unscoped' && isRealTenant(tenancyScope.tenant) ? tenancyScope.tenant : null
     const { role, roleRank } = resolveHostRole(p)
     const canaryMarkers = (p.canaryMarkers ?? []).map(c => c.trim()).filter(c => c.length > 0)
     const entry: HostPersonaIdentity = {
@@ -64,6 +76,7 @@ export function buildPersonaDirectory(
       canaryMarkers,
       email: norm(p.loginConfig?.email),
       credentialFingerprint: personaCredentialFingerprint(p),
+      tenancyScope,
     }
     map.set(norm(key), entry).set(norm(p.handle), entry)
   }
@@ -143,9 +156,54 @@ export const ownScopeOfRecorded = (
 ): BaselineOwnScopeOf =>
   buildOwnScopes(
     personas,
-    buildPersonaDirectory(personas),
+    // Rebuilt per recorded exchange: the run counts label fallbacks once, on its grant seed ledger.
+    buildPersonaDirectory(personas, () => {}),
     recorded.map(ex => ({
       persona: ex.persona ?? null,
       requestHeaders: ex.requestHeaders ?? null,
     })),
   )
+
+/** Preflight refusal: a `recon_only` and a `prove_lane` persona share one tenant (`PersonaCustodyPolicy`). */
+export class PersonaCustodyTenantCollision extends Error {
+  readonly code = 'PERSONA_CUSTODY_TENANT_COLLISION'
+  readonly tenant: string
+  readonly reconPersonas: readonly string[]
+  readonly provePersonas: readonly string[]
+  constructor(tenant: string, reconPersonas: readonly string[], provePersonas: readonly string[]) {
+    super(
+      `PERSONA_CUSTODY_TENANT_COLLISION: tenantRef ${JSON.stringify(tenant)} is shared by recon_only ` +
+        `persona(s) ${reconPersonas.join(', ')} and prove_lane persona(s) ${provePersonas.join(', ')}; ` +
+        'give the recon lane its own tenant.',
+    )
+    this.name = 'PersonaCustodyTenantCollision'
+    this.tenant = tenant
+    this.reconPersonas = reconPersonas
+    this.provePersonas = provePersonas
+  }
+}
+
+/**
+ * The run's ONE credentialed persona roster: the grant's personas (the broker's credential authority) plus the seam's
+ * credentialed principal ids, the anonymous persona (any alias) excluded, sorted. Fails closed with
+ * `PERSONA_CUSTODY_TENANT_COLLISION` when a `recon_only` and a `prove_lane` grant persona declare the same tenantRef.
+ */
+export function rosterPersonasOf(
+  grantPersonas: ReadonlyMap<string, ResolvedPersona> | undefined,
+  principalIds: Iterable<string>,
+): string[] {
+  const recon = new Map<string, string[]>()
+  const prove = new Map<string, string[]>()
+  for (const [id, p] of grantPersonas ?? []) {
+    const tenant = norm(p.tenantRef)
+    if (!tenant) continue
+    const lane = p.custody === 'recon_only' ? recon : p.custody === 'prove_lane' ? prove : null
+    if (lane) lane.set(tenant, [...(lane.get(tenant) ?? []), id])
+  }
+  for (const [tenant, reconIds] of recon) {
+    const proveIds = prove.get(tenant)
+    if (proveIds) throw new PersonaCustodyTenantCollision(tenant, reconIds, proveIds)
+  }
+  const ids = new Set<string>([...(grantPersonas?.keys() ?? []), ...principalIds])
+  return [...ids].filter(id => canonicalPersonaId(id) !== ANONYMOUS_PERSONA).sort()
+}
