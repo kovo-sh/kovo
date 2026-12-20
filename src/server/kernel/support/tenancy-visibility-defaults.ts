@@ -402,6 +402,8 @@ export const credNames = (f: FactExchange): string =>
  * credentials differ from both) replayed the probe's exact safe read (same non-credential headers, same body, same
  * credential header names) and got `403` / not-found, never `401`; and the same credentials then got an authenticated
  * 2xx (the session was alive past the denial, so the denial was no dead-session / anti-forgery artifact).
+ * DJ-WIRE-ANCHOR F1: the outsider holds the prober's exact non-empty host-attested role (a lower-role principal's
+ * refusal is its role's, never evidence that the prober's role is outside the audience).
  * DRV-002: the browser-ambient plane (`Origin`, `Referer`, anti-forgery tokens, fetch metadata) of a safe read may
  * differ from the probe's (a seeded browser session vs a lab-IdP sign-in), provided that liveness 2xx carried the
  * denial's exact ambient plane: the same ambient headers were served, so they did not cause the denial.
@@ -423,6 +425,8 @@ export function liveOutsiderDenials(
       ![w.vt, w.at].includes(ot) &&
       op.length > 0 &&
       ![w.vp, w.ap].includes(op) &&
+      normStr(f.role).length > 0 &&
+      normStr(f.role) === normStr(probe.role) &&
       cred(f) !== '[]' &&
       ![cred(probe), cred(anchor)].includes(cred(f)) &&
       credNames(f) === credNames(probe) &&
