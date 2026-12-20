@@ -159,7 +159,12 @@ describe('factor_removal never confirms from a jar login consequence (@kernel)',
 describe('cross-op guard settlement gap text', () => {
   it('teaches only the same-op wrongFactor twin, never the jar login consequence', () => {
     assert.ok(CROSS_OP_FACTOR_GUARD_GAP.includes('wrongFactor'))
-    for (const role of ['loginCheckBefore', 'blockedReadBefore', 'loginCheckAfter', 'elevatedReadAfter'])
+    for (const role of [
+      'loginCheckBefore',
+      'blockedReadBefore',
+      'loginCheckAfter',
+      'elevatedReadAfter',
+    ])
       assert.ok(!CROSS_OP_FACTOR_GUARD_GAP.includes(role), role)
   })
 })
