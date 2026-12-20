@@ -16,10 +16,10 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { INFRA_FAULT_EXIT, childVerdict, gateVerdict } from './lib/merge-infra-verdict.mts'
+import { resolveLiftBaseline } from './lib/smoke-agentic-accounting.ts'
 import {
   emptyCell,
   planTierOne,
-  resolveLiftBaseline,
   runLiftCellTwice,
   runRealisticCell,
   runTrapCell,
@@ -54,22 +54,19 @@ export {
   conversionOf,
   countCrashes,
   hasSnapshot,
-  isTrapBudgetStop,
-  planTierOne,
   preservedSiteIds,
   readJson,
-  realisticCellError,
   resolveLiftBaseline,
+} from './lib/smoke-agentic-accounting.ts'
+export type { CellAccounting, CellAccountingInput, ResolvedLiftBaseline } from './lib/smoke-agentic-accounting.ts'
+export {
+  isTrapBudgetStop,
+  planTierOne,
+  realisticCellError,
   runLiftCellTwice,
   trapCellError,
 } from './lib/smoke-agentic-cells.ts'
-export type {
-  CellAccounting,
-  CellAccountingInput,
-  LiftRunOutcome,
-  ResolvedLiftBaseline,
-  TrapCellOutcome,
-} from './lib/smoke-agentic-cells.ts'
+export type { LiftRunOutcome, TrapCellOutcome } from './lib/smoke-agentic-cells.ts'
 export {
   deterministicRotationIndex,
   evaluateArchetype,
