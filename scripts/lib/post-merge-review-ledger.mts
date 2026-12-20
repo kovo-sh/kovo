@@ -286,8 +286,10 @@ export interface P0GroupedRecord {
   lead: string
   stream: string
   /**
-   * Dispatcher pid of the lead dispatch whose brief named this member. The grouping binds only while the lead's
-   * folded owner is that dispatch (`groupBoundToLead`); null = a pre-binding legacy row, never trusted.
+   * Dispatcher pid of the lead dispatch whose brief named this member, or of the lead's live fix-forward this member
+   * folded behind (same `Revert-of:` landing + file, post-merge-p0-group.mts `foldLeadPid`; released for its own
+   * dispatch once the lead closes without it). The grouping binds only while the lead's folded owner is that dispatch
+   * (`groupBoundToLead`); null = a pre-binding legacy row, never trusted.
    */
   leadPid: number | null
   ts: string
