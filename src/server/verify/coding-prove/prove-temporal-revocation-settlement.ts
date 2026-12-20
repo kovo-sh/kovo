@@ -335,9 +335,12 @@ export function settleTemporalSameSurface(
   // DJ-SSM S3: an account-scoped revocation of a shared run persona is a host gap, never kernel evidence.
   // A revocation addressing a shared persona's attested own principal is `shared`, whatever wire echoed that id earlier.
   const revocation = arms.get('revocationEvent')!
-  const addressesShared = revocationAddressesSharedPrincipal(core, revocation)
+  // Asked only for an account-scoped kind (`temporalSubjectCustodyOf` reads provenance), once per settlement.
+  let addressesShared: boolean | undefined
   const subject = temporalSubjectCustodyOf(revocationKind, arms, p =>
-    addressesShared ? { kind: 'shared' } : personaProvenanceOf(core, state, revocation, p),
+    (addressesShared ??= revocationAddressesSharedPrincipal(core, revocation))
+      ? { kind: 'shared' }
+      : personaProvenanceOf(core, state, revocation, p),
   )
   if (subject.kind === 'refused') return reject(subject.code, subject.hint)
   const unrecorded = [...arms.values()].filter(a => factLog.getExchange(a.exchangeId) === undefined)
