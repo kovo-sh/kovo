@@ -1,6 +1,6 @@
 /**
  * DJ-5 S4 merge-gate recall ratchet + live-LLM fence:
- *  - `runPreEnqueueRecallRatchet` runs this repo's real base-pinned `$0` graders (Tier 2 replay + gauntlet smoke) with
+ *  - `runPreEnqueueRecallRatchet` runs this repo's real base-pinned `$0` grader (Tier 2 replay) with
  *    no provider credentials reachable, and fails / stays inconclusive / skips exactly as the gate needs (loopback
  *    stub graders in a scratch git repo: a candidate rewriting its grader is still graded by the base's copy);
  *  - the static invariant and the Deliverable Check `exit_commands` lint reject live-LLM evals and pass the `$0` ones.
@@ -67,11 +67,7 @@ test('the real base-pinned $0 graders pass on this tree, offline and inside the 
   const r = runPreEnqueueRecallRatchet({ repoRoot: REPO, base: sha, env: offlineEnv() })
   assert.equal(r.kind, 'conclusive', JSON.stringify(r))
   assert.ok(r.kind === 'conclusive')
-  assert.deepEqual(
-    { ok: r.value.ok, tier2: r.value.tier2ReplayOk, smoke: r.value.gauntletSmokeOk },
-    { ok: true, tier2: true, smoke: true },
-    r.value.detail,
-  )
+  assert.equal(r.value.ok, true, r.value.detail)
   assert.ok(r.value.elapsedMs < RECALL_RATCHET_BUDGET_MS, `${r.value.elapsedMs}ms`)
 })
 
@@ -80,13 +76,11 @@ test('a failing base grader fails closed even when the candidate rewrites it to 
   write(wt, 'scripts/eval-tier2-judged-replay.mts', PASS) // the branch's own copy is never the grader
   const r = runPreEnqueueRecallRatchet({ repoRoot: wt, base: sha, env: offlineEnv() })
   assert.ok(r.kind === 'conclusive' && !r.value.ok, JSON.stringify(r))
-  assert.equal(r.value.tier2ReplayOk, false)
-  assert.equal(r.value.gauntletSmokeOk, true)
   assert.match(r.value.detail, /eval-tier2-judged-replay\.mts@\w{12} --json -> exit 1\n.*FP=1/)
 })
 
 test('the tree gate: src change fails typed `static`, non-src diff never spawns, a hang is inconclusive', () => {
-  const { wt, sha } = stubRepo('gate', { tier2: PASS, smoke: FAIL })
+  const { wt, sha } = stubRepo('gate', { tier2: FAIL, smoke: PASS })
   const lines: string[] = []
   const deps = { env: offlineEnv(), log: (l: string) => lines.push(l) }
   const fail = recallRatchetFailure(wt, { main: sha, changedFiles: ['src/app.ts'] }, deps)
@@ -94,9 +88,9 @@ test('the tree gate: src change fails typed `static`, non-src diff never spawns,
   assert.equal(fail.value.reason, 'static')
   assert.match(
     fail.value.firstError,
-    /^PRE_ENQUEUE_RECALL_RATCHET FAIL: node scripts\/flash-gauntlet\.mts@/,
+    /^PRE_ENQUEUE_RECALL_RATCHET FAIL: node scripts\/eval-tier2-judged-replay\.mts@/,
   )
-  assert.match(lines[0] ?? '', /status=fail tier2_replay=pass gauntlet_smoke=fail/)
+  assert.match(lines[0] ?? '', /status=fail$/)
 
   const spawn = () => assert.fail('a diff outside src must not spawn a grader')
   const skip = recallRatchetFailure(
@@ -114,6 +108,19 @@ test('the tree gate: src change fails typed `static`, non-src diff never spawns,
     budgetMs: 1500,
   })
   assert.equal(r.kind, 'inconclusive', JSON.stringify(r))
+})
+
+test('pmr-6e26c7032034: a gauntlet smoke setup fault (exit 1, no src read) never blames the candidate', () => {
+  // flash-gauntlet --mode smoke grades its own synthetic repos, never the candidate's src, and exits 1 on its own
+  // serve/probe faults (inconclusive('setup') -> twin_inconclusive): it must not decide the candidate's verdict.
+  const setupFault =
+    "process.stderr.write('FAIL (twin_inconclusive case-1 setup: EMFILE)\\n'); process.exit(1)\n"
+  const { wt, sha } = stubRepo('gauntlet-setup-fault', { tier2: PASS, smoke: setupFault })
+  const lines: string[] = []
+  const deps = { env: offlineEnv(), log: (l: string) => lines.push(l) }
+  const r = recallRatchetFailure(wt, { main: sha, changedFiles: ['src/app.ts'] }, deps)
+  assert.deepEqual(r, { kind: 'conclusive', value: null }, lines.join('\n'))
+  assert.match(lines[0] ?? '', /status=pass$/)
 })
 
 const rule = (id: string, ...cmd: [string, ...string[]]): ExitCommandRule => ({
