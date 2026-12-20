@@ -6,7 +6,11 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { liveShimSplits, resolveSplitTargets, validateLedgerEntries } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
-import { extractResolvedImports, reexportShimSpecifiers, resolveSpecifier } from './lib/ts-imports.ts'
+import {
+  extractResolvedImports,
+  reexportShimSpecifiers,
+  resolveSpecifier,
+} from './lib/ts-imports.ts'
 import type { ResolverConfig } from './lib/ts-imports.ts'
 import { FILE_CYCLE_BASELINE } from './lib/file-scc.ts'
 import type { Violation, ViolationKind } from './check-layer-boundaries.ts'
@@ -59,11 +63,16 @@ export function followShims(target: string, shims: ReadonlyMap<string, ShimInfo>
 export type SplitGroups = ReadonlyMap<string, ReadonlySet<string>>
 
 /** `from -> targets` of live-shim splits whose `from` is a detected pure shim AND whose entries validate on disk. */
-export function liveSplitGroups(rootDir: string, ledger: PathMoveLedger, shims: ReadonlyMap<string, ShimInfo>): SplitGroups {
+export function liveSplitGroups(
+  rootDir: string,
+  ledger: PathMoveLedger,
+  shims: ReadonlyMap<string, ShimInfo>,
+): SplitGroups {
   const groups = new Map<string, ReadonlySet<string>>()
   for (const [from, targets] of liveShimSplits(ledger)) {
     const own = { version: 1 as const, moves: ledger.moves.filter(m => m.from === from) }
-    if (shims.has(from) && validateLedgerEntries(rootDir, own).ok) groups.set(from, new Set(targets))
+    if (shims.has(from) && validateLedgerEntries(rootDir, own).ok)
+      groups.set(from, new Set(targets))
   }
   return groups
 }
@@ -74,9 +83,15 @@ export type SplitAllowances = ReadonlyMap<string, readonly string[]> // `<kind>|
 export function splitAllowances(rootDir: string): SplitAllowances {
   const path = join(rootDir, FILE_CYCLE_BASELINE)
   if (!existsSync(path)) return new Map()
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as { exceptions?: Record<string, Record<string, string[]>> }
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as {
+    exceptions?: Record<string, Record<string, string[]>>
+  }
   const kinds = ['upward-sublayer-import', 'peer-oracle-import'] as const
-  return new Map(kinds.flatMap(k => Object.entries(raw.exceptions?.[k] ?? {}).map(([f, a]) => [`${k}|${f}`, a] as const)))
+  return new Map(
+    kinds.flatMap(k =>
+      Object.entries(raw.exceptions?.[k] ?? {}).map(([f, a]) => [`${k}|${f}`, a] as const),
+    ),
+  )
 }
 
 /**
@@ -93,15 +108,23 @@ export function applySplitExemptions(
 ): Map<string, number> {
   const exempt = new Map<string, number>()
   if (groups.size === 0) return exempt
-  const ownerOf = (file: string) => [...groups].find(([, targets]) => targets.has(file))?.[0] ?? null
+  const ownerOf = (file: string) =>
+    [...groups].find(([, targets]) => targets.has(file))?.[0] ?? null
   const canon = (file: string) => (groups.has(file) ? file : (ownerOf(file) ?? file))
   // A `value` allowance also covers a `typeOnly` edge to the same target (weaker); never the reverse.
   const kinds = (edgeKind: string) => (edgeKind === 'typeOnly' ? ['typeOnly', 'value'] : [edgeKind])
   const inherited = (kind: ViolationKind, owner: string, edgeKind: string, to: string) =>
     (allowances.get(`${kind}|${owner}`) ?? []).some(a =>
-      kinds(edgeKind).some(k => a.startsWith(`${k}:`) && canon(a.slice(k.length + 1)) === canon(to)),
+      kinds(edgeKind).some(
+        k => a.startsWith(`${k}:`) && canon(a.slice(k.length + 1)) === canon(to),
+      ),
     )
-  const groupOf = (kind: ViolationKind, from: string, to: string, edgeKind: string): string | null => {
+  const groupOf = (
+    kind: ViolationKind,
+    from: string,
+    to: string,
+    edgeKind: string,
+  ): string | null => {
     if (kind !== 'upward-sublayer-import' && kind !== 'peer-oracle-import') return null
     if (groups.has(from)) return groups.get(from)!.has(to) ? from : null // pure shim forwarding edge
     const owner = ownerOf(from)
@@ -110,7 +133,9 @@ export function applySplitExemptions(
     return inherited(kind, owner, edgeKind, to) ? owner : null
   }
   const kept = violations.filter(v => {
-    const edge = v.file && importsOf(v.file).find(e => e.line === v.line && v.detail.endsWith(`from '${e.resolved}'`))
+    const edge =
+      v.file &&
+      importsOf(v.file).find(e => e.line === v.line && v.detail.endsWith(`from '${e.resolved}'`))
     const group = edge && edge.resolved ? groupOf(v.kind, v.file!, edge.resolved, edge.kind) : null
     if (group !== null) exempt.set(group, (exempt.get(group) ?? 0) + 1)
     return group === null
