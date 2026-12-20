@@ -165,7 +165,10 @@ test('a gate base that does not resolve here stays a setup fault on the remote: 
   assert.match(stderr, new RegExp(`POST_JOB_OFFLOAD host=${NODE} .*reason=local_disabled`))
   assert.equal(out.kind, 'failed')
   assert.deepEqual(out.exit, { kind: 'exited', code: 75 })
-  assert.match(out.detail ?? '', /gate base unresolved: KOVO_GATE_BASE_REF no-such-base does not resolve/)
+  assert.match(
+    out.detail ?? '',
+    /gate base unresolved: KOVO_GATE_BASE_REF no-such-base does not resolve/,
+  )
   assert.doesNotMatch(out.detail ?? '', /checked/)
 })
 

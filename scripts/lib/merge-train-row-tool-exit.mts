@@ -79,7 +79,13 @@ export function attestRowTool(argv: readonly string[], base: RowToolBasePins): A
   const tool =
     base.kind === 'pinned'
       ? pinned(base.prefix)
-      : ['sh', '-c', UNRESOLVED_BASE_SCRIPT, 'kovo-row-tool-base', `gate base unresolved: ${base.detail}`]
+      : [
+          'sh',
+          '-c',
+          UNRESOLVED_BASE_SCRIPT,
+          'kovo-row-tool-base',
+          `gate base unresolved: ${base.detail}`,
+        ]
   const lastRcLine = (stderr: string) => stderr.lastIndexOf(`\n${nonce}`)
   return {
     argv: ['sh', '-c', ATTEST_SCRIPT, nonce, ...tool],
