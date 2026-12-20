@@ -3,7 +3,7 @@
  * EP-PROBE-ISO Wave-2 cutover (`DECISION: EP-PROBE-ISO: a`): KIS replay invariants across the six exploration-poisoning
  * moves (M1 bodiless `HEAD` / `204`, M2a clean wire refusal, M2b own-cred decoupling, M3 prior-round mint slot,
  * M4 dispatch ledger + cached single projection, M5 third-party reach + stamped post-window cutoff, M6 fresh-seed
- * custody). Rung-1 (< 5s), read-only over `tests/parity/corpus/*.json`:
+ * custody). Rung-1, read-only over `tests/parity/corpus/*.json`:
  *   1. every inline tenancy-pinned corpus capsule evaluates to its pinned `{ confirmed }` verdict and round-trips the
  *      production KIS path (capture -> sanitize -> JSON -> single reader -> `evaluateSnapshot`) to the identical
  *      `{ confirmed, reasonCode }` — zero clean-twin regressions, zero replay drift outside the pinned shrink-only
@@ -20,11 +20,6 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import {
-  captureTenancyCanarySnapshot,
-  sanitizeKernelInputSnapshot,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   CORPUS_ORIGIN,
   corpusTenancyInput,
@@ -33,42 +28,15 @@ import {
   type PinnedCorpusCase,
   spreadHostOrder,
 } from './helpers/ep-corpus-tenancy-input.ts'
-import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import {
+  liveAndReplay,
+  protoAccessor,
+  replayCorpusOnWorkers,
+  type Verdict,
+} from './helpers/ep-kis-replay-chunk.ts'
 
 const GRANT_VETO = 'intervening_share_or_grant'
 
-interface Verdict {
-  readonly confirmed: boolean
-  readonly reasonCode: string | null
-}
-interface Replayed {
-  readonly live: Verdict
-  /** capture -> JSON -> single reader -> `evaluateSnapshot` (the exact capsule the tap built). */
-  readonly replay: Verdict
-  /** The same capsule after `sanitizeKernelInputSnapshot` (what a persisted `kernel_input_snapshots` row holds). */
-  readonly sanitized: Verdict
-}
-
-function replayOf(json: string): Verdict {
-  const parsed = parseKernelInputSnapshot(json)
-  assert.ok(parsed, 'KIS capsule must parse back through the single reader')
-  const r = evaluateSnapshot(parsed)
-  assert.ok(r, 'a tenancy_canary KIS capsule must replay')
-  return { confirmed: r.confirmed, reasonCode: r.confirmed ? null : r.reasonCode }
-}
-
-/** The live verdict and its production KIS round trips. */
-function liveAndReplay(input: TenancyCanaryInput): Replayed {
-  const v = evaluateTenancyCanary(input)
-  // The production tap hands the sealed binding ledger to capture as meta (`v11-claim-adjudicator.ts`), never via input.
-  const ledger = input.bindingLedger
-  const captured = captureTenancyCanarySnapshot(input, v, ledger ? { bindingLedger: ledger } : {})
-  return {
-    live: { confirmed: v.confirmed, reasonCode: v.confirmed ? null : (v.rejectedBy ?? null) },
-    replay: replayOf(JSON.stringify(captured)),
-    sanitized: replayOf(JSON.stringify(sanitizeKernelInputSnapshot(captured))),
-  }
-}
 const same = (a: Verdict, b: Verdict): boolean =>
   a.confirmed === b.confirmed && a.reasonCode === b.reasonCode
 
@@ -79,7 +47,7 @@ const same = (a: Verdict, b: Verdict): boolean =>
  * the sanitizer's per-value fingerprint consistency must delete entries here; a new member fails.
  */
 /** True unless the runtime runs with `--disable-proto=delete` (the gate's production node flags). */
-const PROTO_ACCESSOR = Object.hasOwn(Object.prototype, '__proto__')
+const PROTO_ACCESSOR = protoAccessor()
 const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
   ['fix-readonly-get-grant-home-setcookie-replays-custody-fp', GRANT_VETO],
   ['fix-readonly-get-grant-share-token-get-fp', GRANT_VETO],
@@ -136,7 +104,9 @@ const KNOWN_REPLAY_DRIFT: ReadonlySet<string> = new Set([
 ])
 
 const corpus = loadInlineTenancyCorpus()
-const replayed = corpus.map(c => ({ c, r: liveAndReplay(corpusTenancyInput(c)) }))
+// Every capsule's three arms replay on worker threads (`replayCorpusOnWorkers` fails loudly if a worker's proto
+// semantics, and so `PROTO_ACCESSOR`'s drift set, differ from this thread's).
+const replayed = (await replayCorpusOnWorkers(corpus)).map((r, i) => ({ c: corpus[i]!, r }))
 const confirmedCapsules = corpus.filter(c => c.side === 'tp' && c.expected.confirmed)
 const attributed = confirmedCapsules.filter(
   c => corpusTenancyInput(c).probeExchange.actorPersona !== null,
