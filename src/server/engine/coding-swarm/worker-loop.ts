@@ -52,25 +52,18 @@ import {
 import { premiseQueryOf, renderPremiseQuery } from './kovo-run-premise.ts'
 import {
   dispatchCodingSwarmToolCall,
-  renderSandboxResult,
   runToolCallBatch,
   NO_RELAY_USAGE,
   usageError,
   type CodingSwarmToolHandlers,
   type ShellHostBuiltins,
   type ShellTimeoutClass,
-  shellTimeoutMsOf,
   type CodingSwarmToolOutput,
   type ToolCallBatch,
 } from './tool-surface.ts'
-import {
-  errorSummary,
-  kovoRunHostError,
-  WorkerScratch,
-  type SwarmWorkspace,
-} from './run-artifacts.ts'
+import { kovoRunHostError, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
-import { spillOversizedOutput } from './spill-output.ts'
+import { SessionShell } from './session-shell.ts'
 import { postUnprovedSignalLeads, WorkerActivity } from './worker-activity.ts'
 import { HostFactDelta, renderHostFacts, type WorkerProgressKey } from './host-facts.ts'
 import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-telemetry.ts'
@@ -79,7 +72,6 @@ import { SourceLeadEmitter } from './source-leads.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
-import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
 import { emptyShellHealthTally, type ShellHealthTally, WorkerShellHealth } from './shell-health.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
 
@@ -192,8 +184,6 @@ class MinimalCodingWorker {
   private readonly session: WorkerSession
   private turns = 0
   private toolCalls = 0
-  private spills = 0
-  private outputSeq = 0
   private finished = false // the Root's accepted `finish_scan` (ends its session after the batch commits)
   /** Last explore round number (`r<N>`); the round's script is persisted as `exchanges/r<N>.js`. */
   private exploreSeq = 0
@@ -209,7 +199,7 @@ class MinimalCodingWorker {
   private rootFooter: RootFooterDeltaState = FRESH_ROOT_FOOTER // the Root's per-session footer baseline
   private readonly activity: WorkerActivity
   private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
-  private readonly shellHealth: WorkerShellHealth // feeds the run ledger's shell tally; owns the retry streak
+  private readonly shellExec: SessionShell // sandbox shell + spill-before-append (feeds the run ledger's shell tally)
   /** Per-worker billed usage + true last-active time, emitted once at the session's end (`worker-usage-telemetry.ts`). */
   readonly usage = new WorkerUsageTally()
   private readonly o: MinimalWorkerOptions
@@ -229,7 +219,16 @@ class MinimalCodingWorker {
     this.now = o.nowMs ?? Date.now
     this.activity = o.activity ?? new WorkerActivity()
     this.leads = new SourceLeadEmitter(o)
-    this.shellHealth = new WorkerShellHealth(o.ledger.shell, o.workerId)
+    this.shellExec = new SessionShell({
+      scratch: this.scratch,
+      outputsDir: this.outputsDir,
+      toolOutputMaxBytes: o.toolOutputMaxBytes,
+      health: new WorkerShellHealth(o.ledger.shell, o.workerId),
+      signal: o.signal,
+      deadlineMs: o.deadlineMs,
+      now: this.now,
+      counter: name => this.counter(name),
+    })
     this.session = new WorkerSession({
       o,
       scratch: this.scratch,
@@ -238,7 +237,11 @@ class MinimalCodingWorker {
       now: this.now,
       counter: (name, delta) => this.counter(name, delta),
       swarmCounter: this.swarmCounter,
-      stats: () => ({ turns: this.turns, toolCalls: this.toolCalls, spills: this.spills }),
+      stats: () => ({
+        turns: this.turns,
+        toolCalls: this.toolCalls,
+        spills: this.shellExec.spills,
+      }),
     })
     const bound = o.budgetUsd !== undefined || o.deadlineMs !== undefined
     this.progress = !bound
@@ -393,7 +396,8 @@ class MinimalCodingWorker {
     const sink = { ...this.o, workerId: 'host' } // host-authored: never the settling worker's own lead
     const posted = postUnprovedSignalLeads(sink, workerId, this.activity)
     if (posted > 0) this.swarmCounter('worker.unproved_signal_leads_posted', posted)
-    const { turns, toolCalls, spills, confirmed, o } = this
+    const { turns, toolCalls, confirmed, o } = this
+    const spills = this.shellExec.spills
     const counts = { turns, toolCalls, spills, checkpointResets: session.checkpointResets }
     return { workerId, area: o.area, ...counts, confirmed, stopReason }
   }
@@ -435,33 +439,13 @@ class MinimalCodingWorker {
       return control.output
     },
     commit: async (call, out) => {
-      const content = await this.shapeOutput(out)
+      const content = await this.shellExec.shape(out)
       const msg = { role: 'tool', tool_call_id: call.id, content } as const
       await this.session.append(msg, { toolName: call.function.name })
       if (!this.o.signal.aborted) this.usage.noteActive(this.now())
     },
     stopped: () => this.finished || this.o.signal.aborted, // an abort mid-batch skips every later call
     counter: name => this.swarmCounter(name),
-  }
-
-  /** Spill-before-append: large outputs go to disk first; the inline result is a head+tail preview + path. */
-  private async shapeOutput(out: ToolOutput): Promise<string> {
-    this.outputSeq += 1
-    const header = `exit=${out.exitCode}`
-    const buf = Buffer.from(out.text, 'utf8')
-    const inlineMax = this.o.toolOutputMaxBytes
-    if (buf.byteLength <= inlineMax) return `${header}\n${out.text}`
-    // `call-<seq>`: disjoint from the container's own `turn-<seq>` spills in the same shared `outputs/` dir.
-    const spill = await spillOversizedOutput({
-      buf,
-      inlineMax,
-      path: join(this.outputsDir, `call-${this.outputSeq}.txt`),
-      shareDirs: [this.outputsDir],
-      scratch: this.scratch,
-    })
-    if (spill.kind === 'written') this.spills += 1
-    this.counter(spill.kind === 'written' ? 'spill' : 'spill_failed')
-    return `${header} (${spill.lead})\n${spill.preview}`
   }
 
   /** Every command but one plain builtin call; `relayed` builtins need the workspace's relay shims. */
@@ -481,25 +465,11 @@ class MinimalCodingWorker {
     const sandbox = workspace?.sandbox ?? rt.sandbox
     // Unmounted host scratch / `/kovo-sdk` are invisible to the run sandbox: only those reads are served host-side.
     if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.servesHostSide(p)))) {
-      if (stdin !== undefined && stdin.length > 0) {
-        // An empty `stdin: ""` is no stdin (identical to omitted): only real stdin needs a builtin.
-        return usageError('bash: stdin is only accepted by kovo-* builtins; use a heredoc')
-      }
-      this.counter('tool.sandbox_exec')
-      const begun = this.shellHealth.begin()
-      let r: Awaited<ReturnType<typeof sandbox.execBash>>
-      try {
-        const timeoutMs = shellTimeoutMsOf(timeout, this.o.deadlineMs, this.now())
-        const env = { KOVO_SCRATCH: this.scratch.shownRoot }
-        r = await sandbox.execBash({ command, env, timeoutMs })
-      } catch (err) {
-        return this.sandboxError(err, begun)
-      }
-      this.shellHealth.succeeded() // the shell answered: any command exit status (`rg` no-match = 1) is healthy
+      const r = await this.shellExec.exec(sandbox, command, stdin, timeout)
       // A shell command is a source read (`source_reads`), never live-probe progress: only `kovo-run` explores
       // advance `explores_since_prove`, so a source-read loop never reads as probing in [host progress].
-      this.activity.noteCommand()
-      return { exitCode: r.exitCode, text: renderSandboxResult(r) }
+      if (r.kind === 'answered') this.activity.noteCommand()
+      return r.output
     }
     this.counter('tool.read_only')
     const served = await this.scratch.readOnly(argv, rt.repo)
@@ -510,27 +480,6 @@ class MinimalCodingWorker {
         text: `bash: '${argv[0]}' unavailable without a workspace sandbox (read-only: ls, cat, sed -n 'A,Bp')`,
       }
     )
-  }
-
-  /**
-   * One transient sandbox failure is a structured tool error (counted), never a dead worker lane. A sandbox that
-   * cannot start at all (`WorkerSandboxStartupError`) fails every later command identically: it ends the lane, and
-   * the run settles `sandbox_unavailable` instead of burning its budget on a dead shell. So does a shell that died
-   * mid-run (`shell-health.ts`: consecutive failed retries with zero recovery -> `sandbox_dead_shell_mid_run`). A
-   * failure of the run's own stop is no infra fault (never tallied).
-   */
-  private sandboxError(err: unknown, begun: number): ToolOutput {
-    const dead = this.o.signal.aborted ? null : this.shellHealth.failed(begun, err)
-    if (workerSandboxStartupFailureOf(err) !== null) {
-      this.counter('tool.sandbox_unavailable')
-      throw err
-    }
-    if (dead !== null) {
-      this.counter('tool.sandbox_dead_shell')
-      throw dead
-    }
-    this.counter('tool.sandbox_error')
-    return { exitCode: 1, text: `bash: sandbox error: ${errorSummary(err)}` }
   }
 
   /** `kovo-run`: help (any role), `--premise` (zero-send query), explore (one zero-custody round) or `--prove`. */
