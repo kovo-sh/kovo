@@ -235,7 +235,7 @@
       "runtime/lab/lab-runner-repo-sandbox.ts": 1, "runtime/lab/lab-seed-orchestrator.ts": 1,
       "runtime/lab/lab-service-launch.ts": 2, "runtime/lab/lab-socket-dir.ts": 1,
       "runtime/lab/oss-onboarder.ts": 3, "runtime/lab/sandbox-rule.ts": 12,
-      "runtime/lab/seed-apply.ts": 2, "runtime/lab/seed-param-minter.ts": 3,
+      "runtime/lab/seed-apply-refs.ts": 2, "runtime/lab/seed-param-minter.ts": 3,
       "runtime/lab/seed-symbolic-recorder.ts": 4, "runtime/llm/discover-context-window.ts": 1,
       "runtime/llm/model-settings-credentials.ts": 8, "runtime/llm/provider-core-errors.ts": 6,
       "runtime/llm/provider-core-options.ts": 4, "runtime/llm/provider-core-pool.ts": 1,
