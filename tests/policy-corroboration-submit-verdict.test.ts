@@ -197,7 +197,13 @@ test('R4: neither verdict-standard text quotes an identifier or member expressio
     const leakedCompound = [...text.matchAll(compound)]
       .map(([m]) => m)
       .filter(m => fixtureCompound.has(m.toLowerCase()))
-    const leakedMember = [...text.matchAll(member)].map(([m]) => m).filter(m => fixtureMember.has(m))
-    assert.deepEqual([...leakedCompound, ...leakedMember], [], `${name} quotes fixture-app identifiers`)
+    const leakedMember = [...text.matchAll(member)]
+      .map(([m]) => m)
+      .filter(m => fixtureMember.has(m))
+    assert.deepEqual(
+      [...leakedCompound, ...leakedMember],
+      [],
+      `${name} quotes fixture-app identifiers`,
+    )
   }
 })
