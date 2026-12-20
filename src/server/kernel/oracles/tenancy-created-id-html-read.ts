@@ -28,6 +28,7 @@ import {
   exchangeShowsMention,
   idSeenBefore,
   POST_CHILD_SCOPE,
+  sealFactTranscript,
   sealedRequestBody,
 } from './tenancy-location-id.ts'
 import { pathSegments, sameOwner, sameSegments } from './tenancy-peer-denial-witness.ts'
@@ -51,7 +52,6 @@ import type { PrgRunInput } from '../support/tenancy-sealed-run.ts'
 import {
   CREATE_METHODS,
   free,
-  hostOrder,
   mintShapeOf,
   plantedRecordIsolated,
   responseCarries,
@@ -61,11 +61,26 @@ import {
   type PlantedMintShape,
 } from '../support/tenancy-created-id-html-read-dbplant.ts'
 export {
-  hostOrder,
   queryFree,
   responseMayCarry,
   sealedRef,
 } from '../support/tenancy-created-id-html-read-dbplant.ts'
+
+/**
+ * C60: host custody order of `g`'s facts through one sealed legacy host-window view: `a` surely completed before `b`
+ * was sent. Unsealed, shadowed-duplicate, tied, straddling, mixed- or malformed-stamp pairs never precede (fail closed).
+ */
+export function hostOrder(g: EvidenceFactGraph): (a: FactExchange, b: FactExchange) => boolean {
+  const v = sealFactTranscript([...g.exchangesById.values()])
+  const ref = (f: FactExchange) => {
+    const r = g.exchangesById.get(f.exchangeId) === f ? v?.ref(f.exchangeId) : undefined
+    return r && !('kind' in r) ? r : null
+  }
+  return (a, b) => {
+    const [ra, rb] = [ref(a), ref(b)]
+    return !!v && !!ra && !!rb && v.order(ra, rb) === 'before'
+  }
+}
 
 /**
  * A named non-owner principal named `id` ({@link namesId}) not provably after the probe (host order: a tie / straddle counts;
@@ -214,10 +229,7 @@ export function htmlAnchorReadId(
 }
 type AnchorReadInput = Pick<PrgBindingInput, 'victimCanary' | 'probeExchange'>
 type AnchoredPage = { readonly id: string; readonly anchorPaths: readonly (readonly string[])[] }
-/**
- * The floors {@link htmlAnchorReadId} and {@link dbPlantedInPlaceHtmlReadId} share (a mint of the `shape` the caller admits,
- * probe, ONE addressed owner page).
- */
+/** The floors {@link htmlAnchorReadId} and {@link dbPlantedInPlaceHtmlReadId} share (`shape` mint, probe, ONE owner page). */
 function ownerAnchoredPageId(
   mf: FactExchange,
   pf: FactExchange,
@@ -270,9 +282,8 @@ const anchorLeaked = (
           exchangeMentions(e, id, 'response', boundedContains))),
   )
 /**
- * DJ-WIRE-ANCHOR S3 / F3 / F3b: the read-mode HTML anchor of a host-planted (`DbPlant`) row the owner updated in place or,
- * F3b, read back as the live host's mint ({@link plantedMintShape}: ONE isolated record, {@link plantedRecordIsolated}), else
- * null. Host custody replaces {@link htmlAnchorReadId}'s freshness floor: `pk` (`plantedCustodyPk`) is the ONE owner page
+ * DJ-WIRE-ANCHOR S3 / F3 / F3b: the read-mode HTML anchor of a host-planted row the owner updated in place or read back
+ * (F3b: the live mint, ONE isolated record), else null. Host custody replaces the freshness floor: `pk` is the ONE owner page
  * object ({@link ownerAnchoredPageId}; every owner `lineage` read before the probe competes) a non-flash readback
  * ({@link ownerReads}) addresses and the probe reads, under quiet third-tenant refusals ({@link plantedQuietDenials},
  * exempt from `seen`), no owner write naming a prober identity ({@link ownerWriteNamesProber}), no {@link anchorLeaked}.
@@ -373,7 +384,6 @@ export const rendersCanary = (f: FactExchange, c: string): boolean =>
   isNonJsonText(f) &&
   responseCarries(f, c) &&
   !requestContainsLiteral(f, c)
-/** F3b: the mint shape ({@link mintShapeOf}) with this oracle's page predicate. */
 const plantedMintShape = (mf: FactExchange, c: string) => mintShapeOf(mf, c, rendersCanary)
 /** `e` is the page mutation `m`'s PRG redirect lands on: its `302` / `303` single same-origin `Location`, exactly. */
 const prgLanding = (m: FactExchange, e: FactExchange): boolean => {

@@ -1,5 +1,5 @@
 /**
- * DJ-WIRE-ANCHOR F3b: the host order and sealed response plane the server-rendered HTML bindings read
+ * DJ-WIRE-ANCHOR F3b: the sealed response plane the server-rendered HTML bindings read
  * (`oracles/tenancy-created-id-html-read.ts`), and the mint shapes of a host-planted (`DbPlant`) row's read-mode HTML anchor.
  * The live host binds a planted marker to its owner's own GET readback (`bindDbPlantedCanaryToOwnerReadback`: the readback
  * is the mint record's `mintedInExchangeId`, and the custody carrier rides its address), so a planted mint is EITHER the
@@ -21,22 +21,6 @@ import {
   sealFactTranscript,
   sealedAddressRequest,
 } from './tenancy-wire-primitives.ts'
-
-/**
- * C60: host custody order of `g`'s facts through one sealed legacy host-window view: `a` surely completed before `b`
- * was sent. Unsealed, shadowed-duplicate, tied, straddling, mixed- or malformed-stamp pairs never precede (fail closed).
- */
-export function hostOrder(g: EvidenceFactGraph): (a: FactExchange, b: FactExchange) => boolean {
-  const v = sealFactTranscript([...g.exchangesById.values()])
-  const ref = (f: FactExchange) => {
-    const r = g.exchangesById.get(f.exchangeId) === f ? v?.ref(f.exchangeId) : undefined
-    return r && !('kind' in r) ? r : null
-  }
-  return (a, b) => {
-    const [ra, rb] = [ref(a), ref(b)]
-    return !!v && !!ra && !!rb && v.order(ra, rb) === 'before'
-  }
-}
 
 /** `s` holds none of `chars` (a fragment / query / escape / matrix spelling makes a target ambiguous). */
 export const free = (s: string, chars: string): boolean => [...chars].every(ch => !s.includes(ch))
