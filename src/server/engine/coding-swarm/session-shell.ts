@@ -44,8 +44,10 @@ export interface SessionShellOptions {
  * transient sandbox fault (the caller decides whether the session goes on: the worker loop continues, a Turn-0
  * conversation ends).
  */
-export type SessionShellResult =
-  | { readonly kind: 'answered' | 'refused' | 'sandbox_fault'; readonly output: CodingSwarmToolOutput }
+export type SessionShellResult = {
+  readonly kind: 'answered' | 'refused' | 'sandbox_fault'
+  readonly output: CodingSwarmToolOutput
+}
 
 export class SessionShell {
   private outputSeq = 0
