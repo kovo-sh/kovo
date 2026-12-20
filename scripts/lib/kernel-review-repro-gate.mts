@@ -8,8 +8,9 @@
  * wall clock). The last stdout line must be JSON `{ "confirmed": boolean }` with exit 0.
  *   - no script / non-zero exit / malformed / `confirmed !== true` at HEAD -> `hardening_advisory` P1,
  *     `repro_unverified` with the host diagnostic (nothing is dropped);
- *   - a HEAD run with no exit of its own (timeout, spawn failure, signal: an infrastructure fault, no answer from the
- *     repro) -> stays P0, `repro_inconclusive` (fail closed: a fault never downgrades);
+ *   - a HEAD run with no exit of its own (timeout, spawn failure, signal: no answer from the repro) -> no host
+ *     attestation, so `hardening_advisory` P1 with the distinct `repro_inconclusive` no-verdict diagnostic (a
+ *     reviewer-authored repro that hangs or self-signals can never turn an unattested finding into a blocking P0);
  *   - HEAD confirms and the finding's file is absent at `base` (oracle new in the diff) -> `new_oracle_fp` P0 verified;
  *   - HEAD confirms and a detached `base` worktree also confirms -> `pre_existing_monotone` P1 (verified, $0 LLM);
  *   - HEAD confirms and base refutes, crashes, or cannot be checked out -> stays P0 verified (fail closed), with the
@@ -195,9 +196,10 @@ export async function gateRepros(
     writeFileSync(reproPath, src)
     runs++
     const head = await runRepro(run, reproPath, worktree, env)
-    // An infrastructure fault is no answer from the repro: the finding keeps its P0 classification (fail closed).
+    // A fault is no answer from the repro: never a host attestation, so never a blocking P0 (G1). The finding stays
+    // visible as a P1 with the fault surfaced as its own no-verdict diagnostic.
     if (head.kind === 'inconclusive')
-      return reclassify(f, f.classification, {
+      return reclassify(f, 'hardening_advisory', {
         kind: 'repro_inconclusive',
         reproPath,
         detail: `HEAD: ${reproText(head)}`,

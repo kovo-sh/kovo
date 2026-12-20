@@ -39,7 +39,7 @@ export type FindingProvenance =
   | { readonly kind: 'legacy_unclassified' }
   | { readonly kind: 'reviewer_typed' }
   | { readonly kind: 'repro_unverified'; readonly detail: string }
-  /** The HEAD repro run faulted (timeout / spawn / signal): no answer, so the P0 classification stands. */
+  /** The HEAD repro run faulted (timeout / spawn / signal): no answer and no attestation, so never a blocking P0. */
   | { readonly kind: 'repro_inconclusive'; readonly reproPath: string; readonly detail: string }
   | { readonly kind: 'repro_pre_existing'; readonly reproPath: string; readonly detail: string }
   | { readonly kind: 'repro_verified'; readonly reproPath: string; readonly detail: string }
@@ -188,7 +188,7 @@ const HOST_REPRO_NOTE: Readonly<Record<FindingProvenance['kind'], string | null>
   legacy_unclassified: 'unclassified (fail-closed P0)',
   reviewer_typed: null,
   repro_unverified: 'host repro NOT verified',
-  repro_inconclusive: 'host repro run faulted (no answer; P0 kept)',
+  repro_inconclusive: 'host repro run faulted (no verdict; not attested)',
   repro_pre_existing: 'host repro confirms at HEAD AND base (pre-existing)',
   repro_verified: 'host repro confirms at HEAD, not at base',
 }

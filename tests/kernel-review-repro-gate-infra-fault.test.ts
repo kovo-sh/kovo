@@ -1,9 +1,10 @@
 /**
- * QA 9bbe1d4c0 P2 (kernel-review-repro-gate): a HEAD-side repro run that ended with no exit of its own (timeout,
- * spawn failure, signal kill) was folded into `failed` and downgraded a reviewer P0 to a `hardening_advisory` P1. An
- * infrastructure fault is no answer from the repro: the finding keeps its P0 classification (`repro_inconclusive`,
- * blocking). Control: a repro that exits non-zero by itself is its own (non-confirming) answer and is still downgraded.
- * The signal case runs a real repro through the production runner (runProcess) in the node permission sandbox.
+ * Post-merge P0 pmr-b7adf0232950 (G1): a HEAD-side repro run that ended with no exit of its own (timeout, spawn
+ * failure, signal kill) is no answer from the repro and therefore no host attestation. The reviewer writes the repro,
+ * so a script that hangs or self-signals must never keep an unattested P0 blocking the merge: the finding becomes a
+ * non-blocking `hardening_advisory` P1 whose provenance (`repro_inconclusive`) surfaces the fault as its own
+ * no-verdict diagnostic, distinct from a repro that answered (`repro_unverified`). The signal case runs a real
+ * self-killing repro through the production runner (runProcess) in the node permission sandbox.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -61,24 +62,26 @@ const FAULTS: ReadonlyArray<readonly [string, GateRunResult, RegExp]> = [
 ]
 
 for (const [name, res, detail] of FAULTS) {
-  test(`gateRepros: a HEAD repro ${name} keeps the P0 (repro_inconclusive), never a downgrade`, async t => {
+  test(`gateRepros: a HEAD repro ${name} is unattested, so never a blocking P0 (repro_inconclusive P1)`, async t => {
     const { verdict } = await gate(t, 'console.log(1)\n', stub(res))
-    const [f] = verdict.findings
-    assert.equal(verdict.advisories.length, 0)
-    assert.equal(f?.severity, 'P0')
-    assert.equal(f?.classification, 'blocking_fp_regression')
+    const [f] = verdict.advisories
+    assert.equal(verdict.findings.length, 0)
+    assert.equal(f?.severity, 'P1')
+    assert.equal(f?.classification, 'hardening_advisory')
     assert.equal(f?.provenance.kind, 'repro_inconclusive')
     assert.match(JSON.stringify(f?.provenance), detail)
-    assert.equal(verdict.verdict, 'REJECTED')
-    assert.equal(settleLoopVerdict(verdict).kind, 'rejected')
+    assert.notEqual(verdict.verdict, 'REJECTED')
+    assert.notEqual(settleLoopVerdict(verdict).kind, 'rejected')
   })
 }
 
-test('gateRepros: a real repro killed by a signal (production runner) keeps the P0', async t => {
+test('gateRepros: a real self-killing repro (production runner) cannot keep a blocking P0', async t => {
   const src = "process.kill(process.pid, 'SIGKILL')\n"
   const { verdict } = await gate(t, src, (cmd, args, o) => runProcess(cmd, args, o))
-  const [f] = verdict.findings
-  assert.equal(f?.severity, 'P0')
+  const [f] = verdict.advisories
+  assert.equal(verdict.findings.length, 0)
+  assert.equal(f?.severity, 'P1')
+  assert.notEqual(verdict.verdict, 'REJECTED')
   assert.equal(f?.provenance.kind, 'repro_inconclusive')
   assert.match(JSON.stringify(f?.provenance), /killed by/)
 })
