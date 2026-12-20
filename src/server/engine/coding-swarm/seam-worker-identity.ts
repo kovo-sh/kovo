@@ -132,7 +132,10 @@ export function createTenantLanePool(
       for (let laneIndex = 0; laneIndex < laneCount; laneIndex++) {
         if (held.has(laneIndex)) continue
         held.add(laneIndex)
-        const pair: readonly [string, string] = [tenants[2 * laneIndex]!, tenants[2 * laneIndex + 1]!]
+        const pair: readonly [string, string] = [
+          tenants[2 * laneIndex]!,
+          tenants[2 * laneIndex + 1]!,
+        ]
         return Object.freeze({ kind: 'tenant_pair', laneIndex, laneCount, tenants: pair })
       }
       return { kind: 'shared_fallback', reason: 'lanes_exhausted' }
@@ -170,7 +173,12 @@ export function workerLaneBriefLine(lane: WorkerTenantLane): string | null {
 }
 
 /** How one hop's persona tenant relates to its caller's lane (the seam send counts it as `lane.hop.<kind>`). */
-export type LaneHopKind = 'in_lane' | 'foreign_tenant' | 'untenanted' | 'shared_fallback' | 'unlaned'
+export type LaneHopKind =
+  | 'in_lane'
+  | 'foreign_tenant'
+  | 'untenanted'
+  | 'shared_fallback'
+  | 'unlaned'
 
 export function laneHopOf(
   caller: RuntimeRoundCaller | undefined,

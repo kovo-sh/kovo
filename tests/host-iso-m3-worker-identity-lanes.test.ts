@@ -190,7 +190,10 @@ describe('SwarmWorkerPool: byte-identical prefix, per-worker lane brief', () => 
         prove: async () => ({ confirmed: false, oracle: 'none', reasonCode: 'none' }),
         runProofScript: async () => ({ confirmed: false }),
       },
-      broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
+      broker: {
+        send: async () => ({ status: 200, headers: {}, body: '{}' }),
+        factLogCount: () => 0,
+      },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
       transcript: { recordTurn: () => {}, flush: async () => {} },
@@ -229,7 +232,10 @@ describe('SwarmWorkerPool: byte-identical prefix, per-worker lane brief', () => 
     controller.abort()
 
     const reqs = ['w1', 'w2', 'w3'].map(id => firstRequests.get(id))
-    assert.ok(reqs.every(r => r !== undefined), 'every child served its first turn')
+    assert.ok(
+      reqs.every(r => r !== undefined),
+      'every child served its first turn',
+    )
     const system = reqs.map(r => r!.messages[0]!.content)
     assert.equal(new Set(system).size, 1, 'byte-identical static head + Run facts across workers')
     assert.doesNotMatch(system[0] ?? '', /Your lane/)
@@ -277,7 +283,9 @@ describe('WorkerSession: the lane line survives a checkpoint reset', () => {
     })
     await s.open()
     assert.match(s.snapshot()[1]!.content ?? '', /^Your lane: tenant-a\/tenant-b$/m)
-    s.noteResponse({ usage: { inputTokens: 9_000, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 } })
+    s.noteResponse({
+      usage: { inputTokens: 9_000, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 },
+    })
     await s.checkpointIfOverflowing()
     assert.equal(s.checkpointResets, 1)
     const fresh = s.snapshot()

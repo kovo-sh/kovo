@@ -155,7 +155,10 @@ describe('C93 M1 per-worker assignment identity', () => {
         ),
       },
     })
-    const [a, b] = [withWorkerIdentity(rt, 'w-1', LIVE, SHARED), withWorkerIdentity(rt, 'w-2', LIVE, SHARED)]
+    const [a, b] = [
+      withWorkerIdentity(rt, 'w-1', LIVE, SHARED),
+      withWorkerIdentity(rt, 'w-2', LIVE, SHARED),
+    ]
     await Promise.all([
       a.broker.send('anonymous', { method: 'GET', url: `${ORIGIN}/` }),
       b.kernel.runProofScript({ oracle: 'x', script: '', caller: worker('forged') }),
