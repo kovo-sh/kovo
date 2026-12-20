@@ -5,10 +5,11 @@
  *   - `stripOriginAuthority`: the exchange's own origin authority (`127.0.0.1:4417`) is the server's address, never an
  *     object handle, so it is blanked before a whole-token read (a small id `1` is a token of `127.0.0.1`).
  *   - `requestRawMentionsId` / `clientSentMentionsId` (OB R8: a 3-state {@link RequestMention}): a request names the id
- *     in a decoded address slot (`mentioned`), provably does not (`absent`), or cannot be read (`unreadable`). A form
- *     body the slot decoder does not model (a multipart envelope, a repeated form key) no longer makes the WHOLE request
- *     undecidable: its target and headers keep their slot reading and the body alone is read as whole tokens, raw and
- *     under every one-layer ASCII decoding. A body token, a repeated header, a lossy body, nested escapes, a
+ *     in a decoded address slot (`mentioned`), provably does not (`absent`), or cannot be read (`unreadable`). A
+ *     declared form body the slot decoder does not model (a multipart envelope, a repeated form key) no longer makes the
+ *     WHOLE request undecidable: its target and headers keep their slot reading and the body alone is read as whole
+ *     tokens, raw and under every one-layer ASCII decoding. Any other undecidable body (an undeclared or non-form media
+ *     type, a JSON gap) reads `unreadable`. A body token, a repeated header, a lossy body, nested escapes, a
  *     transfer-encoded part, a NUL byte or a digest-only (hashed, never read) upload reads
  *     `unreadable`, never `mentioned`: a veto caller (`!== 'absent'`) and an exemption caller (`=== 'mentioned'`)
  *     both fail closed on it.
@@ -92,7 +93,22 @@ function slotMention(
   if (req.headers.kind === 'duplicate_key' || typeof req.body !== 'string') return 'unreadable'
   const bare = extractRequestAddressSurface({ ...req, body: null })
   if (bare.kind === 'undecidable') return 'unreadable'
-  return named(bare.slots) ? 'mentioned' : bodyTokenMention(req.body, x, key)
+  if (named(bare.slots)) return 'mentioned'
+  return declaresFormBody(req.headers.entries) ? bodyTokenMention(req.body, x, key) : 'unreadable'
+}
+
+/**
+ * OB-R7-1 P0: the body declares a form media type (`multipart/form-data`, `application/x-www-form-urlencoded`; the
+ * essence read exactly as the slot decoder's `bodyPlane` reads it), so its gap is a form envelope the decoder
+ * recognizes but cannot slot (a multipart part it does not model, a repeated key). Any other body (an undeclared or
+ * unknown media type, a JSON gap) can name an id in a spelling no ASCII token reading sees (a binary varint), so it
+ * stays `unreadable`, never a token-read `absent`.
+ */
+function declaresFormBody(headers: ReadonlyMap<string, string>): boolean {
+  const declared = headers.get('content-type')
+  if (declared === undefined) return false
+  const media = declared.split(';')[0]!.trim().toLowerCase()
+  return media === 'multipart/form-data' || media === 'application/x-www-form-urlencoded'
 }
 
 /** `x`'s request names `id` in any decoded address slot (an unmodeled body: `unreadable` on a whole body token). */
