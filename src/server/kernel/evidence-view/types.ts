@@ -224,6 +224,18 @@ export type LiveSealSource =
       readonly exchanges: readonly FactExchange[]
     }
   | {
+      /**
+       * PGI W1.7: one run of fact exchanges sealed under `legacy_host_window` on `epoch`, except that each unstamped
+       * (`hostOrder === null`) exchange in `priorRunExchangeIds` seals in its own `prior-run:<exchangeId>` epoch: its raw
+       * `seq` sits on a foreign timeline, so it is `unordered` / `unplaced` against every other arm.
+       */
+      readonly kind: 'run_fact_exchanges'
+      readonly epoch: TimelineEpoch
+      readonly custody: 'legacy_host_window'
+      readonly exchanges: readonly FactExchange[]
+      readonly priorRunExchangeIds: ReadonlySet<string>
+    }
+  | {
       readonly kind: 'hydratable_entries'
       readonly epoch: TimelineEpoch
       readonly custody: SealCustody

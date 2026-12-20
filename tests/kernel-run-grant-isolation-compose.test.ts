@@ -154,6 +154,7 @@ const baseInput = (
     probedObjectIds: new Set(['13']),
     grantShapeOf: () => NON_GRANT,
     unstampedAxis: 'none',
+    priorRunExchangeIds: new Set(),
     ...rest,
   }
 }
@@ -359,7 +360,7 @@ describe('evaluateRunGrantIsolation: IsolationScope', () => {
 
 describe('evaluateRunGrantIsolation: the bearer handle-flow cone', () => {
   const issuer = (seq: number) =>
-    outsider('invites', seq, {
+    victim('invites', seq, {
       pathAndQuery: '/api/invites',
       responseBody: '{"code":"inv_8k2p9q"}',
     })
@@ -376,6 +377,12 @@ describe('evaluateRunGrantIsolation: the bearer handle-flow cone', () => {
     assert.equal(v.kind === 'vetoed' && v.exchangeId, 'invites')
     assert.ok(v.kind === 'vetoed' && v.reason.endsWith(': run-wide grant invites'))
     assert.ok(v.kind === 'vetoed' && !v.reason.includes('inv_8k2p9q'), 'never echoes the value')
+    // W1.7: a third-tenant issuer of the redeemed code is already tied to the prober on the authority edge.
+    const third = outsider('invites', 1, {
+      pathAndQuery: '/api/invites',
+      responseBody: '{"code":"inv_8k2p9q"}',
+    })
+    assert.equal(codeOf(isolate([third, accept(2), ...roundAfter(2)])), 'authority_outsider_linked')
   })
 
   it('clean twin: the invite list sent after the acceptance completed cannot have issued it', () => {
@@ -707,28 +714,41 @@ describe('evaluateRunGrantIsolation: PGI W1.6 ruling 2', () => {
   const discharges = (v: RunGrantIsolationVerdict) =>
     v.kind === 'isolated' ? v.discharged.map(d => `${d.exchangeId}:${d.discharge}`) : [codeOf(v)]
 
-  it('a sessionless 302 replaying the probe request discharges as `probe_replay_redirect`', () => {
+  it('a sessionless 302 replaying the probe request discharges as `probe_replay_sessionless`', () => {
     assert.deepEqual(discharges(isolate(bounceRun())), [
-      'bounce:probe_replay_redirect',
+      'bounce:probe_replay_sessionless',
       'control:clean_refusal',
     ])
     assert.deepEqual(discharges(isolate(bounceRun({ method: 'HEAD' }))), [
-      'bounce:probe_replay_redirect',
+      'bounce:probe_replay_sessionless',
       'control:clean_refusal',
     ])
   })
 
-  it('every one-fact twin of the sessionless bounce stays undischarged (fail closed)', () => {
-    const twins: readonly [string, Partial<RawFactExchangeInput>][] = [
-      ['relayed token', { pathAndQuery: `/api/docs/13?t=${TOKEN}` }],
-      ['other route', { pathAndQuery: '/api/r/13' }],
-      ['set-cookie', { responseHeaders: { location: '/login', 'set-cookie': 'sid=x; Path=/' } }],
+  it('W1.7: any cookie-less sessionless replay of the probe request discharges, whatever its status or method', () => {
+    const widened: readonly [string, Partial<RawFactExchangeInput>][] = [
       ['refresh', { responseHeaders: { location: '/login', refresh: '0; url=/login' } }],
       ['folded locations', { responseHeaders: { location: '/login, /api/docs/13' } }],
       ['no location', { responseHeaders: {} }],
       ['response body', { responseBody: 'Redirecting' }],
-      ['length gap', { responseHeaders: { location: '/login', 'content-length': '11' } }],
       ['post', { method: 'POST' }],
+    ]
+    for (const [name, over] of widened)
+      assert.deepEqual(
+        discharges(isolate(bounceRun(over))),
+        ['bounce:probe_replay_sessionless', 'control:clean_refusal'],
+        name,
+      )
+    // It still answers the wire: a response declaring octets it never delivered is a blind plane.
+    const gap = { responseHeaders: { location: '/login', 'content-length': '11' } }
+    assert.equal(codeOf(isolate(bounceRun(gap))), 'authority_blind_plane')
+  })
+
+  it('every one-fact twin of the sessionless replay stays undischarged (fail closed)', () => {
+    const twins: readonly [string, Partial<RawFactExchangeInput>][] = [
+      ['relayed token', { pathAndQuery: `/api/docs/13?t=${TOKEN}` }],
+      ['other route', { pathAndQuery: '/api/r/13' }],
+      ['set-cookie', { responseHeaders: { location: '/login', 'set-cookie': 'sid=x; Path=/' } }],
       [
         'credentialed',
         {
@@ -805,26 +825,30 @@ describe('evaluateRunGrantIsolation: PGI W1.6 ruling 2', () => {
     assert.equal(replay.kind === 'isolated' && replay.cone.join(), 'probe')
     assert.deepEqual(replay.kind === 'isolated' && replay.discharged, [
       { exchangeId: 'control', discharge: 'clean_refusal' },
-      { exchangeId: 'hop', discharge: 'probe_replay_redirect' },
+      { exchangeId: 'hop', discharge: 'probe_replay_sessionless' },
       { exchangeId: 'owner_hop', discharge: 'inert_safe_read' },
     ])
   })
 
-  it('a wholly unstamped run orders by `seq` only on the `single_timeline` axis', () => {
+  it('W1.7: an unstamped prior-run `seq` orders only on the `single_timeline` axis; the round keeps its own order', () => {
     const unstamped = (r: RawFactExchangeInput): RawFactExchangeInput => ({
       ...r,
       sentOrder: null,
       doneOrder: null,
     })
-    // A raw `seq` after the probe never discharges an owner write as `sent_after_probe` off the single timeline.
     const run = [anchor(), control(2), probe(3), victim('late', 4, { method: 'PUT' })].map(
       unstamped,
     )
-    assert.equal(codeOf(isolate(run)), 'authority_unordered')
-    assert.deepEqual(discharges(isolate(run, { unstampedAxis: 'single_timeline' })), [
-      'control:clean_refusal',
-      'late:sent_after_probe',
-    ])
+    const both = ['control:clean_refusal', 'late:sent_after_probe']
+    // The unstamped proof round orders by its transcript `seq` on either axis.
+    assert.deepEqual(discharges(isolate(run)), both)
+    // A prior-run `seq` after the probe never discharges an owner write as `sent_after_probe` off the single timeline.
+    const prior = { priorRunExchangeIds: new Set(['late']) }
+    assert.equal(codeOf(isolate(run, prior)), 'authority_undischarged_exchange')
+    assert.deepEqual(discharges(isolate(run, { ...prior, unstampedAxis: 'single_timeline' })), both)
+    // A host-stamped prior-run exchange keeps the run epoch; against an unstamped round it compares mixed (unordered).
+    const stamped = run.map(r => (r.exchangeId === 'late' ? { ...r, sentOrder: 16, doneOrder: 17 } : r))
+    assert.equal(codeOf(isolate(stamped, prior)), 'authority_undischarged_exchange')
   })
 
   it('a value the probe presents at the query slot the anchor request held is never a minted redemption', () => {

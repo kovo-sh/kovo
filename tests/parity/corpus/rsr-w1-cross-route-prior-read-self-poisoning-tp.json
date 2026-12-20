@@ -152,6 +152,13 @@
       "setup": 3,
       "prb": 4,
       "anon": 5
+    },
+    "factLogSeq": {
+      "r_create": 1,
+      "r_read": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
     }
   }
 }
