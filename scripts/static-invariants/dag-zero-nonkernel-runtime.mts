@@ -3,8 +3,7 @@
  * `tests/dag-zero-nonkernel-runtime.test.ts` (the one-binding re-export pins stay runtime tests there):
  *
  * - the runtime layer (`runtime/agent/agent-prompts.ts`, `runtime/sandbox/worker-backend*.ts`) imports no
- *   verify-layer module the layer map forbids: the inline `kovo_verify` script normalizer is ONE core primitive
- *   (`core/ports/runtime-execution-ports.ts`).
+ *   verify-layer module the layer map forbids.
  */
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
@@ -43,15 +42,15 @@ export const invariant: RepoInvariant = {
   fixtures: {
     clean: {
       [AGENT_PROMPTS]:
-        "import { prepareVerifyScript } from '../../core/ports/runtime-execution-ports.ts'\nexport const p = prepareVerifyScript\n",
-      'src/server/core/ports/runtime-execution-ports.ts': 'export const prepareVerifyScript = 1\n',
+        "import { scriptShape } from '../../core/text/script-shape.ts'\nexport const p = scriptShape\n",
+      'src/server/core/text/script-shape.ts': 'export const scriptShape = 1\n',
       [FACADE]: "export { isOwnerPidAlive } from './worker-backend-owner.ts'\n",
       [`${SANDBOX}/worker-backend-owner.ts`]: 'export const isOwnerPidAlive = 1\n',
     },
     violating: {
       [AGENT_PROMPTS]:
-        "import { prepareVerifyScript } from '../../verify/verify-runner.ts'\nexport const p = prepareVerifyScript\n",
-      'src/server/verify/verify-runner.ts': 'export const prepareVerifyScript = 1\n',
+        "import { scriptShape } from '../../verify/verify-runner.ts'\nexport const p = scriptShape\n",
+      'src/server/verify/verify-runner.ts': 'export const scriptShape = 1\n',
       [FACADE]: 'export const x = 1\n',
     },
   },

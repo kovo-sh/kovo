@@ -30,7 +30,6 @@ import {
   type CoachedRetryDisposition,
   type NonRefutedRejectClass,
   RETRY_DISPOSITION_CLASSES,
-  type RetryDisposition,
 } from './reject-codes/types.ts'
 import { REFUTED_KERNEL_REJECT_CODES } from './refuted-reject-codes.ts'
 
@@ -239,15 +238,6 @@ export function isHardDropRejectClass(cls: LeadRejectClass): boolean {
 /** C74 M7: declared retry dispositions merged from every registry (validated against the lattice at load, below). */
 const RETRY_DISPOSITION: Readonly<Record<string, CoachedRetryDisposition>> =
   mergeRetryDispositions()
-
-/**
- * Total, closed retry disposition of a reject code: its declared registry disposition, else `class_default`. It ONLY
- * selects the coaching category of the next-move line (Harness Law 3); it never gates, blocks, or refuses a round.
- */
-export function retryDispositionOf(code: string): RetryDisposition {
-  const c = typeof code === 'string' ? code.trim().toLowerCase() : ''
-  return own(RETRY_DISPOSITION, c) ? RETRY_DISPOSITION[c]! : 'class_default'
-}
 
 /** Fails closed at load: every declared disposition names a classified code whose lattice class admits it. */
 function assertRetryDispositionsClassified(): void {

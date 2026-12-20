@@ -38,10 +38,6 @@
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
-    "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
-    "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
-    "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
-    "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/core/text/unicode-tokens.ts::hunkTokens",
     "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
@@ -61,6 +57,7 @@
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
     "src/server/kernel/oracles/tenancy-count-delta-witness.ts::AGGREGATE_COUNT_ORACLE_ID",
     "src/server/kernel/oracles/tenancy-count-delta-witness.ts::evaluateAggregateCountWitness",
+    "src/server/kernel/receipts/composite-host.ts::normalizeMethodToken",
     "src/server/kernel/receipts/composite-receipt-1.ts::CAUSAL_EDGE_KINDS",
     "src/server/kernel/receipts/composite-receipt-1.ts::REPLAY_MODES",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
@@ -100,9 +97,7 @@
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
-    "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
-    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
-    "src/server/verify/leads/reject-lattice.ts::retryDispositionOf"
+    "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT"
   ],
   "ticketedAdditions": [
     {
@@ -152,30 +147,6 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
-      "owner": "bl-w5-2-dead-verify-worker-bridge",
-      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
-      "owner": "bl-w5-2-dead-verify-worker-bridge",
-      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
-      "owner": "bl-w5-2-dead-verify-worker-bridge",
-      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/text/response-similarity.ts::responseSimilarity",
-      "owner": "bl-del-k4-trim-composite-host-structural-diff",
-      "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
-      "expires": "2027-01-31"
     },
     {
       "key": "src/server/core/text/unicode-tokens.ts::hunkTokens",
@@ -289,6 +260,12 @@
       "key": "src/server/kernel/oracles/tenancy-count-delta-witness.ts::evaluateAggregateCountWitness",
       "owner": "dj-prove-s3-delete-dead-heuristics",
       "ticket": "DJ-PROVE-KERNEL-AGGREGATE-COUNT-DELETE",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/receipts/composite-host.ts::normalizeMethodToken",
+      "owner": "dj-bl6-s2-nonkernel-orphans",
+      "ticket": "DJ-BL6-S3-KERNEL-ORPHANS",
       "expires": "2027-01-31"
     },
     {
@@ -461,18 +438,6 @@
     },
     {
       "key": "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
-      "owner": "c85-w3-del-b-delete-legacy-coaching",
-      "ticket": "C85-W3-DEL-C-COACHING-RESIDUE",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/verify/leads/reject-lattice.ts::retryDispositionOf",
       "owner": "c85-w3-del-b-delete-legacy-coaching",
       "ticket": "C85-W3-DEL-C-COACHING-RESIDUE",
       "expires": "2027-01-31"

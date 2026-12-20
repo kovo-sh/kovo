@@ -19,7 +19,6 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import {
   isUnauthenticatedExchange,
   normalizeOriginKey,
@@ -402,7 +401,7 @@ test('W4-A3.6 (R3-05 review): signed-url oracle rejects opaque/non-HTTP origins,
   assert.equal(neonRes.rejectedBy, 'signed_url_missing_or_invalid')
 })
 
-test('W4-A3.6 (R3-05 review): structural-diff and response-similarity stay sound on prototype keys and fail closed on single reads', () => {
+test('W4-A3.6 (R3-05 review): structural-diff stays sound on prototype keys and fail closed on single reads', () => {
   const ctl = '{"__proto__":"a","constructor":"b","plan":"basic"}'
   const vrt = '{"__proto__":"a","constructor":"b","plan":"enterprise"}'
   const twin = assessStructuralDifferential(...seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl]))
@@ -410,5 +409,4 @@ test('W4-A3.6 (R3-05 review): structural-diff and response-similarity stay sound
   const same = assessStructuralDifferential(...seqReads(['control', ctl], ['variant', ctl], ['variant', ctl], ['control', ctl]))
   assert.equal(same.kind === 'compared' && same.normalizedEqual && same.delta.length === 0, true, 'identical arms never differ')
   assert.equal(assessStructuralDifferential(...seqReads(['control', ctl], ['variant', vrt])).kind, 'insufficient_reads')
-  assert.equal(Number.isFinite(responseSimilarity('__proto__ constructor toString', 'constructor valueOf')), true)
 })

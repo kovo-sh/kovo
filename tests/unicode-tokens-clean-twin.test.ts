@@ -9,7 +9,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import {
   alignTokenSequences,
   deriveRepeatDrift,
@@ -138,11 +137,6 @@ describe('unicode tokenizer', () => {
 })
 
 describe('(a) swapped token order is a real difference', () => {
-  it('core similarity does not score "blue red" vs "red blue" (bare or HTML-wrapped) as identical', () => {
-    assert.ok(responseSimilarity('blue red', 'red blue') < 1)
-    assert.ok(responseSimilarity('<p>blue red</p>', '<p>red blue</p>') < 1)
-  })
-
   it('structural differential: the swap confirms (twin), a same-order arm pair does not (FP pin)', () => {
     const swapped = structural(
       reads(
@@ -179,28 +173,6 @@ describe('(a) swapped token order is a real difference', () => {
 })
 
 describe('(b) equal-length CJK / Arabic bodies never score 1.0', () => {
-  it('core similarity: no ASCII-only empty-token / equal-length fallback', () => {
-    assert.equal(responseSimilarity('東京', '大阪'), 0)
-    assert.equal(responseSimilarity('قبول', 'رفضا'), 0)
-    assert.equal(
-      responseSimilarity('!!!', '???'),
-      0,
-      'token-free bodies match only when byte-identical',
-    )
-    assert.equal(responseSimilarity('!!!', '!!!'), 1)
-  })
-
-  it('core similarity never scores distinct equal-length CJK / Arabic HTML bodies as identical', () => {
-    for (const [a, b] of [
-      ['<p>東京</p>', '<p>大阪</p>'],
-      ['<p>قبول</p>', '<p>رفضا</p>'],
-    ] as const) {
-      const similarity = responseSimilarity(a, b)
-      assert.ok(similarity < 1, `${similarity}`)
-    }
-    assert.equal(responseSimilarity('<p>東京</p>', '<p>東京</p>'), 1, 'twin')
-  })
-
   it('kernel comparisons see CJK / Arabic deltas (twins confirm, a lone CJK swap of baseline is rejected)', () => {
     const sd = assessStructuralDifferential(
       ...reads(['control', '東京'], ['variant', '大阪'], ['variant', '大阪'], ['control', '東京']),
