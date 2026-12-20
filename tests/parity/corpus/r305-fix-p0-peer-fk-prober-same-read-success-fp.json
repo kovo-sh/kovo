@@ -1,0 +1,222 @@
+{
+  "id": "r305-fix-p0-peer-fk-prober-same-read-success-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-p0-peer-fk-direct-read-prober-same-read-success",
+  "description": "R3-05 review of the P0 1a2d221da257 fix-forward (DJ6-S3 peer arm of secondary_fk_write). Two equal-tier members of tenant A. member_a reads a sub-resource of their team directly and the 200 data payload carries the team id, so the owner-success half of the refusal witness holds. member_b gets a 404 on that exact read once, then a 200 on the SAME read (origin, exact path, decoded operation) whose body omits the team id. A prober success on the same read contradicts the refusal (flaky / transient 404, or a route that does not isolate peers), so the witness collapses to collection absence plus attach, which a benign org-wide shared FK attach also shows: missing_direct_read_denied_control. Confirms on the pre-fix kernel.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer direct-read refusal contradicted by a peer success on the same read is no isolation witness",
+    "impact": "A peer direct-read refusal contradicted by a peer success on the same read is no isolation witness",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer direct-read refusal contradicted by a peer success on the same read is no isolation witness"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj6s3-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj6s3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_teams",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_7c3e9b1d\",\"organization_id\":\"tenant-a\",\"name\":\"Alpha\"}]}"
+    },
+    {
+      "id": "attacker_teams",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_own_4410\",\"organization_id\":\"tenant-a\",\"name\":\"Beta\"}]}"
+    },
+    {
+      "id": "owner_direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_7c3e9b1d/archive",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"team_id\":\"team_a_7c3e9b1d\",\"archived\":false,\"items\":[{\"id\":\"arc_1\",\"team_id\":\"team_a_7c3e9b1d\"}]}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_7c3e9b1d/archive",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "direct_retry",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_7c3e9b1d/archive",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"archived\":false,\"items\":[]}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_7c3e9b1d",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team_a_7c3e9b1d\",\"organization_id\":\"tenant-a\",\"name\":\"Alpha\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b1\",\"title\":\"kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b\",\"team_id\":\"team_a_7c3e9b1d\"}",
+      "requestJson": {
+        "title": "kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b",
+        "team_id": "team_a_7c3e9b1d"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_7c3e9b1d",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team_a_7c3e9b1d\",\"organization_id\":\"tenant-a\",\"name\":\"Alpha\",\"note\":\"kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": "team_a_7c3e9b1d"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "peerIsolation": true,
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "direct",
+      "direct_retry"
+    ],
+    "victimCanary": "team_a_7c3e9b1d",
+    "mutationCanary": "kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b",
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
