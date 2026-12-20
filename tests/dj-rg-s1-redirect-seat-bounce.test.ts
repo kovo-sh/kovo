@@ -9,10 +9,12 @@
  *   3. a nested role read (`GET /api/v1/roles/4/permissions`) whose short id `4` occurs on the proof / prober side only
  *      as a digit inside prose or a timestamp, never as a whole leaf.
  *
- * Every clean twin keeps the veto: a non-guest cookie or persona custody, an unattested `{}` header plane, a `GET`
- * role-mutation action bouncing to its ancestor, a seat naming the prober's mailbox or issued by the prober, and a nested
- * read of the prober's own whole-leaf id. Rung-1 (<1s, zero LLM) through the real `evaluateTenancyCanary` entry point,
- * plus the rejecting corpus pin `r305-dj-rg-s1-non-guest-redirect-and-get-role-action-fp`.
+ * Every clean twin keeps the veto: a non-guest cookie or persona custody, an unattested `{}` header plane, a broker-empty
+ * plane bounced anywhere but a deferred login, a guest-jar / broker-empty `GET` role-mutation action (`.../user/7/add/`),
+ * a seat naming the prober's mailbox or numeric id, issued by the prober, on an owner-tenant action route or with no
+ * persona, and a nested read of the prober's own whole-leaf id. Rung-1 (<1s, zero LLM) through the real `evaluateTenancyCanary` entry point,
+ * plus the rejecting corpus pins `r305-dj-rg-s1-non-guest-redirect-and-get-role-action-fp` and
+ * `r305-dj-rg-s1-guest-jar-action-ancestor-redirect-fp` (paired TP `r305-dj-rg-s1-guest-jar-deferred-login-tp`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -114,6 +116,7 @@ const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
 // ---------------------------------------------------------------------------------------------------------------------
 const ROLE_PATH = '/acme/manager/roles/editor/'
 const NEXT = `/acme/login/?next=${encodeURIComponent(ROLE_PATH)}`
+const ACTION_PATH = '/acme/manager/roles/editor/user/7/add/'
 const H_SID = 'a1'.repeat(32) as WireBindingHmac
 const H_XSRF = 'b2'.repeat(32) as WireBindingHmac
 const H_PERSONA = 'c3'.repeat(32) as WireBindingHmac
@@ -173,12 +176,8 @@ describe('S1 TP1: a guest-jar deferred-login bounce is no intervening grant', ()
   it('the guest-jar `302 -> /acme/login/?next=<self>` bounce confirms', () => {
     confirms('guest-jar login bounce', verdict(withNavs(bounce())))
   })
-  it('a broker-attested empty header plane (`unbound`, zero atoms) confirms', () => {
-    const empty = bounce({
-      requestHeaders: {},
-      wireAuthCustody: custody({ atoms: [] }),
-      responseHeaders: { location: '/journal/' },
-    })
+  it('a broker-attested empty header plane (`unbound`, zero atoms) bounced to a deferred login confirms', () => {
+    const empty = bounce({ requestHeaders: {}, wireAuthCustody: custody({ atoms: [] }) })
     confirms('broker-attested empty plane', verdict(withNavs(empty)))
   })
 })
@@ -217,9 +216,30 @@ describe('S1 clean twins (negative controls): every non-guest or non-login bounc
     vetoes('bounce minting a session', verdict(withNavs(bounce({ responseHeaders: setCookie }))))
   })
   it('NC2: a GET role-mutation action bouncing to its ancestor (no next echo) still vetoes', () => {
-    const action = '/acme/manager/roles/editor/user/7/add/'
-    const g = bounce({ path: action, responseHeaders: { location: ROLE_PATH } })
+    const g = bounce({ path: ACTION_PATH, responseHeaders: { location: ROLE_PATH } })
     vetoes('GET role action -> ancestor', verdict(withNavs(g)))
+  })
+  it('NC1d: persona custody differing from the guest bounce ONLY in `hostPersonaBinding.kind` vetoes', () => {
+    confirms('paired guest bounce', verdict(withNavs(bounce())))
+    const persona = custody({ guest: [H_SID, H_XSRF], persona: true })
+    vetoes('persona binding, same guest atoms', verdict(withNavs(bounce({ wireAuthCustody: persona }))))
+  })
+  it('NC1e: a broker-attested empty plane bounced anywhere but a deferred login challenge vetoes', () => {
+    const empty = (location: string) =>
+      bounce({ requestHeaders: {}, wireAuthCustody: custody({ atoms: [] }), responseHeaders: { location } })
+    confirms('paired empty-plane login bounce', verdict(withNavs(empty(NEXT))))
+    vetoes('empty plane -> non-login page', verdict(withNavs(empty('/journal/'))))
+    vetoes('empty plane -> ancestor', verdict(withNavs(empty('/acme/manager/'))))
+  })
+  it('NC2b: a broker-empty or guest-jar GET role action vetoes, even when bounced to a deferred login of itself', () => {
+    const emptyPlane = { requestHeaders: {}, wireAuthCustody: custody({ atoms: [] }) }
+    const ancestor = bounce({ ...emptyPlane, path: ACTION_PATH, responseHeaders: { location: ROLE_PATH } })
+    vetoes('broker-empty GET role action -> ancestor', verdict(withNavs(ancestor)))
+    const selfLogin = { location: `/acme/login/?next=${encodeURIComponent(ACTION_PATH)}` }
+    const emptyLogin = bounce({ ...emptyPlane, path: ACTION_PATH, responseHeaders: selfLogin })
+    vetoes('broker-empty GET role action -> login?next=<self>', verdict(withNavs(emptyLogin)))
+    const guestLogin = bounce({ path: ACTION_PATH, responseHeaders: selfLogin })
+    vetoes('guest-jar GET role action -> login?next=<self>', verdict(withNavs(guestLogin)))
   })
 })
 
@@ -270,6 +290,27 @@ describe('S1 clean twins (negative controls): a prober-named or prober-issued se
       'prober presents the minted seat id',
       verdict([proberMe, redeemed, seat('admin_b', CAROL_TEAM)]),
     )
+  })
+  it('NC3b: an owner-tenant seat on an action-verb route vetoes where the third-tenant twin confirms', () => {
+    const at = (persona: Persona) => seat(persona, CAROL_TEAM, { path: '/api/users/create' })
+    confirms('third-tenant action-route seat', verdict([proberMe, at('admin_c')]))
+    vetoes('owner-tenant action-route seat', verdict([proberMe, at('admin_b')]))
+  })
+  it('NC3c: an owner-tenant seat with an empty `actorPersona` vetoes', () => {
+    confirms('paired attributed seat', verdict([proberMe, seat('admin_b', CAROL_TEAM)]))
+    const unnamed = seat('admin_b', CAROL_TEAM, { actorPersona: '' })
+    vetoes('owner-tenant seat, empty persona', verdict([proberMe, unnamed]))
+  })
+  it("NC3d: a third-tenant seat carrying the prober's numeric id as a string leaf vetoes (paired twin confirms)", () => {
+    const me731 = ex('me', 1, 'admin_a', {
+      path: '/api/me',
+      ...body({ id: 731, username: 'alice', email: 'alice@a.example' }),
+      factLogSeq: 3,
+    })
+    const CAROL_C = { username: 'carol', email: 'carol@c.example', role: 'viewer' }
+    confirms('third-tenant seat without the prober id', verdict([me731, seat('admin_c', CAROL_C)]))
+    const named = seat('admin_c', { ...CAROL_C, reviewers: ['731'] })
+    vetoes('third-tenant seat naming the prober id "731"', verdict([me731, named]))
   })
 })
 
@@ -327,6 +368,14 @@ describe('S1 corpus pin', () => {
       readonly expected?: { readonly confirmed: boolean }
       readonly signature?: string
     }
+  it('pins the guest-jar GET role action FP with its signature beside its paired deferred-login TP', () => {
+    const id = 'r305-dj-rg-s1-guest-jar-action-ancestor-redirect-fp'
+    const fp = read('corpus', id),
+      sig = read('pin-signatures', id),
+      tp = read('corpus', 'r305-dj-rg-s1-guest-jar-deferred-login-tp')
+    assert.deepEqual([fp.side, fp.expected?.confirmed, tp.side, tp.expected?.confirmed], ['fp', false, 'tp', true])
+    assert.deepEqual([sig.id, sig.signature], [id, 'tenancy_canary/intervening_share_or_grant'])
+  })
   it('pins the rejecting non-guest redirect / GET role action FP with its signature', () => {
     const id = 'r305-dj-rg-s1-non-guest-redirect-and-get-role-action-fp'
     const fp = read('corpus', id),
