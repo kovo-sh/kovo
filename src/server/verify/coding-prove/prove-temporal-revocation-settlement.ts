@@ -17,6 +17,10 @@
  * ({@link causalTemporalArms}: host order, request method, jar lineage and request surface; never a name or route), each
  * arm's receipt picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`). Any ambiguity is a typed
  * refusal naming the arm, never a guess; the optional grant / fresh-login / login-repeat arms stay explicit tags.
+ * `kovo.diff` slots are never core role tags: a `kovo.diff({ observe, probe })` round's arms are anchored on its
+ * `probe` / `beforeRead` / `afterRead` (its host legs: `prove-temporal-diff-synthesis.ts`). The resolved arms are the
+ * round's adjudicated probe (`revocationEvent`) + slots (`prove-round-probe.ts`): receipt attribution and the
+ * post-settlement trailing-write guard read them.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -31,6 +35,13 @@ import { settleTemporalRevocationCausal } from './prove-causal-temporal-producer
 import { resolveCausalSlot, type CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
 import { sealRoundExchange } from './support/seal-round-exchange.ts'
+import {
+  temporalCausalPoolMember,
+  temporalDiffAnchorOf,
+  temporalSurfaceOf,
+  type TemporalDiffAnchor,
+} from './prove-temporal-diff-synthesis.ts'
+import { adjudicateRoundProbe } from './prove-round-probe.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -64,9 +75,7 @@ type TemporalRole =
   | typeof LOGIN_REPEAT
 
 const ANON = 'anonymous'
-/** The request surface two arms must share (the kernel's same-surface pairs): method, origin and path + query. */
-const surfaceOf = (e: RecordedRoundExchange): string =>
-  `${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
+const surfaceOf = temporalSurfaceOf
 
 /** The tag-free core arms, or the first refusal (the arms resolved so far are dropped: nothing is sealed). */
 type CausalTemporalArms =
@@ -95,22 +104,25 @@ function causalArmHint(role: CoreRole, arm: string, r: CausalSlotRefusal): strin
 }
 
 /**
- * The six core arms of a round that tags none of them, from wire facts alone (untagged exchanges, host order):
- * `revocationEvent` is the round's one authenticated state-changing request; `anonControl` the one anonymous request,
- * whose surface is the replayed one; `baselineAuthRead` / `postRevokeReplay` the one read of that surface before /
- * after the revocation; `effectBefore` the one other read before it and `effectAfter` the one read of that surface
- * after it. Each arm resolves through `resolveCausalSlot` (one jar, one receipt), so a second write, a second jar or a
- * second read on an arm refuses instead of binding a guess; the kernel still judges every binding.
+ * The six core arms of a round that tags none of them, from wire facts alone (untagged or `kovo.diff`-bound exchanges,
+ * host order): `revocationEvent` is the round's one authenticated state-changing request; `anonControl` the one
+ * anonymous request, whose surface is the replayed one; `baselineAuthRead` / `postRevokeReplay` the one read of that
+ * surface before / after the revocation; `effectBefore` the one other read before it and `effectAfter` the one read of
+ * that surface after it. A `kovo.diff` round anchors them instead ({@link diffAnchoredTemporalArms}). Each arm resolves
+ * through `resolveCausalSlot` (one jar, one receipt), so a second write, a second jar or a second read on an arm
+ * refuses instead of binding a guess; the kernel still judges every binding.
  */
 function causalTemporalArms(exchanges: readonly RecordedRoundExchange[]): CausalTemporalArms {
-  const pool = exchanges.filter(e => e.roleTag === undefined).sort((a, b) => a.seq - b.seq)
+  const anchor = temporalDiffAnchorOf(exchanges)
+  if (anchor !== null) return diffAnchoredTemporalArms(exchanges, anchor)
+  const pool = exchanges.filter(temporalCausalPoolMember).sort((a, b) => a.seq - b.seq)
   const authed = pool.filter(e => e.actorPersona !== ANON)
   const reads = authed.filter(e => isReplaySafeReadMethod(e.method))
   const arms = new Map<CoreRole, RecordedRoundExchange>()
   const get = (role: CoreRole): RecordedRoundExchange => arms.get(role)!
   const before = (e: RecordedRoundExchange) => e.seq < get('revocationEvent').seq
   const on = (role: CoreRole) => (e: RecordedRoundExchange) => surfaceOf(e) === surfaceOf(get(role))
-  const steps: readonly (readonly [CoreRole, string, () => readonly RecordedRoundExchange[]])[] = [
+  return resolveTemporalSteps(arms, [
     [
       'revocationEvent',
       'the authenticated state-changing request',
@@ -141,13 +153,79 @@ function causalTemporalArms(exchanges: readonly RecordedRoundExchange[]): Causal
       "the read of effectBefore's surface after the revocation",
       () => reads.filter(e => !before(e) && on('effectBefore')(e)),
     ],
-  ]
+  ])
+}
+
+type TemporalStep = readonly [CoreRole, string, () => readonly RecordedRoundExchange[]]
+
+/** Resolve `steps` in order into `arms` (each step may read the arms resolved before it); the first refusal wins. */
+function resolveTemporalSteps(
+  arms: Map<CoreRole, RecordedRoundExchange>,
+  steps: readonly TemporalStep[],
+): CausalTemporalArms {
   for (const [role, arm, candidates] of steps) {
     const r = resolveCausalSlot(candidates())
     if (r.kind === 'refused') return { kind: 'refused', hint: causalArmHint(role, arm, r.refusal) }
     arms.set(role, r.exchange)
   }
   return { kind: 'resolved', arms }
+}
+
+/**
+ * The core arms of a `kovo.diff({ observe, probe })` revocation round: the call's `probe` is `revocationEvent`, its
+ * `beforeRead` / `afterRead` (the `observe` reads around it) name the replayed surface (`baselineAuthRead`, and the
+ * replay); `effectBefore` / `effectAfter` are the jar's one read of another surface before / after the revocation.
+ * The replay is the `afterRead` when it follows that effect read, else the one read of the replayed surface the
+ * jar sent after the effect read (the host's ordered verbatim re-send, `prove-temporal-diff-synthesis.ts`); the
+ * `anonControl` is the one anonymous read of the replayed surface (the script's, else the host's Hook 2 control).
+ */
+function diffAnchoredTemporalArms(
+  exchanges: readonly RecordedRoundExchange[],
+  anchor: TemporalDiffAnchor,
+): CausalTemporalArms {
+  const sorted = [...exchanges].sort((a, b) => a.seq - b.seq)
+  const pool = sorted.filter(temporalCausalPoolMember)
+  const replayed = temporalSurfaceOf(anchor.afterRead)
+  const rev = anchor.probe.seq
+  const jarReads = pool.filter(
+    e => e.actorPersona === anchor.afterRead.actorPersona && isReplaySafeReadMethod(e.method),
+  )
+  const arms = new Map<CoreRole, RecordedRoundExchange>()
+  const get = (role: CoreRole): RecordedRoundExchange => arms.get(role)!
+  const onEffect = (e: RecordedRoundExchange) => surfaceOf(e) === surfaceOf(get('effectBefore'))
+  return resolveTemporalSteps(arms, [
+    ['revocationEvent', "kovo.diff's probe", () => [anchor.probe]],
+    [
+      'baselineAuthRead',
+      "kovo.diff's beforeRead (observe before the probe)",
+      () => pool.filter(e => e.roleTag === 'beforeRead' && e.seq < rev),
+    ],
+    [
+      'effectBefore',
+      'the read of another surface before the revocation',
+      () => jarReads.filter(e => e.seq < rev && temporalSurfaceOf(e) !== replayed),
+    ],
+    [
+      'effectAfter',
+      "the read of effectBefore's surface after the revocation",
+      () => jarReads.filter(e => e.seq > rev && onEffect(e)),
+    ],
+    [
+      'postRevokeReplay',
+      "kovo.diff's afterRead, re-sent after effectAfter when observe read it first",
+      () =>
+        anchor.afterRead.seq > get('effectAfter').seq
+          ? [anchor.afterRead]
+          : jarReads.filter(
+              e => e.seq > get('effectAfter').seq && temporalSurfaceOf(e) === replayed,
+            ),
+    ],
+    [
+      'anonControl',
+      'the anonymous read of the replayed surface',
+      () => sorted.filter(e => e.actorPersona === ANON && temporalSurfaceOf(e) === replayed),
+    ],
+  ])
 }
 
 /** True when a round settles through this shaper: the `temporal_revocation` v8 family in mode `same_surface_reuse`. */
@@ -216,6 +294,7 @@ export function settleTemporalSameSurface(
         '.',
     )
   }
+  adjudicateRoundProbe(state.exchanges, arms.get('revocationEvent')!, arms.values())
   const unrecorded = [...arms.values()].filter(a => factLog.getExchange(a.exchangeId) === undefined)
   if (unrecorded.length > 0) {
     return reject(

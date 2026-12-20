@@ -2,6 +2,7 @@
  * One prove round's mutable state (`layer: verify`): mint ledgers, recorded exchanges, deferred cleanups,
  * and the pure helpers that read it (custody mints, secret blanking / scrubbing, round results).
  */
+import { roundProbeAnchorOf } from './prove-round-probe.ts'
 import type {
   ProofScriptErrorClass,
   ProofScriptInput,
@@ -444,15 +445,17 @@ export function tenancyVerdictResult(
 }
 
 /**
- * RACE-ENDPOINT-ATTRIBUTION: the exchange a round's finding is attributed to: the `probe`-tagged exchange, else the
+ * RACE-ENDPOINT-ATTRIBUTION: the exchange a round's finding is attributed to: the round's probe anchor (its `probe`
+ * slot, `kovo.diff`'s included, else a tag-free settlement's adjudicated probe: `prove-round-probe.ts`), else the
  * first `parallel` race arm (the raced operation, never its `afterRead` readback), else the last recorded exchange.
  */
-export const roundProbeOf = <E extends { readonly roleTag?: string }>(
+export function roundProbeOf<E extends { readonly exchangeId: string; readonly roleTag?: string }>(
   exchanges: readonly E[],
-): E | undefined =>
-  exchanges.find(e => e.roleTag === 'probe') ??
-  exchanges.find(e => e.roleTag === 'parallel') ??
-  exchanges.at(-1)
+): E | undefined {
+  const anchor = roundProbeAnchorOf(exchanges)
+  if (anchor.kind !== 'none') return anchor.exchange
+  return exchanges.find(e => e.roleTag === 'parallel') ?? exchanges.at(-1)
+}
 
 export function inferPathTemplate(
   input: ProofScriptInput,

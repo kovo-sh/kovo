@@ -381,3 +381,56 @@ describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
     assert.match(r.brief, /grantedAfter \(principal_a's read of G after probe\): 2 requests/)
   })
 })
+
+/**
+ * The `kovo.diff` self-grant script: principal_a's and the twin's authority writes are each a `kovo.diff` probe whose
+ * `observe` reads `G` (principal_a's then reads itself: `G` < self read < write in host order, returning `G`); no
+ * skeleton write: a white-box premise never needs `twinControl`. `extra` splices hops in.
+ */
+function diffScript(extra: Partial<Record<'afterDiff' | 'end', string>> = {}) {
+  return `
+const G = '/api/admin/billing', ME = '/api/me'
+const T = kovo.round === 1 ? 'pat' : 'quinn'
+kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
+  restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
+await kovo.http('owner', G)
+for (const p of ['alice', T]) afterEach(() => kovo.http('owner', '/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
+await kovo.diff({
+  observe: async () => {
+    const g = await kovo.http('alice', G)
+    await kovo.http('alice', ME)
+    return g
+  },
+  probe: () => kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } }),
+})
+${extra.afterDiff ?? ''}
+await kovo.diff({
+  observe: () => kovo.http(T, G),
+  probe: () => kovo.http(T, ME, { method: 'PATCH', json: { role: 'admin' } }),
+})
+${extra.end ?? ''}
+`
+}
+
+describe('ASJ-C1 kovo.diff-anchored self_role_grant on a real loopback host', () => {
+  test('vulnerable twin: two kovo.diff calls, zero self-grant role tags -> kernel confirms', async t => {
+    const r = await proveSelfGrant(t, true, diffScript())
+    assert.equal(r.out.confirmed, true, r.brief)
+    assert.match(r.brief, /whitebox_dto_overbind_or_unguarded_role_write/)
+  })
+
+  test('self_grant_diff_clean_twin: the write never binds role -> rejected (0 FP)', async t => {
+    const r = await proveSelfGrant(t, false, diffScript())
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.equal(r.out.failedStage, 'granted_after_not_substantive', r.brief)
+  })
+
+  test('self_grant_diff_second_principal_write: an extra principal write never binds a probe', async t => {
+    // A "the diff's probe is principal_a's write" shortcut would ignore the second authority write it sent.
+    const restore = "await kovo.http('alice', ME, { method: 'PATCH', json: { role: 'member' } })"
+    const r = await proveSelfGrant(t, true, diffScript({ afterDiff: restore }))
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
+    assert.match(r.brief, /probe \(principal_a's one state-changing request\): 2 state-changing/)
+  })
+})
