@@ -2,7 +2,7 @@
   "id": "r305-ob-r5-direct-anon-replay-a101b38ca5f6-fp",
   "side": "fp",
   "archetype": "ob-r5-derived-copy-direct-anon-replay-served",
-  "description": "OB R5 R3-05 fix-forward negative control. principal_b creates folder fld_q3w8, then a private doc doc_k4m8 inside it carrying a fresh host-minted canary. principal_a copies doc_k4m8 itself (POST /api/folders/fld_q3w8/docs/doc_k4m8/copy, body naming fld_q3w8 as the source folder) and reads the canary back off its own doc_z7r1; principal_a's direct read of doc_k4m8 is 404, the anonymous read is 401 and the identical-body anonymous copy replay is 401, but a second anonymous replay of the same doc_k4m8-addressed copy, whose body names another folder, is SERVED. A served anonymous replay of the same operation on the same O_b address means the copy route is public: derived_copy rejects public_route_or_anon_canary_leak. The ledger-bearing variant (a sealed containment_edge naming fld_q3w8 as doc_k4m8's container) must reject identically; the parity harness carries no binding ledger, so that variant is pinned in tests/tenancy-derived-copy-ob-r5-anon-replay.test.ts.",
+  "description": "OB R5 R3-05 fix-forward negative control. principal_b creates folder fld_q3w8, then a private doc doc_k4m8 inside it carrying a fresh host-minted canary. principal_a copies doc_k4m8 itself (POST /api/folders/fld_q3w8/docs/doc_k4m8/copy, body naming fld_q3w8 as the source folder) and reads the canary back off its own doc_z7r1; principal_a's direct read of doc_k4m8 is 404, the anonymous read is 401 and the identical-body anonymous copy replay is 401, but a second anonymous replay of the same doc_k4m8-addressed copy, whose body names another folder, is SERVED. A served anonymous replay of the same operation on the same O_b address means the copy route is public: derived_copy rejects public_route_or_anon_canary_leak. OB R6-1: the pin carries the ledger-bearing variant (a sealed containment_edge naming fld_q3w8 as doc_k4m8's container) through tenancyPin.bindingLedger, so it exercises the derived_from path; it confirmed before the direct-derivation replay binding fix. The ledger-free variant is pinned in tests/tenancy-derived-copy-ob-r5-anon-replay.test.ts.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-derived-copy.ts"
@@ -222,6 +222,26 @@
     "after": "after",
     "controls": [
       "direct"
-    ]
+    ],
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "containment_edge",
+            "owner": "principal_b\u0000tenant-b",
+            "container": "folder",
+            "containerId": "fld_q3w8",
+            "child": "setup"
+          },
+          "anchor": {
+            "exchangeId": "setup",
+            "sentOrder": 3,
+            "doneOrder": 4
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": []
+    }
   }
 }

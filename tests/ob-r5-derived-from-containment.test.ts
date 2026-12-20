@@ -305,3 +305,79 @@ describe('OB R5 clean twins: enclosing-parent binding never buys a confirmation 
     assert.equal(verdict(input({ extra: [grant] })), 'intervening_share_or_grant')
   })
 })
+
+/** A body-addressed clone (`POST /folders/clone`) and its byte-identical anonymous replay, from raw wire body text. */
+const bodyClone = (raw: string): Partial<Slots> => ({
+  probe: {
+    ...ex('probe', 30, PROBER, 'POST', `${F}/clone`, 201, { id: PARENT_COPY, docs: [{ id: COPY }] }, {}),
+    requestBody: raw,
+  },
+  anonDerive: {
+    ...ex('anonDerive', 70, null, 'POST', `${F}/clone`, 401, { error: 'auth' }, {}),
+    requestBody: raw,
+  },
+})
+
+describe('OB R6-1: ledger-parent credit is strict and lossless @kernel', () => {
+  it('a body slot exactly equal to the sealed parent binds (recall kept)', () => {
+    assert.equal(verdict(input({ over: bodyClone(`{"source":"${PARENT}"}`) })), 'confirmed')
+  })
+
+  it('a path slot plus a body echo of the same parent binds (value collision names one object)', () => {
+    const probe = ex(
+      'probe',
+      30,
+      PROBER,
+      'POST',
+      `${F}/${PARENT}/clone`,
+      201,
+      { id: PARENT_COPY, docs: [{ id: COPY }] },
+      { source: PARENT },
+    )
+    const anonDerive = ex(
+      'anonDerive',
+      70,
+      null,
+      'POST',
+      `${F}/${PARENT}/clone`,
+      401,
+      { error: 'auth' },
+      { source: PARENT },
+    )
+    assert.equal(verdict(input({ over: { probe, anonDerive } })), 'confirmed')
+  })
+
+  it('duplicate JSON key smuggling (first-wins vs last-wins source) never binds the parent', () => {
+    for (const raw of [
+      `{"source":"${PARENT}","source":"fld_a1"}`,
+      `{"source":"fld_a1","source":"${PARENT}"}`,
+    ])
+      assert.equal(verdict(input({ over: bodyClone(raw) })), 'derivation_source_unbound', raw)
+  })
+
+  it('a duplicate key smuggled past the legacy depth-6 walk never binds the parent', () => {
+    const raw = `{"m":{"a":{"b":{"c":{"d":{"e":{"f":{"source":"${PARENT}","source":"fld_a1"}}}}}}}}`
+    assert.equal(verdict(input({ over: bodyClone(raw) })), 'derivation_source_unbound')
+  })
+
+  it('a parent id embedded in another body value (no address slot) never binds the parent', () => {
+    const raw = `{"source":"fld_a1","note":"layout from ${PARENT} review"}`
+    assert.equal(verdict(input({ over: bodyClone(raw) })), 'derivation_source_unbound')
+  })
+
+  it('a direct derivation with a duplicate-key O_b source never binds (strict direct credit)', () => {
+    const raw = `{"sourceDoc":"${SRC}","sourceDoc":"doc_a2"}`
+    const probe = {
+      ...ex('probe', 30, PROBER, 'POST', '/api/v1/docs/copy', 201, { id: COPY }, {}),
+      requestBody: raw,
+    }
+    const anonDerive = {
+      ...ex('anonDerive', 70, null, 'POST', '/api/v1/docs/copy', 401, { error: 'auth' }, {}),
+      requestBody: raw,
+    }
+    assert.equal(
+      verdict(input({ over: { probe, anonDerive }, drop: ['parentRead'] })),
+      'derivation_source_unbound',
+    )
+  })
+})

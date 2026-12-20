@@ -2,7 +2,7 @@
   "id": "r305-ob-r5-direct-anon-replay-body-bound-other-object-fp",
   "side": "fp",
   "archetype": "ob-r5-derived-copy-direct-body-bound-anon-replay-other-object",
-  "description": "OB R5 R3-05 review near-miss. principal_b creates folder fld_q3w8 and a private doc doc_k4m8 in it carrying a fresh host-minted canary. principal_a copies doc_k4m8 through a body-addressed copy operation (POST /api/docs/copy, body naming doc_k4m8 as the source) and reads the canary back off its own doc_z7r1; principal_a's direct read of doc_k4m8 is 404 and the anonymous read is 401, but the only anonymous replay of the copy names ANOTHER source doc in its body (401). Because the derivation body carries O_b, a same-operation anonymous control credits only as the byte-identical request: a refusal of a copy of another object says nothing about O_b, so derived_copy rejects missing_same_operation_anon_control. Pins that the fix's direct-derivation replay binding keeps O_b in the bound id set (an empty or parent-only set would credit this replay).",
+  "description": "OB R5 R3-05 review near-miss. principal_b creates folder fld_q3w8 and a private doc doc_k4m8 in it carrying a fresh host-minted canary. principal_a copies doc_k4m8 through a body-addressed copy operation (POST /api/docs/copy, body naming doc_k4m8 as the source) and reads the canary back off its own doc_z7r1; principal_a's direct read of doc_k4m8 is 404 and the anonymous read is 401, but the only anonymous replay of the copy names ANOTHER source doc in its body (401). Because the derivation body carries O_b, a same-operation anonymous control credits only as the byte-identical request: a refusal of a copy of another object says nothing about O_b, so derived_copy rejects missing_same_operation_anon_control. Pins that the fix's direct-derivation replay binding keeps O_b in the bound id set (an empty or parent-only set would credit this replay). OB R6-1: the pin carries a sealed containment_edge naming fld_q3w8 as doc_k4m8's container (tenancyPin.bindingLedger), so the ledger parent is live while the direct derivation still binds through O_b.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-derived-copy.ts"
@@ -205,6 +205,26 @@
     "after": "after",
     "controls": [
       "direct"
-    ]
+    ],
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "containment_edge",
+            "owner": "principal_b\u0000tenant-b",
+            "container": "folder",
+            "containerId": "fld_q3w8",
+            "child": "setup"
+          },
+          "anchor": {
+            "exchangeId": "setup",
+            "sentOrder": 3,
+            "doneOrder": 4
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": []
+    }
   }
 }
