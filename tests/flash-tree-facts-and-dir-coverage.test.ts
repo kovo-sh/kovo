@@ -13,7 +13,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { REPO_TOPOLOGY_TREE_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
-import { renderRepoTree, REPO_FILES_DOC, REPO_TREE_DOC } from '../src/server/discovery/repo-topology.ts'
+import {
+  renderRepoTree,
+  REPO_FILES_DOC,
+  REPO_TREE_DOC,
+} from '../src/server/discovery/repo-topology.ts'
 import { createSourceModulesTelemetry } from '../src/server/engine/coding-swarm/coordinator-coverage-facts.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {

@@ -768,4 +768,3 @@ function serialize(acc: Acc, maxBytes: number, extra: Record<string, number>): E
   return { text, counts: { ...counts, ...extra, droppedRows } }
 }
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-

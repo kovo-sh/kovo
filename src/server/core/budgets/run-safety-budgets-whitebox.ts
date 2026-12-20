@@ -226,4 +226,3 @@ export function resolvePolicyModelScanBudget(
  */
 // kovo-cap: physical:ENTRYPOINT_SINK_INDEX_DOC_OOM_GUARD
 export const ENTRYPOINT_SINK_INDEX_MAX_BYTES = 4 * 1024 * 1024
-
