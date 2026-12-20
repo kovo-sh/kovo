@@ -33,6 +33,7 @@ import {
   type RootWorkerMode,
 } from './coordinator-tool-surface.ts'
 import type { RootOrchestrator } from './root-orchestration.ts'
+import { renderRootFooterDelta, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { isZeroEgressKovoRun } from './kovo-run-render.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { WorkerActivity } from './worker-activity.ts'
@@ -219,14 +220,23 @@ export function beginRoleTurn(role: SwarmSessionRole): void {
   }
 }
 
-/** Role facts appended to the `[host progress]` line (`''` for a child: its own activity facts already ride it). */
-export function roleProgressFacts(role: SwarmSessionRole, counter: SwarmCounter): string {
+/**
+ * Role facts appended to the `[host progress]` line (`''` for a child: its own activity facts already ride it): the
+ * Root's footer delta against its session baseline `footer` (`renderRootFooterDelta`), returned with the next baseline.
+ */
+export function roleProgressFacts(
+  role: SwarmSessionRole,
+  counter: SwarmCounter,
+  footer: RootFooterDeltaState,
+): { readonly text: string; readonly footer: RootFooterDeltaState } {
   switch (role.kind) {
-    case 'root':
+    case 'root': {
       counter('root.host_facts_injected')
-      return ` · ${role.orchestrator.hostFacts()}`
+      const delta = renderRootFooterDelta(role.orchestrator.hostFacts(), footer)
+      return { text: delta.text === '' ? '' : ` · ${delta.text}`, footer: delta.state }
+    }
     case 'child':
-      return ''
+      return { text: '', footer }
     default:
       return assertNever(role, 'SwarmSessionRole')
   }

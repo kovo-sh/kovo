@@ -4,7 +4,7 @@
  *   2. a thinking-only turn is re-asked with the raw `thought_only_streak=N` fact, never the false "Empty response"
  *      notice, and never spends `SWARM_EMPTY_RESPONSE_RETRIES`; any tool call / text reply resets the streak;
  *   3. the worker `[host progress]` tail carries `thought_only_streak` only while the streak is open (lossless elision);
- *   4. the live (verify) child opening tail carries the legend of every worker progress key the tail can render (1:1).
+ *   4. both child static heads carry the legend of every worker progress key the tail can render (1:1).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -13,10 +13,26 @@ import {
   renderHostFacts,
   renderWorkerProgressLegend,
 } from '../src/server/engine/coding-swarm/host-facts.ts'
-import { SESSION_OPENING_TAIL } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import {
+  buildWorkerSystemPrompt,
+  SESSION_OPENING_TAIL,
+  type SwarmSessionKind,
+} from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
 
 const thought = { text: '', toolCalls: [], thinking: 'weighing the handler' }
+const promptOf = (kind: SwarmSessionKind): string =>
+  buildWorkerSystemPrompt(
+    {
+      allowedOrigins: ['https://app-a.test'],
+      personas: [],
+      repo: null,
+      kernel: { listOracles: () => [] },
+      telemetry: { recordCounter: () => {} },
+    },
+    'https://app-a.test/',
+    kind,
+  )
 const empty = { text: '', toolCalls: [] }
 
 describe('renderHostFacts', () => {
@@ -66,7 +82,7 @@ describe('WorkerActivity: thinking-only turns report thought_only_streak', () =>
 })
 
 describe('worker progress legend', () => {
-  it('every key the progress tail renders has a legend row in the live child opening tail', () => {
+  it('every key the progress tail renders has a legend row in both child static heads', () => {
     const legend = renderWorkerProgressLegend()
     const a = new WorkerActivity()
     a.noteTurn(thought)
@@ -76,9 +92,11 @@ describe('worker progress legend', () => {
       .split(' · ')
       .map(f => f.split(' ', 1)[0]!)
     for (const key of [...keys, 'unproved_signals']) assert.ok(legend.includes(`${key}: `), key)
-    assert.ok(SESSION_OPENING_TAIL.child_verify.endsWith(legend))
-    // An audit child has no target egress (never pointed at kovo-run): its tail carries no live legend.
-    assert.ok(!SESSION_OPENING_TAIL.child_audit.includes(legend))
-    assert.ok(!SESSION_OPENING_TAIL.root.includes(legend))
+    // The legend is run-invariant: it rides the KV-shared static head of both child kinds, never a per-worker tail.
+    for (const kind of ['child_audit', 'child_verify'] as const)
+      assert.ok(promptOf(kind).includes(legend), kind)
+    assert.ok(!promptOf('root').includes(legend))
+    for (const kind of ['root', 'child_audit', 'child_verify'] as const)
+      assert.ok(!SESSION_OPENING_TAIL[kind].includes(legend), kind)
   })
 })

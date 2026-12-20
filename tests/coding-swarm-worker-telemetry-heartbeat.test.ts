@@ -1,3 +1,4 @@
+import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -41,11 +42,11 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
       WORKER_WORKFLOW_LINE,
     ),
   )
-  assert.ok(prompt.includes('active_children, max_children, proves_run'))
-  assert.ok(prompt.includes('source_modules=<inspected>/<total>'))
+  assert.ok(prompt.includes(renderRootProgressLegend()))
+  assert.ok(prompt.includes('source_modules: <inspected>/<total>'))
   for (const kind of ['child_audit', 'child_verify'] as const) {
     const child = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind)
-    assert.doesNotMatch(child, /Every \[host progress\] line/, kind)
+    assert.equal(child.includes(renderRootProgressLegend()), false, kind)
   }
   const brief = renderRootWorkerBrief('worker-1', {
     mode: 'verify',
