@@ -105,7 +105,10 @@ value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive
 impact: INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of the resource are restricted.
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
 this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
-actor, or self-scoping to the caller's own records. Omitting a guard (e.g. permitAll or null permission), a test
+actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an
+editor, manager or staff membership) grants authority only within the actor's own tenant: it is NEVER a grant over
+another tenant's records unless production code on this call path explicitly checks a platform-global /
+cross-tenant authority (e.g. a platform superuser flag) that this actor holds. Omitting a guard (e.g. permitAll or null permission), a test
 allowlist, or a conditional branch that does not match this exchange's record/actor is NOT a grant. Likewise an
 empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a sibling
 helper or handler for the same resource restricts that exact actor class.

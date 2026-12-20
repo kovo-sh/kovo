@@ -2,7 +2,7 @@
  * flash-dx-eval spec (`node scripts/flash-dx-eval.mts --spec scripts/flash-dx-evals/tier2-clean-twin-fp.mts`): the
  * live DeepSeek Flash clean-twin false-positive eval of the Tier 2 Defense Attorney (Design Jam Gate A/B only: live
  * model spend, never in the merge gate). One scenario per G4 item (`tests/fixtures/c111-open-by-design`: every
- * open-by-design decoy across the 7 trap families plus every paired violation, 15 synthetic polyglot apps).
+ * open-by-design decoy across the 7 trap families plus every paired violation, 16 synthetic apps).
  *
  * Each scenario is the production blinded brief: the item's synthetic sealed capsule (a live loopback capture for
  * P6 items) -> production `selectWireLeads` -> `defenseCaseDocOf` + `projectDefenseCaseFile`, under the production
