@@ -540,7 +540,18 @@ describe('a partial Revert-of: revert keeps the landing landed (QA 558fcd95b def
   it('overdue --check-git (real process) surfaces the partially reverted milestone', () => {
     const r = landedRepo()
     r.revertFiles('two.txt')
-    ledgerCli(r, 'register', '--room', 'room-p', '--milestone', 'm', '--branches', BRANCH, '--base', r.base)
+    ledgerCli(
+      r,
+      'register',
+      '--room',
+      'room-p',
+      '--milestone',
+      'm',
+      '--branches',
+      BRANCH,
+      '--base',
+      r.base,
+    )
     assert.match(
       ledgerCli(r, 'overdue', '--check-git', '--repo', r.dir),
       /^OVERDUE reason=branches_landed open {2}room=room-p {2}milestone=m/,
@@ -555,7 +566,9 @@ describe('a partial Revert-of: revert keeps the landing landed (QA 558fcd95b def
     assert.deepEqual(dag, { kind: 'not_landed', reason: 'reverted_on_mainline' })
     const s = settle(r)
     assert.equal(s.status, 'open')
-    assert.ok(s.lines.some(l => l.includes(`SIGNOFF_PENDING room=room-p milestone=m unlanded=${BRANCH}`)))
+    assert.ok(
+      s.lines.some(l => l.includes(`SIGNOFF_PENDING room=room-p milestone=m unlanded=${BRANCH}`)),
+    )
     assert.equal(ledgerCli(r, 'overdue', '--check-git', '--repo', r.dir), 'no overdue sign-offs\n')
   })
 })
