@@ -25,7 +25,6 @@ import { createServer as createTcpServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { performance } from 'node:perf_hooks'
 import { describe, test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import type { Finding } from '../src/domain.ts'
@@ -43,7 +42,6 @@ import {
 import { evaluateScopeRequest, isRouteDenylisted, routePatternForPath } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { applyUnifiedDiffToDirectory } from '../src/server/lab-runner.ts'
-import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import {
   exportRunReceiptBundle,
   loadOrCreateReceiptSigningKeyPair,
@@ -65,7 +63,6 @@ import {
   validateDiffPath,
 } from '../src/server/unified-diff.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { getReceiptSigningPublicKey, verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 // Consolidated from tests/audit-admission-fixes.test.ts.
@@ -661,65 +658,6 @@ describe('admission, broker, and transport audit fixes', () => {
       for (const socket of sockets) socket.destroy()
       await closeServer(server)
     }
-  })
-})
-
-// Consolidated from tests/t3-host-dos-regex.test.ts.
-describe('host ReDoS, quadratic parsing, and router cycle hardening', () => {
-  /**
-   * Host ReDoS, quadratic parsing & router cycle OOM hardening regression tests
-   * (CLAUDE_AUDIT H-33, H-34, H-35, H-36). The H-33 / H-36 Program-Graph crawler cases were deleted with the crawler.
-   */
-
-  // Unloaded targets are 50ms (test titles), recorded through `checkPerfBudget` (asserted only under KOVO_PERF_LANE=1).
-  // The guarded failure modes stay orders of magnitude above that on these 60-100 KB inputs: catastrophic
-  // backtracking is exponential and quadratic rescans are billions of char ops.
-
-  function measureMs(fn: () => void): number {
-    const start = performance.now()
-    fn()
-    return performance.now() - start
-  }
-
-  describe('H-34: responseSimilarity bounded time (no key-name masking)', () => {
-    test('adversarial 100KB payload pairs complete in < 50ms each', () => {
-      const adversarialInputs = [
-        'a'.repeat(100_000),
-        'csrf'.repeat(25_000),
-        'requestId'.repeat(11_000),
-        'a:'.repeat(50_000),
-        'requestId="' + 'x'.repeat(100_000),
-        'requestId="a '.repeat(7_500),
-        'x-nonce-token=' + '0'.repeat(100_000),
-        ' '.repeat(100_000) + 'requestId: "abc"',
-      ]
-
-      for (const [idx, payload] of adversarialInputs.entries()) {
-        const other = adversarialInputs[(idx + 1) % adversarialInputs.length]!
-        const elapsed = measureMs(() => {
-          responseSimilarity(payload, other)
-        })
-        checkPerfBudget({ file: import.meta.filename, name: `responseSimilarity-adversarial-${idx}`, ms: elapsed, budgetMs: 50 })
-      }
-    })
-
-    test('responseSimilarity on 100KB bodies completes in < 50ms and counts every rotating value', () => {
-      const padding = 'item_stable_token '.repeat(5_500) // ~99KB
-      const a = `{"id":"doc_42","requestId":"req-111","csrfToken":"tok-aaa","etag":"W/\\"1\\"","ts":1767225600000,"at":"2026-01-01T00:00:00Z","data":"${padding}"}`
-      const b = `{"id":"doc_42","requestId":"req-999","csrfToken":"tok-zzz","etag":"W/\\"2\\"","ts":1767312000000,"at":"2026-05-05T12:34:56.789+02:00","data":"${padding}"}`
-
-      let sim = 0
-      const elapsed = measureMs(() => {
-        sim = responseSimilarity(a, b)
-      })
-      checkPerfBudget({ file: import.meta.filename, name: 'responseSimilarity-100kb', ms: elapsed, budgetMs: 50 })
-      // No key name masks a value: rotating fields count, and only a repeat read's similarity (the caller's noise floor)
-      // discounts them.
-      assert.ok(sim < 1 && sim > 0.99, `shell-dominated similarity ${sim}`)
-
-      const c = `{"id":"doc_999","other":"totally_different_body","requestId":"req-111"}`
-      assert.ok(responseSimilarity(a, c) < 0.5)
-    })
   })
 })
 

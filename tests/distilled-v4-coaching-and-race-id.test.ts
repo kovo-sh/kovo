@@ -9,11 +9,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
+import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import {
-  classifyKernelRejectCode,
-  retryDispositionOf,
-} from '../src/server/verify/leads/reject-lattice.ts'
-import { mergeRejectCodeTable } from '../src/server/verify/leads/reject-codes/registry.ts'
+  mergeRejectCodeTable,
+  mergeRetryDispositions,
+} from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
   dispatchNonAuthzCustody,
   serialTwinRaceCustodyRequest,
@@ -23,10 +23,13 @@ import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-cus
 import { raceArmRequestIdentity } from '../src/server/verify/inline/race-twin-request-identity.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 
+const DISPOSITIONS = mergeRetryDispositions()
+const dispositionOf = (code: string): string => DISPOSITIONS[code] ?? 'class_default'
+
 describe('flash_suppliable retry dispositions', () => {
   it('revocation_effect_unwitnessed is a flash_suppliable script gap', () => {
     assert.equal(classifyKernelRejectCode('revocation_effect_unwitnessed'), 'flash_suppliable')
-    assert.notEqual(retryDispositionOf('revocation_effect_unwitnessed'), 'window_scheduling')
+    assert.notEqual(dispositionOf('revocation_effect_unwitnessed'), 'window_scheduling')
   })
 
   it('totality: exactly the window-artifact codes of the flash_suppliable class are window_scheduling', () => {
@@ -35,7 +38,7 @@ describe('flash_suppliable retry dispositions', () => {
       ...mergeRejectCodeTable('host'),
     }).flatMap(([code, cls]) => (cls === 'flash_suppliable' ? [code] : []))
     assert.ok(flash.length > 50)
-    const retried = flash.filter(code => retryDispositionOf(code) === 'window_scheduling').sort()
+    const retried = flash.filter(code => dispositionOf(code) === 'window_scheduling').sort()
     const windowArtifacts = [
       'anon_control_inconclusive',
       'anon_window_tainted',

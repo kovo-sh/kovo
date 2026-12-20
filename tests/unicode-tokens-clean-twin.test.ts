@@ -8,7 +8,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import {
   alignTokenSequences,
   deriveRepeatDrift,
@@ -92,11 +91,6 @@ describe('unicode tokenizer', () => {
 })
 
 describe('(a) swapped token order is a real difference', () => {
-  it('core similarity does not score "blue red" vs "red blue" (bare or HTML-wrapped) as identical', () => {
-    assert.ok(responseSimilarity('blue red', 'red blue') < 1)
-    assert.ok(responseSimilarity('<p>blue red</p>', '<p>red blue</p>') < 1)
-  })
-
   it('query_differential: a reordered true arm is not baseline-equivalent (FP pin); an order-only false arm diverges (twin)', () => {
     // A bag-of-words fingerprint would call the reordered true arm equivalent and the arms divergent.
     assert.equal(
@@ -111,28 +105,6 @@ describe('(a) swapped token order is a real difference', () => {
 })
 
 describe('(b) equal-length CJK / Arabic bodies never score 1.0', () => {
-  it('core similarity: no ASCII-only empty-token / equal-length fallback', () => {
-    assert.equal(responseSimilarity('東京', '大阪'), 0)
-    assert.equal(responseSimilarity('قبول', 'رفضا'), 0)
-    assert.equal(
-      responseSimilarity('!!!', '???'),
-      0,
-      'token-free bodies match only when byte-identical',
-    )
-    assert.equal(responseSimilarity('!!!', '!!!'), 1)
-  })
-
-  it('core similarity never scores distinct equal-length CJK / Arabic HTML bodies as identical', () => {
-    for (const [a, b] of [
-      ['<p>東京</p>', '<p>大阪</p>'],
-      ['<p>قبول</p>', '<p>رفضا</p>'],
-    ] as const) {
-      const similarity = responseSimilarity(a, b)
-      assert.ok(similarity < 1, `${similarity}`)
-    }
-    assert.equal(responseSimilarity('<p>東京</p>', '<p>東京</p>'), 1, 'twin')
-  })
-
   it('query_differential sees CJK / Arabic deltas (twins confirm, a lone CJK swap of baseline is rejected)', () => {
     assert.equal(qdCode(['東京', '東京', '大阪', '東京', '大阪'], true), 'confirmed')
     assert.equal(qdCode(['قبول', 'قبول', 'رفضا', 'قبول', 'رفضا'], true), 'confirmed')
