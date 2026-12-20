@@ -39,10 +39,13 @@ export interface SessionShellOptions {
   readonly counter: (name: string) => void
 }
 
-/** `answered`: the shell ran the command (any exit status); `unanswered`: refused or a transient sandbox fault. */
+/**
+ * `answered`: the shell ran the command (any exit status); `refused`: real stdin (never ran); `sandbox_fault`: a
+ * transient sandbox fault (the caller decides whether the session goes on: the worker loop continues, a Turn-0
+ * conversation ends).
+ */
 export type SessionShellResult =
-  | { readonly kind: 'answered'; readonly output: CodingSwarmToolOutput }
-  | { readonly kind: 'unanswered'; readonly output: CodingSwarmToolOutput }
+  | { readonly kind: 'answered' | 'refused' | 'sandbox_fault'; readonly output: CodingSwarmToolOutput }
 
 export class SessionShell {
   private outputSeq = 0
@@ -63,7 +66,7 @@ export class SessionShell {
   ): Promise<SessionShellResult> {
     if (stdin !== undefined && stdin.length > 0) {
       const output = usageError('bash: stdin is only accepted by kovo-* builtins; use a heredoc')
-      return { kind: 'unanswered', output }
+      return { kind: 'refused', output }
     }
     this.o.counter('tool.sandbox_exec')
     const begun = this.o.health.begin()
@@ -73,7 +76,7 @@ export class SessionShell {
       const env = { KOVO_SCRATCH: this.o.scratch.shownRoot }
       r = await sandbox.execBash({ command, env, timeoutMs })
     } catch (err) {
-      return { kind: 'unanswered', output: this.sandboxError(err, begun) }
+      return { kind: 'sandbox_fault', output: this.sandboxError(err, begun) }
     }
     this.o.health.succeeded() // the shell answered: any command exit status (`rg` no-match = 1) is healthy
     return { kind: 'answered', output: { exitCode: r.exitCode, text: renderSandboxResult(r) } }

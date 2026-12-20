@@ -1,7 +1,8 @@
 // @kernel
 /**
  * Auth state-machine denial basis: a 2xx `denied` / `not_found` credits a baseline / control (or excuses an in-window
- * act) only when a structured code carries it. English message prose on a 2xx stays veto-only (`semanticOutcomeBasis`).
+ * act) only when a structured code carries it. A 2xx message that is, as a whole, a table code (`"Access denied"`) stays
+ * veto-only (`semanticOutcomeBasis: 'text'`); English prose around it mints no outcome at all (DJ-BL5-S1).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -48,22 +49,21 @@ test('REST envelope hits tag a structured code vs English message basis', () => 
   assert.deepEqual(classifyErrorEnvelope({ error: 'forbidden' })?.basis, 'code')
   assert.deepEqual(classifyErrorEnvelope({ status: 403, message: 'nope' })?.basis, 'code')
   assert.deepEqual(classifyErrorEnvelope({ error: { code: 'NOT_FOUND' } })?.basis, 'code')
-  assert.deepEqual(
-    classifyErrorEnvelope({ message: 'Access denied for this invitation' })?.basis,
-    'text',
-  )
-  assert.deepEqual(classifyErrorEnvelope({ message: 'Record not found' })?.basis, 'text')
+  assert.deepEqual(classifyErrorEnvelope({ message: 'Access denied' })?.basis, 'text')
+  assert.deepEqual(classifyErrorEnvelope({ message: 'Not found' })?.basis, 'text')
+  // Prose is no envelope marker: no hit, no basis.
+  assert.equal(classifyErrorEnvelope({ message: 'Access denied for this invitation' }), null)
+  assert.equal(classifyErrorEnvelope({ message: 'Record not found' }), null)
   assert.equal(classifyErrorEnvelope({ id: 1, owner: 'a' }), null)
 })
 
 test('fact graph carries the 2xx refusal basis; wire-status outcomes stay code-based', () => {
+  assert.deepEqual(factOf(200, { message: 'Access denied' }), { outcome: 'denied', basis: 'text' })
+  assert.deepEqual(factOf(200, { message: 'Not found' }), { outcome: 'not_found', basis: 'text' })
+  // Prose never mints a 2xx outcome: it never credits a control (`ok` is no refusal).
   assert.deepEqual(factOf(200, { message: 'Access denied for this invitation' }), {
-    outcome: 'denied',
-    basis: 'text',
-  })
-  assert.deepEqual(factOf(200, { message: 'Record not found' }), {
-    outcome: 'not_found',
-    basis: 'text',
+    outcome: 'ok',
+    basis: 'code',
   })
   assert.deepEqual(factOf(200, { error: 'forbidden' }), { outcome: 'denied', basis: 'code' })
   assert.deepEqual(factOf(200, { error: { code: 'NOT_FOUND' } }), {
@@ -95,9 +95,13 @@ test('a 2xx GraphQL refusal credits only through a typed code', () => {
     ],
   }
   assert.deepEqual(factOf(200, typed, gql), { outcome: 'denied', basis: 'code' })
-  assert.deepEqual(factOf(200, prose, gql), { outcome: 'denied', basis: 'text' })
-  assert.deepEqual(factOf(200, mismatchedNotFound, gql), { outcome: 'denied', basis: 'text' })
-  assert.deepEqual(factOf(500, mismatchedNotFound, gql), { outcome: 'denied', basis: 'text' })
+  const wholeCode = { data: null, errors: [{ message: 'Access denied' }] }
+  assert.deepEqual(factOf(200, wholeCode, gql), { outcome: 'denied', basis: 'text' })
+  // Prose-only errors are unrecognized: `error`, never a refusal.
+  assert.deepEqual(factOf(200, prose, gql), { outcome: 'error', basis: 'code' })
+  // Beside an unrecognized prose error, the typed `NOT_FOUND` code alone classifies.
+  assert.deepEqual(factOf(200, mismatchedNotFound, gql), { outcome: 'not_found', basis: 'code' })
+  assert.deepEqual(factOf(500, mismatchedNotFound, gql), { outcome: 'not_found', basis: 'code' })
   const rpc = {
     method: 'POST',
     pathAndQuery: '/rpc',

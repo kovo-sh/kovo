@@ -7,6 +7,7 @@
  *     `--focus-report`, black-box (no repo), a runtime without workspaces, or a run already stopped.
  *   - Wall: `resolveRepoMapWallMs` (a registered proportional share of the run's remaining wall) is the only bound: no
  *     turn limit, one soft `[host notice]` near the wall (`repoMapWrapUpNotice`). The run's stop signal aborts it too.
+ *   - A sandbox fault (the workspace shell itself is unavailable) ends the recon at once: `failed: workspace_error`.
  *   - Settlement: on every reply without a tool call the host reads `/kovo-scratch/repo-map.json` and validates it
  *     (`validateRepoMapArtifact` against `/kovo-shared/repo-files.txt` + host line counts); a missing / malformed file
  *     is answered with the raw reason (after the wrap-up notice, or when the model answered the previous notice
@@ -33,7 +34,7 @@ import { type RunSharedPlane, type SwarmWorkspace, WorkerScratch } from '../run-
 import { SessionShell } from '../session-shell.ts'
 import { OPENAPI_ROUTES_DOC } from '../seam-surface.ts'
 import { observedSurfaceLines } from '../shared-plane-surface.ts'
-import { type ShellHealthTally, WorkerShellHealth } from '../shell-health.ts'
+import { emptyShellHealthTally, WorkerShellHealth } from '../shell-health.ts'
 import { runToolConversation } from '../tool-conversation.ts'
 import { CODING_SWARM_TOOLS } from '../tool-surface.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from '../worker-loop.ts'
@@ -66,8 +67,6 @@ export interface RepoMapReconInput {
   readonly floorSettled: Promise<void>
   readonly counter: (name: string, delta?: number) => void
   readonly now: () => number
-  /** The run ledger's shell tally (`shell-health.ts`): the recon's sandbox calls are run shell calls too. */
-  readonly shellTally: ShellHealthTally
 }
 
 /** The admitted repo file list (`repo-files.txt`) and host line counts of the files in it. */
@@ -227,7 +226,8 @@ async function converse(
     scratch,
     outputsDir: join(ws.scratchDir, 'outputs'),
     toolOutputMaxBytes: resolveToolOutputMaxBytes(contextWindow),
-    health: new WorkerShellHealth(i.shellTally, REPO_MAP_WORKER_ID),
+    // A recon-private tally: a sandbox fault already ends the recon (`workspace_error`), never the run's shell gate.
+    health: new WorkerShellHealth(emptyShellHealthTally(), REPO_MAP_WORKER_ID),
     signal,
     deadlineMs: i.cfg.deadlineMs,
     now: i.now,
@@ -271,6 +271,7 @@ async function converse(
   i.counter('repo_map.turns', conv.turns)
   if (conv.kind === 'settled') return { ...conv.value, turns: conv.turns }
   if (conv.reason === 'provider_error') return failed('provider_error', conv.detail)
+  if (conv.reason === 'sandbox_error') return failed('workspace_error', conv.detail)
   // Aborted at the wall / run stop, or ended without a valid file: a valid file already on disk still publishes.
   const last = await checkRepoMapFile(hostFile, repo)
   if (last.kind === 'valid') {

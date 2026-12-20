@@ -1,7 +1,7 @@
 /**
  * ONE shared bash tool conversation over the existing `SwarmLlmPort` + the worker loop's tool path (no second
  * runtime): a system prompt, one opening user message, then append-only turns until the caller's `settle` accepts a
- * text-only turn, the signal aborts, or the provider fails.
+ * text-only turn, the signal aborts, the provider fails, or the sandbox faults.
  *
  *   - KV prefix (Harness Law 1): every request replays the whole history verbatim (assistant reasoning included);
  *     nothing is compacted, rewritten or reordered. Host notices are appended as new user messages only.
@@ -10,8 +10,8 @@
  *   - Tools: the worker loop's own path: `dispatchCodingSwarmToolCall` (one argument reader / command parser),
  *     `runToolCallBatch` (call-order commits) and `SessionShell` (stdin parity, `KOVO_SCRATCH`, shell-health tally,
  *     spill-before-append). Host builtins (`kovo-run`, `kovo-board`) are not served here: a usage result. A call
- *     naming a tool outside `tools` gets a usage result. A transient sandbox fault is a tool result; a sandbox that
- *     cannot start or a dead shell throws (`SessionShell`), as in the worker loop.
+ *     naming a tool outside `tools` gets a usage result. A sandbox fault (the shell itself is unavailable)
+ *     ends the conversation `sandbox_error` on its first fault: no further turn could run a command.
  *   - Settlement: a turn with no tool call is offered to `settle`: `done` ends the conversation with its value, `retry`
  *     appends its text as the next user message, `null` declines (`ended: refused`).
  */
@@ -61,11 +61,13 @@ export interface ToolConversationSpec<T> {
   readonly signal: AbortSignal
 }
 
+type ToolConversationEndReason = 'aborted' | 'refused' | 'provider_error' | 'sandbox_error'
+
 export type ToolConversationResult<T> =
   | { readonly kind: 'settled'; readonly value: T; readonly turns: number }
   | {
       readonly kind: 'ended'
-      readonly reason: 'aborted' | 'refused' | 'provider_error'
+      readonly reason: ToolConversationEndReason
       readonly detail: string
       readonly turns: number
     }
@@ -75,20 +77,28 @@ const errText = (err: unknown): string => (err instanceof Error ? err.message : 
 const NO_BUILTINS_USAGE =
   'bash: host builtins (kovo-run, kovo-board) are not served in this conversation; use plain shell commands'
 
-/** The worker tool handlers minus the host builtins (refused with a usage result). */
-function handlersOf<T>(s: ToolConversationSpec<T>): CodingSwarmToolHandlers {
+/** The worker tool handlers minus the host builtins (refused with a usage result); `fault` keeps a sandbox fault. */
+function handlersOf<T>(
+  s: ToolConversationSpec<T>,
+  fault: { detail: string | null },
+): CodingSwarmToolHandlers {
   return {
     kovoRun: async () => usageError(NO_BUILTINS_USAGE),
     kovoBoard: () => usageError(NO_BUILTINS_USAGE),
-    shell: async (command, _argv, stdin, hostBuiltins, timeout) =>
-      hostBuiltins === 'relayed'
-        ? usageError(NO_BUILTINS_USAGE)
-        : (await s.shell.exec(s.sandbox, command, stdin, timeout)).output,
+    shell: async (command, _argv, stdin, hostBuiltins, timeout) => {
+      if (hostBuiltins === 'relayed') return usageError(NO_BUILTINS_USAGE)
+      const r = await s.shell.exec(s.sandbox, command, stdin, timeout)
+      if (r.kind === 'sandbox_fault') fault.detail ??= r.output.text
+      return r.output
+    },
     counter: s.counter,
   }
 }
 
-/** Run one bash tool conversation to settlement (never rejects on a provider or transient sandbox fault). */
+/**
+ * Run one bash tool conversation to settlement (never rejects on a provider or transient sandbox fault; a sandbox
+ * that cannot start or a dead shell throws from `SessionShell`, as in the worker loop).
+ */
 export async function runToolConversation<T>(
   s: ToolConversationSpec<T>,
 ): Promise<ToolConversationResult<T>> {
@@ -97,8 +107,9 @@ export async function runToolConversation<T>(
     { role: 'user', content: s.opening },
   ]
   let wrapUpNoticed = false
-  const handlers = handlersOf(s)
-  const ended = (reason: 'aborted' | 'refused' | 'provider_error', detail: string, turns: number) =>
+  const fault: { detail: string | null } = { detail: null }
+  const handlers = handlersOf(s, fault)
+  const ended = (reason: ToolConversationEndReason, detail: string, turns: number) =>
     ({ kind: 'ended', reason, detail, turns }) as const
   for (let turn = 0; ; turn++) {
     if (s.signal.aborted) return ended('aborted', errText(s.signal.reason), turn)
@@ -145,8 +156,12 @@ export async function runToolConversation<T>(
       commit: async (call, out) => {
         messages.push({ role: 'tool', tool_call_id: call.id, content: await s.shell.shape(out) })
       },
-      stopped: () => s.signal.aborted, // an abort mid-batch skips every later call
+      stopped: () => s.signal.aborted || fault.detail !== null, // skips every later call
       counter: s.counter,
     })
+    if (fault.detail !== null) {
+      if (s.signal.aborted) return ended('aborted', errText(s.signal.reason), turn + 1)
+      return ended('sandbox_error', fault.detail, turn + 1)
+    }
   }
 }

@@ -334,7 +334,8 @@ export interface CapturedWireVaultTierCounters {
   readonly 'vault.frames_pinned': number
 }
 
-const templateKeyOf = (f: CapturedWireFrame): string =>
+/** Replay-template identity of a frame (persona + origin + operation): the vault's canonical and the catalog's index key. */
+export const templateKeyOf = (f: CapturedWireFrame): string =>
   `${f.persona.toLowerCase()}|${f.origin}|${f.operationKey}`
 const replayable = (f: CapturedWireFrame): boolean =>
   is2xx(f.status) && !f.pathTruncated && !f.requestBodyTruncated

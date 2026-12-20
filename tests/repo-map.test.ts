@@ -250,7 +250,6 @@ function launch(
     floorSettled: o.floor ?? Promise.resolve(),
     counter: (name, delta = 1) => h.counts.set(name, (h.counts.get(name) ?? 0) + delta),
     now: Date.now,
-    shellTally: emptyShellHealthTally(),
   })
 }
 
@@ -622,7 +621,7 @@ describe('runToolConversation', () => {
   })
 
   // pmr-08b528c89929: the conversation runs the worker loop's own tool path, never a drifted second one.
-  test('worker-path parity: empty stdin runs, KOVO_SCRATCH env, spill-before-append, builtins refused, dead shell', async () => {
+  test('worker-path parity: empty stdin runs, KOVO_SCRATCH env, spill-before-append, builtins refused', async () => {
     const h = harness()
     const seen: { env?: Record<string, string> }[] = []
     const run = hostBash(h.scratch, h.plane, h.scratch)
@@ -670,16 +669,40 @@ describe('runToolConversation', () => {
     )
     assert.equal(tally.shellCallsAttempted, 2)
     assert.equal(tally.shellCallsSucceeded, 2)
+  })
 
-    // A dead shell (consecutive failed retries) ends the conversation loudly, as it ends a worker lane.
-    const dead = scriptedLlm(h, () => call({ command: 'true' }))
-    const broken = { execBash: async () => Promise.reject(new Error('lease gone')) }
-    const deadTally = emptyShellHealthTally()
-    await assert.rejects(
-      runToolConversation<never>(conversationSpec(h, dead, broken, { tally: deadTally })),
-      { name: 'SandboxDeadShellError' },
-    )
-    assert.equal(deadTally.sandboxInfraErrors, 3)
+  test('a sandbox fault ends the conversation (no further turn); the recon reports workspace_error', async () => {
+    const h = harness()
+    const llm = scriptedLlm(h, fromList([bashTurn('ls /repos'), textTurn('never asked')]))
+    const faulty = {
+      execBash: () => Promise.reject(new Error('Worker session cannot shell_exec.')),
+    }
+    const tally = emptyShellHealthTally()
+    const r = await runToolConversation<never>(conversationSpec(h, llm, faulty, { tally }))
+    assert.equal(tally.sandboxInfraErrors, 1) // the shared shell path tallied the fault
+    assert.deepEqual(r, {
+      kind: 'ended',
+      reason: 'sandbox_error',
+      detail: 'bash: sandbox error: Error: Worker session cannot shell_exec.',
+      turns: 1,
+    })
+    assert.equal(h.requests.length, 1)
+    const h2 = harness()
+    const ws = await h2.rt.openWorkspace!('probe', new AbortController().signal)
+    const rt = {
+      ...h2.rt,
+      openWorkspace: async () => ({ ...ws, sandbox: { ...ws.sandbox, ...faulty } }),
+    }
+    const o = await launch(h2, scriptedLlm(h2, fromList([bashTurn('ls /repos')])), {
+      rt: rt as unknown as MinimalSwarmRuntime,
+    })
+    assert.deepEqual(o, {
+      kind: 'failed',
+      reason: 'workspace_error',
+      detail: 'bash: sandbox error: Error: Worker session cannot shell_exec.',
+    })
+    assert.equal(h2.requests.length, 1)
+    assert.equal(h2.counts.get('repo_map.outcome.failed.workspace_error'), 1)
   })
 })
 

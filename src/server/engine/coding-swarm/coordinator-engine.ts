@@ -587,7 +587,6 @@ async function runCodingSwarmCoordinator(
     floorSettled: floorDone.promise,
     counter,
     now,
-    shellTally: ledger.shell,
   }
   const repoMap = launchRepoMapRecon(recon) // Turn-0 repo map beside the `$0` floor (never rejects)
   try {

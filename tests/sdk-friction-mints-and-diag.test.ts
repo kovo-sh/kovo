@@ -23,8 +23,8 @@ import {
   isClassifiedRejectCode,
   isHardDropRejectClass,
   isKernelRefutation,
-  retryDispositionOf,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { mergeRetryDispositions } from '../src/server/verify/leads/reject-codes/registry.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -308,7 +308,7 @@ describe('reject lattice: setup contamination and dynamic guard-anchor stages', 
     assert.equal(classifyKernelRejectCode(code), 'structural_block')
     assert.equal(isHardDropRejectClass(classifyKernelRejectCode(code)), false)
     assert.equal(isKernelRefutation(code), false)
-    assert.equal(retryDispositionOf(code), 'reanchorable_setup')
+    assert.equal(mergeRetryDispositions()[code], 'reanchorable_setup')
   })
 
   it('every guard_anchor_* stage is a classified premise_gap, never refuted', () => {

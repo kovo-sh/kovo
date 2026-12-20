@@ -171,9 +171,6 @@ export function ledgerTemplatePath(t: RuntimeWireTemplate): string {
   return protocolOpIdOf(opId) ? withOperationSuffix(path, opId) : `${path}#${opId}`
 }
 
-const ledgerOperation = (t: RuntimeWireTemplate): string =>
-  `${t.method.trim().toUpperCase()} ${ledgerTemplatePath(t)}`
-
 // ---- attempt signatures -----------------------------------------------------------------------------------------
 
 const headerValue = (headers: Readonly<Record<string, string>>, name: string): string =>
@@ -256,36 +253,6 @@ export function shellReadPaths(command: string, cwd?: string): string[] {
     }
   }
   return paths
-}
-
-// ---- open frontier as wire templates -----------------------------------------------------------------------------
-
-/**
- * The ledger's open frontier (`pending` + `blocked`) as one wire template per distinct operation, so engines rank and
- * project the full host-seeded surface (multiplexed wire templates, black-box response edges), not only the captured
- * wire. An operation-suffixed path (`#next-action:<id>`, `#action:<export>`, `#gql:…`) keeps its exact key as `opId`.
- * Operations `wire` (the engine's vault / `/surface/` rows) already carries — compared in ledger-key form, so a
- * concrete-id wire row covers its normalized ledger row — are not re-emitted as id-normalized duplicates.
- */
-export function coverageFrontierTemplates(
-  coverage: Pick<RuntimeCoveragePort, 'frontier'> | undefined,
-  wire: readonly RuntimeWireTemplate[],
-): RuntimeWireTemplate[] {
-  if (coverage === undefined) return []
-  const { pending, blocked } = coverage.frontier()
-  const wired = new Set(wire.map(ledgerOperation))
-  const byOp = new Map<string, RuntimeWireTemplate>()
-  for (const o of [...pending, ...blocked]) {
-    const method = o.method.toUpperCase()
-    const key = `${method} ${o.pathTemplate}`
-    if (byOp.has(key) || wired.has(ledgerOperation(o))) continue
-    byOp.set(key, {
-      method,
-      pathTemplate: o.pathTemplate,
-      ...(o.pathTemplate.includes('#') ? { opId: key } : {}),
-    })
-  }
-  return [...byOp.values()]
 }
 
 // ---- binding ----------------------------------------------------------------------------------------------------

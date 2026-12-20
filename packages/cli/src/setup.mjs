@@ -90,7 +90,6 @@ import {
 } from './setup-jobs.mjs'
 import { pullStackImages } from './stack.mjs'
 import { CliError } from './util.mjs'
-import { uninstallLocal } from './uninstall.mjs'
 
 const STEP_COMMAND_RESUME = 'kovo setup --json'
 const STATUS = 'kovo status --json'
@@ -107,6 +106,7 @@ const progress = {
 /** @typedef {import('./setup-state.mjs').SetupApp} SetupApp */
 
 export { onboardingCommand } from './setup-envelope.mjs'
+export { cmdUninstall } from './setup-uninstall.mjs'
 
 function explicitApp(flags) {
   const choices = [
@@ -783,34 +783,5 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
       ? `Removed the lab (${result.removed.join(', ')}).`
       : 'No lab was running for this app.'
     return emit('ok', message, result)
-  })
-}
-
-export async function cmdUninstall(ctx, flags) {
-  return onboardingCommand(ctx, flags, 'uninstall', async emit => {
-    const home = resolveHome(ctx)
-    const { result, preserveRuntime } = await uninstallLocal(ctx, home, Boolean(flags.purge))
-    if (result.kind === 'uninstalled') {
-      // A future reinstall must start the stopped stack again.
-      if (!flags.purge) {
-        reset(home, ctx.now())
-        rmSync(pendingKeyFile(home), { force: true })
-      }
-      const message = preserveRuntime
-        ? 'Kovo was uninstalled. Its managed sandbox was kept with your data.'
-        : 'Kovo was uninstalled.'
-      return emit('ok', message, result)
-    }
-    if (result.kind === 'needs_root') {
-      const message =
-        'Kovo was removed. A few system files it added need your password to remove: run the command below.'
-      return emit('needs_human', message, result, normalizeRemediation(result.remediation))
-    }
-    return emit(
-      'error',
-      result.kind === 'blocked' ? redactText(result.reason) : 'Some uninstall steps failed.',
-      result,
-      normalizeRemediation(result.remediation),
-    )
   })
 }

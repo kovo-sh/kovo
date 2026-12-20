@@ -15,7 +15,7 @@
 export const REDACTED = '[redacted]'
 
 /** Header names whose values are credentials, session material, or request signatures (anchored, case-insensitive). */
-export const SENSITIVE_HTTP_HEADER_RE = /^(?:authorization|proxy-authorization|www-authenticate|proxy-authenticate|cookie|set-cookie|set-cookie2|x-forwarded-cookie|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-refresh-token|x-session-token|x-session-id|x-csrf-token|x-xsrf-token|csrf-token|xsrf-token|x-amz-security-token|x-amz-signature|x-amz-credential|x-goog-signature|x-goog-credential|x-forwarded-authorization|private-token|x-vault-token|x-(?=[a-z0-9-]*(?:key|secret|salt|token)$)[a-z0-9-]*?(?:delegation|signing|hmac|webhook|secret|api|service|internal)[a-z0-9-]*(?:key|secret|salt|token))$/i
+export const SENSITIVE_HTTP_HEADER_RE = /^(?:authorization|proxy-authorization|www-authenticate|proxy-authenticate|cookie|set-cookie|set-cookie2|x-forwarded-cookie|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-refresh-token|x-session-token|x-session-id|x-csrf-token|x-csrftoken|x-xsrf-token|csrf-token|xsrf-token|x-amz-security-token|x-amz-signature|x-amz-credential|x-goog-signature|x-goog-credential|x-forwarded-authorization|private-token|x-vault-token|x-(?=[a-z0-9-]*(?:key|secret|salt|token)$)[a-z0-9-]*?(?:delegation|signing|hmac|webhook|secret|api|service|internal)[a-z0-9-]*(?:key|secret|salt|token))$/i
 
 /**
  * Known credential prefixes / shapes: OpenRouter / Anthropic / OpenAI (`sk-…`), GitHub (`ghp_`, `gho_`, `ghu_`,
