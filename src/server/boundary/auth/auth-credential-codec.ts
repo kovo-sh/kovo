@@ -22,7 +22,7 @@ import {
   type PersonaCredentialBundle,
 } from '../custody/vault-bundle.ts'
 import { isPublicSuffixHost } from '../../public-suffix.ts'
-import { bearerToken68 } from '../../core/http/auth-credentials.ts'
+import { bearerToken68, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { canonicalCookieDomain, cookieDomainMatchesHost } from '../../core/http/cookie-scope.ts'
 import {
   setCookieAttributes,
@@ -66,6 +66,47 @@ export function decodeJwtPayload(
     ...(typeof claims.sub === 'string' ? { sub: claims.sub } : {}),
     ...(typeof claims.sid === 'string' ? { sid: claims.sid } : {}),
   }
+}
+
+/** `s` without its trailing `=` padding (canonical base64 may legally omit it; base64url never carries it). */
+function unpadded(s: string): string {
+  let end = s.length
+  while (end > 0 && s[end - 1] === '=') end--
+  return s.slice(0, end)
+}
+
+/** Strict canonical base64 / base64url decode to UTF-8 text (`null`: not canonical, or not valid UTF-8). */
+export function decodeCanonicalText(
+  segment: string,
+  encoding: 'base64' | 'base64url',
+): string | null {
+  if (segment.length === 0) return null
+  const bytes = Buffer.from(segment, encoding)
+  if (unpadded(bytes.toString(encoding)) !== unpadded(segment)) return null
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * RFC 7617 `Basic` user-id of a canonical base64 `token68` (the decoded `user-id:password` text before its first `:`).
+ * The password half is dropped here and never leaves this function. `null` when not canonical base64 / UTF-8, or no
+ * non-empty user-id precedes a `:`.
+ */
+export function basicUserIdOf(token68: string): string | null {
+  const decoded = decodeCanonicalText(token68, 'base64')
+  const colon = decoded?.indexOf(':') ?? -1
+  return colon > 0 ? decoded!.slice(0, colon) : null
+}
+
+/** The RFC 7617 `Basic` user-id of an `Authorization` credentials value (RFC 9110 §11.4 grammar), else `null`. */
+export function basicAuthorizationUserId(authorization: string): string | null {
+  const credentials = parseAuthCredentials(authorization)
+  return credentials?.scheme === 'basic' && 'token68' in credentials
+    ? basicUserIdOf(credentials.token68)
+    : null
 }
 
 export function isJwtTokenCharCode(code: number): boolean {

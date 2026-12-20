@@ -32,9 +32,14 @@
  *                                                                       Each range is claimed first (a fresh
  *                                                                       review_started: pending, single-flight with
  *                                                                       post-merge-review-auto-replay.mts); a child
- *                                                                       with no outcome is ledgered review_error.
- *                                                                       Never probes local Claude auth: the child's
- *                                                                       reviewer routes to authenticated pool nodes.
+ *                                                                       with no outcome is ledgered review_error
+ *                                                                       (exit 0: the typed REPLAY_CHILD_NO_OUTCOME
+ *                                                                       fault, transport_failed). A `kernel-*` id
+ *                                                                       replays on the kernel lane (post-merge-review-
+ *                                                                       replay-child.mts), never the range review.
+ *                                                                       Refused up front (REPLAY_REFUSED, nothing
+ *                                                                       ledgered) when this env configures no
+ *                                                                       reviewer route (presence check only).
  *                                                                       A safety-stopped reviewer walks the child's
  *                                                                       opus -> opus-cyber ladder; REPLAY lines name
  *                                                                       the `tier=` that produced the outcome.
@@ -47,7 +52,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import {
@@ -55,6 +60,7 @@ import {
   type FoldedFinding,
   type FoldedReview,
   type LedgerRecord,
+  type ReviewStartedRecord,
   appendLedger,
   closeFinding,
   findOrphanedReviews,
@@ -63,21 +69,15 @@ import {
   ledgerPath,
   readLedger,
   resolveStateDir,
-  replayStartedRecord,
   reviewBlindness,
   reviewLogPath,
 } from './lib/post-merge-review-ledger.mts'
-import type { ReviewSpawnFailure } from './lib/post-merge-review-spawn.mts'
+import type { ReviewSpawnFailure, ScopeProbe } from './lib/post-merge-review-spawn.mts'
+import type { SpawnableReplay } from './lib/post-merge-review-replay-child.mts'
 import { replayStopNote, replayStops } from './lib/post-merge-review-replay-stop.mts'
 import { foldReviewStates } from './lib/post-merge-review-state.mts'
 import { recordOrphanedReviews } from './lib/post-merge-review-writer.mts'
-import {
-  type ChildExit,
-  childVerdict,
-  closeExit,
-  exitStatus,
-  foldInfraVerdict,
-} from './lib/merge-infra-verdict.mts'
+import { type ChildExit, closeExit, exitStatus } from './lib/merge-infra-verdict.mts'
 
 const TAG = 'check-post-merge-review'
 const SHA_RE = /^[0-9a-f]{7,64}$/
@@ -318,47 +318,33 @@ export async function readReplayQueue(
   return out
 }
 
-/**
- * The one replay child command (`--replay-errors` and post-merge-review-auto-replay.mts): the node argv running
- * `post-merge-review.mts run` over the plan's range (started by post-merge-review-spawn.mts in its own scope), its
- * log path, and the review queue it feeds.
- */
-export function replayChildArgv(
-  t: { root: string; stateDir: string },
-  p: ReplayPlan,
-  env: NodeJS.ProcessEnv,
-): { argv: string[]; log: string } {
-  const child = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'post-merge-review.mts')
-  const reviewQueue = env.KOVO_REVIEW_QUEUE_FILE || join(t.stateDir, 'review-queue.json')
-  const argv = [
-    ...[child, 'run', '--repo', t.root],
-    ...['--base', p.review.base, '--head', p.review.head, '--state-dir', t.stateDir],
-    ...[
-      '--queue-file',
-      reviewQueue,
-      ...p.branches.flatMap(b => ['--branch', `${b.name}=${b.sha}`]),
-    ],
-  ]
-  return { argv, log: reviewLogPath(t.stateDir, p.review.reviewId) }
+/** The replay child spawner + its scope probe (tests inject a fake spawn; production: node `spawn`). */
+export interface ReplaySpawnDeps {
+  readonly spawnChild: typeof spawn
+  readonly scopeProbe: (env: NodeJS.ProcessEnv) => ScopeProbe
 }
 
-/** Run one plan through the scoped review child (post-merge-review-spawn.mts); resolves its exit. */
-async function runReplayChild(o: Opts, p: ReplayPlan, env: NodeJS.ProcessEnv): Promise<ChildExit> {
-  const { argv, log } = replayChildArgv(o, p, env)
-  const { defaultScopeProbe, spawnScopedReviewChild } =
-    await import('./lib/post-merge-review-spawn.mts')
+/** Run one plan's child command through the scoped review child (post-merge-review-spawn.mts); resolves its exit. */
+async function runReplayChild(
+  o: Opts,
+  p: ReplayPlan,
+  cmd: SpawnableReplay,
+  env: NodeJS.ProcessEnv,
+  deps: ReplaySpawnDeps,
+): Promise<ChildExit> {
+  const { spawnScopedReviewChild } = await import('./lib/post-merge-review-spawn.mts')
   return new Promise(done => {
     const failed = (f: ReviewSpawnFailure) => {
       process.stderr.write(`${TAG}: replay ${p.review.reviewId} spawn failed: ${f.reason}\n`)
       done({ kind: 'spawn_error', message: f.reason })
     }
-    const r = spawnScopedReviewChild(p.review.reviewId, argv, {
+    const r = spawnScopedReviewChild(p.review.reviewId, cmd.argv, {
       cwd: o.root,
-      env,
-      logPath: log,
+      env: cmd.env,
+      logPath: cmd.log,
       detached: false,
-      spawnChild: spawn,
-      scopeProbe: defaultScopeProbe(env),
+      spawnChild: deps.spawnChild,
+      scopeProbe: deps.scopeProbe(env),
       say: l => process.stderr.write(`${l}\n`),
       onSpawnError: failed,
     })
@@ -385,19 +371,33 @@ export function reclaimForSpawn(
   ledgerFile: string,
   review: FoldedReview,
   claimedAt: string,
-  backstopSec: number,
+  claim: (ts: string) => ReviewStartedRecord,
   now: string,
 ): boolean {
   const r = foldLedger(readLedger(ledgerFile).records).reviews.find(
     x => x.reviewId === review.reviewId,
   )
   const ours = r?.state === 'error' || (r?.state === 'pending' && r.startedAt === claimedAt)
-  if (ours) appendLedger(ledgerFile, [replayStartedRecord(review, backstopSec, now)])
+  if (ours) appendLedger(ledgerFile, [claim(now)])
   return ours
 }
 
 /** --replay-errors: re-run every errored range, bounded concurrency, one line per range + a summary. */
-async function replayErrors(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
+async function replayErrors(
+  o: Opts,
+  env: NodeJS.ProcessEnv,
+  deps: ReplaySpawnDeps,
+): Promise<number> {
+  const rc = await import('./lib/post-merge-review-replay-child.mts')
+  // Refused before any ledger write (no orphan rows, no claim, no outage): a wrong env is an operator fault.
+  const routes = o.dryRun ? null : rc.reviewerRouteConfig(env)
+  if (routes?.kind === 'none') {
+    process.stderr.write(
+      `${TAG}: REPLAY_REFUSED no reviewer route configured in this env (${routes.detail}); ` +
+        `run from the merge-queue daemon's env\n`,
+    )
+    return 1
+  }
   const { records } = recordOrphanedReviews(o.stateDir, Date.now())
   const plans = planReplay(records, await readReplayQueue(o.queue, env))
   const label = (p: ReplayPlan) =>
@@ -410,53 +410,43 @@ async function replayErrors(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
     return 0
   }
   const results: Array<{ reviewId: string; exit: number; state: string; detail: string }> = []
-  // Single-flight: every selected range is claimed (pending) up front, so a concurrent auto-replay skips it.
   const { REVIEW_BACKSTOP_SEC } = await import('./lib/post-merge-review.mts')
+  const say = (l: string) => void process.stderr.write(`${l}\n`)
+  // Each review's lane command (kernel ids on the kernel lane); a deferred one is never claimed and stays errored.
+  const ready: Array<{ p: ReplayPlan; cmd: SpawnableReplay }> = []
+  for (const p of plans) {
+    const cmd = rc.replayChildCommand(o, p, env, { rangeBackstopSec: REVIEW_BACKSTOP_SEC, say })
+    if (cmd.kind !== 'deferred') {
+      ready.push({ p, cmd })
+      continue
+    }
+    results.push({ reviewId: p.review.reviewId, exit: 0, state: 'deferred', detail: cmd.reason })
+    if (!o.json) process.stdout.write(`REPLAY ${label(p)} -> deferred ${cmd.reason}\n`)
+  }
+  // Single-flight: every selected range is claimed (pending) up front, so a concurrent auto-replay skips it.
   const claimedAt = new Date().toISOString()
   appendLedger(
     o.ledger,
-    plans.map(p => replayStartedRecord(p.review, REVIEW_BACKSTOP_SEC, claimedAt)),
+    ready.map(({ p, cmd }) => rc.replayClaimRecord(p.review, cmd, claimedAt)),
   )
   let next = 0
   const worker = async () => {
-    while (next < plans.length) {
-      const p = plans[next++]!
-      if (
-        !reclaimForSpawn(
-          o.ledger,
-          p.review,
-          claimedAt,
-          REVIEW_BACKSTOP_SEC,
-          new Date().toISOString(),
-        )
-      ) {
+    while (next < ready.length) {
+      const { p, cmd } = ready[next++]!
+      const claim = (ts: string) => rc.replayClaimRecord(p.review, cmd, ts)
+      if (!reclaimForSpawn(o.ledger, p.review, claimedAt, claim, new Date().toISOString())) {
         results.push({ reviewId: p.review.reviewId, exit: 0, state: 'skipped', detail: 'claimed' })
         if (!o.json) process.stdout.write(`REPLAY ${label(p)} -> skipped claimed elsewhere\n`)
         continue
       }
-      const childExit = await runReplayChild(o, p, env)
+      const childExit = await runReplayChild(o, p, cmd, env, deps)
       const exit = exitStatus(childExit)
       const fold = () => foldLedger(readLedger(o.ledger).records).reviews
       if (fold().find(r => r.reviewId === p.review.reviewId)?.state === 'pending') {
         // The child ledgered no outcome (spawn failure / crash): release the claim as a blocking error now.
         const { reviewId, base, head, landed } = p.review
-        // A child that exited on its own but ledgered nothing is a review fault; spawn / crash / kill is transport.
-        const { reason, errorClass } = foldInfraVerdict<
-          number,
-          { reason: string; errorClass: 'review_failed' | 'transport_failed' }
-        >(
-          childVerdict(childExit, 'replay child', code => code),
-          {
-            conclusive: code => ({
-              reason: `replay child exit ${code} without an outcome`,
-              errorClass: 'review_failed',
-            }),
-            inconclusive: (_fault, detail) => ({
-              reason: `${detail} without an outcome`,
-              errorClass: 'transport_failed',
-            }),
-          },
-        )
+        // Exit 0 with nothing ledgered is the typed REPLAY_CHILD_NO_OUTCOME fault; spawn / crash / kill is transport.
+        const { reason, errorClass } = rc.noOutcomeError(reviewId, childExit)
         const ts = new Date().toISOString()
         appendLedger(o.ledger, [
           {
@@ -483,20 +473,23 @@ async function replayErrors(o: Opts, env: NodeJS.ProcessEnv): Promise<number> {
         process.stdout.write(`REPLAY ${label(p)} -> ${ok ? 'done' : 'error'} ${detail}\n`)
     }
   }
-  await Promise.all(Array.from({ length: Math.min(o.concurrency, plans.length) }, worker))
+  await Promise.all(Array.from({ length: Math.min(o.concurrency, ready.length) }, worker))
   const failed = results.filter(r => r.state === 'error').length
+  const deferred = results.filter(r => r.state === 'deferred').length
   const done = results.filter(r => r.state === 'done').length
-  if (o.json) process.stdout.write(`${JSON.stringify({ ok: failed === 0, results })}\n`)
+  const ok = failed + deferred === 0
+  if (o.json) process.stdout.write(`${JSON.stringify({ ok, results })}\n`)
   process.stderr.write(
     `${TAG}: replayed ${plans.length} errored range(s): ${done} done, ${failed} still errored, ` +
-      `${plans.length - done - failed} claimed elsewhere\n`,
+      `${deferred} deferred, ${plans.length - done - failed - deferred} claimed elsewhere\n`,
   )
-  return failed ? 1 : 0
+  return ok ? 0 : 1
 }
 
 export async function main(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
+  deps?: ReplaySpawnDeps,
 ): Promise<number> {
   const out = (s: string) => process.stdout.write(`${s}\n`)
   const err = (s: string) => process.stderr.write(`${TAG}: ${s}\n`)
@@ -534,7 +527,10 @@ export async function main(
     }
   }
   if (o.mode === 'dispatch') return dispatchOpen(o, env)
-  if (o.mode === 'replay') return replayErrors(o, env)
+  if (o.mode === 'replay') {
+    const { defaultScopeProbe } = await import('./lib/post-merge-review-spawn.mts')
+    return replayErrors(o, env, deps ?? { spawnChild: spawn, scopeProbe: defaultScopeProbe })
+  }
   const snap = o.snapshotPendingWait ? await snapshotPendingScan(o) : null
   const scan = snap ?? scanLedger(o.ledger)
   if (o.json) out(JSON.stringify(scan))

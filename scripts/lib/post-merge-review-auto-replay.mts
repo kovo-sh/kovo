@@ -16,7 +16,7 @@
  *      outage and the next pass replays the rest; another outage re-stamps it);
  *   4. each range is claimed with a fresh `review_started` (ledger `replayStartedRecord`: the fold makes it pending,
  *      so a second trigger selects nothing until its outcome) and its `--replay-errors` child command
- *      (`replayChildArgv`) is spawned detached in its own `kovo-pmr-<id>-<attempt>` scope (post-merge-review-spawn.mts), so a
+ *      (post-merge-review-replay-child.mts `replayChildCommand`) is spawned detached in its own `kovo-pmr-<id>-<attempt>` scope (post-merge-review-spawn.mts), so a
  *      consumer stop never kills it; a spawn / scope failure is ledgered `transport_failed` (replayable).
  *   0. a range whose last two replay attempts failed with one signature (post-merge-review-replay-stop.mts) is
  *      terminal: never auto-replayed again; the first pass that sees it ledgers one `review_replay_stopped` row and
@@ -26,12 +26,7 @@
  * exactly the infra-errored ranges without a repeated failure signature, each at most once in flight.
  */
 import type { spawn } from 'node:child_process'
-import {
-  type ReplayPlan,
-  planReplay,
-  readReplayQueue,
-  replayChildArgv,
-} from '../check-post-merge-review.mts'
+import { type ReplayPlan, planReplay, readReplayQueue } from '../check-post-merge-review.mts'
 import { claudeAuthWarning } from './dispatch-claude-auth.mts'
 import { kernelReviewerPreflight } from './kernel-post-review-preflight.mts'
 import {
@@ -41,7 +36,6 @@ import {
   appendLedger,
   ledgerPath,
   readLedger,
-  replayStartedRecord,
   reviewBlindness,
   reviewIdFor,
 } from './post-merge-review-ledger.mts'
@@ -51,6 +45,11 @@ import {
   spawnScopedReviewChild,
 } from './post-merge-review-spawn.mts'
 import { type ReplayStop, replayStopNote, replayStops } from './post-merge-review-replay-stop.mts'
+import {
+  type SpawnableReplay,
+  replayChildCommand,
+  replayClaimRecord,
+} from './post-merge-review-replay-child.mts'
 import { commitTerminalRows, recordOrphanedReviews } from './post-merge-review-writer.mts'
 import { claimOutageProbe, outageGate, readOutage } from './review-proxy-outage.mts'
 
@@ -187,12 +186,23 @@ export async function autoReplayErroredReviews(
     )
   }
   const ts = new Date(deps.nowMs).toISOString()
+  // The one replay child command per lane; a deferred one is never claimed (it stays errored).
+  const t = { root: target.repo, stateDir: target.stateDir }
+  const ready = plans.flatMap(p => {
+    const cmd = replayChildCommand(t, p, deps.env, {
+      rangeBackstopSec: deps.backstopSec,
+      say: deps.say,
+    })
+    if (cmd.kind !== 'deferred') return [{ p, cmd }]
+    deps.say(`POST_MERGE_REVIEW_AUTO_REPLAY_DEFERRED id=${p.review.reviewId} ${cmd.reason}`)
+    return []
+  })
   appendLedger(
     ledger,
-    plans.map(p => replayStartedRecord(p.review, deps.backstopSec, ts)),
+    ready.map(({ p, cmd }) => replayClaimRecord(p.review, cmd, ts)),
   )
-  for (const p of plans) spawnReplay(target, p, ts, deps)
-  return { kind: 'replayed', reviewIds: plans.map(p => p.review.reviewId) }
+  for (const { p, cmd } of ready) spawnReplay(target, p, cmd, ts, deps)
+  return { kind: 'replayed', reviewIds: ready.map(({ p }) => p.review.reviewId) }
 }
 
 /**
@@ -202,6 +212,7 @@ export async function autoReplayErroredReviews(
 function spawnReplay(
   target: { readonly repo: string; readonly stateDir: string },
   p: ReplayPlan,
+  cmd: SpawnableReplay,
   startedAt: string,
   deps: AutoReplayDeps,
 ): void {
@@ -217,14 +228,10 @@ function spawnReplay(
     if (commitTerminalRows(ledgerPath(target.stateDir), { reviewId, startedAt }, [row], log))
       deps.say(`POST_MERGE_REVIEW_AUTO_REPLAY_ERROR id=${reviewId} reason=${reason}`)
   }
-  const { argv, log } = replayChildArgv(
-    { root: target.repo, stateDir: target.stateDir },
-    p,
-    deps.env,
-  )
+  const { argv, log } = cmd
   const r = spawnScopedReviewChild(reviewId, argv, {
     cwd: target.repo,
-    env: deps.env,
+    env: cmd.env,
     logPath: log,
     detached: true,
     spawnChild: deps.spawnChild,

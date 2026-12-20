@@ -439,7 +439,14 @@ function orchestrator(f: {
       })),
     }),
     unprobedRouteFamilies: () => [],
-    routeCoverage: () => ({ unprovedLive2xxOps: [], routeStrataGaps: [], untouchedDirs: [] }),
+    routeCoverage: () => ({
+      unprovedLive2xxOps: [],
+      routeStrataGaps: [],
+      untouchedDirs: [],
+      unprobedRoutes: [],
+      notFoundOnlyRoutes: [],
+      thrashRoutes: [],
+    }),
     sourceModulesProgress: () =>
       f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
     spendUsd: () => f.spendUsd ?? 0.5,

@@ -18,7 +18,7 @@
  * bounded, secret-free, server-first `buildPolicySourceIndex`. Truncation is reported, never silent.
  */
 import { resolvePolicyModelScanBudget } from '../../run-safety-budgets.ts'
-import { enclosingSymbolAt, identifiersIn } from './data-access-obligations.ts'
+import { enclosingSymbolAt } from './data-access-obligations.ts'
 import { buildPolicySourceIndex, withUnifiedPolicyWalk } from './policy-source-walk.ts' // server-first 50k walk: backend guards first
 import { buildPolicyGuardIndex, collectCalleeGuards, dropVacuousGuards, expandCalleeHelperFiles, isOptOutGuard, nestGuardShape } from './policy-callee-guards.ts'
 import { deniesOnMatch, nonRestrictiveRoleCheck, roleKeyGuardPart, stripOptOutGuards, unanchoredRouteHint } from './policy-callee-guards.ts'
@@ -28,7 +28,6 @@ import { canonicalRoleOperationKey } from './policy-schema-premises.ts' // C25: 
 import { BOOLEAN_FLAG_READ_RE, booleanFlagGuardPart, extractSchemaRolePremises, readOpenApiSpecFiles, serverActionNameBinder, serverActionOperationHint, type NextServerActionBinding, type SchemaRoleTools } from './policy-schema-premises.ts'
 export { bindServerActionsToPolicyLeads, type NextServerActionBinding } from './policy-schema-premises.ts'
 import { builderGuardHits, collectBuilderGuardRoles } from './policy-builder-guards.ts' // `role_procedure`: structural `.use()` builders
-import { residualDenyText, type RoleLadder } from './privilege-tier-lattice.ts' // C21 privilege-tier lattice
 import { collectTrpcRouterKeys } from './trpc-router-keys.ts' // split-file tRPC router keys
 import { collectCallArgRoleGuards } from './policy-call-arg-guards.ts' // multi-line role-set call arguments (Next.js / tRPC)
 import { callArgAllowSet } from './policy-role-sets.ts' // role allow sets: every token privileged, else no role
@@ -38,7 +37,7 @@ import { JAVA_RAILS_PREFILTER_RE, javaMethodOverridesClassSecurity, javaPermissi
 import { capabilitySourceIndexOf, goCapabilityRouteGuards } from './cam-guard-go-capability.ts' // verifier-shared capability checks
 import { capabilityRouteGuardBindings } from './c61-capability-anchor.ts' // C61 single-deny-exit capability route bindings
 import { createPolicyRoleIndex, declaresPolicyClass, isPolicyClassName, isSelfScopePolicyMethod } from './policy-class-scope.ts' // class-scoped policy keys + self_scope
-import { collectRoutes, resKey, ROUTE_FILE_RE } from './policy-surface-cohorts.ts'
+import { collectRoutes, ROUTE_FILE_RE } from './policy-surface-cohorts.ts'
 import { extractSurfaceCohortLeads, type GuardStrengthTier, type RouteEntry, type SurfaceCohortUnit } from './policy-surface-cohorts.ts'
 export type { GuardStrengthTier } from './policy-surface-cohorts.ts'
 import type { ExtractedRolePremise, GuardLevelLead, MissingRoleGuardLead, PolicyGuardKind, PolicyLanguage, PolicyModel } from './policy-model-types.ts'
@@ -49,12 +48,10 @@ import { applyJaxRsRoutes, parseFile, type PolicyUnitParseHost } from './policy-
 import { policySyntaxReader } from './policy-unit-parse.ts' // per-extraction view of the run-scoped polyglot IR index
 import type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-types.ts'
 export type { PolicySyntaxCoverage, PolicySyntaxSource } from './policy-model-types.ts'
-import { walkDecl, walkStmts } from '../syntax/flow.ts'
-import type { Expr, ParsedSyntaxFile, Stmt } from '../syntax/polyglot-ir.ts'
+import type { ParsedSyntaxFile } from '../syntax/polyglot-ir.ts'
 import { LANG_BY_EXT, NO_SYNTAX_COVERAGE, siblingGroupScopeOf } from './policy-model-extractor-helpers.ts'
 import { siblingDivergenceLead, siblingHandlerPremise } from './policy-model-extractor-helpers.ts'
-import { blankSpans, ifStatements, isPhpVar, isStaticCall, opaqueLines } from './policy-model-extractor-helpers.ts'
-import { PHP_VALUE_TESTS, phpLiteralArg } from './policy-model-extractor-helpers.ts'
+import { blankSpans, ifStatements, opaqueLines } from './policy-model-extractor-helpers.ts'
 import { cohortRankedLeads, pyNonDenyingInlineTests, type IrGuardSite, type PolicyModelInput } from './policy-model-extractor-helpers.ts'
 export { siblingGroupScopeOf } from './policy-model-extractor-helpers.ts'
 import { policySyntaxDeadlineAtMs, policySyntaxOf, withPolicySyntaxPhase } from './policy-syntax-phase.ts' // bounded IR phases
@@ -63,41 +60,18 @@ import { parseCsharpFiles } from './policy-csharp-attributes.ts' // ASP.NET `[Au
 import { rustIrGuards } from './policy-rust-guards.ts' // Rust early-exit predicate / role `match` guards from the IR
 import { repoGetterRoles } from './cam-guard-repo-getters.ts' // cycle-safe cross-file `get` accessor role requirements
 import { withAuditParseMemo } from './ts-parse-memo.ts' // scan-scoped content-keyed TS parse / mask memo
+import { isHandlerPath, isSelfService, normRes, tenantPrivilegedAction, UNIT_GRAMMAR } from './policy-handler-names.ts'
+import * as handlerNames from './policy-handler-names.ts' // `_RE` name grammar, read through the module namespace
+import { KEEP_WITHOUT_ROLES, opaqueDeny } from './policy-unit-verbs.ts'
+import { phpPrincipalGuards, pyUnprovenInlineIf } from './policy-ir-guard-sites.ts' // PHP principal guards, Python inline arms
+import { gateDefinitions, isMutation, scopeOf, verbOf } from './policy-unit-verbs.ts' // structural verbs / scopes
+import * as unitVerbs from './policy-unit-verbs.ts' // `_RE` marker / deny grammar, read through the module namespace
+import { flagRoles, phpPredicateRoles, PRIVILEGED_ROLES, privRoles, rankRoles, roleOf } from './policy-role-vocabulary.ts'
+import * as roleVocab from './policy-role-vocabulary.ts' // canonical ladder, read through the module namespace
+import { rolesInArgs, rolesInName } from './policy-role-vocabulary.ts'
+export { privRoles, rankRoles, ROLE_LADDER, ROLE_RANK } from './policy-role-vocabulary.ts'
+import * as boolOps from './policy-bool-operands.ts' // statement boolean operands
 // ---- role vocabulary ------------------------------------------------------------------------------------------
-
-/** Canonical role ladder (most privileged first); `roleHierarchy` is the observed subset in this order. */
-export const ROLE_RANK: readonly string[] = [
-  'superadmin', 'owner', 'admin', 'manager', 'maintainer', 'moderator', 'staff', 'billing', 'editor', 'member', 'viewer', 'guest',
-]
-/** Canonical tier ladder for the C21 lattice: ranks at or above `admin` are `tenant_admin_or_owner`. */
-export const ROLE_LADDER: RoleLadder = { roles: ROLE_RANK, adminRank: ROLE_RANK.indexOf('admin') }
-const PRIVILEGED_ROLES: ReadonlySet<string> = new Set(['superadmin', 'owner', 'admin', 'manager', 'maintainer', 'moderator', 'staff'])
-const ROLE_ALIASES: Readonly<Record<string, string>> = { superuser: 'superadmin', administrator: 'admin', sysadmin: 'superadmin' }
-const NAME_ROLE_WORDS: readonly string[] = ['superadmin', 'superuser', 'owner', 'admin', 'staff', 'manager', 'maintainer', 'moderator']
-const roleOf = (token: string): string | undefined => {
-  let t = token.toLowerCase().replace(/[^a-z0-9]/g, '')
-  if (t.startsWith('role') && t.length > 4) t = t.slice(4)
-  t = ROLE_ALIASES[t] ?? t
-  return ROLE_RANK.includes(t) ? t : undefined
-}
-const uniq = <T>(xs: readonly T[]): T[] => [...new Set(xs)]
-export const rankRoles = (roles: readonly string[]): string[] =>
-  uniq(roles).sort((a, b) => (ROLE_RANK.indexOf(a) + 1 || 99) - (ROLE_RANK.indexOf(b) + 1 || 99) || a.localeCompare(b))
-/** Roles named explicitly in an argument / literal list (`'ADMIN'`, `Role.OWNER`, `:owner`, `ROLE_ADMIN`). */
-const rolesInArgs = (text: string): string[] => rankRoles(identifiersIn(text).map(roleOf).filter((r): r is string => !!r))
-/** Roles implied by a guard identifier name (`requireOrgAdmin`, `is_superuser`, `IsOrgOwner`); never a procedure builder. */
-const rolesInName = (name: string): string[] => {
-  const lower = name.toLowerCase().replace(/[^a-z]/g, '')
-  if (lower.includes('ownership')) return []
-  const hits = NAME_ROLE_WORDS.filter(w => lower.includes(w)).map(w => ROLE_ALIASES[w] ?? w)
-  return rankRoles(hits.includes('superadmin') ? hits.filter(h => h !== 'admin') : hits)
-}
-export const privRoles = (roles: readonly string[]): string[] => roles.filter(r => PRIVILEGED_ROLES.has(r))
-/** Advisory-model roles a PHP principal predicate member names (`isAdministrator` -> `admin`); never host-verified. */
-const phpPredicateRoles = (member: string): string[] => privRoles(rolesInName(member))
-/** Boolean privilege flag (`admin`, `isAdmin`, `is_staff`, `is_superuser`) -> its tier; `isOwner` flags bind a resource, never a tier. */
-const flagRoles = (flag: string): string[] =>
-  privRoles(rolesInArgs(flag.replace(/^(?:is|has)_?(?=[A-Za-z])/i, ''))).filter(r => r !== 'owner')
 let parseGetterRoles: ((name: string) => readonly string[]) | undefined // repo getter lookup of the extraction in progress
 /**
  * A compound flag (`isAdminOrUp`) reads its roles from its agreeing in-repo getter bodies under the allow-set veto: every
@@ -218,22 +192,6 @@ function detectGuards(text: string, lang: PolicyLanguage, line: number, pre = ''
   }
   return out
 }
-/** String literals, trailing `#` / `//` comments and boolean connectives of one statement (grammar, never vocabulary). */
-const COND_TOKEN_RE = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|#.*$|\/\/.*$|\|\||&&|\b(?:or|and)\b/g
-const CONTINUED_END_RE = /(?:\|\||&&|\b(?:or|and|not)|[([{,\\])\s*$/
-const CONTINUING_HEAD_RE = /^\s*(?:\|\||&&|(?:or|and)\b|[)\]}])/
-/** `text` split at its boolean connectives (string literals kept whole), up to a trailing comment. */
-function boolOperands(text: string): string[] {
-  const out: string[] = []
-  let from = 0
-  for (const t of text.matchAll(COND_TOKEN_RE)) {
-    if (t[0][0] === '#' || t[0].startsWith('//')) return [...out, text.slice(from, t.index)]
-    if (t[0][0] === "'" || t[0][0] === '"') continue
-    out.push(text.slice(from, t.index))
-    from = t.index + t[0].length
-  }
-  return [...out, text.slice(from)]
-}
 const roleComparisonRoles = (operand: string, lang: PolicyLanguage): string[] =>
   GUARD_RULES.flatMap(([re, kind, langs, fn]) => {
     if (kind !== 'role_comparison' || (langs && !langs.has(lang))) return []
@@ -248,115 +206,27 @@ const roleComparisonRoles = (operand: string, lang: PolicyLanguage): string[] =>
  * role. Polarity is not analyzed: a conjunctive role + entity requirement fails closed too (never verified).
  */
 export function roleConditionBypassable(file: string, lines: readonly string[], line: number): boolean {
-  const code = (l: string | undefined): string => boolOperands(l ?? '').join(' && ')
+  const code = (l: string | undefined): string => boolOps.boolOperands(l ?? '').join(' && ')
   let a = line, z = line
-  while (a > 1 && (CONTINUED_END_RE.test(code(lines[a - 2])) || CONTINUING_HEAD_RE.test(lines[a - 1] ?? ''))) a -= 1
-  while (z < lines.length && (CONTINUED_END_RE.test(code(lines[z - 1])) || CONTINUING_HEAD_RE.test(lines[z] ?? ''))) z += 1
+  while (a > 1 && (boolOps.CONTINUED_END_RE.test(code(lines[a - 2])) || boolOps.CONTINUING_HEAD_RE.test(lines[a - 1] ?? ''))) a -= 1
+  while (z < lines.length && (boolOps.CONTINUED_END_RE.test(code(lines[z - 1])) || boolOps.CONTINUING_HEAD_RE.test(lines[z] ?? ''))) z += 1
   const stmt = lines.slice(a - 1, z).join(' ')
   const head = [...stmt.matchAll(/(?:^|\s)(?:if|elif|elsif|unless)\s/g)].at(-1)
-  const operands = boolOperands(head ? stmt.slice(head.index + head[0].length) : stmt)
+  const operands = boolOps.boolOperands(head ? stmt.slice(head.index + head[0].length) : stmt)
   if (operands.length < 2) return false
   const lang = LANG_BY_EXT[/\.\w+$/.exec(file)?.[0].toLowerCase() ?? '']
   return !lang || operands.some(op => roleComparisonRoles(op, lang).length === 0)
 }
-// ---- file structure: classes, handler units, routes ----------------------------------------------------------
-
-const CLASS_RE = /^\s*(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|final|abstract|static|sealed|open|data)\s+)*class\s+([A-Za-z_]\w*)(.*)$/
-const HANDLER_CLASS_RE = /(?:Controller|Handlers?|Resource|ViewSet|APIView|Views?|Resolver|Router|Api|API|Endpoints?)$/
-const HANDLER_DIR_RE = /(?:^|\/)(?:controllers?|handlers?|routers?|routes?|views?|resolvers?|api|endpoints?|actions?|procedures?|trpc)(?:\/|[._-]|$)|(?:^|\/)[\w-]+-(?:router|resolver|controller)(?:\/|$)/i
-const HANDLER_FILE_RE = /(?:controller|handler|router|resolver|views|endpoint)s?\.\w+$/i
-const isHandlerPath = (rel: string): boolean => HANDLER_DIR_RE.test(rel) || HANDLER_FILE_RE.test(rel)
-const POLICY_CLASS_RE = /(?:Policy|Ability|Permission)$|^Is[A-Z]/
-const RES_SUFFIX_RE = /(?:Controller|Handlers?|Resource|ViewSet|APIView|Views?|Resolver|Router|Api|API|Endpoints?|Service|Procedures?|Policy)$/
-const PRIV_VERB_RE = /delete|destroy|remove|purge|revoke|ban|suspend|promote|demote|transfer|invite|grant|archive|impersonat/i
-const PRIV_OBJECT_RE = /role|billing|subscription|setting|permission|member|owner|admin|danger|plan/i
-/**
- * Self-service flows (accept an invite, leave a team, edit own profile) are never privileged sibling candidates. Matched
- * on whole name words (`ownershipTransfer` is not `own`), and credential words never mark self-service: a privileged
- * credential reset (`adminResetUserPassword`) carries its own privileged evidence.
- */
-const SELF_SERVICE_WORD_RE = /^(?:accept|decline|leave|join|self|profile|login|logout|register|signup|verify|confirm|me|own)$/
-const isSelfService = (name: string): boolean => nameWords(name).some(w => SELF_SERVICE_WORD_RE.test(w))
-/**
- * Clearly privileged tenant-level actions (grammar only, no app identifiers): tenant teardown (`deleteOrg`,
- * `destroy_workspace`, `OrganizationsController#destroy`), role / permission change, ownership transfer, and
- * billing / plan / API-key / webhook / SSO mutation. These may become a lead with a single owner/admin-guarded
- * sibling mutation (medium confidence). Any other object in the name (`removeTeamMember`) disqualifies the teardown rule.
- */
-const TENANT_OBJ_RE = /^(?:orgs?|organi[sz]ations?|workspaces?|teams?|tenants?|compan(?:y|ies))$/
-const TEARDOWN_VERB_RE = /^(?:delete|destroy|remove|purge|wipe|close|terminate|deactivate|disable)$/
-const FILLER_WORDS: ReadonlySet<string> = new Set(['my', 'current', 'this', 'the', 'by', 'id', 'action', 'handler', 'route', 'procedure', 'entire', 'whole'])
-const ROLE_CHANGE_VERB_RE = /^(?:change|update|set|assign|grant|revoke|edit|modify|promote|demote)$/
-const ROLE_OBJ_RE = /^(?:roles?|permissions?|privileges?|admins?|owners?)$/
-const SENSITIVE_CONFIG_OBJ_RE = /^(?:billing|plans?|subscriptions?|apikeys?|webhooks?|sso|saml|oidc|scim)$/
-const CONFIG_MUTATION_VERB_RE =
-  /^(?:create|add|update|set|change|edit|modify|delete|remove|destroy|rotate|revoke|regenerate|reset|cancel|upgrade|downgrade|enable|disable|configure)$/
-const nameWords = (name: string): string[] =>
-  name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/\bapi[\s_-]*keys?\b/gi, 'apikey').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-function tenantPrivilegedAction(name: string, resource: string): boolean {
-  const words = nameWords(name), verbs = words.filter(w => TEARDOWN_VERB_RE.test(w))
-  const objects = words.filter(w => !TEARDOWN_VERB_RE.test(w) && !FILLER_WORDS.has(w))
-  if (verbs.length && (objects.length ? objects.every(w => TENANT_OBJ_RE.test(w)) : TENANT_OBJ_RE.test(resource))) return true
-  if (words.includes('transfer') && words.some(w => /^owner(?:ship)?s?$/.test(w) || TENANT_OBJ_RE.test(w))) return true
-  if (words.some(w => /^(?:promote|demote)$/.test(w)) || (words.some(w => ROLE_CHANGE_VERB_RE.test(w)) && words.some(w => ROLE_OBJ_RE.test(w)))) return true
-  return words.some(w => CONFIG_MUTATION_VERB_RE.test(w)) && words.some(w => SENSITIVE_CONFIG_OBJ_RE.test(w))
-}
-const KEEP_WITHOUT_ROLES: ReadonlySet<PolicyGuardKind> = new Set(
-  ['permission_decorator', 'permission_class', 'policy_authorize', 'ability_check', 'middleware'],
-)
-const WRITE_VERB_RE = /\b(?:update|create|save|upsert|insert|set|assign|promote|demote|change|patch|put)\w*[!?]?\s*\(|\.(?:update|save|create)\w*[!?]?\b/i
-/** Authz / deny signal grammar. Only an OPAQUE one (uninterpretable, or >= admin tier) suppresses a lead; see {@link opaqueDeny}. */
-const DENY_SIGNAL_RE =
-  /(?<!un)authori[sz]e|permission|forbidden|access_?denied|accessdenied|permission_?denied|statusforbidden|\b403\b|policy|ability|\bcan\?|abort\(/i
-/** A deny signal survives once AST-classified weak (authn / member-tier) gates are excised; non-TS stays conservative. */
-const opaqueDeny = (body: string, lang: PolicyLanguage): boolean =>
-  DENY_SIGNAL_RE.test(body) && (lang !== 'typescript' || DENY_SIGNAL_RE.test(residualDenyText(body, ROLE_LADDER)))
-const normRes = (cls: string): string => resKey(cls.replace(RES_SUFFIX_RE, '')) || resKey(cls)
 /** Pinned guard grammar + resource / deny normalizers handed to the unit parser (`policy-unit-parse.ts`). */
 const UNIT_HOST: PolicyUnitParseHost = Object.freeze({ detectGuards, normRes, opaqueDeny, inWhereCtx, rolesInName,
-  isHandlerPath, CLASS_RE, POLICY_CLASS_RE, HANDLER_CLASS_RE, WRITE_VERB_RE })
+  isHandlerPath, ...UNIT_GRAMMAR })
 
 // ---- IR guard facts (PHP principal guards, Python inline arms) ---------------------------------------------------
 
-/**
- * The member a negated principal predicate reads (`!$cur->isAdministrator()`, `!$cur->admin`, `!$_SESSION['k']`,
- * `!accessible('k')`), when its arguments are all literal: an argument read from a value checks one entity, never a role.
- */
-function phpPredicateMember(test: Expr): string | undefined {
-  if (test.kind !== 'unary' || test.op !== '!') return undefined
-  const e = test.operand
-  if (e.kind === 'member' && isPhpVar(e.object)) return e.property
-  if (e.kind === 'index' && isPhpVar(e.object) && e.index.kind === 'string') return /^\w+$/.test(e.index.value) ? e.index.value : undefined
-  if (e.kind !== 'call' || !e.args.every(a => phpLiteralArg(a.value))) return undefined
-  if (e.callee.kind === 'member' && isPhpVar(e.callee.object)) return e.callee.property
-  const fn = e.callee.kind === 'ident' && !isPhpVar(e.callee) ? e.callee.name : ''
-  return fn && !PHP_VALUE_TESTS.has(fn.toLowerCase()) && !fn.toLowerCase().startsWith('is_') ? fn : undefined
-}
-/** A consequent statement that leaves or hands off: `exit` (a value-less `throw`), `throw`, a non-`true` `return`, a call, bare `die`. */
-const phpLeaves = (s: Stmt): boolean => s.kind === 'throw' || (s.kind === 'return' && !(s.value?.kind === 'bool' && s.value.value))
-  || (s.kind === 'expr' && (s.expr.kind === 'call' ? !isPhpVar(s.expr.callee)
-    : s.expr.kind === 'ident' && /^(?:die|exit)$/i.test(s.expr.name)))
-/** Structural PHP principal guards `if (!<predicate>) { <exit / call> }` by header line (advisory model; host-verified elsewhere). */
-function phpPrincipalGuards(sf: ParsedSyntaxFile): Map<number, IrGuardSite[]> {
-  const out = new Map<number, IrGuardSite[]>()
-  for (const s of ifStatements(sf, false)) {
-    const member = phpPredicateMember(s.test)
-    if (!member || !s.then.some(phpLeaves)) continue
-    out.set(s.span.startLine, [...(out.get(s.span.startLine) ?? []), { line: s.span.startLine, col: s.span.startCol, member }])
-  }
-  return out
-}
 /** PHP guards whose `if` keyword heads its live line at `line` (an `elseif` arm or a masked dead line reads none). */
 const phpGuardsAt = (sites: ReadonlyMap<number, readonly IrGuardSite[]>, text: string, line: number): Guard[] =>
   (sites.get(line) ?? []).filter(g => text.startsWith('if', g.col - 1)).map(g =>
     ({ kind: 'role_call', roles: phpPredicateRoles(g.member), line, text: text.trim().slice(0, 160), action: g.member }))
-/** Python inline `if <cond>: <arm>` header (greedy: the arm follows the line's last `:`). */
-const PY_INLINE_IF_RE = /^\s*(?:el)?if\b.*:\s*([^\s#].*)$/
-/** A line with no IR (unparsed file, `Opaque` node) holding an inline `if` whose arm neither exits nor denies: fail closed. */
-const pyUnprovenInlineIf = (t: string): boolean => {
-  const arm = PY_INLINE_IF_RE.exec(t)?.[1]
-  return arm !== undefined && !/^(?:return|raise)\b/.test(arm) && !deniesOnMatch('', '', arm)
-}
 /** File-scoped unit host: the line grammar plus the file's IR guard facts (PHP / Rust guards; Python without IR fails closed per line). */
 function unitHostFor(text: string, lang: PolicyLanguage, sf: ParsedSyntaxFile | null): PolicyUnitParseHost {
   if (sf?.lang === 'php') {
@@ -375,54 +245,6 @@ function unitHostFor(text: string, lang: PolicyLanguage, sf: ParsedSyntaxFile | 
 
 // ---- assembly ---------------------------------------------------------------------------------------------------
 
-/**
- * Authentication-only markers (session / login / JWT checks that carry no role or permission). Guard detection drops
- * them on purpose (they are not role guards for the sibling-divergence premises); they only lift a `none` tier to
- * `authn_only` for the recall-lead tiering below.
- */
-const AUTHN_MARKER_RE = /\bIsAuthenticated\b|\blogin_required\b|\bLoginRequiredMixin\b|\bauthenticate_user!|\brequire_login\b|\brequireAuth\b|\bensureAuthenticated\b|\bisAuthenticated\b|\bprotectedProcedure\b|\bJwtAuthGuard\b|\bAuthGuard\b|\bget_current_user\b|\bcurrent_active_user\b|\bgetServerSession\b|\bwithAuth\b/
-
-/** REST mutation verb route (never a multiplexed `#op` key). */
-const REST_MUTATION_ROUTE_RE = /^(?:POST|PUT|PATCH|DELETE)\s+\/[^\s#]*$/i
-/** Multiplexed mutation transports: GraphQL mutation field, tRPC POST procedure, Next.js Server Action id. */
-const isMultiplexedMutationHint = (hint: string): boolean =>
-  hint.includes('#gql:mutation:') || hint.startsWith('POST /api/trpc/') || hint.includes('#next-action:')
-/**
- * A unit mutates by STRUCTURE only: an AST role-defining write, a `'use server'` action (POST-only RPC), a multiplexed
- * mutation key, or a REST mutation method on its route. Handler-name substrings never decide (`getPosts`, `getAssets`).
- */
-const isMutation = (u: Pick<Unit, 'mutatesRole' | 'isServerAction' | 'routeHint'>): boolean =>
-  u.mutatesRole || u.isServerAction || isMultiplexedMutationHint(u.routeHint ?? '') || REST_MUTATION_ROUTE_RE.test(u.routeHint ?? '')
-/** Structural verb of a unit from its transport (REST method, `#gql:` kind) and role writes; unknown transport => `manage`. */
-const verbOf = (u: Pick<Unit, 'mutatesRole' | 'isServerAction' | 'routeHint'>): string => {
-  const method = /^([A-Za-z]+)\s/.exec(u.routeHint ?? '')?.[1]?.toUpperCase()
-  if (u.mutatesRole) return 'update'
-  if ((u.routeHint ?? '').includes('#gql:query:') || method === 'GET' || method === 'HEAD') return 'read'
-  if (!isMutation(u)) return 'manage'
-  if (method === 'DELETE') return 'delete'
-  if (method === 'PUT' || method === 'PATCH') return 'update'
-  return method === 'POST' && REST_MUTATION_ROUTE_RE.test(u.routeHint ?? '') ? 'create' : 'manage'
-}
-const scopeOf = (text: string, roles: readonly string[]): PolicyScope =>
-  roles.includes('superadmin') || /superuser|super_?admin|is_staff|site_?admin|instance_?admin|sysadmin/i.test(text) ? 'global'
-    : /org|team|workspace|tenant|member|project|account/i.test(text) ? 'tenant' : 'unknown'
-
-/**
- * Laravel `Gate::define('ability', <callback>)` registrations -> `[ability, callback source]`. From the IR the callback is
- * the whole argument span (no length cap); the line grammar (no syntax index) reads up to the first `})`.
- */
-function gateDefinitions(text: string, sf: ParsedSyntaxFile | null): Array<readonly [string, string]> {
-  if (!sf) return [...text.matchAll(/Gate::define\(\s*['"]([\w-]+)['"]([\s\S]*?)\}\s*\)/g)].map(m => [m[1]!, m[2]!] as const)
-  const out: Array<readonly [string, string]> = []
-  const expr = (e: Expr): void => {
-    const [name, ...rest] = e.kind === 'call' && isStaticCall(e.callee, 'Gate', 'define') ? e.args : []
-    if (name?.value.kind !== 'string' || !rest.length) return
-    out.push([name.value.value, text.slice(rest[0]!.span.startOffset, rest.at(-1)!.span.endOffset)])
-  }
-  for (const d of sf.decls) walkDecl(d, { expr, decl: () => undefined })
-  walkStmts(sf.topLevel, { expr, decl: () => undefined })
-  return out
-}
 /** Extract the whole-app policy model (rules, role premises, sibling RBAC divergence leads) from a repo root or a prebuilt index. */
 export function extractPolicyModel(input: PolicyModelInput): PolicyModel {
   try { // one content-keyed TS parse / dead-code mask per distinct text across every scanner of this extraction
@@ -469,7 +291,7 @@ function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSou
     })
   applyJaxRsRoutes(UNIT_HOST, parsed, index.files, routeSyntaxOf)
   const units = parsed.flatMap(p => p.units)
-  const callArgTools = { rolesInArgs, privRoles, deniesAuthz: (t: string) => DENY_SIGNAL_RE.test(t) }
+  const callArgTools = { rolesInArgs, privRoles, deniesAuthz: (t: string) => unitVerbs.DENY_SIGNAL_RE.test(t) }
   for (const [u, gs] of collectCallArgRoleGuards(index.files, units, callArgTools)) {
     u.guards.push(...gs.map(g => ({ kind: 'role_call' as const, roles: [...g.roles], line: g.line, text: g.text })))
   }
@@ -599,7 +421,7 @@ function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSou
   const isTenantPriv = (u: Unit): boolean => !isSelfService(u.name) && tenantPrivilegedAction(u.name, u.resource)
   // A structural read (GET / HEAD route, `#gql:query:`) is never a privileged action, whatever its handler is named.
   const isPriv = (u: Unit): boolean => u.mutatesRole || (verbOf(u) !== 'read' && (isTenantPriv(u)
-    || (!isSelfService(u.name) && (PRIV_VERB_RE.test(u.name) || (PRIV_OBJECT_RE.test(u.name) && isMutation(u))))))
+    || (!isSelfService(u.name) && (handlerNames.PRIV_VERB_RE.test(u.name) || (handlerNames.PRIV_OBJECT_RE.test(u.name) && isMutation(u))))))
   const pushPremise = (raw: ExtractedRolePremise): ExtractedRolePremise => { // C25: canonical OperationKey at extraction time
     const p = { ...raw, operationHint: canonicalRoleOperationKey(raw.operationHint) }
     if (rolePremises.length < lim.maxPremises) rolePremises.push(p); else truncated = true
@@ -665,7 +487,8 @@ function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSou
   for (const hs of groups.values()) {
     for (const u of hs) {
       const guardTier = schemaGuarded(u) ? 'role_perm' : guardStrengthTierOf(privRoles, u.guards) // own declarative policy premise
-      const tier: GuardStrengthTier = guardTier === 'none' && hasAuthnMarker(AUTHN_MARKER_RE, linesOf(u.file), u) ? 'authn_only' : guardTier
+      const tier: GuardStrengthTier = guardTier === 'none' && hasAuthnMarker(unitVerbs.AUTHN_MARKER_RE, linesOf(u.file), u)
+        ? 'authn_only' : guardTier
       const read = !isMutation(u) && verbOf(u) === 'read' // cohort projection:
       if (!u.ambiguous) cohortUnits.push({ ...u, line: u.start, read, tier: u.denySignal && tier === 'none' ? 'weak_perm' : tier,
         guardRoles: u.guards.map(g => g.roles).filter(r => r.length > 0) })
@@ -673,7 +496,7 @@ function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSou
       const hint = cleanlyUnguardedOperation(u, tier, callee, () => namesUnprovenGuard(linesOf(u.file) ?? [], u, guardIndex))
       if (hint) unguardedOps.add(canonicalRoleOperationKey(hint))
       if (tier === 'role_perm' || tier === 'owner_only' || u.ambiguous || u.denySignal || leadIds.has(`${u.file}:${u.start}`)) continue
-      const privRead = verbOf(u) === 'read' && PRIV_OBJECT_RE.test(`${u.name} ${u.resource}`) && !isSelfService(u.name)
+      const privRead = verbOf(u) === 'read' && handlerNames.PRIV_OBJECT_RE.test(`${u.name} ${u.resource}`) && !isSelfService(u.name)
       const sensitivity = isPriv(u) ? 'privileged_action' as const : privRead ? 'privileged_read' as const
         : isMutation(u) ? 'mutation' as const : undefined
       if (!sensitivity) continue
@@ -701,7 +524,8 @@ function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSou
     })
   }
   return {
-    rules, roleHierarchy: rankRoles(rules.map(r => r.role).filter(r => ROLE_RANK.includes(r))), resourcePolicies, missingGuardLeads, rolePremises,
+    rules, roleHierarchy: rankRoles(rules.map(r => r.role).filter(r => roleVocab.ROLE_RANK.includes(r))), resourcePolicies,
+    missingGuardLeads, rolePremises,
     guardLevelLeads, truncated, filesScanned: index.files.length, unguardedOperations, syntaxCoverage: syntax.coverage(),
   }
 }

@@ -235,6 +235,9 @@ const FACTS: RouteCoverageFacts = {
     { kind: 'no_write_sibling', op: 'GET /api/tags' },
   ],
   untouchedDirs: ['lib', 'src/admin'],
+  unprobedRoutes: [],
+  notFoundOnlyRoutes: [],
+  thrashRoutes: [],
 }
 
 describe('Root route-coverage spill and footer', () => {
@@ -267,7 +270,14 @@ describe('Root route-coverage spill and footer', () => {
   })
 
   it('elides every route-coverage segment at zero', () => {
-    const { root } = rootOf({ unprovedLive2xxOps: [], routeStrataGaps: [], untouchedDirs: ['lib'] })
+    const { root } = rootOf({
+      unprovedLive2xxOps: [],
+      routeStrataGaps: [],
+      untouchedDirs: ['lib'],
+      unprobedRoutes: [],
+      notFoundOnlyRoutes: [],
+      thrashRoutes: [],
+    })
     root.bindSharedPlane({ hostDir: tmp(), mountedAt: '/kovo-shared' })
     root.spillRouteCoverage()
     const footer = root.hostFacts()
