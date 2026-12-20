@@ -13,7 +13,8 @@
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { requestTextPlanes } from './body-presence.ts'
-import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { foldIdentityText, hostTenantHandle, sameAttestedTenant } from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import type { RecordedRequest } from './evidence-binding.ts'
@@ -25,9 +26,16 @@ import {
   responseNamesHandle,
 } from './object-binding-controls.ts'
 import type { PrgIdSite } from './object-binding-controls.ts'
+import { requestRawMentionsId } from './object-binding-prg-mention.ts'
 import { responseTextOf, surelyBefore } from './object-binding-types.ts'
 import type { BindingExchange, BindingView, PathSwapRefusal } from './object-binding-types.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
+import {
+  exchangeMentions,
+  factPrincipalKey,
+  sealedAddressRequest,
+  sealFactTranscript,
+} from './tenancy-wire-primitives.ts'
 import { isNamedTenant } from './tenant-identity.ts'
 
 /**
@@ -179,9 +187,40 @@ export function responseMentions(c: PrgSealedCase, x: BindingExchange, v: string
   )
 }
 
-/** `x`'s request names `v` as a bounded token in its target, body or any header (veto: an unreadable plane does). */
+/**
+ * `x`'s request names `v` as a bounded token in its target, body or any header, or its decoded address slots do not
+ * provably omit it (`requestRawMentionsId`; C60 P0 c60-b762a60a5a: a percent- or JSON-escaped value, a `_charset_`
+ * form, a binary or undeclared body). Veto: an unreadable plane names it.
+ */
 export function requestMentions(x: BindingExchange, v: string): boolean {
+  if (requestRawMentionsId(x, v) !== 'absent') return true
   return requestTextPlanes(x.request)?.some(p => boundedContains(p, v)) ?? true
+}
+
+/**
+ * C60 P1 c60-2e2d1e4408: the create `f`'s own sealed request provably never names `id`: no bounded token of it in any
+ * request plane (raw or one-layer decoded) AND, read as ONE sealed ledger row, its decoded address slots omit it
+ * ({@link requestMentions}). A binary, non-text, undeclared or unsealable body is never `absent` (fail closed).
+ */
+export function mintRequestOmitsId(f: FactExchange, id: string): boolean {
+  const v = sealFactTranscript([f])
+  const ref = v?.ref(f.exchangeId)
+  if (!v || !ref || 'kind' in ref || exchangeMentions(f, id, 'request', boundedContains))
+    return false
+  return !requestMentions(
+    {
+      ref,
+      principal: factPrincipalKey(f),
+      credentialFingerprint: null,
+      tenant: hostTenantHandle(f.tenant),
+      roleTier: { kind: 'absent' },
+      origin: f.origin,
+      request: sealedAddressRequest(v, f),
+      generation: 'superseded',
+      responseHeaderValues: null,
+    },
+    id,
+  )
 }
 
 /**

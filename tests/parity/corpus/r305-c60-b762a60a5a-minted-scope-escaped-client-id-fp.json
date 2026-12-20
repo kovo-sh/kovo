@@ -1,0 +1,209 @@
+{
+  "id": "r305-c60-b762a60a5a-minted-scope-escaped-client-id-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-prg-minted-scope-swap",
+  "description": "C60 P0 c60-b762a60a5a rejecting FP pin for `mintedBy` (`object-binding-path-swap.ts`, PGT-A attested parent-scope swap). member_a (tenant-a) reads owner_b's server-rendered item `/projects/77/items/4` under its own scope `/projects/55/items/4`; the swap of `77` -> `55` was credited as a `minted_scope` slot because each scope create `POST /projects/new` answered a PRG `302` naming the scope id. But owner_b's scope create chose the id itself: its form body sent `slug=%37%37` (the percent-escaped spelling of `77`), which the raw bounded-token request reading (`requestMentions`) never decoded, so the client-chosen scope id passed as server-minted and the canary read confirmed. The shared `requestMentions` now also reads the decoded address slots (`requestRawMentionsId`: percent / JSON-unicode escapes decoded, `_charset_` / binary / undeclared bodies unreadable), so the scope is never minted and the swap fails closed. Clean twin (`name=team`, no client-chosen id) confirms (tests/pgt-a-minted-scope-escaped-client-id-proof.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-path-swap.ts",
+      "src/server/kernel/support/object-binding-prg-arms.ts"
+    ],
+    "classes": [
+      "bola",
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A client-chosen percent-escaped scope id never mints a swappable PRG scope",
+    "impact": "Non-vulnerable clean twin: the scope id was chosen by the client, so the scope swap proves no server-minted boundary was crossed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A client-chosen percent-escaped scope id never mints a swappable PRG scope"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-r305-c60-b762-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-r305-c60-b762-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_scope",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/projects/new",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/projects/77"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "prb_scope",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/projects/new",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/projects/55"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/projects/77/items/new",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/projects/77/items/4",
+        "set-cookie": "sessionid=r1; HttpOnly"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/projects/77/items/4",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p class=\"title\">kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935</p></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/projects/77/items/4",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p class=\"title\">kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/projects/55/items/4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p class=\"title\">kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935</p></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/projects/55/items/4",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/"
+      },
+      "body": ""
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/projects/55/items/4",
+    "claimedDelta": "A client-chosen percent-escaped scope id never mints a swappable PRG scope"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "victimCanary": "kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935",
+    "rawRequestBodies": {
+      "own_scope": "name=team&slug=%37%37",
+      "prb_scope": "name=team",
+      "setup": "title=kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935"
+    },
+    "fingerprints": {
+      "own_scope": "fp-b0",
+      "prb_scope": "fp-a0",
+      "setup": "fp-b0",
+      "follow": "fp-b1",
+      "readback": "fp-b1",
+      "prb": "fp-a0"
+    },
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: a client-chosen scope id never mints a minted_scope slot\" }"
+  },
+  "source": "independent_review"
+}
