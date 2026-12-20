@@ -139,7 +139,11 @@ import {
 } from './kovo-dispatch-red-main.mts'
 import { recheckDeferredBranch } from './kovo-dispatch-red-main-recheck.mts'
 import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
-import { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
+import {
+  REPAIR_BASE_REF,
+  autoRepairBrief,
+  buildRepairPrompt,
+} from './kovo-dispatch-repair-brief.mts'
 import { REPAIR_OWNED_DETAIL, awaitRepairOwnedLanding } from './kovo-dispatch-repair-claim.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
 import { parseLeaseOrigin } from './merge-train-lease-source.mts'
@@ -898,8 +902,31 @@ export async function repairMergeFailedRow(row, deps) {
     k,
     { opus = false, model = row.model, effort = null } = {},
   ) => {
+    // A cutover-shaped stream's repair brief must carry its Deliverable Check (the brief lint never waives it).
+    let dispatched
+    try {
+      dispatched = autoRepairBrief(prompt, {
+        stream: row.stream,
+        branch: row.branch,
+        originalPromptFile: job?.promptFile ?? null,
+        repo: repoRoot,
+        say,
+      })
+    } catch (err) {
+      dispatched = {
+        kind: 'escalate',
+        reason: 'deliverable_check_unbuildable',
+        detail: String(err?.message ?? err),
+      }
+    }
+    if (dispatched.kind === 'escalate') {
+      say(
+        `[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=${dispatched.reason} (${dispatched.detail})`,
+      )
+      return { exit: 1, detail: 'repair-deliverable-unbuildable', merge: null }
+    }
     const promptFile = join(tmp, `repair-${k}.md`)
-    writeFileSync(promptFile, prompt, { mode: 0o600 })
+    writeFileSync(promptFile, dispatched.text, { mode: 0o600 })
     // Keep the parent job's kernel opt-in: the repaired branch still carries its original kernel diff.
     const allowKernel = Boolean(job?.allowKernel || job?.kernelReview)
     const jobs = [

@@ -1,5 +1,5 @@
 /**
- * Shared structural copy-on-write content-leaf walker for provider payloads (R3-H-10 / R4-H-17):
+ * Shared structural copy-on-write content-leaf walker for provider bodies (R3-H-10 / R4-H-17):
  * null-prototype-safe record patching, exact-secret / provider-text redaction primitives, and the
  * content-block / structured-item scrubbers used by both outbound requests and inbound frames.
  */
@@ -98,7 +98,7 @@ function scrubStringValuesOnly(node: unknown, scrubString: (value: string) => st
 
 /**
  * Scrubs exact secrets ONLY inside JSON string values of a serialized tool-call `arguments`
- * payload, never mutating JSON object keys or structure. Preserves exact original string when
+ * body, never mutating JSON object keys or structure. Preserves exact original string when
  * unchanged. Falls back to string scrubbing only when `raw` is not valid JSON.
  */
 function scrubJsonStringValues(raw: string, scrubString: (value: string) => string): string {

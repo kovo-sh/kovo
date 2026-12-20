@@ -156,7 +156,7 @@ function keyResponsesBody(req: SwarmLlmRequest): Record<string, unknown> {
   return { model: 'kovo-arena-cassette-key', input, ...(tools.length > 0 ? { tools } : {}) }
 }
 
-/** Replay-listener view key of one runtime request (`parseResponsesRequest` over the wire payload). */
+/** Replay-listener view key of one runtime request (`parseResponsesRequest` over the wire body). */
 function wireTurnKey(
   req: SwarmLlmRequest,
   origins: readonly string[],

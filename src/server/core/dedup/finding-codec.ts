@@ -370,7 +370,7 @@ const INSERT_COLUMNS = [
 
 export const FindingCodec = {
   /**
-   * Derive canonical promoted column values from a Finding payload + optional explicit overrides,
+   * Derive canonical promoted column values from a Finding body + optional explicit overrides,
    * enforcing the `confirmed => runtime_confirmed` verification invariant.
    */
   extractPromotedColumns(
@@ -567,7 +567,7 @@ export const FindingCodec = {
     if (Number(info.changes) !== 1) throw new Error(`Finding ${id} not found in run ${runId}.`)
   },
 
-  /** Machine re-writes never own operator triage: carry the stored row's `operatorTriage` onto the next payload. */
+  /** Machine re-writes never own operator triage: carry the stored row's `operatorTriage` onto the next body. */
   withOperatorTriage<T extends Finding>(next: T, prior: Finding | TriagedFinding | undefined): T {
     const triage = (prior as TriagedFinding | undefined)?.operatorTriage
     return triage !== undefined ? { ...next, operatorTriage: triage } : next

@@ -18,7 +18,7 @@
  *   - `rewriteProfileEndpoints` — rewrites enabled model-profile endpoints inside an isolated
  *     data dir (used to route through the gate); never touches credentials.
  *
- * No raw child output or probe payloads pass through this module.
+ * No raw child output or variant inputs pass through this module.
  */
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'

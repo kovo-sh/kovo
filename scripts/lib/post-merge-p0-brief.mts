@@ -1,9 +1,14 @@
 /**
  * Post-merge P0 fix-forward brief (post-merge-p0-dispatch.mts step 2): the generated template (must lint clean on its
  * own), the quoted reviewer evidence, the fix-forward chain section (AGENTS.md rule 6) and the grouped-findings
- * section (one stream per shared root, post-merge-p0-group.mts).
+ * section (one stream per shared root, post-merge-p0-group.mts). A cutover-shaped P0 stream (`fix-p0-<id>` with a
+ * `-delete-` / `-cutover` / `-retire-` id) carries the `## Deliverable Check` of repair-deliverable-check.mts: the
+ * blamed branch's live brief section verbatim, else the branch-path manifest over the blamed landing's diff.
  */
 import { gitStepFault, trainGit } from './merge-infra-git.mts'
+import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
+import type { ProcessRow } from './merge-train-dispatch-owners.mts'
+import { liveDispatchOriginals, repairDeliverableCheck } from './repair-deliverable-check.mts'
 import { isLandingSubject } from './kovo-dispatch-wait-merged.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
@@ -175,11 +180,13 @@ interface P0BriefOptions {
   stall: { verdict: string; tail: string } | null
   /** The blamed landing (p0LandingOf) the `Revert-of:` trailer instruction names. */
   landing: P0Landing
+  /** The `## Deliverable Check` section (repairDeliverableCheck; '' for a stream that is not cutover-shaped). */
+  deliverable: string
 }
 
 export function buildP0Brief(
   f: BriefFinding,
-  { kernel, chain, members, stall, landing }: P0BriefOptions,
+  { kernel, chain, members, stall, landing, deliverable }: P0BriefOptions,
 ) {
   const stream = p0Stream(f.id)
   const ids = [f.id, ...members.map(m => m.id)]
@@ -276,16 +283,65 @@ export function buildP0Brief(
       : []),
     '',
   ].join('\n')
-  return { stream, template, evidence, text: `${template}\n${evidence}` }
+  return { stream, template, evidence, text: `${template}${deliverable}\n${evidence}` }
 }
 
-/** The dispatcher's brief: resolves the blamed landing in `repo` (p0LandingOf), then builds it. */
-export const repoP0Brief = (
+/** The blamed landing's diff (`base...head`): the merge against its first parent, else the whole landed range. */
+function landingDiff(landing: P0Landing, f: BriefFinding): { base: string; head: string } {
+  switch (landing.kind) {
+    case 'merge':
+      return { base: `${landing.sha}^1`, head: landing.sha }
+    case 'range':
+      return { base: landing.base, head: landing.head }
+    case 'unresolved':
+      return { base: f.base, head: f.head }
+    default:
+      return assertNever(landing)
+  }
+}
+
+/** Streams of the blamed landed branches (`agents/<stream>`), whose live dispatcher brief may still be readable. */
+const blamedStreams = (findings: readonly BriefFinding[]): string[] => [
+  ...new Set(
+    findings.flatMap(x =>
+      (x.branch ?? '')
+        .split(',')
+        .map(n => n.trim().replace(/^agents\//, ''))
+        .filter(Boolean),
+    ),
+  ),
+]
+
+export interface P0BriefIo {
+  readonly processes: () => readonly ProcessRow[]
+  readonly say: (line: string) => void
+}
+
+/**
+ * The dispatcher's brief: resolves the blamed landing in `repo` (p0LandingOf) and the stream's Deliverable Check
+ * (repairDeliverableCheck), then builds it; `escalate` when a cutover-shaped stream's section cannot be built.
+ */
+export function repoP0Brief(
   repo: string,
   f: BriefFinding,
-  opts: Omit<P0BriefOptions, 'landing'>,
-): ReturnType<typeof buildP0Brief> =>
-  buildP0Brief(f, { ...opts, landing: p0LandingOf(repo, [f, ...opts.members]) })
+  opts: Omit<P0BriefOptions, 'landing' | 'deliverable'>,
+  io: P0BriefIo,
+): { kind: 'brief'; brief: ReturnType<typeof buildP0Brief> } | EscalateDecision {
+  const findings = [f, ...opts.members]
+  const landing = p0LandingOf(repo, findings)
+  const check = repairDeliverableCheck({
+    stream: p0Stream(f.id),
+    originals: () => {
+      const table = io.processes()
+      return blamedStreams(findings).flatMap(s => liveDispatchOriginals(table, s))
+    },
+    diff: { repo, ...landingDiff(landing, f) },
+    tag: 'post-merge-p0: P0_REPAIR',
+    say: io.say,
+  })
+  if (check.kind === 'escalate') return check
+  return { kind: 'brief', brief: buildP0Brief(f, { ...opts, landing, deliverable: check.text }) }
+}
 
 /**
  * Brief of the single lease-widened retry (post-merge-p0-widen.mts): the first attempt's brief plus a generated

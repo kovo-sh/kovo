@@ -77,7 +77,7 @@ export const POLICY_MODEL_SCAN_ENV_KEYS = {
 /**
  * Physical ceilings of the `wasm-parse` untrusted-compute lane (`core/ports/runtime-discovery.ts`). The runtime pool
  * sizes that lane from this table: `callTimeoutMs` is the lane's default wall-clock deadline per worker call (overrun
- * terminates the isolate) and `maxBatchBytes` its payload ceiling. `maxFileBytes` bounds one source file handed to a
+ * terminates the isolate) and `maxBatchBytes` its body ceiling. `maxFileBytes` bounds one source file handed to a
  * grammar; a file over it lowers to `UnparsedSyntaxFile { reason: 'budget_exceeded' }` with
  * `budgetId: 'POLYGLOT_PARSE_BUDGETS.maxFileBytes'` (every budget id is `POLYGLOT_PARSE_BUDGETS.<key>`).
  * WebAssembly linear memory only grows and sits outside V8 `resourceLimits`, so `wasmRecycleBytes` is the ceiling at
@@ -89,7 +89,7 @@ export const POLYGLOT_PARSE_BUDGETS = Object.freeze({
   callTimeoutMs: 10_000,
   // kovo-cap: physical:POLYGLOT_PARSE_WASM_OOM_GUARD — WebAssembly linear memory per isolate before teardown.
   wasmRecycleBytes: 256 * 1024 * 1024,
-  // kovo-cap: physical:POLYGLOT_PARSE_PAYLOAD_OOM_GUARD — structured-clone payload of one worker call.
+  // kovo-cap: physical:POLYGLOT_PARSE_PAYLOAD_OOM_GUARD — structured-clone body of one worker call.
   maxBatchBytes: 8 * 1024 * 1024,
   // kovo-cap: physical:POLYGLOT_PARSE_FILE_OOM_GUARD — one source file handed to a grammar.
   maxFileBytes: 1024 * 1024,

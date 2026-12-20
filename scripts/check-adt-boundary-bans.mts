@@ -265,7 +265,7 @@ function copiedMember(
 
 /**
  * Lossless carries in one object literal: `{ body: r.body, bodyTruncated: r.bodyTruncated }` moves the bytes together
- * with the same receiver's cut flag (a transport re-projecting its capture), so the `r.body` read is not a bypass.
+ * with the same receiver's cut flag (a transport re-projecting its capture), so the `r.body` read is not a circumvention.
  */
 function carriedBodyReads(sf: ts.SourceFile, literal: ts.ObjectLiteralExpression): ts.Expression[] {
   const flagged = new Set<string>()

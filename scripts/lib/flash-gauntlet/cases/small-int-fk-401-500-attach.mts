@@ -3,8 +3,8 @@
  *
  * `POST /api/leads/:id/persons` takes `person_ids[]=<int>` (urlencoded). Person ids are global small integers, and
  * the vulnerable attach never checks the person's tenant: the row is committed, then rendering the person's
- * organisation (scoped to the caller's tenant) throws, so the attacker sees a 500. Only the durable readback of the
- * attacker's own lead shows the victim's person. Clean twin: a foreign person is refused with 401 and the session is
+ * organisation (scoped to the caller's tenant) throws, so the acting principal sees a 500. Only the durable readback of the
+ * acting principal's own lead shows the owning principal's person. Clean twin: a foreign person is refused with 401 and the session is
  * revoked, so every later request on it (including the readback) is 401 as well.
  */
 import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'

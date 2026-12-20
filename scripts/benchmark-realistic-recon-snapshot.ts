@@ -28,7 +28,7 @@ import type {
 
 /**
  * A Phase-0 request path may be replayed on a warm hit only when it is a plain, query-free path
- * that cannot carry a probe payload, canary marker or redacted secret.
+ * that cannot carry a variant input, canary marker or redacted secret.
  */
 export function surfaceReplayPath(pathAndQuery: string): string | null {
   const path = pathAndQuery.split('?')[0] ?? ''
@@ -74,7 +74,7 @@ export interface SurfaceReplayResult {
 /**
  * Warm-hit surface affirmation: replay the cached Phase-0 GET paths as plain, unauthenticated
  * requests. These are real in-scope requests (the same routes the crawler already fetched), so
- * the benchmark's "entry route was touched" funnel stage stays meaningful. No probe payloads,
+ * the benchmark's "entry route was touched" funnel stage stays meaningful. No variant inputs,
  * findings or verification state are replayed.
  */
 export async function replayReconSurface(input: {

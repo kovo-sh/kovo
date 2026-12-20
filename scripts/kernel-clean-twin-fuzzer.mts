@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // @coord-callable: run pre-R3-05 adversarial clean-twin mutation fuzzer
 /**
- * Pre-R3-05 adversarial clean-twin mutation fuzzer (`<5s`, `$0`).
+ * Pre-R3-05 counterexample clean-twin mutation fuzzer (`<5s`, `$0`).
  *
  * Seeds: every `active` record of the C103 TP scenario registry (`tests/parity/tp-scenarios/*.json`) the twin-cell spine
  * has a recipe for. Each vuln twin runs once through the real-seam fast lane (`runTwinCell`: in-process seam pool ->
  * real broker + fact log -> `createCodingProveHost` -> untouched kernel), and every confirmed Kernel-Input Snapshot it
  * persisted becomes a mutation seed (plus any persisted `KernelInputSnapshotV1` or oracle-input case passed via
- * `--input <path>`, repeatable). Every applicable adversarial mutator from `scripts/lib/clean-twin-mutator.mts` is
+ * `--input <path>`, repeatable). Every applicable counterexample mutator from `scripts/lib/clean-twin-mutator.mts` is
  * applied and each mutant replays through the untouched kernel (`evaluateSnapshot()` for KIS snapshots,
  * `createKernel()` for direct oracle inputs).
  *

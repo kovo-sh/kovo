@@ -1,13 +1,13 @@
 /**
- * The Defense-Attorney's ONE terminal tool: `submit_verdict({ steelmanDefense, label, citations })`.
+ * The Defense-Attorney's ONE terminal tool: `submit_verdict({ violationCase, steelmanDefense, label, citations })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
- * property order puts `steelmanDefense` first (the defense is argued before the choice). A citation is just a
+ * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
  * repo-relative `path` and a 1-based inclusive `startLine..endLine`; the host resolves it at the run's pinned intake
  * commit (`span-attestor.ts`), so no hash echo is ever asked of the model.
  *
  * `decodeSubmitVerdict` is the fail-closed decoder of the raw tool arguments: unknown keys, a missing or blank
- * steelman, an unoffered label, or a malformed citation reject the call. JSON key order is never read: provider
+ * violationCase or steelman, an unoffered label, or a malformed citation reject the call. JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
  * that ends without a valid verdict settles `abstain` / `malformed_reply`.
@@ -29,27 +29,28 @@ export interface SubmitVerdictToolSchema {
   readonly parameters: Readonly<Record<string, unknown>>
 }
 
-const ARG_KEYS: readonly string[] = ['steelmanDefense', 'label', 'citations']
+const ARG_KEYS: readonly string[] = ['violationCase', 'steelmanDefense', 'label', 'citations']
 const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine']
 
 /** The verdict standard the tool restates (one prose string; newlines are layout only). */
 const SUBMIT_VERDICT_DESCRIPTION = `\
-Submit your final verdict (ends the review). Write steelmanDefense first: the strongest good-faith argument
-that the observed access is intended or that no restriction is specified, answering any same-resource sibling
-handler or shared policy that denies this actor class. Then choose exactly one label.
-EXPLICIT_RESTRICTION_VIOLATED needs executable code proving either (a) a bypassed or misapplied restriction on
-this operation's call path, or (b) a same-resource sibling of equal or lower privilege, or a shared resource
-policy or middleware, denying this actor class while this handler exposes or mutates that resource with no
-executable exception; for (b) cite BOTH the unguarded handler AND the guarding sibling or shared policy.
-INTENTIONALLY_OPEN_OR_UNSPECIFIED fits a resource with no sibling guard (e.g. a public catalog GET
-/products/:id), a read-open / write-restricted split, capability or share tokens (e.g. /s/:token), an isPublic
-or visibility flag, or self-scoping to the current user; a missing guard on this handler alone is not enough
-until the siblings and shared policies are checked. Cite the executable source lines the label relies on: each
-citation is a repo-relative path (relative to /repos) and a 1-based inclusive line range at the committed
-revision. Comments, docs, OpenAPI text and blank lines never count as evidence.`.replaceAll(
-  '\n',
-  ' ',
-)
+Submit your final verdict (ends the review). Weigh both sides neutrally: write violationCase (the strongest case
+that production code restricts this access, citing any contradicting sibling or scope), then steelmanDefense (the
+strongest good-faith answer to it), then choose exactly one label. Judge committed production source code only,
+never tests, comments, docs or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED needs production code proving either
+(a) a bypassed or misapplied restriction on this operation's call path, or (b) another read or query of the same
+entity or of the same record type returned in this response, or a shared policy/scope/middleware, that denies
+(401/403/404) OR filters/scopes out those records for this actor class while this handler exposes or mutates them
+without an active runtime grant matching this recorded exchange; for (b) cite BOTH the unguarded handler AND the
+guarding/filtering sibling or shared policy. Active runtime grants: a verified capability/share token for this
+request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
+actor, or self-scoping to the caller's own records; an omitted guard (permitAll, null permission), a test
+allowlist, or a conditional branch not matching this exchange's record/actor is NOT a grant.
+INTENTIONALLY_OPEN_OR_UNSPECIFIED fits when no read/query of that entity restricts or filters out this actor,
+including public resources and a consistent read-open / write-restricted split where all reads are unrestricted
+and only mutations are guarded. Cite the production source lines the label relies on: each citation is a
+repo-relative path (relative to /repos) and a 1-based inclusive line range at the committed revision. Tests,
+comments, docs, OpenAPI text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
 /** The per-call `submit_verdict` schema: `label` offered exactly in `labels` order. */
 export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSchema {
@@ -59,7 +60,16 @@ export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSc
     parameters: {
       type: 'object',
       properties: {
-        steelmanDefense: { type: 'string' },
+        violationCase: {
+          type: 'string',
+          description:
+            'The strongest case that production code restricts this access (cite any contradicting sibling/scope).',
+        },
+        steelmanDefense: {
+          type: 'string',
+          description:
+            'The strongest good-faith defense of the observed access, answering violationCase.',
+        },
         label: { type: 'string', enum: [...labels] },
         citations: {
           type: 'array',
@@ -101,7 +111,11 @@ export function decodeSubmitVerdict(
   const keys = Object.keys(raw)
   const extra = keys.find(k => !ARG_KEYS.includes(k))
   if (extra !== undefined) return { kind: 'malformed', reason: 'unexpected_key', detail: extra }
-  const { steelmanDefense, label, citations } = raw
+  const { violationCase, steelmanDefense, label, citations } = raw
+  if (typeof violationCase !== 'string')
+    return { kind: 'malformed', reason: 'violation_case_not_string', detail: typeof violationCase }
+  if (violationCase.trim() === '')
+    return { kind: 'malformed', reason: 'violation_case_not_string', detail: 'blank' }
   if (typeof steelmanDefense !== 'string')
     return { kind: 'malformed', reason: 'steelman_not_string', detail: typeof steelmanDefense }
   if (steelmanDefense.trim() === '')
@@ -118,7 +132,10 @@ export function decodeSubmitVerdict(
       return { kind: 'malformed', reason: 'citation_malformed', detail: `citations[${i}]` }
     parsed.push(cite)
   }
-  return { kind: 'parsed', reply: { steelmanDefense, label: chosen, citations: parsed } }
+  return {
+    kind: 'parsed',
+    reply: { violationCase, steelmanDefense, label: chosen, citations: parsed },
+  }
 }
 
 /**
@@ -138,6 +155,8 @@ export function submitVerdictRejectionText(
     case 'unexpected_key':
     case 'label_before_steelman':
       return `${head} arguments are exactly one object with keys ${ARG_KEYS.join(', ')}. ${tail}`
+    case 'violation_case_not_string':
+      return `${head} violationCase must be a non-empty string arguing the strongest restriction case. ${tail}`
     case 'steelman_not_string':
       return `${head} steelmanDefense must be a non-empty string arguing the strongest defense. ${tail}`
     case 'label_not_offered':

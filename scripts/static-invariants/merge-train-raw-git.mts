@@ -5,7 +5,7 @@
  * documents as a verdict for that command are read as one. A raw `spawnSync('git', …)` / `execFileSync('git', …)` /
  * `spawn('git', …)` in a merge-train module is the bug class of four QA bug hunts in a row: any non-zero exit (missing
  * object, ENOBUFS, stale index.lock, a killed child) read as a conflict / violation / "base lacks the file" / "not an
- * ancestor" verdict; the same class recurred in the ratchet base read, the P0-stall progress read and the red-blue base
+ * ancestor" verdict; the same class recurred in the ratchet base read, the P0-stall progress read and the kernel-review base
  * tree. AST check on string-literal `'git'`.
  */
 import ts from 'typescript-v6'

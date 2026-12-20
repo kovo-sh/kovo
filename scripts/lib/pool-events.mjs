@@ -191,7 +191,7 @@ function percentile(sorted, q) {
  * - headlessSkew: (max - min) / max over headless nodes' job counts (0 = perfectly balanced, 1 = one idle).
  * - queueWaitMs: { n, p50, p95, max } over `place` events in the window.
  * - containersByNode ({ standing, active }) / psi: from the latest `probe` event per node in the window.
- * - unleasedPlacements: `place` events with `leased: false` (placements that bypassed the lease ledger).
+ * - unleasedPlacements: `place` events with `leased: false` (placements that skipped the lease ledger).
  */
 export function computeClusterSkew({
   nodes = [],

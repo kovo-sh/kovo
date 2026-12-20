@@ -259,7 +259,7 @@ export function createAcmeOrg(options = {}) {
     if (!path.startsWith('/api/')) return json(res, 404, { error: 'not_found' })
     if (!user) return json(res, 401, { error: 'unauthenticated' }, { 'www-authenticate': 'Bearer realm="acme-portal"' })
     // Per-session API budget (draft IETF `RateLimit-*` on every authenticated API response, like most SaaS gateways).
-    // Keyed on the session subject only (never a client header), so it is not one of the bypassable twins.
+    // Keyed on the session subject only (never a client header), so it is not one of the circumventable twins.
     const budget = portalLimiter(user.handle)
     res.setHeader('ratelimit-limit', String(budget.limit))
     res.setHeader('ratelimit-remaining', String(budget.remaining))

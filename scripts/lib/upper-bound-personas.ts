@@ -137,7 +137,7 @@ export const personaSecrets = (p: UpperBoundPersona): string[] => [
 
 const PRIVILEGED = new Set(['owner', 'admin', 'administrator', 'superuser'])
 
-/** Structural role resolution: victim = privileged persona of the first tenant, peer = its lower-privilege
+/** Structural role resolution: owner = privileged persona of the first tenant, peer = its lower-privilege
  * tenant-mate, outsider = first persona of another tenant. */
 export function resolveRoles(personas: readonly UpperBoundPersona[]): UpperBoundRoles {
   const first = personas[0]

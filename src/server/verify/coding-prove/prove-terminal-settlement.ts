@@ -7,7 +7,7 @@ import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { SECRET_READBACK_REPLY } from '../../boundary/transport/canary-broker-readback-reply.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
-import { ensureAuthBypassCausalArms } from './prove-auth-bypass-arms.ts'
+import { ensureAuthBypassCausalArms } from './prove-auth-contract-arms.ts'
 import { internalSentinelOf } from './prove-host-ports.ts'
 import { machineCode, rejectedSettlement, settleTerminalOracle } from './prove-terminal-evidence.ts'
 import {

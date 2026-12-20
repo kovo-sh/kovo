@@ -225,7 +225,7 @@ export function computeFindingFingerprint(input: FindingFingerprintInput): Compu
   // procedure. `Object.keys(jsonBody)[0]` is only consulted when no explicit mutation was reported.
   const mutationToken = mutated ? `mutated:${mutated.kind}:${mutated.name}` : legacyMutationToken(input)
   // Deliberately exclude authState/specKind: one root cause observed through two personas or two
-  // replay shapes is still the same finding. `(endpoint, method, mutation)` keeps distinct attack
+  // replay shapes is still the same finding. `(endpoint, method, mutation)` keeps distinct differential probe
   // surfaces (GET vs DELETE BOLA, two parameters, two resolvers, two handlers) separate.
   const key = `${origin}|${endpointComponent}|${method}|${mutationToken}|${cwe}`
   const hash = createHash('sha256').update(key).digest('hex')

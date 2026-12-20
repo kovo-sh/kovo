@@ -34,7 +34,7 @@ export const METHOD_OVERRIDE_HEADERS = new Set([
 
 const HTTP_METHOD_TOKEN_RE = /^[A-Z][A-Z0-9_-]{0,15}$/
 const METHOD_OVERRIDE_PRIORITY: readonly string[] = ['DELETE', 'PUT', 'PATCH', 'POST']
-// kovo-cap: physical:OVERRIDE_BODY_SCAN_DOS_GUARD — attacker-controlled body length classified per request.
+// kovo-cap: physical:OVERRIDE_BODY_SCAN_DOS_GUARD — caller-controlled body length classified per request.
 /** Deterministic body classification window (64 KiB). Bodies above this fail closed as override-risk (`R3-H-1(b)`). */
 export const MAX_OVERRIDE_BODY_SCAN_CHARS = 64 * 1024
 // kovo-cap: physical:OVERRIDE_BODY_SCAN_DOS_GUARD — linear-scan CPU/memory ceiling per request body.

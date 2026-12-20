@@ -2,7 +2,7 @@
 /**
  * C8-S6 principal-topology AST guard (hermetic, read-only, <100ms).
  *
- * The matrix sweep resolves victim / intra-tenant / cross-tenant actors ONLY through the N-tenant x M-role
+ * The matrix sweep resolves owner / intra-tenant / cross-tenant actors ONLY through the N-tenant x M-role
  * `PrincipalTopologyGraph` (`src/server/engine/principal-topology.ts`). This guard fails closed when the
  * hardcoded 2-tenant singleton resolver class creeps back into the guarded files:
  *
@@ -13,8 +13,8 @@
  *                                the normalization sentinels (`''`, `public`, `unresolved`, `anon`, `anonymous`).
  *   R3 role literal preference — `<x>.role ==/!= '<literal>'` against anything but `anon` (roles are opaque; order comes
  *                                only from the injected ranker).
- *   R4 local victim resolver   — a function/const named `select|resolve|pick|choose` + `VictimTenant` outside the graph.
- *   R5 wiring                  — the live victim-owner consumer (`live-bootstrap.ts`) must route through
+ *   R4 local owner resolver   — a function/const named `select|resolve|pick|choose` + `VictimTenant` outside the graph.
+ *   R5 wiring                  — the live resource-owner consumer (`live-bootstrap.ts`) must route through
  *                                `resolveMatrixSweepActors` / `buildMatrixSweepTopology` / `buildPrincipalTopologyGraph`.
  *
  * Exit 0 clean, 1 on any violation.   node scripts/check-principal-topology.ts [--json]

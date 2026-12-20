@@ -8,7 +8,7 @@
  *   - repo content: one sorted walk of EVERY entry under the repo root (tracked, untracked, ignored and `.git` alike):
  *     relative path + kind + exec bit + SHA-256 of the bytes (symlinks: the link text). A fresh copy invalidates git's
  *     stat cache, so `git status` would re-read every tracked byte anyway and never hashes ignored files; the full walk
- *     is the one path. Any other file type (socket, FIFO, device) or unreadable entry bypasses the memo;
+ *     is the one path. Any other file type (socket, FIFO, device) or unreadable entry skips the memo;
  *   - analysis options: the caller's options value (runtime Server Actions, the runtime env the budgets resolve from).
  * Analyzer code needs no digest: the memo lives in one process's heap, whose loaded analyzer modules cannot change.
  *

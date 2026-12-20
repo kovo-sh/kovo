@@ -132,7 +132,7 @@ export function kernelReviewerTier(r: KernelReviewerRoute): string {
 }
 
 /**
- * Classify one redblue run's reviewer session (kernel-post-review-pool-session `runPooledRedblue`). A safety stop
+ * Classify one kernel review run's reviewer session (kernel-post-review-pool-session `runPooledRedblue`). A safety stop
  * (the session's exit 42, or the loop's `handoff` / exit 42) wins over any verdict the loop could report, so a
  * stopped session's `VERDICT:` text is never adopted.
  */

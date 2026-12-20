@@ -423,7 +423,7 @@ export function createSeamKernelPort(
         probeExchangeId: probeExchangeId ?? null,
       }),
     )
-    // The host settles directly (bypassing `prove`), so only the final script verdict is counted here.
+    // The host settles directly (skipping `prove`), so only the final script verdict is counted here.
     st.bump(
       settled.confirmed
         ? 'kernel.confirmed'

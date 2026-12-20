@@ -3,7 +3,7 @@
  * per brokered HTTP request, opened `queued` at send and admitted by the broker's origin quiesce barrier hook
  * (`onQuiesceAdmitted`), so a request parked behind another worker's exclusive hold never bounds that worker's window.
  * A fact that lands on a dispatch the barrier never admitted keeps its fail-closed send-time mark and is surfaced as a
- * `coding_prove.quiesce.dispatch_recorded_unadmitted` run event (a transport bypassing the barrier hook, never silent).
+ * `coding_prove.quiesce.dispatch_recorded_unadmitted` run event (a transport circumventing the barrier hook, never silent).
  * A `kovo.ws` conversation opens its own `WS` dispatch through the shared `sendRecordedWsConversation` primitive
  * ({@link wsConversationCustody}).
  */

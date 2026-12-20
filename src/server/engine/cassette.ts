@@ -1,6 +1,6 @@
 /**
  * V9 Bounded LLM Cassette recording for Option 7 (`live-turn-driver.ts`). Playback is served over the real
- * `/v1/responses` SSE wire by Synth-LLM's `replayCassettePolicy` (never an in-process driver bypass).
+ * `/v1/responses` SSE wire by Synth-LLM's `replayCassettePolicy` (never an in-process driver circumvention).
  * Loopback origins normalize to `<origin:k>`, ephemeral exchange IDs normalize to
  * `<exchange:last|k>`, and all recorded strings pass `redact()` + fail-closed secret scan.
  */

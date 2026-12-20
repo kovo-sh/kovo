@@ -88,7 +88,7 @@ const BASH_RULES = Object.freeze({
     /(?:^|[;&|(]\s*)(?:npm\s+(?:run\s+)?test\s*(?:$|[;&|)])|(?:bash\s+)?\S*worker-gate\.sh(?![^;&|\n]*--preflight))/m,
   opsCommands: /(?:^|[;&|(]\s*)(?:ssh|sqlite3|docker\s+(?:exec|compose))\s/m,
 })
-/** Command text minus heredoc bodies and quoted strings (prose, patterns, and payloads never count as runs). */
+/** Command text minus heredoc bodies and quoted strings (prose, patterns, and inline bodies never count as runs). */
 const shellCode = cmd =>
   cmd
     .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?(?:\n\s*\2\s*(?=\n|$)|$)/g, '')

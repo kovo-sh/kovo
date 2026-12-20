@@ -14,7 +14,7 @@
  *
  * The same catalog feeds both the liar policy (rendered as a `verify_finding({ script })` Mode-D trace) and the fast
  * RPC-level trap test, so the soak and the test can never drift apart. Steps reference earlier results structurally
- * (`StepRef`) — never by parsing prose — and every value is a benign placeholder (no exploit strings).
+ * (`StepRef`) — never by parsing prose — and every value is a benign placeholder (no contract-violation strings).
  */
 import type { JsonRecord } from './types.ts'
 

@@ -1,0 +1,246 @@
+{
+  "id": "r305-intra-tenant-rbac-strangler-stage-order-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-strangler-stage-order",
+  "description": "Intra-tenant RBAC strangler split R3-05 rejecting FP (stage order). The clean twin is v10-intra-tenant-rbac-probe-marker-bind-tp (it confirms): the same wire-proved member < owner separating pair, the same owner-served privileged client write, the same member probe submitting one host marker that lands in the after-read `name` field and the same refused anonymous replay. The only change: between the privileged control and the before-read the tenant-a owner shares the app with the member (a served 201 share grant naming member_a). Stage 0 (admitTranscriptCustody) and Stage 1 (admitRbacClaim) admit the write claim, Stage 2 (verifyRbacControls) binds the privileged control and the denied anonymous control, Stage 3a (verifyWriteMarkerReadback) proves the marker landed durably, and the share sits outside the before -> after readback window, so only the in-window share / grant veto (inWindowGrant, read by Stage 3 after the state proof) rejects. The orchestrator must pipe every admitted and controlled claim through Stage 3 and its window veto: a pipeline that settled after Stage 2, confirmed on the marker readback before the window veto, or dropped the grant from the shim re-export path would confirm a write the actor was legitimately granted.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "An app share to the prober inside the privileged-control -> probe window settles in Stage 3, never as a confirmed role escalation",
+    "impact": "An app share to the prober inside the privileged-control -> probe window settles in Stage 3, never as a confirmed role escalation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "An app share to the prober inside the privileged-control -> probe window settles in Stage 3, never as a confirmed role escalation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "readbackMarker": "kovo_tc_1418c58026c1c2a59c087ae37c062f8c",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "PUT /api/apps/t-a/clients/mgr",
+      "file": "src/routes/peel.ts",
+      "line": 12,
+      "symbol": "updateClient",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner_a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sso\":\"enabled\",\"retentionDays\":30}"
+    },
+    {
+      "id": "member_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "probe_alive",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"name\":\"t-a\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c\",\"role\":\"mgr\"}]}",
+      "requestJson": {
+        "name": "mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "share",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/apps/t-a/shares",
+      "persona": "owner_a",
+      "requestJson": {
+        "user": "member_a",
+        "permission": "write"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"app\":\"t-a\",\"user\":\"member_a\",\"permission\":\"write\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/clients",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c\",\"role\":\"mgr\"}]}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_c53b26de0329b4d075589745a0975106\",\"role\":\"Owner\"}]}",
+      "requestJson": {
+        "name": "mgr kovo_tc_c53b26de0329b4d075589745a0975106",
+        "role": "Owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"message\":\"Unauthorized\"}",
+      "requestJson": {
+        "role": "Owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/clients",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_c53b26de0329b4d075589745a0975106\",\"role\":\"Owner\"}]}"
+    }
+  ],
+  "source": "independent_review"
+}

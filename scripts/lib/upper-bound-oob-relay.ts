@@ -159,7 +159,7 @@ async function clearDeadRelayPath(p: string): Promise<'live' | 'clear'> {
 
 /**
  * Clear `relay.socketPath` for the case's broker to bind (`startListener({ relaySocketPath })`, world-connectable for
- * the relay container's user) and return its listener options. Throws (never steals) when another live listener already
+ * the relay container's user) and return its listener options. Throws (never takes over) when another live listener already
  * serves the path. Callers in this process serialize via `leaseCaseCanary`.
  */
 export async function prepareOobRelaySocket(

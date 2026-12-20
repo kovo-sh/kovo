@@ -36,14 +36,14 @@ export class UntrustedComputeAbortedError extends Error {
  * - `process`: disposable `child_process.fork` worker (native parsers);
  * - `host-compute`: post-ProgramGraph scanners (larger heap, 10s default deadline). The runtime serves no
  *   host-compute task kinds itself, so a host-compute route always names its worker entry.
- * - `wasm-parse`: WebAssembly grammar parsing; host-compute heap limits with the deadline and payload ceiling of the
+ * - `wasm-parse`: WebAssembly grammar parsing; host-compute heap limits with the deadline and body ceiling of the
  *   registered `POLYGLOT_PARSE_BUDGETS`. WebAssembly linear memory is outside V8 `resourceLimits`, so the caller
  *   tears the lane down ({@link ComputeWorkerLane.teardown}) once it crosses `wasmRecycleBytes`.
  */
 export type ComputeTaskLane = 'thread' | 'process' | 'host-compute' | 'wasm-parse'
 
 interface ComputeTaskRouteBase {
-  /** `graph` admits repository-sized payloads up to the pool hard cap; default is the standard budget. */
+  /** `graph` admits repository-sized bodies up to the pool hard cap; default is the standard budget. */
   readonly payloadBudget?: 'standard' | 'graph'
 }
 

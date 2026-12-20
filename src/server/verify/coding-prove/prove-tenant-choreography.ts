@@ -638,11 +638,11 @@ export function taintedCanaryReuseNote(
   )
 }
 
-/** The no-anchor diagnostic lives in its own module (`prove-missing-victim-diagnostic.ts`). */
+/** The no-anchor diagnostic lives in its own module (`prove-missing-owner-diagnostic.ts`). */
 export {
   missingVictimCanaryDiagnostic,
   type MissingVictimCanaryCode,
-} from './prove-missing-victim-diagnostic.ts'
+} from './prove-missing-owner-diagnostic.ts'
 
 /** Targeted-id anchor facts live beside the request-target reads they compare (`prove-request-targets.ts`). */
 export { TENANCY_ANCHOR_DIAG_COUNTERS, tenancyAnchorFactsNote } from './prove-request-targets.ts'

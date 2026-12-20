@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * flash-gauntlet: zero-Docker, real-host gauntlet over autopsied cases (`scripts/lib/flash-gauntlet/cases/<id>.mts`,
- * auto-discovered). Each case is a vulnerable / adversarial clean-twin pair of route modules mounted inside a noisy
+ * auto-discovered). Each case is a vulnerable / counterexample clean-twin pair of route modules mounted inside a noisy
  * 45-80 file repo with 40-100 benign decoy routes (`scripts/lib/flash-gauntlet/repo-noise.mts`); the server imports
  * the written repo's own `src/app.mjs`, so what the scanner reads under `--repo` is exactly what runs.
  *

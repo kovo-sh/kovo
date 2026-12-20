@@ -537,7 +537,7 @@ export function readFrame(text: string, protocol: ProviderSettings['protocol']):
   try {
     data = fields(JSON.parse(raw))
   } catch {
-    /* Keep the provider's payload out of parse errors. */
+    /* Keep the provider's body out of parse errors. */
   }
   if (!data) throw new Error('The model returned invalid streaming data.')
   if (protocol === 'messages') {

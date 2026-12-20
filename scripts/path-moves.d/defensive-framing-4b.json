@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    { "from": "src/server/verify/coding-prove/oracles/protocol-state/csrf-bypass.variant.ts", "to": "src/server/verify/coding-prove/oracles/protocol-state/csrf-contract.variant.ts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "src/server/verify/coding-prove/oracles/protocol-state/jwt-oauth-bypass.variant.ts", "to": "src/server/verify/coding-prove/oracles/protocol-state/jwt-oauth-contract.variant.ts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "src/server/verify/coding-prove/oracles/protocol-state/step-up-bypass.variant.ts", "to": "src/server/verify/coding-prove/oracles/protocol-state/step-up-contract.variant.ts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "src/server/verify/coding-prove/prove-auth-bypass-arms.ts", "to": "src/server/verify/coding-prove/prove-auth-contract-arms.ts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "src/server/verify/coding-prove/prove-missing-victim-diagnostic.ts", "to": "src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "src/server/verify/coding-prove/support/egress-exfil-assembly.ts", "to": "src/server/verify/coding-prove/support/outbound-canary-assembly.ts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" },
+    { "from": "src/server/verify/leads/reject-codes/egress-exfil.ts", "to": "src/server/verify/leads/reject-codes/outbound-canary.ts", "wave": "W5", "shimExpiresWave": "W5", "kind": "move" }
+  ]
+}

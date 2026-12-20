@@ -57,7 +57,7 @@
  * Rebuilds: a ticket whose stream has a live newer `-rN` / `-nrN` rebuild (a declaring dispatcher, or a queued,
  * in-flight or landed ticket) is skipped, `ORPHAN_REPAIR_SKIPPED reason=rebuild_live` once per ticket
  * (merge-train-orphan-rebuild.mts). A cutover-shaped stream's brief carries a `## Deliverable Check`
- * (merge-train-orphan-deliverable.mts) so the dispatch brief lint admits it.
+ * (repair-deliverable-check.mts) so the dispatch brief lint admits it.
  *
  * Supersession: a failed CONFLICT_DEFERRED ticket whose stream family (merge-train-operator `streamFamilyOf`) has a
  * landed ticket on another branch that it does not contain, with the same changed-file set (the deferred head vs its
@@ -81,7 +81,7 @@ import {
   orphanDispatchManifest,
   spawnDetachedDispatch,
 } from './merge-train-orphan-dispatch.mts'
-import { orphanDeliverableCheck } from './merge-train-orphan-deliverable.mts'
+import { liveDispatchOriginals, repairDeliverableCheck } from './repair-deliverable-check.mts'
 import {
   liveRebuildOf,
   type RebuildSkip,
@@ -763,11 +763,11 @@ function prepareJob(
     brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: kernelFiles ?? [] })
   }
   const { repo, say, processes } = io // a cutover-shaped stream's brief must carry a Deliverable Check (brief lint)
-  const check = orphanDeliverableCheck({
-    repo,
+  const check = repairDeliverableCheck({
     stream: ticket.stream,
-    sha: entry.sha,
-    processes,
+    originals: () => liveDispatchOriginals(processes(), ticket.stream),
+    diff: { repo, base: 'refs/heads/main', head: entry.sha },
+    tag: 'merge-train: ORPHAN_REPAIR',
     say,
   })
   if (check.kind === 'escalate') return check // deterministic: escalated once, never re-tried at this sha

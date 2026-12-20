@@ -141,7 +141,7 @@ function assertNever(x: never): never {
 }
 
 /** Every `FLAKE_LEDGER_ROW <json>` row of a gate log, verbatim (the shard's own `host` block is kept); `malformed`
- *  counts lines whose payload is not a JSON object, `noHost` rows skipped for a missing / malformed host block. */
+ *  counts lines whose body is not a JSON object, `noHost` rows skipped for a missing / malformed host block. */
 export function harvestShardFlakeRows(log: string): {
   rows: FlakeRow[]
   malformed: number

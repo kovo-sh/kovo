@@ -1,5 +1,5 @@
 /**
- * Boolean existence oracle through attacker-chosen ORM lookup names on a shared, legitimately visible list.
+ * Boolean existence oracle through caller-chosen ORM lookup names on a shared, legitimately visible list.
  *
  * Deals are shared within the tenant and `GET /api/deals` accepts Django-style lookups (`<field>__<relation>__<op>`).
  * The vulnerable filter walks ANY relation path, so `owner__recovery_code__startswith=<guess>` turns the result count

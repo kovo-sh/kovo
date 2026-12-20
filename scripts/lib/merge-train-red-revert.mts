@@ -141,11 +141,17 @@ const short = (sha: string) => sha.slice(0, 8)
 
 /**
  * A git call through the train runner (merge-infra-git.mts) whose exit is one of `codes` (the verdict codes git
- * documents for that command); a spawn failure / kill or any other exit is inconclusive (fail closed), never an answer.
+ * documents for that command), never an answer otherwise: a run with no exit of its own (spawn failure / kill /
+ * timeout) is `inconclusive`; any other exit git gave by itself (128 / 129) is `git_exit` (both retried after a backoff).
  */
 function git(repo: string, args: readonly string[], codes: readonly number[]) {
-  const r = gitVerdict(trainGit(repo, args, process.env), `git ${args[0] ?? ''}`, codes)
-  if (r.kind !== 'verdict') throw new FailClosed('inconclusive', `${r.fault}: ${r.detail}`)
+  const run = trainGit(repo, args, process.env)
+  const r = gitVerdict(run, `git ${args[0] ?? ''}`, codes)
+  if (r.kind !== 'verdict')
+    throw new FailClosed(
+      run.kind === 'exited' ? 'git_exit' : 'inconclusive',
+      `${r.fault}: ${r.detail}`,
+    )
   return { code: r.code, out: r.stdout.trim(), err: r.stderr.trim() }
 }
 
@@ -584,7 +590,7 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
     const fc = err instanceof FailClosed ? err : new FailClosed('error', (err as Error).message)
     // The stop signal killed a probe / the gate: whatever surfaced is no verdict on this lock (QA f25ef5ceb); an
     // infra fault (node lost, landing deadline) is retried after a backoff (merge-train-red-revert-record.mts).
-    rec = failedRecord(base, fc, d.landingWait.signal.aborted, prev)
+    rec = failedRecord(base, fc, d.landingWait.signal.aborted, prev, d.now())
     const then =
       rec.outcome === 'INTERRUPTED'
         ? '(stop signal: retried on the next wake)'

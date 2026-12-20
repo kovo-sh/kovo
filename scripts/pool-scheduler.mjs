@@ -150,7 +150,7 @@ import {
 import {
   BOOT_ID_SH, PREFLIGHT_OWNER_RECORD_SH, buildNodeIdentityProbeScript, parseBootId, remoteExitRecordLine, remoteOwnerRecordLine,
 } from './lib/node-boot-identity.mts'
-import { remoteTmpGcLaunchSh } from './lib/remote-tmp-gc.mts'
+import { REMOTE_OUT_KEPT_FILE, remoteTmpGcLaunchSh } from './lib/remote-tmp-gc.mts'
 import { recordStrandedBundle, recoverStrandedBundles } from './lib/remote-stranded-bundles.mts'
 import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT, foldInfraVerdict, gateVerdict, inconclusive } from './lib/merge-infra-verdict.mts'
 import { remoteJobEndExit } from './lib/merge-infra-verdict.mts'
@@ -514,7 +514,7 @@ function gateHostNodes(nodes, profile, env) {
 
 /**
  * The nodes whose role admits `jobKind` (GATE-NODE a), minus quarantined / drained hosts for a gate class. Every
- * placement path that bypasses `selectNode` (the pre-enqueue shard floor pick, pool-headroom `selectShardFloorNode`)
+ * placement path that skips `selectNode` (the pre-enqueue shard floor pick, pool-headroom `selectShardFloorNode`)
  * filters its candidates through this first.
  */
 export function roleAdmittedNodes(nodes, jobKind) {
@@ -885,6 +885,8 @@ export function buildRemoteJobScript({
     'fi',
     'if [ -n "$OUT_SHA" ]; then',
     '  KEEP_OUT=1',
+    // The kept-result marker (remote-tmp-gc `kept` state): GC and prune_stale_job_refs keep this dir and job branch.
+    `  printf '%s\\n' ${shellQuote(`refs/heads/${jobBranch}`)} > "$REMOTE_TMP/${REMOTE_OUT_KEPT_FILE}"`,
     `  git -C "$REMOTE_REPO" update-ref ${shellQuote(outRef)} "$OUT_SHA"`,
     '  if git -C "$REMOTE_REPO" merge-base --is-ancestor "$BASE_SHA" "$OUT_SHA" 2>/dev/null; then',
     `    git -C "$REMOTE_REPO" bundle create "$REMOTE_TMP/out.bundle" "^$BASE_SHA" ${shellQuote(outRef)} >/dev/null 2>&1`,
@@ -892,6 +894,7 @@ export function buildRemoteJobScript({
     `    git -C "$REMOTE_REPO" bundle create "$REMOTE_TMP/out.bundle" ${shellQuote(outRef)} >/dev/null 2>&1`,
     '  fi',
     '  KEEP_TMP=1',
+    `  rm -f "$REMOTE_TMP/${REMOTE_OUT_KEPT_FILE}"`,
     '  KEEP_OUT=0', // out.bundle now carries the commits; REMOTE_TMP stays until the local pull-back confirms
     // Leading newline: a job whose last stderr write lacked a trailing \n must not glue the marker onto it.
     `  printf '\\n%s%s\\n' ${shellQuote(REMOTE_OUT_SHA_MARKER)} "$OUT_SHA" >&2`,

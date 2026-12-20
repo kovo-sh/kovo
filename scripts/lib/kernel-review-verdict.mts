@@ -1,5 +1,5 @@
 /**
- * Reviewer verdict contract of the kernel red-blue loop (`scripts/kernel-review-loop.mjs`): sanitization (zero raw
+ * Reviewer verdict contract of the kernel review loop (`scripts/kernel-review-loop.mjs`): sanitization (zero raw
  * probe strings cross from reviewer to author or stdout), the typed finding taxonomy, and the verdict parser.
  *
  * Taxonomy (R305-FLOOD-HOLISTIC-FIX): every finding carries a `classification`; its `severity` is a pure function of
@@ -75,7 +75,7 @@ export type ParsedVerdict = {
 // ------------------------------------------------------------------------------------------------
 /** Backticked, double-quoted, and standalone single-quoted spans (apostrophes inside words like "can't" are kept). */
 const QUOTED_SPAN_RE = /`[^`]*`|"[^"\n]*"|(?<![A-Za-z0-9])'[^'\n]+'(?![A-Za-z0-9])/g
-/** Payload-shaped token: markup/template/shell metacharacters, percent-escapes, traversal, inner `;`, stray quotes. */
+/** Variant-input-shaped token: markup/template/shell metacharacters, percent-escapes, traversal, inner `;`, stray quotes. */
 const PROBE_TOKEN_RE =
   /[<>{}$|\\`"]|;(?=\S)|%[0-9a-f]{2}|\.\.[\\/]|(?:^|[^A-Za-z])'|'(?:[^A-Za-z]|$)/i
 const URL_RE = /[a-z][a-z0-9+.-]*:\/\//i
@@ -86,7 +86,7 @@ const SECRET_RUN_RE = /[A-Za-z0-9]{20,}/g
  * joined by JS binary operators (`a.b === c`, `!exchangeMentions`). Two bare words never match ("quoted probe").
  */
 const OPERAND = String.raw`(?:!*[A-Za-z_][\w-]*(?:[.:/#][\w-]+)*(?:\(\))?|\d+)`
-/** Operators that survive a second sanitize pass (`<`, `>`, `|` are payload metacharacters; rewrites stay stable). */
+/** Operators that survive a second sanitize pass (`<`, `>`, `|` are variant-input metacharacters; rewrites stay stable). */
 const OPERATOR = String.raw`(?:===|!==|==|!=|&&|\?\?|=)`
 const CODE_EXPR_RE = new RegExp(`^${OPERAND}(?: ${OPERATOR} ${OPERAND})*$`)
 const MAX_CODE_REF_CHARS = 120 // kovo-cap: render:lane=finding-code-ref
@@ -102,7 +102,7 @@ const isProbeWord = (w: string): boolean =>
   PROBE_TOKEN_RE.test(w) || URL_RE.test(w) || isSecretShaped(w)
 
 /**
- * Keep code references inside quotes/backticks (unquoted); redact every other quoted span, payload-shaped token, URL
+ * Keep code references inside quotes/backticks (unquoted); redact every other quoted span, variant-input-shaped token, URL
  * and credential-shaped run; collapse whitespace; cap length.
  */
 export function sanitizeText(text: unknown, maxChars: number = MAX_FINDING_CHARS): string {

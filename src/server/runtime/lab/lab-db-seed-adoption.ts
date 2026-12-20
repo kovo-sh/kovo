@@ -1,7 +1,7 @@
 /**
  * Lab DB seed adoption (`layer: runtime`, `lab-db-plant-startup.ts` sibling): attests PRE-EXISTING seed rows (a lab's
  * own SQL fixtures that already hold an operator-declared host-grammar marker) as lossless `PlantedRowCustody`, so a
- * victim object the scan never created over HTTP still carries host DB custody (`persona.plantedRows`).
+ * private object the scan never created over HTTP still carries host DB custody (`persona.plantedRows`).
  *
  * The operator only names `{ persona, plaintext }`; the host never trusts that string. A marker is adopted only when the
  * live lab DB itself proves every fact the custody row states, through the same `DbPlant` port and SANDBOX-RULE argv
@@ -26,7 +26,7 @@
  *      owner-anchored: its own FK-ancestor walk (`principal_parent`, `lab-db-seed-adoption-fk-walk.ts`) reaches an
  *      owner anchor and no foreign anchor (a row shared under a non-owner parent is never one owner's: `U7` / rule 4);
  *   4. no declared FK of the row references another persona's identity row, or a tenant root of a persona outside the
- *      owner's tenant (a shared / foreign row is never one owner's victim object);
+ *      owner's tenant (a shared / foreign row is never one owner's private object);
  *   5. only when rule 3 finds no owner FK, the row's multi-hop FK-ancestor walk (`lab-db-seed-adoption-fk-walk.ts`)
  *      must reach an owner anchor and no foreign anchor of rule 4 (such a row carries no direct owner FK edge, so its
  *      `fkParents` is empty), and rule 3's non-owner principal parents must each be owner-anchored all the same;

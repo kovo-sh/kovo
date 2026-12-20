@@ -6,7 +6,7 @@
  *  - Total USD spend vs. retry / stall / truncated-tool-call waste USD
  *  - Provider stall, retry, and truncated-tool-call counts
  *
- * Never stores raw prompts, payloads, headers, tool arguments, tool bodies, or secrets.
+ * Never stores raw prompts, wire bodies, headers, tool arguments, tool bodies, or secrets.
  */
 import {
   LLM_COUNTERS,

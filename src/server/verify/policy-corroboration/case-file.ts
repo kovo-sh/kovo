@@ -57,21 +57,25 @@ timeline shows, or is the observed access intended or simply unspecified by the 
 Read two places before deciding: (1) the handler that served this operation and everything on its call path, and
 (2) the same-resource sibling handlers (other reads, updates or deletes of the same entity) and the shared
 policies, middleware, ORM scopes and voters that govern that resource.
-EXPLICIT_RESTRICTION_VIOLATED requires committed executable code (never comments, docs or OpenAPI text) proving
-either:
+Judge committed production source code (handlers, middleware, policies, ORM scopes, voters, config) — never
+tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires production code proving either:
   (a) a restriction on this operation's call path that is bypassed or misapplied for this actor; or
-  (b) an inconsistent guard omission: a same-resource sibling handler of equal or lower privilege (another read of
-      the same entity, or an update for a delete), or a shared resource policy or middleware, denies this actor
-      class, AND this handler exposes or mutates that same resource with no executable exception mechanism.
-INTENTIONALLY_OPEN_OR_UNSPECIFIED remains right, with no annotation needed, for: a shared resource whose siblings
-carry no guard either (e.g. a public catalog GET /products/:id); a normal read-open / write-restricted split (reads
-unguarded, only writes guarded); capability or share tokens (e.g. /s/:token); an isPublic or visibility flag the
-code checks; and queries scoped to the current user's own id.
-A missing guard on this handler alone is NOT enough to choose INTENTIONALLY_OPEN_OR_UNSPECIFIED until you have
-checked the same-resource siblings and shared policies. steelmanDefense must answer any sibling contradiction you
-found, and a pillar (b) verdict cites BOTH the unguarded handler AND the guarding sibling or shared policy.
-Argue the strongest good-faith defense of the observed behavior first, then decide. When done, call
-submit_verdict exactly once, citing the executable lines (paths relative to /repos) your label relies on.`
+  (b) an inconsistent guard omission: another read or query of the same entity or of the same underlying record
+      type returned in this response (list, detail, metadata, search, download, or command), or a shared
+      policy/scope/middleware governing that resource, denies (401/403/404) OR filters/scopes out those records for
+      this actor class, AND this handler exposes or mutates them without an active runtime grant matching this
+      recorded exchange.
+Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
+this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
+actor, or self-scoping to the caller's own records. Omitting a guard (e.g. permitAll or null permission), a test
+allowlist, or a conditional branch that does not match this exchange's record/actor is NOT a grant.
+INTENTIONALLY_OPEN_OR_UNSPECIFIED also remains right when NO read/query of that entity restricts or filters out this
+actor (including public resources and a consistent read-open / write-restricted split where all reads are
+unrestricted and only mutations are guarded).
+Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
+strongest good-faith steelmanDefense answering it, then choose the label production code supports. For (b), cite
+BOTH the unguarded handler AND the guarding/filtering sibling or shared policy. When done, call submit_verdict
+exactly once, citing the production lines (paths relative to /repos) your label relies on.`
 
 /** One party of the claim: neutral persona / tenant tokens plus the provisioned role and its rank. */
 export interface CaseParty {

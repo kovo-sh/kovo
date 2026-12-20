@@ -17,7 +17,7 @@
  * Store: one JSON entry per key under `$KOVO_STATIC_CHECK_CACHE_DIR` (default `~/.cache/kovo/static-check-cache/`),
  * published with a same-directory rename (`atomicWriteJsonSync`), so concurrent lanes and worktrees share it race-free.
  * An entry whose embedded key differs, or that does not parse, is recomputed and rewritten (counted as `corrupt`).
- * `KOVO_STATIC_CHECK_CACHE=off` (`run-static-checks.ts --no-cache`) bypasses the store entirely.
+ * `KOVO_STATIC_CHECK_CACHE=off` (`run-static-checks.ts --no-cache`) skips the store entirely.
  *
  * With the store on, a miss returns the JSON round-trip of the scan's result, i.e. exactly what a later hit returns,
  * so warm and cold runs hand the aggregation byte-identical findings.

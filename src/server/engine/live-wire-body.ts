@@ -62,7 +62,7 @@ export function requestBodyTextView(req: BodyRequest): string | null {
   return req.body ?? null
 }
 
-/** Every binary payload the request sends (multipart file parts' bytes, or the raw `bodyBase64` bytes). */
+/** Every binary wire body the request sends (multipart file parts' bytes, or the raw `bodyBase64` bytes). */
 export function requestBinaryPayloads(req: BodyRequest): readonly Buffer[] {
   if (req.bodyBase64 !== undefined) return [Buffer.from(req.bodyBase64, 'base64')]
   return (req.multipartParts ?? []).flatMap(p =>
@@ -76,7 +76,7 @@ const digestOf = (base64: string): string => {
 }
 
 /**
- * The recorded (fact-log / custody) request body: text bodies verbatim; binary payloads only as a content digest, so
+ * The recorded (fact-log / custody) request body: text bodies verbatim; binary wire bodies only as a content digest, so
  * transcripts and previews never carry raw upload bytes.
  */
 export function recordedRequestBody(req: BodyRequest): string | undefined {

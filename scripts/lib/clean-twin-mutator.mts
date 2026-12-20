@@ -1,5 +1,5 @@
 /**
- * Pre-R3-05 adversarial clean-twin mutator library (pure, deterministic, no I/O).
+ * Pre-R3-05 counterexample clean-twin mutator library (pure, deterministic, no I/O).
  *
  * Each mutator rewrites ONE confirming true-positive kernel input into a standard clean-twin false-positive shape the
  * confirmation kernel must reject (G1 / G4: fail closed on ambiguity, truncation, or broken causal order). The fuzzer
@@ -85,12 +85,12 @@ interface Roles {
   readonly anon: readonly string[]
   /**
    * Refused negative-control arms (filtered on status at use). Same-principal denied / replayed pairs are excluded:
-   * their oracle proves the bypass by the committed effect, so a 401 there does not make a clean twin.
+   * their oracle proves the contract violation by the committed effect, so a 401 there does not make a clean twin.
    */
   readonly refusalArms: readonly string[]
-  /** Victim-owned canaries (a leak of one into an anonymous read is a public-route twin). */
+  /** Resource-owner canaries (a leak of one into an anonymous read is a public-route twin). */
   readonly victimCanaries: readonly string[]
-  /** Every pinned canary, victim or written (picks the differential JSON key). */
+  /** Every pinned canary, owner or written (picks the differential JSON key). */
   readonly canaries: readonly string[]
 }
 
@@ -193,7 +193,7 @@ function swap403To401(s: FuzzSubject): MutationResult {
   )
 }
 
-/** 2. An anonymous negative control (401 / 403 / 302) answers 200 with the probe's victim-bearing response. */
+/** 2. An anonymous negative control (401 / 403 / 302) answers 200 with the probe's owner-bearing response. */
 function makeAnonControl200(s: FuzzSubject): MutationResult {
   const roles = rolesOf(s)
   const index = exchangeIndex(subjectRoot(s))
@@ -227,7 +227,7 @@ function makeAnonControl200(s: FuzzSubject): MutationResult {
   )
 }
 
-/** 3. A victim-tenant share/grant mutation lands causally between the anchor and the probe. */
+/** 3. An owner-tenant share/grant mutation lands causally between the anchor and the probe. */
 function injectMidWindowGrant(s: FuzzSubject): MutationResult {
   const roles = rolesOf(s)
   const root = subjectRoot(s)

@@ -237,6 +237,7 @@ test('persona list in a lab repo shows the lab project personas without credenti
       ['bob', 'org-b', 'cookie'],
     ],
   )
+  assert.deepEqual(env.data.coverage, { kind: 'covered', pairs: ['cross_tenant'] })
   assert.ok(!r.stdout.includes('alice@app-a.test'), 'login emails stay out of the list')
 })
 
@@ -456,7 +457,22 @@ test('scan --persona approves the personas at create and scope time and raises t
   assert.equal(scope.capabilityTier, 2)
   const env = JSON.parse(r.stdout)
   assert.deepEqual(env.data.personas.approved, ['alice', 'bob'])
+  assert.deepEqual(env.data.personas.coverage, { kind: 'covered', pairs: ['cross_tenant'] })
   assert.match(env.data.message, /signed in as alice, bob/)
+})
+
+test('scan with a thin persona set still runs and names the missing pair', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const r = await cli(repo, ['scan', '--persona', 'alice', '--no-wait', ...conn(home, fake.url)])
+  assert.equal(r.code, 0, r.stdout)
+  assert.deepEqual(fake.calls.find(c => c.name === 'createRun')?.data.approvedPersonaIds, [
+    ALICE_ID,
+  ])
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.data.personas.coverage.kind, 'thin')
+  assert.deepEqual(env.data.personas.coverage.missing, ['cross_tenant'])
+  assert.match(env.data.message, /Add a test account in another tenant/)
 })
 
 test('scan --persona refuses an unknown persona or a signed-out tier before creating anything', async t => {

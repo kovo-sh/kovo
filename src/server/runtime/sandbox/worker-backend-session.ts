@@ -87,7 +87,7 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
       ? await this.verifySemaphore.acquire(signal)
       : undefined
     // Warm work-pool lookup: strictly scoped to caller's explicit `warmPoolPolicy` or `runId`
-    // (never mutable backend-global state) so concurrent runs never steal each other's containers.
+    // (never mutable backend-global state) so concurrent runs never take custody of each other's containers.
     const requestedPolicy = options?.warmPoolPolicy?.trim()
     const effectiveRunKey = this.resolveRunKeyForOptions(options)
     let candidateSlot: WarmPoolSlot | undefined
@@ -299,7 +299,7 @@ const SESSION_OP_FAILED = 'Worker session operation failed.'
 /** One decoded NDJSON reply line from the session container, keyed by the request id it settles. */
 type SessionReply =
   | { readonly kind: 'result'; readonly id: string; readonly payload: Record<string, unknown> }
-  /** Oversized payload spilled to `/kovo-ipc`; the pointer is schema-validated by the IPC reader. */
+  /** Oversized body spilled to `/kovo-ipc`; the pointer is schema-validated by the IPC reader. */
   | { readonly kind: 'spill'; readonly id: string; readonly resultRef: unknown }
   | { readonly kind: 'failure'; readonly id: string; readonly error: string }
 
@@ -461,7 +461,7 @@ class WorkerSessionChannel {
     }
   }
 
-  /** Oversized payload: read the /kovo-ipc spill from the host mount, validate size + sha256, then settle. */
+  /** Oversized body: read the /kovo-ipc spill from the host mount, validate size + sha256, then settle. */
   private settleSpill(
     reply: Extract<SessionReply, { kind: 'spill' }>,
     waiter: SessionWaiter,

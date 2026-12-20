@@ -1,5 +1,5 @@
 /**
- * C24 Pass 1: Persona tenant-context header tracking + Next.js Flight / CapturedWireFrame payload decoding
+ * C24 Pass 1: Persona tenant-context header tracking + Next.js Flight / CapturedWireFrame wire-body decoding
  * (extracted from `persona-object-ledger.ts` to keep every engine module concise and single-purpose).
  *
  * Strict privacy invariant: never stores credentials, tokens, cookies, API keys, or secrets.
@@ -155,8 +155,8 @@ export class PersonaTenantHeaderTracker {
         }
         continue
       }
-      // A tenant-context header value belongs to ONE tenant: a cross-tenant swap probe the attacker sent (recorded
-      // into the run vault by the sweep) never makes the victim's value an attacker-observed header.
+      // A tenant-context header value belongs to ONE tenant: a cross-tenant swap probe the acting principal sent (recorded
+      // into the run vault by the sweep) never makes the owning principal's value a caller-observed header.
       if (this.ownedByOtherTenant(headerName, cleanVal, resolved.tenant)) {
         if (!this.tenantHoldsSelector(headerName, resolved.tenant))
           this.markCrossTenant(headerName, cleanVal)
@@ -246,7 +246,7 @@ function tryParseJsonBounded(raw: string | null | undefined): unknown {
   }
 }
 
-/** Decode structured JSON or Next.js Flight payloads carried by a Plane-1 `CapturedWireFrame`. */
+/** Decode structured JSON or Next.js Flight wire bodies carried by a Plane-1 `CapturedWireFrame`. */
 export function decodeCapturedFramePayloads(frame: CapturedWireFrame): {
   readonly responsePayload: unknown
   readonly requestPayload: unknown

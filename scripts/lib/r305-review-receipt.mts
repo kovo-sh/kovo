@@ -8,10 +8,10 @@
  *   - pre-merge lane (`kovo-dispatch-kernel-review.mjs`): the clean-twin fuzz pre-check verdict plus the kernel fast
  *     guard (`runKernelFastGuard`: the guard registry checks + `kernel-parity-pin` / TP-scenario / binding suites) at
  *     the pre-review head; the host re-runs the same guard on the reviewer's commits after it exits;
- *   - post-merge red-blue lane (`kernel-review-loop.mjs`): the pre-round fuzz gate (pool-attested or run by the loop
+ *   - post-merge independent kernel review lane (`kernel-review-loop.mjs`): the pre-round fuzz gate (pool-attested or run by the loop
  *     at HEAD); the pool preflight + `check-kernel-review.ts` approval gates run after the reviewer commits.
  * The receipt never restricts testing: the reviewer stays free to run targeted short `node --test` pins for every
- * bypass probe it builds. It only forbids long `sleep` / polling inside a review turn.
+ * counterexample probe it builds. It only forbids long `sleep` / polling inside a review turn.
  *
  * `R305_PROMPT_CACHE_TTL` is the `scripts/dispatch-worker.mjs --prompt-cache-ttl` value both lanes pass for a Claude
  * reviewer session (the installed Claude Code CLI's `ENABLE_PROMPT_CACHING_1H=1`).
@@ -160,7 +160,7 @@ export function preReviewReceiptLines(o: {
   return formatPrecomputedReceipt(o.head, [cleanTwinFuzzCheck(o.worktree), guard])
 }
 
-/** Post-merge red-blue lane: the receipt of the pre-round fuzz gate that let round N's review start at `head`. */
+/** Post-merge independent kernel review lane: the receipt of the pre-round fuzz gate that let round N's review start at `head`. */
 export function redblueReceiptLines(
   head: string,
   o: { readonly fuzzTest: string; readonly fuzzAttested: string | undefined },

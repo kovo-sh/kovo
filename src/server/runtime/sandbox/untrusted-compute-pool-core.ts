@@ -1,6 +1,6 @@
 /**
  * `UntrustedComputePool`: bounded `worker_threads` / `child_process.fork` pool with hard wall-clock
- * termination, bounded concurrency and queue depth, and payload-size admission control.
+ * termination, bounded concurrency and queue depth, and body-size admission control.
  */
 import { fork, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -50,8 +50,8 @@ interface PoolWorkerSlot {
 }
 
 /**
- * Bounded iterative byte-size estimator for structured-clone payloads. Short-circuits as soon as
- * `limit` is exceeded so adversarial payloads cannot stall or OOM the host before worker dispatch.
+ * Bounded iterative byte-size estimator for structured-clone bodies. Short-circuits as soon as
+ * `limit` is exceeded so non-compliant bodies cannot stall or OOM the host before worker dispatch.
  */
 function estimateBoundedPayloadBytes(value: unknown, limit: number): number {
   const seen = new Set<object>()

@@ -122,7 +122,7 @@ export function redactZdr(text: string, secrets: readonly NamedSecret[] = []): s
 }
 
 /**
- * Recursively scrubs secrets AND PII across JSON payloads: string leaves, object keys (an email or token used as a key
+ * Recursively scrubs secrets AND PII across JSON bodies: string leaves, object keys (an email or token used as a key
  * never survives), numeric literals (a card / SSN / registered secret stored as a JSON number), and PII-named keys.
  */
 export function redactZdrJsonValue<T>(value: T, options: PiiRedactionOptions = {}): T {

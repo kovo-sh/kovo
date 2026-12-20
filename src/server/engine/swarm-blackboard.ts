@@ -44,7 +44,7 @@ export interface SwarmBlackboardSnapshot {
   readonly confirmedFindings: number
   readonly antipatterns: number
   readonly observations: number
-  /** Exploit Blueprint units streamed by the white-box Code Auditor (deduped). */
+  /** Contract-violation Blueprint units streamed by the white-box Code Auditor (deduped). */
   readonly blueprints: number
   readonly originsVisited: readonly string[]
   readonly truncated: Readonly<Partial<Record<SwarmTruncationKind, number>>>

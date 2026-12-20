@@ -31,7 +31,7 @@ export type ReviewResult =
       readonly kind: 'error'
       readonly reason: string
       readonly errorClass: ErrorClass
-      /** This attempt's independent approval-gate failures (redblue `approval_gates`), for the next attempt. */
+      /** This attempt's independent approval-gate failures (kernel review loop `approval_gates`), for the next attempt. */
       readonly gateFailures: readonly string[]
     }
 

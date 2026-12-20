@@ -5,7 +5,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
-import { personaView, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
+import { personaCoverage, personaView, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand, labForCwd } from './runs.mjs'
 import { CliError, table } from './util.mjs'
@@ -105,13 +105,15 @@ export function cmdPersonaList(ctx, flags, positionals) {
     noPositionals(positionals)
     const project = personaProject(ctx, flags)
     const personas = personaViews(await rpcCall(ctx, connect(ctx, flags), 'projectData', { projectId: project.projectId }))
-    const data = { projectId: project.projectId, projectSource: project.source, personas }
+    const coverage = personaCoverage(personas)
+    const data = { projectId: project.projectId, projectSource: project.source, personas, coverage }
     if (emit) {
       if (!personas.length) {
         return emit('ok', `Project ${project.projectId} has no test accounts yet. Add one with kovo persona add.`, data)
       }
+      const thin = coverage.kind === 'thin' ? ` ${coverage.hint}` : ''
       const message = `Project ${project.projectId} has ${personas.length} test account(s): `
-        + `${personas.map(describe).join(', ')}. Scan signed in with kovo scan --persona <handle>.`
+        + `${personas.map(describe).join(', ')}. Scan signed in with kovo scan --persona <handle>.${thin}`
       return emit('ok', message, data)
     }
     if (!personas.length) {

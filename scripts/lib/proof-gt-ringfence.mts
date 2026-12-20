@@ -3,7 +3,7 @@
  * (coding-slot admission) and the merge train (enqueue lane), so Proof-GT streams never queue behind background churn.
  *
  * Work lanes, most urgent first:
- *   p0_fp       genuine P0 soundness / FP bypass fix-forwards (`fix-p0-*`, `r305-*`, `emergency-*`, `red-lock*`) and,
+ *   p0_fp       genuine P0 soundness / FP counterexample fix-forwards (`fix-p0-*`, `r305-*`, `emergency-*`, `red-lock*`) and,
  *               in the drainer, `p0` backlog rows / approved wave jobs;
  *   proof_gt    Proof-GT ceiling work: a ticket feeding the `proof_gt_ceiling` drum, a `recall` / `proof-gt` backlog row, a stream
  *               the drum auto-tagger's funnel match names (`pgt-*`, `recall-*`, `feat-proof-gt-*`, ...), or `pgt10x-*` /

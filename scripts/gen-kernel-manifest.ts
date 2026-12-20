@@ -134,9 +134,10 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   { file: 'src/server/kernel/support/boolean-pair.ts', symbols: ['mintHostBooleanPair', 'verifyBooleanArmBaseParity'] },
   // V10-P2: pure host-minted tenancy-canary and intra-tenant RBAC verdict oracles, bound on the `createKernel()`
   // facade (not dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot discover them).
-  // C95-S4 strangler: `tenancy-canary.ts` is a `liveShimUntil` re-export shim; the entry lives in its orchestrator.
+  // C95-S4 strangler: `tenancy-canary.ts` and `intra-tenant-rbac.ts` are `liveShimUntil` re-export shims; each
+  // entry lives in its orchestrator.
   { file: 'src/server/kernel/oracles/tenancy-canary-orchestrator.ts', symbols: ['evaluateTenancyCanary'] },
-  { file: 'src/server/kernel/oracles/intra-tenant-rbac.ts', symbols: ['evaluateIntraTenantRbac'] },
+  { file: 'src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts', symbols: ['evaluateIntraTenantRbac'] },
   // C95-S4 strangler: the secondary-FK write oracle `canaryCore` relays to; `tenancy-secondary-fk.ts` is its live shim.
   { file: 'src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts', symbols: ['evaluateSecondaryFkWrite'] },
   // TENANCY-HANDLE-SQUAT S1: pure standalone predictable-handle / key-squat tenancy oracle; S2 binds it on the

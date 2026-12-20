@@ -3,7 +3,7 @@
  * Async post-merge R3-05 kernel review (`DECISION: R305-POST-MERGE-POLICY: a`): closes the `Post-review: pending <id>`
  * obligations that kovo-dispatch kernel merges land with (kernel-async-post-review.mts), with the SAME bar as the
  * synchronous lane: an independent fresh-session `claude-opus-5-5` reviewer reads the raw landed diff + oracle spec
- * and must author a rejecting FP bypass corpus case (`scripts/kernel-review-loop.mjs`, one round, no author fixes).
+ * and must author a rejecting FP counterexample corpus case (`scripts/kernel-review-loop.mjs`, one round, no author fixes).
  * R305-OPUS-ONLY (kernel-review-route.mts): each dispatch takes ONE route: Opus; Opus Cyber once this review's Opus
  * session safety-stopped (exit 42) or Opus has a typed quota outage; else `wait` (`deferred_reviewer_route`, no row;
  * the hourly Opus / Cyber probe re-opens a tier). No Gemini reviewer runs. The `review_started` row carries the route
@@ -22,15 +22,15 @@
  * Child: the pre-round FP fuzz at the landing commit M that brought the pending commit onto main's first-parent line
  * runs on a pool node (fuzz-failure-verdict `runPoolFuzz`: the gate's `pick --job worker-gate --exclude-node local`
  * placement under the trusted harness; this host never runs it). Green: a fresh worktree `agents/r305-close-<id>-<epoch>`
- * at M, reviewed over `M^1..M` by redblue with `--fuzz-attested M`, then:
- *   - APPROVED (redblue exit 0: corpus pin + `Reviewed-by:` + `Closes-post-review: <id>` on one commit, verified by
+ * at M, reviewed over `M^1..M` by the kernel review loop with `--fuzz-attested M`, then:
+ *   - APPROVED (review loop exit 0: corpus pin + `Reviewed-by:` + `Closes-post-review: <id>` on one commit, verified by
  *     check-kernel-review.ts --list-pending and worker-gate --preflight on a pool node, the preflight at `M..HEAD`
  *     recut onto current main via `--recut-from M` so main's tooling fixes govern a retry): the reviewer's commits are
  *     recut onto fresh main (settle `recutCloserOnMain`), then the branch is enqueued on the merge train
  *     (`merge-train-queue.mjs enqueue`) and `review_done { verdict: R305_APPROVED }` is ledgered;
  *   - REJECTED (final-round reject with >= 1 P0 the host repro gate did not mark unverified, or a failing pool fuzz
  *     case at M, typed `blocking_fp_regression`; loop-log `settleLoopVerdict`): one P0 `finding` per distinct
- *     sanitized finding (redblue `sanitizeFinding`: zero raw probe strings) under its content-addressed id
+ *     sanitized finding (review loop `sanitizeFinding`: zero raw probe strings) under its content-addressed id
  *     (post-merge-p0-id.mts `kernelP0Id`: review id + file/line/edge/proof), `review_done { verdict: R305_REJECTED }` and
  *     a terminal `findings_filed` row, all in ONE ledger write; then a `POST_MERGE_P0` line and one `p0` / `interrupt`
  *     coord-backlog fix-forward row (`r305-pm-<hash16 of id>`, any id length) for the ids the ledger did not know yet
@@ -63,7 +63,7 @@
  *
  *   node scripts/lib/kernel-post-merge-review.mts run --review-id <id> --pending-sha <sha> --base <sha> --head <sha>
  *     --repo-dir <dir> --state-dir <dir>
- * Test hooks: KOVO_REDBLUE_DISPATCH_BIN (forwarded to the redblue loop's dispatch-worker stand-in),
+ * Test hooks: KOVO_REDBLUE_DISPATCH_BIN (forwarded to the kernel review loop's dispatch-worker stand-in),
  * KOVO_R305_POOL_SCHEDULER_BIN (a pool-scheduler.mjs stand-in with the same pick / remote-exec / release CLI).
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -138,9 +138,9 @@ const SELF = fileURLToPath(import.meta.url)
 const LOCK_FILE = 'kernel-post-merge-review.lock'
 /** Every main tip's merge-gate PASS stamp (merge-batch-landing.mts / merge-stream.sh `fast_forward_base`). */
 const MERGE_GATE_NOTES = 'refs/notes/merge-gate'
-// kovo-cap: physical:R305_POST_MERGE_REVIEWER_WALL_CLOCK (one Opus reviewer session; redblue --dispatch-timeout-ms)
+// kovo-cap: physical:R305_POST_MERGE_REVIEWER_WALL_CLOCK (one Opus reviewer session; review loop --dispatch-timeout-ms)
 const DISPATCH_TIMEOUT_MS = 2 * 60 * 60_000
-// kovo-cap: physical:R305_POST_MERGE_STEP_WALL_CLOCK (fuzz / range gate / preflight; redblue --step-timeout-ms)
+// kovo-cap: physical:R305_POST_MERGE_STEP_WALL_CLOCK (fuzz / range gate / preflight; review loop --step-timeout-ms)
 const STEP_TIMEOUT_MS = 30 * 60_000
 /** The child's orphan backstop: the reviewer session + its fuzz, two gates, preflight, setup and enqueue slack. */
 const BACKSTOP_SEC = Math.ceil((DISPATCH_TIMEOUT_MS + 4 * STEP_TIMEOUT_MS) / 1000)
@@ -428,7 +428,7 @@ interface ChildOptions {
   /** The dispatcher's R305-OPUS-ONLY reviewer route (kernel-review-route.mts). */
   readonly route: KernelReviewerRoute
 }
-/** One redblue run (one round) over `M^1..M` in `wt`, logging to `logDir`; its reviewer session is pool-placed. */
+/** One kernel review loop run (one round) over `M^1..M` in `wt`, logging to `logDir`; its reviewer session is pool-placed. */
 function runRedblue(o: ChildOptions, wt: string, logDir: string) {
   const argv = [
     '--worktree',
@@ -451,7 +451,7 @@ function runRedblue(o: ChildOptions, wt: string, logDir: string) {
   return runPooledRedblue({ argv, env: o.env, pool: o.pool, say: o.say })
 }
 
-/** One review: pool fuzz at M, then a worktree at M and a one-round redblue loop over `M^1..M`, classified. */
+/** One review: pool fuzz at M, then a worktree at M and a one-round kernel review loop over `M^1..M`, classified. */
 async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
   const stamp = Math.floor(Date.now() / 1000)
   const rbLib = (await import(

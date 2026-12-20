@@ -168,7 +168,7 @@ const STATUSES: readonly string[] = [
   'decoy',
 ] satisfies ProveFlipCaseStatus[]
 
-/** A `PROVE_FLIP_RESULT` JSON payload back into a verdict; null when off-contract (the caller fails closed). */
+/** A `PROVE_FLIP_RESULT` JSON body back into a verdict; null when off-contract (the caller fails closed). */
 function parseProveFlipVerdict(text: string): ProveFlipVerdict | null {
   let v: unknown
   try {

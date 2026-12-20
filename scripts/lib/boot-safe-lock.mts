@@ -79,7 +79,7 @@ export function parseBootIdentity(v: unknown): BootIdentity | null {
 /**
  * Is the owner `pid` (recorded with `id`) still the live process it was? False when the PID is gone, the record
  * names another boot of this host, or the PID now carries another start time (reused). A record of another host
- * cannot be judged from here: it keeps the local PID probe (the pre-boot-id behaviour; callers that must never steal
+ * cannot be judged from here: it keeps the local PID probe (the pre-boot-id behaviour; callers that must never take over
  * a foreign lock check the host first).
  */
 export function ownerAlive(pid: unknown, id: BootIdentity | null): boolean {

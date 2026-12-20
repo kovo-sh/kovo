@@ -10,11 +10,14 @@
  *   - it is `refs/heads/kovo-job-<runId>` or `refs/remotes/<remote>/kovo-job-<runId>` with the exact runId grammar;
  *   - the runId's creation stamp (its 13-digit ms prefix) is older than STALE_JOB_REF_TTL_MS;
  *   - (local branches) it is not checked out in any `git worktree list` entry, and `git branch -D` itself still
- *     refuses a checked-out branch.
+ *     refuses a checked-out branch;
+ *   - no `<tmpRoot>/kovo-remote-*` job dir is in the remote-tmp-gc `kept` state for it (`REMOTE_OUT_KEPT_FILE` names
+ *     the branch): a KEEP_OUT=1 result's branch can be the only ref to its finished commits, even once unattached.
  * `main`, `agents/*`, any other name, a fresh job branch, and every checked-out branch are never touched. A failed
  * `git worktree list` / `for-each-ref` prunes nothing (fail closed). It prints one stderr line only when it acted:
  * `KOVO_STALE_JOB_REFS_PRUNED <n>` or `KOVO_STALE_JOB_REFS_PRUNE_FAILED <reason>`. It never changes the job's exit code.
  */
+import { REMOTE_OUT_KEPT_FILE } from './remote-tmp-gc.mts'
 
 /** Operator-approved TTL: a job branch younger than this is never pruned (no remote job outlives it unattached). */
 export const STALE_JOB_REF_TTL_MS = 2 * 60 * 60 * 1000 // kovo-cap: physical:STALE_JOB_REF_SAFETY_TTL
@@ -37,13 +40,18 @@ const STALE_JOB_REFS_AWK = [
   '  print }',
 ].join('\n')
 
-/** POSIX sh function `prune_stale_job_refs <repo>` (defined once; the cleanup trap calls it). */
+/** POSIX sh function `prune_stale_job_refs <repo> <tmpRoot>` (defined once; the cleanup trap calls it). */
 const PRUNE_FUNCTION = `prune_stale_job_refs() (
   set +e
   repo=$1
   fail() { printf '\\n%s%s\\n' '${STALE_JOB_REFS_PRUNE_FAILED_MARKER}' "$1" >&2; exit 0; }
   active=$(git -C "$repo" worktree list --porcelain 2>/dev/null) || fail worktree_list
   active=$(printf '%s\\n' "$active" | sed -n 's/^branch //p')
+  for kept in "$2"/kovo-remote-*/${REMOTE_OUT_KEPT_FILE}; do
+    [ -e "$kept" ] || [ -L "$kept" ] || continue
+    ref=$(cat "$kept") || fail kept_marker
+    active=$(printf '%s\\n%s' "$active" "$ref")
+  done
   refs=$(git -C "$repo" for-each-ref --format='%(refname)' 'refs/heads/kovo-job-*' 'refs/remotes/*/kovo-job-*' 2>/dev/null) \\
     || fail for_each_ref
   [ -n "$refs" ] || exit 0
@@ -71,5 +79,9 @@ export function staleJobRefPruneDefinition(): string {
   return PRUNE_FUNCTION
 }
 
-/** Cleanup-trap line: sweep `$REMOTE_REPO` after the job's own branch delete; never alters `rc`. */
-export const STALE_JOB_REF_PRUNE_CALL = '  prune_stale_job_refs "$REMOTE_REPO" || true'
+/**
+ * Cleanup-trap line: sweep `$REMOTE_REPO` (kept job dirs live beside `$REMOTE_TMP`) after the job's own branch delete;
+ * never alters `rc`.
+ */
+export const STALE_JOB_REF_PRUNE_CALL =
+  '  prune_stale_job_refs "$REMOTE_REPO" "${REMOTE_TMP%/*}" || true'

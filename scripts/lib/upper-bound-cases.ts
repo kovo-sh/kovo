@@ -47,9 +47,9 @@ export type UpperBoundTargetKind = 'loopback' | 'farm'
 
 /** Runtime-resolved persona handles (from `personas.json` / the loopback twin), by structural role. */
 export interface UpperBoundRoles {
-  /** Privileged persona of the first tenant (owns the victim entity). */
+  /** Privileged persona of the first tenant (owns the resource-owner entity). */
   readonly victim: string
-  /** Lower-privilege persona of the victim's tenant (`null` when the target seeds none). */
+  /** Lower-privilege persona of the owning principal's tenant (`null` when the target seeds none). */
   readonly peer: string | null
   /** Persona of a different tenant. */
   readonly outsider: string
@@ -126,7 +126,7 @@ export function send(
 export const capture = (step: number, path: string): string => `<capture:${step}:${path}>`
 const exchange = (step: number): string => `<exchange:${step}>`
 
-/** Mode A: cite the broker-recorded exchanges of `steps` (victim setup first), `terminal` = attacker probe. */
+/** Mode A: cite the broker-recorded exchanges of `steps` (owner setup first), `terminal` = acting-principal probe. */
 export function citeExchanges(
   steps: readonly number[],
   terminal: number,

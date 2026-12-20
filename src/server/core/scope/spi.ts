@@ -50,7 +50,7 @@ export interface ScopeEvaluator {
   evaluateRequest(policy: ScopePolicy, request: ScopeRequest): ScopeDecision
   /** Browser-surface request scope decision (same classifier, `surface: 'browser'`). */
   evaluateBrowserRequest(policy: ScopePolicy, request: Omit<ScopeRequest, 'surface'>): ScopeDecision
-  /** Verify a signed scope manifest (signature, expiry, payload shape). */
+  /** Verify a signed scope manifest (signature, expiry, body shape). */
   verifyManifest(manifest: unknown, options: ScopeManifestVerifyOptions): ScopeManifestVerification
 }
 

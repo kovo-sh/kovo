@@ -2,7 +2,7 @@
 /**
  * C79-W0D2-IDENTITY-PRIMITIVE-RATCHET: shrink-only kernel identity-primitive ratchet (syntax-only, one parse per file).
  *
- * Scans every file listed in `scripts/kernel-manifest.json` for two failure classes that bypass the ONE identity
+ * Scans every file listed in `scripts/kernel-manifest.json` for two failure classes that circumvent the ONE identity
  * primitive table in `src/server/core/ports/kernel-host-ports.ts`:
  *   - `anonLabelTable`: an ad-hoc unauthenticated-label table: an array literal (incl. `new Set([...])` arguments) with a
  *     string element that is an unauthenticated persona alias, or a regex literal whose alphabetic tokens include one.
@@ -397,7 +397,7 @@ function regexAliases(re: ts.RegularExpressionLiteral, aliases: ReadonlySet<stri
   return [...new Set(body.split(/[^A-Za-z]+/).map(normalizeLabel))].filter(t => aliases.has(t))
 }
 
-/** Every identity-primitive bypass site in one source file. */
+/** Every identity-primitive circumvention site in one source file. */
 export function findIdentitySites(
   file: string,
   text: string,
