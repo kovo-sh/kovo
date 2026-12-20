@@ -175,7 +175,8 @@ test('CLI (real process): empty queue / in-flight ticket -> exit 0; live consume
   assert.equal(JSON.parse(runCli(busy).stdout).reason, 'in_flight')
   // A live process whose argv runs `merge-queue-daemon.mjs --daemon` (the standing consumer's /proc identity),
   // backgrounded by a synchronous shell (self-exits after 30s; killed in teardown).
-  const script = '"$1" -e "setTimeout(() => {}, 30000)" /x/merge-queue-daemon.mjs --daemon >/dev/null 2>&1 & echo $!'
+  const script =
+    '"$1" -e "setTimeout(() => {}, 30000)" /x/merge-queue-daemon.mjs --daemon >/dev/null 2>&1 & echo $!'
   const bg = spawnSync('sh', ['-c', script, 'sh', process.execPath], { encoding: 'utf8' })
   const daemon = { pid: Number(bg.stdout.trim()) }
   assert.ok(daemon.pid > 0, bg.stderr)
