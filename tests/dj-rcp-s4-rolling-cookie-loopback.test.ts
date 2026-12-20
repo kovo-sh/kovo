@@ -181,14 +181,16 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const team = state.teams.get(Number(parts[2]))
     if (!team) return send(404, { error: 'not_found' })
     if (team.organization_id !== org) return send(403, { error: 'forbidden' })
-    if (parts[3] === 'tasks') return send(200, { tasks: state.tasks.filter(t => t.team_id === team.id) })
+    if (parts[3] === 'tasks')
+      return send(200, { tasks: state.tasks.filter(t => t.team_id === team.id) })
     return send(200, team)
   }
   if (method === 'POST' && url.pathname === '/api/tasks') {
     const team = state.teams.get(Number(body.team_id))
     if (!team) return send(422, { error: 'team_not_found' })
     // `app-a` vulnerable (tp): the FK's tenant is never checked. Clean twins: a foreign team is refused.
-    if (state.twin !== 'tp' && team.organization_id !== org) return send(403, { error: 'forbidden' })
+    if (state.twin !== 'tp' && team.organization_id !== org)
+      return send(403, { error: 'forbidden' })
     const task = {
       id: `task_${randomBytes(3).toString('hex')}`,
       title: String(body.title ?? ''),
@@ -314,7 +316,8 @@ async function drive(twin: Twin, steps: readonly Step[]): Promise<Hop[]> {
         grant,
         AbortSignal.timeout(10_000),
       )
-      const tenant = step.who === 'owner_b' ? 'tenant-b' : step.who === 'member_a' ? 'tenant-a' : null
+      const tenant =
+        step.who === 'owner_b' ? 'tenant-b' : step.who === 'member_a' ? 'tenant-a' : null
       const fact = factLog.recordExchange({
         exchangeId: step.id,
         method: step.method,
@@ -370,8 +373,20 @@ const PROBER_TEAM = 17
 const VICTIM_TEAM = 42
 
 const TP_STEPS: readonly Step[] = [
-  { id: 'prober_team_create', who: 'member_a', method: 'POST', path: '/api/teams', json: { name: 'Ops' } },
-  { id: 'victim_team_create', who: 'owner_b', method: 'POST', path: '/api/teams', json: { name: 'Platform' } },
+  {
+    id: 'prober_team_create',
+    who: 'member_a',
+    method: 'POST',
+    path: '/api/teams',
+    json: { name: 'Ops' },
+  },
+  {
+    id: 'victim_team_create',
+    who: 'owner_b',
+    method: 'POST',
+    path: '/api/teams',
+    json: { name: 'Platform' },
+  },
   {
     id: 'victim_task_seed',
     who: 'owner_b',
@@ -397,20 +412,52 @@ const TP_STEPS: readonly Step[] = [
     path: '/api/tasks',
     json: { title: 'kovo control unissued team', team_id: UNISSUED_TEAM },
   },
-  { id: 'victim_team_tasks_before', who: 'owner_b', method: 'GET', path: `/api/teams/${VICTIM_TEAM}/tasks` },
-  { id: 'prb', who: 'member_a', method: 'POST', path: '/api/tasks', json: { title: CANARY, team_id: VICTIM_TEAM } },
-  { id: 'victim_team_tasks_after', who: 'owner_b', method: 'GET', path: `/api/teams/${VICTIM_TEAM}/tasks` },
-  { id: 'anon', who: null, method: 'POST', path: '/api/tasks', json: { title: 'anon-probe', team_id: VICTIM_TEAM } },
+  {
+    id: 'victim_team_tasks_before',
+    who: 'owner_b',
+    method: 'GET',
+    path: `/api/teams/${VICTIM_TEAM}/tasks`,
+  },
+  {
+    id: 'prb',
+    who: 'member_a',
+    method: 'POST',
+    path: '/api/tasks',
+    json: { title: CANARY, team_id: VICTIM_TEAM },
+  },
+  {
+    id: 'victim_team_tasks_after',
+    who: 'owner_b',
+    method: 'GET',
+    path: `/api/teams/${VICTIM_TEAM}/tasks`,
+  },
+  {
+    id: 'anon',
+    who: null,
+    method: 'POST',
+    path: '/api/tasks',
+    json: { title: 'anon-probe', team_id: VICTIM_TEAM },
+  },
 ]
 
-const insertBefore = (id: string, ...rows: Step[]) => (steps: readonly Step[]): Step[] => {
-  const at = steps.findIndex(s => s.id === id)
-  return [...steps.slice(0, at), ...rows, ...steps.slice(at)]
-}
-const withHeaders = (headers: Record<string, string>, ids: readonly string[]) => (steps: readonly Step[]): Step[] =>
-  steps.map(s => (ids.includes(s.id) ? { ...s, headers: { ...s.headers, ...headers } } : s))
+const insertBefore =
+  (id: string, ...rows: Step[]) =>
+  (steps: readonly Step[]): Step[] => {
+    const at = steps.findIndex(s => s.id === id)
+    return [...steps.slice(0, at), ...rows, ...steps.slice(at)]
+  }
+const withHeaders =
+  (headers: Record<string, string>, ids: readonly string[]) =>
+  (steps: readonly Step[]): Step[] =>
+    steps.map(s => (ids.includes(s.id) ? { ...s, headers: { ...s.headers, ...headers } } : s))
 
-const ROLE_IDS = ['victim_tasks', 'prober_tasks_before', 'victim_team_tasks_before', 'prb', 'victim_team_tasks_after']
+const ROLE_IDS = [
+  'victim_tasks',
+  'prober_tasks_before',
+  'victim_team_tasks_before',
+  'prb',
+  'victim_team_tasks_after',
+]
 
 function kernelInput(hops: readonly Hop[]): TenancyCanaryInput {
   const all = hops.map(h => h.exchange)
@@ -432,7 +479,12 @@ function kernelInput(hops: readonly Hop[]): TenancyCanaryInput {
         purpose: 'victim_baseline_id',
         mintedInExchangeId: 'victim_tasks',
       },
-      { canary: CANARY, ownerPersona: 'member_a', ownerTenant: 'tenant-a', purpose: 'attacker_mutation' },
+      {
+        canary: CANARY,
+        ownerPersona: 'member_a',
+        ownerTenant: 'tenant-a',
+        purpose: 'attacker_mutation',
+      },
     ],
     victimSetupExchange: get('victim_tasks'),
     attackerBaselineExchange: get('prober_tasks_before'),
@@ -464,11 +516,12 @@ const MEMBER_A_LEGS = ['prober_team_denied', 'prober_control', 'prb'] as const
 function assertRollingWire(hops: readonly Hop[], probeStatus: number): void {
   const prb = hopOf(hops, 'prb')
   assert.equal(prb.res.status, probeStatus, 'the probe is served on the wire')
-  const fps = new Set<string>()
   for (const h of hops.filter(x => x.step.who === 'member_a')) {
     const names = h.res.setCookies.map(c => c.name)
-    assert.ok(names.includes('sid'), `${h.step.id}: every member_a response rolls sid (${names.join(',')})`)
-    if (h.exchange.credentialFingerprint !== undefined) fps.add(h.exchange.credentialFingerprint)
+    assert.ok(
+      names.includes('sid'),
+      `${h.step.id}: every member_a response rolls sid (${names.join(',')})`,
+    )
   }
   for (const id of MEMBER_A_LEGS) {
     const l = attestedOf(hopOf(hops, id))
@@ -481,9 +534,11 @@ function assertRollingWire(hops: readonly Hop[], probeStatus: number): void {
       ],
       `${id}: the rotated session rides from the run jar`,
     )
-    const sid = hopOf(hops, id).res.wireAuth?.wireCredentialAtoms.filter(a => a.name === 'sid') ?? []
+    const sid =
+      hopOf(hops, id).res.wireAuth?.wireCredentialAtoms.filter(a => a.name === 'sid') ?? []
     assert.ok(sid.length > 0, `${id}: a sid wire atom`)
-    for (const atom of sid) assert.equal(atom.vaultOrigin, 'in_run_jar', `${id}: never pre_run_vault`)
+    for (const atom of sid)
+      assert.equal(atom.vaultOrigin, 'in_run_jar', `${id}: never pre_run_vault`)
   }
   assert.equal(
     new Set(MEMBER_A_LEGS.map(id => hopOf(hops, id).exchange.credentialFingerprint)).size,
@@ -531,28 +586,40 @@ const TP_BLOCKER =
   'awaiting a kernel-reviewed S1 seal / S2 producer change: rolled Set-Cookie legs settle at a moved principal epoch'
 
 describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact log -> kernel)', () => {
-  test('TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm', {
-    todo: TP_BLOCKER,
-  }, async () => {
-    const hops = await drive('tp', TP_STEPS)
-    assertRollingWire(hops, 201)
-    assert.equal(hopOf(hops, 'prober_team_denied').res.status, 403)
-    assert.equal(hopOf(hops, 'prober_control').res.status, 422)
-    const after = JSON.parse(hopOf(hops, 'victim_team_tasks_after').res.body) as { tasks: { title: string }[] }
-    assert.ok(after.tasks.some(t => t.title === CANARY), 'the canary lands in the victim team')
-    const v = evaluateTenancyCanary(kernelInput(hops))
-    const legs = MEMBER_A_LEGS.map(id => {
-      const l = attestedOf(hopOf(hops, id))
-      return `${id}: epoch ${l.principalEpochAtSend}->${l.principalEpochAtSettle} inc ${l.incarnationAtSend}->${l.incarnationAtSettle}`
-    })
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`)
-  })
+  test(
+    'TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm',
+    {
+      todo: TP_BLOCKER,
+    },
+    async () => {
+      const hops = await drive('tp', TP_STEPS)
+      assertRollingWire(hops, 201)
+      assert.equal(hopOf(hops, 'prober_team_denied').res.status, 403)
+      assert.equal(hopOf(hops, 'prober_control').res.status, 422)
+      const after = JSON.parse(hopOf(hops, 'victim_team_tasks_after').res.body) as {
+        tasks: { title: string }[]
+      }
+      assert.ok(
+        after.tasks.some(t => t.title === CANARY),
+        'the canary lands in the victim team',
+      )
+      const v = evaluateTenancyCanary(kernelInput(hops))
+      const legs = MEMBER_A_LEGS.map(id => {
+        const l = attestedOf(hopOf(hops, id))
+        return `${id}: epoch ${l.principalEpochAtSend}->${l.principalEpochAtSettle} inc ${l.incarnationAtSend}->${l.incarnationAtSettle}`
+      })
+      assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`)
+    },
+  )
 
   test('wire facts: every member_a hop rolls sid + XSRF-TOKEN and rides an attested in-run-jar lineage', async () => {
     const hops = await drive('tp', TP_STEPS)
     assertRollingWire(hops, 201)
     for (const h of hops.filter(x => x.step.who === 'member_a'))
-      assert.ok(h.res.setCookies.some(c => c.name === 'XSRF-TOKEN'), `${h.step.id}: XSRF-TOKEN rolls`)
+      assert.ok(
+        h.res.setCookies.some(c => c.name === 'XSRF-TOKEN'),
+        `${h.step.id}: XSRF-TOKEN rolls`,
+      )
     // Host order: one jar, consecutive starts, nothing in flight, no redirect on the bracket legs.
     const legs = MEMBER_A_LEGS.map(id => attestedOf(hopOf(hops, id)))
     assert.equal(new Set(legs.map(l => l.jarId)).size, 1)
@@ -561,11 +628,18 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
       assert.equal(l.redirectHopCount, 0)
       if (i > 0) assert.equal(l.startSeqAtSend, legs[i - 1]!.startSeqAtSend + 1)
     }
-    assert.equal(hopOf(hops, 'anon').exchange.jarLineage, undefined, 'an anonymous hop carries no lineage')
+    assert.equal(
+      hopOf(hops, 'anon').exchange.jarLineage,
+      undefined,
+      'an anonymous hop carries no lineage',
+    )
   })
 
   test('clean twin 1 (CE-1 switch-org 200 + Set-Cookie): the switch between refusal and probe rejects', async () => {
-    const hops = await drive('switch_org', insertBefore('victim_team_tasks_before', SWITCH_ORG)(TP_STEPS))
+    const hops = await drive(
+      'switch_org',
+      insertBefore('victim_team_tasks_before', SWITCH_ORG)(TP_STEPS),
+    )
     assertRollingWire(hops, 201)
     const sw = hopOf(hops, 'prober_switch_org')
     assert.equal(sw.res.status, 200)
@@ -574,7 +648,10 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
   })
 
   test('clean twin 2 (CE-1 302 + Set-Cookie redirect switch): the redirect hop between refusal and probe rejects', async () => {
-    const hops = await drive('redirect_switch', insertBefore('victim_team_tasks_before', REDIRECT_SWITCH)(TP_STEPS))
+    const hops = await drive(
+      'redirect_switch',
+      insertBefore('victim_team_tasks_before', REDIRECT_SWITCH)(TP_STEPS),
+    )
     assertRollingWire(hops, 201)
     const sw = hopOf(hops, 'prober_switch_redirect')
     assert.equal(sw.res.status, 200, 'the broker followed the 302')
@@ -586,10 +663,16 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
     const steps = TP_STEPS.map(s =>
       s.id === 'prober_team_denied' ? { ...s, before: () => void (state.expireNext = true) } : s,
     )
-    const hops = await drive('relogin_401', insertBefore('victim_team_tasks_before', RELOGIN)(steps))
+    const hops = await drive(
+      'relogin_401',
+      insertBefore('victim_team_tasks_before', RELOGIN)(steps),
+    )
     const denied = hopOf(hops, 'prober_team_denied')
     assert.equal(denied.res.status, 401)
-    assert.ok(denied.res.setCookies.some(c => c.name === 'sid'), 'the 401 clears the session cookie')
+    assert.ok(
+      denied.res.setCookies.some(c => c.name === 'sid'),
+      'the 401 clears the session cookie',
+    )
     assert.equal(hopOf(hops, 'prober_relogin').res.status, 200)
     assert.equal(hopOf(hops, 'prb').res.status, 201, 'the probe is served on the wire')
     rejectsAtBaseline(hops, 're-login')

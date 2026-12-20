@@ -124,7 +124,12 @@ class Browser {
       if (at > 0) this.#cookies.set(pair.slice(0, at), pair.slice(at + 1))
     }
     const rolled = this.#cookies.get('session') !== before
-    return { status: res.status, body: await res.text(), location: res.headers.get('location') ?? '', rolled }
+    return {
+      status: res.status,
+      body: await res.text(),
+      location: res.headers.get('location') ?? '',
+      rolled,
+    }
   }
 
   static async signIn(target: GauntletTarget, as: GauntletPrincipal): Promise<Browser> {
