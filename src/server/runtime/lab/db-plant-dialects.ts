@@ -79,7 +79,7 @@ const SQLITE_TEXT_LENGTH =
  */
 const SQLITE_FILL =
   "CASE WHEN p.dflt_value IS NOT NULL OR (p.pk > 0 AND upper(p.type) = 'INTEGER') THEN 'engine_filled' " +
-  'WHEN p."notnull" = 1 OR p.pk > 0 THEN \'required\' ELSE \'nullable\' END'
+  "WHEN p.\"notnull\" = 1 OR p.pk > 0 THEN 'required' ELSE 'nullable' END"
 
 const PG_BASE_TABLES =
   "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'"

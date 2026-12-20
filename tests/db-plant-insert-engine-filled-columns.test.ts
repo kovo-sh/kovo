@@ -62,7 +62,14 @@ const CATALOG = {
     { t: 'docs', c: 'title', ty: 'text', len: null, cls: 'text', fill: 'nullable' },
     { t: 'docs', c: 'title_upper', ty: 'text', len: null, cls: 'text', fill: 'engine_filled' },
     { t: 'docs', c: 'status', ty: 'USER-DEFINED', len: null, cls: 'enum', fill: 'engine_filled' },
-    { t: 'docs', c: 'created_at', ty: 'timestamp', len: null, cls: 'temporal', fill: 'engine_filled' },
+    {
+      t: 'docs',
+      c: 'created_at',
+      ty: 'timestamp',
+      len: null,
+      cls: 'temporal',
+      fill: 'engine_filled',
+    },
   ],
   primaryKeys: [
     { t: 'users', c: 'id', seq: 1 },
@@ -143,9 +150,7 @@ describe('DbPlant.insertOwned engine-filled columns', () => {
     for (const engineOwned of ['"title_upper"', '"status"', '"created_at"'])
       assert.ok(!insert.includes(engineOwned), `${engineOwned} named in ${insert}`)
     const db = new DatabaseSync(file)
-    const row = db
-      .prepare('SELECT * FROM docs WHERE CAST(id AS TEXT) = ?')
-      .get(out.canary.cell.pk)
+    const row = db.prepare('SELECT * FROM docs WHERE CAST(id AS TEXT) = ?').get(out.canary.cell.pk)
     db.close()
     assert.equal(row?.['body'], out.canary.plaintext)
     assert.equal(row?.['user_id'], 1)
