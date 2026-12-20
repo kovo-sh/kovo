@@ -1061,7 +1061,8 @@ function validateServerPageGate(p: ServerPageGatePremise, ctx: Ctx): DynamicChec
       memberPages,
       ctx.graph.exchanges.filter(peer),
     )
-  if (own && !direct && !viaForm && htmlFormScopes(ctx.v.responseText(own.fact) ?? '').length > 0)
+  const ownHtml = own ? ctx.v.responseText(own.fact) : null
+  if (own && !direct && !viaForm && ownHtml !== null && htmlFormScopes(ownHtml).length > 0)
     return no('page_gate_form_unbound', 'ownerPage form does not bind the probe')
   if (
     !own ||
