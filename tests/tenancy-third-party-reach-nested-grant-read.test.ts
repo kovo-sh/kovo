@@ -154,7 +154,9 @@ describe('FP controls: every handover, long id, mutation or identity tie still v
   })
 
   it('FP2: a long id, a mutation, a session cookie, a padded id or a verb tail keeps the hop', () => {
-    const long = permsRead('perms_long', 'admin_b', { path: '/api/v1/roles/9876543210/permissions' })
+    const long = permsRead('perms_long', 'admin_b', {
+      path: '/api/v1/roles/9876543210/permissions',
+    })
     vetoes('ten-digit role id', verdict([long]))
     const post = permsRead('perms_post', 'admin_b', {
       method: 'POST',
@@ -176,7 +178,9 @@ describe('FP controls: every handover, long id, mutation or identity tie still v
   it('FP: a cut or duplicate-key nested read fails closed', () => {
     const cut = permsRead('perms_cut', 'admin_b', { responseBody: '{"role":"aud' })
     vetoes('cut nested read', verdict([cut]))
-    const dup = permsRead('perms_dup', 'admin_b', { responseBody: '{"role":"auditor","role":"owner"}' })
+    const dup = permsRead('perms_dup', 'admin_b', {
+      responseBody: '{"role":"auditor","role":"owner"}',
+    })
     vetoes('duplicate-key nested read', verdict([dup]))
   })
 
