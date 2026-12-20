@@ -357,7 +357,7 @@ kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/me') })`,
 await kovo.diff({ probe: () => kovo.http('anonymous', 'POST /fixture-a/tickets', { json: { t: 'y' } }) })`,
       },
       {
-        spec: 'missing_authentication_read read | victimCanary +anon | victimSetup > probe ? control',
+        spec: 'missing_authentication_read read | victimCanary +anon +anonprobe | victimSetup > probe ? control',
         personas: 'cross_tenant',
         ex: `${TENANCY_SEED}
 await kovo.http('anonymous', 'POST /fixture-a/items', { json: { name: 'x' } })

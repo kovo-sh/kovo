@@ -17,8 +17,9 @@
  *   - `none`: anything else (no diff, a failed round, a same-persona diff, a non-`2xx` control, any other status).
  *
  * A registry mode fits a match iff (all read from `ORACLE_SPEC_REGISTRY`, never a name or wordlist): its persona
- * pairing is relational (not `any`) and witnessed by the two arms' attested personas; it needs no worker-supplied
- * host witness or settlement param; every required role is bound and every bound slot is a declared role (registry
+ * pairing is relational (not `any`) and witnessed by the two arms' attested personas; its `probe` may be an attested
+ * persona (a `+anonprobe` mode judges only an anonymous probe); it needs no worker-supplied host witness or settlement
+ * param; every required role is bound and every bound slot is a declared role (registry
  * synonyms included); every required mint was carried by a bound arm and every carried premise mint is required.
  */
 import type {
@@ -96,6 +97,8 @@ function modeFits(
   pairings: ReadonlySet<string>,
 ): boolean {
   if (mode.personas === 'any' || !pairings.has(mode.personas)) return false
+  // A match's probe is always an attested persona: a mode judging only an anonymous probe never fits it.
+  if (mode.probePrincipal === 'anonymous') return false
   if (mode.requiresHostWitness || mode.requiredParams.length > 0) return false
   const declared = [...mode.requiredRoles, ...mode.optionalRoles]
   if (!mode.requiredRoles.every(role => slots.some(s => slotFits(mode, role, s)))) return false
