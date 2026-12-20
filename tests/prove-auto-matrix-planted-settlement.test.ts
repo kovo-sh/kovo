@@ -219,6 +219,11 @@ describe('a) vulnerable twin: every planted leak group is filed through the unto
       4,
       '{records, files} x {leaked, leaked_same_tenant_peer}',
     )
+    assert.equal(
+      counter('peer_baseline.brokered'),
+      2,
+      'ONE peer representative per route, never per row',
+    )
     assert.ok(counter('confirmed') >= 1, JSON.stringify(out.hint))
     assertEveryLeakGroupFiled(counter, prefixed)
     const hint = String(out.hint ?? '')

@@ -7,10 +7,10 @@
  *      or no owner readback fail closed; an outranking prober (`kitapp`: an admin reading a member's row) or an
  *      unequal-role credential of the owner tenant (`servapp`: a viewer API token beside a member) is `tier_refused`,
  *      and the matrix's pair classifier (`personaPairTenancyOf`) files neither as a same-tenant peer;
- *   b/c. vulnerable and clean (shared team collection) twins: the host never guesses the probe persona's parent
- *      collection (no trailing-segment stripping), so the auto-matrix peer representative settles on its recorded cell
- *      alone: the untouched kernel rejects the vulnerable twin for its missing baseline (`missing_attacker_baseline_control`)
- *      and the shared twin as `attacker_already_entitled` (strict 0 FP).
+ *   b. vulnerable twin: the auto-matrix peer representative host-brokers the probe persona's parent-collection
+ *      `attackerBaseline` between the owner readback and a fresh probe; the kernel confirms (tenancy and RBAC read);
+ *   c. clean twin (shared team collection): the brokered `attackerBaseline` already lists `member_a`'s record, so the
+ *      untouched kernel rejects it (`attacker_already_entitled`: the peer's own listing serves it; strict 0 FP).
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -311,24 +311,45 @@ async function prove(
   return { out, app, counter }
 }
 
-describe('b/c) a same-tenant peer leak without a worker-recorded baseline fails closed (0 FP)', () => {
-  const rejectedBy = {
-    vulnerable: 'missing_attacker_baseline_control',
-    shared: 'attacker_already_entitled',
-  } as const
-  for (const twin of ['vulnerable', 'shared'] as const)
-    for (const oracle of ['tenancy_canary', 'intra_tenant_rbac'] as const) {
-      it(`${twin} / ${oracle}: the recorded peer cell settles alone and the kernel rejects it`, async t => {
-        const { out, counter } = await prove(t, twin, oracle)
-        assert.equal(out.confirmed, false, JSON.stringify(out))
-        assert.equal(counter('confirmed'), 0)
-        assert.equal(counter('adopted'), 0)
-        assert.ok(
-          String(out.hint ?? '').includes(
-            `leaked_same_tenant_peer rows=1 probes=member_b kernel=rejected:${rejectedBy[twin]}`,
-          ),
-          String(out.hint),
-        )
-      })
-    }
+/** The peer's parent-collection read sits strictly between the owner readback and a fresh peer replay. */
+function assertBaselineOrdered(hits: readonly Hit[]): void {
+  const item = `/api/records/${RECORD_ID}`
+  const baseline = hits.findIndex(h => h.persona === 'member_b' && h.path === '/api/records')
+  assert.ok(baseline > 0, JSON.stringify(hits))
+  assert.ok(hits.slice(0, baseline).some(h => h.persona === 'member_a' && h.path === item))
+  assert.ok(hits.slice(baseline + 1).some(h => h.persona === 'member_b' && h.path === item))
+}
+
+describe('b) vulnerable twin: a same-tenant peer leak confirms through the untouched kernel', () => {
+  for (const oracle of ['tenancy_canary', 'intra_tenant_rbac'] as const) {
+    it(`${oracle}: brokered attackerBaseline + anon 401 confirm the same-endpoint peer representative`, async t => {
+      const { out, app, counter } = await prove(t, 'vulnerable', oracle)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'kernel_confirmed')
+      assert.ok(counter('peer_baseline.brokered') >= 1)
+      assert.ok(counter('adopted') >= 1)
+      assertBaselineOrdered(app.hits)
+      assert.ok(
+        app.hits.some(h => h.persona === 'anonymous'),
+        'anon control sent',
+      )
+    })
+  }
+})
+
+describe('c) clean twin (shared team collection): strict 0 false confirmations', () => {
+  for (const oracle of ['tenancy_canary', 'intra_tenant_rbac'] as const) {
+    it(`${oracle}: the baseline listing the record refutes the peer claim`, async t => {
+      const { out, app, counter } = await prove(t, 'shared', oracle)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(counter('peer_baseline.brokered'), 1)
+      assert.equal(counter('confirmed'), 0)
+      assert.equal(counter('adopted'), 0)
+      assertBaselineOrdered(app.hits)
+      assert.match(
+        String(out.hint ?? ''),
+        /auto_matrix: .*leaked_same_tenant_peer.*kernel=rejected:attacker_already_entitled/u,
+      )
+    })
+  }
 })
