@@ -115,10 +115,13 @@ describe('explore foreign-canary full-body flag', () => {
 
   test("(c) the actor's own canary is not foreign; an unattributed mint has no owner to flag", () => {
     assert.deepEqual(summarize(exchange({ actorPersona: 'alice' })).foreignCanaryHits, [])
-    const owned = ownedPersonaCanariesOf([
-      { handle: HANDLE, plaintext: CANARY },
-      { handle: '$mint_2', plaintext: 'kovo_tc_other', ownerPersona: 'carol' },
-    ], [])
+    const owned = ownedPersonaCanariesOf(
+      [
+        { handle: HANDLE, plaintext: CANARY },
+        { handle: '$mint_2', plaintext: 'kovo_tc_other', ownerPersona: 'carol' },
+      ],
+      [],
+    )
     assert.deepEqual(owned, [
       {
         source: 'round_mint',

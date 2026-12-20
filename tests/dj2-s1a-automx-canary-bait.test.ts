@@ -295,7 +295,10 @@ describe('canary reader rank', () => {
       ],
     })
     const kinds = board.map(a => a.kind)
-    assert.ok(renderWireAnomaly(board[0]!).startsWith('[wire_fact vertical_canary] GET'), String(kinds))
+    assert.ok(
+      renderWireAnomaly(board[0]!).startsWith('[wire_fact vertical_canary] GET'),
+      String(kinds),
+    )
     assert.deepEqual(kinds, ['vertical_canary'])
   })
 })

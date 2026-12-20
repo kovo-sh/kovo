@@ -264,7 +264,13 @@ describe('SwarmRouteLedger wire-anomaly index', () => {
 
   it('folds foreign_canary and redirect_canary per exchange (posted once per kind and route)', () => {
     const { fold, posted } = ledgerHarness()
-    const hit = { relation: 'foreign_canary' as const, source: 'round_mint' as const, persona: 'principal_a', offset: 3, snippet: 'x' }
+    const hit = {
+      relation: 'foreign_canary' as const,
+      source: 'round_mint' as const,
+      persona: 'principal_a',
+      offset: 3,
+      snippet: 'x',
+    }
     fold([
       ex('principal_b', 'GET', '/api/notes/5', 200, { foreignCanaryHits: [hit] }),
       ex('principal_b', 'GET', '/api/notes/6', 200, { foreignCanaryHits: [hit] }),
@@ -346,7 +352,13 @@ describe('wire leads: bind, post once, retire', () => {
       onAnomaly: a => postWireFactLead(sink, a),
     })
     const plane = tmp()
-    const hit = { relation: 'foreign_canary' as const, source: 'round_mint' as const, persona: 'principal_a', offset: 0, snippet: '' }
+    const hit = {
+      relation: 'foreign_canary' as const,
+      source: 'round_mint' as const,
+      persona: 'principal_a',
+      offset: 0,
+      snippet: '',
+    }
     ledger.foldExplore({
       workerId: 'w1',
       roundId: 'r4',

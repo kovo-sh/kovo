@@ -114,7 +114,8 @@ function rankedReadersOf(
   for (const p of personas) {
     const rank = declaredPersonaRank(p)
     if (rank === null || owners.has(readerIdOf(p.id))) continue
-    if (rank > band.max && declaredPersonaPrivilege(p) === 'privileged') outrankedBy.add(readerIdOf(p.id))
+    if (rank > band.max && declaredPersonaPrivilege(p) === 'privileged')
+      outrankedBy.add(readerIdOf(p.id))
     if (rank < band.min) subordinates.add(readerIdOf(p.id))
   }
   return { outrankedBy, subordinates }
