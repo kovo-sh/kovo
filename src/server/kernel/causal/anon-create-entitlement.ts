@@ -55,6 +55,10 @@ import {
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import {
+  carriesSession,
+  sendsCustodyCookie,
+} from '../support/missing-authentication-cookie-plane.ts'
+import {
   anonymousCarriers,
   type AnonCarrierEntry,
   type AnonCarrierRules,
@@ -167,7 +171,8 @@ const {
   requestBodyText,
 } = missingAuthLifecycle({
   anonymousHandle: isAnonymousHandle,
-  credentialless: e => isCredentiallessEntry(e as CredentiallessEntry),
+  // ABN R8: a custody cookie atom (live seam, `Cookie` stripped) is credential-free only as a proven anonymous session.
+  credentialless: e => isCredentiallessEntry(e as CredentiallessEntry) && !sendsCustodyCookie(e),
   transportHeaderName: name => TRANSPORT_HEADERS.has(name),
   responseJson: parsedJson,
   bodyFields: stepBodyFields,
@@ -223,10 +228,6 @@ function requestText(step: ImpactStep): string {
     requestBodyText(step),
     req !== undefined ? JSON.stringify(req) : '',
   ].join('\n')
-}
-
-function headerNames(headers: Record<string, string> | null | undefined): Set<string> {
-  return new Set(Object.keys(headers ?? {}).map(k => k.trim().toLowerCase()))
 }
 
 function isAuthenticated(entry: AnonCreateEntry, anon: AnonymousCarriers): boolean {
@@ -625,11 +626,9 @@ export function assessMissingAuthenticationDifferential(
     )
   }
   // D4: a sent or re-issued anonymous session must be witnessed still anonymous after the probe, on the guard request.
-  const session = ['cookie', 'set-cookie'].some((h, i) =>
-    headerNames(i ? probe.step.responseHeaders : probe.step.requestHeaders).has(h),
-  )
+  // ABN R8: on either cookie plane (the live seam's custody atoms and `minted` transitions included).
   if (
-    session &&
+    carriesSession(probe) &&
     !anon.sessionStaysAnonymous(probe, guard, a => authed2xx(anon)(a) && wireAuthed(a))
   )
     return reject(

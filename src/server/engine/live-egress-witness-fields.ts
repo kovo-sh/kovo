@@ -9,6 +9,7 @@ import { hostWireAuthCustodyOf } from '../boundary/transport/wire-auth-atoms.ts'
 import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { HostExchangeFact, HostExchangeFactInput } from '../host-fact-log.ts'
+import { personaHopWireProvenance } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
 import {
   credentialCustodySnapshotOf,
@@ -72,6 +73,7 @@ export function factActorWitnessOf(
   | 'csrfWireBinding'
 > {
   const provenance = usePersona ? (res.wireCredentialProvenance ?? null) : null
+  const stamped = personaHopWireProvenance(usePersona, res.wireCredentialProvenance)
   return {
     ...(res.wireAuth ? { wireAuthCustody: hostWireAuthCustodyOf(res.wireAuth, provenance) } : {}),
     // ABN R6: the binder's pre-redaction CSRF wire binding rides every hop it bound (persona or anonymous jar).
@@ -80,9 +82,7 @@ export function factActorWitnessOf(
     actorTenant: pRec?.tenantRef ?? null,
     actorPrivilege: pRec?.privilege ?? null,
     // Kernels prove auth-dependence from the broker-attested wire credentials of a persona hop.
-    ...(usePersona && res.wireCredentialProvenance?.authenticated
-      ? { wireCredentialProvenance: res.wireCredentialProvenance }
-      : {}),
+    ...(stamped ? { wireCredentialProvenance: stamped } : {}),
   }
 }
 

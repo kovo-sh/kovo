@@ -2008,7 +2008,11 @@ export class HostFactLog {
         arm: meta?.arm || undefined,
         evidenceRole: meta?.evidenceRole || undefined,
         sessionId: request.session || undefined,
-        wireCredentialProvenance: exchange.wireCredentialProvenance,
+        // ABN R8: one stamp rule with the live seam (`factActorWitnessOf`): a persona hop's provenance only.
+        wireCredentialProvenance: Ports.personaHopWireProvenance(
+          Boolean(request.persona),
+          exchange.wireCredentialProvenance,
+        ),
         secretMatches: exchange.secretMatches?.length
           ? exchange.secretMatches.slice(0, 16).map(m => m.sha256Prefix)
           : undefined,

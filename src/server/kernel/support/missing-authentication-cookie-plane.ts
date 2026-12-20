@@ -121,6 +121,30 @@ export function cookieViewOf(e: Entry): CookieView | null {
 }
 
 /**
+ * ABN R8: `e` sends a cookie on the broker custody plane (an outgoing custody cookie atom). The live egress strips the
+ * broker-injected `Cookie`, so the shared credentialless predicate cannot see it: such an exchange is credential-free
+ * only as a proven anonymous session (rules 1-5), exactly as a recorded `Cookie` header is on the retest seam.
+ */
+export const sendsCustodyCookie = (e: Entry): boolean => (cookieAtoms(e)?.length ?? 0) > 0
+
+/**
+ * ABN R8: Rule 8 must witness `e`'s post-exchange session: it sends or is served a cookie on either plane (a recorded
+ * `Cookie` / `Set-Cookie` header, a custody cookie atom or any custody `Set-Cookie` transition), or its cookie view is
+ * unreadable (malformed, or the two planes disagree: fail closed).
+ */
+export function carriesSession(e: Entry): boolean {
+  const view = cookieViewOf(e)
+  return (
+    !view ||
+    view.pairs.length > 0 ||
+    headerValues(e.step.requestHeaders, 'cookie').length > 0 ||
+    headerValues(e.step.responseHeaders, 'set-cookie').length > 0 ||
+    sendsCustodyCookie(e) ||
+    (e.wireAuthCustody?.setCookieTransitions.length ?? 0) > 0
+  )
+}
+
+/**
  * The cookie value `v` (plaintext on `plane: 'plain'`, an HMAC on `plane: 'atoms'`) may ride on the request of `e`,
  * whose joined request plane is `text` (null = unobserved, may carry anything). A plaintext value may ride on any
  * custody cookie the `Cookie` header no longer shows; an HMAC may ride on any request without custody atoms.
