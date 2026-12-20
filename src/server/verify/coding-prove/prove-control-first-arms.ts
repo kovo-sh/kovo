@@ -44,7 +44,7 @@ import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
+import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { anonDeleteControlArm, anonReplayBodyOf, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
@@ -141,7 +141,7 @@ export async function brokerControlFirstWriteArms(
   const peer =
     ownerTenant === null || proberTenant === null
       ? null
-      : thirdTenantPeerOf(core.personaMap, ownerTenant, proberTenant)
+      : thirdTenantPeerOf(core.personaMap, ownerTenant, proberTenant, hop.persona)
   // The peer's form render (a safe read) precedes every control, so the controls stay adjacent to the probe.
   const peerArm: CausalArm | null =
     peer === null
@@ -149,7 +149,13 @@ export async function brokerControlFirstWriteArms(
       : await peerControlArm(
           state,
           hop,
-          { peer, headers, operationKey: decoded.operationKey, demandKey },
+          {
+            peer,
+            peerCredential: credentialFingerprintOf(core, peer),
+            headers,
+            operationKey: decoded.operationKey,
+            demandKey,
+          },
           dispatch.round,
           onCounter,
         )
@@ -228,6 +234,8 @@ export async function peerControlArm(
   hop: PreProbeHop,
   input: {
     readonly peer: string
+    /** The peer's host-custodied credential fingerprint (`credentialFingerprintOf`; `null` = none attested). */
+    readonly peerCredential: string | null
     readonly headers: RawCallerHeaders
     readonly operationKey: string
     readonly demandKey: string
@@ -235,7 +243,7 @@ export async function peerControlArm(
   dispatch: ArmDispatch<CausalArm>,
   onCounter: CounterSink,
 ): Promise<CausalArm | null> {
-  const { peer, headers, operationKey, demandKey } = input
+  const { peer, peerCredential, headers, operationKey, demandKey } = input
   const method = hop.method.toUpperCase()
   const plane = preProbeForgeryPlanePort(state, hop, demandKey, dispatch, onCounter)
   // A structured (multipart / base64) body is replayed as such; only text / header carriers are re-armed.
@@ -246,7 +254,11 @@ export async function peerControlArm(
     onCounter,
   )
   const req = { method, origin: hop.resolvedUrl.origin, operationKey }
-  const armed = await armPeerForgeryPlane(plane, { ...req, headers, body }, peer)
+  const armed = await armPeerForgeryPlane(
+    plane,
+    { ...req, headers, body },
+    { persona: peer, credential: peerCredential },
+  )
   if (armed.custody.kind === 'unattested') {
     onCounter(`coding_prove.control_first.peer_unarmed.${armed.custody.reason}`)
     return null

@@ -17,6 +17,10 @@
  *   target saw a placeholder, not the peer's token, so its refusal may be the anti-forgery plane.
  * - `session_capability`: the probe presents no placeholder (the plane, if any, rides the session itself), and the
  *   round holds the peer's own host-recorded 2xx exchange of the probe's exact method + decoded operation on its origin.
+ *   The peer's own exchange is the kernel's principal axis: recorded as the peer persona, or carrying the peer's
+ *   host-custodied credential fingerprint (a stateless vault-sent header credential, e.g. HTTP `Basic`, is the same
+ *   principal whatever label the hop rode). A forged / script-supplied header binds no fingerprint of the peer, and a
+ *   cross-persona hop carries its own, so neither is ever the peer's self-success.
  * - `unattested`: either premise is missing; the control is replayed verbatim (the kernel judges it, fail closed).
  * No `Referer` is read and no token name is classified: carriers are located by the broker's attestation alone.
  */
@@ -43,6 +47,12 @@ export type ForgeryPlaneCustody =
   | { readonly kind: 'form_submission' }
   | { readonly kind: 'session_capability' }
   | { readonly kind: 'unattested'; readonly reason: ForgeryPlaneMiss }
+
+/** The peer a control is armed for: its persona and host-custodied credential fingerprint (`null` = none attested). */
+export interface ForgeryPlanePeer {
+  readonly persona: string
+  readonly credential: string | null
+}
 
 /** The probe request a peer control replays (credentials already stripped by the caller). */
 export interface ForgeryPlaneRequest {
@@ -158,7 +168,7 @@ const verbatim = (req: ForgeryPlaneRequest, reason: ForgeryPlaneMiss): PeerForge
 async function armFormSubmission(
   port: ForgeryPlanePort,
   req: ForgeryPlaneRequest,
-  peer: string,
+  peer: ForgeryPlanePeer,
   presented: readonly string[],
 ): Promise<PeerForgeryPlaneArming> {
   const form = port.recorded.findLast(
@@ -170,21 +180,26 @@ async function armFormSubmission(
       presented.some(p => e.responseBody.includes(p)),
   )
   if (form === undefined) return verbatim(req, 'form_render_unattested')
-  const render = await port.render(peer, `${form.origin}${form.pathAndQuery}`)
+  const render = await port.render(peer.persona, `${form.origin}${form.pathAndQuery}`)
   if (render.kind === 'failed') return verbatim(req, 'peer_render_failed')
   const swap = formSwapOf(presented, render.exchange)
   if (swap.kind === 'miss') return verbatim(req, swap.reason)
   return { custody: { kind: 'form_submission' }, ...swapped(req, swap.swaps) }
 }
 
+/** The peer's own exchange: recorded as the peer, or on the peer's host-custodied credential fingerprint. */
+const isPeerOwn = (e: RecordedProveExchange, peer: ForgeryPlanePeer): boolean =>
+  e.actorPersona === peer.persona ||
+  (peer.credential !== null && e.credentialFingerprint === peer.credential)
+
 function armSessionCapability(
   port: ForgeryPlanePort,
   req: ForgeryPlaneRequest,
-  peer: string,
+  peer: ForgeryPlanePeer,
 ): PeerForgeryPlaneArming {
   const self = port.recorded.findLast(
     e =>
-      e.actorPersona === peer &&
+      isPeerOwn(e, peer) &&
       e.method.toUpperCase() === req.method.toUpperCase() &&
       e.origin === req.origin &&
       isHttp2xx(e.status) &&
@@ -220,7 +235,7 @@ export function settlePeerHopCustody(
 export async function armPeerForgeryPlane(
   port: ForgeryPlanePort,
   req: ForgeryPlaneRequest,
-  peer: string,
+  peer: ForgeryPlanePeer,
 ): Promise<PeerForgeryPlaneArming> {
   const presented = presentedPlaceholders(req)
   const armed =

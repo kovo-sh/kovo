@@ -23,7 +23,11 @@ import {
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../persona-aliases.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ForeignPeerReplayPort } from '../prove-causal-arm-broker.ts'
-import type { CodingProvePersonaInfo, ProveHostCore } from '../prove-host-core.ts'
+import {
+  credentialFingerprintOf,
+  type CodingProvePersonaInfo,
+  type ProveHostCore,
+} from '../prove-host-core.ts'
 import { dispatchExchange } from '../prove-host-dispatch.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { decodedRequestOf } from '../prove-request-targets.ts'
@@ -66,17 +70,31 @@ export function liveTenantOf(personaMap: PeerCustodyMap, persona: string): strin
   return info.tenant === null || info.tenant === '' ? null : info.tenant
 }
 
-/** The lexicographically first live persona of a tenant that is neither `ownerTenant` nor `proberTenant`. */
+/** The host-custodied role of a configured persona (`null`: none declared, or not configured). */
+const custodiedRoleOf = (personaMap: PeerCustodyMap, persona: string): string | null =>
+  (personaMap.get(persona) ?? personaMap.get(canonicalPersonaId(persona)))?.role ?? null
+
+/**
+ * The third-tenant peer: a live persona of a tenant that is neither `ownerTenant` nor `proberTenant`, preferring one
+ * whose host-custodied role EQUALS the prober's (an equal-rank isolated peer: tenancy is the only axis the control
+ * varies, so a higher-ranked peer's grant never stands in for the outsider), then lexicographically first. Role values
+ * are compared for equality only, never classified by name.
+ */
 export function thirdTenantPeerOf(
   personaMap: PeerCustodyMap,
   ownerTenant: string,
   proberTenant: string,
+  prober: string,
 ): string | null {
   const isThird = (id: string): boolean => {
     const tenant = liveTenantOf(personaMap, id)
     return tenant !== null && tenant !== ownerTenant && tenant !== proberTenant
   }
-  return [...personaMap.keys()].filter(isThird).sort()[0] ?? null
+  const proberRole = custodiedRoleOf(personaMap, prober)
+  const equalRank = (id: string): number =>
+    proberRole !== null && custodiedRoleOf(personaMap, id) === proberRole ? 0 : 1
+  const peers = [...personaMap.keys()].filter(isThird).sort()
+  return peers.sort((a, b) => equalRank(a) - equalRank(b))[0] ?? null
 }
 
 /** The round's owner read anchor: its persona and latest replayable `beforeRead` (else why none is held). */
@@ -187,7 +205,7 @@ export function foreignPeerReplayPort(
         : await armPeerForgeryPlane(
             plane,
             { method, origin: probe.origin, operationKey, headers, body },
-            persona,
+            { persona, credential: credentialFingerprintOf(core, persona) },
           )
       const armed = plan === null ? { headers, body } : attestedPeerArming(plan, onCounter)
       const sent = await dispatchExchange(core, state, persona, {
