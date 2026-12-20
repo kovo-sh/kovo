@@ -754,12 +754,11 @@ function hopVeto(
     const ids = { issuer: issuer.exchangeId, hop: hop.exchangeId }
     if (tokens === null) return { kind: 'blind_hop', ...ids }
     const hay = run.hay(issuer)
-    // W1.9: the issuer's own request arguments issue handle-shaped values only (never a field name).
+    // W1.9: the issuer's own request arguments issue handle-shaped values only (never a field name). R4: a presented
+    // value ties issuer values AND keys whatever its lexical shape (a code an issuer serves only as a JSON object key
+    // may have been handed over); only a presented field name (`asKey`) matches issuer values alone.
     const issues = (t: Presented): boolean =>
-      occursHandle(
-        t.token,
-        t.asKey || !isHandleShaped(t.token) ? hay.issuedValues : hay.issuedAll,
-      ) ||
+      occursHandle(t.token, t.asKey ? hay.issuedValues : hay.issuedAll) ||
       (!t.asKey && isHandleShaped(t.token) && occursHandle(t.token, hay.args))
     const matched = (hay.blind ? tokens : tokens.filter(issues)).filter(
       t => (!denial || isHandleShaped(t.token)) && !discharged(t, issuer),
