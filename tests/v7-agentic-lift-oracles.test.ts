@@ -175,7 +175,8 @@ test('Seam 1: auth_bypass & jwt_forgery ProofReceipts confirm valid bypasses and
     ],
   })
   assert.equal(statusOnlyVerdict.confirmed, false)
-  assert.match(statusOnlyVerdict.reason, /boilerplate|structured private/i)
+  // A bare prose-only 2xx read is an untyped `error` (R3-05 veto monotonicity), so the probe never even succeeds.
+  assert.match(statusOnlyVerdict.reason, /boilerplate|structured private|no probe exchange succeeded/i)
 
   // 1e. Fail-closed NEGATIVE: empty body rejected
   const emptyBodyVerdict = verifyReceipt(jwtReceipt, {
