@@ -19,6 +19,11 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../core/json/wire-json.ts'
 import type { RevocationKind } from '../../kernel/oracles/temporal-revocation.ts'
 import { HANDSHAKE_HOP_ROLE } from './prove-handshake-ledger.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -200,13 +205,22 @@ export function personaProvenanceOf(
   }
 }
 
-/** Every scalar (string, finite number) of a parsed JSON body, as text. */
-function jsonScalarsOf(json: unknown, out: Set<string> = new Set()): Set<string> {
-  if (typeof json === 'string') out.add(json)
-  else if (typeof json === 'number' && Number.isFinite(json)) out.add(String(json))
-  else if (Array.isArray(json)) for (const v of json) jsonScalarsOf(v, out)
-  else if (json !== null && typeof json === 'object')
-    for (const v of Object.values(json)) jsonScalarsOf(v, out)
+/**
+ * Every string / number leaf of a response body as it crossed the wire (`spelledJsonReading`: a number keeps its wire
+ * numeral, never a lossy double). A body that is not one complete, duplicate-free JSON document yields none.
+ */
+function wireScalarsOf(body: string): Set<string> {
+  const out = new Set<string>()
+  const wj = parseWireJsonText(body)
+  if (wj.kind !== 'unique') return out
+  const walk = (node: unknown): void => {
+    if (typeof node === 'string') {
+      const leaf = readSpelledLeaf(node)
+      if (leaf !== null) out.add(leaf.spelling)
+    } else if (Array.isArray(node)) for (const v of node) walk(v)
+    else if (node !== null && typeof node === 'object') for (const v of Object.values(node)) walk(v)
+  }
+  walk(spelledJsonReading(wj))
   return out
 }
 
@@ -238,7 +252,7 @@ function revocationNamesRoundMintedId(
     if (e.seq >= horizon) break
     const request = `${e.pathAndQuery}\n${e.requestBody ?? ''}`
     if (committedScriptWrite(e))
-      for (const value of jsonScalarsOf(e.responseJson))
+      for (const value of wireScalarsOf(e.responseBody))
         if (named.has(value) && !seen.has(value) && !request.includes(value)) return true
     for (const value of named)
       if (request.includes(value) || e.responseBody.includes(value)) seen.add(value)
