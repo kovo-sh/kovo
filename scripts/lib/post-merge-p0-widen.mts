@@ -25,8 +25,9 @@
  * Failed attempt (spent, retryable): an attempt that wrote a worker RESULT but whose dispatcher exited non-zero (a
  * committed fix whose pre-enqueue gate or merge failed) ledgers `p0_attempt_failed { pid, exit, signature }` and logs
  * `POST_MERGE_P0_ATTEMPT_FAILED`: it spends one attempt of the retry streak (post-merge-p0-retry-schedule.mts backoff +
- * bound). Committing is not progress when the gate failed: such an attempt still gets its widened retry when the
- * worker asked for one. A failed attempt whose signature (`p0FailureSignature`: the last PRE_ENQUEUE_FAIL's failing
+ * bound). A fix the train already `landed` is terminal progress whatever its dispatcher exit: it never fails, widens,
+ * or retries (the ledger close follows). An unlanded commit is not progress when the gate failed: such an attempt
+ * still gets its widened retry when the worker asked for one. A failed attempt whose signature (`p0FailureSignature`: the last PRE_ENQUEUE_FAIL's failing
  * files + first assertion line) repeats the streak's previous failed attempt stops automatic retry: `p0_needs_owner`
  * + POST_MERGE_P0_UNOWNED (repeat-signature reason), once. A kernel-lane infra stall (`isKernelLaneInfraStall` on the
  * attempt's own verdict) never spends an attempt: nothing is ledgered.
@@ -260,8 +261,9 @@ interface P0AttemptEnd {
 }
 
 /**
- * Decide the single widened retry after the first attempt. A commit is progress only when the dispatcher exited 0: a
- * committed attempt whose gate failed may still widen on request, else it is `gate-failed` (never `needs_owner`).
+ * Decide the single widened retry after the first attempt. A fix the train already landed is terminal progress whatever
+ * the dispatcher's exit (the ledger close follows). An unlanded commit is progress only when the dispatcher exited 0:
+ * a committed attempt whose gate failed may still widen on request, else it is `gate-failed` (never `needs_owner`).
  */
 export async function decideP0Widen(
   attempt: P0Attempt,
@@ -269,7 +271,9 @@ export async function decideP0Widen(
   claimants: P0Claimants,
 ): Promise<P0WidenDecision> {
   const { repo, id, env } = attempt
-  const didCommit = committed(await p0BranchProgress(repo, p0Stream(id), env))
+  const progress = await p0BranchProgress(repo, p0Stream(id), env)
+  if (progress.kind === 'landed') return { kind: 'progressed' }
+  const didCommit = committed(progress)
   if (didCommit && end.exit === 0) return { kind: 'progressed' }
   const d = await widenPlanFor(attempt, end.text, claimants)
   switch (d.kind) {
@@ -486,7 +490,8 @@ export async function superviseP0Attempts(
     return second.code
   }
   if (committed(progress)) {
-    if (second.code !== 0) attemptFailed(stream, second.code, secondAt)
+    // A landed fix is terminal progress whatever the exit; only an unlanded commit's non-zero exit spends an attempt.
+    if (progress.kind === 'unlanded' && second.code !== 0) attemptFailed(stream, second.code, secondAt)
     return second.code
   }
   let result: JobResult
