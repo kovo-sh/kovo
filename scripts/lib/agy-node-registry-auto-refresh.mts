@@ -106,7 +106,9 @@ function releaseLock(path: string, body: string): void {
     if (readFileSync(path, 'utf8') === body) rmSync(path, { force: true })
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
-    process.stderr.write(`[agy-node-registry] refresh lock release failed: ${(err as Error).message}\n`)
+    process.stderr.write(
+      `[agy-node-registry] refresh lock release failed: ${(err as Error).message}\n`,
+    )
   }
 }
 
