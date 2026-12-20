@@ -10,9 +10,10 @@
  *   same-tenant authorized controls never promote). `runDepthZeroBrowserBootstrap` is its depth-0 landing-visit lane.
  * - `renderNewestWithinBytes`: bounded renderer for run-scoped logs replayed into fresh session opening turns.
  * - `CODING_SWARM_PROOF_API_PREAMBLE` (`SCRIPT_API_CORE`): the ONE engine-neutral script API contract every swarm
- *   system prompt embeds (<~500 tokens: oracle lines rendered from the host oracle manifest `describeOracles()`,
- *   member names from `SDK_SURFACE_SPEC`, everything else read on demand from the generated `kovo.d.ts`; never a
- *   copied table); `codingSwarmProofApiPreamble` appends the `kovo-run` verdict-channel section.
+ *   system prompt embeds (<~500 tokens: the universal `kovo.prove` marker, member names and witness kinds from
+ *   `SDK_SURFACE_SPEC`; the oracle catalog, signatures and recipes are read on demand from
+ *   `kovo-run --help` and the generated `kovo.d.ts`; never a copied table); `codingSwarmProofApiPreamble` appends the
+ *   `kovo-run` verdict-channel section.
  * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
  */
 import { createHash } from 'node:crypto'
@@ -35,15 +36,12 @@ import {
 } from './host-signin-seed-read.ts'
 import { floorAutoMatrixConfirmationsOf } from './host-confirmation-boarding.ts'
 import { foldPersonaSend, type PersonaStatusCount } from './persona-auth-401-rate.ts'
-import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { bootPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
 import type { PersonaCustodyPolicy } from '../../../domain/persona.ts'
 import {
-  describeOracles,
   resolveOracleRoute,
   routeSettlesNonAuthz,
-  type ProveOracleDescriptor,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { SDK_SURFACE_SPEC } from '../../verify/coding-prove/sdk-surface-spec.ts'
 
@@ -720,36 +718,15 @@ export function renderNewestWithinBytes(
 // Proof-script API contract (shared by every coding-swarm challenger)
 // ---------------------------------------------------------------------------------------------------------------
 
-/**
- * One menu line per canonical host route, rendered from the ONE oracle manifest (`describeOracles()`):
- * `name (aliases): modes`, where aliases are the other accepted `--prove` names (sub-oracles for `protocol_state`;
- * `*` marks an alias that is also a `--mode`) and modes are the remaining catalog dialect modes (else the default
- * mode). Mints, roles, notes and dialect ids live in the generated `kovo.d.ts`; a registry route is advertised here
- * with zero prompt edits.
- */
-function scriptOracleLine(r: ProveOracleDescriptor): string {
-  const modes = new Set([...r.dialects.map(d => d.mode), ...(r.defaultMode ? [r.defaultMode] : [])])
-  const aka = r.aliases.map(a => (modes.has(a) ? `${a}*` : a))
-  const rest = [...modes].filter(m => !r.aliases.includes(m))
-  return `  ${r.canonical}${aka.length > 0 ? ` (${aka.join(' ')})` : ''}${rest.length > 0 ? `: ${rest.join(' ')}` : ''}`
-}
-
-const SCRIPT_ORACLE_LINES = [
-  ...describeOracles().map(scriptOracleLine),
-  ...ORACLE_SPEC_REGISTRY.flatMap(s =>
-    s.kind === 'v8_family'
-      ? [`  ${s.canonicalName}${s.modes.map((m, i) => `${i ? ' ' : ': '}${m.mode}`).join('')}`]
-      : [],
-  ),
-].join('\n')
 /** Every `kovo.*` sandbox member (`SDK_SURFACE_SPEC`, pinned to the runtime by the kovo.d.ts contract test). */
 const SCRIPT_MEMBERS_LINE = `kovo members: ${Object.keys(SDK_SURFACE_SPEC.members).join(' ')}`
 
 /**
  * `SCRIPT_API_CORE`: the engine-neutral, run-constant proof-script API contract (byte-identical across runs, sessions
  * and engines: KV-cache prefix stable), kept under ~500 tokens: only the rules the generated SDK cannot express plus
- * the manifest-rendered member list and oracle menu; signatures, mint options, roles and per-oracle choreography are
- * read on demand from the generated SDK docs. Each engine appends
+ * the manifest-rendered member list and the universal `kovo.prove` marker (no oracle menu: a marked probe settles
+ * through the one oracle its sealed facts admit); signatures, mint options, the oracle catalog and per-oracle
+ * choreography are read on demand from the generated SDK docs. Each engine appends
  * the verdict-channel section matching the tools it offers (`codingSwarmProofApiPreamble`). Defensive QA framing:
  * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
@@ -762,8 +739,12 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
   them); keep other bytes identical across arms. Unauthenticated persona: '${ANONYMOUS_PERSONA}'.
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
-Oracles, name (aliases; * = also a mode): modes:
-${SCRIPT_ORACLE_LINES}
+Proofs: mark the ONE probe once, no oracle name needed: await kovo.prove({ probe: () => outsider.fetch(url, init),
+  control?: () => owner.fetch(url, init), observe?: () => owner.fetch(readUrl) }) (or recorded responses: probe,
+  before, after; setup: the owner-canary plant). The host settles it through the one oracle its sealed facts (host
+  mints, probe persona, witness) admit and fails closed when several confirm (ambiguous_multi_oracle).
+  Add witness: { kind } only for: ${SDK_SURFACE_SPEC.prove.witnessKinds.join(' ')}.
+  Families it never infers (cross-site pages, kernel v8 families) still name their oracle (catalog: --help).
 Each script runs TWICE with fresh mints: write ONE clean round. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`
 

@@ -30,6 +30,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import type { TappedTenancyEvaluation } from './prove-settlement-tenancy-tap.ts'
 import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import {
@@ -118,13 +119,19 @@ export type RoundIsolation =
   | { readonly phase: 'settled' }
 
 const ORIGIN_BOUND: IsolationClaim = Object.freeze({ kind: 'origin_bound' })
+/** A universal round may settle any window-reading candidate (tenancy), so it holds the strictest prove window. */
+const UNIVERSAL_CLAIM: IsolationClaim = Object.freeze({
+  kind: 'quiet_window',
+  hold: 'exclusive_prove',
+})
 
 /**
  * C100 M3: what a round's DECLARED oracle (its claim) alone says about the origin isolation its verdict needs — the
  * route row's own `isolation` declaration ({@link IsolationClaim}), never a model choice; an unroutable oracle is
- * `origin_bound` (it holds the origin).
+ * `origin_bound` (it holds the origin); the universal proof (no declared oracle) holds an exclusive quiet window.
  */
 export function isolationClaimOf(oracle: string): IsolationClaim {
+  if (isUniversalProveOracle(oracle)) return UNIVERSAL_CLAIM
   const route = resolveOracleRoute(oracle)
   return route === null ? ORIGIN_BOUND : route.spec.isolation
 }

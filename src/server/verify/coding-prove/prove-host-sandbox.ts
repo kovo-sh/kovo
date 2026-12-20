@@ -93,7 +93,13 @@ import {
 } from './unsat-callsite-table.ts'
 import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import { roundMintApi } from './prove-host-mints.ts'
-import { bindDiffPageResponse, kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
+import {
+  bindDiffPageResponse,
+  kovoDiffApi,
+  type DiffCallRecord,
+  type KovoDiffDeps,
+} from './prove-diff.ts'
+import { kovoProveApi } from './prove-prove-api.ts'
 import { protocolStateDiffAfterControl } from './oracles/protocol-state.settle.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
@@ -533,6 +539,30 @@ export function openRoundSandbox(
     applyProveBindCall(state.bindings, state.exchanges, raw)
     registerRedeemed()
   }
+  // `kovo.diff` and `kovo.prove` (a probe thunk runs through one `kovo.diff` call) share the round's diff ports.
+  const diffDeps: KovoDiffDeps = {
+    ...choreography,
+    bind: slots => bindRound(slots),
+    view,
+    isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
+    record: c => diffCalls.push(c),
+    afterControl: control => protocolStateDiffAfterControl(sendCore, state, input, control),
+    crossSite: {
+      kind: 'bound',
+      hasOrigin: () => crossSiteClosers.length > 0,
+      record: diffInput => {
+        const built = buildCrossSiteDiffRecord(diffInput, state)
+        recordCrossSiteRound(state, built.record)
+        recordCrossSiteClickjackingRound(state, diffInput)
+        const mask = (t: string) => scrubMintedSecretsFromBody(t, state)
+        return {
+          control: crossSiteDiffResponseView(built.twinExchange, mask),
+          probe: crossSiteDiffResponseView(built.victimExchange, mask),
+        }
+      },
+      enrol: pages => enrolCrossSitePageExchanges(core, state, pages),
+    },
+  }
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
@@ -548,28 +578,11 @@ export function openRoundSandbox(
     sync,
     users,
     user: kovoUserApi(users),
-    diff: kovoDiffApi({
-      ...choreography,
-      bind: slots => bindRound(slots),
-      view,
-      isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
-      record: c => diffCalls.push(c),
-      afterControl: control => protocolStateDiffAfterControl(sendCore, state, input, control),
-      crossSite: {
-        kind: 'bound',
-        hasOrigin: () => crossSiteClosers.length > 0,
-        record: diffInput => {
-          const built = buildCrossSiteDiffRecord(diffInput, state)
-          recordCrossSiteRound(state, built.record)
-          recordCrossSiteClickjackingRound(state, diffInput)
-          const mask = (t: string) => scrubMintedSecretsFromBody(t, state)
-          return {
-            control: crossSiteDiffResponseView(built.twinExchange, mask),
-            probe: crossSiteDiffResponseView(built.victimExchange, mask),
-          }
-        },
-        enrol: pages => enrolCrossSitePageExchanges(core, state, pages),
-      },
+    diff: kovoDiffApi(diffDeps),
+    prove: kovoProveApi({
+      diff: diffDeps,
+      exchanges: () => state.exchanges,
+      record: call => state.proveCalls.push(call),
     }),
     crossSite: kovoCrossSiteApi({
       ...choreography,

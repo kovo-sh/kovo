@@ -1,5 +1,6 @@
 /** The `tenancy_aggregate_count` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
@@ -29,3 +30,6 @@ await rd()`,
     },
   ],
 }
+
+/** Universal `kovo-run --prove` candidate: Never a universal candidate: its kernel never confirms (dead route). */
+export const canSettle: RouteCanSettle = () => false

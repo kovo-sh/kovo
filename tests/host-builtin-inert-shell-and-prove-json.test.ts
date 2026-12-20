@@ -14,6 +14,7 @@ import {
   proveScriptSourceOf,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { countKovoRun } from '../src/server/engine/coding-swarm/root-session.ts'
+import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 
 const parse = (command: string) => parseCodingSwarmCommand(command, undefined, 'execute')
 
@@ -153,8 +154,20 @@ describe('--prove CLI usage errors are structured JSON', () => {
     assert.match(json(anchored).usageError as string, /--guard-anchor must be <relPath:line>/)
   })
 
-  it('non-prove and malformed --prove lines keep the one-line text form', () => {
-    for (const argv of [['--dry-run'], ['--prove', '--mode', 'x'], ['--bogus']]) {
+  it('a bare --prove line (universal settlement) reports argv errors as JSON too', () => {
+    for (const [argv, why] of [
+      [['--prove', '--mode', 'x'], /--mode names one oracle's contract/],
+      [['--prove', '--bogus'], /unknown flag '--bogus'/],
+    ] as const) {
+      const out = json(parseKovoRunArgv(argv))
+      assert.equal(out.confirmed, false)
+      assert.equal(out.oracle, UNIVERSAL_PROVE_ORACLE)
+      assert.match(out.usageError as string, why)
+    }
+  })
+
+  it('non-prove lines keep the one-line text form', () => {
+    for (const argv of [['--dry-run'], ['--bogus']]) {
       const out = parseKovoRunArgv(argv) as string
       assert.ok(!out.includes('\n') && out.startsWith('kovo-run: '), out)
       assert.ok(out.endsWith('Run: kovo-run --help'))

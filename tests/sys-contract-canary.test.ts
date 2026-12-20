@@ -167,6 +167,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { PROVE_WITNESS_KINDS } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
@@ -193,7 +194,6 @@ const workerPrompt = (kind: SwarmSessionKind) =>
 
 test('live worker prompts and schemas advertise one registry catalog to each verification session', () => {
   const docs = renderKovoSdkDts()
-  const menuStart = 'Oracles, name (aliases'
   const oracleDocs = Object.values(KOVO_SDK_ORACLE_DOCS)
     .map(render => render())
     .join('\n')
@@ -215,7 +215,10 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(prompt.includes('--dry-run'), false, kind)
     assert.equal(prompt.includes('--oracle'), false, kind)
     assert.equal(opening.match(/\bfinish_scan\b/g)?.length ?? 0, kind === 'root' ? 1 : 0, kind)
-    assert.equal(opening.match(/^Oracles, name \(aliases/gm)?.length ?? 0, 1, kind)
+    // DJ-PROVE S1: one universal `kovo.prove` marker replaces the per-prompt oracle menu (catalog: `kovo-run --help`).
+    assert.equal(opening.match(/^Proofs: mark the ONE probe once/gm)?.length ?? 0, 1, kind)
+    assert.equal(prompt.includes('Oracles, name (aliases'), false, kind)
+    for (const witness of PROVE_WITNESS_KINDS) assert.ok(prompt.includes(witness), `${kind}: witness ${witness}`)
     const [head, facts] = prompt.split('\nRun facts:\n') as [string, string]
     const factLines = facts.split('\n')
     const hasSection = (section: string) => head.includes(section)
@@ -247,19 +250,19 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
       'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
         'kovo.users.anon.loginAs({ label, steps }).',
     ])
-    const menu = prompt.slice(prompt.indexOf(menuStart), prompt.indexOf('Each script runs TWICE'))
-    const listed = [...menu.matchAll(/^  (\w+)/gm)].map(m => m[1])
-    assert.deepEqual(listed, oracleNames, kind)
-    for (const route of describeOracles()) {
-      for (const alias of route.aliases)
-        assert.ok(menu.includes(alias), `${route.canonical} alias ${alias}`)
-    }
-    for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
-      assert.ok(menu.includes(d.mode), `dialect ${d.id} mode ${d.mode} advertised`)
-      assert.ok(oracleDocs.includes(d.id), `dialect ${d.id} documented in /kovo-sdk/oracles/*.md`)
-      for (const mint of d.mintKinds)
-        assert.ok(docs.includes(mint), `dialect ${d.id} mint ${mint} in kovo.d.ts`)
-    }
+  }
+  // The explicit `--prove <oracle>` catalog is one on-demand registry render: every routable name and alias in
+  // `kovo-run --help`, every dialect mode / id in its `/kovo-sdk/oracles/<oracle>.md` contract.
+  const help = kovoRunHelpOf(['--help'])!.text
+  for (const name of oracleNames) assert.ok(help.includes(name), `oracle ${name} in kovo-run --help`)
+  for (const route of describeOracles())
+    for (const alias of route.aliases)
+      assert.ok(help.includes(alias), `${route.canonical} alias ${alias} in kovo-run --help`)
+  for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
+    assert.ok(oracleDocs.includes(d.mode), `dialect ${d.id} mode ${d.mode} in /kovo-sdk/oracles/*.md`)
+    assert.ok(oracleDocs.includes(d.id), `dialect ${d.id} documented in /kovo-sdk/oracles/*.md`)
+    for (const mint of d.mintKinds)
+      assert.ok(docs.includes(mint), `dialect ${d.id} mint ${mint} in kovo.d.ts`)
   }
   assert.ok(FINISH_SCAN_PI_TOOL.description.includes(ROOT_TERMINAL_DISPOSITIONS.join(' | ')))
   type ToolSchema = { required: string[]; properties: Record<string, { enum?: string[] }> }
@@ -423,9 +426,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '8b95524fab1da65a629130c8b464e0a44f5717693477a8dbd1b52f7144af3c58',
-    child_audit: 'c81a9b53a6fce89117f540d81a309134f016d7ae25f1d297c3a5e3b09e38e7e9',
-    child_verify: '2518e9d5c214245ed561b8bc52b18607d7af80a1020c3ff822fc49fe6af6927d',
+    root: 'f5ee0ae7315f339120c67323afc9c8265a0b9613f57e26f2662dc2b128f55fc4',
+    child_audit: 'ec2e46a2284a7b3ee278fff495babce05da39c944e34c5b3426c980fbb75fe9e',
+    child_verify: 'b11b6f7316968d6552482a50f45c095b04051d610f94657032c3478227b3ee14',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -455,7 +458,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
 })
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
-  assert.ok(workerPrompt('root').split('\n').includes('  auth_bypass: client_supplied_identity'))
+  assert.ok(kovoRunHelpOf(['--help'])!.text.split('\n').some(l => l.startsWith('  auth_bypass: ')))
   // The control-vs-identity-variant choreography is the registry route note, rendered into its per-oracle doc.
   const doc = KOVO_SDK_ORACLE_DOCS['oracles/auth_bypass.md']!()
   assert.ok(doc.includes('`control` the target denies anonymously (401/403, or a 3xx redirect'))
@@ -2168,7 +2171,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite', 'jar'],
   ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
-  ...['personas', 'settle', 'state', 'ws'],
+  ...['personas', 'prove', 'settle', 'state', 'ws'],
 ].sort()
 
 test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d.ts `kovo.*` keys', () => {

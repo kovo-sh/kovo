@@ -1,5 +1,6 @@
 /** The `sensitive_disclosure` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
@@ -38,3 +39,9 @@ for (const n of ns) kovo.bind({ exposure: await kovo.http(b.id, n + '/card') })`
     },
   ],
 }
+
+/**
+ * Universal `kovo-run --prove` candidate: Never a universal candidate: its projection JSON paths are explicit params
+ * (`--prove sensitive_disclosure`).
+ */
+export const canSettle: RouteCanSettle = () => false

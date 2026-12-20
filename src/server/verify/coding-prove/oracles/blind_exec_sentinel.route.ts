@@ -1,5 +1,7 @@
 /** The `blind_exec_sentinel` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { unwitnessed, minted } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
@@ -29,3 +31,6 @@ for (const e of [c.exprA, c.exprB]) {
     },
   ],
 }
+
+/** Universal `kovo-run --prove` candidate (auto): a host-minted blind-exec challenge. */
+export const canSettle: RouteCanSettle = f => unwitnessed(f) && minted(f, 'blindExecChallenge')

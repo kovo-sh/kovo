@@ -1,5 +1,7 @@
 /** The `timing_dose` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { unwitnessed, witnessedOnly, minted } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'origin_bound' },
@@ -26,3 +28,10 @@ kovo.bind({ baseline: await kovo.http(a.id, '/fixture-b/report', { query: { id: 
 await kovo.diff({ probe: () => kovo.http(a.id, '/fixture-b/report', { query: { id: '1 ' + d } }) }) // d inside the ${mode} delay call`,
   })),
 }
+
+/**
+ * Universal `kovo-run --prove` candidate: physical timing trials: a host-minted timing dose (the `timing_dose`
+ * witness is optional).
+ */
+export const canSettle: RouteCanSettle = f =>
+  (unwitnessed(f) || witnessedOnly(f, 'timing_dose')) && minted(f, 'timingDose')

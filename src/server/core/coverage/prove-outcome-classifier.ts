@@ -177,6 +177,8 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'ope
     tenancy_canary_rejected: 'open',
     intra_tenant_rbac_rejected: 'open',
     custody_oracle_rejected: 'open',
+    ambiguous_multi_oracle: 'open',
+    universal_no_candidate: 'open',
   })
 
 /** `script_error` is the worker's own script defect: retry with a fixed script, so it stays `open`. */

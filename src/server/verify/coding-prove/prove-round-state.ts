@@ -31,6 +31,7 @@ import type { ProveCustodyMint } from './prove-exchange-custody.ts'
 import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
 import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
+import type { ProveCallRecord, UniversalSettlement } from './prove-sealed-round-facts.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
@@ -248,6 +249,8 @@ export interface RoundState {
   readonly openWsSockets: Set<RoundSocketHandle>
   /** `kovo.chain` / `kovo.hop` / `kovo.bindFromHop` proof-chain ledger (round-scoped). */
   chain: RoundChainState
+  /** Completed `kovo.prove` calls of the round (`prove-prove-api.ts`): the universal set settlement's witnesses. */
+  readonly proveCalls: ProveCallRecord[]
   /** What the round settles, from its declared oracle + resolved mode (the only input to host pre-probe arms). */
   readonly settlementIntent: RoundSettlementIntent
   /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
@@ -257,13 +260,19 @@ export interface RoundState {
 /** Fresh, empty round-scoped browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
   RoundState,
-  'browserAttestations' | 'browserExecNonces' | 'deltaMints' | 'openWsSockets' | 'chain'
+  | 'browserAttestations'
+  | 'browserExecNonces'
+  | 'deltaMints'
+  | 'openWsSockets'
+  | 'chain'
+  | 'proveCalls'
 > => ({
   browserAttestations: [],
   browserExecNonces: [],
   deltaMints: new Map(),
   openWsSockets: new Set(),
   chain: { kind: 'undeclared' },
+  proveCalls: [],
 })
 
 /**
@@ -318,6 +327,11 @@ export interface RoundExecutionResult {
   readonly autoMatrixSweep?: ProveAutoMatrixReading | undefined
   /** C93 M4: set only by `retargetPeerTenancy` on a rejected RBAC round (the driver launches a fresh tenancy proof). */
   readonly peerRetarget?: PeerTenancyRetarget | undefined
+  /**
+   * The universal (`kovo-run --prove` without `<oracle>`) set settlement's typed witness: the one settled oracle, the
+   * confirming `{ oracle, citedExchangeIds }` of an ambiguous round, or the rejected candidates; absent: declared oracle.
+   */
+  readonly witness?: UniversalSettlement | undefined
 }
 
 /** Structured reason of a typed host error raised inside a round (`undefined` for plain script errors). */

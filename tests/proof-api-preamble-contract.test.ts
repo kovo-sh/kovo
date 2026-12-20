@@ -91,7 +91,9 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     ]) {
       assert.equal(CORE.includes(name), false, name)
     }
-    assert.equal(/(?<![\w-])prove(?![\w-])/.test(CORE), false, 'bare prove tool name')
+    // `prove` appears only as the `kovo.prove` SDK member (member list, call) and witness kinds, never a tool name.
+    const sdkProve = CORE.replaceAll('kovo.prove(', '').replace(/^- kovo members: .*$/m, '')
+    assert.equal(/(?<![\w-])prove(?![\w-])/.test(sdkProve), false, 'bare prove tool name')
   })
 
   test('the preamble points to the verdict channel and the bash schema supplies its grammar', () => {
@@ -102,8 +104,8 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     const bash = CODING_SWARM_TOOLS.find(tool => tool.function.name === 'bash')
     assert.ok(bash)
     assert.ok(bash.function.description.split('\n').includes(renderKovoRunDiscoveryLine()))
-    assert.match(bash.function.description, /^  kovo-run --prove <oracle> \[--mode <mode>\]/m)
-    assert.doesNotMatch(full, /kovo-run --prove <oracle>/)
+    assert.match(bash.function.description, /^  kovo-run --prove \[<oracle>\] \[--mode <mode>\]/m)
+    assert.doesNotMatch(full, /kovo-run --prove/)
     assert.doesNotMatch(full, /run_proof_script|prove_kernel|http_request|Briefing channel/)
   })
 })

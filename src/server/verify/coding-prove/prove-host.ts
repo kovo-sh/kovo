@@ -84,7 +84,7 @@ import {
   fileBoundaryOracleCapability,
 } from './prove-file-boundary-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
-import { settleRound } from './prove-host-settlement.ts'
+import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
 import { withExploreAutoMatrixRows } from './prove-explore-auto-matrix.ts'
 import { autoSettleOfExploreRound } from './prove-auto-settle.ts'
 import type { DiffCallRecord } from './prove-diff.ts'
@@ -761,9 +761,9 @@ export class CodingProveHost {
       timeoutMs,
       cancel,
     )
-    const { result: r2, exchanges: ex2 } = attempt2
+    const r2 = settledRoundTwo(input.oracle, r1, attempt2.result)
     if (!r2.confirmed) {
-      const round2 = roundRecordOf(ex2, attempt2.out)
+      const round2 = roundRecordOf(attempt2.exchanges, attempt2.out)
       return withCleanupWarnings(
         withAutoRefusedThenDoneRows(
           rejected(r2, attempt2.notes, { round: 2, round1, round2 }),
@@ -774,7 +774,7 @@ export class CodingProveHost {
     }
 
     this.core.onCounter?.('coding_prove.confirmed')
-    decisive.probe = probeExchange(ex2)?.exchangeId ?? null
+    decisive.probe = probeExchange(attempt2.exchanges)?.exchangeId ?? null
     const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
     const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => {
       const ids = r?.['exchangeIds']
@@ -783,7 +783,7 @@ export class CodingProveHost {
     const confirmed = withAutoRefusedThenDoneRows<ProofScriptOutcome>(
       {
         confirmed: r1.confirmed && r2.confirmed,
-        oracle: input.oracle,
+        oracle: verdictOracleOf(input.oracle, r2),
         round: 2,
         ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
         reasonCode: r2.reasonCode,

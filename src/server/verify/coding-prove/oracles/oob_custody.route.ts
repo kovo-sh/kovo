@@ -1,5 +1,7 @@
 /** The `oob_custody` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { witnessedOnly, minted } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
@@ -43,3 +45,10 @@ kovo.bind({ probe: await post(kovo.mint('oobCanary')) })`,
     },
   ],
 }
+
+/**
+ * Universal `kovo-run --prove` candidate: physical OOB carrier: a broker OOB canary plus the explicit `oob_custody`
+ * witness.
+ */
+export const canSettle: RouteCanSettle = f =>
+  witnessedOnly(f, 'oob_custody') && minted(f, 'oobCanary')

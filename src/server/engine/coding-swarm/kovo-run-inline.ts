@@ -9,7 +9,7 @@ export const KOVO_RUN_INLINE_FLAG = '-e'
 
 /** The help line naming the inline form. */
 export const KOVO_RUN_INLINE_USAGE =
-  "inline script: kovo-run --prove <oracle> -e '<code>' | kovo-run -e '<code>' (same preflight + round as a heredoc)"
+  "inline script: kovo-run --prove [<oracle>] -e '<code>' | kovo-run -e '<code>' (same preflight + round as a heredoc)"
 
 /**
  * Consume `-e <code>` at `argv[i]`: the code and the index of its last token, or a usage reason. `seen` is the code an

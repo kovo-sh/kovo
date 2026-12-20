@@ -19,6 +19,7 @@ import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
 import { ARRAY_SLOTS, SINGLE_SLOTS } from './prove-explicit-bindings.ts'
 import type { ProveOobCarrier } from './prove-host-ports.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
+import { PROVE_WITNESS_KINDS, type ProveWitnessKind } from './prove-sealed-round-facts.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-boolean-operands-opts.ts'
@@ -55,6 +56,8 @@ export interface KovoSdkSurfaceSpec {
   readonly typedMints: Readonly<Record<TypedMintMethod, SdkTypedMintSpec>>
   readonly members: Readonly<Record<string, SdkMemberSpec>>
   readonly exchangeRoles: Readonly<Record<string, string>>
+  /** The universal `kovo.prove` marker's typed witness kinds (`KovoProveWitness`, the swarm preamble's witness list). */
+  readonly prove: { readonly witnessKinds: readonly ProveWitnessKind[] }
   /** Supporting `Kovo*` request / response / browser / ws types the members reference. */
   readonly supportDeclarations: string
 }
@@ -411,6 +414,14 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "Owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
     'Explore auto-settles one diff: a 2xx probe proves, 401/403/404 bails.',
   ),
+  prove: member(
+    '(input: KovoProveInput) => Promise<KovoProveResult>',
+    'Universal proof marker, settled by a bare `kovo-run --prove` (no oracle token): mark the ONE `probe` (a thunk',
+    'the host runs, or a recorded response) and optionally its `control`, owner `observe` reads (thunk probe) or',
+    '`before`/`after` (recorded probe) and the owner-canary `setup`. The host settles through the one oracle its',
+    'sealed facts (mints, witness, probe) admit; 2+ confirming oracles fail closed (`ambiguous_multi_oracle`).',
+    'Add `witness: { kind }` only for a physical transducer or a clean-twin family (`handle_squat`, `field_scope`).',
+  ),
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: { windowMs?: number }) => Promise<KovoSettleResult<Awaited<R>>>',
     'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `kovo.http`) every registered',
@@ -531,6 +542,8 @@ interface KovoUsers {
 
 /** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`; it is ALWAYS the 1st argument, before the url. */
 type KovoPersonaId = string
+/** A persona handle or the \`KovoUser\` itself (\`kovo.user('alice')\`). */
+type KovoPersonaRef = KovoPersonaId | KovoUser
 interface KovoPersona {
   readonly id: string; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean
   /** Host-declared role rank (higher outranks); \`null\` when undeclared and for \`anonymous\`. */
@@ -604,9 +617,9 @@ interface KovoBrowserVisitOptions {
 }
 
 interface KovoBrowser {
-  visit(persona: KovoPersonaId, url: string, opts?: KovoBrowserVisitOptions): Promise<KovoBrowserVisitResult>
+  visit(persona: KovoPersonaRef, url: string, opts?: KovoBrowserVisitOptions): Promise<KovoBrowserVisitResult>
   session(
-    persona: KovoPersonaId,
+    persona: KovoPersonaRef,
     url: string,
     steps: readonly KovoBrowserStep[],
     opts?: KovoBrowserVisitOptions,
@@ -672,6 +685,28 @@ interface KovoDiffHostControlResult<S> {
   readonly setup: Awaited<S>; readonly control: null; readonly probe: KovoResponse
 }
 
+/** A recorded arm (response / exchange id) or a thunk the host runs in causal order. */
+type KovoExchangeOrThunk = KovoExchangeRef | (() => Promise<KovoResponse>)
+/** A physically distinct transducer or an irreducible clean-twin disambiguator (never needed for plain HTTP proofs). */
+interface KovoProveWitness { readonly kind: ${unionOf(PROVE_WITNESS_KINDS)} }
+/** \`kovo.prove\`: \`control < observe < probe < observe\` (thunks), or recorded \`before < probe < after\`. */
+interface KovoProveInput {
+  readonly probe: KovoExchangeOrThunk
+  readonly control?: KovoExchangeOrThunk
+  /** A recorded owner-canary planting write (\`kovo.mint.canary({ kind: 'owner' })\`). */
+  readonly setup?: KovoExchangeRef
+  /** Owner readback the host runs right before and after a probe thunk. */
+  readonly observe?: () => Promise<KovoResponse>
+  readonly before?: KovoExchangeRef
+  readonly after?: KovoExchangeRef
+  readonly witness?: KovoProveWitness
+}
+/** Each marked arm's response (\`null\`: not marked). */
+interface KovoProveResult {
+  readonly probe: KovoResponse; readonly control: KovoResponse | null
+  readonly before: KovoResponse | null; readonly after: KovoResponse | null
+}
+
 /** \`kovo.settle\`: why the poll stopped, its clamped budget, and every read (callback value) in issue order. */
 interface KovoSettleResult<R> {
   readonly outcome: 'converged' | 'budget_exhausted' | 'aborted'
@@ -723,5 +758,6 @@ export const SDK_SURFACE_SPEC: KovoSdkSurfaceSpec = {
   typedMints: TYPED_MINT_SPECS,
   members: MEMBERS,
   exchangeRoles: EXCHANGE_ROLE_CATALOG,
+  prove: { witnessKinds: PROVE_WITNESS_KINDS },
   supportDeclarations: SUPPORT_DECLARATIONS,
 }

@@ -1,5 +1,6 @@
 /** The `egress_exfil` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
@@ -22,3 +23,9 @@ kovo.bind({ probe: await exportNote(s) })`,
     },
   ],
 }
+
+/**
+ * Universal `kovo-run --prove` candidate: Never a universal candidate: it shares the OOB carrier with `oob_custody`
+ * (`--prove egress_exfil`).
+ */
+export const canSettle: RouteCanSettle = () => false

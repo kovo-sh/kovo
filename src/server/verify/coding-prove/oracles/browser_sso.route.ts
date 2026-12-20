@@ -5,6 +5,7 @@
  * settlement arm.
  */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
@@ -76,3 +77,9 @@ await control.close()`,
     },
   ],
 }
+
+/**
+ * Universal `kovo-run --prove` candidate: Never a universal candidate: a Mode 2 cross-site page round (`--prove
+ * browser_sso`).
+ */
+export const canSettle: RouteCanSettle = () => false

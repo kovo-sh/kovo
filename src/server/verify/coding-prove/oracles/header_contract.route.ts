@@ -1,5 +1,7 @@
 /** The `header_contract` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { unwitnessed, minted } from '../prove-sealed-round-facts.ts'
 
 const HEADER_ALIASES = { variant: ['probe'], control: ['benignControl'] }
 
@@ -29,3 +31,7 @@ kovo.bind({ control: await kovo.http(a.id, '/fixture-b/go', { query: { next: '/h
     },
   ],
 }
+
+/** Universal `kovo-run --prove` candidate (auto): a host-minted CORS canary origin / redirect canary. */
+export const canSettle: RouteCanSettle = f =>
+  unwitnessed(f) && minted(f, 'corsCanaryOrigin', 'redirectCanary')

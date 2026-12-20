@@ -1,11 +1,12 @@
 /**
- * Rung-1 guard (<5s, no network): the worker's `--prove` oracle menu is rendered from the ONE host oracle manifest,
+ * Rung-1 guard (<5s, no network): the explicit `--prove` oracle catalog is rendered from the ONE host oracle manifest,
  * non-AuthZ settlement rejections lead with an actionable script repair, and a rejected `protocol_state` round keys
  * its lead by the actual sub-oracle (never collapsed onto a sibling alias).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { kovoRunHelpOf } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import { settleFileBoundary } from '../src/server/verify/coding-prove/prove-file-boundary-settlement.ts'
@@ -76,40 +77,34 @@ function roundState(exchanges: unknown[], canaries: unknown[] = []): RoundState 
   } as unknown as RoundState
 }
 
-describe('worker --prove oracle menu is rendered from the host oracle manifest', () => {
+describe('the explicit --prove oracle catalog is rendered on demand from the host oracle manifest', () => {
+  // DJ-PROVE S1: the prompt carries the universal `kovo.prove` marker, never an oracle menu; `kovo-run --help` lists
+  // every route + alias and each route's `/kovo-sdk/oracles/<oracle>.md` carries its dialect modes and notes.
   const prompt = codingSwarmProofApiPreamble('bash')
-  const menu = prompt.slice(
-    prompt.indexOf('Oracles, name (aliases'),
-    prompt.indexOf('Each script runs TWICE'),
-  )
+  const help = kovoRunHelpOf(['--help'])!.text
   test('every routable name and dialect mode is advertised; route notes live in the generated oracles/<oracle>.md', () => {
     for (const r of describeOracles()) {
-      assert.match(menu, new RegExp(`^  ${r.canonical}\\b`, 'm'), r.canonical)
+      assert.match(help, new RegExp(`^  ${r.canonical}\\b`, 'm'), r.canonical)
+      assert.equal(
+        new RegExp(`^  ${r.canonical}\\b`, 'm').test(prompt),
+        false,
+        `${r.canonical} menu line`,
+      )
       for (const alias of r.aliases)
-        assert.ok(menu.includes(alias), `${r.canonical} alias ${alias}`)
-      for (const d of r.dialects) assert.ok(menu.includes(d.mode), `${r.canonical} mode ${d.mode}`)
+        assert.ok(help.includes(alias), `${r.canonical} alias ${alias}`)
+      const doc = KOVO_SDK_ORACLE_DOCS[`oracles/${r.canonical}.md`]!()
+      for (const d of r.dialects) assert.ok(doc.includes(d.mode), `${r.canonical} mode ${d.mode}`)
       if (r.note) {
-        assert.equal(menu.includes(r.note), false, `${r.canonical} note stays out of the prompt`)
-        const doc = KOVO_SDK_ORACLE_DOCS[`oracles/${r.canonical}.md`]!()
+        assert.equal(prompt.includes(r.note), false, `${r.canonical} note stays out of the prompt`)
         assert.ok(
           doc.includes(r.note.slice(0, 60)),
           `${r.canonical} note in oracles/${r.canonical}.md`,
         )
       }
     }
-    for (const sub of ['serial_twin_race', 'csrf_bypass', 'jwt_oauth_bypass', 'step_up_bypass']) {
-      assert.ok(menu.includes(`${sub}*`), `${sub} marked as both alias and mode`)
-    }
-    for (const name of [
-      'signed_url_upload_policy',
-      'cross_tenant_write',
-      'missing_authentication',
-    ]) {
-      assert.match(menu, new RegExp(`^  ${name}\\b`, 'm'), name)
-    }
   })
 
-  test('the menu is run-constant (KV-prefix stable)', () => {
+  test('the preamble is run-constant (KV-prefix stable)', () => {
     assert.equal(codingSwarmProofApiPreamble('bash'), prompt)
   })
 })

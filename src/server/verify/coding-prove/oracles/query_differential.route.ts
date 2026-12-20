@@ -1,5 +1,7 @@
 /** The `query_differential` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { unwitnessed, minted } from '../prove-sealed-round-facts.ts'
 
 const BOOLEAN_EX = `const m = kovo.mint('booleanPair', { baseValue: '42' })
 const search = id => kovo.http(a.id, '/fixture-b/search', { query: { id } })
@@ -32,3 +34,7 @@ export const spec: RouteRow = {
     })),
   ],
 }
+
+/** Universal `kovo-run --prove` candidate (auto): a host-minted boolean pair / operands. */
+export const canSettle: RouteCanSettle = f =>
+  unwitnessed(f) && minted(f, 'booleanPair', 'booleanOperands')

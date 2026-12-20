@@ -8,7 +8,7 @@
  *     `bodyTruncated` flag of the full exact-scrubbed body under `/kovo-scratch/exchanges/`), an `ids:` line of host exchange ids by row (`#1=<exchangeId>`), buffered
  *     `console.*` lines, host notes (the host's run-wide route-ledger differentials and round facts ride
  *     here: `kovo-run-diff.ts`), and the return value;
- *   - prove (`kovo-run --prove <oracle> [--mode m] [--from r<N>]`): two fresh isolated rounds settled ONLY by the host
+ *   - prove (`kovo-run --prove [<oracle>] [--mode m] [--from r<N>]`): two fresh isolated rounds settled ONLY by the host
  *     confirmation kernel (`rt.kernel.runProofScript`). Every verdict (confirmation, rejection, a script the host's
  *     static check refused) renders as the compact plain text of `kovo-run-prove-text.ts` (header grammar line 1), or
  *     its `--json` v2 document — never raw headers or nested receipt dumps. `--args '<json>'` forwards one JSON
@@ -60,6 +60,7 @@ import {
   renderKovoRunPremiseArgs,
   renderKovoRunProveArgs,
   strayKovoRunFlagReason,
+  UNIVERSAL_PROVE_ORACLE,
 } from '../../verify/coding-prove/kovo-run-grammar.ts'
 
 /** Where the generated SDK types + per-oracle docs are readable inside every workspace (and the read-only fallback). */
@@ -178,20 +179,28 @@ function proveUsageError(
 }
 
 const EMPTY_PROOF_SCRIPT_HINT =
-  "pipe the proof script on stdin (kovo-run --prove <oracle> <<'EOF' ... EOF) or replay one with --from r<N>; " +
+  "pipe the proof script on stdin (kovo-run --prove [<oracle>] <<'EOF' ... EOF) or replay one with --from r<N>; " +
   KOVO_RUN_HELP_HINT
 
-/** The oracle a well-formed `--prove <oracle>` / `--prove=<oracle>` names; `undefined` = not a prove command line. */
+/**
+ * The oracle a well-formed `--prove <oracle>` / `--prove=<oracle>` names (a bare `--prove` names the universal proof);
+ * `undefined` = not a prove command line.
+ */
 function proveOracleOf(rawArgv: readonly string[]): string | undefined {
   const argv = withOracleAlias(rawArgv)
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
+    if (a === '--prove' && isBareProve(argv[i + 1])) return UNIVERSAL_PROVE_ORACLE
     if (a !== '--prove' && !a.startsWith('--prove=')) continue
     const value = a === '--prove' ? argv[i + 1] : a.slice('--prove='.length)
     return value === undefined || value.trim() === '' || value.startsWith('--') ? undefined : value
   }
   return undefined
 }
+
+/** A `--prove` followed by nothing, another flag or `-e`: the universal proof (no `<oracle>` token). */
+const isBareProve = (next: string | undefined): boolean =>
+  next === undefined || next.startsWith('--') || next === KOVO_RUN_INLINE_FLAG
 
 const ORACLE_ALIAS = '--oracle'
 const isOracleAlias = (a: string | undefined): boolean =>
@@ -209,12 +218,8 @@ function withOracleAlias(argv: readonly string[]): readonly string[] {
   })
 }
 
-/** `--prove --hypothesis x` style misuse: a value-taking flag followed by another flag token. */
+/** `--mode --hypothesis x` style misuse: a value-taking flag followed by another flag token. */
 function flagShapedValueError(name: KovoRunFlag, value: string): string {
-  if (name === 'prove' && value === KOVO_RUN_INLINE_FLAG)
-    return `--prove needs the oracle name before -e: kovo-run --prove <oracle> -e '<code>'`
-  if (name === 'prove')
-    return `--prove takes the oracle name directly (got '${value}'): kovo-run --prove <oracle> [--mode <mode>]`
   return `--${name} needs a value, got the flag '${value}'`
 }
 
@@ -267,6 +272,10 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
       out[name] = '' // argument-less `--premise`: the verified guard-anchor listing (`kovo-run-premise.ts`)
       continue
     }
+    if (name === 'prove' && eq < 0 && isBareProve(argv[i + 1])) {
+      out[name] = UNIVERSAL_PROVE_ORACLE // bare `--prove`: the universal witness-gated set settlement
+      continue
+    }
     const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
     if (value === undefined || value.trim() === '') return `--${name} needs a value`
     if (value.startsWith('--') || value === KOVO_RUN_INLINE_FLAG)
@@ -281,6 +290,8 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
   if (typeof parsedArgs === 'string') return parsedArgs
   const parentReceiptIds = parentReceiptIdsOf(out['parent-receipt'])
   if (typeof parentReceiptIds === 'string') return parentReceiptIds
+  if (out.prove === UNIVERSAL_PROVE_ORACLE && out.mode !== undefined)
+    return "--mode names one oracle's contract: pass it with --prove <oracle> --mode <mode>"
   const routeWhy = out.prove === undefined ? undefined : proveRouteWhy(out.prove, out.mode)
   if (routeWhy !== undefined) return routeWhy
   const args: Partial<Record<KovoRunStringKey, string>> = {}
