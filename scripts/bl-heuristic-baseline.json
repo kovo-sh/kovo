@@ -1,12 +1,12 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 3318, "wordlistSets": 333 },
+  "total": { "regexHits": 3317, "wordlistSets": 333 },
   "subdirs": {
     "<root>": { "regexHits": 247, "wordlistSets": 23 },
     "app": { "regexHits": 55, "wordlistSets": 4 },
     "boundary": { "regexHits": 223, "wordlistSets": 22 },
-    "core": { "regexHits": 338, "wordlistSets": 40 },
+    "core": { "regexHits": 337, "wordlistSets": 40 },
     "discovery": { "regexHits": 47, "wordlistSets": 18 },
     "engine": { "regexHits": 146, "wordlistSets": 27 },
     "experiments": { "regexHits": 2, "wordlistSets": 0 },
@@ -70,7 +70,7 @@
       "core/dedup/root-violation-edge.ts": 10, "core/discovery/harvest-route-class.ts": 1,
       "core/fs/scoped-path.ts": 2, "core/fs/secret-workspace-path.ts": 3,
       "core/graphql/selection-tree.ts": 1, "core/http/auth-credentials.ts": 7,
-      "core/http/auth-custody-facts.ts": 11, "core/http/auth-denial-codes.ts": 3,
+      "core/http/auth-custody-facts.ts": 11, "core/http/auth-denial-codes.ts": 2,
       "core/http/cookie-scope.ts": 1, "core/http/credential-headers.ts": 7,
       "core/http/csrf-extract.ts": 3, "core/http/field-syntax.ts": 3,
       "core/http/flight-framing.ts": 10, "core/http/header-planes.ts": 3,
