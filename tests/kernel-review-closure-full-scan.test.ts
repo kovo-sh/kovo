@@ -115,5 +115,8 @@ test('a scan as large that lacks the CLOSED marker still fails closed', t => {
   const { r, all } = runLoop(t, 'some-other-review')
   assert.equal(r.status, 1, all)
   assert.doesNotMatch(r.stdout, /status=approved/)
-  assert.match(all, new RegExp(`post-review ${RID} is not pending in the scanned history \\(all\\)`))
+  assert.match(
+    all,
+    new RegExp(`post-review ${RID} is not pending in the scanned history \\(all\\)`),
+  )
 })
