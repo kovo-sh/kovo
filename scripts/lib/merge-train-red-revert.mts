@@ -42,7 +42,8 @@
  * `<gate state>/red-revert.json` and reported by `merge-queue-daemon.mjs --status` (`RED_REVERT_*` line). An attempt
  * the daemon's stop signal killed (QA f25ef5ceb: operator stop / consumer shutdown SIGTERMs probes and the gate) has
  * no verdict: it is ledgered `INTERRUPTED` (the shared classifier's transient `no_verdict`) and re-attempted. So is an
- * infra fault (`inconclusive`: a probe lost its node / no run verdict; `land_deadline`): ledgered `INFRA_RETRY` and
+ * infra fault (`inconclusive`: a probe lost its node / no run verdict; `land_deadline`; `fault`: any throw that is no
+ * FailClosed verdict, e.g. a merge-batch spawn_error): ledgered `INFRA_RETRY` and
  * re-attempted after a bounded exponential backoff (merge-train-red-revert-record.mts), never a permanent FAIL_CLOSED.
  */
 import { createHash } from 'node:crypto'
@@ -512,11 +513,20 @@ async function revertCulprit(
   const why = `main-red.lock ${base.source}@${short(red)}; failing tests ${base.tests.join(',')}`
   const rev = buildRevert(d, landing, head, why)
   d.log(`RED_REVERT_LANDING branch=${rev.branch} sha=${short(rev.sha)} culprit=${short(culprit)}`)
-  const landed = await landRevertBranch({ ...d, lockToken, branch: rev.branch, sha: rev.sha })
+  // An unlanded revert branch an infra retry will rebuild is dropped (only at our sha), never a revert_branch_exists.
+  const dropRevert = () =>
+    mustGit(d.repo, ['update-ref', '-d', `refs/heads/${rev.branch}`, rev.sha])
+  let landed: Awaited<ReturnType<typeof landRevertBranch>>
+  try {
+    landed = await landRevertBranch({ ...d, lockToken, branch: rev.branch, sha: rev.sha })
+  } catch (err) {
+    if (err instanceof FailClosed) throw err
+    // The gate child never gave a verdict (merge-batch spawn_error): a fault, retried after the backoff.
+    dropRevert()
+    throw new FailClosed('fault', (err as Error).message, culprit)
+  }
   if (landed.kind === 'failed') {
-    // A deadline left the unlanded revert branch behind: drop it (only at our sha) so the infra retry rebuilds it.
-    if (landed.reason === 'land_deadline')
-      mustGit(d.repo, ['update-ref', '-d', `refs/heads/${rev.branch}`, rev.sha])
+    if (landed.reason === 'land_deadline') dropRevert()
     throw new FailClosed(landed.reason, landed.detail, culprit)
   }
   const { landedSha } = landed
@@ -587,9 +597,10 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
       `RED_REVERT_REVERTED culprit=${short(rec.culprit)} revert=${rec.revertBranch} landed=${short(rec.landedSha)}`,
     )
   } catch (err) {
-    const fc = err instanceof FailClosed ? err : new FailClosed('error', (err as Error).message)
+    // Only a FailClosed is a verdict; any other throw is a fault (no verdict on the lock).
+    const fc = err instanceof FailClosed ? err : new FailClosed('fault', (err as Error).message)
     // The stop signal killed a probe / the gate: whatever surfaced is no verdict on this lock (QA f25ef5ceb); an
-    // infra fault (node lost, landing deadline) is retried after a backoff (merge-train-red-revert-record.mts).
+    // infra fault (node lost, landing deadline, spawn fault) is retried after a backoff (merge-train-red-revert-record.mts).
     rec = failedRecord(base, fc, d.landingWait.signal.aborted, prev, d.now())
     const then =
       rec.outcome === 'INTERRUPTED'

@@ -6,8 +6,10 @@
  * `<logDir>/repro-r<round>-<n>.mjs` and runs `node --permission <script> <repo-root>` (read-only filesystem limited to
  * the tree, the script and the shared node_modules; no child processes, network, workers or writes; REPRO_TIMEOUT_MS
  * wall clock). The last stdout line must be JSON `{ "confirmed": boolean }` with exit 0.
- *   - no script / crash / timeout / malformed / `confirmed !== true` at HEAD -> `hardening_advisory` P1,
+ *   - no script / non-zero exit / malformed / `confirmed !== true` at HEAD -> `hardening_advisory` P1,
  *     `repro_unverified` with the host diagnostic (nothing is dropped);
+ *   - a HEAD run with no exit of its own (timeout, spawn failure, signal: an infrastructure fault, no answer from the
+ *     repro) -> stays P0, `repro_inconclusive` (fail closed: a fault never downgrades);
  *   - HEAD confirms and the finding's file is absent at `base` (oracle new in the diff) -> `new_oracle_fp` P0 verified;
  *   - HEAD confirms and a detached `base` worktree also confirms -> `pre_existing_monotone` P1 (verified, $0 LLM);
  *   - HEAD confirms and base refutes, crashes, or cannot be checked out -> stays P0 verified (fail closed), with the
@@ -18,11 +20,13 @@ import { existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
+import type { RunEnded } from './kernel-review-dispatch-process.mts'
 import {
   childVerdict,
-  closeExit,
   foldInfraVerdict,
+  shellExit,
   type ChildExit,
+  type InfraFault,
 } from './merge-infra-verdict.mts'
 import {
   reclassify,
@@ -36,9 +40,12 @@ export const REPRO_TIMEOUT_MS = 5_000
 export const MAX_REPRO_BYTES = 64 * 1024
 
 export type GateRunResult = {
+  /** Shell convention (kernel-review-dispatch-process.mts runProcess): a signal kill is 128 + n. */
   readonly code: number
   readonly output: string
   readonly timedOut?: boolean
+  /** How the run ended (runProcess `ended`): `spawn_error` means the child never ran. */
+  readonly ended?: RunEnded
 }
 export type GateRunner = (
   command: string,
@@ -48,7 +55,10 @@ export type GateRunner = (
 export type ReproRun =
   | { readonly kind: 'confirmed' }
   | { readonly kind: 'refuted' }
+  /** The repro answered with no verdict of its own: a non-zero exit or a malformed last stdout line. */
   | { readonly kind: 'failed'; readonly detail: string }
+  /** The run had no exit of its own (timeout / spawn failure / signal): an infrastructure fault, not an answer. */
+  | { readonly kind: 'inconclusive'; readonly fault: InfraFault; readonly detail: string }
 type BaseTree =
   | { readonly kind: 'ready'; readonly root: string }
   | { readonly kind: 'unavailable'; readonly detail: string }
@@ -95,23 +105,22 @@ export async function runRepro(
     timeoutMs: REPRO_TIMEOUT_MS,
     processGroup: true,
   })
+  // The run's own exit vocabulary: only a process that exited by itself answered; a timeout, a signal kill (> 128) or
+  // a spawn failure is an infrastructure fault with no answer from the repro.
   const exit: ChildExit =
     res.timedOut === true
       ? { kind: 'timed_out', detail: `timed out after ${REPRO_TIMEOUT_MS}ms` }
-      : closeExit(res.code, null, '')
+      : res.ended === 'spawn_error'
+        ? { kind: 'spawn_error', message: tail(res.output) }
+        : shellExit(res.code)
   return foldInfraVerdict(
     childVerdict(exit, 'repro', code => (code === 0 ? parseRepro(res.output) : null)),
     {
       conclusive: r => r,
-      inconclusive: (_fault, detail) => ({
-        kind: 'failed',
-        detail:
-          exit.kind === 'timed_out'
-            ? exit.detail
-            : exit.kind === 'exited'
-              ? `exited ${exit.code}: ${tail(res.output)}`
-              : `${detail}: ${tail(res.output)}`,
-      }),
+      inconclusive: (fault, detail): ReproRun =>
+        exit.kind === 'exited'
+          ? { kind: 'failed', detail: `exited ${exit.code}: ${tail(res.output)}` }
+          : { kind: 'inconclusive', fault, detail: `${detail}: ${tail(res.output)}` },
     },
   )
 }
@@ -136,7 +145,8 @@ function parseRepro(output: string): ReproRun {
   return { kind: 'failed', detail: `last stdout line is not {"confirmed": boolean}: ${tail(last)}` }
 }
 
-const reproText = (r: ReproRun): string => (r.kind === 'failed' ? `failed (${r.detail})` : r.kind)
+const reproText = (r: ReproRun): string =>
+  r.kind === 'failed' || r.kind === 'inconclusive' ? `${r.kind} (${r.detail})` : r.kind
 
 /** Gate every reviewer-typed P0 finding of `verdict`; returns the re-derived verdict (kernel-review-verdict.mts `withFindings`). */
 export async function gateRepros(
@@ -185,6 +195,13 @@ export async function gateRepros(
     writeFileSync(reproPath, src)
     runs++
     const head = await runRepro(run, reproPath, worktree, env)
+    // An infrastructure fault is no answer from the repro: the finding keeps its P0 classification (fail closed).
+    if (head.kind === 'inconclusive')
+      return reclassify(f, f.classification, {
+        kind: 'repro_inconclusive',
+        reproPath,
+        detail: `HEAD: ${reproText(head)}`,
+      })
     if (head.kind !== 'confirmed') return unverified(`HEAD: ${reproText(head)}`)
     const verified = (detail: string) =>
       reclassify(f, f.classification, {

@@ -45,8 +45,11 @@ export type RedRevertFailReason =
   | 'land_deadline'
   /** The gate child left no verdict row and the base could not be read: whether the revert landed is unknown. */
   | 'landing_unknown'
-  /** Unexpected git / spawn failure (detail = its message); recorded so the lock is not re-bisected every wake. */
-  | 'error'
+  /**
+   * A step threw outside the attempt's verdict vocabulary (detail = its message), e.g. the revert gate's merge-batch
+   * child failed to spawn: no verdict on the lock, so an infra fault (INFRA_RETRY with the bounded backoff).
+   */
+  | 'fault'
   /**
    * git exited by itself with a code that is no verdict for the command (128: bad object / stale index.lock / ENOSPC;
    * 129: usage). No verdict on the lock: an infra fault (INFRA_RETRY with the bounded backoff), even when the identical
@@ -55,9 +58,12 @@ export type RedRevertFailReason =
   | 'git_exit'
 
 /** The infra-fault reasons: no verdict was reached, so the attempt is retried after a backoff. */
-type InfraRetryReason = Extract<RedRevertFailReason, 'inconclusive' | 'land_deadline' | 'git_exit'>
+type InfraRetryReason = Extract<
+  RedRevertFailReason,
+  'inconclusive' | 'land_deadline' | 'git_exit' | 'fault'
+>
 const isInfraRetryReason = (r: RedRevertFailReason): r is InfraRetryReason =>
-  r === 'inconclusive' || r === 'land_deadline' || r === 'git_exit'
+  r === 'inconclusive' || r === 'land_deadline' || r === 'git_exit' || r === 'fault'
 
 export interface RecordBase {
   readonly schema: typeof RED_REVERT_RECORD_SCHEMA

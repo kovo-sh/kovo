@@ -61,8 +61,8 @@
  * A failure a COMPLETED green run on a descendant sha covers is NOOP_SUPERSEDED too (re-listed right before the red is
  * ledgered and before escalating).
  *
- * Exit codes: 0 green / no-op / healed / rerun queued; 1 red (--check) or internal error;
- * 2 COORDINATOR_ESCALATE; 3 HEAL_BLOCKED_OPERATOR_LOCK; 64 usage error.
+ * Exit codes: 0 green / no-op / healed / rerun queued; 1 red (--check) or internal error; 2 COORDINATOR_ESCALATE;
+ * 3 HEAL_BLOCKED_OPERATOR_LOCK; 75 a gh read fault (no verdict, the next tick retries); 64 usage error.
  *
  * State (kovo-state-dir `ciHeal`: `KOVO_CI_HEAL_STATE_DIR`, else `KOVO_STATE_DIR`, else `~/.config/kovo`):
  * `ci-heal-state.json` (keyed by failing runId + consecutive heal counter, reset on green), `ci-heal-log.jsonl`
@@ -79,7 +79,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AGGREGATOR_STEP_RE, FAILED_CONCLUSIONS, TEST_STEP_RE, splitLogLine, verifyLocalFiles } from './lib/ci-heal-local-verify.mts'
 import { ciLockVerdict, execVerdict, healVerifyPlacement, reusableWorkerVerdict, verifyCiOnlyFailure } from './lib/ci-heal-local-verify.mts'
-import { closeExit, inconclusive, verdictExits } from './lib/merge-infra-verdict.mts'
+import { INFRA_FAULT_EXIT, closeExit, inconclusive, verdictExits } from './lib/merge-infra-verdict.mts'
 import { ciHealMayWaiveRedLock, readRedLock, retireCiRedLock } from './lib/main-red-lock-ownership.mts'
 import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT } from './lib/ci-red-status.mts'
 import { classifyFailedLogRead, keepsRunnerLost } from './lib/ci-log-readability.mts'
@@ -104,7 +104,8 @@ export { loadState, saveState, writeFileAtomic }
 
 export const SELF = fileURLToPath(import.meta.url)
 export const REPO_ROOT = resolve(dirname(SELF), '..')
-export const EXIT = Object.freeze({ OK: 0, RED: 1, ESCALATE: 2, BLOCKED: 3, USAGE: 64 })
+// FAULT: a GitHub read (gh run list / run view) gave no answer: no verdict on main, nothing recorded, the next tick retries.
+export const EXIT = Object.freeze({ OK: 0, RED: 1, ESCALATE: 2, BLOCKED: 3, FAULT: INFRA_FAULT_EXIT, USAGE: 64 })
 export const MAX_SNIPPET_LINES = 40
 export const MAX_LINE_CHARS = 300
 export const MAX_FAILING_TESTS = 25
@@ -155,7 +156,8 @@ export const USAGE = `Usage: node scripts/ci-auto-heal.mjs [--check | --heal] [o
   -h, --help            Show this help.
 
 Exit: 0 green/no-op/healed/rerun/deferred; 1 red (--check) or error; 2 COORDINATOR_ESCALATE;
-      3 HEAL_BLOCKED_OPERATOR_LOCK (an operator freeze a heal never waives); 64 usage.
+      3 HEAL_BLOCKED_OPERATOR_LOCK (an operator freeze a heal never waives);
+      75 FAULT (a gh read gave no answer: nothing recorded, the next tick retries); 64 usage.
 Env: KOVO_CI_HEAL_STATE_DIR, KOVO_STATE_DIR (state dirs: scripts/lib/kovo-state-dir.mts), KOVO_CI_HEAL_PROMPT_DIR, KOVO_GH_BIN.
 `
 
@@ -450,6 +452,25 @@ function mergeStreamJson(stdout) {
 }
 
 /** Bounded tail scan of merge-stream's own log for a verdict-flip rejection (never surfaced). */
+/**
+ * `gh run view --json jobs` -> its parsed `{ jobs: [...] }`, or a fault: a non-zero / killed / timed-out gh or output
+ * that is no jobs document is no answer about the run (never an empty dossier).
+ */
+function readJobsJson(res) {
+  const exit = res.childExit ?? closeExit(res.code, null, '')
+  const why = clip(redact(String(res.stderr ?? '').trim().split('\n').pop() ?? ''), 200)
+  if (exit.kind !== 'exited' || exit.code !== 0) {
+    const how = exit.kind === 'exited' ? `exit ${exit.code}` : exit.kind
+    return { kind: 'fault', detail: `gh run view --json jobs: ${how}${why ? `: ${why}` : ''}` }
+  }
+  let doc
+  try { doc = JSON.parse(res.stdout) } catch (err) {
+    return { kind: 'fault', detail: `gh run view --json jobs: unparsable output: ${clip(err.message, 120)}` }
+  }
+  if (!doc || !Array.isArray(doc.jobs)) return { kind: 'fault', detail: 'gh run view --json jobs: no jobs array' }
+  return { kind: 'ok', value: doc }
+}
+
 function logMentionsVerdictFlip(logPath) {
   if (typeof logPath !== 'string' || !logPath || !existsSync(logPath)) return false
   try {
@@ -496,7 +517,7 @@ export function runCiAutoHeal(opts, deps = {}) {
     return list.code === 0 && Array.isArray(parsed) ? parsed : null
   }
   const runs = listRuns()
-  if (!runs) return { code: EXIT.RED, result: { status: 'ERROR', reason: 'gh_run_list_failed' } }
+  if (!runs) return { code: EXIT.FAULT, result: { status: 'FAULT', reason: 'gh_run_list_failed' } }
   const { state: ci, run, lastGreen, settledGreen = null, newerSkipped = [], newerInProgress: pending = null } = classifyRuns(runs)
   const state = loadState(paths)
   const newerInProgress = pending && { runId: String(pending.databaseId), headSha: pending.headSha, status: pending.status }
@@ -576,8 +597,15 @@ export function runCiAutoHeal(opts, deps = {}) {
   // FAILED: structured dossier only.
   const runId = base.runId
   const jobsRes = remote(gh, ['run', 'view', runId, '--repo', opts.repo, '--json', 'jobs'])
-  let jobsJson = null
-  try { jobsJson = JSON.parse(jobsRes.stdout) } catch {}
+  const jobsRead = readJobsJson(jobsRes)
+  if (jobsRead.kind === 'fault') {
+    // No jobs list is no dossier: a vacuous one would pass the job_missing check. A fault, retried on the next tick.
+    ;(deps.stderr ?? ((t) => process.stderr.write(t)))(`CI_GH_RUN_VIEW_FAULT run=${runId} ${jobsRead.detail}\n`)
+    event({ type: 'gh_run_view_fault', ...base, detail: jobsRead.detail })
+    const result = { status: 'FAULT', ...base, reason: 'gh_run_view_failed', detail: jobsRead.detail }
+    return { code: EXIT.FAULT, result }
+  }
+  const jobsJson = jobsRead.value
   const logRes = remote(gh, ['run', 'view', runId, '--repo', opts.repo, '--log-failed'], { maxBuffer: MAX_LOG_BYTES })
   const dossier = buildDossier({ run, jobsJson, logText: logRes.stdout, suspectCommits: collectSuspects(exec, root, run.headSha, lastGreen?.headSha) })
   if (pending) dossier.newerInProgress = newerInProgress
@@ -763,7 +791,7 @@ export function runCiAutoHeal(opts, deps = {}) {
       return { code: EXIT.OK, result: out }
     }
     const list = listRuns()
-    if (!list) return { code: EXIT.RED, result: { status: 'ERROR', ...base, reason: 'gh_run_list_failed' } }
+    if (!list) return { code: EXIT.FAULT, result: { status: 'FAULT', ...base, reason: 'gh_run_list_failed' } }
     const green = supersededByGreen(list)
     if (green) return green
     const cur = classifyRuns(list)
