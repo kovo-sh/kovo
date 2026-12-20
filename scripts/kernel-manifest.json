@@ -5108,10 +5108,12 @@
     {
       "file": "src/server/kernel/support/html-store-readback.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+      ]
     },
     {
       "file": "src/server/kernel/support/hydrate-1.ts",

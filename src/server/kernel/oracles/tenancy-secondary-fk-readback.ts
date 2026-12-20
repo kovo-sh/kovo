@@ -12,7 +12,9 @@ import {
 } from '../fact-graph/predicates.ts'
 import { canonicalBodyText, oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { hostTenantHandle, sameAttestedTenant } from '../support/entity-handle.ts'
 import { argKeyPlaneOf } from '../support/form-bracket-path.ts'
+import { responseShowsIntKey } from '../support/int-key-plane.ts'
 import { isSmallIntKey as isSmallIntFkId } from '../support/object-binding-scope.ts'
 import {
   baselineAnalogIds,
@@ -22,6 +24,7 @@ import {
 } from '../support/secondary-fk-leaf.ts'
 import { ownFkAttachCredited } from '../support/secondary-fk-own-witness.ts'
 import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
+import { factPrincipalKey } from '../support/tenancy-wire-primitives.ts'
 import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import {
   requestContainsLiteral,
@@ -77,6 +80,30 @@ function sameSealedReadbackBody(view: EvidenceView, a: FactExchange, b: FactExch
     hasUnambiguousBody(view, a, true) &&
     hasUnambiguousBody(view, b, true)
   )
+}
+
+/**
+ * DJ7-S3: the small-int FK sighting leg (d) (`perTenantCollision`) owns. Every `admitted_small_int_fk` passed leg (d) at
+ * admission over the whole sealed ledger: no credentialed exchange (`factPrincipalKey`) whose host tenant is not proven
+ * distinct from the probe's was served a 2xx showing the id on the int-key plane (`responseShowsIntKey`, whole token),
+ * an unreadable / lossy / cut body counting as shown. `null` for an exchange outside that set (anonymous, or a proven
+ * other tenant): the caller keeps the raw substring veto there. Otherwise leg (d)'s exact per-exchange reading is re-run
+ * over the same sealed text, so the substring scan (`#333`, `2023`, `rounded-3xl`) never adds a veto leg (d) refuted.
+ */
+function smallIntFkShownByLegD(
+  view: EvidenceView,
+  ef: FactExchange,
+  probeFact: FactExchange,
+  id: string,
+): boolean | null {
+  if (factPrincipalKey(ef) === null) return null
+  const tenants = sameAttestedTenant(hostTenantHandle(ef.tenant), hostTenantHandle(probeFact.tenant))
+  if (tenants === 'distinct') return null
+  const ref = view.ref(ef.exchangeId)
+  if ('kind' in ref) return true
+  const body = view.rawBodyText(ref, 'response')
+  if ('kind' in body) return body.suffix !== 'envelope_absent'
+  return responseShowsIntKey(view.read(body), id)
 }
 
 /** Stage 2 outcome: a typed reject, or the persisted attach keyed by whose readback pair witnessed it. */
@@ -135,7 +162,12 @@ export function verifySecondaryFkReadback(
       ef.isReadOperation &&
       isHttp2xx(ef.status) &&
       (sight.kind !== 'discharged' || ef.operationKey === anchorFact.operationKey) &&
-      (rawResponseContainsCanary(ex, victimFkId) || dataPayloadContainsCanary(ex, ef, victimFkId))
+      (admitted.kind === 'admitted_small_int_fk'
+        ? (smallIntFkShownByLegD(view, ef, probeFact, victimFkId) ??
+          (rawResponseContainsCanary(ex, victimFkId) ||
+            dataPayloadContainsCanary(ex, ef, victimFkId)))
+        : rawResponseContainsCanary(ex, victimFkId) ||
+          dataPayloadContainsCanary(ex, ef, victimFkId))
     ) {
       const msg = 'victim FK already present in attacker collection'
       const v = verdictOf('baseline_object_in_attacker_collection', msg, {

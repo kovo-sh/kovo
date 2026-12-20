@@ -11,9 +11,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
-import { markerReadbackOutcome } from '../src/server/kernel/support/rbac-markup-readback.ts'
+import {
+  markerReadbackOutcome,
+  type MarkerReading,
+} from '../src/server/kernel/support/rbac-markup-readback.ts'
 import {
   classifyKernelRejectCode,
   isKernelRefutation,
@@ -40,7 +42,8 @@ const MARKUP_CASES = [
   'rbac-markup-readback-record-slot-7a90cba0c9ea-fp',
 ]
 
-const fact = (responseJson: unknown): FactExchange => ({ responseJson }) as unknown as FactExchange
+const native = (json: unknown): MarkerReading => ({ kind: 'native', json })
+const UNBOUND: MarkerReading = { kind: 'unbound' }
 const MARKER = 'kovo_rb_0123456789abcdef'
 
 describe('pmr-59b3c9f2a1b5: a markup readback is inconclusive, never refuted', () => {
@@ -60,19 +63,19 @@ describe('pmr-59b3c9f2a1b5: a markup readback is inconclusive, never refuted', (
 
   test('the closed outcome keeps JSON counter-evidence a refutation and markup unbound', () => {
     assert.equal(
-      markerReadbackOutcome(fact(undefined), fact(undefined), 'title', MARKER),
+      markerReadbackOutcome(UNBOUND, UNBOUND, 'title', MARKER),
       'markup_unbound',
     )
     assert.equal(
-      markerReadbackOutcome(fact({ title: 'old' }), fact({ title: 'old' }), 'title', MARKER),
+      markerReadbackOutcome(native({ title: 'old' }), native({ title: 'old' }), 'title', MARKER),
       'json_marker_absent',
     )
     assert.equal(
-      markerReadbackOutcome(fact({ title: 'old' }), fact({ title: MARKER }), 'title', MARKER),
+      markerReadbackOutcome(native({ title: 'old' }), native({ title: MARKER }), 'title', MARKER),
       'observed',
     )
     assert.equal(
-      markerReadbackOutcome(fact({ title: MARKER }), fact({ title: MARKER }), 'title', MARKER),
+      markerReadbackOutcome(native({ title: MARKER }), native({ title: MARKER }), 'title', MARKER),
       'json_marker_absent',
     )
     assert.equal(isKernelRefutation('readback_marker_not_observed'), true)

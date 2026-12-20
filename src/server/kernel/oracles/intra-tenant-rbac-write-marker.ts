@@ -7,9 +7,12 @@
 import { hasReflectionInRequest } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import {
   markerReadbackOutcome,
+  markerReading,
   readerIsolatedFromProber,
+  type MarkerReading,
   type MarkerReadbackOutcome,
 } from '../support/rbac-markup-readback.ts'
 import {
@@ -358,6 +361,20 @@ export function verifyTenantResourceAdminMarker(
   }
   return null
 }
+/** The JSON a marker reading binds (`undefined` when unbound: the caller then rejects under its own code). */
+function readingJson(r: MarkerReading): { readonly responseJson: unknown } {
+  switch (r.kind) {
+    case 'native':
+    case 'embedded':
+      return { responseJson: r.json }
+    case 'unbound':
+      return { responseJson: undefined }
+    default: {
+      const unreachable: never = r
+      return unreachable
+    }
+  }
+}
 /** A traced before / after readback pair around the probe (both facts in the graph). */
 export interface MarkerReadbackPair {
   readonly chain: ReadbackChain
@@ -382,8 +399,12 @@ export function verifyWriteMarkerReadback(
     return fail('readback_operation_mismatch', 'readback object mismatch', evRb)
   }
   const sb = view && sealedRequestBody(view, probeFact)
+  // DJ7-S3: a page's embedded JSON (SV05 `storeJsonOf`) binds through the same one target-record primitive.
+  const cv = sealFactCustodyView(graph.exchanges)
+  const unbound: MarkerReading = { kind: 'unbound' }
+  const [rb, ra] = cv ? [markerReading(cv, bFact), markerReading(cv, aFact)] : [unbound, unbound]
   const mb =
-    bindProbeReadbackMarker(sb, aFact, bFact, input, (f, m) =>
+    bindProbeReadbackMarker(sb, readingJson(ra), readingJson(rb), input, (f, m) =>
       probeAnswersWrite(probeFact, aFact, f, m),
     ) ?? restCreateSlotMarker(view, graph, input, probeFact)
   if (!mb) return fail('missing_readback_field', 'readbackField required', evRb)
@@ -398,17 +419,20 @@ export function verifyWriteMarkerReadback(
   }
   if (!isOk(aFact)) return fail('readback_no_state_delta', 'afterRead not ok', evRb)
   const unseen =
-    markerReadbackReject(markerReadbackOutcome(bFact, aFact, field, marker)) ??
+    markerReadbackReject(markerReadbackOutcome(rb, ra, field, marker)) ??
     proberSessionReject(chain, { before, bFact, after, aFact, probe, probeFact }, mb)
   if (unseen !== null) return fail(unseen.code, unseen.msg, evRb)
-  // BH42: the marker binds a role_defining_mutation only inside the premise changedField.
+  // BH42: the marker binds a role_defining_mutation only inside the premise changedField. DJ7-S3: an embedded page
+  // reading that misses it stays unbound (markup never refutes).
   const cf = input.premise?.kind === 'role_defining_mutation' ? input.premise.changedField : ''
   if (
     cf &&
-    (!hasFieldWithMarker(aFact.responseJson, cf, marker) ||
-      hasFieldWithMarker(bFact.responseJson, cf, marker))
+    (!hasFieldWithMarker(readingJson(ra).responseJson, cf, marker) ||
+      hasFieldWithMarker(readingJson(rb).responseJson, cf, marker))
   )
-    return fail('readback_field_not_premise_effect', 'marker not in changedField', evRb)
+    return ra.kind === 'embedded'
+      ? fail('markup_readback_unbound', 'markup readback binds no record', evRb)
+      : fail('readback_field_not_premise_effect', 'marker not in changedField', evRb)
   if (serializedState(bFact) === serializedState(aFact))
     return fail('readback_no_state_delta', 'no durable delta', evRb)
   return null
