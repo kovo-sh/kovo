@@ -362,7 +362,14 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
           pending: [obligation('a', 0), obligation('b', 0), obligation('c', 1)],
           blocked: [],
         },
-        sourceModules: { total: 4, inspected, uninspected: [], gatesCompletion: false, dirsTouched: 0, dirsTotal: 0 },
+        sourceModules: {
+          total: 4,
+          inspected,
+          uninspected: [],
+          gatesCompletion: false,
+          dirsTouched: 0,
+          dirsTotal: 0,
+        },
       }) as unknown as CoverageSummary
     const { port, seen } = scriptedLlm(async (_id, turn) => {
       if (turn === 0)
@@ -430,7 +437,8 @@ function orchestrator(f: {
       })),
     }),
     unprobedRouteFamilies: () => [],
-    sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
+    sourceModulesProgress: () =>
+      f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
     spendUsd: () => f.spendUsd ?? 0.5,
     elapsedSec: () => f.elapsedSec ?? 100,
     counter: name => void counters.push(name),
@@ -479,7 +487,10 @@ describe('C87 M2: no reflection, the first finish_scan is accepted', () => {
   it('accepts call #1 regardless of confirmed / surface / budget share', async () => {
     const cases = {
       confirmed: { confirmed: 1 },
-      'surface fully touched': { tier0Open: 0, modules: { inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 } },
+      'surface fully touched': {
+        tier0Open: 0,
+        modules: { inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 },
+      },
       'half the budget spent': { spendUsd: 1 },
       'half the window elapsed': { elapsedSec: 500, secondsLeft: 500 },
     }
