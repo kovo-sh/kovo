@@ -192,9 +192,14 @@ function shapingHeaders(arm: CustodyArm): ReadonlyMap<string, string> | null {
 function reProbe(p: FactEvidenceProjection, arm: CustodyArm, probe: CustodyArm): boolean {
   const [a, b] = [arm.fact, probe.fact]
   if (a.canonicalActor === null || b.canonicalActor === null) return false
-  if (norm(a.canonicalActor) !== norm(b.canonicalActor) || !sameOperation(arm, probe)) return false
-  if (a.origin !== b.origin || a.method !== b.method || a.pathAndQuery !== b.pathAndQuery)
-    return false
+  if (norm(a.canonicalActor) !== norm(b.canonicalActor)) return false
+  // The bound operation (one evidence-binding layer) and, beside it, the exact request target bytes.
+  const sameTarget =
+    sameOperation(arm, probe) &&
+    a.origin === b.origin &&
+    a.method === b.method &&
+    a.pathAndQuery === b.pathAndQuery
+  if (!sameTarget) return false
   const body = bodyText(p, arm, 'request')
   if (body === null || body !== bodyText(p, probe, 'request')) return false
   const [ha, hb] = [shapingHeaders(arm), shapingHeaders(probe)]
