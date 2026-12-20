@@ -82,10 +82,7 @@ import {
   sessionEndingPersonaSession,
   temporalPersonaRoleOf,
 } from './prove-session-lifecycle-custody.ts'
-import {
-  roundPersonaProvenanceOf,
-  sharedRunPersonasOf,
-} from './prove-temporal-subject-custody.ts'
+import { roundPersonaProvenanceOf, sharedRunPersonasOf } from './prove-temporal-subject-custody.ts'
 import { roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { runProveWebsocket } from './prove-ws-dispatch.ts'

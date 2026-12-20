@@ -7,7 +7,10 @@
  *    open, a write naming a protected shared persona's attested own principal id (the round's revocation would disable,
  *    demote or re-key an account every other round rides).
  */
-import { type SharedPrincipalAddress, UNADDRESSED_SHARED_PRINCIPAL } from './broker-session-generations.ts'
+import {
+  type SharedPrincipalAddress,
+  UNADDRESSED_SHARED_PRINCIPAL,
+} from './broker-session-generations.ts'
 import type { IsolatedSelfPrincipalLedger } from './isolated-self-principal.ts'
 import type { CustodyPreWireHop } from './persona-auth-custody-types.ts'
 import {
@@ -37,7 +40,9 @@ export function principalAddressVeto(
   // Only a shared persona the open round protects (a round-provisioned pool user attested there stays revocable).
   const shared = (): SharedPrincipalAddress => {
     const at = custody.selfPrincipals.sharedPrincipalAddressedBy(runKey, pathname)
-    return at.kind === 'addressed' && protectedHandles.has(at.handle) ? at : UNADDRESSED_SHARED_PRINCIPAL
+    return at.kind === 'addressed' && protectedHandles.has(at.handle)
+      ? at
+      : UNADDRESSED_SHARED_PRINCIPAL
   }
   return (
     laneIsolationDenial(hop, addressed, active) ??

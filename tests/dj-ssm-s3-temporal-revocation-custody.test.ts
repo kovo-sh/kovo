@@ -325,7 +325,11 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
     assert.equal(r.out.confirmed, false, r.brief)
     assert.match(r.brief, /SESSION_ENDING_SHARED_PRINCIPAL/, r.brief)
     assert.deepEqual(r.refused, [`POST /api/admin/users/${ID.alice}/disable`])
-    assert.deepEqual(r.writes, [], 'no state-changing request against a shared subject reached the target')
+    assert.deepEqual(
+      r.writes,
+      [],
+      'no state-changing request against a shared subject reached the target',
+    )
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.shared_principal_shield_open'))
     assert.equal(r.shieldOpenAfter, false)
   })
@@ -485,7 +489,14 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
   ]
   const MINTED = 'u-5e1f0a93'
   /** The round signs a fresh account up (a host-tagged setup write) before it signs in as it. */
-  const signUp: Row = ['setup', null, 'POST', '/api/signup', 201, { id: MINTED, email: 'n@fixture-a.test' }]
+  const signUp: Row = [
+    'setup',
+    null,
+    'POST',
+    '/api/signup',
+    201,
+    { id: MINTED, email: 'n@fixture-a.test' },
+  ]
 
   test('TP: a round-provisioned subject reaches the kernel and confirms', () => {
     const { result } = settle(rows('sub'))
@@ -552,7 +563,14 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
   })
 
   test('(e) P2-4 TP: the revoker listing users before the revocation never becomes a subject arm', () => {
-    const list: Row = [undefined, 'owner', 'GET', '/api/admin/users', 200, { users: [{ id: ID.sub }] }]
+    const list: Row = [
+      undefined,
+      'owner',
+      'GET',
+      '/api/admin/users',
+      200,
+      { users: [{ id: ID.sub }] },
+    ]
     const { result } = settle([list, ...rows('sub')])
     assert.equal(result.confirmed, true, result.hint ?? '')
   })

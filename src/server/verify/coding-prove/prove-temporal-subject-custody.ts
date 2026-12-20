@@ -63,7 +63,12 @@ function sharedSubjectHint(kind: RevocationKind, persona: string): string {
 }
 
 /** The arms whose persona is the revoked subject (its baseline, its replay and both effect reads). */
-const SUBJECT_ROLES = ['baselineAuthRead', 'postRevokeReplay', 'effectBefore', 'effectAfter'] as const
+const SUBJECT_ROLES = [
+  'baselineAuthRead',
+  'postRevokeReplay',
+  'effectBefore',
+  'effectAfter',
+] as const
 
 /**
  * The subject custody of a sealed revocation round: the subject is the `baselineAuthRead` arm's persona (the
@@ -160,7 +165,11 @@ export function roundPersonaProvenanceOf(
 export function sharedRunPersonasOf(core: ProveHostCore): ReadonlySet<string> {
   const out = new Set<string>()
   for (const p of core.personaMap.values())
-    if (p.authenticated && p.lifecycle !== 'round_owned_disposable' && !core.hostPersonaSessions.has(p.id))
+    if (
+      p.authenticated &&
+      p.lifecycle !== 'round_owned_disposable' &&
+      !core.hostPersonaSessions.has(p.id)
+    )
       out.add(p.id)
   return out
 }
@@ -183,7 +192,9 @@ export function personaProvenanceOf(
     case 'round_provisioned':
       return registry
     case 'round_sign_in':
-      return revocationNamesRoundMintedId(state.exchanges, revocation, persona) ? ROUND_PROVISIONED : SHARED
+      return revocationNamesRoundMintedId(state.exchanges, revocation, persona)
+        ? ROUND_PROVISIONED
+        : SHARED
     default:
       return assertNever(registry, 'RegistryProvenance')
   }
