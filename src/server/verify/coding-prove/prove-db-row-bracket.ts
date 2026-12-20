@@ -45,7 +45,7 @@ import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
-import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
+import { credentialFingerprintOf, priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import { isObjectNode, losslessJsonOf, type JsonNode } from './prove-lossless-wire-body.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -196,7 +196,7 @@ function bracketPeerOf(core: ProveHostCore, target: DbRowTarget, actor: string):
   const actorTenant = liveTenantOf(core.personaMap, actor)
   return ownerTenant === null || actorTenant === null
     ? null
-    : thirdTenantPeerOf(core.personaMap, ownerTenant, actorTenant)
+    : thirdTenantPeerOf(core.personaMap, ownerTenant, actorTenant, actor)
 }
 
 const port = (core: ProveHostCore) => (core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null)
@@ -299,7 +299,13 @@ export async function bracketDbRowPreWindow(
       : await peerControlArm(
           state,
           hop,
-          { peer, headers, operationKey: decoded.operationKey, demandKey },
+          {
+            peer,
+            peerCredential: credentialFingerprintOf(core, peer),
+            headers,
+            operationKey: decoded.operationKey,
+            demandKey,
+          },
           dispatch,
           onCounter,
         )

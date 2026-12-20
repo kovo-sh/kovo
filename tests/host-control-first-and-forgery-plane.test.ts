@@ -47,6 +47,7 @@ const placeholder = (session: string, name: string, fill: string) =>
   `[redacted:csrf:${session}:${name}#sha256-${fill.repeat(64)}]`
 const PROBER_TOKEN = placeholder('alice', 'authenticity_token', 'a')
 const PEER_TOKEN = placeholder('carol', 'authenticity_token', 'c')
+const CAROL = { persona: 'carol', credential: null }
 
 function recorded(over: Partial<RecordedProveExchange>): RecordedProveExchange {
   return {
@@ -112,7 +113,7 @@ describe('ForgeryPlaneCustody: peer anti-forgery arming', () => {
     const armed = await armPeerForgeryPlane(
       port,
       writeReq({ 'content-type': 'application/json' }, body),
-      'carol',
+      CAROL,
     )
     assert.deepEqual(armed.custody, { kind: 'form_submission' })
     assert.equal(armed.body, body.replace(PROBER_TOKEN, PEER_TOKEN))
@@ -132,7 +133,7 @@ describe('ForgeryPlaneCustody: peer anti-forgery arming', () => {
       'content-type': 'application/x-www-form-urlencoded',
       'x-csrf-token': PROBER_TOKEN,
     }
-    const armed = await armPeerForgeryPlane(port, writeReq(headers, body), 'carol')
+    const armed = await armPeerForgeryPlane(port, writeReq(headers, body), CAROL)
     assert.deepEqual(armed.custody, { kind: 'form_submission' })
     assert.equal(new URLSearchParams(armed.body).get('authenticity_token'), PEER_TOKEN)
     assert.equal(new URLSearchParams(armed.body).get('title'), 'q')
@@ -152,7 +153,7 @@ describe('ForgeryPlaneCustody: peer anti-forgery arming', () => {
     ]
     for (const [ledger, render, reason] of cases) {
       const { port, counters } = fakePort(ledger, () => render)
-      const armed = await armPeerForgeryPlane(port, writeReq(json, body), 'carol')
+      const armed = await armPeerForgeryPlane(port, writeReq(json, body), CAROL)
       assert.deepEqual(armed.custody, { kind: 'unattested', reason })
       assert.equal(armed.body, body)
       assert.equal(counters.get(`coding_prove.forgery_plane.unattested.${reason}`), 1)
@@ -164,7 +165,7 @@ describe('ForgeryPlaneCustody: peer anti-forgery arming', () => {
     const self = recorded({ actorPersona: 'carol', method: 'POST', path: '/items/7', status: 201 })
     const json = { 'content-type': 'application/json' }
     const ok = fakePort([self], () => ({ kind: 'failed' }))
-    const armed = await armPeerForgeryPlane(ok.port, writeReq(json, '{"archived":true}'), 'carol')
+    const armed = await armPeerForgeryPlane(ok.port, writeReq(json, '{"archived":true}'), CAROL)
     assert.deepEqual(armed.custody, { kind: 'session_capability' })
     assert.deepEqual(ok.renders, [], 'no render is sent without a presented carrier')
     const denied = recorded({
@@ -177,7 +178,7 @@ describe('ForgeryPlaneCustody: peer anti-forgery arming', () => {
     const unarmed = await armPeerForgeryPlane(
       miss.port,
       writeReq(json, '{"archived":true}'),
-      'carol',
+      CAROL,
     )
     assert.deepEqual(unarmed.custody, {
       kind: 'unattested',

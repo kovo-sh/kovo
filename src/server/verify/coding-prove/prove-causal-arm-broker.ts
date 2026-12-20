@@ -567,8 +567,8 @@ export function isControlFirstControlOf(
 /**
  * Arms the `cross_tenant` negative control beside a served tenancy probe: a principal of a THIRD tenant (neither the
  * owner's nor the prober's, by host custody) denied the probe's exact request after the anchor's create. A recorded
- * such exchange is reused (a recorded served one fails closed); otherwise the lexicographically first eligible
- * persona replays the probe once. An unsafe probe cites its CONTROL_FIRST control (`isControlFirstControlOf`, the
+ * such exchange is reused (a recorded served one fails closed); otherwise the `thirdTenantPeerOf` peer (equal-rank
+ * first) replays the probe once. An unsafe probe cites its CONTROL_FIRST control (`isControlFirstControlOf`, the
  * latest pre-probe denial) over any post-probe one, so a script's own post-probe replay never displaces it; with none
  * recorded it is `control_first_peer_missing` (DJ-3): a post-probe replay of an unsafe write may itself commit and
  * controls nothing the kernel credits, so the host never sends one.
@@ -623,7 +623,12 @@ export async function armForeignTenantPeerControl(
   if (served !== undefined) return settle('recorded', served.actorPersona, served)
   const denied = recorded.findLast(e => isControlFirstControlOf(e, input.probe)) ?? recorded[0]
   if (denied !== undefined) return settle('recorded', denied.actorPersona, denied)
-  const peer = thirdTenantPeerOf(deps.personaMap, input.ownerTenantId, prober.tenant)
+  const peer = thirdTenantPeerOf(
+    deps.personaMap,
+    input.ownerTenantId,
+    prober.tenant,
+    input.proberPersona,
+  )
   if (peer === null) return { ok: false, reason: 'no_foreign_tenant_persona' }
   if (!isReplaySafeReadMethod(input.probe.method))
     return { ok: false, reason: 'control_first_peer_missing' }
