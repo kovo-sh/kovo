@@ -110,7 +110,7 @@ export type SwarmFloorPersonas =
 
 /**
  * Classify a runtime persona summary list (absent or empty = `anonymous_only`), custody-scoped for the boot
- * (`bootPersonasOf`: a declared recon lane keeps prove-lane / pool accounts out, the two-account floor kept).
+ * (`bootPersonasOf`: the recon lane boots, prove-lane / pool accounts stay out, the two-account floor kept).
  */
 export function swarmFloorPersonasOf(
   personas: readonly SwarmFloorPersona[] | undefined,

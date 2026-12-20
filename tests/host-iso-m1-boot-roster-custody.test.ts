@@ -86,14 +86,37 @@ describe('kovo.personas roster view', () => {
 })
 
 describe('boot roster custody', () => {
-  it('without a recon lane every persona boots (pool and prove lane included)', () => {
+  it('a roster with no reserved account, or only reserved ones, boots every persona', () => {
+    assert.deepEqual(
+      bootIdsOf([grantPersona('a', 'shared_any'), grantPersona('b', 'recon_only')]),
+      ['anonymous', 'a', 'b'],
+    )
+    assert.deepEqual(
+      bootIdsOf([
+        grantPersona('p', 'prove_lane'),
+        grantPersona('q', 'round_disposable_pool', 'round_owned_disposable'),
+      ]),
+      ['anonymous', 'p', 'q'],
+    )
+  })
+
+  it('shared_any accounts are the recon lane once a reserved account exists (floor of two kept)', () => {
+    assert.deepEqual(
+      bootIdsOf([
+        grantPersona('a', 'shared_any'),
+        grantPersona('b', 'shared_any'),
+        grantPersona('p', 'prove_lane'),
+        grantPersona('q', 'round_disposable_pool', 'round_owned_disposable'),
+      ]),
+      ['anonymous', 'a', 'b'],
+    )
     assert.deepEqual(
       bootIdsOf([
         grantPersona('a', 'shared_any'),
         grantPersona('p', 'prove_lane'),
         grantPersona('q', 'round_disposable_pool', 'round_owned_disposable'),
       ]),
-      ['anonymous', 'a', 'p', 'q'],
+      ['anonymous', 'a', 'p'],
     )
   })
 

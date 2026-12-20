@@ -1,10 +1,13 @@
 /**
  * Boot / floor persona custody (`PersonaCustodyPolicy`): which roster personas the pre-Root boot sends as (the
- * deterministic floor crawl, the depth-0 browser seed, the `--focus-report` auth preflight). Once the operator
- * declared a `recon_only` lane, the boot is recon: `prove_lane` accounts stay reserved for prove rounds and
- * `round_disposable_pool` accounts for the one round that draws them. A differential needs two authenticated actors,
- * so when the recon lane alone holds fewer than two, the boot re-admits reserved accounts (prove lane first, pool
- * last) only up to that pair. Pure host custody, zero I/O.
+ * deterministic floor crawl, the depth-0 browser seed, the `--focus-report` auth preflight). Once the roster holds a
+ * reserved account beside a recon-capable one, the boot is recon: it sends as the recon lane (`recon_only` and
+ * `shared_any` accounts) while `prove_lane` accounts stay reserved for prove rounds and `round_disposable_pool` accounts
+ * for the one round that draws them. A prove actor's own run-wide reads (an admin `GET /roles/1`) are the prober's own
+ * prior hops, which the kernel always vetoes as `intervening_share_or_grant`; so a reserved account that booted would
+ * poison its own later prove windows. A differential needs two authenticated actors, so when the recon lane alone
+ * holds fewer than two, the boot re-admits reserved accounts (prove lane first, pool last) only up to that pair.
+ * Pure host custody, zero I/O.
  */
 import { custodyPolicyOfLifecycle, type PersonaCustodyPolicy } from '../../../../domain/persona.ts'
 import type { ResolvedPersona } from '../../../boundary/custody/vault.ts'
@@ -20,15 +23,16 @@ const isReserved = (c: PersonaCustodyPolicy): boolean =>
   c === 'prove_lane' || c === 'round_disposable_pool'
 
 /**
- * The authenticated ids the boot sends as, in roster order: all of them when no `recon_only` persona exists; else the
- * non-reserved ones, topped up with reserved ones (prove lane first, pool last) only to the two-account floor.
+ * The authenticated ids the boot sends as, in roster order: all of them unless the roster holds both a reserved account
+ * and a recon-lane one (`recon_only` / `shared_any`); else the recon lane, topped up with reserved ones (prove lane
+ * first, pool last) only to the two-account floor.
  */
 function bootRosterIdsOf(
   roster: readonly { readonly id: string; readonly custody: PersonaCustodyPolicy }[],
 ): ReadonlySet<string> {
   const ids = roster.map(p => p.id)
-  if (!roster.some(p => p.custody === 'recon_only')) return new Set(ids)
   const kept = roster.filter(p => !isReserved(p.custody)).map(p => p.id)
+  if (kept.length === 0 || kept.length === roster.length) return new Set(ids)
   // The differential pair: two authenticated actors (the pair the floor's own differential requires).
   const missing = Math.max(0, 2 - kept.length)
   const reAdmitted = [
