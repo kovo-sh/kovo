@@ -350,7 +350,10 @@ describe('W1.9 item 3: trailing-slash Location route segments (wave2c-location-s
       responseBody: `{"share":"${SLUG}"}`,
     })
     const cap = `/en/123/lead/3/${SLUG}/`
-    assert.equal(kind(flow([shared, create(cap), read(cap)], { probedObjectIds: ['3'] })), 'issued_handle')
+    assert.equal(
+      kind(flow([shared, create(cap), read(cap)], { probedObjectIds: ['3'] })),
+      'issued_handle',
+    )
   })
 
   it('clean twins: another path, a fresh slug, a handle-shaped segment or no probed id keep it issued', () => {
