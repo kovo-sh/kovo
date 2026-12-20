@@ -140,7 +140,7 @@ export function isCutoverStream(stream: string): boolean {
 const DESIGN_JAM_AUTHORITY = /^#{1,6}\s.*`(DESIGN-JAM-[A-Z0-9][A-Z0-9-]*:\s*[^`\s]+)`/
 
 /** The Design-Jam authority token a brief's heading cites (e.g. `DESIGN-JAM-META-V2: b`), or null. */
-function designJamAuthority(brief: string): string | null {
+export function designJamAuthority(brief: string): string | null {
   for (const line of String(brief).split(/\r?\n/)) {
     const m = DESIGN_JAM_AUTHORITY.exec(line)
     if (m) return m[1]!
