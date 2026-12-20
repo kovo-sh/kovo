@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
-import type { SessionId } from '../core/ids/custody-ids.ts'
+import type { SessionId } from '../../shared/brands.ts'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
 import type { SessionRead, SessionToolCall, SessionToolResult, SessionTurn, SessionUsage } from './types.ts'
 

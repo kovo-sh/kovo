@@ -5,7 +5,7 @@
  * Every call opens its SQLite file read-only (no writes, no `-wal` / `-shm` creation, no mtime change) and closes it
  * before returning; nothing is cached between calls.
  */
-import type { SessionId } from '../core/ids/custody-ids.ts'
+import type { SessionId } from '../../shared/brands.ts'
 import { diffExchanges, joinsForExchange, joinToolCall, readScratchJoins, whyForRun } from './joins.ts'
 import { readExchange, readRunSummary, readTimeline, withRunDb } from './run-db.ts'
 import { readSessionDb } from './session-db.ts'
