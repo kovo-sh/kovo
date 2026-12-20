@@ -46,7 +46,10 @@ export function useWorkerInspectorData(id: string) {
   const a = model.workerById.get(id)
   const session = useWorkerSession(detail.run.id, a)
   const round0 = useMemo(
-    () => (a && isRound0ThreatModelWorker(a) ? deriveRound0PipelineState({ assignment: a, detail, events }) : null),
+    () =>
+      a && isRound0ThreatModelWorker(a)
+        ? deriveRound0PipelineState({ assignment: a, detail, events })
+        : null,
     [a, detail, events],
   )
   if (!a) return { kind: 'missing', detail } as const
@@ -59,7 +62,9 @@ export function useWorkerInspectorData(id: string) {
     round0,
     step: a.stepId ? model.stepById.get(a.stepId) : model.stepByWorker.get(a.id),
     msgs: detail.messages.filter(m => m.threadId === a.id),
-    exs: (model.exchangesByWorker.get(a.id) ?? []).slice().sort((x, y) => x.createdAt - y.createdAt),
+    exs: (model.exchangesByWorker.get(a.id) ?? [])
+      .slice()
+      .sort((x, y) => x.createdAt - y.createdAt),
     facts: model.factsByWorker.get(a.id) ?? [],
     fs: model.workerFindings.get(a.id) ?? [],
     nTurns: session.data ? session.data.turns.length : null,

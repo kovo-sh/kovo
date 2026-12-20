@@ -34,12 +34,23 @@ export type InspectDevMode =
 export type InspectRead =
   | { readonly kind: 'ok'; readonly path: string; readonly body: unknown }
   | { readonly kind: 'disabled'; readonly reason: InspectDevModeOffReason }
-  | { readonly kind: 'missing'; readonly path: string; readonly status: number; readonly body: unknown }
-  | { readonly kind: 'error'; readonly path: string; readonly status: number | null; readonly message: string }
+  | {
+      readonly kind: 'missing'
+      readonly path: string
+      readonly status: number
+      readonly body: unknown
+    }
+  | {
+      readonly kind: 'error'
+      readonly path: string
+      readonly status: number | null
+      readonly message: string
+    }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
-const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string')
+const isStringArray = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every(x => typeof x === 'string')
 
 function parseOverlay(v: unknown): InspectOverlayInfo | null {
   if (!isObject(v)) return null
@@ -67,21 +78,42 @@ function parseInspectCapabilities(body: unknown): InspectCapabilities | null {
 export async function probeInspectDevMode(origin: string): Promise<InspectDevMode> {
   let res: Response
   try {
-    res = await fetch(origin + INSPECT_CAPABILITIES_PATH, { method: 'GET', headers: { accept: 'application/json' } })
+    res = await fetch(origin + INSPECT_CAPABILITIES_PATH, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+    })
   } catch (error) {
-    return { kind: 'off', reason: 'error', detail: error instanceof Error ? error.message : String(error) }
+    return {
+      kind: 'off',
+      reason: 'error',
+      detail: error instanceof Error ? error.message : String(error),
+    }
   }
-  if (res.status === 404) return { kind: 'off', reason: 'absent', detail: `${INSPECT_CAPABILITIES_PATH} returned 404` }
-  if (!res.ok) return { kind: 'off', reason: 'error', detail: `${INSPECT_CAPABILITIES_PATH} returned ${res.status}` }
+  if (res.status === 404)
+    return { kind: 'off', reason: 'absent', detail: `${INSPECT_CAPABILITIES_PATH} returned 404` }
+  if (!res.ok)
+    return {
+      kind: 'off',
+      reason: 'error',
+      detail: `${INSPECT_CAPABILITIES_PATH} returned ${res.status}`,
+    }
   let body: unknown
   try {
     body = await res.json()
   } catch (error) {
-    return { kind: 'off', reason: 'invalid', detail: error instanceof Error ? error.message : String(error) }
+    return {
+      kind: 'off',
+      reason: 'invalid',
+      detail: error instanceof Error ? error.message : String(error),
+    }
   }
   const capabilities = parseInspectCapabilities(body)
   if (capabilities === null) {
-    return { kind: 'off', reason: 'invalid', detail: `${INSPECT_CAPABILITIES_PATH} is not a kovo inspect serve contract` }
+    return {
+      kind: 'off',
+      reason: 'invalid',
+      detail: `${INSPECT_CAPABILITIES_PATH} is not a kovo inspect serve contract`,
+    }
   }
   return { kind: 'on', origin, capabilities }
 }
@@ -94,9 +126,17 @@ async function getInspect(mode: InspectDevMode, path: string): Promise<InspectRe
   if (mode.kind === 'off') return { kind: 'disabled', reason: mode.reason }
   let res: Response
   try {
-    res = await fetch(mode.origin + path, { method: 'GET', headers: { accept: 'application/json' } })
+    res = await fetch(mode.origin + path, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+    })
   } catch (error) {
-    return { kind: 'error', path, status: null, message: error instanceof Error ? error.message : String(error) }
+    return {
+      kind: 'error',
+      path,
+      status: null,
+      message: error instanceof Error ? error.message : String(error),
+    }
   }
   let body: unknown
   try {
@@ -111,8 +151,11 @@ async function getInspect(mode: InspectDevMode, path: string): Promise<InspectRe
 }
 
 /** One durable session turn, verbatim (unclipped thinking, text and tool calls). */
-export const inspectSessionTurn = (mode: InspectDevMode, sessionId: string, turn: number): Promise<InspectRead> =>
-  getInspect(mode, pathOf('sessions', sessionId, 'turns', String(turn)))
+export const inspectSessionTurn = (
+  mode: InspectDevMode,
+  sessionId: string,
+  turn: number,
+): Promise<InspectRead> => getInspect(mode, pathOf('sessions', sessionId, 'turns', String(turn)))
 
 /** The run's full event timeline. */
 export const inspectRunTimeline = (mode: InspectDevMode, runId: string): Promise<InspectRead> =>
@@ -125,6 +168,10 @@ export const inspectRunWhy = (mode: InspectDevMode, runId: string): Promise<Insp
 /** The server's in-memory `--overlay` (never persisted); `disabled` when dev mode is off. */
 export function inspectOverlay(
   mode: InspectDevMode,
-): { readonly kind: 'ok'; readonly overlay: InspectOverlayInfo } | { readonly kind: 'disabled'; readonly reason: InspectDevModeOffReason } {
-  return mode.kind === 'on' ? { kind: 'ok', overlay: mode.capabilities.overlay } : { kind: 'disabled', reason: mode.reason }
+):
+  | { readonly kind: 'ok'; readonly overlay: InspectOverlayInfo }
+  | { readonly kind: 'disabled'; readonly reason: InspectDevModeOffReason } {
+  return mode.kind === 'on'
+    ? { kind: 'ok', overlay: mode.capabilities.overlay }
+    : { kind: 'disabled', reason: mode.reason }
 }

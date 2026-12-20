@@ -31,7 +31,11 @@ import { loadInspectOverlay, startInspectServer } from '../scripts/lib/inspect-s
 type TestHost = { after(fn: () => void | Promise<void>): void }
 
 /** A loopback server answering every request with `status` + `body`; counts requests. */
-async function stubServer(t: TestHost, status: number, body: string): Promise<{ origin: string; hits: string[] }> {
+async function stubServer(
+  t: TestHost,
+  status: number,
+  body: string,
+): Promise<{ origin: string; hits: string[] }> {
   const hits: string[] = []
   const server = createServer((req, res) => {
     hits.push(`${req.method} ${req.url}`)
@@ -39,7 +43,13 @@ async function stubServer(t: TestHost, status: number, body: string): Promise<{ 
     res.end(body)
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
+  t.after(
+    () =>
+      new Promise<void>(resolve => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
+  )
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits }
 }
 
@@ -60,7 +70,11 @@ test('normal kovo serve (no /api/inspect/capabilities) keeps inspect dev mode an
   const mode = await probeInspectDevMode(notFound.origin)
   assert.deepEqual(mode.kind === 'off' && mode.reason, 'absent')
   await assertAllDisabled(mode)
-  assert.deepEqual(notFound.hits, ['GET /api/inspect/capabilities'], 'actions sent no request while off')
+  assert.deepEqual(
+    notFound.hits,
+    ['GET /api/inspect/capabilities'],
+    'actions sent no request while off',
+  )
 })
 
 test('probe fails closed on server errors, foreign capability bodies and refused sockets', async t => {
@@ -85,7 +99,10 @@ test('probe fails closed on server errors, foreign capability bodies and refused
   const gone = createServer()
   await new Promise<void>(resolve => gone.listen(0, '127.0.0.1', resolve))
   const { port } = gone.address() as AddressInfo
-  await new Promise<void>(resolve => gone.close(() => resolve()))
+  await new Promise<void>(resolve => {
+    gone.close(() => resolve())
+    gone.closeAllConnections()
+  })
   const refused = await probeInspectDevMode(`http://127.0.0.1:${port}`)
   assert.equal(refused.kind === 'off' && refused.reason, 'error')
 })
@@ -104,8 +121,14 @@ function fixture(t: TestHost): { dir: string; dataDir: string; runId: string; se
       environment: 'public',
     })
     const run = store.run(
-      store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'inspect', capabilityTier: 2 }))
-        .id,
+      store.createRun(
+        newRun.parse({
+          requestId: randomUUID(),
+          projectId: project.id,
+          goal: 'inspect',
+          capabilityTier: 2,
+        }),
+      ).id,
     )
     const worker = store.makeWorker(run, 'investigation', run.candidates[0], 'inspect', 'test')
     store.event(run.id, 'inspect.fixture', 'fixture event', { n: 1 })
@@ -116,10 +139,19 @@ function fixture(t: TestHost): { dir: string; dataDir: string; runId: string; se
   }
   mkdirSync(join(dataDir, 'agent-sessions'), { recursive: true })
   const sdb = new DatabaseSync(join(dataDir, 'agent-sessions', `${sessionId}.sqlite`))
-  sdb.exec('CREATE TABLE entries (id TEXT PRIMARY KEY, commit_seq INTEGER NOT NULL, record TEXT NOT NULL)')
+  sdb.exec(
+    'CREATE TABLE entries (id TEXT PRIMARY KEY, commit_seq INTEGER NOT NULL, record TEXT NOT NULL)',
+  )
   const longText = 'x'.repeat(20_000)
-  const assistant = { role: 'assistant', timestamp: 1000, model: 'm', content: [{ type: 'text', text: longText }] }
-  sdb.prepare('INSERT INTO entries (id, commit_seq, record) VALUES (?, ?, ?)').run('e1', 1, JSON.stringify({ model: [assistant] }))
+  const assistant = {
+    role: 'assistant',
+    timestamp: 1000,
+    model: 'm',
+    content: [{ type: 'text', text: longText }],
+  }
+  sdb
+    .prepare('INSERT INTO entries (id, commit_seq, record) VALUES (?, ?, ?)')
+    .run('e1', 1, JSON.stringify({ model: [assistant] }))
   sdb.close()
   return { dir, dataDir, runId, sessionId }
 }
@@ -128,7 +160,10 @@ test('kovo inspect serve turns dev mode on: unclipped turn, timeline, why and ov
   const f = fixture(t)
   const overlayPath = join(f.dir, 'overlay.json')
   const overlayKey = `/api/inspect/runs/${f.runId}/summary`
-  writeFileSync(overlayPath, JSON.stringify({ [overlayKey]: { value: { phase: 'overlay-phase' } } }))
+  writeFileSync(
+    overlayPath,
+    JSON.stringify({ [overlayKey]: { value: { phase: 'overlay-phase' } } }),
+  )
   const server = await startInspectServer({
     dataDir: f.dataDir,
     host: '127.0.0.1',
@@ -143,7 +178,10 @@ test('kovo inspect serve turns dev mode on: unclipped turn, timeline, why and ov
 
   const turn = await inspectSessionTurn(mode, f.sessionId, 1)
   assert.equal(turn.kind, 'ok', JSON.stringify(turn))
-  assert.ok(JSON.stringify(turn.kind === 'ok' && turn.body).includes('x'.repeat(20_000)), 'turn text is unclipped')
+  assert.ok(
+    JSON.stringify(turn.kind === 'ok' && turn.body).includes('x'.repeat(20_000)),
+    'turn text is unclipped',
+  )
   assert.equal((await inspectSessionTurn(mode, f.sessionId, 99)).kind, 'missing')
 
   const timeline = await inspectRunTimeline(mode, f.runId)
@@ -154,5 +192,8 @@ test('kovo inspect serve turns dev mode on: unclipped turn, timeline, why and ov
   assert.equal(why.kind, 'ok', JSON.stringify(why))
   assert.equal(why.path, `/api/inspect/runs/${encodeURIComponent(f.runId)}/why`)
 
-  assert.deepEqual(inspectOverlay(mode), { kind: 'ok', overlay: { kind: 'overlay', path: overlayPath, keys: [overlayKey] } })
+  assert.deepEqual(inspectOverlay(mode), {
+    kind: 'ok',
+    overlay: { kind: 'overlay', path: overlayPath, keys: [overlayKey] },
+  })
 })

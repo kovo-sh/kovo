@@ -13,6 +13,7 @@ import { useToast } from '../toast.tsx'
 import { cn, runBtn } from '../tw.ts'
 import { LocalTime } from '../turn-format.ts'
 import { fmtSince, useNowTick } from './workflow.tsx'
+import type { WorkerSessionData } from '../../../shared/worker-session.ts'
 import type { SessionState } from './worker-session-hook.ts'
 import { WF_CHIP, WF_SPIN, WF_LOAD, WF_NONE, WF_PRE_JSON } from './workflow-inspector-parts.tsx'
 
