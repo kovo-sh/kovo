@@ -19,18 +19,15 @@ export interface ResolvedRoute {
 }
 
 /**
- * The settlement arms whose host sends the anonymous control a `+anon` kernel reads: their route settlement asks the
- * negative-control planner (`prove-neg-control-planner.ts`) for the host's anonymous replay of its probe, or (for
- * `protocol_state`) its sub-oracle's `kovo.diff` hooks send the mode's registry `hostRoles` anonymous control when the
- * round leaves it unbound (`prove-protocol-state-diff-synthesis.ts`). A call on any other arm whose kernel reads an
- * anonymous control reads the one its script binds: the planner never sends it one.
+ * The settlement arms whose route settlement asks the negative-control planner (`prove-neg-control-planner.ts`) for
+ * the host's anonymous replay of its probe. A call on any other arm whose kernel reads an anonymous control reads the
+ * one its script binds: the planner never sends it one (its `anon_replay` request plans no arm off an armed gate).
  */
 export const HOST_ANON_REPLAY_ARMS = [
   'tenancy',
   'intra_tenant_rbac',
   'field_scope_rls',
   'header_contract',
-  'protocol_state',
 ] as const satisfies readonly SettlementArm[]
 
 /**
