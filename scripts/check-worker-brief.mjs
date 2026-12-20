@@ -16,7 +16,8 @@
  * Rules are data (`{ id, pattern, replacement, rationale }`) and never contain probe strings.
  *
  * CLI: node scripts/check-worker-brief.mjs <promptFile> [--json] [--strict-callers] [--repo-root <dir>]
- *      [--require-deliverable-check] (exit 0 ok, 1 findings, 2 usage). Seam-caller lease advisories (`SEAM_CALLER_WARN`)
+ *      [--require-deliverable-check] (exit 0 ok, 1 findings, 2 usage). An explicit --repo-root also fails a Design-Jam
+ *      brief whose Deliverable Check already passes on that checkout (DELIVERABLE_VACUOUS_ON_BASE). Seam-caller lease advisories (`SEAM_CALLER_WARN`)
  *      and caller-neighborhood gaps of a `must_not_exist` manifest (`LEASE_CALLER_GAP_WARNING`,
  *      lib/brief-lease-caller-gap.mts) go to stderr and only fail the run (exit 1) under `--strict-callers`.
  */
@@ -29,6 +30,11 @@ import {
   findDuplicateGateExitCommands,
   parseDeliverableCheck,
 } from './lib/cutover-manifest-check.mts'
+import {
+  DESIGN_JAM_GATE_CODES,
+  designJamGateFindings,
+  vacuousDeliverableFinding,
+} from './lib/design-jam-brief-gates.mts'
 import { fileURLToPath } from 'node:url'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 
@@ -226,6 +232,7 @@ const UNWAIVABLE_RULE_IDS = new Set([
   DELIVERABLE_SCHEMA_RULE_ID,
   DELIVERABLE_REQUIRED_RULE_ID,
   DELIVERABLE_DUPLICATE_GATE_RULE_ID,
+  ...DESIGN_JAM_GATE_CODES,
 ])
 
 /**
@@ -273,7 +280,9 @@ function deliverableCheckFindings(brief, requireDeliverableCheck) {
 }
 
 /**
- * Home-directory repository paths and Deliverable Check manifest problems fail independently of execution context.
+ * Home-directory repository paths, Deliverable Check manifest problems and the structural `/design-jam` gates of a
+ * brief citing a `DESIGN-JAM-<ID>: <opt>` heading (lib/design-jam-brief-gates.mts) fail independently of execution
+ * context.
  * `claudeBackend: false` (codex jobs) skips the `claudeOnly` classifier-trigger rules.
  */
 export function lintWorkerBrief(
@@ -317,6 +326,7 @@ export function lintWorkerBrief(
     }
   })
   findings.push(...deliverableCheckFindings(brief, requireDeliverableCheck))
+  findings.push(...designJamGateFindings(brief))
   const matchedTriggerTerms = [...triggerTerms].sort()
   return { ok: findings.length === 0, findings, matchedTriggerTerms, executionContext }
 }
@@ -557,6 +567,7 @@ function parseCliArgs(argv) {
     strictCallers: false,
     requireDeliverableCheck: false,
     repoRoot: fileURLToPath(new URL('../', import.meta.url)),
+    explicitRepoRoot: false,
     files: [],
   }
   for (let i = 0; i < argv.length; i += 1) {
@@ -567,6 +578,7 @@ function parseCliArgs(argv) {
     else if (arg === '--repo-root') {
       if (argv[i + 1] === undefined) return null
       opts.repoRoot = resolve(argv[(i += 1)])
+      opts.explicitRepoRoot = true
     } else opts.files.push(arg)
   }
   return opts
@@ -619,11 +631,15 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr }
     )
     return 2
   }
-  const verdict = lintWorkerBrief(text, {
+  const lint = lintWorkerBrief(text, {
     requireDeliverableCheck:
       opts.requireDeliverableCheck ||
       deliverableCheckRequirement({ stream: '', brief: text }).kind === 'required',
   })
+  // Explicit --repo-root names the base checkout: a jam manifest that already passes there is vacuous.
+  const vacuous = opts.explicitRepoRoot ? await vacuousDeliverableFinding(text, opts.repoRoot) : null
+  const findings = vacuous ? [...lint.findings, vacuous] : lint.findings
+  const verdict = { ...lint, ok: findings.length === 0, findings }
   if (json) stdout.write(`${JSON.stringify(verdict, null, 2)}\n`)
   else if (verdict.ok) stdout.write(`[check-worker-brief] OK ${files[0]}\n`)
   else {
