@@ -107,8 +107,6 @@ export type RepoMapOutcome =
       readonly artifact: RepoMapArtifact
       readonly gaps: RepoMapCoverageGaps
       readonly turns: number
-      readonly spendUsd: number
-      readonly wallMs: number
       readonly refsDropped: number
     }
   | { readonly kind: 'skipped'; readonly reason: RepoMapSkipReason }
