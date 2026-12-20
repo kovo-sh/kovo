@@ -136,7 +136,7 @@ import {
   createRemoteRescue,
   remoteJobExitCode,
 } from './lib/kovo-dispatch-timeout-rescue.mjs'
-import { REMOTE_WORKTREE_DEPS_LINES, SSH_KILL_GRACE_MS, execFilePromise } from './lib/pool-remote-run.mts'
+import { REMOTE_WORKTREE_DEPS_LINES, SSH_KILL_GRACE_MS, execFileExitSettled, execFilePromise } from './lib/pool-remote-run.mts'
 import { SHARD_FILES_LIST_NAME, readShardFilesList, shardFilesGateCmd } from './lib/merge-batch-shard-files.mts'
 import {
   REMOTE_GATE_SLOT_RELEASE_LINES, REMOTE_WORKTREE_CLEANUP_FAILED, remoteGateCacheLines,
@@ -1056,7 +1056,9 @@ function withSharedSshMux(deps, env, stderr, what) {
   stderr?.write?.(`[pool-scheduler] ${what} ${sshMuxLine(mux)}\n`)
   const sshOpts = sshMuxOpts(mux)
   const sshProbe = deps.sshExec ?? ((h, script, o) => sshExec(h, script, { ...o, sshBin, sshOpts }))
-  const execFile = wrapSshMux(mux, { sshBin, scpBin }, deps.execFile ?? execFilePromise)
+  // A muxed ssh / scp may start a fresh ControlPersist master that inherits its pipes: settle on exit, not on close.
+  const muxed = (cmd, args, o) => (cmd === sshBin || cmd === scpBin ? execFileExitSettled : execFilePromise)(cmd, args, o)
+  const execFile = wrapSshMux(mux, { sshBin, scpBin }, deps.execFile ?? muxed)
   return { ...deps, sshBin, scpBin, execFile, sshExec: sshProbe }
 }
 
