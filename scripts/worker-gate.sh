@@ -1088,7 +1088,7 @@ static_checks_report() {
   (( GATE_RUNS_CHECKS == 1 )) || { step "static checks"; echo "SKIPPED (${SKIP_WHY})"; }
   (( GATE_RUNS_CHECKS == 1 )) || { phase_record SKIPPED "static checks (${SKIP_WHY})"; return 0; }
   for i in "${!STATIC_LABELS[@]}"; do rcs+=("${CHK_RC[static-$i]:-ABORTED}"); done
-  # A shared-parse lane check with no rc of its own takes its lane runner's rc (1/2 = the branch broke the runner).
+  # A shared-parse lane check with no rc of its own takes its lane runner's rc (1 = FAIL; 2 / 75 = no verdict, INFRA).
   # A lane that exited 0 yet left a check without an rc broke the runner contract: FAIL (rc 1), never PASS.
   for i in "${!rcs[@]}"; do
     rcf="$GATE_LOG_DIR/static-lane-${STATIC_LANE_OF[i]:-none}.rc"
@@ -1425,7 +1425,7 @@ while :; do
 done
 
 # Phase rc token (<n> | ABORTED | CRASHED) -> PASS / FAIL / INFRA / ABORTED via the shared gateVerdict rc table (QA 12c462955,
-# aa7824a8a: merge-gate-phases.mts static-rc): 75, 124, > 128 and CRASHED (no rc) are INFRA (gate exit 75, never blame).
+# aa7824a8a: merge-gate-phases.mts static-rc): 2, 75, 124, > 128 and CRASHED (no rc) are INFRA (gate exit 75, never blame).
 # Like static_lane_statuses, a non-zero exit the classifier cannot classify (it is part of the tree under test) is FAIL.
 phase_status() {
   local s

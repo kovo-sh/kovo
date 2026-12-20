@@ -7,7 +7,7 @@
  *
  * Gate modules are auto-discovered: every `scripts/lib/*.{mts,ts}` named `pre-enqueue-*`, `*-gate.*` or `*-gates.*`.
  * A violation is a call that passes an object literal with a `cwd` property while its arguments reference a repo node
- * script (a `scripts/....{mts,mjs,cjs,ts,js}` string literal or `join('scripts', ...)`), following lexical `const` bindings; a call
+ * script (a `scripts/....{mts,mjs,cjs,ts,js}` string literal or `join('scripts', ...)`), following lexical `const` and loop (`for ... of` / `in`) bindings; a call
  * to (or the result of) the primitive is the sanctioned path and is never followed.
  */
 import ts from 'typescript-v6'
@@ -41,10 +41,16 @@ function primitiveNames(sf: ts.SourceFile): Set<string> {
   return names
 }
 
-/** The `const` / `let` initializer `name` lexically binds at `ref` (null: a parameter, an import or unbound). */
+/**
+ * The `const` / `let` initializer `name` lexically binds at `ref` (null: a parameter, an import or unbound). A
+ * `for (const g of GUARDS)` / `for (const k in T)` binding resolves to the iterated expression (`g.script` reaches
+ * `GUARDS`' script literals), a `for (let i = ...; ...)` binding to its initializer.
+ */
 function lexicalInit(name: string, ref: ts.Node): ts.Expression | null {
   for (let scope: ts.Node | undefined = ref.parent; scope; scope = scope.parent) {
     if (ts.isFunctionLike(scope) && scope.parameters.some(p => bindsName(p.name, name))) return null
+    const loop = loopBinding(scope, name)
+    if (loop !== undefined) return loop
     const statements = ts.isBlock(scope) || ts.isSourceFile(scope) ? scope.statements : null
     for (const st of statements ?? []) {
       if (!ts.isVariableStatement(st)) continue
@@ -53,6 +59,18 @@ function lexicalInit(name: string, ref: ts.Node): ts.Expression | null {
     }
   }
   return null
+}
+
+/** What a loop header binds `name` to (undefined: `scope` is no loop binding `name`). */
+function loopBinding(scope: ts.Node, name: string): ts.Expression | null | undefined {
+  const header =
+    ts.isForOfStatement(scope) || ts.isForInStatement(scope) || ts.isForStatement(scope)
+      ? scope.initializer
+      : undefined
+  if (header === undefined || !ts.isVariableDeclarationList(header)) return undefined
+  const d = header.declarations.find(decl => bindsName(decl.name, name))
+  if (d === undefined) return undefined
+  return ts.isForStatement(scope) ? (d.initializer ?? null) : scope.expression
 }
 
 function bindsName(binding: ts.BindingName, name: string): boolean {
@@ -134,6 +152,8 @@ function violations(file: string, sf: ts.SourceFile): string[] {
 
 const CLEAN_FILE = `${LIB}/pre-enqueue-fixture-replay.mts`
 const VIOLATING_FILE = `${LIB}/fixture-deliverable-gate.mts`
+const LOOP_CLEAN_FILE = `${LIB}/pre-enqueue-fixture-guards.mts`
+const LOOP_VIOLATING_FILE = `${LIB}/pre-enqueue-fixture-loop.mts`
 
 const CLEAN = [
   "import { spawnSync } from 'node:child_process'",
@@ -167,6 +187,36 @@ const VIOLATING = [
   '',
 ].join('\n')
 
+/** The bug a for-of binding hid: each guard's script runs from the candidate tree (`g.script` of GUARDS). */
+const LOOP_VIOLATING = [
+  "import { spawnSync } from 'node:child_process'",
+  "import { join } from 'node:path'",
+  "const GUARDS = [{ label: 'trailer', script: 'scripts/check-contract-change.ts' }]",
+  'export function guards(wt, env) {',
+  '  for (const g of GUARDS) {',
+  '    const script = join(wt, g.script)',
+  "    spawnSync(process.execPath, [script, '--root', wt], { cwd: wt, env })",
+  '  }',
+  '  for (const { script } of GUARDS) spawnSync(process.execPath, [script], { cwd: wt, env })',
+  '}',
+  '',
+].join('\n')
+
+/** The same loop through the primitive: the base commit's guard reads the candidate through `--root`. */
+const LOOP_CLEAN = [
+  "import { spawnSync } from 'node:child_process'",
+  "import { runBasePinnedGrader } from './base-pinned-grader.mts'",
+  "const GUARDS = [{ label: 'trailer', script: 'scripts/check-contract-change.ts' }]",
+  'export function guards(wt, base, env) {',
+  '  for (const g of GUARDS) {',
+  "    const grader = { base, entry: g.script, args: ['--root', wt], subject: [] }",
+  '    runBasePinnedGrader(grader, { cwd: wt, env, timeoutMs: 1, maxBufferBytes: 1 })',
+  '  }',
+  '  for (const k in env) spawnSync(k, [], { cwd: wt })',
+  '}',
+  '',
+].join('\n')
+
 export const invariant: RepoInvariant = {
   id: 'gate-grader-base-pinned',
   description:
@@ -175,7 +225,12 @@ export const invariant: RepoInvariant = {
     return gateModules(ctx).flatMap(file => violations(file, ctx.sourceFile(file)))
   },
   fixtures: {
-    clean: { [CLEAN_FILE]: CLEAN },
-    violating: { [CLEAN_FILE]: CLEAN, [VIOLATING_FILE]: VIOLATING },
+    clean: { [CLEAN_FILE]: CLEAN, [LOOP_CLEAN_FILE]: LOOP_CLEAN },
+    violating: {
+      [CLEAN_FILE]: CLEAN,
+      [VIOLATING_FILE]: VIOLATING,
+      [LOOP_CLEAN_FILE]: LOOP_CLEAN,
+      [LOOP_VIOLATING_FILE]: LOOP_VIOLATING,
+    },
   },
 }
