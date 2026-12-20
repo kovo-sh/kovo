@@ -366,6 +366,12 @@ export const personaCustodyPolicies = [
 ] as const
 export type PersonaCustodyPolicy = (typeof personaCustodyPolicies)[number]
 
+/**
+ * Explicit custody policy of a create / update: omitted on create = the one the lifecycle implies; omitted on update =
+ * keep the stored policy unless the lifecycle changes (then the new lifecycle's implied one).
+ */
+export const personaCustodyPolicySchema = z.enum(personaCustodyPolicies).optional()
+
 /** The custody a lifecycle implies when no explicit policy was declared (a pool persona is pool custody). */
 export function custodyPolicyOfLifecycle(lifecycle: PersonaLifecycle): PersonaCustodyPolicy {
   switch (lifecycle) {
@@ -398,6 +404,7 @@ export const createPersona = z
     tenantRef: personaTenantRefSchema,
     privilege: personaPrivilegeSchema,
     lifecycle: personaLifecycleSchema,
+    custody: personaCustodyPolicySchema,
     originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
     authKind: z.enum(personaAuthKinds),
     headerName: httpHeaderNameSchema.optional(),
@@ -452,6 +459,7 @@ export const updatePersona = z
     tenantRef: personaTenantRefSchema,
     privilege: personaPrivilegeSchema,
     lifecycle: personaLifecycleSchema,
+    custody: personaCustodyPolicySchema,
     originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
     authKind: z.enum(personaAuthKinds),
     headerName: httpHeaderNameSchema.optional(),

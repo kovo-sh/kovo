@@ -347,8 +347,10 @@ describe('C59 e2e: self_role_grant mass-assign role escalation loopback', () => 
   test('a twin a prior foreign write named is not attested fresh: Round 1 fails closed', async t => {
     const origin = await serve(t, selfGrantApp('vulnerable'))
     const h = proveHost(origin, SG_PERSONAS)
+    // Explore keeps the elevated `owner` out (three non-elevated members remain), so a member sends the foreign
+    // write: any non-twin write naming the twin on the run log unfreshens it, whatever the app answered.
     await h.explore(
-      "await kovo.http('owner', '/api/members/pat', { method: 'PATCH', json: { role: 'member' } })",
+      "await kovo.http('quinn', '/api/members/pat', { method: 'PATCH', json: { role: 'member' } })",
     )
     const r = await h.prove('self_role_grant', selfGrantScript({ ...ROLE_WRITE, restore: true }))
     assert.equal(r.out.confirmed, false, brief(r))

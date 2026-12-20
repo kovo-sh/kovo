@@ -71,7 +71,7 @@ describe('persona custody sidecar v2', () => {
       custody: 'shared_any',
     })
     // An unrotated edit that keeps the lifecycle re-persists the migrated record as v2.
-    carryPersonaLifecycleFile(p, p, undefined)
+    carryPersonaLifecycleFile(p, p, { lifecycle: undefined, custody: undefined })
     const raw = JSON.parse(readFileSync(p + PERSONA_LIFECYCLE_SUFFIX, 'utf8')) as Record<
       string,
       unknown

@@ -11,12 +11,19 @@ import {
   enforcePersonaCanaryByteCeiling,
   PERSONA_CANARY_MARKERS_MAX_BYTES,
   personaHandle,
+  personaCustodyPolicies,
+  personaCustodyPolicySchema,
   personaLoginConfigSchema,
   personaPrincipalIdentifierSchema,
   personaPrivilegeSchema,
   personaPrivileges,
 } from '../../src/domain.ts'
-import type { PersonaLoginConfig, PersonaPlantedRow, PersonaPrivilege } from '../../src/domain.ts'
+import type {
+  PersonaCustodyPolicy,
+  PersonaLoginConfig,
+  PersonaPlantedRow,
+  PersonaPrivilege,
+} from '../../src/domain.ts'
 import { normalizePersonaExtraHeaders } from '../../src/server/boundary/custody/persona-extra-headers.ts'
 import { parsePersonaPlantedRows } from '../../src/server/boundary/custody/persona-planted-rows.ts'
 import { normalizePersonaRoutingHeaders } from '../../src/server/boundary/custody/persona-routing-headers.ts'
@@ -36,6 +43,8 @@ interface ParsedPersonaBase {
   roleLabel: string
   tenantRef?: string | null
   privilege?: PersonaPrivilege | null
+  /** Operator-declared custody policy (JSON persona files only; omitted = the vault's lifecycle-implied default). */
+  custody?: PersonaCustodyPolicy
   originAllowlist: string[]
   /** Static credential, or the login password / imported cookie-token for `login` personas. */
   secret: string
@@ -189,6 +198,7 @@ export function loadPersonaFile(
         ? parsed.tenantRef.trim()
         : null
     const privilege = parsePersonaFilePrivilege(filePath, parsed.privilege)
+    const custody = parsePersonaFileCustody(filePath, parsed.custody)
     const canaryMarkers = boundedCanaryMarkers(
       `Persona JSON file "${filePath}"`,
       Array.isArray(parsed.canaryMarkers) ? parsed.canaryMarkers.map(String) : [],
@@ -201,6 +211,7 @@ export function loadPersonaFile(
           : handle,
       tenantRef,
       privilege,
+      ...(custody !== undefined ? { custody } : {}),
       originAllowlist: rawAllowlist,
       secret,
       canaryMarkers,
@@ -314,6 +325,15 @@ function parsePersonaFilePrivilege(filePath: string, raw: unknown): PersonaPrivi
   return parsed.data ?? null
 }
 
+/** The declared `custody` of a persona JSON file (absent = undeclared); an unknown policy fails closed. */
+function parsePersonaFileCustody(filePath: string, raw: unknown): PersonaCustodyPolicy | undefined {
+  const parsed = personaCustodyPolicySchema.safeParse(raw)
+  if (parsed.success) return parsed.data
+  throw new Error(
+    `Persona JSON file "${filePath}": "custody" must be one of ${personaCustodyPolicies.join(', ')}.`,
+  )
+}
+
 function bundleEntryConfig(
   filePath: string,
   entry: PersonaBundleEntry,
@@ -389,6 +409,7 @@ export function cliPersonaCreateInput(
     roleLabel: p.roleLabel,
     ...(p.tenantRef !== undefined ? { tenantRef: p.tenantRef } : {}),
     ...(p.privilege !== undefined ? { privilege: p.privilege } : {}),
+    ...(p.custody !== undefined ? { custody: p.custody } : {}),
     originAllowlist: p.originAllowlist,
     secret: p.secret,
     canaryMarkers: p.canaryMarkers,

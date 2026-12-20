@@ -167,7 +167,7 @@ export function createProjectPersona(
     writePersonaExtraHeadersFile(path, headerTemplates)
     writePersonaRoutingHeadersFile(path, routing)
     writePersonaPlantedRowsFile(path, plantedRows)
-    lifecycleFile.writePersonaLifecycleFile(path, lifecycleFile.personaCustodyRecordOf(input.lifecycle ?? 'shared'))
+    lifecycleFile.writePersonaLifecycleFile(path, lifecycleFile.personaCustodyRecordOf(input.lifecycle ?? 'shared', input.custody))
     principalFile.writePersonaPrincipalFile(path, input.principalIdentifier)
     const dedupedAllowlist = [...new Set(input.originAllowlist)]
     if (initialBrowserBundle) {
@@ -392,7 +392,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
       const plantedSuffix = PERSONA_PLANTED_ROWS_SUFFIX
       try { renameSync(oldBasePath + plantedSuffix, rotatedPath + plantedSuffix) } catch { /* no sidecar */ }
     }
-    lifecycleFile.carryPersonaLifecycleFile(oldBasePath, nextBasePath, input.lifecycle)
+    lifecycleFile.carryPersonaLifecycleFile(oldBasePath, nextBasePath, { lifecycle: input.lifecycle, custody: input.custody })
     // Invalidate any cached minted session when credentials or login config are updated.
     try { unlinkSync(oldBasePath + '.session') } catch { /* ignore */ }
 

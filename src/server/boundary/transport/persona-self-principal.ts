@@ -78,6 +78,8 @@ interface OwnPrincipal {
   readonly linkedCollections: Set<string>
   /** Parent paths of the caller-relative reads that attested the id (e.g. `/api/users` for `/api/users/me`). */
   readonly selfReadParents: Set<string>
+  /** Self-read parents already lazily read back at `<parent>/<id>` ({@link PersonaSelfPrincipalLedger.selfReadBackPath}). */
+  readonly readBackTried: Set<string>
 }
 
 /** The top-level `id` + scalars of a JSON object body (`null` = no attested identifier). */
@@ -198,6 +200,11 @@ function targetsOwnRecord(id: string, own: OwnPrincipal, named: readonly string[
   return named.some(c => !own.foreignCollections.has(c))
 }
 
+/** Whether `ancestor` is `path` itself or one of its parent paths (`/` is every path's ancestor). */
+function ancestorOrSelf(ancestor: string, path: string): boolean {
+  return ancestor === '/' || path === ancestor || path.startsWith(`${ancestor}/`)
+}
+
 /** The persona's own `POST` `201` creations of integer id `id`: posted collection -> created record scalars. */
 function createdRows(
   created: ReadonlyMap<
@@ -291,6 +298,7 @@ export class PersonaSelfPrincipalLedger {
         foreignCollections: new Set<string>(),
         linkedCollections: new Set<string>(),
         selfReadParents: new Set<string>(),
+        readBackTried: new Set<string>(),
       }
       if (!known)
         for (const [c, row] of createdRows(this.created, selfKey, r.id)) refuteCreated(own, c, row)
@@ -375,6 +383,36 @@ export class PersonaSelfPrincipalLedger {
         'change there would brick or skew it for every worker for the rest of the run. Target another principal id ' +
         'for IDOR / BFLA evidence.'
       )
+    return null
+  }
+
+  /**
+   * The ONE lazy read-back path (`<selfReadParent>/<id>`) to `GET` as the persona before its own-principal veto refuses
+   * a state-changing `pathname` that names an integer own id still unscoped (no attested record collection) in a
+   * collection no link or self-read parent covers, or `null`. A self-read parent qualifies once per id, and only when it
+   * is not an ancestor of a named collection (`/api` of `/api/me` would read `/api/<id>`, the namespace, not a table):
+   * a sibling collection such as `/api/users` of `/api/users/me` holds the identity record itself. The read rides the
+   * broker as any persona `GET` does ({@link observe}); a read-back attesting the record scopes the id before the veto is
+   * judged, anything else leaves the veto standing.
+   */
+  selfReadBackPath(
+    runKey: string,
+    handle: string,
+    method: string,
+    pathname: string,
+  ): string | null {
+    if (SAFE_METHODS.has(method.toUpperCase())) return null
+    for (const [id, own] of this.selfIds.get(`${runKey}\0${handle}`) ?? []) {
+      const named = collectionsNaming(pathname, id)
+      if (named.length === 0 || own.recordCollections.size > 0 || !collectionLocalId(id)) continue
+      if (!targetsOwnRecord(id, own, named)) continue
+      if (named.some(c => own.linkedCollections.has(c) || own.selfReadParents.has(c))) continue
+      for (const parent of own.selfReadParents) {
+        if (own.readBackTried.has(parent) || named.some(c => ancestorOrSelf(parent, c))) continue
+        own.readBackTried.add(parent)
+        return `${parent.split('/').map(encodeURIComponent).join('/')}/${id}`
+      }
+    }
     return null
   }
 

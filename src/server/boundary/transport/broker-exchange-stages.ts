@@ -112,6 +112,17 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
         ...{ assignmentId: req.assignmentId?.trim() ?? '', roundKey: req.session?.trim() ?? '' },
         ...{ origin: s.initialOrigin, isolatedKey },
       })
+    // One lazy self read-back may scope an unscoped integer own id before the own-principal veto judges this write.
+    if (personaHandle !== null && req.allowSessionDestructive !== true && !req.authMutation)
+      await this.selfPrincipalReadBack(
+        req,
+        grant,
+        scopeRunKey,
+        personaHandle,
+        lease.method,
+        s.url,
+        lease.signal,
+      )
     // Self-brick quarantine (shared session), own-principal mutation (any session of the account), admin-lane
     // isolation, degraded fence.
     const custodyDenial = this.authCustody.preWireDenial(
@@ -163,6 +174,49 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     s.signal ??= lease.signal
     s.deadline = AbortSignal.any([lease.signal, AbortSignal.timeout(s.timeoutMs)]) // wire clock starts after admission
     return chosenAddress
+  }
+
+  /**
+   * The ONE lazy `GET <selfReadParent>/<id>` (`PersonaSelfPrincipalLedger.selfReadBackPath`) as the persona's shared
+   * session before its own-principal veto judges `method url`: it rides the full broker pipeline, so a read-back
+   * attesting the identity record scopes the id (the custody observes every persona `GET`). A failed read is reported
+   * and the veto stands (fail closed).
+   */
+  private async selfPrincipalReadBack(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    runKey: string,
+    handle: string,
+    method: string,
+    url: URL,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const pathAndQuery = this.authCustody.selfPrincipals.selfReadBackPath(
+      runKey,
+      handle,
+      method,
+      url.pathname,
+    )
+    if (pathAndQuery === null) return
+    const readBack: BrokerHttpRequest = {
+      origin: url.origin,
+      method: 'GET',
+      pathAndQuery,
+      personaHandle: handle,
+      followRedirects: false,
+      ...(req.runId !== undefined ? { runId: req.runId } : {}),
+      ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
+      ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
+    }
+    try {
+      await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
+    } catch (err) {
+      this.brokerCustodyHost(req, grant, handle, signal, signal).event(
+        'broker.persona_self_read_back_failed',
+        'Own-principal read-back failed; the own-principal veto stands.',
+        { persona: handle, errorClass: err instanceof Error ? err.name : typeof err },
+      )
+    }
   }
 
   /** Audit the observed status, feed the origin/route breaker, and project the public observation. */
