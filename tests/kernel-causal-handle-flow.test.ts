@@ -512,18 +512,24 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
   const anon = (id: string, seq: number, over: Partial<RawFactExchangeInput> = {}) =>
     hop(id, seq, { requestHeaders: NOHDR, responseHeaders: NOHDR, ...over })
 
-  it('R1: `single_timeline` orders two unstamped exchanges by sequence; `none` and mixed pairs never order', () => {
-    const run = [
+  it('R1: `single_timeline` orders two unstamped cone hops by sequence; `none` and mixed pairs never order', () => {
+    const SINGLE = { unstampedAxis: 'single_timeline' } as const
+    const act = (unstamped: boolean) =>
+      bare('act', 1, { unstamped, pathAndQuery: `/api/search?q=${TOK}` })
+    const run = (unstamped: boolean) => [
+      act(unstamped),
+      issuer('late', 2, `{"t":"${TOK}"}`, { unstamped: true }),
+      bare('probe', 3, { unstamped: true }),
+    ]
+    assert.equal(vetoKind(flow(run(true))), 'issued_handle')
+    assert.equal(vetoKind(flow(run(true), 'probe', VAULT, SINGLE)), 'clear')
+    assert.equal(vetoKind(flow(run(false), 'probe', VAULT, SINGLE)), 'issued_handle')
+    // W1.7: the probe itself never orders by fact-log sequence (a raced run-wide issuer may have reached it).
+    const probeFirst = [
       bare('probe', 1, { unstamped: true }),
       issuer('late', 2, '{"t":"13"}', { unstamped: true }),
     ]
-    assert.equal(vetoKind(flow(run)), 'issued_handle')
-    assert.equal(vetoKind(flow(run, 'probe', VAULT, { unstampedAxis: 'single_timeline' })), 'clear')
-    const mixed = [bare('probe', 1), issuer('late', 2, '{"t":"13"}', { unstamped: true })]
-    assert.equal(
-      vetoKind(flow(mixed, 'probe', VAULT, { unstampedAxis: 'single_timeline' })),
-      'issued_handle',
-    )
+    assert.equal(vetoKind(flow(probeFirst, 'probe', VAULT, SINGLE)), 'issued_handle')
   })
 
   it('R2: the probe bound id the anchor carries and the anchor path prefix leave the presented tokens', () => {
@@ -633,8 +639,14 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
 
   it('R7 `publicBeforeIssue`: an anonymous read served the token before every authenticated issuer acted', () => {
     const pub = anon('pub', 1, { pathAndQuery: '/public', responseBody: `{"code":"${TOK}"}` })
-    const probe = bare('probe', 3, { pathAndQuery: `/api/docs/13?t=${TOK}` })
+    const probe = bare('probe', 3, { requestHeaders: { ...COOKIE, 'x-code': TOK } })
     assert.equal(vetoKind(flow([pub, issuer('issuer', 2, `{"code":"${TOK}"}`), probe])), 'clear')
+    // W1.7 R7′: on a request-target plane the public read must also have linked the hop's exact target.
+    const query = bare('probe', 3, { pathAndQuery: `/api/docs/13?t=${TOK}` })
+    const run = (p: RawFactExchangeInput) => [p, issuer('issuer', 2, `{"code":"${TOK}"}`), query]
+    assert.equal(vetoKind(flow(run(pub))), 'issued_handle')
+    const linked = `{"code":"${TOK}","href":"/api/docs/13?t=${TOK}"}`
+    assert.equal(vetoKind(flow(run({ ...pub, responseBody: linked }))), 'clear')
     // Twins: an authenticated issuer acted first, or the anonymous response was cut.
     const first = [
       issuer('issuer', 1, `{"code":"${TOK}"}`),

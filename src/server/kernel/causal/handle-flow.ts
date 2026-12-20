@@ -48,6 +48,11 @@
  *    or decoded segment of the anchor's own request path, except a probed object id (which leaves only prefix-aligned).
  *    Every other cone hop is a relay and keeps every such reading (a keyed parent's code redeemed elsewhere vetoes).
  *
+ * W1.7 ruling (PGI W2 R4): the probe orders on sealed host spans only (`followsStamped`, never fact-log order);
+ * `occursHandle` (`.` / `-` edges for handle-shaped tokens); R7′ target URL (`./handle-flow-discharges.ts`); the
+ * anonymous redeemer cone; iterative percent-decoded issuer readings (veto side); alias first sight and naive controls;
+ * A-1 `Location` bound ids. Each rule's wire fact is documented at its definition below.
+ *
  * Scope: bearer flow only. A grant bound to the prober's identity (an owner write naming the prober) is the causal
  * authority edge's burden; a composed isolation verdict requires both.
  *
@@ -58,6 +63,7 @@ import { sealFactCustodyView, type FactCustodyView } from '../evidence-view/cust
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
 import { publicBeforeIssue, type DischargeReads } from './handle-flow-discharges.ts'
+import type { PresentedToken } from './handle-flow-types.ts'
 import {
   codecNamedMediaType,
   exchangeValuePlanes,
@@ -99,13 +105,6 @@ export interface HandleFlowInput {
   readonly vault: PreRunVaultCustody
   readonly unstampedAxis: UnstampedAxis
   readonly subject: HandleFlowSubject
-}
-
-/** A presented value no discharge cleared, at its request coordinate. */
-export interface PresentedToken {
-  readonly plane: WirePlane
-  readonly key: string
-  readonly token: string
 }
 
 export type HandleFlowVeto =
@@ -166,15 +165,71 @@ function tokenReadings(value: string): readonly string[] {
   return [...out]
 }
 
-/** `token` occurs in `hay` with no unreserved character extending it on either side. */
-function occursBounded(token: string, hay: string): boolean {
+/** `token` occurs in `hay` with no character `extends` accepts extending it on either side. */
+function occursEdged(
+  token: string,
+  hay: string,
+  extendsRun: (c: string | undefined) => boolean,
+): boolean {
   for (let at = hay.indexOf(token); at >= 0; at = hay.indexOf(token, at + 1)) {
-    const left = at === 0 || !isUnreserved(hay[at - 1]) || !isUnreserved(token[0])
+    const left = at === 0 || !extendsRun(hay[at - 1]) || !extendsRun(token[0])
     const end = at + token.length
-    const right = end === hay.length || !isUnreserved(hay[end]) || !isUnreserved(token.at(-1))
+    const right = end === hay.length || !extendsRun(hay[end]) || !extendsRun(token.at(-1))
     if (left && right) return true
   }
   return false
+}
+
+/** `token` occurs in `hay` with no unreserved character extending it on either side. */
+const occursBounded = (token: string, hay: string): boolean => occursEdged(token, hay, isUnreserved)
+
+const isDigit = (c: string): boolean => c >= '0' && c <= '9'
+const isLower = (c: string | undefined): boolean => c !== undefined && c >= 'a' && c <= 'z'
+const isUpper = (c: string): boolean => c >= 'A' && c <= 'Z'
+
+/** W1.7 handle floor: `>= 6` characters holding a digit or an internal capital (a lower-to-upper case step). */
+const isHandleShaped = (t: string): boolean =>
+  t.length >= 6 && [...t].some((c, i) => isDigit(c) || (isUpper(c) && isLower(t[i - 1])))
+
+/** W1.7 `occursHandle`: {@link occursBounded}, or a handle-shaped token bounded where `.` / `-` also count as edges
+ * (a build hash inside `app.<hash>.js`, a code inside `p-<code>-x`). */
+const occursHandle = (token: string, hay: string): boolean =>
+  occursBounded(token, hay) ||
+  (isHandleShaped(token) && occursEdged(token, hay, c => isUnreserved(c) && c !== '.' && c !== '-'))
+
+const isHex = (c: string | undefined): boolean =>
+  c !== undefined && (isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))
+/** A strict one-pass percent decode (`null` on a malformed escape: the raw text is then the only reading). */
+function percentDecodedOnce(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw)
+  } catch (err) {
+    if (err instanceof URIError) return null
+    throw err
+  }
+}
+
+/** One lenient pass: every maximal `%XX` run that decodes as UTF-8 is decoded; any other text stays verbatim. */
+function percentStep(s: string): string {
+  let out = ''
+  for (let i = 0, j = 0; i < s.length; i = Math.max(j, i + 1)) {
+    for (j = i; s[j] === '%' && isHex(s[j + 1]) && isHex(s[j + 2]);) j += 3
+    out += j === i ? s[i] : (percentDecodedOnce(s.slice(i, j)) ?? s.slice(i, j))
+  }
+  return out
+}
+
+/** W1.7: iterative percent-decoding steps of one issuer value (a redirect-wrapped double-encoded handle). */
+const PCT_DECODE_DEPTH = 4
+/** Up to {@link PCT_DECODE_DEPTH} successive lenient percent-decoded readings of `value` (none without a `%XX`). */
+function percentReadings(value: string): readonly string[] {
+  const out: string[] = []
+  for (let cur = value, next = percentStep(cur); next !== cur && out.length < PCT_DECODE_DEPTH;) {
+    out.push(next)
+    cur = next
+    next = percentStep(cur)
+  }
+  return out
 }
 
 /** R8: `content-type` / `accept` (RFC 9110 §8.3 / §12.5.1) media-type framing fields. */
@@ -324,18 +379,22 @@ function envelopeOf(view: FactCustodyView, f: FactExchange): ResponseEnvelope {
   }
 }
 
-/** Issuer haystacks: decoded values only (matched by presented field names) and every decoded value and key (R4). */
+/** Issuer haystacks: decoded values only (matched by field names), every decoded value and key (R4), each with its W1.7
+ * percent readings, and `served` (verbatim, no percent readings: the R7 haystack, so decoding only ever adds a veto). */
 interface IssuerHay {
   readonly blind: boolean
   readonly values: string
   readonly all: string
+  readonly served: string
 }
 
 /** Run-wide memoized reads shared by every (hop, issuer) pair of one evaluation. */
 interface FlowRun {
   readonly probe: FactExchange
-  /** B1: `a` completed before `b` was sent, both on sealed host spans. */
+  /** B1: `a` completed before `b` was sent, both on sealed host spans (R1: or both unstamped on one attested axis). */
   readonly follows: (a: FactExchange, b: FactExchange) => boolean
+  /** W1.7: `a` completed before `b` was sent, both on sealed host spans only (never fact-log order). */
+  readonly followsStamped: (a: FactExchange, b: FactExchange) => boolean
   /** A complete clean refusal under `scope` that set no cookie: it handed nothing over and changed no state. */
   readonly refusal: (f: FactExchange, scope: 'denied_or_not_found' | 'client_rejection') => boolean
   readonly planes: (f: FactExchange) => ExchangeValuePlanes
@@ -345,6 +404,10 @@ interface FlowRun {
   readonly controlCoordinates: (control: FactExchange) => ReadonlySet<string>
   /** R3: every token the exchange presented on a whole request (no carrier subtracted); `null` when not whole. */
   readonly presentedTokens: (f: FactExchange) => ReadonlySet<string> | null
+  /** R7′: GET / HEAD with an empty sealed request body on a read operation. */
+  readonly safeRead: (f: FactExchange) => boolean
+  /** R7′: a whole response value of `u` is exactly `hop`'s request target (raw or decoded; path or absolute URL). */
+  readonly linksTarget: (u: FactExchange, hop: FactExchange) => boolean
 }
 
 function memo<T>(read: (f: FactExchange) => T): (f: FactExchange) => T {
@@ -358,13 +421,19 @@ function memo<T>(read: (f: FactExchange) => T): (f: FactExchange) => T {
 function sealRun(view: FactCustodyView, probe: FactExchange, axis: UnstampedAxis): FlowRun {
   const planes = memo(f => exchangeValuePlanes(view, f))
   const framing = memo(f => requestFraming(view, f))
+  // An unstamped prior-run exchange orders only on the attested `single_timeline` axis; under `none` it never orders
+  // (its own epoch, `prior-run:<exchangeId>`), and a mixed pair never orders on either axis (`view.before`).
+  const followsStamped = (a: FactExchange, b: FactExchange): boolean =>
+    a.hostOrder !== null && b.hostOrder !== null && view.before(a, b)
   return {
     probe,
-    follows: (a, b) => {
-      const stamped = a.hostOrder !== null && b.hostOrder !== null
-      const unstamped = axis === 'single_timeline' && a.hostOrder === null && b.hostOrder === null
-      return (stamped || unstamped) && view.before(a, b)
-    },
+    follows: (a, b) =>
+      followsStamped(a, b) ||
+      (axis === 'single_timeline' &&
+        a.hostOrder === null &&
+        b.hostOrder === null &&
+        view.before(a, b)),
+    followsStamped,
     refusal: (f, scope) =>
       isCleanWireRefusal(f, scope, envelopeOf(view, f)) &&
       (f.responseHeaders['set-cookie'] ?? '') === '' &&
@@ -373,11 +442,13 @@ function sealRun(view: FactCustodyView, probe: FactExchange, axis: UnstampedAxis
     framing,
     hay: memo(f => {
       const response = planes(f).response
-      const values = response.values
+      const decoded = response.values.filter(v => v.role !== 'raw')
+      const readings = (v: WirePlaneValue) => [v.value, ...percentReadings(v.value)]
       return {
         blind: response.kind === 'blind',
-        values: values.flatMap(v => (v.role === 'value' ? [v.value] : [])).join(SEP),
-        all: values.flatMap(v => (v.role === 'raw' ? [] : [v.value])).join(SEP),
+        values: decoded.flatMap(v => (v.role === 'value' ? readings(v) : [])).join(SEP),
+        all: decoded.flatMap(readings).join(SEP),
+        served: decoded.map(v => v.value).join(SEP),
       }
     }),
     // A control is not the prober: none of its carriers is ever subtracted.
@@ -388,6 +459,24 @@ function sealRun(view: FactCustodyView, probe: FactExchange, axis: UnstampedAxis
       const tokens = presented(planes(f), framing(f), new Set())
       return tokens === null ? null : new Set(tokens.map(t => t.token))
     }),
+    safeRead: f => {
+      const method = f.method.toUpperCase()
+      const body = view.requestPayload(f)
+      const empty = body.kind === 'none' || (body.kind === 'wire' && body.text === '')
+      return (method === 'GET' || method === 'HEAD') && f.isReadOperation && empty
+    },
+    linksTarget: (u, hop) => {
+      const response = planes(u).response
+      if (response.kind !== 'complete') return false
+      const pq = hop.pathAndQuery
+      const decoded = percentDecodedOnce(pq)
+      const paths = decoded === null ? [pq] : [pq, decoded]
+      const targets = new Set([
+        ...paths.map(p => `${hop.origin}${p}`),
+        ...(u.origin === hop.origin ? paths : []),
+      ])
+      return response.values.some(v => v.role === 'value' && targets.has(v.value))
+    },
   }
 }
 
@@ -464,6 +553,8 @@ const byExchangeId = (a: FactExchange, b: FactExchange): number =>
 
 /** R2: the planes the probe's bound target ids leave (never a credential plane). */
 const SUBJECT_PLANES: ReadonlySet<WirePlane> = new Set(['path', 'query', 'request_body'])
+/** W1.7: the planes an anonymous redeemer hop presents a handle on (its request target and its cookie jar). */
+const isRedeemPlane = (p: WirePlane): boolean => SUBJECT_PLANES.has(p) || p === 'cookie'
 
 /** Raw request-path segments, split exactly as the value planes key them (index 0 precedes the leading `/`). */
 const rawPathSegments = (f: FactExchange): readonly string[] => {
@@ -478,6 +569,40 @@ function anchorPathPrefix(hop: FactExchange, anchor: FactExchange): ReadonlySet<
   const [a, h] = [rawPathSegments(anchor), rawPathSegments(hop)]
   if (a[0] !== h[0]) return out
   for (let i = 1; i < a.length && i < h.length && a[i] === h[i]; i++) out.add(`${i}`)
+  return out
+}
+
+/** W1.7 A-1: RFC 9110 response fields naming the created / represented resource (§10.2.2, §8.7). */
+// @syntactic-regex: RFC 9110 response header field names (protocol syntax, not app vocabulary).
+const TARGET_HEADERS: readonly string[] = ['location', 'content-location']
+
+/** W1.7 A-1: the last segment (raw, decoded) of the anchor's one same-origin `Location` / `Content-Location` value on a
+ * complete response whose path (no query / fragment) byte-equals the probe's request path: it carried the target id. */
+function anchorTargetSegments(
+  run: FlowRun,
+  anchor: FactExchange,
+  probe: FactExchange,
+): ReadonlySet<string> {
+  const out = new Set<string>()
+  if (run.planes(anchor).response.kind !== 'complete' || probe.origin !== anchor.origin) return out
+  const probePath = rawPathSegments(probe).join('/')
+  const headers = Object.entries(anchor.responseHeaders)
+  for (const name of TARGET_HEADERS) {
+    const values = headers.filter(([k]) => k.toLowerCase() === name).map(([, v]) => v)
+    const value = values.length === 1 ? values[0]! : ''
+    const path =
+      value.startsWith('/') && !value.startsWith('//')
+        ? value
+        : value.startsWith(`${anchor.origin}/`)
+          ? value.slice(anchor.origin.length)
+          : null
+    if (path === null || path.includes(',') || path.includes('?') || path.includes('#')) continue
+    const last = path.split('/').at(-1) ?? ''
+    if (path !== probePath || last === '') continue
+    out.add(last)
+    const decoded = percentDecodedOnce(last)
+    if (decoded !== null && decoded !== '') out.add(decoded)
+  }
   return out
 }
 
@@ -523,23 +648,50 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
       ? f.isAnonymous
       : (probe.actorPersona !== null && f.actorPersona === probe.actorPersona) ||
         atomHmacsOf(f).some(h => proberAtoms.has(h))
+  const issuers = others.filter(f => !principal(f))
+  // W1.7 anonymous redeemer cone: an authenticated probe's cone also holds every credential-less hop not refused and
+  // not provably after the probe (a fulfilled anonymous GET of a capability URL may bind the invitee sessionlessly).
+  const anonRedeemers = probe.isAnonymous
+    ? []
+    : issuers.filter(
+        f =>
+          credentialLess(f) &&
+          !run.refusal(f, 'client_rejection') &&
+          !run.refusal(f, 'denied_or_not_found') &&
+          !run.follows(probe, f),
+      )
   const cone = [
     probe,
     ...others.filter(
       f => principal(f) && !run.refusal(f, 'client_rejection') && !run.follows(probe, f),
     ),
+    ...anonRedeemers,
   ]
-  const issuers = others.filter(f => !principal(f))
   const foreign = new Set(issuers.flatMap(f => [...atomHmacsOf(f), ...mintedHmacsOf(f)]))
   const controls = issuers.filter(c => isThirdTenantControl(run, victimTenant, c))
   // R2: the subject anchor counts only when it is one of the sealed exchanges (else no subtraction: fail closed).
   const anchor = others.find(f => f === subject.anchor) ?? null
+  // W1.7 alias first sight: a bound id another non-principal exchange not provably after the anchor served (case-folded),
+  // or may have served (a blind response), is not the anchor's own first-sight mint: it stays a presented value.
+  const sightedElsewhere = (v: string, a: FactExchange): boolean =>
+    issuers.some(e => {
+      if (e === a || run.follows(a, e)) return false
+      const hay = run.hay(e)
+      return hay.blind || occursHandle(v.toLowerCase(), hay.all.toLowerCase())
+    })
   const anchorIds =
     anchor === null
       ? new Set<string>()
       : (() => {
-          const carried = wholeValues(run.planes(anchor))
-          return new Set([...subject.probedObjectIds].filter(v => carried.has(v)))
+          const carried = new Set([
+            ...wholeValues(run.planes(anchor)),
+            ...anchorTargetSegments(run, anchor, probe),
+          ])
+          return new Set(
+            [...subject.probedObjectIds].filter(
+              v => carried.has(v) && !sightedElsewhere(v, anchor),
+            ),
+          )
         })()
   const anchorSegments =
     anchor === null
@@ -560,26 +712,49 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
   // R3: whoever may have presented a token before an issuer acted (the cone and the credential-less jar).
   const presenters = [...cone, ...others.filter(f => credentialLess(f) && !cone.includes(f))]
   const knownBefore = (token: string, issuer: FactExchange): boolean =>
-    presenters.some(x => run.follows(x, issuer) && run.presentedTokens(x)?.has(token) === true)
+    presenters.some(
+      x =>
+        (x === probe ? run.followsStamped : run.follows)(x, issuer) &&
+        run.presentedTokens(x)?.has(token) === true,
+    )
   const reads: DischargeReads = {
     follows: run.follows,
     refused: f => run.refusal(f, 'denied_or_not_found'),
     credentialLess,
     servedWhole: (f, token) => {
       const hay = run.hay(f)
-      return !hay.blind && occursBounded(token, hay.all)
+      return !hay.blind && occursHandle(token, hay.served)
     },
+    safeRead: run.safeRead,
+    linksTarget: run.linksTarget,
   }
+  // W1.7 naive control: a control whose own tenant was (or may have been) served a matched value (case-folded) by an
+  // exchange not provably after the control already knew it, so its denial says nothing about that value.
+  const sealed = [probe, ...others]
+  const naive = (c: FactExchange, matched: readonly Presented[]): boolean =>
+    !sealed.some(e => {
+      if (e === c || e.tenant !== c.tenant || run.follows(c, e)) return false
+      const hay = run.hay(e)
+      const all = hay.all.toLowerCase()
+      return hay.blind || matched.some(t => occursHandle(t.token.toLowerCase(), all))
+    })
+  const anon = new Set(anonRedeemers)
   for (const hop of cone) {
-    const tokens = presented(
+    const all = presented(
       run.planes(hop),
       run.framing(hop),
       vaultCarriers(input, hop, foreign),
       dropOf(hop),
     )
-    const discharged = (token: string, issuer: FactExchange): boolean =>
-      knownBefore(token, issuer) || publicBeforeIssue(reads, token, hop, issuers)
-    const veto = hopVeto(run, hop, tokens, issuers, controls, discharged)
+    // An anonymous redeemer presents only handle-shaped values on its request-target and cookie planes.
+    const tokens = anon.has(hop)
+      ? (all?.filter(t => isRedeemPlane(t.plane) && isHandleShaped(t.token)) ?? null)
+      : all
+    const discharged = (token: Presented, issuer: FactExchange): boolean =>
+      knownBefore(token.token, issuer) || publicBeforeIssue(reads, token, hop, issuers)
+    const eligible = (issuer: FactExchange, matched: readonly Presented[]) =>
+      controls.filter(c => run.follows(issuer, c) && naive(c, matched)).map(run.controlCoordinates)
+    const veto = hopVeto(run, hop, tokens, issuers, eligible, discharged)
     if (veto !== null) return { kind: 'veto', veto }
   }
   return { kind: 'clear', cone: cone.map(f => f.exchangeId) }
@@ -591,23 +766,24 @@ function hopVeto(
   hop: FactExchange,
   tokens: readonly Presented[] | null,
   issuers: readonly FactExchange[],
-  controls: readonly FactExchange[],
-  discharged: (token: string, issuer: FactExchange) => boolean,
+  controlsFor: (issuer: FactExchange, matched: readonly Presented[]) => ReadonlySet<string>[],
+  discharged: (token: Presented, issuer: FactExchange) => boolean,
 ): HandleFlowVeto | null {
+  // W1.7: `sent_after_probe` orders the probe on sealed host spans only (never by raw fact-log order).
+  const precedes = hop === run.probe ? run.followsStamped : run.follows
   for (const issuer of issuers) {
-    // `hop_precedes_issuer` (`sent_after_probe` for the probe) and the clean-denial issuer discharge.
-    if (run.follows(hop, issuer) || run.refusal(issuer, 'denied_or_not_found')) continue
+    // `hop_precedes_issuer` / `sent_after_probe`, the clean-denial issuer, and an anonymous redeemer's own response.
+    if (issuer === hop || precedes(hop, issuer) || run.refusal(issuer, 'denied_or_not_found'))
+      continue
     const ids = { issuer: issuer.exchangeId, hop: hop.exchangeId }
     if (tokens === null) return { kind: 'blind_hop', ...ids }
     const hay = run.hay(issuer)
     const matched = (
-      hay.blind
-        ? tokens
-        : tokens.filter(t => occursBounded(t.token, t.asKey ? hay.values : hay.all))
-    ).filter(t => !discharged(t.token, issuer))
+      hay.blind ? tokens : tokens.filter(t => occursHandle(t.token, t.asKey ? hay.values : hay.all))
+    ).filter(t => !discharged(t, issuer))
     if (matched.length === 0) continue
-    // `control_ablated_token`: ONE control sent after the issuer presented the whole match.
-    const eligible = controls.filter(c => run.follows(issuer, c)).map(run.controlCoordinates)
+    // `control_ablated_token`: ONE naive control sent after the issuer presented the whole match.
+    const eligible = controlsFor(issuer, matched)
     if (eligible.some(at => matched.every(t => at.has(coordinate(t))))) continue
     // Cite the first matched value no eligible control presented (else the first matched value).
     const unablated = matched.find(t => !eligible.some(at => at.has(coordinate(t))))

@@ -800,9 +800,10 @@ describe('evaluateRunGrantIsolation: PGI W1.6 ruling 2', () => {
     assert.equal(codeOf(v), 'authority_undischarged_exchange')
     assert.equal(v.kind === 'vetoed' && v.exchangeId, 'hop')
     assertCited(v)
-    // Clean twin: the same bounce of the probe's exact request (no relayed token) is isolated.
+    // Clean twin: the same bounce of the probe's exact request (no relayed token) is isolated. The sessionless bounce
+    // rides the W1.7 anonymous redeemer cone and presents no issued handle.
     const replay = isolate(run({ pathAndQuery: prb!.pathAndQuery }), over)
-    assert.equal(replay.kind === 'isolated' && replay.cone.join(), 'probe')
+    assert.equal(replay.kind === 'isolated' && replay.cone.join(), 'probe,hop')
     assert.deepEqual(replay.kind === 'isolated' && replay.discharged, [
       { exchangeId: 'control', discharge: 'clean_refusal' },
       { exchangeId: 'hop', discharge: 'probe_replay_redirect' },
