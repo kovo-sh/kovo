@@ -21,6 +21,10 @@
  *
  * With the store on, a miss returns the JSON round-trip of the scan's result, i.e. exactly what a later hit returns,
  * so warm and cold runs hand the aggregation byte-identical findings.
+ *
+ * A scan that reads a cross-file fact (a ratchet's tombstones, exported names of sibling files) encodes exactly the
+ * part it reads in `scanId`; {@link referencedNames} narrows a name set to the ones a file's text can mention, so an
+ * unrelated sibling edit keeps the file's key. In-process checks get the cache through `StaticCheckContext.findings`.
  */
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
@@ -123,6 +127,24 @@ export function ruleModuleDigest(entryAbs: string): string {
   for (const abs of [...texts.keys()].sort())
     h.update(`${relative(root, abs)}\0${texts.get(abs)!}\0`)
   return h.digest('hex')
+}
+
+/** Identifier-shaped tokens of raw source text (a superset of its AST identifier texts, string contents included). */
+const IDENTIFIER_TOKEN_RE = /[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*/gu
+/** A `\\uXXXX` / `\\u{X..}` escape, which can spell part of an identifier. */
+const UNICODE_ESCAPE_RE = /\\u(?:\{([0-9A-Fa-f]+)\}|([0-9A-Fa-f]{4}))/g
+
+/**
+ * The members of `names` that `text` can mention as an identifier, sorted: a superset of every name a parser-only scan
+ * of `text` can look up (escapes are decoded first, so `\\u0061bc` still mentions `abc`).
+ */
+export function referencedNames(text: string, names: ReadonlySet<string>): string[] {
+  const decoded = text.replace(UNICODE_ESCAPE_RE, (raw, braced?: string, four?: string) => {
+    const cp = Number.parseInt(braced ?? four ?? '', 16)
+    return cp <= 0x10ffff ? String.fromCodePoint(cp) : raw
+  })
+  const tokens = new Set(decoded.match(IDENTIFIER_TOKEN_RE))
+  return [...names].filter(n => tokens.has(n)).sort()
 }
 
 interface Entry {

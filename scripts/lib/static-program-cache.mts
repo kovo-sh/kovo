@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto'
 import { extname, relative, resolve } from 'node:path'
 import ts from 'typescript-v6'
+import type { PerFileFindingsCache } from './static-check-file-cache.mts'
 
 /** Physical memory ceiling (estimated retained bytes, all trees) for one process on a 60.5 GiB `w3` host. */
 export const STATIC_PROGRAM_CACHE_MAX_BYTES = 12 * 1024 * 1024 * 1024
@@ -74,6 +75,11 @@ export interface PerTreeProgramCache {
 export type StaticCheckContext = {
   readonly tree: StaticTree
   readonly programs: PerTreeProgramCache
+  /**
+   * The content-addressed per-file findings store (`static-check-file-cache.mts`) of the rule module at
+   * `ruleModuleUrl` (pass `import.meta.url`): a check routes its pure per-file scan through `.findings(..)`.
+   */
+  readonly findings: (ruleModuleUrl: string) => PerFileFindingsCache
 }
 
 /** Git's blob object id (SHA-1 object format) of `text`, so cache keys need no `git` process. */
