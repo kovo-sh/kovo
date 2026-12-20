@@ -63,7 +63,7 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
      'PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" claude -p "reply OK" --no-session-persistence --output-format text'
    ```
    Confirm a clean text reply (not `Not logged in · Please run /login`).
-4. **Codex policy:** Never copy `~/.codex/auth.json` onto a node; a worker runs Codex only when it is `codexAttested` with its own hardware-key sign-in (see §5).
+4. **Codex policy:** follow §5 before enabling Codex on a worker.
 5. **Playwright OS deps (minimal Linux only):** Run
    `npx playwright install-deps chromium-headless-shell` once if Chromium shared libraries are absent.
 
