@@ -20,6 +20,7 @@ import {
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { HostOrderFields } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { credentialStamp } from '../src/server/verify/coding-prove/prove-round-credential-custody.ts'
 import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
   captureTenancyCanarySnapshot,
@@ -44,6 +45,8 @@ interface Hop {
   readonly response?: string
   readonly responseHeaders?: Readonly<Record<string, string>>
   readonly wireHeaders?: Readonly<Record<string, string>>
+  /** Header names the broker attested it added to the wire (`wireRequest.hostAddedHeaders`); absent = unattested. */
+  readonly brokerAdded?: readonly string[]
   readonly role?: string | null
   /** The broker's superseded-credential-generation tag rode the exchange (`evidenceInvalid`). */
   readonly stale?: boolean
@@ -81,6 +84,9 @@ function exchangeOf(h: Hop): RecordedProveExchange {
     actorRole: h.role === undefined ? 'member' : h.role,
     credentialFingerprint: h.fp === undefined ? `fp-${persona}` : h.fp,
     usedHandles: [],
+    ...(h.brokerAdded
+      ? { wireRequest: { hostAddedHeaders: h.brokerAdded, csrf: 'not_bound' } }
+      : {}),
     ...(h.stale ? { evidenceInvalid: 'stale_generation' as const } : {}),
   }
 }
@@ -623,9 +629,16 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
   const create: Hop = {
     ...CREATE,
     wireHeaders: { cookie: COOKIE, 'x-trace': 't-1' },
+    brokerAdded: ['cookie', 'user-agent'],
     role: 'owner',
   }
-  const read: Hop = { ...READ, wireHeaders: { cookie: COOKIE }, role: 'owner' }
+  const read: Hop = {
+    ...READ,
+    wireHeaders: { cookie: COOKIE },
+    brokerAdded: ['cookie'],
+    role: 'owner',
+  }
+  const STAMP_ALICE = credentialStamp('wire', 'fp-alice')
   const carrier: Hop = {
     id: 'carrier',
     sent: 7,
@@ -671,7 +684,7 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
     priorRunGrants: [],
   }
 
-  it('seals each cited exchange role tier, raw wire headers and credential fingerprint in host order', () => {
+  it('seals each cited exchange role tier, broker-attested credential carriers and fingerprint in host order', () => {
     const sealed = live()
     assert.deepEqual(
       sealed.entries.map(e => [e.observation.kind, e.anchor.exchangeId]),
@@ -694,19 +707,28 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
         p.credentialFingerprint,
       ]),
       [
+        // OB R6: the broker's host-added credential carriers valued with the host credential stamp; never the
+        // script-authored raw header values, never a volatile transport header, nothing for an unattested hop.
         [
           'create',
           'alice\u0000tenant-a',
           'owner',
-          [
-            { name: 'cookie', value: COOKIE },
-            { name: 'x-trace', value: 't-1' },
-          ],
+          [{ name: 'cookie', value: STAMP_ALICE }],
           'fp-alice',
         ],
-        ['read', 'alice\u0000tenant-a', 'owner', [{ name: 'cookie', value: COOKIE }], 'fp-alice'],
+        [
+          'read',
+          'alice\u0000tenant-a',
+          'owner',
+          [{ name: 'cookie', value: STAMP_ALICE }],
+          'fp-alice',
+        ],
         ['carrier', 'bob\u0000tenant-b', null, [], 'fp-bob'],
       ],
+    )
+    assert.ok(
+      !JSON.stringify(sealed.principals).includes(COOKIE),
+      'no script-authored credential value',
     )
     assert.ok(Object.isFrozen(sealed.principals[0]?.wireHeaders))
   })

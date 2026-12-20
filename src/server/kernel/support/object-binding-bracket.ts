@@ -28,6 +28,12 @@
  * exchange crosses into the kernel only through the sealed `principals` custody ({@link ledgerOwnerRow}): one custody
  * record naming the observation's owner, a kernel row of the kernel owner, and the same recorded credential fingerprint.
  *
+ * OB R6 Primitive 2 ({@link ledgerBracketOrigin}): the graph's `list_bracket_created` origin of a node is built from the
+ * ONE sealed `bracket_span` on the node's mint whose `L0`, mint and `L1` all cross into the kernel as the owner's and
+ * whose `L0` / `L1` sent one broker-attested credential ({@link sameWireCredential}: the custody `wireHeaders` the host
+ * seals from the broker's `wireRequest`, never script-authored headers); every wire leg is then re-proved here
+ * ({@link bindCreationBracket}).
+ *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -42,6 +48,7 @@ import { extractRequestAddressSurface, requestPathSegments } from './object-addr
 import { foldRequestHeaders } from './object-address-planes.ts'
 import { prgLocation } from './object-binding-containment.ts'
 import { sameOwnerReadPlane } from './object-binding-controls.ts'
+import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import {
   isSmallIntKey,
   perTenantCollision,
@@ -317,4 +324,83 @@ export function ledgerOwnerRow(
     fp === row.credentialFingerprint
     ? row
     : null
+}
+
+/**
+ * The credential plane `row` (ledger-cited exchange `exchangeId`) sent as the broker attested it: its sealed custody's
+ * `wireHeaders` lines on credential carriers, sorted (`null`: no custody, no attested credential line, a blank value,
+ * a duplicate-key header plane, or a credential header on the row the broker never attested adding: script-authored).
+ */
+function brokerCredential(
+  sealed: SealedHostBindingLedger,
+  exchangeId: string,
+  row: BindingExchange,
+): string | null {
+  const custody = sealedCustodyOf(sealed, exchangeId)
+  const plane = row.request.headers
+  if (custody === null || plane.kind !== 'folded') return null
+  const isCredential = exchangeAuthHeaderPredicate(row.request)
+  const lines = custody.wireHeaders
+    .filter(h => isCredential(h.name))
+    .map(h => JSON.stringify([h.name.trim().toLowerCase(), h.value]))
+    .sort()
+  const attested = new Set(custody.wireHeaders.map(h => h.name.trim().toLowerCase()))
+  const authored = [...plane.entries.keys()].some(n => isCredential(n) && !attested.has(n))
+  const blank = custody.wireHeaders.some(h => isCredential(h.name) && h.value.trim() === '')
+  return lines.length === 0 || blank || authored ? null : JSON.stringify(lines)
+}
+
+/** `L0` / `L1` sent one broker-attested credential plane ({@link brokerCredential}), equal line for line. */
+function sameWireCredential(
+  sealed: SealedHostBindingLedger,
+  before: readonly [string, BindingExchange],
+  after: readonly [string, BindingExchange],
+): boolean {
+  const a = brokerCredential(sealed, ...before)
+  return a !== null && a === brokerCredential(sealed, ...after)
+}
+
+/** The bracket origin's case: the legs case's sealed run, its sealed binding ledger and exchange-id resolver. */
+export interface LedgerBracketCase {
+  readonly ledger: readonly BindingExchange[]
+  readonly owner: PrincipalCustodyKey
+  readonly bindingLedger:
+    | { readonly kind: 'sealed'; readonly ledger: SealedHostBindingLedger }
+    | { readonly kind: 'absent' }
+  readonly refOf: (exchangeId: string) => AttestedExchangeRef | null
+}
+
+/**
+ * OB R6 Primitive 2: the `list_bracket_created` origin of `node` minted at `mint`, from the ONE sealed `bracket_span`
+ * on `mint` whose `L0`, mint and `L1` cross into the kernel as the owner's ({@link ledgerOwnerRow}) and whose `L0` /
+ * `L1` sent one broker-attested credential ({@link sameWireCredential}); `null`: no ledger, no such bracket, or two
+ * (ambiguous: fail closed). Veto polarity: the ledger only names the bracket, the graph re-proves every wire leg
+ * ({@link bindCreationBracket}: host order, intruding writes, freshness, one new id, record bleed).
+ */
+export function ledgerBracketOrigin(
+  c: LedgerBracketCase,
+  mint: BindingExchange,
+  node: AttestedObjectId,
+): BracketOrigin | null {
+  if (c.bindingLedger.kind === 'absent') return null
+  const k: LedgerCustodyCase = { ...c, sealed: c.bindingLedger.ledger }
+  const origins = k.sealed.entries.flatMap(({ observation: o }): BracketOrigin[] => {
+    if (o.kind !== 'bracket_span') return []
+    const [l0, m, l1] = [o.listBefore, o.create, o.listAfter].map(id =>
+      ledgerOwnerRow(k, id, o.owner),
+    )
+    if (l0 == null || m == null || l1 == null || m.ref !== mint.ref) return []
+    if (!sameWireCredential(k.sealed, [o.listBefore, l0], [o.listAfter, l1])) return []
+    const { ref: listBefore } = l0
+    return [
+      {
+        kind: 'list_bracket_created',
+        listBefore,
+        mintRef: m.ref,
+        listAfter: l1.ref,
+        mintedId: node,
+      },
+    ]
+  })
+  return origins.length === 1 ? origins[0]! : null
 }
