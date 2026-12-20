@@ -113,3 +113,76 @@ export function renderWorkerProgressLegend(): string {
     `(a fresh session's first line carries all of them; a cleared fact reads 0 / none): ${rows.join('; ')}.`
   )
 }
+
+/** The Root's `[host progress]` footer segments (`root-finish-telemetry.ts`, `renderRootFooter`): a closed union. */
+export type RootFooterKey =
+  | 'left'
+  | 'active_children'
+  | 'idle_worker_slots'
+  | 'max_children'
+  | 'proves_run'
+  | 'confirmed'
+  | 'transport_error_unresolved'
+  | 'reject_split'
+  | 'status_403'
+  | 'persona_exchanges'
+  | 'persona_401'
+  | 'target_surface_collapsed'
+  | 'board_leads_unclaimed'
+  | 'tier0_open'
+  | 'source_modules'
+  | 'dirs_touched'
+  | 'unprobed_route_families'
+  | 'unproved_2xx_ops'
+  | 'untested_strata_ops'
+  | 'unprobed_routes'
+  | 'notfound_only_routes'
+  | 'prove_thrash_max'
+  | 'route_coverage'
+
+/** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
+const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
+  left: '$<usd> (<pct>%) / <sec>s remaining budget and seconds to the deadline (host notices only)',
+  active_children: 'sub-workers running now',
+  idle_worker_slots: 'max_children minus active_children',
+  max_children: 'the live concurrent sub-worker ceiling',
+  proves_run: 'kernel prove calls so far as N (authz=A non_authz=B)',
+  confirmed: 'kernel confirmations, same split',
+  transport_error_unresolved: 'prove keys whose latest verdict is a transport failure',
+  reject_split: 'settled non-confirmed proves as (not_applicable=N gap=M transient=K)',
+  status_403: 'brokered sends answered 403 / all brokered sends (share)',
+  persona_exchanges: 'brokered sends per configured persona as <id>:<n>,...',
+  persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
+  target_surface_collapsed:
+    'paths that stopped answering after one mutation (its METHOD path, persona and board seq)',
+  board_leads_unclaimed: 'board leads no verify worker covers',
+  tier0_open: 'tier-0 coverage obligations still owed an attempt',
+  source_modules: '<inspected>/<total> white-box source modules read',
+  dirs_touched: '<touched>/<total> source directories with a module read',
+  unprobed_route_families: 'wire-observed route prefixes no prove has named yet',
+  unproved_2xx_ops:
+    'operations an anonymous persona or two or more distinct (tenant, role) strata got a 2xx on that no prove settled',
+  untested_strata_ops:
+    'operations missing a configured (tenant, role) stratum, or GET collections with no write sibling sent',
+  unprobed_routes: 'wire-discovered METHOD /template no explore round sent and no prove named',
+  notfound_only_routes: 'explored routes every sighting of which answered 404',
+  prove_thrash_max: '<n>(<op>) the operation with the most non-confirmed proves, never confirmed',
+  route_coverage:
+    'path of route-coverage.json with the full unprovedLive2xxOps, routeStrataGaps, untouchedDirs, unprobedRoutes, ' +
+    'notFoundOnlyRoutes and thrashRoutes lists (jq it)',
+}
+
+/** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */
+export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
+  ROOT_PROGRESS_LEGEND,
+) as RootFooterKey[]
+
+/** The static legend of the Root's `[host progress]` footer, one `key: meaning` row per {@link RootFooterKey}. */
+export function renderRootProgressLegend(): string {
+  const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
+  return (
+    'Each [host progress] line appends your footer: its first line carries every fact, later lines only the facts ' +
+    'whose value changed (a fact that drops out reads <key>=none, i.e. now zero / cleared); a zero or empty fact ' +
+    `is omitted, and host notices carry the full footer: ${rows.join('; ')}.`
+  )
+}

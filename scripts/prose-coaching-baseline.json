@@ -213,9 +213,5 @@
       "src/server/verify/coding-prove/prove-timing-dose-settlement.ts#settleTimingDose/then@26682b7ef3d3faddef9808313d8211e1dafd5a4d7da5138bd12205e3f17bce83/missing-witness",
       "src/server/verify/coding-prove/prove-transport-error.ts#settlementTransportRejection/missing-witness@698aad13213cbf7877123cd13c929c6a1f8a74ef61179f82037c440b79e925ca"
     ]
-  },
-  "freeze": {
-    "lines": 0,
-    "prose": []
   }
 }

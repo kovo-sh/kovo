@@ -117,9 +117,13 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
   name: 'wait_for_workers',
   description:
     'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
-    '{wokeOn, reports, workers}. wokeOn lists what woke it since your previous call: worker_exit, board_post (a ' +
-    'worker board note), confirmed (a kernel confirmation) or heartbeat (bounded host timer). reports are workers ' +
-    'settled since your previous call (each frees its slot); workers are live facts of every running worker. ' +
+    '{wokeOn, reports, workers, openLeadCount, openLeads, idleSurface}. wokeOn lists what woke it since your ' +
+    'previous call: worker_exit, board_post (a worker board note), confirmed (a kernel confirmation) or heartbeat ' +
+    '(bounded host timer). reports are workers settled since your previous call (each frees its slot); workers are ' +
+    'live facts of every running worker. openLeadCount counts every board lead no verify worker covers now; ' +
+    'openLeads lists only the uncovered leads opened or changed since your previous call. idleSurface (null while ' +
+    'every slot is busy) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, ' +
+    'unprobedRouteFamilies, unprobedRoutes, notFoundOnlyRoutes and thrashRoutes. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

@@ -2,8 +2,8 @@
 /**
  * Council c85's static debt inventory. The five rules track individual AST sites in the
  * coding-prove and coding-swarm trees. Both the working tree and its committed allowance
- * must be subsets of their respective baselines. The Wave 0 file has a separate prose and
- * line freeze, which permits deletion of the file.
+ * must be subsets of their respective baselines. The same run checks the rendered swarm session prompts against
+ * their pinned token counts (`scripts/lib/session-prompt-token-budget.mts`).
  *
  * An identity is `<file>#<site>@<digest>`; its file resolves through the move ledger (`scripts/path-moves.json` plus
  * `scripts/path-moves.d/*.json`, `resolveCanonicalPath`) on both sides of every comparison, so a ledger-recorded move
@@ -16,6 +16,7 @@ import { parseArgs } from 'node:util'
 import ts from 'typescript-v6'
 import { unwrapExpression, unwrapParentheses } from './lib/ts-unwrap-expression.mts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
+import { checkSessionPromptTokenBudget } from './lib/session-prompt-token-budget.mts'
 import {
   loadRepoMoveLedger,
   resolveCanonicalPath,
@@ -33,7 +34,6 @@ const CITATION_MODULES = [
   'src/server/kernel/primitives/index.ts',
   'src/server/kernel/oracles/tenancy-prior-grant-scope.ts',
 ]
-const FROZEN = PROVE + '/prove-next-move.ts'
 
 const RULES = [
   'reject-code-prose-map',
@@ -47,7 +47,6 @@ type Rule = (typeof RULES)[number]
 interface Baseline {
   readonly schema: typeof SCHEMA
   readonly rules: Readonly<Record<Rule, readonly string[]>>
-  readonly freeze: { readonly lines: number; readonly prose: readonly string[] }
 }
 
 const BRANCH_TYPES = [
@@ -422,14 +421,9 @@ function scan(root: string, ctx: StaticCheckContext | undefined): Baseline {
     'kernel-reason-only-emitter': [],
   }
   const catalogs = new Map<string, Map<string, string[]>>()
-  const prose: string[] = []
-  let lines = 0
 
   for (const sf of inventory) {
     const file = relative(root, sf.fileName)
-    const frozen = file === FROZEN
-    if (frozen)
-      lines = sf.getLineStarts().length - Number(sf.text.length === 0 || /[\r\n]$/u.test(sf.text))
     const add = (rule: Rule, site: string) => rules[rule].push(file + '#' + site)
 
     const inspectObject = (node: ts.ObjectLiteralExpression) => {
@@ -522,13 +516,6 @@ function scan(root: string, ctx: StaticCheckContext | undefined): Baseline {
           add('reject-code-prose-branch', site + entry.member + '@' + digest(entry.text))
       }
       if (
-        frozen &&
-        (ts.isStringLiteralLike(node) ||
-          ts.isTemplateExpression(node) ||
-          (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken))
-      ) {
-        const parent = node.parent
-        if (
           !ts.isLiteralTypeNode(parent) &&
           !ts.isImportDeclaration(parent) &&
           !ts.isExportDeclaration(parent) &&
@@ -580,7 +567,7 @@ function scan(root: string, ctx: StaticCheckContext | undefined): Baseline {
         rules['duplicate-catalog-owner'].push(file + '#' + site + '/' + catalog)
   }
   for (const rule of RULES) rules[rule].sort()
-  return { schema: SCHEMA, rules, freeze: { lines, prose: prose.sort() } }
+  return { schema: SCHEMA, rules }
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -590,25 +577,18 @@ function parseBaseline(text: string, label: string): Baseline {
   const data: unknown = JSON.parse(text)
   const identities = (value: unknown): value is string[] =>
     Array.isArray(value) && value.every(id => typeof id === 'string' && id.length > 0)
-  if (!record(data) || data.schema !== SCHEMA || !record(data.rules) || !record(data.freeze))
+  if (!record(data) || data.schema !== SCHEMA || !record(data.rules))
     throw new Error(label + ': invalid baseline schema')
-  const { rules, freeze } = data
-  const { lines, prose } = freeze
-  if (
-    Object.keys(rules).length !== RULES.length ||
-    typeof lines !== 'number' ||
-    !Number.isSafeInteger(lines) ||
-    lines < 0 ||
-    !identities(prose)
-  )
-    throw new Error(label + ': invalid rule inventory or freeze')
+  const { rules } = data
+  if (Object.keys(rules).length !== RULES.length)
+    throw new Error(label + ': invalid rule inventory')
   const decoded = {} as Record<Rule, string[]>
   for (const rule of RULES) {
     const ids = rules[rule]
     if (!identities(ids)) throw new Error(label + ': invalid identities for ' + rule)
     decoded[rule] = ids
   }
-  return { schema: SCHEMA, rules: decoded, freeze: { lines, prose } }
+  return { schema: SCHEMA, rules: decoded }
 }
 
 function addedIdentities(allowed: readonly string[], actual: readonly string[]): string[] {
@@ -646,14 +626,9 @@ function mapRules(
 }
 
 function compare(base: Baseline, current: Baseline): string[] {
-  const deltas = RULES.flatMap(rule =>
+  return RULES.flatMap(rule =>
     addedIdentities(base.rules[rule], current.rules[rule]).map(id => rule + ' ' + id),
   )
-  if (current.freeze.lines > base.freeze.lines)
-    deltas.push(FROZEN + ' line freeze ' + base.freeze.lines + ' -> ' + current.freeze.lines)
-  for (const id of addedIdentities(base.freeze.prose, current.freeze.prose))
-    deltas.push(FROZEN + ' prose freeze ' + id)
-  return deltas
 }
 
 function check(argv: readonly string[], ctx: StaticCheckContext | undefined): 0 | 1 | 2 {
@@ -686,17 +661,18 @@ function check(argv: readonly string[], ctx: StaticCheckContext | undefined): 0 
     return base.exitCode
   }
   const deltas = committed ? compareCanonical(committed, current) : []
-  if (deltas.length) {
-    process.stderr.write('FAIL prose-coaching ratchet\n' + deltas.join('\n') + '\n')
+  const tokens = checkSessionPromptTokenBudget()
+  if (deltas.length || !tokens.ok) {
+    process.stderr.write(
+      'FAIL prose-coaching ratchet\n' + [...deltas, ...tokens.violations].join('\n') + '\n',
+    )
     return 1
   }
   if (values['write-baseline']) writeFileSync(path, JSON.stringify(current, null, 2) + '\n')
   process.stdout.write(
     'PASS prose-coaching ratchet (' +
       RULES.map(rule => rule + '=' + current.rules[rule].length).join(', ') +
-      ', frozen lines=' +
-      current.freeze.lines +
-      ')\n',
+      ', session prompt tokens pinned)\n',
   )
   return 0
 }
