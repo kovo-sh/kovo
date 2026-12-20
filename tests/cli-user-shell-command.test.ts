@@ -90,7 +90,12 @@ test('fish sources the conf.d snippet with fish syntax', t => {
 test('unknown, POSIX-only or unset SHELL keeps the absolute path', t => {
   const home = tempHome(t)
   write(join(home, '.bashrc'), BLOCK)
-  const envs: Record<string, string>[] = [{ SHELL: '/bin/sh' }, { SHELL: '/bin/dash' }, { SHELL: '/opt/nu' }, {}]
+  const envs: Record<string, string>[] = [
+    { SHELL: '/bin/sh' },
+    { SHELL: '/bin/dash' },
+    { SHELL: '/opt/nu' },
+    {},
+  ]
   for (const env of envs) {
     assert.deepEqual(userKovoCommand(ctxFor(home, env), 'setup --key-prompt'), ABSOLUTE)
   }
