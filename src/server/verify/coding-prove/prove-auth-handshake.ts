@@ -36,7 +36,7 @@ import type {
   RuntimeHttpResponse,
   RuntimeRoundCaller,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { decodeJwtPayloadObject } from '../../boundary/auth/persona-auth-tokens.ts'
+import { decodeJwtClaims } from '../../boundary/auth/auth-credential-codec.ts'
 import type { JarCookieEntry } from '../../boundary/transport/broker-jar.ts'
 import { parseSetCookieHeaderEntries } from '../../boundary/transport/broker-jar-cookies.ts'
 import {
@@ -479,7 +479,7 @@ function readIdToken(token: string, issuerOrigin: string): IdTokenClaims | 'unsi
   const jws = parseCompactJws(token)
   if (jws === null || jws.alg.toLowerCase() === 'none' || jws.signatureBytes === 0)
     return 'unsigned'
-  const claims = decodeJwtPayloadObject(token)
+  const claims = decodeJwtClaims(token)
   const sub = claims?.['sub']
   if (typeof sub !== 'string' || sub === '') return 'unsigned'
   return { issuerOrigin, sub, emailVerified: claims?.['email_verified'] === true }

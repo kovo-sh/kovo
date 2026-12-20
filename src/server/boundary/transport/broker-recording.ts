@@ -241,7 +241,8 @@ export abstract class BrokerRecordingBase {
     })
   }
 
-  protected getKillSwitch(): GlobalKillSwitch {
+  /** The injected kill switch (`BrokerOptions.killSwitch`), else the process-wide one; host probes gate on it too. */
+  getKillSwitch(): GlobalKillSwitch {
     return this.options.killSwitch ?? globalKillSwitch
   }
 

@@ -5,14 +5,12 @@
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import {
-  captchaAbortMessage,
-  decodeJwtPayload,
+  cookieCodec,
+  credentialOriginHeaders,
   getJsonPath,
-  rejectUnexpectedRedirect,
   sanitizeErrorText,
-} from './persona-auth-tokens.ts'
+} from './auth-credential-codec.ts'
 import { assembleJsonLoginSession, buildJsonBearerSession } from './persona-auth-json-bundle.ts'
-import { cookiesToHeader, readSetCookieRecords } from './persona-auth-cookies.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { classifyAuthState, normalizeVerifyPath } from './session-liveness.ts'
 import {
@@ -23,7 +21,6 @@ import {
   extractCsrfFromBody,
 } from '../../core/http/csrf-extract.ts'
 import type { JsonLoginReplayProbe } from './persona-auth-json-bundle.ts'
-import { credentialOriginHeaders, mergeBundleCookies } from './persona-cookie-jar.ts'
 import { cookieDomainMatchesHost } from '../../core/http/cookie-scope.ts'
 import { defaultUserAgent } from '../transport/transport-config.ts'
 import {
@@ -42,7 +39,23 @@ import {
   latestPersonaRefreshToken,
   personaRefreshFlightKey,
   recordPersonaRefreshToken,
+  refreshIntervalSecOf,
+  resolveRefreshCadence,
 } from './persona-refresh-flight.ts'
+
+function captchaAbortMessage(target: string): string {
+  return `Authentication aborted: CAPTCHA / Cloudflare Turnstile challenge detected on ${target}. Kovo never bypasses CAPTCHA or anti-bot challenges — use a Session Cookie / Bearer persona or disable CAPTCHA for dedicated test accounts.`
+}
+
+function rejectUnexpectedRedirect(res: Response, label: string): void {
+  if (res.status >= 300 && res.status < 400) {
+    const location = res.headers.get('location') ?? ''
+    throw new PersonaAuthError(
+      'AUTH_FAILED',
+      `${label} returned an unexpected ${res.status} redirect${location ? ` to ${location.slice(0, 200)}` : ''}; Kovo never replays credentials across redirects.`,
+    )
+  }
+}
 
 /** Login-scoped inputs a JSON bearer session needs to persist itself and drive its refresh-token loop. */
 interface JsonBearerContext {
@@ -322,9 +335,9 @@ export async function jsonLoginStrategy(
     if (!csrfRes.ok)
       throw new PersonaAuthError('AUTH_FAILED', `CSRF prefetch failed (${csrfRes.status}).`)
 
-    const prefetched = mergeBundleCookies(
+    const prefetched = cookieCodec.merge(
       undefined,
-      readSetCookieRecords(csrfRes.headers, csrfTarget.url),
+      cookieCodec.readSetCookie(csrfRes.headers, csrfTarget.url),
     )
     csrfCookies = (prefetched?.cookies ?? []).filter(
       cookie =>
@@ -332,7 +345,7 @@ export async function jsonLoginStrategy(
         cookieDomainMatchesHost(cookie.domain, loginTarget.url.hostname),
     )
     const cookies = new Map(csrfCookies.map(({ name, value }) => [name, value]))
-    if (cookies.size) loginHeaders.Cookie = cookiesToHeader(cookies)
+    if (cookies.size) loginHeaders.Cookie = cookieCodec.serializeCookieHeader(cookies)
 
     const csrf = detectCsrfDelivery(csrfRes.headers, csrfText, csrfCookies)
     for (const [header, token] of csrf.headers) {
@@ -449,13 +462,20 @@ export async function jsonLoginStrategy(
   const session = deps.finishSession(persona.sessionPath, minted, persist)
   const { headerType, expiresAt } = session
   let refresh: Pick<AuthenticateResult, 'refresh' | 'refreshIntervalSec'> = {}
-  if (persist && headerType === 'bearer') {
+  // The minted bearer's own `exp` drives the cadence (wherever it came from: body path or `Authorization` header).
+  const refreshIntervalSec =
+    persist && headerType === 'bearer'
+      ? refreshIntervalSecOf(
+          'json',
+          resolveRefreshCadence('json', {
+            credentials: [session.value],
+            configuredSec: config.refreshIntervalSec,
+            nowMs: Date.now(),
+          }),
+        )
+      : undefined
+  if (refreshIntervalSec !== undefined) {
     const tokenPath = config.tokenJsonPath || discoveredTokenPath || 'access_token'
-    const interval = Math.floor(
-      ((decodeJwtPayload(getJsonPath(body, tokenPath) ?? '')?.exp ?? 0) * 1000 - Date.now()) / 2000,
-    )
-    const refreshIntervalSec =
-      config.refreshIntervalSec ?? Math.max(60, Math.min(900, interval || 300))
     refresh = jsonBearerRefresh(
       {
         deps,

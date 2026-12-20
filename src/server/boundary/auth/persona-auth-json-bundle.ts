@@ -4,10 +4,8 @@ import type {
   PersonaCookieRecord,
   PersonaCredentialBundle,
 } from '../custody/vault.ts'
-import { cookiesToHeader, readSetCookieRecords } from './persona-auth-cookies.ts'
-import { decodeJwtPayload, extractBearerToken, getJsonPath } from './persona-auth-tokens.ts'
+import { bearerOf, cookieCodec, earliestJwtExpMs, getJsonPath } from './auth-credential-codec.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import { mergeBundleCookies } from './persona-cookie-jar.ts'
 import { selectLoginToken, discoverLoginTokenCandidates } from './persona-token-discovery.ts'
 
 /** Allowlist-bound replay of a GET on the probe target; `cookies` (when set) is scoped to that target by the caller. */
@@ -22,11 +20,10 @@ export function buildJsonBearerSession(
   scrubTokens: readonly string[],
   bundle?: PersonaCredentialBundle,
 ): MintedPersonaSession {
-  const exp = decodeJwtPayload(token)?.exp
   return {
     headerType: 'bearer',
     value: token,
-    expiresAt: exp ? exp * 1000 : undefined,
+    expiresAt: earliestJwtExpMs([token]) ?? undefined,
     adapterUsed: 'json',
     scrubTokens: [token, ...(refreshToken ? [refreshToken] : []), ...scrubTokens],
     ...(bundle
@@ -58,7 +55,7 @@ async function readLoginToken(
   inputs: JsonLoginSessionInputs,
   bundle: PersonaCredentialBundle | undefined,
 ): Promise<{ token: string; path: string | null } | null> {
-  const headerToken = extractBearerToken(res.headers.get('authorization'))
+  const headerToken = bearerOf(res.headers.get('authorization'))
   if (headerToken) return { token: headerToken, path: null }
   const { tokenJsonPath } = inputs
   // A configured tokenJsonPath is authoritative: a non-JSON/empty body (`body === null`) fails closed instead of
@@ -104,10 +101,10 @@ export async function assembleJsonLoginSession(
   body: unknown,
   inputs: JsonLoginSessionInputs,
 ): Promise<JsonLoginSessionResult> {
-  const loginCookies = readSetCookieRecords(res.headers, inputs.loginUrl)
+  const loginCookies = cookieCodec.readSetCookie(res.headers, inputs.loginUrl)
   // Prefetch cookies accompany a session cookie minted by login. They cannot establish a session on their own.
-  const bundle = mergeBundleCookies(undefined, loginCookies)?.cookies?.length
-    ? mergeBundleCookies(undefined, [...inputs.csrfCookies, ...loginCookies])
+  const bundle = cookieCodec.merge(undefined, loginCookies)?.cookies?.length
+    ? cookieCodec.merge(undefined, [...inputs.csrfCookies, ...loginCookies])
     : undefined
   const cookies = new Map((bundle?.cookies ?? []).map(({ name, value }) => [name, value]))
   const scrubTokens = extractScrubbableCookieMapNeedles(cookies)
@@ -121,7 +118,7 @@ export async function assembleJsonLoginSession(
     // login-host cookie to every allowlisted origin; `value` stays as the flat legacy view.
     const session: MintedPersonaSession = {
       headerType: 'cookie',
-      value: cookiesToHeader(cookies),
+      value: cookieCodec.serializeCookieHeader(cookies),
       adapterUsed: 'json',
       scrubTokens,
       bundle,

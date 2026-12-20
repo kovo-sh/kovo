@@ -7,7 +7,7 @@ import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
  * plain `http:` on a loopback literal host (`localhost`, `127.0.0.0/8`, `[::1]`), where Chromium stores `Secure`
  * cookies and attaches `SameSite=None; Secure` cookies to cross-site requests. Non-loopback `http:` (RFC1918, DNS
  * names that merely resolve to loopback) is never trustworthy. The ONE predicate shared by cookie capture
- * (`readSetCookieRecords`), HTTP replay (`frameForSessionOrigin`) and browser seeding (`filterCookiesForOrigin`,
+ * (`cookieCodec.readSetCookie`), HTTP replay (`frameForSessionOrigin`) and browser seeding (`filterCookiesForOrigin`,
  * `toPlaywrightSeedCookie`), so a cookie the vault keeps is attached identically in HTTP and browser modes.
  */
 export function isTrustworthyCookieOrigin(url: URL): boolean {

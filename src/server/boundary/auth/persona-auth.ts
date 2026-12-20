@@ -12,7 +12,7 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps, PersonaSessionPoolOptions, PlaywrightFormBrowserLike } from './persona-auth-types.ts'
 import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike } from './browser-session-auth.ts'
 import { isBrowserSessionConfig } from '../custody/vault.ts'
-import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
+import type { ResolvedPersona } from '../custody/vault.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
@@ -26,7 +26,7 @@ import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
-import { isJwtTokenCharCode } from './persona-auth-tokens.ts'
+import { isJwtTokenCharCode } from './auth-credential-codec.ts'
 import { browserLoginStrategy } from './persona-auth-login.ts'
 import { collectRunModifiedPaths } from './run-modified-paths.ts'
 import { browserSessionLoginStrategy } from './persona-auth-browser.ts'
@@ -47,11 +47,10 @@ export {
   type PersonaSessionRegistration,
   type PlaywrightFormBrowserLike,
 } from './persona-auth-types.ts'
-export { generateTotp, normalizeTotpSeed } from './persona-auth-tokens.ts'
+export { generateTotp, normalizeTotpSeed } from './persona-auth-login.ts'
 export { isHostInScope, isOriginInScope } from './persona-auth-cookies.ts'
 export { PersonaSessionCloneImpl, PersonaSessionPool, personaPoolKey } from './persona-auth-pool.ts'
 export { launchDefaultChromium } from './persona-auth-browser.ts'
-export { cookieRecordsFromHeader } from './persona-cookie-jar.ts'
 export {
   formatChromiumSandboxError,
   isChromiumSandboxFailure,

@@ -13,9 +13,8 @@ import type {
 } from '../custody/vault.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { PlaywrightFormCookie, PlaywrightFormPage } from './persona-auth-types.ts'
-import { isPublicSuffixHost, normalizeHostname, registrableDomain } from '../../public-suffix.ts'
-import { mergeBundleCookies, parseSetCookieLine } from './persona-cookie-jar.ts'
-import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
+import { normalizeHostname, registrableDomain } from '../../public-suffix.ts'
+import { bearerOf, cookieCodec } from './auth-credential-codec.ts'
 import { cookieDomainMatchesHost } from '../../core/http/cookie-scope.ts'
 
 /**
@@ -102,40 +101,6 @@ export function isExactAllowlistedOrigin(origin: string, allowlist: readonly str
       return false
     }
   })
-}
-
-function setCookieLines(headers: Headers): string[] {
-  const lines = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : []
-  if (lines.length) return lines
-  // Split a combined Set-Cookie header while preserving `Expires=Day, DD Mon YYYY` commas.
-  return headers.get('set-cookie')?.split(/,(?=\s*[^;=,\s]+=)/g) ?? []
-}
-
-/**
- * Every `Set-Cookie` record a response at `url` may legitimately set, parsed by the shared
- * `parseSetCookieLine` jar codec: deletions (`name=`, `Max-Age<=0`, past `Expires`) stay tombstones so
- * `mergeBundleCookies` removes the jarred match, same-name cookies on distinct paths stay distinct, and
- * `Secure` cookies from an untrustworthy origin (plain HTTP off loopback; see `isTrustworthyCookieOrigin`) or
- * foreign/public-suffix `Domain=` attributes are rejected (RFC 6265 §5.3).
- */
-export function readSetCookieRecords(headers: Headers, url: URL): PersonaCookieRecord[] {
-  const host = url.hostname.toLowerCase()
-  const records: PersonaCookieRecord[] = []
-  for (const line of setCookieLines(headers)) {
-    const cookie = parseSetCookieLine(line, url)
-    if (!cookie || (cookie.secure && !isTrustworthyCookieOrigin(url))) continue
-    if (
-      cookie.domain !== host &&
-      (!cookieDomainMatchesHost(cookie.domain, host) || isPublicSuffixHost(cookie.domain))
-    )
-      continue
-    records.push(cookie)
-  }
-  return records
-}
-
-export function cookiesToHeader(cookies: ReadonlyMap<string, string>): string {
-  return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
 }
 
 function cookieDomainAllowed(domain: string, allowlist: readonly string[]): boolean {
@@ -246,15 +211,15 @@ export function buildImportedBundle(params: {
   }
   const topHeaders = pickHeadersForTopLevel()
   const authorization = topHeaders?.Authorization ?? topHeaders?.authorization
-  const bearer = authorization?.replace(/^Bearer\s+/i, '').trim()
+  const bearer = bearerOf(authorization)
   const applicableCookies = primaryOrigin
     ? cookies.filter(cookie =>
         cookieDomainMatchesHost(cookie.domain, new URL(primaryOrigin).hostname),
       )
     : cookies
-  const cookieHeader = (applicableCookies.length ? applicableCookies : cookies)
-    .map(cookie => `${cookie.name}=${cookie.value}`)
-    .join('; ')
+  const cookieHeader = cookieCodec.serializeCookieHeader(
+    applicableCookies.length ? applicableCookies : cookies,
+  )
   const primaryStorage = primaryOrigin ? storageByOrigin[primaryOrigin] : undefined
   const fallbackStorage =
     primaryStorage ?? (storageOrigins[0] ? storageByOrigin[storageOrigins[0]] : undefined)

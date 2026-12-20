@@ -10,12 +10,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
-import { readSetCookieRecords } from '../src/server/boundary/auth/persona-auth-cookies.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault.ts'
 import {
-  mergeBundleCookies,
+  cookieCodec,
   promoteFlatSessionBundle,
-} from '../src/server/boundary/auth/persona-cookie-jar.ts'
+} from '../src/server/boundary/auth/auth-credential-codec.ts'
 import {
   createProjectPersona,
   frameForSessionOrigin,
@@ -28,7 +27,7 @@ const API = 'https://api.cookie-scope.example'
 
 /** Live (non-deleted) cookies a response at `url` sets: the jar codec's records merged into an empty jar. */
 const liveSetCookies = (headers: Headers, url: URL): PersonaCookieRecord[] =>
-  mergeBundleCookies(undefined, readSetCookieRecords(headers, url))?.cookies ?? []
+  cookieCodec.merge(undefined, cookieCodec.readSetCookie(headers, url))?.cookies ?? []
 
 function setCookieHeaders(lines: readonly string[]): Headers {
   const headers = new Headers({ 'content-type': 'application/json' })
@@ -59,7 +58,7 @@ test('Set-Cookie jar keeps same-name cookies on distinct paths and applies delet
       .sort(),
     ['/=root_value', '/api=api_value'],
   )
-  const records = readSetCookieRecords(headers, url)
+  const records = cookieCodec.readSetCookie(headers, url)
   assert.ok(
     records.some(c => c.name === 'neg' && c.value === ''),
     'Max-Age=-1 is a tombstone',
@@ -70,11 +69,11 @@ test('Set-Cookie jar keeps same-name cookies on distinct paths and applies delet
   )
 })
 
-test('readSetCookieRecords rejects Secure cookies over plain HTTP and public-suffix Domain attributes', () => {
+test('cookieCodec.readSetCookie rejects Secure cookies over plain HTTP and public-suffix Domain attributes', () => {
   const headers = setCookieHeaders(['sec=v1; Secure', 'wide=v2; Domain=example', 'ok=v3'])
-  const names = readSetCookieRecords(headers, new URL('http://local.cookie-scope.example/')).map(
-    c => c.name,
-  )
+  const names = cookieCodec
+    .readSetCookie(headers, new URL('http://local.cookie-scope.example/'))
+    .map(c => c.name)
   assert.deepEqual(names, ['ok'])
 })
 

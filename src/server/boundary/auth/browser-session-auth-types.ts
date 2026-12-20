@@ -185,8 +185,6 @@ export interface RefreshedBrowserSession {
   cookiesCount: number
   observedHeaders: Record<string, string>
   expiresAt?: number
-  /** Proactive refresh point from the refreshed JWT credentials' own `iat` / `exp` (absent: no live JWT). */
-  expRefresh?: { issuedAtMs: number; expiresAtMs: number; refreshAtMs: number; intervalMs: number }
 }
 
 // ---------------------------------------------------------------------------

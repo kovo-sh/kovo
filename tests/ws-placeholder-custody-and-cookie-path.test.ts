@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseSetCookieLine } from '../src/server/boundary/auth/persona-cookie-jar.ts'
+import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import { BrowserWirePlaceholderVault } from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
 import {
   defaultCookiePath,
@@ -50,10 +50,16 @@ test('Set-Cookie without Path uses the RFC 6265 default-path', () => {
   assert.equal(defaultCookiePath('/login'), '/')
   assert.equal(defaultCookiePath('/'), '/')
   assert.equal(defaultCookiePath(''), '/')
-  assert.equal(parseSetCookieLine('sid=a', new URL(`${APP}/api/auth/login`))?.path, '/api/auth')
-  assert.equal(parseSetCookieLine('sid=a; Path=relative', new URL(`${APP}/a/b`))?.path, '/a')
-  assert.equal(parseSetCookieLine('sid=a; Path=/', new URL(`${APP}/a/b`))?.path, '/')
-  assert.equal(parseSetCookieLine('sid=a', new URL(APP))?.path, '/')
+  assert.equal(
+    cookieCodec.parseSetCookieRecord('sid=a', new URL(`${APP}/api/auth/login`))?.path,
+    '/api/auth',
+  )
+  assert.equal(
+    cookieCodec.parseSetCookieRecord('sid=a; Path=relative', new URL(`${APP}/a/b`))?.path,
+    '/a',
+  )
+  assert.equal(cookieCodec.parseSetCookieRecord('sid=a; Path=/', new URL(`${APP}/a/b`))?.path, '/')
+  assert.equal(cookieCodec.parseSetCookieRecord('sid=a', new URL(APP))?.path, '/')
 })
 
 test('origin frame orders rotated path-scoped cookies before stale root cookies', () => {

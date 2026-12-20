@@ -37,7 +37,12 @@ import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import { SessionLivenessError, observeWireBearer } from './session-liveness.ts'
 import { isOriginInScope } from './persona-auth-cookies.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
-import { joinRunRefreshFlight, personaRefreshFlightKey } from './persona-refresh-flight.ts'
+import {
+  joinRunRefreshFlight,
+  personaRefreshFlightKey,
+  refreshIntervalSecOf,
+  resolveRefreshCadence,
+} from './persona-refresh-flight.ts'
 
 export async function launchDefaultChromium(
   pinnedHosts?: ReadonlyMap<string, readonly string[]>,
@@ -332,13 +337,19 @@ export async function browserSessionLoginStrategy(
 
   const initial = await runRefreshOnce(signal)
 
-  // Refresh cadence: explicit config, else the refreshed JWT credential's own `iat`/`exp` refresh point, kept within
-  // the existing 30s..240s cadence band (a non-rotating JWT never turns into a Chromium relaunch storm).
-  const refreshIntervalSec =
-    config.refreshIntervalSec ??
-    (initial.expRefresh
-      ? Math.max(30, Math.min(240, Math.ceil(initial.expRefresh.intervalMs / 1000)))
-      : 240)
+  // Refresh cadence: explicit config, else the refreshed JWT credential's own `iat`/`exp` refresh point (over the same
+  // wire headers + jar cookies the refresh read), clamped into the browser band.
+  const refreshIntervalSec = refreshIntervalSecOf(
+    'browser_session',
+    resolveRefreshCadence('browser_session', {
+      credentials: [
+        ...Object.values(initial.observedHeaders),
+        ...initial.bundle.storageState.cookies.map(cookie => cookie.value),
+      ],
+      configuredSec: config.refreshIntervalSec,
+      nowMs: Date.now(),
+    }),
+  )
 
   return {
     personaId: persona.id,

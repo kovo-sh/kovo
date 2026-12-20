@@ -353,7 +353,7 @@ function setCookiesOf(headers: IncomingHttpHeaders): SetCookieLine[] {
     .filter((c): c is SetCookieLine => c !== null)
 }
 
-/** Reporting projection of the shared Set-Cookie codec (storage lives in `persona-cookie-jar`). */
+/** Reporting projection of the shared Set-Cookie codec (storage lives in `auth-credential-codec`). */
 export function parseSetCookies(headers: IncomingHttpHeaders): SetCookieSummary[] {
   // kovo-cap: render:Set-Cookie summary window of the PublicObservation report (not a frontier)
   return setCookiesOf(headers)

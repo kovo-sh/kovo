@@ -4,7 +4,7 @@
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import type { ResolvedPersona } from '../custody/vault.ts'
-import { parseSetCookie } from '../auth/persona-cookie-jar.ts'
+import { cookieCodec } from '../auth/auth-credential-codec.ts'
 import type { JarCookieEntry } from './broker-jar.ts'
 
 export function normalizeCookiePath(rawPath: string | undefined, requestPathname: string): string {
@@ -25,7 +25,7 @@ export function parseSetCookieHeaderEntries(
   const out: Array<{ action: 'set' | 'delete'; entry: JarCookieEntry }> = []
   const now = Date.now()
   for (const line of Array.isArray(raw) ? raw : [raw]) {
-    const parsed = parseSetCookie(line, requestUrl, now)
+    const parsed = cookieCodec.parseSetCookie(line, requestUrl, now)
     if (!parsed) continue
     const { name, value, hostOnly, domain, secure, httpOnly, expiresAt } = parsed
     const path = normalizeCookiePath(parsed.path, requestUrl.pathname)

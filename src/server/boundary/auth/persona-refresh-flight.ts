@@ -21,6 +21,10 @@ import { registerRunDisposer } from '../../run-disposers.ts'
 import { BrowserRefreshAbortedError } from './refresh-abort.ts'
 import { attachRefCountedWaiter, untilSettledOrDetached } from '../../core/async/ref-counted-flight.ts'
 import type { RefCountedFlight } from '../../core/async/ref-counted-flight.ts'
+import { deriveExpRefreshSchedule } from './observed-custody-manifest.ts'
+import type { ExpRefreshSchedule } from './observed-custody-manifest.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { personaRefreshIntervalSec } from '../../../domain.ts'
 
 /** Handed to a flight task: the flight-owned signal and the send commit point. */
 export interface RefreshFlightControl {
@@ -189,4 +193,59 @@ export function recordPersonaRefreshToken(key: string, token: string | null | un
   const state = stateFor(key, runId)
   state.refreshToken = token
   releaseIfIdle(key, state)
+}
+
+/** One persona refresh cadence: the credential's own JWT `exp` refresh point, a fixed interval, or no refresh loop. */
+export type AuthRefreshCadence =
+  | { readonly kind: 'exp'; readonly schedule: ExpRefreshSchedule }
+  | { readonly kind: 'fixed'; readonly intervalMs: number }
+  | { readonly kind: 'none' }
+
+export type AuthRefreshStrategy = 'json' | 'browser_session' | 'imported'
+
+/**
+ * Per-strategy cadence band an `exp` refresh point is clamped into (seconds) and the `exp`-less interval (`null`: no
+ * loop). JSON bearer refresh is a cheap token POST; a browser re-mint relaunches Chromium, so a non-rotating JWT never
+ * turns into a relaunch storm; an imported credential only re-reads custody, so without an `exp` there is nothing to
+ * schedule.
+ */
+const REFRESH_CADENCE_BAND: Readonly<
+  Record<AuthRefreshStrategy, { readonly minSec: number; readonly maxSec: number; readonly expLessSec: number | null }>
+> = Object.freeze({
+  json: { minSec: 60, maxSec: 900, expLessSec: 60 },
+  browser_session: { minSec: 30, maxSec: 240, expLessSec: 240 },
+  imported: { minSec: personaRefreshIntervalSec.min, maxSec: personaRefreshIntervalSec.max, expLessSec: null },
+})
+
+/**
+ * THE refresh cadence of every login strategy: an operator-configured interval wins, else the earliest live JWT
+ * credential's `iat`/`exp` refresh point (`deriveExpRefreshSchedule`, which emits `auth.exp_refresh.scheduled`), else the
+ * strategy's `exp`-less interval. An imported credential schedules only from an `exp` (configured or not).
+ */
+export function resolveRefreshCadence(
+  strategy: AuthRefreshStrategy,
+  input: { readonly credentials: Iterable<string>; readonly configuredSec?: number | undefined; readonly nowMs: number },
+): AuthRefreshCadence {
+  const schedule = deriveExpRefreshSchedule(input.credentials, input.nowMs)
+  if (strategy === 'imported' && !schedule) return { kind: 'none' }
+  if (input.configuredSec !== undefined) return { kind: 'fixed', intervalMs: input.configuredSec * 1000 }
+  if (schedule) return { kind: 'exp', schedule }
+  const { expLessSec } = REFRESH_CADENCE_BAND[strategy]
+  return expLessSec === null ? { kind: 'none' } : { kind: 'fixed', intervalMs: expLessSec * 1000 }
+}
+
+/** The refresher interval (seconds) of a cadence: an `exp` point clamped into the strategy band; `undefined` = none. */
+export function refreshIntervalSecOf(strategy: AuthRefreshStrategy, cadence: AuthRefreshCadence): number | undefined {
+  switch (cadence.kind) {
+    case 'none':
+      return undefined
+    case 'fixed':
+      return Math.ceil(cadence.intervalMs / 1000)
+    case 'exp': {
+      const { minSec, maxSec } = REFRESH_CADENCE_BAND[strategy]
+      return Math.max(minSec, Math.min(maxSec, Math.ceil(cadence.schedule.intervalMs / 1000)))
+    }
+    default:
+      return assertNever(cadence)
+  }
 }

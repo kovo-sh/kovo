@@ -1,6 +1,6 @@
 /**
  * Cookie custody mode parity on trustworthy origins: the `Secure` cookie a loopback JSON login keeps
- * (`readSetCookieRecords` -> `assembleJsonLoginSession`) must be replayed by the HTTP broker frame
+ * (`cookieCodec.readSetCookie` -> `assembleJsonLoginSession`) must be replayed by the HTTP broker frame
  * (`frameForSessionOrigin`, feeding `PersonaSessionHandle.headersFor`) exactly as the browser seed path
  * (`filterCookiesForOrigin`) hydrates it. Otherwise a persona counts as authenticated while its HTTP probes
  * go out anonymous. 0-FP control: off-loopback plain `http:` still drops the `Secure` cookie in BOTH modes.

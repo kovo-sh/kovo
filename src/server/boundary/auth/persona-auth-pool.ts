@@ -27,11 +27,7 @@ import type {
 } from '../custody/vault.ts'
 import { isPersonaRefreshCancellation } from './refresh-abort.ts'
 import { joinRunRefreshFlight, personaRefreshFlightKey } from './persona-refresh-flight.ts'
-import {
-  mergeBundleCookies,
-  parseSetCookieLine,
-  promoteFlatSessionBundle,
-} from './persona-cookie-jar.ts'
+import { cookieCodec, promoteFlatSessionBundle } from './auth-credential-codec.ts'
 
 interface ResolvedSessionPoolPolicy {
   minRefreshIntervalMs: number
@@ -166,7 +162,7 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
     const base = this.entry.session
     const baseBundle = promoteFlatSessionBundle(base, this.entry.allowlist, base.headerName)
     const { bundle: _flatBundle, ...rest } = base
-    const bundle = mergeBundleCookies(baseBundle, this.localCookies)
+    const bundle = cookieCodec.merge(baseBundle, this.localCookies)
     return bundle ? { ...rest, bundle } : rest
   }
 
@@ -216,21 +212,15 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
     }
     const next: PersonaCookieRecord[] = []
     for (const line of setCookieLines) {
-      const cookie = parseSetCookieLine(line, parsedOrigin)
+      const cookie = cookieCodec.parseSetCookieRecord(line, parsedOrigin)
       if (cookie) next.push(cookie)
     }
     if (!next.length) return
     this.dropStaleLocalCookies()
+    // One canonical jar identity (`Domain=.App.Example` and `app.example` are one scope), the same key `merge` uses.
+    const replaced = new Set(next.map(cookieCodec.jarKey))
     this.localCookies = [
-      ...this.localCookies.filter(
-        existing =>
-          !next.some(
-            cookie =>
-              cookie.name === existing.name &&
-              cookie.domain === existing.domain &&
-              cookie.path === existing.path,
-          ),
-      ),
+      ...this.localCookies.filter(existing => !replaced.has(cookieCodec.jarKey(existing))),
       ...next,
     ]
   }

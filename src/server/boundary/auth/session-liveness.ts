@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { PERSONA_SESSION_KEEPER_LIMITS, SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { bearerChallengeErrors } from './http-auth-challenge.ts'
 import { joinRunRefreshFlight } from './persona-refresh-flight.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { decodeProtocolResponse, formatOperationKey } from '../../protocol/operation-ir.ts'
 import { semanticHttpStatus } from '../../protocol/investigator-status.ts'
 import type { DecodedRequest, DecodedResponse, ProtocolResponseInput } from '../../protocol/operation-ir.ts'
@@ -166,18 +167,38 @@ function flatHeaders(headers: LivenessProbeResult['headers']): Record<string, st
   return Object.fromEntries(entries)
 }
 
-function stableDocument(body: string): string {
-  return body
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '<script>')
-    .replace(/\s(?:nonce|integrity|value|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/[A-Za-z0-9+/_=-]{24,}/g, '#')
-    .replace(/\d+/g, '0')
-    .replace(/\s+/g, ' ')
-    .trim()
+const SCRIPT_ELEMENT_RE = /<script\b[^>]*>[\s\S]*?<\/script>/gi
+const PER_RESPONSE_ATTRIBUTE_RE = /\s(?:nonce|integrity|value|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi
+const OPAQUE_RUN_RE = /[A-Za-z0-9+/_=-]{24,}/g
+
+/**
+ * THE auth-document normalizer. Both modes drop per-response attribute values (`nonce`, `integrity`, `value`,
+ * `content`: CSP nonces, hidden anti-forgery inputs, `<meta>` tokens) and collapse opaque runs (>= 24 token chars) and
+ * whitespace.
+ * - `fingerprint` (persisted calibration fingerprints; byte-stable): also collapses `<script>` bodies and digits, so a
+ *   login shell matches across builds and clocks.
+ * - `diff` (authenticated vs anonymous same-route comparison): keeps scripts and digits, so per-principal payload
+ *   (counts, ids, hydration state) still differs while per-response nonces / anti-forgery tokens do not.
+ */
+export function stableAuthDocument(body: string, mode: 'fingerprint' | 'diff'): string {
+  switch (mode) {
+    case 'fingerprint':
+      return body
+        .replace(SCRIPT_ELEMENT_RE, '<script>')
+        .replace(PER_RESPONSE_ATTRIBUTE_RE, '')
+        .replace(OPAQUE_RUN_RE, '#')
+        .replace(/\d+/g, '0')
+        .replace(/\s+/g, ' ')
+        .trim()
+    case 'diff':
+      return body.replace(PER_RESPONSE_ATTRIBUTE_RE, '').replace(OPAQUE_RUN_RE, '#').replace(/\s+/g, ' ').trim()
+    default:
+      return assertNever(mode)
+  }
 }
 
 function fingerprintLivenessBody(body: string): string {
-  return createHash('sha256').update(stableDocument(body)).digest('hex').substring(0, 32)
+  return createHash('sha256').update(stableAuthDocument(body, 'fingerprint')).digest('hex').substring(0, 32)
 }
 
 export function fingerprintLoginShell(html: string | null | undefined): string | null {
@@ -599,14 +620,21 @@ export class PersonaSessionKeeper {
     const flight = joinRunRefreshFlight(`${this.flightScope}\0${personaKey}`, task, {
       ...{ persist: true, runId: undefined, signal: callerSignal },
     })
-    // The task starts synchronously inside `joinRunRefreshFlight` when this call opened the flight.
-    const joined = !started
-    if (joined) this.counters.joined += 1
+    // Classified once the flight settles, never at call time: a caller that waited out an earlier (aborted or
+    // non-joinable) flight and then ran its own task as leader started the refresh; only a caller whose task never ran
+    // joined another caller's flight.
+    const settle = (): boolean => {
+      const joined = !started
+      if (joined) this.counters.joined += 1
+      return joined
+    }
     try {
       // A refresh is not a success: the failure streak resets only on an observed `2xx` (`noteSuccess`), so a
       // refreshed session that immediately fails again keeps counting toward the threshold.
-      return { kind: 'settled', result: await flight, joined }
+      const result = await flight
+      return { kind: 'settled', result, joined: settle() }
     } catch (err) {
+      const joined = settle()
       if (callerSignal?.aborted) return { kind: 'aborted', joined }
       throw err
     }

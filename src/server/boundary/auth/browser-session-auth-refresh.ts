@@ -349,10 +349,12 @@ export async function refreshBrowserSessionWith(
 
     // The capture-time minter allowlist carries forward; the `exp` refresh point follows the rotated credential,
     // whether the app sends it as a header or holds it in a (scope-filtered) cookie. With no live JWT observed
-    // this time, the previously captured refresh point stands.
+    // this time, the previously captured refresh point stands. Persistence only: the refresher cadence (and its
+    // `auth.exp_refresh.scheduled` event) is `resolveRefreshCadence` over the same credentials.
     const expRefresh = deriveExpRefreshSchedule(
       [...Object.values(mergedHeaders), ...freshStorageState.cookies.map(cookie => cookie.value)],
       nowMs,
+      () => undefined,
     )
     const custodyManifest =
       options.custodyManifest && expRefresh
@@ -398,7 +400,6 @@ export async function refreshBrowserSessionWith(
       cookiesCount: updatedBundle.storageState.cookies.length,
       observedHeaders: mergedHeaders,
       ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
-      ...(expRefresh ? { expRefresh } : {}),
     }
   } catch (err) {
     throw normalizeRefreshAbortError(err, signal) // abort-racing teardown noise -> typed cancellation

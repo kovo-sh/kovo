@@ -26,7 +26,7 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { decodeJwtPayloadObject } from './persona-auth-tokens.ts'
+import { bearerOf, decodeJwtClaims } from './auth-credential-codec.ts'
 import type { MintedPersonaSession } from '../custody/vault-bundle.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 
@@ -90,9 +90,9 @@ function credentialCustodyIdentifiers(
   if (id) out.add(id)
   for (const tok of credentials) {
     const raw = (tok ?? '').trim()
-    const jwt = raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : raw
+    const jwt = bearerOf(raw) ?? raw
     if (jwt.split('.').length !== 3) continue
-    const sub = decodeJwtPayloadObject(jwt)?.sub
+    const sub = decodeJwtClaims(jwt)?.sub
     if ((typeof sub === 'string' && sub.trim()) || typeof sub === 'number')
       out.add(String(sub).trim())
   }

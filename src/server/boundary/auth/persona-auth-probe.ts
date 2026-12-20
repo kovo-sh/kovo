@@ -6,21 +6,17 @@
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome } from '../../../domain.ts'
 import type { RequestBroker } from '../transport/broker.ts'
-import { GlobalKillSwitch, globalKillSwitch, KillSwitchTrippedError } from '../../kill-switch.ts'
+import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { describeLoginAdapter, detectSessionExpiry, PersonaAuthManager } from './persona-auth.ts'
-import { calibrationForRequest, normalizeVerifyPath } from './session-liveness.ts'
+import {
+  calibrationForRequest,
+  normalizeVerifyPath,
+  stableAuthDocument,
+} from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from '../custody/vault.ts'
 import { redact } from '../../redact.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
-
-/** The broker's own kill switch (`BrokerOptions.killSwitch`), read structurally: the broker keeps `options` protected. */
-function brokerKillSwitch(broker: RequestBroker): GlobalKillSwitch | undefined {
-  const options: unknown = Reflect.get(broker, 'options')
-  if (!options || typeof options !== 'object') return undefined
-  const ks: unknown = Reflect.get(options, 'killSwitch')
-  return ks instanceof GlobalKillSwitch ? ks : undefined
-}
 
 function lowercaseHeaders(headers: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
@@ -28,16 +24,6 @@ function lowercaseHeaders(headers: Record<string, string>): Record<string, strin
     out[k.toLowerCase()] = v
   }
   return out
-}
-
-// Residual Heuristic (Debt): collapse into recipe-declared whoami principal-id capture once 100% of Rung-3/4 personas
-// carry whoami.
-function normalizeBodyForAuthDiff(body: string): string {
-  return body
-    .replace(/\bnonce=["'][^"']{4,128}["']/gi, 'nonce="[norm]"')
-    .replace(/\bcsrf[-_]?token["']?\s*[:=]\s*["'][^"']{4,128}["']/gi, 'csrf="[norm]"')
-    .replace(/\s+/g, ' ')
-    .trim()
 }
 
 function resolveSameOriginRedirectPath(origin: string, location: string): string | null {
@@ -66,7 +52,8 @@ export async function testPersonaAuth(
 }> {
   const project = storage.project(input.projectId)
   const tenantId = project.tenantId ?? null
-  const ks = brokerKillSwitch(broker) ?? personaAuth?.getKillSwitch() ?? globalKillSwitch
+  // The broker's injected kill switch (`BrokerOptions.killSwitch`, else the process-wide one) gates every probe request.
+  const ks = broker.getKillSwitch()
   ks.assertAllowed(tenantId)
 
   const resolved = resolveRunPersonas(storage, project.id, [input.personaId])
@@ -211,12 +198,6 @@ export async function testPersonaAuth(
     if (authRedirectPath) {
       hints.push(`redirect -> ${redact(authRedirectPath, secrets).slice(0, 80)}`)
     }
-    if (headersLower['x-clerk-auth-status']) {
-      hints.push(redact(headersLower['x-clerk-auth-status'], secrets))
-    }
-    if (headersLower['x-clerk-auth-reason']) {
-      hints.push(`reason: ${redact(headersLower['x-clerk-auth-reason'], secrets)}`)
-    }
     if (headersLower['www-authenticate']) {
       hints.push(
         `www-authenticate: ${redact(headersLower['www-authenticate'], secrets).slice(0, 60)}`,
@@ -231,17 +212,16 @@ export async function testPersonaAuth(
       hints.push('Session expired (redirected to login)')
     } else if (finalExpiry.reason === 'http_403_session_expired') {
       hints.push('Session expired (HTTP 403)')
+    } else if (finalExpiry.expired && res.status >= 200 && res.status < 300) {
+      // A signed-out 2xx (vendor auth-status header, RPC login redirect, anonymous shell); 401/403 keep their hint.
+      hints.push(`Session expired (${finalExpiry.reason})`)
     }
 
-    const explicitClerkSignedOut = headersLower['x-clerk-auth-status'] === 'signed-out'
+    // Signed-out signals (status, login redirects, vendor auth-status headers, RPC redirects) are `classifyAuthState`'s
+    // alone, read through `detectSessionExpiry`; this probe never re-derives them.
     const successfulStatus = res.status >= 200 && res.status < 300
     let inconclusive = successfulStatus && Boolean(finalExpiry.inconclusive)
-    let ok =
-      successfulStatus &&
-      !explicitClerkSignedOut &&
-      !finalExpiry.expired &&
-      !finalExpiry.blocked &&
-      !inconclusive
+    let ok = successfulStatus && !finalExpiry.expired && !finalExpiry.blocked && !inconclusive
     if (inconclusive) hints.push(`Session verification inconclusive (${finalExpiry.inconclusive})`)
 
     // Diff authenticated vs anonymous GET so identical public 200 SPA shells are flagged
@@ -292,7 +272,7 @@ export async function testPersonaAuth(
           !redirectDiverged &&
           !statusDiverged &&
           (res.bodySha256 === anonRes.bodySha256 ||
-            normalizeBodyForAuthDiff(res.body) === normalizeBodyForAuthDiff(anonRes.body))
+            stableAuthDocument(res.body, 'diff') === stableAuthDocument(anonRes.body, 'diff'))
 
         if (!redirectDiverged && !statusDiverged && anonRes.bodyTruncated) {
           ok = false
@@ -347,7 +327,7 @@ export async function testPersonaAuth(
       hints.push(loginAdapterHint)
     }
 
-    const rejected = explicitClerkSignedOut || res.status === 401 || res.status === 403
+    const rejected = res.status === 401 || res.status === 403
     const outcome: PersonaAuthTestOutcome = ok
       ? 'ok'
       : inconclusive

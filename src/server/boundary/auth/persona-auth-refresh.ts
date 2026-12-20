@@ -21,7 +21,7 @@ import {
   runBoundedParallel,
   settledValuesOrThrow,
 } from '../../run-safety-budgets.ts'
-import { sanitizeErrorText } from './persona-auth-tokens.ts'
+import { sanitizeErrorText } from './auth-credential-codec.ts'
 import type { PersonaSessionPool } from './persona-auth-pool.ts'
 
 /** Manager state + primitives the run refreshers drive (late-bound to `PersonaAuthManager`). */
