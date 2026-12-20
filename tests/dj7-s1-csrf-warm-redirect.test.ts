@@ -19,7 +19,7 @@ after(async () => {
   for (const fn of disposers.reverse()) await fn()
 })
 
-type Access = 'public' | 'auth_required'
+type Access = 'public' | 'auth_required' | 'crash'
 type RootShape = 'seeds_pair' | 'same_origin_login' | 'cross_origin' | 'cycle' | 'chain'
 
 interface WireLine {
@@ -28,6 +28,8 @@ interface WireLine {
   readonly path: string
   readonly status: number
   readonly cookies: ReadonlyMap<string, string>
+  readonly headers: IncomingMessage['headers']
+  readonly body: string
 }
 
 const COUNTER = 'coding_prove.auto_armer.csrf_surface_'
@@ -66,7 +68,10 @@ async function startFixture(access: Access, root: RootShape, seeded = false) {
         body: string,
         headers: Record<string, string | string[]> = {},
       ) => {
-        wire.push({ actor, method: req.method ?? '', path: url.pathname, status, cookies })
+        wire.push({
+          ...{ actor, method: req.method ?? '', path: url.pathname, status, cookies },
+          ...{ headers: req.headers, body: raw },
+        })
         res.writeHead(status, { 'content-type': 'application/json', ...headers })
         res.end(body)
       }
@@ -114,6 +119,11 @@ async function startFixture(access: Access, root: RootShape, seeded = false) {
           json(401, { error: 'unauthorized' })
           return false
         }
+        if (access === 'crash') {
+          // A handler that dereferences the session before any auth check: an anonymous unsafe call crashes.
+          json(500, { error: 'internal' })
+          return false
+        }
         return true
       }
       if (req.method === 'POST' && url.pathname === '/api/docs') {
@@ -138,8 +148,7 @@ async function startFixture(access: Access, root: RootShape, seeded = false) {
       if (!doc) return json(404, { error: 'not_found' })
       if (req.method === 'GET') {
         // The direct read is tenant-scoped (only `/search` and the write leak across tenants).
-        if (actor === 'anon' && access === 'auth_required')
-          return json(401, { error: 'unauthorized' })
+        if (actor === 'anon' && access !== 'public') return json(401, { error: 'unauthorized' })
         if (actor === 'peer' && doc.tenant !== 'tenant-b') return json(404, { error: 'not_found' })
         return json(200, doc)
       }
@@ -178,6 +187,15 @@ const searchReadScript = `
   const id = (await created.json()).id;
   kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
   await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/search', json: { id } }) });
+`
+
+// The same read round, its POST probe bound outside \`kovo.diff\` (the pre-window warm-up cannot tell it from a setup write).
+const boundSearchReadScript = `
+  const vc = kovo.mint('victimCanary');
+  const created = await kovo.http('victim', { method: 'POST', url: '/api/docs', json: { title: vc } }); kovo.bind({ victimSetup: created });
+  const id = (await created.json()).id;
+  kovo.bind({ beforeRead: await kovo.http('victim', { method: 'GET', url: '/api/docs/' + id }) });
+  kovo.bind({ probe: await kovo.http('peer', { method: 'POST', url: '/search', json: { id } }) });
 `
 
 const getOnlyScript = `
@@ -237,6 +255,72 @@ describe('DJ-7 S1 method-keyed warm-up: a read-mode unsafe probe warms the contr
     assert.ok((rt.counters()[`${COUNTER}acquired`] ?? 0) > 0, JSON.stringify(rt.counters()))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     // The boundary itself fails (the route is public), never a generic or CSRF-shaped refusal.
+    assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak', JSON.stringify(out))
+  })
+})
+
+describe('DJ-7 S1b read-mode POST probe bound outside kovo.diff warms the control jar at control time', () => {
+  const run = async (access: Access) => {
+    const { rt, wire } = await startFixture(access, 'seeds_pair')
+    const out = await rt.kernel.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      targetPath: '/search',
+      script: boundSearchReadScript,
+    })
+    const anon = anonOn(wire, 'POST', '/search')
+    assert.ok(anon.length > 0, `host sent the anonymous POST control: ${JSON.stringify(wire)}`)
+    for (const w of anon) {
+      // The round's own probe: the peer's latest POST before this control.
+      const probe = wire
+        .slice(0, wire.indexOf(w))
+        .findLast(p => p.actor === 'peer' && p.method === 'POST' && p.path === '/search')
+      assert.ok(probe, `the peer's POST probe preceded the control: ${JSON.stringify(wire)}`)
+      assert.equal(w.body, probe.body, 'the control replays the probe body verbatim')
+      assert.equal(w.headers['x-session'], undefined, 'no persona credential rides the control')
+      assert.ok(w.cookies.has('csrftoken'), 'the warmed anonymous pair rides the control')
+      assert.equal(
+        w.headers['x-csrftoken'] ?? w.headers['x-csrf-token'],
+        w.cookies.get('csrftoken'),
+      )
+    }
+    assert.ok((rt.counters()[`${COUNTER}acquired`] ?? 0) > 0, JSON.stringify(rt.counters()))
+    return { out, wire, anon, counters: rt.counters() }
+  }
+
+  it('vulnerable: the warmed anonymous POST keeps its body and is a 401 auth denial; the finding confirms', async () => {
+    const { out, anon } = await run('auth_required')
+    assert.ok(
+      anon.every(w => w.status === 401),
+      JSON.stringify(anon),
+    )
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it('a 500 from the warmed anonymous POST is followed by the anonymous owner anchor read', async () => {
+    const { wire, anon, counters } = await run('crash')
+    assert.ok(
+      anon.every(w => w.status === 500),
+      JSON.stringify(anon),
+    )
+    const last = wire.lastIndexOf(anon.at(-1)!)
+    const anchor = wire
+      .slice(last + 1)
+      .filter(w => w.actor === 'anon' && w.method === 'GET' && w.path.startsWith('/api/docs/'))
+    assert.ok(anchor.length > 0, `anchor read sent after the 500: ${JSON.stringify(wire)}`)
+    assert.ok(
+      (counters['coding_prove.anon_control.server_error_anchor_read.sent'] ?? 0) > 0,
+      JSON.stringify(counters),
+    )
+  })
+
+  it('clean twin: a public POST read answers the warmed control 200 and never confirms', async () => {
+    const { out, anon } = await run('public')
+    assert.ok(
+      anon.every(w => w.status === 200),
+      JSON.stringify(anon),
+    )
+    assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak', JSON.stringify(out))
   })
 })

@@ -62,6 +62,30 @@ export function acquireSurfaceCsrfPreWindow(
 ): Promise<CsrfSurfaceOutcome> | null {
   if (state.settlementIntent.kind === 'none' || isReplaySafeReadMethod(hop.method)) return null
   if (readRoundOffProbe(state)) return null
+  return warmOnce(core, state, hop)
+}
+
+/**
+ * The control-time warm-up of an unsafe probe's origin the round never warmed before its window: a tenancy `read`
+ * round's probe bound outside `kovo.diff` (`kovo.bind({ probe })`) is indistinguishable from a setup write until it
+ * is bound, so the pre-window warm-up skipped it. Its anonymous control (an unsafe replay of the probe) warms the
+ * `control` jar right before it is sent, so the broker binds the anonymous principal's own pair and the probe's foreign
+ * carriers are stripped. Same gates and the same one-warm-up-per-(round, origin) memo as the pre-window warm-up.
+ */
+export function acquireSurfaceCsrfForControl(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: CsrfSurfaceHop,
+): Promise<CsrfSurfaceOutcome> | null {
+  if (state.settlementIntent.kind === 'none' || isReplaySafeReadMethod(hop.method)) return null
+  return warmOnce(core, state, hop)
+}
+
+function warmOnce(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: CsrfSurfaceHop,
+): Promise<CsrfSurfaceOutcome> | null {
   if (!personaInfoOf(core, hop.persona).authenticated) return null
   const origin = hop.resolvedUrl.origin
   let byOrigin = SURFACES.get(state)
