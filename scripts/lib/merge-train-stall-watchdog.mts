@@ -14,7 +14,14 @@
  * Healthy: no ready ticket (operator-held tickets are not ready), a live-claimed ticket in flight, or a young queue
  * with a live consumer. `evaluateConsumerStall` is pure; the CLI only gathers its input (no git, no spawn: well under 1s).
  *
+ * Stale R3-05 reviews ride along (`staleKernelReviews`, never changing the stall verdict or exit): `staleKernelReviews`
+ * (pure) lists every async kernel post-merge review of the post-merge review ledger (post-merge-review-state.mts fold,
+ * `kernel-<id>` review ids) still unreviewed (`started`, `errored`, `orphaned`) whose first start is at least
+ * `KERNEL_REVIEW_SLA_MIN` old; an unreadable start time is reported stale (`ageMin: null`, fail closed). A malformed
+ * ledger line still prints the verdict but exits 2 (the stale list cannot be trusted).
+ *
  *   node scripts/lib/merge-train-stall-watchdog.mts [--json]   # exit 0 healthy, 1 stalled, 2 usage / unreadable queue
+ *                                                               # or review ledger; text mode adds R305_REVIEW_STALE lines
  * The queue resolves like every queue reader (`KOVO_STATE_DIR` / the gate state dir, kovo-state-dir.mts).
  */
 import { dirname, resolve } from 'node:path'
@@ -24,6 +31,9 @@ import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { type HoldView, heldBranches } from './merge-train-operator.mts'
 import { liveStandingConsumer, standingConsumerPath } from './merge-train-standing-consumer.mts'
 import { NO_LANDING_THRESHOLD_MS } from './merge-train-stall.mts'
+import { kernelPostReviewId } from './kernel-post-merge-review-child-argv.mts'
+import { ledgerPath, readLedger, resolveStateDir } from './post-merge-review-ledger.mts'
+import { type ReviewState, foldReviewStates } from './post-merge-review-state.mts'
 
 export const CONSUMER_STALLED = 'MERGE_TRAIN_CONSUMER_STALLED'
 
@@ -122,6 +132,44 @@ export function consumerStallLine(v: ConsumerStallVerdict): string {
     : `MERGE_TRAIN_CONSUMER_HEALTHY reason=${v.reason} ${facts}`
 }
 
+/** R3-05 post-merge review SLA: an async kernel review unreviewed this long after its landing is stale. */
+export const KERNEL_REVIEW_SLA_MIN = 120
+export const KERNEL_REVIEW_STALE = 'R305_REVIEW_STALE'
+
+export interface StaleKernelReview {
+  /** The pending post-review id (`Post-review: pending <id>`). */
+  readonly id: string
+  /** Whole minutes since the review's first start (its landing); null when that time is unreadable. */
+  readonly ageMin: number | null
+  /** Tip sha of the range the review covers. */
+  readonly targetSha: string
+}
+
+/** Unreviewed async kernel reviews at least `slaMin` old, oldest first (unreadable ages lead). Pure. */
+export function staleKernelReviews(
+  states: Iterable<ReviewState>,
+  nowMs: number,
+  slaMin: number = KERNEL_REVIEW_SLA_MIN,
+): readonly StaleKernelReview[] {
+  const out: StaleKernelReview[] = []
+  for (const s of states) {
+    const id = kernelPostReviewId(s.reviewId)
+    const kind = s.attempt.kind
+    if (id === null || kind === 'settled' || kind === 'skipped') continue
+    const startMs = Date.parse(s.firstStartedAt ?? s.attempt.startedAt ?? '')
+    const ageMin = Number.isFinite(startMs)
+      ? Math.floor(Math.max(0, nowMs - startMs) / 60_000)
+      : null
+    if (ageMin === null || ageMin >= slaMin) out.push({ id, ageMin, targetSha: s.attempt.range.head })
+  }
+  const rank = (r: StaleKernelReview): number => r.ageMin ?? Number.POSITIVE_INFINITY
+  return out.sort((a, b) => rank(b) - rank(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+export function staleKernelReviewLine(r: StaleKernelReview): string {
+  return `${KERNEL_REVIEW_STALE} id=${r.id} age_min=${r.ageMin ?? 'unknown'} target=${r.targetSha}`
+}
+
 function main(argv: readonly string[]): number {
   const json = argv.includes('--json')
   const unknown = argv.filter(a => a !== '--json')
@@ -141,10 +189,21 @@ function main(argv: readonly string[]): number {
     return 2
   }
   const consumer = liveStandingConsumer(standingConsumerPath(dirname(file)))
-  const v = evaluateConsumerStall(
-    consumerStallInput(q, consumer?.pid ?? null, Date.now(), claimerAlive),
+  const nowMs = Date.now()
+  const v = evaluateConsumerStall(consumerStallInput(q, consumer?.pid ?? null, nowMs, claimerAlive))
+  const ledger = readLedger(ledgerPath(resolveStateDir()))
+  const stale = staleKernelReviews(foldReviewStates(ledger.records).values(), nowMs)
+  process.stdout.write(
+    json
+      ? `${JSON.stringify({ ...v, staleKernelReviews: stale })}\n`
+      : [consumerStallLine(v), ...stale.map(staleKernelReviewLine)].map(l => `${l}\n`).join(''),
   )
-  process.stdout.write(`${json ? JSON.stringify(v) : consumerStallLine(v)}\n`)
+  if (ledger.malformed > 0) {
+    process.stderr.write(
+      `merge-train-stall-watchdog: post-merge review ledger has ${ledger.malformed} malformed line(s); staleKernelReviews is untrusted\n`,
+    )
+    return 2
+  }
   return v.kind === 'stalled' ? 1 : 0
 }
 
