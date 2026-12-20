@@ -152,11 +152,11 @@ describe('live wire OpenAPI feedback', () => {
     assert.equal(h.counts.get('route_ledger.served_spec_documents'), undefined)
   })
 
-  it('an unpublished openapi-routes.jsonl stays absent while discovered still grows', () => {
+  it('an unpublished openapi-routes.jsonl is created while discovered still grows', () => {
     const h = harness()
     h.fold([h.ex('/openapi.json', 200, OPENAPI3)])
     assert.equal(h.ledger.probeCoverage().unprobedRoutes.length, 3)
-    assert.throws(() => readFileSync(join(h.plane, OPENAPI_ROUTES_DOC)), { code: 'ENOENT' })
+    assert.equal(readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n').length, 3)
   })
 })
 
