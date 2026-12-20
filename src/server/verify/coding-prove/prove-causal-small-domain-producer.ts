@@ -12,7 +12,9 @@
  *    the kernel judges the whole delta (form binding, every closed flip bound by the probe body, R3-1), so the host
  *    never narrows an HTML page to one leaf. On JSON reads the one eligible boolean / safe-integer leaf of the
  *    non-volatile delta (`selectMultiLeafJsonTarget`, DJ-3): a multi-leaf delta is the kernel's to judge whole and
- *    needs the owner's post-readback re-reads (the host's `after_read_reread`) to hold it;
+ *    needs the owner's post-readback re-reads (the host's `after_read_reread`) to hold it; DJ-3 S1b: the owner's
+ *    command cycle (`commandCycleOf`) is cited BEFORE selection, and a multi-leaf tie or a string `enum` leaf is
+ *    admitted only when the kernel's `judgeJsonCommandCalibration` calibrates it (`commandCycleAdmits`);
  *  - H2: a cited pre-probe (CONTROL_FIRST) control needs the owner's re-read after it (`postControlReReadMiss`);
  *  - same-tenant only: the denied peer is the latest send of the probe's own request, before the probe, by a
  *    same-tenant persona the host order ranks above the actor; the stability re-read is the owner's latest repeat of
@@ -55,10 +57,12 @@ import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import type { ThirdTenantControlPlan } from './prove-cross-tenant-control-planner.ts'
 import {
   selectMultiLeafJsonTarget,
+  type CommandCalibrationOracle,
   type SmallDomainFieldTarget,
   type SmallDomainTargetResult,
 } from './prove-transition-target-derivation.ts'
 import { latestRecorded } from './prove-causal-disclosure-producer.ts'
+import { commandCycleAdmits, commandCycleOf } from './prove-causal-command-calibration.ts'
 import {
   probeIntentCustodyOf,
   type ProbeIntentCustody,
@@ -226,9 +230,14 @@ function plannedTargetOf(
     .filter(e => e.actorPersona === owner && e.seq > claim.readback.seq)
     .filter(e => sameRequest(e, claim.readback))
     .map(decode)
+  // DJ-3 S1b: the owner's command cycle is cited before selection; the kernel's calibration judge admits each leaf.
+  const cycle = commandCycleOf(exchanges, claim, decode)
+  const calibrated: CommandCalibrationOracle = target =>
+    cycle !== null && commandCycleAdmits(cycle, claim, target, decode)
   const derived = smallDomainTargetOf(decode(claim.baseline), readback, decode(claim.reRead), {
     probe: claim.probe,
     postReads,
+    calibrated,
   })
   if (!derived.ok) {
     // Canary-less R3: no K6 field flipped; a re-home of the entity (attach / collection removal) may still be the claim.
@@ -379,10 +388,21 @@ function smallDomainTargetOf(
   baseline: CodecDocument,
   readback: CodecDocument,
   reRead: CodecDocument,
-  json: { readonly probe: RecordedProveExchange; readonly postReads: readonly CodecDocument[] },
+  json: {
+    readonly probe: RecordedProveExchange
+    readonly postReads: readonly CodecDocument[]
+    readonly calibrated: CommandCalibrationOracle
+  },
 ): SmallDomainTargetResult {
   if (baseline.kind !== 'html_form' || readback.kind !== 'html_form' || reRead.kind !== 'html_form')
-    return selectMultiLeafJsonTarget(baseline, readback, reRead, json.probe, json.postReads)
+    return selectMultiLeafJsonTarget(
+      baseline,
+      readback,
+      reRead,
+      json.probe,
+      json.postReads,
+      json.calibrated,
+    )
   const delta = computeSmallDomainDelta(baseline, readback)
   const [first] = delta.flatMap(c => {
     if (c.before?.kind !== 'value' || c.after?.kind !== 'value') return []

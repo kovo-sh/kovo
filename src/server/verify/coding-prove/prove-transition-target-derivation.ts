@@ -10,12 +10,12 @@
  *    re-checks the pk binding, the slot, the order and every control.
  *  - Field target of a 128-bit host delta mint (`deriveDeltaFieldPath`): the UNIQUE position of the mint value in the
  *    owner readback, whose baseline scalar at the same position does not already carry the mint.
- *  - K6 JSON `SmallDomainTarget` (`selectMultiLeafJsonTarget`, DJ-3): one boolean / safe-integer leaf of the JSON
- *    readback's non-volatile delta (a position the owner's two pre-probe reads already disagree on, e.g. a per-render
- *    nonce, never counts). A multi-leaf delta is the kernel's to judge whole (`jsonFieldDeltaMiss`,
- *    `judgeJsonCommandCalibration`); the host only names its one field by wire type and probe-body custody and
- *    requires the owner's post-readback re-reads to hold the whole delta. An HTML page's K6 target is the kernel's own
- *    multi-leaf form delta (`small-domain-diff.ts`), never here.
+ *  - K6 JSON `SmallDomainTarget` (`selectMultiLeafJsonTarget`, DJ-3): one boolean / safe-integer leaf (or, DJ-3 S1b,
+ *    an owner-calibrated string `enum`) of the JSON readback's non-volatile delta (a position the owner's two pre-probe
+ *    reads already disagree on, e.g. a per-render nonce, never counts). A multi-leaf delta is the kernel's to judge
+ *    whole (`jsonFieldDeltaMiss`, `judgeJsonCommandCalibration`); the host only names its one field by wire type,
+ *    probe-body custody and the kernel's own admission, and requires the owner's post-readback re-reads to hold the
+ *    whole delta. An HTML page's K6 target is the kernel's own multi-leaf form delta (`small-domain-diff.ts`), never here.
  * Key names never select a target: two or more equally eligible positions fail closed. Field walks reuse
  * `positionedLeaves` (`prove-causal-codec-paths.ts`) and re-read through the kernel's own `readCodecPath`.
  */
@@ -27,7 +27,8 @@ import {
   type CodecLeaf,
   type CodecPath,
 } from '../../kernel/causal/entity-binding.ts'
-import { jsonDocument } from '../../kernel/causal/small-domain-diff.ts'
+import { jsonDocument, jsonFieldDeltaMiss } from '../../kernel/causal/small-domain-diff.ts'
+import { positionKey } from '../../kernel/causal/terminal-command-calibration.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import { isPositional, positionedLeaves, type PositionedLeaf } from './prove-causal-codec-paths.ts'
 import {
@@ -226,15 +227,33 @@ function changedLeafKeys(
   )
 }
 
-/** A changed position's small-domain field (`null`: one side unread, a kind drift, a string or a non-safe integer). */
+/**
+ * DJ-3 S1b: whether the owner's `P_cal` / `P_cal2` / `P_term` command calibration admits `target` (the producer runs
+ * `commandCycleOf` before selection and judges each candidate through the kernel's `judgeJsonCommandCalibration`;
+ * `() => false` when no calibration cycle is recorded).
+ */
+export type CommandCalibrationOracle = (target: SmallDomainFieldTarget) => boolean
+
+/**
+ * A changed position's small-domain field (`null`: one side unread, a kind drift, a non-safe integer, or a string the
+ * owner's command calibration does not witness). A string flip is the calibration-witnessed `enum` `[before, after]`
+ * only when `calibrated` admits it (the kernel re-judges the whole calibration on that domain).
+ */
 function smallDomainFieldOf(
   before: PositionedLeaf | undefined,
   now: PositionedLeaf | undefined,
+  calibrated: CommandCalibrationOracle,
 ): SmallDomainFieldTarget | null {
   if (before === undefined || now === undefined) return null
   const [b, a] = [before.leaf, now.leaf]
   if (b.kind === 'boolean' && a.kind === 'boolean')
     return { kind: 'field', fieldPath: now.path, domain: { kind: 'boolean' } }
+  if (b.kind === 'string' && a.kind === 'string') {
+    if (b.value.length === 0 || a.value.length === 0 || b.value === a.value) return null
+    const members = [b.value, a.value]
+    const target = { kind: 'field', fieldPath: now.path, domain: { kind: 'enum', members } } as const
+    return calibrated(target) ? target : null
+  }
   if (
     b.kind !== 'number' ||
     a.kind !== 'number' ||
@@ -258,19 +277,29 @@ function namedKeyAligned(probe: RecordedProveExchange, leaf: PositionedLeaf): bo
   return named.ok && sameLeaf(named.leaf, leaf.leaf)
 }
 
+const byPosition = (a: SmallDomainFieldTarget, b: SmallDomainFieldTarget): number => {
+  const [ka, kb] = [positionKey(a.fieldPath), positionKey(b.fieldPath)]
+  return ka < kb ? -1 : ka > kb ? 1 : 0
+}
+
 /**
  * K6 JSON target (DJ-3; HTML owner pages take the kernel's own multi-leaf delta, `prove-causal-small-domain-producer.ts`).
  * The delta is every position the readback changed from the baseline, minus the positions the baseline and its
  * pre-probe re-read (`reRead`) already disagree on (volatile: no write separates those reads); none is
- * `no_field_changed`. ONE changed position is the target when it is a same-kind boolean or safe-integer flip
- * (`not_small_domain` otherwise; a dropped position is `ambiguous_field_path`). A multi-leaf delta is the kernel's to
- * judge whole (`jsonFieldDeltaMiss` binds a probe body naming the field key-aligned, `judgeJsonCommandCalibration` an
- * owner-calibrated command), so the host only names its field and never widens what the kernel accepts:
+ * `no_field_changed`. ONE changed position is the target when it is a same-kind boolean or safe-integer flip, or a
+ * `calibrated` string `enum` (`not_small_domain` otherwise; a dropped position is `ambiguous_field_path`). A multi-leaf
+ * delta is the kernel's to judge whole (`jsonFieldDeltaMiss` binds a probe body naming the field key-aligned,
+ * `judgeJsonCommandCalibration` an owner-calibrated command), so the host only names its field and never widens what
+ * the kernel accepts:
  *  - persistence: the owner's post-readback re-reads (`postReads`, the host's `after_read_reread`) hold every changed
  *    position at its after value (none: `readback_re_read_missing`; a moved position: `readback_unstable`);
  *  - eligibility: the small-domain flips; when the probe's JSON body names some of them key-aligned (the kernel's own
- *    `D_req` bar) only those, and a `boolean` (the narrowest closed domain, the only one `P_term` calibrates beside
- *    `enum`) before a `small_integer`; anything but ONE eligible position is `ambiguous_field_path` (fail closed).
+ *    `D_req` bar) only those, and a closed `boolean` / calibrated `enum` (the domains `P_term` calibrates) before a
+ *    `small_integer`;
+ *  - DJ-3 S1b admission: two or more equally eligible positions keep only those the kernel admits (body-named:
+ *    `jsonFieldDeltaMiss`; a command: the `calibrated` oracle over `judgeJsonCommandCalibration`), and the first in
+ *    canonical `positionKey` order is the target (the kernel judges the whole delta, so any admitted leaf names it);
+ *    none admitted is `ambiguous_field_path` (an uncalibrated multi-leaf transition fails closed).
  */
 export function selectMultiLeafJsonTarget(
   baselineDoc: CodecDocument,
@@ -278,6 +307,7 @@ export function selectMultiLeafJsonTarget(
   reReadDoc: CodecDocument,
   probe: RecordedProveExchange,
   postReads: readonly CodecDocument[],
+  calibrated: CommandCalibrationOracle,
 ): SmallDomainTargetResult {
   const base = jsonLeavesOf(baselineDoc)
   const after = jsonLeavesOf(readbackDoc)
@@ -290,7 +320,7 @@ export function selectMultiLeafJsonTarget(
   if (only === undefined) return { ok: false, reason: 'no_field_changed' }
   if (changed.length === 1) {
     if (after.get(only) === undefined) return { ok: false, reason: 'ambiguous_field_path' }
-    const target = smallDomainFieldOf(base.get(only), after.get(only))
+    const target = smallDomainFieldOf(base.get(only), after.get(only), calibrated)
     return target === null ? { ok: false, reason: 'not_small_domain' } : { ok: true, target }
   }
   if (postReads.length === 0) return { ok: false, reason: 'readback_re_read_missing' }
@@ -300,15 +330,23 @@ export function selectMultiLeafJsonTarget(
       return { ok: false, reason: 'readback_unstable' }
   }
   const flips = changed.flatMap(k => {
-    const target = smallDomainFieldOf(base.get(k), after.get(k))
+    const target = smallDomainFieldOf(base.get(k), after.get(k), calibrated)
     return target === null ? [] : [{ target, named: namedKeyAligned(probe, after.get(k)!) }]
   })
   const named = flips.filter(f => f.named)
   const pool = named.length > 0 ? named : flips
-  const booleans = pool.filter(f => f.target.domain.kind === 'boolean')
-  const [pick, second] = booleans.length > 0 ? booleans : pool
+  const closed = pool.filter(f => f.target.domain.kind !== 'small_integer')
+  const tier = (closed.length > 0 ? closed : pool).map(f => f.target)
+  const [pick, second] = tier
   if (pick === undefined) return { ok: false, reason: 'not_small_domain' }
-  return second === undefined
-    ? { ok: true, target: pick.target }
-    : { ok: false, reason: 'ambiguous_field_path' }
+  if (second === undefined) return { ok: true, target: pick }
+  const request = { request: jsonDocument(probe.requestBody ?? ''), persisted: postReads }
+  const admits = (t: SmallDomainFieldTarget): boolean =>
+    named.length > 0
+      ? jsonFieldDeltaMiss(baselineDoc, reReadDoc, readbackDoc, t.fieldPath, request) === null
+      : calibrated(t)
+  const [first] = tier.filter(admits).sort(byPosition)
+  return first === undefined
+    ? { ok: false, reason: 'ambiguous_field_path' }
+    : { ok: true, target: first }
 }

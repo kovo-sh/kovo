@@ -12,6 +12,13 @@
  *  - TP-2: a JSON write naming `price` that recomputes `total`: the body-named leaf of the two-integer delta is the target;
  *  - clean twins (0 FP): volatile-only drift, an unpersisted or moving re-read, a counter (`small_integer`) refused
  *    `cmd2`, an auth-refused (`403`) `cmd2`, a drifting `C0`, and an unsafe probe with no CONTROL_FIRST peer.
+ * DJ-3 S1b (owner-calibrated admission, host-only):
+ *  - TP-3: two booleans flip together (`pendingApproval` + `waitingForDisbursal`): the calibrated tie names the first
+ *    leaf in canonical `positionKey` order and the kernel confirms;
+ *  - TP-4: a terminal command whose only non-counter leaf is a status string: the calibration-witnessed
+ *    `enum [before, after]` is the target and the kernel confirms (`P_term`);
+ *  - clean twins (0 FP): an uncalibrated string change, an uncalibrated (or post-create calibrated) boolean tie, and
+ *    an unpersisted transition (the owner's re-read reverted) never confirm.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -112,6 +119,9 @@ const doc = (body: unknown) =>
     body: { kind: 'complete', text: JSON.stringify(body) },
   })
 
+const UNCALIBRATED = () => false
+const CALIBRATED = () => true
+
 const probeWith = (body: unknown): RecordedProveExchange =>
   recorded(
     {
@@ -138,9 +148,14 @@ describe('DJ-3 selectMultiLeafJsonTarget (host multi-leaf JSON target)', () => {
 
   test('TP-1: a bodyless multi-leaf command names the boolean leaf when the re-read persists the delta', () => {
     const base = doc(PENDING)
-    const r = selectMultiLeafJsonTarget(base, doc(APPROVED), base, probeWith(undefined), [
+    const r = selectMultiLeafJsonTarget(
+      base,
       doc(APPROVED),
-    ])
+      base,
+      probeWith(undefined),
+      [doc(APPROVED)],
+      UNCALIBRATED,
+    )
     assert.deepEqual(r, {
       ok: true,
       target: {
@@ -154,7 +169,7 @@ describe('DJ-3 selectMultiLeafJsonTarget (host multi-leaf JSON target)', () => {
   test('TP-2: a body naming price key-aligned selects price beside its recomputed total', () => {
     const base = doc({ id: 'r-1', price: 10, quantity: 3, total: 30 })
     const after = doc({ id: 'r-1', price: 12, quantity: 3, total: 36 })
-    const r = selectMultiLeafJsonTarget(base, after, base, probeWith({ price: 12 }), [after])
+    const r = selectMultiLeafJsonTarget(base, after, base, probeWith({ price: 12 }), [after], UNCALIBRATED)
     assert.deepEqual(r, {
       ok: true,
       target: {
@@ -172,19 +187,31 @@ describe('DJ-3 selectMultiLeafJsonTarget (host multi-leaf JSON target)', () => {
       doc({ ...PENDING, nonce: 'n-2' }),
       probeWith(undefined),
       [doc(PENDING)],
+      UNCALIBRATED,
     )
     assert.deepEqual(r, { ok: false, reason: 'no_field_changed' })
   })
 
   test('clean twin: a multi-leaf delta without, or against, the persistence re-read never names a target', () => {
     const base = doc(PENDING)
-    const none = selectMultiLeafJsonTarget(base, doc(APPROVED), base, probeWith(undefined), [])
-    assert.deepEqual(none, { ok: false, reason: 'readback_re_read_missing' })
-    // The delta reverted on the owner's re-read (a denied request's transient side effect): never persisted.
-    const moved = selectMultiLeafJsonTarget(base, doc(APPROVED), base, probeWith(undefined), [
+    const none = selectMultiLeafJsonTarget(
+      base,
       doc(APPROVED),
       base,
-    ])
+      probeWith(undefined),
+      [],
+      UNCALIBRATED,
+    )
+    assert.deepEqual(none, { ok: false, reason: 'readback_re_read_missing' })
+    // The delta reverted on the owner's re-read (a denied request's transient side effect): never persisted.
+    const moved = selectMultiLeafJsonTarget(
+      base,
+      doc(APPROVED),
+      base,
+      probeWith(undefined),
+      [doc(APPROVED), base],
+      UNCALIBRATED,
+    )
     assert.deepEqual(moved, { ok: false, reason: 'readback_unstable' })
   })
 
@@ -192,14 +219,46 @@ describe('DJ-3 selectMultiLeafJsonTarget (host multi-leaf JSON target)', () => {
     const base = doc({ id: 'r-1', price: 10, total: 30, a: true, b: false })
     const twoInts = doc({ id: 'r-1', price: 12, total: 36, a: true, b: false })
     assert.deepEqual(
-      selectMultiLeafJsonTarget(base, twoInts, base, probeWith(undefined), [twoInts]),
+      selectMultiLeafJsonTarget(base, twoInts, base, probeWith(undefined), [twoInts], UNCALIBRATED),
       { ok: false, reason: 'ambiguous_field_path' },
     )
     const twoBools = doc({ id: 'r-1', price: 10, total: 30, a: false, b: true })
     assert.deepEqual(
-      selectMultiLeafJsonTarget(base, twoBools, base, probeWith(undefined), [twoBools]),
+      selectMultiLeafJsonTarget(base, twoBools, base, probeWith(undefined), [twoBools], UNCALIBRATED),
       { ok: false, reason: 'ambiguous_field_path' },
     )
+  })
+
+  test('S1b: a calibrated boolean tie names the first leaf in positionKey order, never by key name', () => {
+    const base = doc({ id: 'r-1', waitingForDisbursal: false, pendingApproval: true })
+    const after = doc({ id: 'r-1', waitingForDisbursal: true, pendingApproval: false })
+    const r = selectMultiLeafJsonTarget(base, after, base, probeWith(undefined), [after], CALIBRATED)
+    assert.deepEqual(r, {
+      ok: true,
+      target: {
+        kind: 'field',
+        fieldPath: [{ kind: 'key', key: 'pendingApproval' }],
+        domain: { kind: 'boolean' },
+      },
+    })
+  })
+
+  test('S1b: a string leaf is an enum only when the calibration admits it', () => {
+    const base = doc({ id: 'r-1', status: 'pending' })
+    const after = doc({ id: 'r-1', status: 'approved' })
+    const probe = probeWith(undefined)
+    assert.deepEqual(selectMultiLeafJsonTarget(base, after, base, probe, [after], UNCALIBRATED), {
+      ok: false,
+      reason: 'not_small_domain',
+    })
+    assert.deepEqual(selectMultiLeafJsonTarget(base, after, base, probe, [after], CALIBRATED), {
+      ok: true,
+      target: {
+        kind: 'field',
+        fieldPath: [{ kind: 'key', key: 'status' }],
+        domain: { kind: 'enum', members: ['pending', 'approved'] },
+      },
+    })
   })
 })
 
@@ -211,18 +270,32 @@ interface Round {
   readonly c0After?: 'pending' | 'approved'
   /** Drop `C0` entirely. */
   readonly noControl?: true
-  /** The command moves only the integer `statusId` (a counter-shaped field, no boolean). */
-  readonly integerOnly?: true
+  /**
+   * The record's state leaves beside `statusId` (default `boolean`: `pendingApproval`): `integer_only` (a counter-shaped
+   * field alone), `two_booleans` (`pendingApproval` + `waitingForDisbursal`), `status_string` (a `status` string).
+   */
+  readonly shape?: 'boolean' | 'integer_only' | 'two_booleans' | 'status_string'
+  /** Drop the owner's calibration cycle and `C0` entirely. */
+  readonly noCalibration?: true
+  /** The owner's calibration writes land after the victim's create (inside its quiet window). */
+  readonly calibrationAfterCreate?: true
+  /** The owner's post-readback re-read (default approved: the transition persisted). */
+  readonly afterAgain?: 'pending' | 'approved'
 }
 
 function pTermExchanges(r: Round): RecordedProveExchange[] {
-  const record = (id: string, state: 'pending' | 'approved'): string =>
-    JSON.stringify({
+  const shape = r.shape ?? 'boolean'
+  const record = (id: string, state: 'pending' | 'approved'): string => {
+    const pending = state === 'pending'
+    return JSON.stringify({
       id,
       title: id === 'r-1' ? 'invoice' : 'calibration',
-      statusId: state === 'pending' ? 100 : 200,
-      ...(r.integerOnly ? {} : { pendingApproval: state === 'pending' }),
+      statusId: pending ? 100 : 200,
+      ...(shape === 'boolean' || shape === 'two_booleans' ? { pendingApproval: pending } : {}),
+      ...(shape === 'two_booleans' ? { waitingForDisbursal: !pending } : {}),
+      ...(shape === 'status_string' ? { status: pending ? 'pending' : 'approved' } : {}),
     })
+  }
   const get = (id: string, who: string, target: string, response: string, status = 200): Step => ({
     id,
     who,
@@ -253,7 +326,8 @@ function pTermExchanges(r: Round): RecordedProveExchange[] {
   const control: Step[] = r.noControl
     ? []
     : [created('ctl-create', 'r-8'), get('ctl-before', 'owner', 'r-8', record('r-8', 'pending'))]
-  const steps: Step[] = [
+  const victim = created('create', 'r-1')
+  const calibration: Step[] = [
     ...control,
     created('cal-create', 'r-9'),
     get('cal-before', 'owner', 'r-9', record('r-9', 'pending')),
@@ -264,7 +338,11 @@ function pTermExchanges(r: Round): RecordedProveExchange[] {
     ...(r.noControl
       ? []
       : [get('ctl-after', 'owner', 'r-8', record('r-8', r.c0After ?? 'pending'))]),
-    created('create', 'r-1'),
+  ]
+  const steps: Step[] = [
+    ...(r.calibrationAfterCreate ? [victim] : []),
+    ...(r.noCalibration ? [] : calibration),
+    ...(r.calibrationAfterCreate ? [] : [victim]),
     get('before', 'owner', 'r-1', record('r-1', 'pending')),
     approve('anon', 'anonymous', 'r-1', 401, FORBIDDEN),
     approve('outsider', 'outsider', 'r-1', 403, FORBIDDEN),
@@ -273,7 +351,7 @@ function pTermExchanges(r: Round): RecordedProveExchange[] {
     get('twin', 'viewer', 'r-1', FORBIDDEN, 403),
     approve('probe', 'viewer', 'r-1', 200, record('r-1', 'approved')),
     get('after', 'owner', 'r-1', record('r-1', 'approved')),
-    get('after-again', 'owner', 'r-1', record('r-1', 'approved')),
+    get('after-again', 'owner', 'r-1', record('r-1', r.afterAgain ?? 'approved')),
     ...['outsider', 'admin'].map(who =>
       approve(`zz-own-${who}`, who, 'peer-own-1', 200, record('peer-own-1', 'approved')),
     ),
@@ -393,7 +471,7 @@ describe('DJ-3 P_term host -> kernel bridge (refused owner cmd2 beside the untou
     },
     {
       id: 'a counter-shaped (small_integer) field never calibrates on a refusal',
-      round: { integerOnly: true },
+      round: { shape: 'integer_only' },
       want: UNSERVED,
     },
     {
@@ -405,6 +483,69 @@ describe('DJ-3 P_term host -> kernel bridge (refused owner cmd2 beside the untou
       id: 'no C0 recorded: the refused cmd2 stays unserved',
       round: { noControl: true },
       want: UNSERVED,
+    },
+  ]
+  for (const { id, round, want } of rejecting)
+    test(`rejects (0 FP): ${id}`, () => {
+      assert.equal(outcome(round), want)
+      assert.notEqual(want, 'confirmed')
+    })
+})
+
+describe('DJ-3 S1b owner-calibrated admission (host -> kernel bridge)', () => {
+  test('TP-3: a two-boolean simultaneous flip confirms on the first calibrated leaf', () => {
+    const s = settle({ shape: 'two_booleans' })
+    assert.equal(s.planned.kind, 'planned', JSON.stringify(s.planned))
+    assert.deepEqual(s.request?.effect.target, {
+      kind: 'field',
+      fieldPath: [{ kind: 'key', key: 'pendingApproval' }],
+      domain: { kind: 'boolean' },
+    })
+    assert.ok(s.counters.includes('coding_prove.small_domain.terminal_command_custody'))
+    assert.equal(s.result?.ok, true, JSON.stringify(s.result))
+  })
+
+  test('TP-4: a calibrated string-enum P_term terminal command confirms on its status leaf', () => {
+    const s = settle({ shape: 'status_string' })
+    assert.equal(s.planned.kind, 'planned', JSON.stringify(s.planned))
+    assert.deepEqual(s.request?.effect.target, {
+      kind: 'field',
+      fieldPath: [{ kind: 'key', key: 'status' }],
+      domain: { kind: 'enum', members: ['pending', 'approved'] },
+    })
+    assert.ok(s.counters.includes('coding_prove.small_domain.terminal_command_custody'))
+    assert.equal(s.result?.ok, true, JSON.stringify(s.result))
+  })
+
+  const rejecting: readonly {
+    readonly id: string
+    readonly round: Round
+    readonly want: string
+  }[] = [
+    {
+      id: 'an uncalibrated string change never becomes an enum target',
+      round: { shape: 'status_string', noCalibration: true },
+      want: 'causal_effect_unwitnessed:ambiguous_field_path',
+    },
+    {
+      id: 'an uncalibrated two-boolean flip stays ambiguous',
+      round: { shape: 'two_booleans', noCalibration: true },
+      want: 'host:target_ambiguous_field_path',
+    },
+    {
+      id: "a calibration written inside the victim's quiet window admits nothing",
+      round: { shape: 'two_booleans', calibrationAfterCreate: true },
+      want: 'host:target_ambiguous_field_path',
+    },
+    {
+      id: "an unpersisted transition (the owner's re-read reverted) never confirms",
+      round: { shape: 'two_booleans', afterAgain: 'pending' },
+      want: 'host:target_readback_unstable',
+    },
+    {
+      id: 'an unpersisted string-enum transition never confirms',
+      round: { shape: 'status_string', afterAgain: 'pending' },
+      want: 'host:target_readback_unstable',
     },
   ]
   for (const { id, round, want } of rejecting)
