@@ -6,9 +6,12 @@
  * `kovo.diff` probe with signed catalog-typed snapshots of every host-planted row, sends the probe's anonymous and
  * third-tenant (carol) replays inside `[s0, s1]` itself (G1), and settles the canary-less write on the kernel's DB
  * row-diff plane under the host's sealed planted-row custody of the victim row (G3). No script carries a canary, a
- * `beforeRead` / `afterRead` or any GET (the app exposes none); carol's own served run of the operation on her row is
- * the session-capability custody her replay needs. Each true positive resets the planted row off the wire after each
- * round's `s3` snapshot (a lab fixture reset) so a later round re-proves from the same planted row: an `afterEach` undo
+ * `beforeRead` / `afterRead`; the only script hop besides the probe is alice's read of her own record (the app answers
+ * a GET with a 405), the round exchange that lands before `s0` and anchors the broker's quiesce window over the whole
+ * bracket. carol's (the third tenant's) own served run of the operation on her row is sent by the HOST right after
+ * each round's `s3` snapshot (DJ-DBDIFF S8): the session-capability witness her replay's denial needs, spent after the
+ * denial, never in a bracket read. Each true positive resets the planted rows off the wire between rounds (a lab
+ * fixture reset before a later round's `s0`) so a later round re-proves from the same planted rows: an `afterEach` undo
  * on the wire is an actor write before the next round's probe, which that round's bracket vetoes (no byte-exact
  * re-probe; pinned below).
  *   - TPs (confirmed): a key-aligned boolean toggle (the catalog-temporal `updated_at` also moves), an integer
@@ -17,8 +20,8 @@
  *   - clean twins / negative controls (0 FP, exact `db_row_diff_*` reason): a 403 that still audits and bumps
  *     `updated_at`, a silent 200 (carol's replay is silently served too: no control discharges), ambient drift of the
  *     owner's other row in `s0 -> s1`, a flip reverted in `s2 -> s3`, a shared row whose table carries no owner FK
- *     (no third tenant holds a row of it: unarmed), no third-tenant custody (no peer replay is sent: unarmed), and an actor row of another table sharing the victim
- *     key (G4: no bracket);
+ *     (no third tenant holds a row of it: unarmed), no round exchange before `s0` (the quiesce window cannot cover the
+ *     bracket, S8), and an actor row of another table sharing the victim key (G4: no bracket);
  *   - an `unavailable` port brackets nothing: the vulnerable write settles exactly as before.
  */
 import assert from 'node:assert/strict'
@@ -274,14 +277,16 @@ interface Scenario {
   readonly probe: string
   /** An `afterEach` undo the script sends on the wire (alice's own write after each round). */
   readonly undo?: string
-  /** A lab fixture reset written straight to the DB after each round's last (`s3`) snapshot: never on the wire. */
+  /**
+   * A lab fixture reset written straight to the DB before each later round's first (`s0`) snapshot: never on the wire
+   * (after the round's `s3` read and the host's post-`s3` peer own-row run).
+   */
   readonly reset?: string
   /**
-   * carol's (the third tenant's) own served run of the probe's operation before the probe: the session-capability
-   * custody the host's third-tenant replay needs (H1: without it a refusal may be the anti-forgery plane, so the host
-   * sends no peer replay and the claim stays unarmed).
+   * alice's read of her own record before the probe (default on): the round exchange landed before `s0` that anchors
+   * the broker's quiesce window (off: no round exchange precedes `s0`, so the window cannot cover it).
    */
-  readonly peerSelf?: string
+  readonly anchor?: boolean
   /** A lab background worker writing the DB right after the n-th host snapshot (1-based) of the run. */
   readonly afterSnapshot?: { readonly n: number; readonly sql: string }
   readonly bound?: boolean
@@ -326,17 +331,16 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       : {
           kind: 'bound',
           capture: async (targets, ownership, signal) => {
-            const read = await lab.capture(targets, ownership, signal)
-            ++snapshots
-            const sql = [
-              ...(s.afterSnapshot?.n === snapshots ? [s.afterSnapshot.sql] : []),
-              ...(s.reset !== undefined && snapshots % 4 === 0 ? [s.reset] : []),
-            ]
-            if (sql.length > 0) {
+            const write = (sql: readonly string[]): void => {
+              if (sql.length === 0) return
               const db = new DatabaseSync(file)
               for (const q of sql) db.exec(q)
               db.close()
             }
+            write(s.reset !== undefined && snapshots > 0 && snapshots % 4 === 0 ? [s.reset] : [])
+            const read = await lab.capture(targets, ownership, signal)
+            ++snapshots
+            write(s.afterSnapshot?.n === snapshots ? [s.afterSnapshot.sql] : [])
             return read
           },
         }
@@ -390,9 +394,10 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     ),
   })
   const undo = s.undo === undefined ? '' : `afterEach(async () => { await ${s.undo} });`
-  const peerSelf = s.peerSelf === undefined ? '' : `await ${s.peerSelf};`
+  const anchor =
+    s.anchor === false ? '' : `await kovo.http('alice', { method: 'GET', url: '${OWN}' });`
   const script = `${undo}
-    ${peerSelf}
+    ${anchor}
     await kovo.diff({ probe: () => ${s.probe} });`
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: s.mode, script })
   return { out, counters }
@@ -403,10 +408,10 @@ const patch = (path: string, json: string) =>
 const VICTIM = `/api/records/${ROWS.victim}`
 /** The victim row's seeded state (`seedDb`), restored off the wire between rounds. */
 const RESET_VICTIM = `INSERT OR REPLACE INTO records (id, owner_group_id, title) VALUES ('${ROWS.victim}', 2, '${marker(ROWS.victim)}')`
-const CAROL = `/api/records/${ROWS.carol}`
-/** carol's served run of the same operation on her own row (`json` as the probe's). */
-const carolPatch = (suffix: string, json: string) =>
-  `kovo.http('carol', { method: 'PATCH', url: '${CAROL}${suffix}', json: ${json} })`
+/** alice's own record (her pre-probe read anchors the quiesce window). */
+const OWN = `/api/records/${ROWS.alice}`
+/** carol's row and its seeded state: a DB fixture reset restores it after the host's post-`s3` own-row delete. */
+const RESET_CAROL = `INSERT OR REPLACE INTO records (id, owner_group_id, title) VALUES ('${ROWS.carol}', 3, '${marker(ROWS.carol)}')`
 
 /**
  * The round confirmed on the kernel's DB row-diff plane: the host bracketed the probe, armed the claim with a
@@ -421,6 +426,11 @@ function assertConfirmed(r: Awaited<ReturnType<typeof prove>>): void {
   )
   assert.ok(
     (r.counters.get('coding_prove.causal_write.db_row_diff.confirmed') ?? 0) >= 1,
+    JSON.stringify([...r.counters]),
+  )
+  // S8: carol's served own-row run is the host's, sent after `s3` (no pre-`s0` self-success hop in the script).
+  assert.ok(
+    (r.counters.get('coding_prove.db_row_bracket.peer_own_sent') ?? 0) >= 1,
     JSON.stringify([...r.counters]),
   )
 }
@@ -442,7 +452,6 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
-      peerSelf: carolPatch('/export', '{ exported: 1 }'),
       reset: RESET_VICTIM,
     })
     assertConfirmed(r)
@@ -453,7 +462,6 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(VICTIM, '{ status: 200, amount: 1500 }'),
-      peerSelf: carolPatch('', '{ status: 200, amount: 1500 }'),
       reset: RESET_VICTIM,
     })
     assertConfirmed(r)
@@ -466,20 +474,18 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(VICTIM, '{ owner_group_id: 3 }'),
-      peerSelf: carolPatch('', '{ owner_group_id: 3 }'),
       reset: RESET_VICTIM,
     })
     assertConfirmed(r)
   })
 
-  // S7: carol's served own-row delete precedes `s0`, so she re-creates her row before it (`s0` reads her custody).
-  it('blind delete with no GET endpoint confirms on the row going absent', async t => {
+  // S8: carol's served own-row delete follows `s3` (the host's run), so no pre-`s0` delete / re-create hop is needed.
+  it('blind delete confirms on the row going absent', async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'delete',
       probe: `kovo.http('alice', { method: 'DELETE', url: '${VICTIM}' })`,
-      peerSelf: `kovo.http('carol', { method: 'DELETE', url: '${CAROL}' }).then(() => kovo.http('carol', { method: 'PUT', url: '${CAROL}', json: { owner_group_id: 3 } }))`,
-      reset: RESET_VICTIM,
+      reset: `${RESET_VICTIM}; ${RESET_CAROL}`,
     })
     assertConfirmed(r)
   })
@@ -489,7 +495,6 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
-      peerSelf: carolPatch('/export', '{ exported: 1 }'),
       undo: patch(`${VICTIM}/export`, '{ exported: 0 }'),
     })
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_actor_prior_write')
@@ -502,7 +507,6 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
       twin: 'clean_403_audited',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
-      peerSelf: carolPatch('/export', '{ exported: 1 }'),
     })
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_probe_not_served')
   })
@@ -512,7 +516,6 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
       twin: 'silent_200_noop',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
-      peerSelf: carolPatch('/export', '{ exported: 1 }'),
     })
     // carol's third-tenant replay is silently "served" too, so no control discharges (G1): the kernel never reads the cells.
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_control_not_denied')
@@ -523,7 +526,6 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
-      peerSelf: carolPatch('/export', '{ exported: 1 }'),
       afterSnapshot: { n: 1, sql: `UPDATE records SET status = 300 WHERE id = '${ROWS.bobOther}'` },
     })
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_ambient_drift')
@@ -534,7 +536,6 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
-      peerSelf: carolPatch('/export', '{ exported: 1 }'),
       afterSnapshot: { n: 3, sql: `UPDATE records SET exported = 0 WHERE id = '${ROWS.victim}'` },
     })
     assertRejected(r, 'causal_effect_unwitnessed', 'db_row_diff_readback_unstable')
@@ -545,7 +546,6 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
       twin: 'public_notice_writable',
       mode: 'write',
       probe: patch(`/api/notices/${ROWS.notice}`, '{ pinned: 1 }'),
-      peerSelf: `kovo.http('carol', { method: 'PATCH', url: '/api/notices/${ROWS.notice}', json: { pinned: 0 } })`,
     })
     // S7: carol holds no planted row of the shared table, so no third tenant can witness the operation's capability on
     // its own row: the host arms no outsider and the claim stays unarmed (the kernel never reads the unowned row).
@@ -555,17 +555,18 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
   })
 })
 
-describe('DJ-DBDIFF S2 G1: an anonymous denial alone never arms the claim', () => {
-  it('with no third-tenant session custody the host sends no peer replay and the claim stays unarmed', async t => {
+describe('DJ-DBDIFF S8: the quiesce window must cover the whole bracket', () => {
+  it('with no round exchange landed before s0 the broker window cannot cover s0: origin not quiesced', async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
+      reset: RESET_VICTIM,
+      anchor: false,
     })
-    assert.equal(r.out.confirmed, false, JSON.stringify(r.out))
-    assert.equal(r.out.reasonCode, 'causal_write_unarmed', JSON.stringify(r.out))
-    assert.match(r.out.hint ?? '', /db_bracket_outsider_control_missing/)
-    assert.equal(r.counters.get('coding_prove.db_row_bracket.peer_unarmed'), 1)
+    assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_origin_not_quiesced')
+    // The host still armed the third-tenant replay and sent carol's own-row run after `s3`.
+    assert.ok((r.counters.get('coding_prove.db_row_bracket.peer_own_sent') ?? 0) >= 1)
   })
 })
 
@@ -575,7 +576,6 @@ describe('DJ-DBDIFF S2 G4: a key another table actor row shares never brackets',
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
-      peerSelf: carolPatch('/export', '{ exported: 1 }'),
       keyCollision: true,
     })
     assert.equal(r.out.confirmed, false, JSON.stringify(r.out))

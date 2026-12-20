@@ -1,0 +1,133 @@
+{
+  "id": "r305-djdbdiff-s8-quiesce-span-short-of-s3-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF S8 quiesce-span rejecting twin: the broker quiesce window ends at the probe, before the s3 persistence read, so a foreign mutation between the probe and s3 is uncounted. The stage requires the window (on the round host counter, compared through support/host-order.ts) to cover [s0.start, s3.end], so the claim fails closed (db_row_diff_origin_not_quiesced).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A quiesce window ending before s3 is no quiescence",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: a background job flipped the record after the probe and before the persistence read."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": true}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write flipped the owner record while a third-tenant peer was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the quiesce window must cover s3\" }"
+  },
+  "source": "independent_review"
+}

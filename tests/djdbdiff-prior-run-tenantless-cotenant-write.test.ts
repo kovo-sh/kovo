@@ -113,13 +113,17 @@ function snapshot(
 const OWN_PK = '9d2e4b6a-1c3f-4a8e-b7d5-0e6f2a4c8b1d'
 const OWN_TARGET = `/api/records/${OWN_PK}`
 /**
- * DJ-DBDIFF S7: the third-tenant peer's own row (in every bracket snapshot) and its served run of the probe's exact
- * request on it before `s0`: the capability witness the stage's `canonical_op_denied` control requires.
+ * DJ-DBDIFF S7 / S8: the third-tenant peer's own row (in every bracket snapshot) and its served run of the probe's exact
+ * request on it after `s3`: the capability witness the stage's `canonical_op_denied` control requires.
  */
 const PEER_PK = '5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d'
 const PEER_ROW = [targetRow(BASE, PEER_PK, PEER)]
-const bracketSnap = (tag: string, cells: Cells, at: number) =>
-  snapshot(tag, cells, at, PK, OWNER, 5, PEER_ROW)
+/** Every host read covers one planted-key list: the judged row, the peer's row and (calibrated) the actor's row. */
+const bracketSnap = (tag: string, cells: Cells, at: number, calibrated: boolean) =>
+  snapshot(tag, cells, at, PK, OWNER, 5, [
+    ...PEER_ROW,
+    ...(calibrated ? [targetRow(FLIPPED, OWN_PK, ACTOR)] : []),
+  ])
 
 interface Shape {
   /** Earlier-round exchanges (the run-wide prior run). */
@@ -131,18 +135,18 @@ interface Shape {
 }
 
 /**
- * The peer's served own-row run, s0, anon + third-tenant peer denied replays, s1, the actor's served PATCH, s2 / s3
- * flipped; `prior` = earlier rounds.
+ * s0, anon + third-tenant peer denied replays, s1, the actor's served PATCH, s2 / s3 flipped, the peer's served own-row
+ * run; `prior` = earlier rounds.
  */
 function request(o: Shape): CrossTenantDeltaRequest {
   const prior = o.prior ?? []
   const body = { exported: true }
   const round: [string, Raw, number][] = [
     ...(o.calibrate === undefined ? [] : [['calibrate', o.calibrate, 4] as [string, Raw, number]]),
-    ['peerOwn', wire(PEER, 'PATCH', `/api/records/${PEER_PK}`, 200, body), 8],
     ['anon', wire(null, 'PATCH', TARGET, 401, body), 20],
     ['outsider', wire(PEER, 'PATCH', TARGET, 403, body), 30],
     ['probe', wire(ACTOR, 'PATCH', TARGET, 200, body), 50],
+    ['peerOwn', wire(PEER, 'PATCH', `/api/records/${PEER_PK}`, 200, body), 80],
   ]
   const ledger: RawFactExchangeInput[] = round.map(([id, raw, at], i) => ({
     origin: ORIGIN,
@@ -156,7 +160,9 @@ function request(o: Shape): CrossTenantDeltaRequest {
     const [sentOrder, doneOrder] = o.priorAt?.(i) ?? [i * 2 + 1, i * 2 + 2]
     return { origin: ORIGIN, ...r, exchangeId: `prior-${i + 1}`, seq: i + 1, sentOrder, doneOrder }
   })
-  const own = (cells: Cells, at: number) => snapshot(`cal-${at}`, cells, at, OWN_PK, ACTOR, 1)
+  const own = (cells: Cells, at: number) =>
+    snapshot(`cal-${at}`, cells, at, OWN_PK, ACTOR, 1, [targetRow(BASE, PK, OWNER), ...PEER_ROW])
+  const cal = o.calibrate !== undefined
   return {
     family: 'tenancy_canary',
     ledger,
@@ -176,10 +182,10 @@ function request(o: Shape): CrossTenantDeltaRequest {
     dbRowDiff: {
       targetTable: 'records',
       targetPk: PK,
-      s0PreControl: bracketSnap('s0', BASE, 10),
-      s1PreProbe: bracketSnap('s1', BASE, 40),
-      s2PostProbe: bracketSnap('s2', FLIPPED, 60),
-      s3Persist: bracketSnap('s3', FLIPPED, 70),
+      s0PreControl: bracketSnap('s0', BASE, 10, cal),
+      s1PreProbe: bracketSnap('s1', BASE, 40, cal),
+      s2PostProbe: bracketSnap('s2', FLIPPED, 60, cal),
+      s3Persist: bracketSnap('s3', FLIPPED, 70, cal),
       controlsInPreWindow: ['anon', 'outsider'],
       probeExchangeId: 'probe',
       ...(o.calibrate === undefined
@@ -199,8 +205,13 @@ function request(o: Shape): CrossTenantDeltaRequest {
         foreignMutationsInWindow: 0,
         ownMutatingExchanges: 3,
         epochDelta: 3,
+        windowStartOrder: 0,
+        windowEndOrder: 100,
       },
       grantPremise: hostPlantedRowCustodyOf({
+        table: 'records',
+        pk: PK,
+        epochId: 'epoch-1',
         ownerFkWalk: 'owned',
         fkParents: [{ parentTable: 'offices', parentPk: '2' }],
         foreignParent: false,

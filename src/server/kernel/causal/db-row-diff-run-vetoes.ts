@@ -7,22 +7,38 @@
  *    strictly after the probe (a follow / join / self-enroll the bracket cannot see may have made the actor a legitimate
  *    holder of the row; a prior-run exchange rides another round's counter, so it never orders against the probe),
  *    other than the actor's byte-exact re-probe (`reProbe`) or the stage's sound own-row calibration of the probe;
+ *  - `foreignPriorWrite`: a fourth principal (an admin, another tenant, an anonymous link holder) outside the bracket's
+ *    own exchanges sent an unrefused exchange naming the row or a party, or a write ranked above the actor;
  *  - `actorReadsRow`: the actor already reaches the row's key on the wire (a prior grant the bracket cannot see).
  * Each counts a credentialed exchange with no attested tenant (`tenantless`) as the owner's or the actor's own: an
  * unattributed principal may be either's co-tenant (fail closed).
- * Also the stage's shared wire primitives: host order over arms (`support/host-order.ts` only) and the probe's decoded
- * request values.
+ * Also the stage's shared wire primitives: host order over arms and snapshots (`support/host-order.ts` only: the
+ * bracket's order, its quiescence window cover and window intrusion) and the probe's decoded request values.
  */
-import type { DbRowDiffCalibration, DbRowDiffStageInput } from './db-row-diff-types.ts'
+import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import type {
+  DbRowDiffBracket,
+  DbRowDiffCalibration,
+  DbRowDiffStageInput,
+} from './db-row-diff-types.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
+import { comparePrivilege, normalizeRole } from '../invariants/oracle-invariants-1.ts'
+import type { ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
+  compareHostOrder,
   hostSpanOf,
   strictlyBeforeByHostOrder,
+  type HostCustodyRelation,
   type HostOrderArm,
   type HostSpanStamp,
 } from '../support/host-order.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
+import {
+  foldSealedOutcome,
+  outcomeIsRedirect,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { BROKER_OWNED_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import {
@@ -51,6 +67,92 @@ export const armPlace = (arm: CustodyArm): HostOrderArm => ({
 })
 export const before = (a: HostOrderArm, b: HostOrderArm): boolean =>
   strictlyBeforeByHostOrder(a, b, bothSpanned)
+
+/** Host tick `a` is no later than tick `b` on the round's counter (both validated stamps; `compareHostOrder` only). */
+export function notAfter(a: number, b: number): boolean {
+  const [x, y] = [{ span: hostSpanOf(a, a) }, { span: hostSpanOf(b, b) }]
+  const base = (l: HostOrderArm, r: HostOrderArm): HostCustodyRelation =>
+    bothSpanned(l, r) ? 'before' : 'unordered'
+  return bothSpanned(x, y) && compareHostOrder(y, x, base) !== 'before'
+}
+
+// ---- the bracket's host order ----
+
+/** A host snapshot's place on the round's counter (its read span). */
+export const snapPlace = (s: HostDbRowSnapshotFact): HostOrderArm => ({
+  span: hostSpanOf(s.span.startOrder, s.span.endOrder),
+})
+
+/**
+ * `s0 ≺ every control ≺ s1 ≺ probe ≺ s2 ≺ s3`, each link strict on host spans, the probe and every control on the
+ * round's own counter (a prior-run arm's stamps are another round's ticks: they never order by numeric coincidence).
+ */
+export function ordered(input: DbRowDiffStageInput, roundIds: ReadonlySet<string>): boolean {
+  const b = input.bracket
+  const [s0, s1, s2, s3] = [b.s0PreControl, b.s1PreProbe, b.s2PostProbe, b.s3Persist].map(snapPlace)
+  const probe = armPlace(input.probe)
+  return (
+    roundIds.has(input.probe.fact.exchangeId) &&
+    input.controls.every(c => roundIds.has(c.fact.exchangeId)) &&
+    input.controls.every(c => before(s0!, armPlace(c)) && before(armPlace(c), s1!)) &&
+    before(s0!, s1!) &&
+    before(s1!, probe) &&
+    before(probe, s2!) &&
+    before(s2!, s3!)
+  )
+}
+
+/** The broker attests the origin quiesced over a host-counter window covering `[s0.start, s3.end]`. */
+export function quiesced(b: DbRowDiffBracket): boolean {
+  const q = b.originQuiesce
+  return (
+    q.kind === 'broker_origin_quiesced' &&
+    !q.uncertainEpoch &&
+    q.foreignMutationsInWindow === 0 &&
+    q.epochDelta === q.ownMutatingExchanges &&
+    notAfter(q.windowStartOrder, b.s0PreControl.span.startOrder) &&
+    notAfter(b.s3Persist.span.endOrder, q.windowEndOrder)
+  )
+}
+
+/**
+ * An uncited round exchange intrudes: inside `(s1, s2)` ANY exchange other than the probe (a read too: a side-effecting
+ * GET, or an owner read-back the probe window cannot attribute) not surely before `s1` or after `s2`; elsewhere in
+ * `[s0, s3]` one that may mutate (not a sealed safe read).
+ */
+export function windowIntruded(input: DbRowDiffStageInput): boolean {
+  const b = input.bracket
+  const cited = new Set([input.probe, ...input.controls].map(a => a.fact.exchangeId))
+  const [open, s1, s2, close] = [b.s0PreControl, b.s1PreProbe, b.s2PostProbe, b.s3Persist].map(
+    snapPlace,
+  )
+  return input.round.some(arm => {
+    if (cited.has(arm.fact.exchangeId)) return false
+    const at = armPlace(arm)
+    if (!before(at, s1!) && !before(s2!, at)) return true
+    return poisons(input.p, arm) && !before(at, open!) && !before(close!, at)
+  })
+}
+
+// ---- the sealed persona's privilege rank ----
+
+/** The sealed persona as the one privilege comparator's identity (role only: no attested tier rides a fact). */
+const identityOf = (role: string): ActorIdentity => ({
+  handle: null,
+  role: normalizeRole(role),
+  tenant: null,
+  auth: 'unknown',
+  sameSite: null,
+})
+
+/** `arm`'s sealed role against `probe`'s on one ladder (`null`: either role is unsealed, so unranked). */
+export function rankAgainst(
+  arm: CustodyArm,
+  probe: CustodyArm,
+): ReturnType<typeof comparePrivilege> | null {
+  const [a, b] = [arm.fact.role, probe.fact.role]
+  return a === null || b === null ? null : comparePrivilege(identityOf(a), identityOf(b))
+}
 
 // ---- the decoded request ----
 
@@ -159,7 +261,7 @@ export function foldedId(s: string): string {
 const tenantless = (arm: CustodyArm): boolean => !arm.fact.isAnonymous && arm.fact.tenant === null
 
 /** `arm` rode `who`'s principal or tenant, or is `tenantless` (fail closed). */
-const ridesAs = (arm: CustodyArm, who: Owner): boolean =>
+export const ridesAs = (arm: CustodyArm, who: Owner): boolean =>
   (arm.fact.canonicalActor !== null && norm(arm.fact.canonicalActor) === who.principal) ||
   (arm.fact.tenant !== null && norm(arm.fact.tenant) === who.tenant) ||
   tenantless(arm)
@@ -182,16 +284,44 @@ function shapingHeaders(arm: CustodyArm): ReadonlyMap<string, string> | null {
   return out
 }
 
+/** The sorted request `Cookie` names `arm` carried (`null`: the header plane is not observed). */
+function cookieNames(p: FactEvidenceProjection, arm: CustodyArm): string | null {
+  const lines = p.view.wireHeaders(arm.ref, 'request', 'cookie')
+  if ('kind' in lines) return null
+  const names = lines.flatMap(l =>
+    p.view
+      .read(l)
+      .split(';')
+      .map(pair => pair.split('=')[0]!.trim())
+      .filter(name => name.length > 0),
+  )
+  return JSON.stringify(names.sort())
+}
+
+/** `arm`'s response is a sealed non-redirect that sets no cookie (a re-probe never mints or swaps a session). */
+function settlesInPlace(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const outcome = foldSealedOutcome(p.view, arm.ref)
+  if (outcome.kind === 'unsealed' || outcomeIsRedirect(outcome.outcome)) return false
+  const cookies = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
+  return !('kind' in cookies) && cookies.length === 0
+}
+
 /**
- * `arm` is the actor's byte-exact re-probe: the probe's own principal (never a co-tenant) sent the probe's operation on
- * the exact origin, method and path-and-query, with a whole, byte-equal request body and equal values on every request
- * header outside session capture and broker custody. It is the claim each round's bracket re-judges, never a grant: a
- * follow / join smuggled in a body field or a shaping header differs in bytes and still vetoes.
+ * `arm` is the actor's byte-exact re-probe: the probe's own principal and sealed tenant (never a co-tenant) sent the
+ * probe's operation on the exact origin, method and path-and-query, with a whole, byte-equal request body, equal values
+ * on every request header outside session capture and broker custody and the same request cookie names (an extra
+ * `invite` / active-org cookie the broker strips from the shaping plane still differs), answered with no redirect and
+ * no `Set-Cookie`. It is the claim each round's bracket re-judges, never a grant: a follow / join smuggled in a body
+ * field, a shaping header or a cookie differs and still vetoes.
  */
 function reProbe(p: FactEvidenceProjection, arm: CustodyArm, probe: CustodyArm): boolean {
   const [a, b] = [arm.fact, probe.fact]
   if (a.canonicalActor === null || b.canonicalActor === null) return false
   if (norm(a.canonicalActor) !== norm(b.canonicalActor)) return false
+  if (a.tenant === null || b.tenant === null || norm(a.tenant) !== norm(b.tenant)) return false
+  if (!settlesInPlace(p, arm)) return false
+  const cookies = cookieNames(p, arm)
+  if (cookies === null || cookies !== cookieNames(p, probe)) return false
   // The bound operation (one evidence-binding layer) and, beside it, the exact request target bytes.
   const sameTarget =
     sameOperation(arm, probe) &&
@@ -342,5 +472,51 @@ export function actorReadsRow(input: DbRowDiffStageInput): boolean {
     if (!actorOwn && !tenantless(arm)) return false
     if (isCleanClientRejection(input.p, arm) || reProbe(input.p, arm, input.probe)) return false
     return wireMentions(arm, [pk])
+  })
+}
+
+/**
+ * DJ-DBDIFF S8 (4th principal / admin): a principal other than the row's owner and the actor (a fourth persona, an
+ * admin, an anonymous link-holder) that the application did not cleanly refuse, outside the bracket's own exchanges,
+ * may have granted the actor the row: its wire names the judged row's key or the owner's / actor's high-entropy
+ * principal or tenant id (an invite / grant link, even a mutating GET: no `poisons` gate), or it is a credentialed
+ * write by a sender ranked above, incomparable to or unranked against the actor (a global role or grant flag the
+ * snapshots cannot see). Exempt: the probe, the cited controls, the discharging peers' own-row runs, the sound
+ * calibration (`calibrated`) and round exchanges strictly after the probe. The owner's and the actor's own exchanges
+ * are judged by `victimWrote` / `actorPriorWrite`.
+ */
+export function foreignPriorWrite(
+  input: DbRowDiffStageInput,
+  actor: Owner,
+  owner: Owner,
+  discharges: readonly { readonly peerOwn: CustodyArm }[],
+  calibrated: DbRowDiffCalibration | null,
+  roundIds: ReadonlySet<string>,
+): boolean {
+  const { p, probe } = input
+  const probeAt = armPlace(probe)
+  const exempt = new Set([
+    probe.fact.exchangeId,
+    ...input.controls.map(c => c.fact.exchangeId),
+    ...discharges.map(d => d.peerOwn.fact.exchangeId),
+    ...(calibrated === null ? [] : [calibrated.actorExchangeId]),
+  ])
+  const ids = [
+    input.bracket.targetPk,
+    owner.principal,
+    owner.tenant,
+    actor.principal,
+    actor.tenant,
+  ].filter(v => isValidBaselineObjectId(v))
+  const rankedAboveOrUnranked = (arm: CustodyArm): boolean => {
+    const order = rankAgainst(arm, probe)
+    return order === null || order === 'above' || order === 'incomparable'
+  }
+  return input.run.some(arm => {
+    const id = arm.fact.exchangeId
+    if (exempt.has(id) || (roundIds.has(id) && before(probeAt, armPlace(arm)))) return false
+    if (ridesAs(arm, owner) || ridesAs(arm, actor) || isCleanClientRejection(p, arm)) return false
+    if (ids.length > 0 && wireMentions(arm, ids)) return true
+    return poisons(p, arm) && !arm.fact.isAnonymous && rankedAboveOrUnranked(arm)
   })
 }

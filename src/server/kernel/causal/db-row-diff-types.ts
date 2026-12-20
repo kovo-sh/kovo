@@ -32,13 +32,18 @@ export interface DbRowDiffCalibration {
   readonly actorExchangeId: string
 }
 
-/** The broker's origin quiescence over the bracket (host custody of every mutating exchange on the origin). */
+/**
+ * The broker's origin quiescence over the bracket (host custody of every mutating exchange on the origin). The window
+ * span rides the round's host counter: the stage requires it to cover `[s0PreControl.start, s3Persist.end]`.
+ */
 export interface DbRowDiffOriginQuiesce {
   readonly kind: 'broker_origin_quiesced' | 'unquiesced'
   readonly uncertainEpoch: boolean
   readonly foreignMutationsInWindow: number
   readonly ownMutatingExchanges: number
   readonly epochDelta: number
+  readonly windowStartOrder: number
+  readonly windowEndOrder: number
 }
 
 export interface DbRowDiffBracket {
@@ -85,6 +90,7 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_control_not_denied'
   | 'db_row_diff_victim_wire_write'
   | 'db_row_diff_actor_prior_write'
+  | 'db_row_diff_foreign_prior_write'
   | 'db_row_diff_control_mutated_victim'
   | 'db_row_diff_ambient_drift'
   | 'db_row_diff_readback_unstable'

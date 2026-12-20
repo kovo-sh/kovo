@@ -102,39 +102,67 @@ export function isHostFreshTenantAttestation(a: unknown): a is HostFreshTenantAt
  * sealed as the owner's custody (`ownerFkWalk: 'owned'` under at least one declared owner FK parent) whose FK parents
  * no other tenant's sealed custody row shares: the row exists because the host planted it under the owner's own
  * anchors, so no row-level share predates it and no tenant link through its planted parents reaches the actor. The
- * kernel still vetoes the credit when the actor already reads the row on the sealed wire (`actor_reads_row`). Like
- * the fresh-tenant seal it is object identity with a module-private frozen value: a structurally identical record
- * (decoded JSON, agent args, a spread copy, a Proxy) is never that object and stays unattested.
+ * kernel still vetoes the credit when the actor already reads the row on the sealed wire (`actor_reads_row`).
+ * DJ-DBDIFF S8: the seal is row-bound: it names the planted row (`table`, `pk`) and the bracket's snapshot epoch, and
+ * the sealer requires them to be the bracket's own target and `s0` epoch (custody minted for row X never speaks for
+ * row Y). Like the fresh-tenant seal it is object identity, here a frozen instance of a module-private class (an
+ * ES2022 private-field brand check): a structurally identical record (decoded JSON, agent args, a spread copy, a
+ * Proxy) carries no private field and stays unattested.
  */
 declare const HOST_PLANTED_ROW_SEAL: unique symbol
-export type HostPlantedRowCustody = { readonly kind: 'host_planted_row' } & {
-  readonly [HOST_PLANTED_ROW_SEAL]: true
-}
+export type HostPlantedRowCustody = {
+  readonly kind: 'host_planted_row'
+  readonly table: string
+  readonly pk: string
+  readonly epochId: string
+} & { readonly [HOST_PLANTED_ROW_SEAL]: true }
 /** The bracket's row-scoped grant premise: the host's sealed planted-row custody, or none (fail closed). */
 export type DbRowGrantPremise = HostPlantedRowCustody | { readonly kind: 'unattested' }
 const DB_ROW_GRANT_UNATTESTED: DbRowGrantPremise = Object.freeze({ kind: 'unattested' })
-const HOST_PLANTED_ROW_CUSTODY = Object.freeze({
-  kind: 'host_planted_row' as const,
-}) as HostPlantedRowCustody
+
+/** The host's row-bound planted-row seal (only `hostPlantedRowCustodyOf` constructs one). */
+class PlantedRowSeal {
+  readonly #sealed = true
+  readonly kind = 'host_planted_row' as const
+  readonly table: string
+  readonly pk: string
+  readonly epochId: string
+  constructor(table: string, pk: string, epochId: string) {
+    this.table = table
+    this.pk = pk
+    this.epochId = epochId
+    Object.freeze(this)
+  }
+  static holds(a: unknown): boolean {
+    return typeof a === 'object' && a !== null && #sealed in a
+  }
+}
 
 /** The judged row's sealed plant custody as the host attests it (`foreignParent`: another tenant shares a parent). */
 export interface PlantedRowCustodyClaim {
+  readonly table: string
+  readonly pk: string
+  /** The bracket's snapshot epoch (`HostDbRowSnapshotFact.epochId`) the premise is minted for. */
+  readonly epochId: string
   readonly ownerFkWalk: 'owned' | 'owner_fk_foreign'
   readonly fkParents: readonly unknown[]
   readonly foreignParent: boolean
 }
 
-/** The host producer: the sealed premise for an owned planted row under unshared owner parents, else unattested. */
+/** The host producer: the row-bound sealed premise for an owned planted row under unshared owner parents, else unattested. */
 export function hostPlantedRowCustodyOf(row: PlantedRowCustodyClaim | null): DbRowGrantPremise {
-  return row !== null &&
-    row.ownerFkWalk === 'owned' &&
-    row.fkParents.length > 0 &&
-    !row.foreignParent
-    ? HOST_PLANTED_ROW_CUSTODY
-    : DB_ROW_GRANT_UNATTESTED
+  if (
+    row === null ||
+    row.ownerFkWalk !== 'owned' ||
+    row.fkParents.length === 0 ||
+    row.foreignParent
+  )
+    return DB_ROW_GRANT_UNATTESTED
+  const seal = new PlantedRowSeal(row.table, row.pk, row.epochId)
+  return isHostPlantedRowCustody(seal) ? seal : DB_ROW_GRANT_UNATTESTED
 }
 export function isHostPlantedRowCustody(a: unknown): a is HostPlantedRowCustody {
-  return a === HOST_PLANTED_ROW_CUSTODY
+  return PlantedRowSeal.holds(a)
 }
 
 /** One sealed timeline exchange as the caller's custody view reads it. */

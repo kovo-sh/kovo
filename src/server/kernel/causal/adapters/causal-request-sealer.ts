@@ -562,9 +562,9 @@ function settleSealed(
  * pmr-9e3a10416070: the bracket never relaxes the cross-tenant request's own fail-closed premises. Like
  * `settleCrossTenantDeltaRequest` it refuses a request naming no host canary custody (Gap 2A Blocker 2), and a stage
  * credit stands only under the host's fresh-tenant attestation (CE-03) or, row-scoped, the host's sealed planted-row
- * custody of the judged row with no actor exchange that reached the row on the sealed wire (DJ-DBDIFF G3): the stage's
- * on-wire victim-write guard sees in-run grants only, never a pre-run share / membership the actor may hold on the row
- * (`causal_prior_grant_unproven`).
+ * custody of the judged row (row-bound: its table, key and the bracket's `s0` epoch) with no actor exchange that reached
+ * the row on the sealed wire (DJ-DBDIFF G3 / S8): the stage's on-wire victim-write guard sees in-run grants only, never
+ * a pre-run share / membership the actor may hold on the row (`causal_prior_grant_unproven`).
  */
 function settleDbRowDiff(
   req: CrossTenantDeltaRequest,
@@ -604,11 +604,18 @@ function settleDbRowDiff(
     signingKey: null,
   }
   const outcome = evaluateDbRowDiffStage(input)
+  // DJ-DBDIFF S8: the planted-row seal speaks only for the bracket's own row, on the bracket's own snapshot epoch.
+  const g = bracket.grantPremise
+  const rowBound =
+    isHostPlantedRowCustody(g) &&
+    g.table === bracket.targetTable &&
+    g.pk === bracket.targetPk &&
+    g.epochId === bracket.s0PreControl.epochId
   const premise = !outcome.confirmed
     ? null
     : isHostFreshTenantAttestation(req.runWide.freshTenant)
       ? null
-      : !isHostPlantedRowCustody(bracket.grantPremise)
+      : !rowBound
         ? 'fresh_tenant_unattested'
         : actorReadsRow(input)
           ? 'actor_reads_row'
