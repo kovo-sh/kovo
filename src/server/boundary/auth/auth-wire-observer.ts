@@ -189,12 +189,18 @@ export function buildObservedHeaderMaps(
     byOrigin.set(origin, { ...bucket })
   }
   const multiOrigin = byOrigin.size >= 2
-  if (!hasAuthorization(observedHeaders) || (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin)))) {
+  if (
+    !hasAuthorization(observedHeaders) ||
+    (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin)))
+  ) {
     const jwt = storageJwt()
     if (jwt) {
       if (!hasAuthorization(observedHeaders)) observedHeaders.Authorization = `Bearer ${jwt}`
       if (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin))) {
-        byOrigin.set(primaryOrigin, { ...(byOrigin.get(primaryOrigin) ?? {}), Authorization: `Bearer ${jwt}` })
+        byOrigin.set(primaryOrigin, {
+          ...(byOrigin.get(primaryOrigin) ?? {}),
+          Authorization: `Bearer ${jwt}`,
+        })
       }
     }
   }
@@ -282,6 +288,8 @@ export function mergeRefreshObservedHeaders(params: {
   }
   return {
     observedHeaders,
-    ...(perOrigin && byOrigin.size ? { observedHeadersByOrigin: Object.fromEntries(byOrigin) } : {}),
+    ...(perOrigin && byOrigin.size
+      ? { observedHeadersByOrigin: Object.fromEntries(byOrigin) }
+      : {}),
   }
 }
