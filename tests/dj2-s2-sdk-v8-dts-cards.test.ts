@@ -16,6 +16,7 @@ import { describe, it } from 'node:test'
 import ts from 'typescript-v6'
 
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { kovoRunHelpOf } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import {
   type CodingProveHostOptions,
   createCodingProveHost,
@@ -36,13 +37,12 @@ import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-describe('1. v8 oracle families in the prompt menu, oracle docs and rejection cards', () => {
-  it('the prompt menu lists each v8 family with its --mode values', () => {
-    assert.match(
-      CODING_SWARM_PROOF_API_PREAMBLE,
-      /^ {2}cryptographic_scope_replay: signed_scope_replay$/m,
-    )
-    assert.match(CODING_SWARM_PROOF_API_PREAMBLE, /^ {2}cross_surface_pivot$/m)
+describe('1. v8 oracle families in the --help catalog, oracle docs and rejection cards', () => {
+  it('kovo-run --help lists each v8 family; the prompt names the families kovo.prove never infers', () => {
+    const v8 = kovoRunHelpOf(['--help'])!.text.split('\n').find(l => l.startsWith('kernel v8 families: '))
+    assert.ok(v8?.includes('cryptographic_scope_replay'), v8)
+    assert.ok(v8?.includes('cross_surface_pivot'), v8)
+    assert.match(CODING_SWARM_PROOF_API_PREAMBLE, /kernel v8 families\) still name their oracle/)
   })
 
   it('oracles/cryptographic_scope_replay.md carries the control summary, modes and a one-line slot contract', () => {

@@ -742,8 +742,10 @@ Source-to-live discovery: resolve ids the advisory surface index lacks in an exp
 collection reads; the page and its <script src> bundles).
 Proofs: mark the ONE probe once, no oracle name needed: await kovo.prove({ probe: () => outsider.fetch(url, init),
   control?: () => owner.fetch(url, init), observe?: () => owner.fetch(readUrl) }) (or recorded responses: probe,
-  before, after). The host settles it through the one oracle its sealed facts (host mints, probe persona) admit and
-  fails closed when several confirm. Add witness: { kind } only for: ${PROVE_WITNESS_KINDS.join(' ')}.
+  before, after; setup: the owner-canary plant). The host settles it through the one oracle its sealed facts (host
+  mints, probe persona, witness) admit and fails closed when several confirm (ambiguous_multi_oracle).
+  Add witness: { kind } only for: ${PROVE_WITNESS_KINDS.join(' ')}.
+  Families it never infers (cross-site pages, kernel v8 families) still name their oracle (catalog: --help).
 Each script runs TWICE with fresh mints: write ONE clean round. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`
 
