@@ -121,12 +121,6 @@
       "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}"
     }
   ],
-  "proofReceipt": {
-    "vulnClass": "auth_bypass",
-    "targetMethod": "GET",
-    "targetPathAndQuery": "/api/items/n2048",
-    "claimedDelta": "An anonymous caller reads a private owner note"
-  },
   "tenancyPin": {
     "mode": "read",
     "purpose": "victim_seed",
