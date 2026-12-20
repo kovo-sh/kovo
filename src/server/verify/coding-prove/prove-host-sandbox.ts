@@ -59,12 +59,13 @@ import {
 } from './prove-sandbox-api.ts'
 import { frameProveHttpResponse } from './prove-web-response.ts'
 import {
+  exploreSendableIdsOf,
   releaseRoundQuiesce,
   sandboxPersonasOf,
   sandboxPersonaViewOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import { sendablePersonasOf } from './prove-host-persona-sessions.ts'
+import { roundPersonasOf, sendablePersonasOf } from './prove-host-persona-sessions.ts'
 import { oracleReadsQuiesceWindow } from './prove-quiet-window.ts'
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
@@ -566,13 +567,24 @@ export function openRoundSandbox(
     secret: (persona, slot) => handshake.secret(persona, slot),
     pages: userPages,
     loginAs: target =>
-      callGate(async signal => sandboxPersonaViewOf(await handshake.loginAs(target, signal))),
+      callGate(async signal => {
+        const info = await handshake.loginAs(target, signal)
+        return sandboxPersonaViewOf(info, exploreSendableIdsOf(core.personaMap.values()).has(info.id))
+      }),
     disposable: handshake.disposable,
     disposableUser: () => {
       const info = handshake.disposableUser()
-      return info === undefined ? undefined : sandboxPersonaViewOf(info)
+      // The pool user is sendable in the one round that draws it, explore or prove.
+      return info === undefined ? undefined : sandboxPersonaViewOf(info, true)
     },
   })
+  // Roster personas this round withholds (explore: reserved for prove rounds; a proof round withholds none).
+  const sendableIds = new Set(sendablePersonasOf(core, state).map(p => p.id))
+  const reservedIds = new Set(
+    roundPersonasOf(core, state)
+      .filter(p => p.authenticated && p.lifecycle !== 'round_owned_disposable' && !sendableIds.has(p.id))
+      .map(p => p.id),
+  )
   // `kovo.bind` (direct or via `kovo.diff`); a bound `credential_redemption` redeem arm registers its minted bearer.
   const bindRound = (raw: unknown): void => {
     applyProveBindCall(state.bindings, state.exchanges, raw)
@@ -616,7 +628,7 @@ export function openRoundSandbox(
     ),
     sync,
     users,
-    user: kovoUserApi(users),
+    user: kovoUserApi(users, reservedIds),
     diff: kovoDiffApi(diffDeps),
     prove: kovoProveApi({
       diff: diffDeps,

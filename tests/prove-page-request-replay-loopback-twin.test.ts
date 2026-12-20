@@ -358,9 +358,12 @@ function multipartBody(boundary: string, parts: readonly FormPart[]): Buffer {
 /* ── CT-2 on the wire: `user.fetch(req)` over a real loopback server (no browser) ─────────────────────────────── */
 
 const PERSONA_VIEWS = [
-  { id: 'alice', tenant: 't-a', role: null, authenticated: true, rank: 1, label: null },
-  { id: 'bob', tenant: 't-b', role: null, authenticated: true, rank: 1, label: null },
-  { id: 'anonymous', tenant: null, role: null, authenticated: false, rank: null, label: null },
+  { id: 'alice', tenant: 't-a', role: null, authenticated: true, rank: 1, label: null, custody: 'shared_any', exploreSendable: true },
+  { id: 'bob', tenant: 't-b', role: null, authenticated: true, rank: 1, label: null, custody: 'shared_any', exploreSendable: true },
+  {
+    ...({ id: 'anonymous', tenant: null, role: null, authenticated: false, rank: null } as const),
+    ...({ label: null, custody: 'shared_any', exploreSendable: true } as const),
+  },
 ] as const
 
 /**

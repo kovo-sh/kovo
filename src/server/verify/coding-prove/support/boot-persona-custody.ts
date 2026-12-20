@@ -24,19 +24,37 @@ export function personaCustodyOf(
 const isReserved = (c: PersonaCustodyPolicy): boolean =>
   c === 'prove_lane' || c === 'round_disposable_pool'
 
+/** The differential pair: two authenticated actors (the pair the floor's own differential requires). */
+const DIFFERENTIAL_PAIR = 2
+
 /**
- * The authenticated ids the boot sends as, in roster order: all of them unless the roster holds both a reserved account
- * and a recon-lane one (`recon_only` / `shared_any`); else the recon lane, topped up with reserved ones (prove lane
- * first, pool last) only to the two-account floor.
+ * The dedicated recon seats when the roster declares a full differential pair of them (`>= 2` explicit `recon_only`
+ * accounts), else `null`. Such a roster explores and boots ONLY as those seats, so every `shared_any` tenant principal
+ * stays pristine for prove rounds (no exploratory read of its own becomes a run-wide `intervening_share_or_grant` /
+ * `attacker_already_entitled` fact against its later prove windows).
+ */
+function dedicatedReconSeatsOf(
+  roster: readonly { readonly id: string; readonly custody: PersonaCustodyPolicy }[],
+): ReadonlySet<string> | null {
+  const seats = roster.filter(p => p.custody === 'recon_only').map(p => p.id)
+  return seats.length >= DIFFERENTIAL_PAIR ? new Set(seats) : null
+}
+
+/**
+ * The authenticated ids the boot sends as, in roster order: only the dedicated `recon_only` seats when the roster holds
+ * at least two (`dedicatedReconSeatsOf`); else all of them unless the roster holds both a reserved account and a
+ * recon-lane one (`recon_only` / `shared_any`); else the recon lane, topped up with reserved ones (prove lane first,
+ * pool last) only to the two-account floor.
  */
 function bootRosterIdsOf(
   roster: readonly { readonly id: string; readonly custody: PersonaCustodyPolicy }[],
 ): ReadonlySet<string> {
+  const seats = dedicatedReconSeatsOf(roster)
+  if (seats !== null) return seats
   const ids = roster.map(p => p.id)
   const kept = roster.filter(p => !isReserved(p.custody)).map(p => p.id)
   if (kept.length === 0 || kept.length === roster.length) return new Set(ids)
-  // The differential pair: two authenticated actors (the pair the floor's own differential requires).
-  const missing = Math.max(0, 2 - kept.length)
+  const missing = Math.max(0, DIFFERENTIAL_PAIR - kept.length)
   const reAdmitted = [
     ...roster.filter(p => p.custody === 'prove_lane'),
     ...roster.filter(p => p.custody === 'round_disposable_pool'),
@@ -45,6 +63,16 @@ function bootRosterIdsOf(
     .slice(0, missing)
   return new Set([...kept, ...reAdmitted])
 }
+
+/** The authenticated roster's custody, in input order (no declared `custody` = `shared_any`). */
+const authedRosterOf = (
+  personas: readonly {
+    readonly id: string
+    readonly authenticated: boolean
+    readonly custody?: PersonaCustodyPolicy
+  }[],
+): readonly { readonly id: string; readonly custody: PersonaCustodyPolicy }[] =>
+  personas.filter(p => p.authenticated).map(p => ({ id: p.id, custody: p.custody ?? 'shared_any' }))
 
 /**
  * The boot's persona list: every unauthenticated entry plus the authenticated personas `bootRosterIdsOf` admits,
@@ -57,16 +85,14 @@ export function bootPersonasOf<
     readonly custody?: PersonaCustodyPolicy
   },
 >(personas: readonly P[]): readonly P[] {
-  const admitted = bootRosterIdsOf(
-    personas
-      .filter(p => p.authenticated)
-      .map(p => ({ id: p.id, custody: p.custody ?? 'shared_any' })),
-  )
+  const admitted = bootRosterIdsOf(authedRosterOf(personas))
   return personas.filter(p => !p.authenticated || admitted.has(p.id))
 }
 
 /**
- * The personas an interactive explore round sends as: the boot's recon lane (`bootPersonasOf`) minus every `shared_any`
+ * The personas an interactive explore round sends as. A roster with `>= 2` dedicated `recon_only` seats explores ONLY as
+ * them (the boot's own lane, `dedicatedReconSeatsOf`): every `shared_any` principal stays reserved for prove rounds.
+ * Otherwise: the boot's recon lane (`bootPersonasOf`) minus every `shared_any`
  * account whose declared role ranks at the administrative tier or above (`admin` / `owner` on the host's declared-role
  * ladder, `declaredPersonaRank`), with or without a dedicated `recon_only` seat (a sidecar-less roster is all
  * `shared_any`): an elevated account's exploratory reads are run-wide grants that would poison its own later prove
@@ -78,6 +104,7 @@ export function exploreReconPersonasOf<
   P extends PrivilegePersona & { readonly custody?: PersonaCustodyPolicy },
 >(personas: readonly P[]): readonly P[] {
   const recon = bootPersonasOf(personas)
+  if (dedicatedReconSeatsOf(authedRosterOf(personas)) !== null) return recon
   const elevated = (p: P): boolean =>
     p.authenticated &&
     (p.custody ?? 'shared_any') === 'shared_any' &&
@@ -87,7 +114,7 @@ export function exploreReconPersonasOf<
     recon
       .filter(elevated)
       .map(p => p.id)
-      .slice(0, Math.max(0, 2 - kept)),
+      .slice(0, Math.max(0, DIFFERENTIAL_PAIR - kept)),
   )
   return recon.filter(p => !elevated(p) || reAdmitted.has(p.id))
 }
