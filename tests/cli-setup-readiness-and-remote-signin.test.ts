@@ -81,7 +81,10 @@ test('over SSH setup never opens a browser, spends no sign-in link and leads wit
   assert.equal(result.data.delivered, false)
   assert.equal(result.data.signInUrl, null)
   assert.match(result.data.forwardCommand, /^ssh -N -L 8000:127\.0\.0\.1:8000 \S+@10\.0\.0\.3$/)
-  assert.match(result.data.message, /^Kovo is ready\. Next, set up the test accounts and run the first scan/)
+  assert.match(
+    result.data.message,
+    /^Kovo is ready\. Next, set up the test accounts and run the first scan/,
+  )
   assert.equal(result.envelope?.remediation[0]?.command, 'kovo persona list --json')
   assert.ok(!result.data.message.includes(pairing))
 })

@@ -466,7 +466,9 @@ test('scan with a thin persona set still runs and names the missing pair', async
   const fake = await fakeKovo(t)
   const r = await cli(repo, ['scan', '--persona', 'alice', '--no-wait', ...conn(home, fake.url)])
   assert.equal(r.code, 0, r.stdout)
-  assert.deepEqual(fake.calls.find(c => c.name === 'createRun')?.data.approvedPersonaIds, [ALICE_ID])
+  assert.deepEqual(fake.calls.find(c => c.name === 'createRun')?.data.approvedPersonaIds, [
+    ALICE_ID,
+  ])
   const env = JSON.parse(r.stdout)
   assert.equal(env.data.personas.coverage.kind, 'thin')
   assert.deepEqual(env.data.personas.coverage.missing, ['cross_tenant'])

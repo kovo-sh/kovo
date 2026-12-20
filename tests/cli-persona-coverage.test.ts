@@ -25,10 +25,13 @@ const persona = (handle: string, tenantRef: string | null, privilege: string | n
 })
 
 test('an app without roles is covered by two accounts in different tenants', () => {
-  assert.deepEqual(personaCoverage([persona('alice', 'org-a', null), persona('bob', 'org-b', null)]), {
-    kind: 'covered',
-    pairs: ['cross_tenant'],
-  })
+  assert.deepEqual(
+    personaCoverage([persona('alice', 'org-a', null), persona('bob', 'org-b', null)]),
+    {
+      kind: 'covered',
+      pairs: ['cross_tenant'],
+    },
+  )
 })
 
 test('an app with roles is covered by an admin and a member in tenant A and a member in tenant B', () => {
@@ -41,7 +44,10 @@ test('an app with roles is covered by an admin and a member in tenant A and a me
 })
 
 test('roles split across tenants without a same-tenant pair is thin on privilege', () => {
-  const coverage = personaCoverage([persona('ada', 'org-a', 'admin'), persona('bob', 'org-b', 'member')])
+  const coverage = personaCoverage([
+    persona('ada', 'org-a', 'admin'),
+    persona('bob', 'org-b', 'member'),
+  ])
   assert.equal(coverage.kind, 'thin')
   assert.deepEqual(coverage.pairs, ['cross_tenant'])
   assert.deepEqual(coverage.missing, ['privilege'])
@@ -49,7 +55,10 @@ test('roles split across tenants without a same-tenant pair is thin on privilege
 })
 
 test('two accounts in one tenant with different roles is thin on cross-tenant', () => {
-  const coverage = personaCoverage([persona('ada', 'org-a', 'admin'), persona('alice', 'org-a', 'member')])
+  const coverage = personaCoverage([
+    persona('ada', 'org-a', 'admin'),
+    persona('alice', 'org-a', 'member'),
+  ])
   assert.equal(coverage.kind, 'thin')
   assert.deepEqual(coverage.pairs, ['privilege'])
   assert.deepEqual(coverage.missing, ['cross_tenant'])
@@ -72,18 +81,26 @@ test('personas without a tenant join no pair and an empty set is thin', () => {
   assert.match(untenanted.hint, /give each user its own --tenant/)
   const empty = personaCoverage([])
   assert.equal(empty.kind, 'thin')
-  assert.match(empty.hint, /^No test accounts: add two in different tenants \(three when the app has roles/)
+  assert.match(
+    empty.hint,
+    /^No test accounts: add two in different tenants \(three when the app has roles/,
+  )
 })
 
 test('an unset privilege is unknown, not a second role', () => {
-  assert.deepEqual(personaCoverage([persona('alice', 'org-a', 'member'), persona('bob', 'org-b', null)]), {
-    kind: 'covered',
-    pairs: ['cross_tenant'],
-  })
+  assert.deepEqual(
+    personaCoverage([persona('alice', 'org-a', 'member'), persona('bob', 'org-b', null)]),
+    {
+      kind: 'covered',
+      pairs: ['cross_tenant'],
+    },
+  )
 })
 
 test('the scan plan reports the coverage of the personas it signs in as, and a thin set still plans', () => {
-  const detail = { personas: [persona('alice', 'org-a', 'member'), persona('bob', 'org-b', 'member')] }
+  const detail = {
+    personas: [persona('alice', 'org-a', 'member'), persona('bob', 'org-b', 'member')],
+  }
   const both = planScanPersonas({ projectId: 'p', detail, refs: ['alice', 'bob'], tier: undefined })
   assert.equal(both.kind, 'planned')
   assert.deepEqual(both.summary.coverage, { kind: 'covered', pairs: ['cross_tenant'] })

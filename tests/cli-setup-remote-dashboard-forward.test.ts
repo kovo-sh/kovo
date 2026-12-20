@@ -72,7 +72,10 @@ test('the remote ready envelope leads with the first scan, keeps the forward in 
   assert.ok(m.startsWith('Kovo is ready. Next, set up the test accounts and run the first scan'), m)
   assert.ok(m.indexOf('first scan') < m.indexOf('dashboard'), m)
   assert.ok(!m.includes('(1) On YOUR OWN COMPUTER'), 'no numbered forward steps up front')
-  assert.ok(!m.includes(report.data.forwardCommand as string), 'the forward waits in data.forwardCommand')
+  assert.ok(
+    !m.includes(report.data.forwardCommand as string),
+    'the forward waits in data.forwardCommand',
+  )
   assert.deepEqual(
     report.fixes.map(f => f.command),
     ['kovo persona list --json'],
@@ -86,9 +89,13 @@ test('the numbered forward steps stay available for when the user asks for the d
     'ryan',
   )
   assert.equal(steps.command, 'ssh -N -L 8000:127.0.0.1:8000 -p 2222 ryan@10.0.0.5')
-  const order = ['(1) On YOUR OWN COMPUTER', steps.command, '(2)', 'kovo login --json', '(3) Open'].map(s =>
-    steps.message.indexOf(s),
-  )
+  const order = [
+    '(1) On YOUR OWN COMPUTER',
+    steps.command,
+    '(2)',
+    'kovo login --json',
+    '(3) Open',
+  ].map(s => steps.message.indexOf(s))
   assert.ok(
     order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])),
     steps.message,
