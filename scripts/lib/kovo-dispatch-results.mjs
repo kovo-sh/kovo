@@ -58,7 +58,10 @@ import {
   HANDOFF_OVERRIDE_DETAIL,
   settleGateOverride,
 } from './gate-override.mts'
-import { DELIVERABLE_CHECK_INFRA_FAULT_DETAIL, runHostDeliverableGate } from './host-deliverable-gate.mts'
+import {
+  DELIVERABLE_CHECK_INFRA_FAULT_DETAIL,
+  runHostDeliverableGate,
+} from './host-deliverable-gate.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'

@@ -14,11 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  onDagNodeFailed,
-  salvageDecision,
-  type NodeFailure,
-} from '../scripts/lib/dag-runner.mts'
+import { onDagNodeFailed, salvageDecision, type NodeFailure } from '../scripts/lib/dag-runner.mts'
 import {
   DELIVERABLE_CHECK_FAILED_DETAIL,
   DELIVERABLE_CHECK_INFRA_FAULT_DETAIL,
@@ -197,11 +193,18 @@ test('dag: the node and its dependents are kept: recheck passes, ONE landing, no
   assert.deepEqual(fx.calls, ['recheck', 'land']) // the deliverable check re-runs BEFORE the landing
   const log = fx.lines.join('\n')
   assert.match(log, /downstream=1 .*salvage=retry:transient:deliverable-check-infra-fault/)
-  assert.match(log, /DELIVERABLE_INFRA_SALVAGE_RETRY id=s1 branch=agents\/s1 sha=a{12} .*recheck=pass/)
+  assert.match(
+    log,
+    /DELIVERABLE_INFRA_SALVAGE_RETRY id=s1 branch=agents\/s1 sha=a{12} .*recheck=pass/,
+  )
 })
 
 test('dag: a recheck FAIL, a second fault, or no recheck wired never lands (fail closed)', async () => {
-  const red = dagFixture('red', { ok: false, detail: DELIVERABLE_CHECK_FAILED_DETAIL, why: 'exit=1' })
+  const red = dagFixture('red', {
+    ok: false,
+    detail: DELIVERABLE_CHECK_FAILED_DETAIL,
+    why: 'exit=1',
+  })
   assert.deepEqual(await onDagNodeFailed('s1', red.failure, red.deps), {
     exit: 1, // the recheck named a verdict: the branch's FAIL
     detail: DELIVERABLE_CHECK_FAILED_DETAIL,
@@ -226,5 +229,8 @@ test('dag: a recheck FAIL, a second fault, or no recheck wired never lands (fail
     salvaged: false,
   })
   assert.deepEqual(unwired.calls, [])
-  assert.match(unwired.lines.join('\n'), /DELIVERABLE_INFRA_SALVAGE_RETRY id=s1 .*skipped=recheck-unwired/)
+  assert.match(
+    unwired.lines.join('\n'),
+    /DELIVERABLE_INFRA_SALVAGE_RETRY id=s1 .*skipped=recheck-unwired/,
+  )
 })
