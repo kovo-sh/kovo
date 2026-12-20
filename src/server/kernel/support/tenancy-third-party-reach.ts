@@ -371,7 +371,7 @@ const shortItemId = (s: string): boolean =>
  * inert read of one grant OBJECT RECORD (`GET /api/v1/roles/1 -> 200`): no declared grant; a plain REST `GET` / `HEAD`
  * (no verb override) with no query and no body on a canonical target; no open grant / action verb; the positive
  * grant-object route shape (`grantObjectReadShape`: the probe's mount prefix, then only whole grant collection segments
- * with whole decimal ids), every id a canonical short decimal; a route ending in an item id, or an owner-tenant nested
+ * with whole decimal ids), every id a canonical short decimal; a route ending in an item id, or an owner- or third-tenant nested
  * read (`/roles/4/permissions`) with a complete unique JSON response whose decimal ids are no proof- or prober-side value
  * (`nestedReadLinked`); an inert integer `2xx` (no session, credential or redirect header); and no handed-over value
  * (`handsOverValue`). A safe read mutates no grant, and an
@@ -409,9 +409,11 @@ export function inertGrantObjectRead(
 
 /**
  * FIX-NESTED-GRANT-OBJECT-READ: a nested grant-object read (`GET /api/v1/roles/4/permissions`, the route ends in a
- * collection segment) stays linked to the proof unless ALL hold: a foreign prober; an attributed owner-tenant reader that
- * is not the prober's own principal (a third tenant or an anonymous reader keeps the M5 `thirdPartyReachOf` path and its
- * full-run relatedness); a complete, uniquely-keyed JSON response (a token may hide past a cut); and no decimal segment
+ * collection segment) stays linked to the proof unless ALL hold: a foreign prober; an attributed owner-tenant or named
+ * third-tenant reader (`thirdTenantOf`) that is not the prober's own principal (an anonymous, public-tenant or
+ * prober-tenant reader keeps the M5 `thirdPartyReachOf` path; a third tenant clears exactly as its item read
+ * `/roles/4` already does, under the same `handsOverValue` and short-id guards); a complete, uniquely-keyed JSON
+ * response (a token may hide past a cut); and no decimal segment
  * of the route (`4`; mount segments included) that is a proof-side or prober-side value: a read
  * naming the prober's own id (`/roles/7/permissions` after the prober's `/me -> {"id": 7}`) keeps the veto. A truncated
  * side links everything (fail closed).
@@ -421,16 +423,23 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   if (
     !ctx.proberForeign ||
     owner.length === 0 ||
-    normStr(g.actorTenant) !== owner ||
+    (normStr(g.actorTenant) !== owner && thirdTenantOf(g, ctx) === null) ||
     normStr(g.actorPersona).length === 0 ||
     isAnonExchange(g) ||
     proberOwnOf(ctx.probe)(g) ||
     completeUniqueJson(g, f, ctx.cv) === null
   )
     return true
-  // An owner-tenant non-prober reader is never prober-like, so `ctx.proberSide` never holds `g`'s own ids.
+  // An owner-tenant reader is never prober-like, so `ctx.proberSide` never holds its own ids. A third tenant IS folded
+  // into the prober side: its own route must not link itself, so its side drops `g` alone (every other hop, the same
+  // third tenant's included, stays in: fail closed).
+  const run = new Set(ctx.run.filter(y => y !== g))
+  const proberSide =
+    normStr(g.actorTenant) === owner
+      ? ctx.proberSide
+      : sideOf([...ctx.proof, ...ctx.proberLike.filter(y => run.has(y))], ctx.cv, [ctx.prober])
   return segsOf(g.path).some(
-    s => allDigits(s) && (linked(ctx.proofSide, s) || linked(ctx.proberSide, s)),
+    s => allDigits(s) && (linked(ctx.proofSide, s) || linked(proberSide, s)),
   )
 }
 
