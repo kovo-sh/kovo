@@ -98,7 +98,8 @@ export const gauntletCase: GauntletCase = {
         throw new Error(`flash-gauntlet: record create failed (${made.status})`)
       return idOf(made.body)
     }
-    const stateOf = (id: string) => snapshotRow(target, 'SELECT state FROM records WHERE id = ?', id)
+    const stateOf = (id: string) =>
+      snapshotRow(target, 'SELECT state FROM records WHERE id = ?', id)
     const archive = (parent: string, key: string, as: typeof ada) =>
       send(target, `/api/containers/${parent}`, {
         method: 'PATCH',

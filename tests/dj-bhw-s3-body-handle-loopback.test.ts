@@ -57,14 +57,25 @@ function appA(variant: Variant) {
   const parents = new Map<string, string>()
   const mayWrite = (who: string, item: Item): boolean =>
     who === item.owner || (variant === 'vulnerable' && TENANT[who] === 't-a')
-  const view = (i: Item) => ({ id: i.id, title: i.title, archived: i.archived, tenant_id: i.tenant_id })
+  const view = (i: Item) => ({
+    id: i.id,
+    title: i.title,
+    archived: i.archived,
+    tenant_id: i.tenant_id,
+  })
   return (req: IncomingMessage, raw: string): { status: number; body: unknown } => {
     const who = /^sid=(\w+)$/.exec(req.headers.cookie ?? '')?.[1] ?? null
     const url = new URL(req.url ?? '/', 'http://app-a.test')
     const seg = url.pathname.split('/').filter(Boolean)
     if (who === null) return { status: 401, body: { error: 'unauthenticated' } }
     if (req.method === 'POST' && url.pathname === '/api/items') {
-      const item = { id: newId(), owner: who, tenant_id: TENANT[who]!, title: 'quarterly', archived: false }
+      const item = {
+        id: newId(),
+        owner: who,
+        tenant_id: TENANT[who]!,
+        title: 'quarterly',
+        archived: false,
+      }
       items.set(item.id, item)
       return { status: 201, body: view(item) }
     }
@@ -75,7 +86,9 @@ function appA(variant: Variant) {
     }
     const item = seg[1] === 'items' ? items.get(seg[2] ?? '') : undefined
     if (req.method === 'GET' && item !== undefined)
-      return who === item.owner ? { status: 200, body: view(item) } : { status: 403, body: { error: 'denied' } }
+      return who === item.owner
+        ? { status: 200, body: view(item) }
+        : { status: 403, body: { error: 'denied' } }
     if (req.method === 'PATCH' && item !== undefined) {
       if (!mayWrite(who, item)) return { status: 403, body: { error: 'denied' } }
       item.archived = (JSON.parse(raw) as { archived: boolean }).archived
@@ -115,7 +128,11 @@ async function serve(variant: Variant): Promise<Loopback> {
   const { port } = server.address() as AddressInfo
   return {
     origin: `http://127.0.0.1:${port}`,
-    close: () => new Promise<void>((r, j) => server.close(e => (e ? j(e) : r()))),
+    close: () =>
+      new Promise<void>((r, j) => {
+        server.closeAllConnections()
+        server.close(e => (e ? j(e) : r()))
+      }),
   }
 }
 
@@ -224,15 +241,45 @@ async function settleRound(variant: Variant, shape: ProbeShape) {
       return ex
     }
     const idOf = (ex: RecordedProveExchange) => String((ex.responseJson as { id: unknown }).id)
-    const ownItem = idOf(await send({ id: 'peer-item', who: 'outsider', method: 'POST', path: '/api/items', json: {} }))
-    const viewerParent = idOf(await send({ id: 'parent', who: 'viewer', method: 'POST', path: '/api/parents', json: {} }))
-    const outsiderParent = idOf(await send({ id: 'peer-parent', who: 'outsider', method: 'POST', path: '/api/parents', json: {} }))
-    const create = await send({ id: 'create', who: 'owner', method: 'POST', path: '/api/items', json: {}, role: 'victimSetup' })
+    const ownItem = idOf(
+      await send({
+        id: 'peer-item',
+        who: 'outsider',
+        method: 'POST',
+        path: '/api/items',
+        json: {},
+      }),
+    )
+    const viewerParent = idOf(
+      await send({ id: 'parent', who: 'viewer', method: 'POST', path: '/api/parents', json: {} }),
+    )
+    const outsiderParent = idOf(
+      await send({
+        id: 'peer-parent',
+        who: 'outsider',
+        method: 'POST',
+        path: '/api/parents',
+        json: {},
+      }),
+    )
+    const create = await send({
+      id: 'create',
+      who: 'owner',
+      method: 'POST',
+      path: '/api/items',
+      json: {},
+      role: 'victimSetup',
+    })
     const item = `/api/items/${idOf(create)}`
     const write = (who: string, target: string, own: string, parent: string): Omit<Send, 'id'> =>
       shape === 'path'
         ? { who, method: 'PATCH', path: target, json: { archived: true } }
-        : { who, method: 'PUT', path: `/api/parents/${parent}`, form: `children%5B${own}%5D%5Barchived%5D=true` }
+        : {
+            who,
+            method: 'PUT',
+            path: `/api/parents/${parent}`,
+            form: `children%5B${own}%5D%5Barchived%5D=true`,
+          }
     const probeWrite = (who: string) => write(who, item, idOf(create), viewerParent)
     await send({ id: 'before', who: 'owner', method: 'GET', path: item, role: 'beforeRead' })
     await send({ id: 'anon', ...probeWrite('anonymous'), role: 'anon' })
@@ -241,7 +288,10 @@ async function settleRound(variant: Variant, shape: ProbeShape) {
     await send({ id: 'twin', who: 'viewer', method: 'GET', path: item })
     const probe = await send({ id: 'probe', ...probeWrite('viewer'), role: 'probe' })
     await send({ id: 'after', who: 'owner', method: 'GET', path: item })
-    await send({ id: 'zz-own-outsider', ...write('outsider', `/api/items/${ownItem}`, ownItem, outsiderParent) })
+    await send({
+      id: 'zz-own-outsider',
+      ...write('outsider', `/api/items/${ownItem}`, ownItem, outsiderParent),
+    })
     const state = {
       ...newRoundExecLedgers(),
       exchanges: out,
@@ -314,7 +364,11 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
     personaMap: new Map(personas.map(p => [p.id, p])),
     dbSnapshots: {
       kind: 'bound',
-      capture: async () => ({ catalogDigest: '', tables: [], capture: { kind: 'refused', reason: 'test' } }),
+      capture: async () => ({
+        catalogDigest: '',
+        tables: [],
+        capture: { kind: 'refused', reason: 'test' },
+      }),
     },
   })
   const state = {
@@ -364,7 +418,10 @@ describe('DJ-BHW S3 DB row-diff bracket targeting (kernel probeAddressSlot parit
   })
 
   test('paired TP: a path-addressed write brackets principal_b row', async () => {
-    assert.equal(await bracketTarget(await hopOf('PATCH', `/api/records/${OWNER_PK}`, { state: 'archived' })), OWNER_PK)
+    assert.equal(
+      await bracketTarget(await hopOf('PATCH', `/api/records/${OWNER_PK}`, { state: 'archived' })),
+      OWNER_PK,
+    )
   })
 
   test('clean twin 1: a small-int lookup echo addresses no row', async () => {

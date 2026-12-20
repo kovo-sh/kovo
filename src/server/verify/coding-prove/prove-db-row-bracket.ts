@@ -152,7 +152,8 @@ function hopRequestValues(
     ],
   })
   const [fact] = graph.exchanges
-  const arm = fact === undefined ? null : projectFactEvidence([fact], sealLiveEvidenceView)?.arm(fact)
+  const arm =
+    fact === undefined ? null : projectFactEvidence([fact], sealLiveEvidenceView)?.arm(fact)
   return arm === null || arm === undefined ? null : probeRequestValues(arm)
 }
 
@@ -166,10 +167,7 @@ function hopRequestValues(
  */
 function bracketTargetOf(
   targets: readonly DbRowTarget[],
-  hop: Pick<
-    PreProbeHop,
-    'persona' | 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'
-  >,
+  hop: Pick<PreProbeHop, 'persona' | 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
 ): DbRowTarget | null {
   const values = hopRequestValues(hop)
   if (values === null) return null
