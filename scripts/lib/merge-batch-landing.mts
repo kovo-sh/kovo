@@ -114,7 +114,6 @@ export function mergeGateCmd(env: NodeJS.ProcessEnv = process.env): string {
   return env.KOVO_MERGE_BATCH_GATE_CMD || DEFAULT_GATE_CMD
 }
 
-
 /**
  * Env overlay for every merge-train git write (preflight worktree merge, buildTip commits, notes, landing checks):
  * the train git env (`trainGitEnv`, rerere off) plus commit identity — the merge-batch fallback identity only when
