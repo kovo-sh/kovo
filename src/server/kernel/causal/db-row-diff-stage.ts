@@ -400,7 +400,10 @@ function markerCredit(
 function ownerRowsMoved(pre: IndexedSnapshot, post: IndexedSnapshot, owner: Owner): boolean {
   const owners = (r: IndexedRow): boolean => {
     const o = r.row.owner
-    return o.kind === 'owned' && (norm(o.principal) === owner.principal || norm(o.tenant) === owner.tenant)
+    return (
+      o.kind === 'owned' &&
+      (norm(o.principal) === owner.principal || norm(o.tenant) === owner.tenant)
+    )
   }
   for (const [key, r] of [...pre.rows, ...post.rows]) {
     if (!owners(r)) continue

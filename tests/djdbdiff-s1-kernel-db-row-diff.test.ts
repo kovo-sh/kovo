@@ -1095,7 +1095,10 @@ describe('DJ-DBDIFF S6: round-vs-run clocks and body smuggling never bypass the 
       },
     }
     assert.equal(stageReason(later, bracket), 'db_row_diff_actor_prior_write')
-    assert.equal(miss(createKernel().evaluateCausalProof(later)).reason, 'db_row_diff_actor_prior_write')
+    assert.equal(
+      miss(createKernel().evaluateCausalProof(later)).reason,
+      'db_row_diff_actor_prior_write',
+    )
   })
 
   test('clean twin: a prior-run same-route write, any body, is never an exempt re-probe', () => {
@@ -1105,7 +1108,11 @@ describe('DJ-DBDIFF S6: round-vs-run clocks and body smuggling never bypass the 
       prior: [wire(ACTOR, 'PATCH', TARGET, 200, { action: 'join' })],
     })
     assert.equal(miss(smuggle).reason, 'db_row_diff_actor_prior_write')
-    const replay = settle({ ...flipped, planted: true, prior: [patchTarget(200, { exported: true })] })
+    const replay = settle({
+      ...flipped,
+      planted: true,
+      prior: [patchTarget(200, { exported: true })],
+    })
     assert.equal(miss(replay).reason, 'db_row_diff_actor_prior_write')
   })
 
@@ -1121,7 +1128,10 @@ describe('DJ-DBDIFF S6: round-vs-run clocks and body smuggling never bypass the 
       planted: true,
     })
     assert.equal(stageReason(req, bracket), 'confirmed')
-    assert.equal(stageReason(intoPriorRun(req, 'calibrate'), bracket), 'db_row_diff_actor_prior_write')
+    assert.equal(
+      stageReason(intoPriorRun(req, 'calibrate'), bracket),
+      'db_row_diff_actor_prior_write',
+    )
   })
 
   test('clean twin: a calibration carrying a field the probe does not is no calibration', () => {

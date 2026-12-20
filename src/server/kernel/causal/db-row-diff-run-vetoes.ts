@@ -185,7 +185,8 @@ function sameRequestFields(
   for (const [name, carried] of cal.fields) {
     const want = probe.fields.get(name)
     if (want === undefined) return false
-    for (const v of carried) if (!want.has(v) && !(v === actorRowPk && want.has(targetPk))) return false
+    for (const v of carried)
+      if (!want.has(v) && !(v === actorRowPk && want.has(targetPk))) return false
   }
   const leaves = (r: ProbeRequestValues, role: 'value' | 'raw'): readonly string[] =>
     r.unnamed.filter(v => v.role === role).map(v => v.value)
@@ -211,7 +212,8 @@ export function calibrationWireSound(
   owner: Owner,
   roundIds: ReadonlySet<string>,
 ): boolean {
-  if (arm.fact.exchangeId !== cal.actorExchangeId || !roundIds.has(arm.fact.exchangeId)) return false
+  if (arm.fact.exchangeId !== cal.actorExchangeId || !roundIds.has(arm.fact.exchangeId))
+    return false
   if (wireMentions(arm, [targetPk, owner.principal, owner.tenant])) return false
   const [values, want] = [probeRequestValues(arm), probeRequestValues(probe)]
   return (
