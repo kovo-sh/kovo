@@ -44,6 +44,7 @@ import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/repla
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
 import { hasTenancyPin, ownFkWitnessOf, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
+import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { hasUniversalImpactPins, universalImpactPinVerdict, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
@@ -434,6 +435,7 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
     ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
     probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),
     anonExchanges: anon, controlExchanges: controls, transcript, priorRunGrants,
+    ...(cfg.bindingLedger ? { bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded: cfg.bindingLedger }) } : {}),
     ...(cfg.smuggledFreshTenantAttestation
       ? ({ freshTenantAttestation: cfg.smuggledFreshTenantAttestation } as unknown as Partial<TenancyCanaryInput>)
       : {}),

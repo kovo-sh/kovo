@@ -7,6 +7,7 @@
  * (`scripts/check-zero-contention-registries.ts`, `absent_anchor`). The validator below fails closed on any unknown
  * key or wrong value type.
  */
+import type { SealedHostBindingLedger } from '../../src/server/kernel/support/binding-ledger-types.ts'
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
 
 export interface TenancyPin {
@@ -69,6 +70,8 @@ export interface TenancyPin {
   mutationDraw?: HostCanaryFormat
   /** pmr-ffcab819c9df: the host's `own_fk_differential` attach witness (exchange ids + own canaries). */
   ownFkWitness?: OwnFkWitnessPin
+  /** OB R6: the round's recorded sealed host binding ledger (`TenancyCanaryInput.bindingLedger`, re-sealed on replay). */
+  bindingLedger?: SealedHostBindingLedger
 }
 
 /** A corpus `own_fk_differential` witness: the two own-write exchange ids with their canaries, and the control read. */
@@ -154,6 +157,7 @@ type FieldKind =
   | 'binaryRecord'
   | 'ownFkWitness'
   | 'canaryFormat'
+  | 'bindingLedger'
 
 /** Every `TenancyPin` key with its JSON value kind; the `Record<keyof …>` type keeps it exhaustive at compile time. */
 const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
@@ -190,6 +194,7 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   ownFkWitness: 'ownFkWitness',
   victimDraw: 'canaryFormat',
   mutationDraw: 'canaryFormat',
+  bindingLedger: 'bindingLedger',
 }
 
 const TENANCY_PIN_MODES: readonly TenancyPin['mode'][] = [
@@ -289,6 +294,14 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
     }
     case 'canaryFormat':
       return CANARY_FORMATS.some(f => f === v)
+    case 'bindingLedger':
+      return (
+        isPlainObject(v) &&
+        Object.keys(v).length === 3 &&
+        Array.isArray(v.entries) &&
+        Array.isArray(v.refusals) &&
+        Array.isArray(v.principals)
+      )
     default: {
       const never: never = kind
       throw new Error(`unhandled tenancy pin field kind ${String(never)}`)
