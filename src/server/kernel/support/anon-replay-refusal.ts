@@ -12,8 +12,8 @@
  *     (broker jar provenance: minted on a guest-only request of the host's round control / closure jar, never on a
  *     persona hop, `hostPersonaBinding: unbound`) is `guest_bound`. Its header plane may carry the guest `cookie` (plus
  *     non-credential shaping headers); any other credential header name, attested or on the wire, stays `credentialed`. It credits ONLY an auth-shaped refusal (wire `401`
- *     or a login bounce): a guest session `2xx` / `403` / `404` is `not_refused`. Every success-direction reading keeps
- *     the strict credential-free identity ({@link isCredentialFreeAnon}).
+ *     or a login bounce): a guest session `2xx` / `403` / `404` is `not_refused`. Every success-direction reading and the
+ *     `unauthenticated` header-provenance scope keep the strict credential-free identity ({@link isCredentialFreeAnon}).
  *   - Refusal: an exact status reading of the caller's {@link AnonRefusalScope}; denied / not-found is the canonical
  *     exchange reading (`canonical-refusal.ts`): a REST `2xx` on a state-changing arm is never a refusal, a typed
  *     structured denial on one is only when nothing committed (a GraphQL partial-data result whose sibling root
@@ -56,7 +56,9 @@ export interface AnonReplayArm {
 /**
  * Which refusal the caller credits:
  *  - `auth_denied`: wire `401` / `403`, or a typed structured auth denial;
- *  - `unauthenticated`: wire `401` only (the server attests the request carried no accepted credential);
+ *  - `unauthenticated`: wire `401` on a strictly credential-free arm ({@link isCredentialFreeAnon}): the server attests
+ *    the request's own header pairs carried no accepted credential (a header-provenance witness). A `guest_bound` arm
+ *    is `not_credential_free` here: its guest session cookie, not the headers, may have decided the `401`;
  *  - `denied_or_not_found`: `auth_denied`, wire / typed not-found, or a code-basis semantic denial that is non-`2xx`
  *    or a non-substantive read;
  *  - `write_protected`: wire `401`, or `403` only when neither replay nor probe carries a browser-ambient / anti-forgery
@@ -236,6 +238,7 @@ export function anonReplayRefusal(
     case 'auth_denied':
       return isAuthDenied(f) && isRefusedExchange(f) ? STATUS : gap('not_refused')
     case 'unauthenticated':
+      if (id !== 'credential_free') return gap('not_credential_free')
       return foldStatus(f.status).kind === 'unauthenticated' ? STATUS : gap('not_refused')
     case 'denied_or_not_found':
       return deniedOrNotFound(f) ? STATUS : gap('not_refused')
