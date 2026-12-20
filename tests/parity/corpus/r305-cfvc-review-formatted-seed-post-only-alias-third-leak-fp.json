@@ -179,6 +179,17 @@
       "owner_read": "fp-org-a",
       "prb": "fp-org-b",
       "third_post": "fp-org-c"
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_c_owner": [
+        "org_c_owner"
+      ]
     }
   }
 }

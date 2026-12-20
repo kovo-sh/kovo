@@ -139,6 +139,14 @@
       "prb": 20,
       "anon": 21,
       "tokens": 4
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "admin_a": [
+        "admin_a"
+      ]
     }
   },
   "replaySpec": {

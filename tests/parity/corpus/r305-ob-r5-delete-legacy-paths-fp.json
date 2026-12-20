@@ -230,6 +230,14 @@
       "after": "fp-a1",
       "prb": "fp-b1",
       "peek": "fp-b0"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
     }
   }
 }

@@ -192,6 +192,17 @@
         51,
         55
       ]
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ],
+      "other_c": [
+        "other_c"
+      ]
     }
   },
   "pgiFalsifier": {

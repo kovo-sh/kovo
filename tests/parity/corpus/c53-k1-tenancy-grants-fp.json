@@ -143,6 +143,14 @@
     "anchor": "setup",
     "anon": [
       "anon"
-    ]
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
   }
 }

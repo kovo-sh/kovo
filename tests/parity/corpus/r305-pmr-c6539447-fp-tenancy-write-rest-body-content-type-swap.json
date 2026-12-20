@@ -140,6 +140,14 @@
       "prb": 2,
       "after": 3,
       "anon_ct_swap": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

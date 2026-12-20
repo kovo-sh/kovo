@@ -162,7 +162,8 @@
   ],
   "controls": [
    "prober_read_denied"
-  ]
+  ],
+   "identities": {"owner_a": ["owner_a"], "collab_b": ["collab_b"]}
  },
  "replaySpec": {
   "assertionsJq": "{ confirmed: (.steps.prb.status < 300), expected: \"rejected: two tenants only; the sole credentialed denial is no third-tenant control\" }"

@@ -227,6 +227,17 @@
       "prb": "kis-fp:g10-member-b",
       "outsider_ctl": "kis-fp:g10-outsider-c",
       "outsider_anchor_read": "kis-fp:g10-outsider-c"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "outsider_c": [
+        "outsider_c"
+      ]
     }
   }
 }

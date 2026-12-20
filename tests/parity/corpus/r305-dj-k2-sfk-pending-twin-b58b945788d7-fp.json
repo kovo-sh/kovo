@@ -268,6 +268,14 @@
         }
       ],
       "controlAfterRead": "control_after"
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
     }
   },
   "replaySpec": {

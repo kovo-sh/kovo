@@ -168,6 +168,17 @@
       "anon": 21,
       "role_read": 4,
       "prober_write": 10
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "admin_a": [
+        "admin_a"
+      ],
+      "admin_c": [
+        "admin_c"
+      ]
     }
   },
   "replaySpec": {

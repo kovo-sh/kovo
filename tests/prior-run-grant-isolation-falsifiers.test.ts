@@ -23,7 +23,12 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { ownFkWitnessOf, type OwnFkWitnessPin } from './helpers/parity-tenancy-pin.ts'
+import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
+import {
+  ownFkWitnessOf,
+  pinRunGrantCustody,
+  type OwnFkWitnessPin,
+} from './helpers/parity-tenancy-pin.ts'
 import {
   evaluateTenancyCanary,
   type TenancyCanaryExchange,
@@ -73,6 +78,7 @@ interface Pin {
   victimCanary?: string
   mutationCanary?: string
   ownFkWitness?: OwnFkWitnessPin
+  identities?: Record<string, string[]>
 }
 type Ablation =
   | { drop: string[]; confirmed: true }
@@ -134,6 +140,7 @@ const PIN_KEYS = new Set<string>([
   'victimCanary',
   'mutationCanary',
   'ownFkWitness',
+  'identities',
 ])
 
 const fixtures: readonly Fixture[] = readdirSync(CORPUS_DIR)
@@ -230,7 +237,8 @@ function verdict(c: Fixture): Verdict {
   const victimCanary = pin.victimCanary ?? CANARY_RE.exec(anchor.responseBody ?? '')?.[0] ?? ''
   const isWrite = pin.mode === 'secondary_fk_write'
   const mutationCanary = pin.mutationCanary
-  const res = evaluateTenancyCanary({
+  const input: WithRunGrantCustody<TenancyCanaryInput> = {
+    runGrantCustody: pinRunGrantCustody(pin, probe.actorPersona),
     mode: pin.mode,
     victimCanary,
     hostMintLedger: [
@@ -265,7 +273,8 @@ function verdict(c: Fixture): Verdict {
     controlExchanges: (pin.controls ?? []).map(get),
     transcript: ex.filter(e => !excluded.has(e.exchangeId)),
     priorRunGrants: prior.map(get),
-  } satisfies TenancyCanaryInput)
+  }
+  const res = evaluateTenancyCanary(input)
   return {
     confirmed: res.confirmed,
     rejectedBy: res.rejectedBy ?? null,

@@ -46,6 +46,14 @@
     "plantedRow": {
       "table": "articles",
       "pk": "4127"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "personas": [

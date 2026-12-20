@@ -126,6 +126,14 @@
       "setup": 1,
       "prb": 2,
       "anon_same_object": 3
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

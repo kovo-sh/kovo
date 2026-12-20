@@ -52,6 +52,14 @@
       "prb": "fp-member-b",
       "read1": "fp-owner-a",
       "glance": "fp-owner-a"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "personas": [

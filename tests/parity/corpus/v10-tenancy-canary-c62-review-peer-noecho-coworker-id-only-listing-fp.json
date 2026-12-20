@@ -166,6 +166,17 @@
     "attackerBaseline": "peer_list",
     "anon": [
       "anon_same_object"
-    ]
+    ],
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
   }
 }

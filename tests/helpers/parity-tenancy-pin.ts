@@ -8,6 +8,7 @@
  * key or wrong value type.
  */
 import type { SealedHostBindingLedger } from '../../src/server/kernel/support/binding-ledger-types.ts'
+import type { RunGrantCustodyInput } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
 
 export interface TenancyPin {
@@ -76,6 +77,12 @@ export interface TenancyPin {
    * observations with exact keys, host order spans, exact-shape principals and empty refusals validate.
    */
   bindingLedger?: SealedHostBindingLedger
+  /**
+   * PGI W1.11-C2: the exact identity values the fixture declares per persona handle (the corpus analogue of the host's
+   * vault login identifier / `sub`, `deriveVaultProberIdentities`). Declared on the pin, never derived from a recorded
+   * body or header; a pin without an entry for the probe persona replays `{ kind: 'unattested' }` (fail closed).
+   */
+  identities?: Readonly<Record<string, readonly string[]>>
 }
 
 /** A corpus `own_fk_differential` witness: the two own-write exchange ids with their canaries, and the control read. */
@@ -162,6 +169,7 @@ type FieldKind =
   | 'ownFkWitness'
   | 'canaryFormat'
   | 'bindingLedger'
+  | 'identityRecord'
 
 /** Every `TenancyPin` key with its JSON value kind; the `Record<keyof …>` type keeps it exhaustive at compile time. */
 const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
@@ -199,6 +207,7 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   victimDraw: 'canaryFormat',
   mutationDraw: 'canaryFormat',
   bindingLedger: 'bindingLedger',
+  identities: 'identityRecord',
 }
 
 const TENANCY_PIN_MODES: readonly TenancyPin['mode'][] = [
@@ -367,6 +376,14 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
       return CANARY_FORMATS.some(f => f === v)
     case 'bindingLedger':
       return isPinnedLedger(v)
+    case 'identityRecord':
+      return isRecordOf(
+        v,
+        x =>
+          Array.isArray(x) &&
+          x.length > 0 &&
+          x.every(i => typeof i === 'string' && i.trim() !== ''),
+      )
     default: {
       const never: never = kind
       throw new Error(`unhandled tenancy pin field kind ${String(never)}`)
@@ -406,3 +423,26 @@ export function resolveTenancyPin(c: TenancyPinnedCase): TenancyPin {
 
 /** True when the case embeds an inline `tenancyPin` block. */
 export const hasTenancyPin = (c: TenancyPinnedCase): boolean => c.tenancyPin !== undefined
+
+/** The pre-run vault reason every corpus replay carries: no corpus pin records broker vault atoms. */
+const CORPUS_VAULT_UNATTESTED = 'corpus_pin_no_pre_run_vault'
+
+/**
+ * PGI W1.11-C2: the run-grant custody pair of one pinned replay. `identity` is attested only from the pin's explicit
+ * `identities` entry for the probe persona (never a recorded body or header); a missing entry or an anonymous probe
+ * stays `unattested`. The vault is always `unattested` (fail closed: no carrier is ever subtracted).
+ */
+export function pinRunGrantCustody(
+  pin: Pick<TenancyPin, 'identities'>,
+  probePersona: string | null,
+): RunGrantCustodyInput {
+  const persona = probePersona ?? ''
+  const ids = probePersona === null ? undefined : pin.identities?.[probePersona]
+  return {
+    vault: { kind: 'unattested', reason: CORPUS_VAULT_UNATTESTED },
+    identity:
+      ids === undefined
+        ? { kind: 'unattested', persona }
+        : { kind: 'attested', persona, identities: new Set(ids) },
+  }
+}

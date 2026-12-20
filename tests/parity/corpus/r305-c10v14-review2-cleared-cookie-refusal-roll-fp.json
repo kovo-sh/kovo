@@ -166,6 +166,14 @@
       "owner_inv": 1,
       "member_clear": 2,
       "member_join": 3
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

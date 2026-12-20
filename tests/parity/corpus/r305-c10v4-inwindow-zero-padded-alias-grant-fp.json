@@ -141,6 +141,14 @@
     "anchor": "setup",
     "anon": [
       "denied"
-    ]
+    ],
+    "identities": {
+      "principal_a": [
+        "principal_a"
+      ],
+      "principal_b": [
+        "principal_b"
+      ]
+    }
   }
 }

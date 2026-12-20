@@ -200,6 +200,17 @@
     ],
     "controls": [
       "peer_denied"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "invitee_u": [
+        "invitee_u"
+      ],
+      "peer_u": [
+        "peer_u"
+      ]
+    }
   }
 }

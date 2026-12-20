@@ -197,6 +197,20 @@
       "owner_invites",
       "admin_join",
       "member_c_delegate"
-    ]
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ],
+      "admin_c": [
+        "admin_c"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
   }
 }

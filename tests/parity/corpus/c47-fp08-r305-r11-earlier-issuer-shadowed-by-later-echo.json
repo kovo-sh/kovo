@@ -188,6 +188,14 @@
       "owner_list": 5,
       "prb": 6,
       "anon": 7
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

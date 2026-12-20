@@ -140,6 +140,17 @@
     ],
     "controls": [
       "third"
-    ]
+    ],
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ],
+      "principal_c": [
+        "principal_c"
+      ]
+    }
   }
 }

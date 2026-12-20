@@ -187,6 +187,17 @@
       "setup": "fp-b0",
       "follow": "fp-b0",
       "readback": "fp-b0"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ],
+      "member_c": [
+        "member_c"
+      ]
     }
   }
 }

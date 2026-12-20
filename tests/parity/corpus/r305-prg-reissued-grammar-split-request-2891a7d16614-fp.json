@@ -13,6 +13,14 @@
       "follow": "fp-a1",
       "readback": "fp-a2",
       "member_submit": "fp-b0"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "description": "Clean twin of r305-tenancy-html-prg-reissued-id-fp: the cross-tenant member's own `POST /boards/open` that the server redirects to the same `/boards/99/` carries a request header whose value decodes to the id only under some escape grammars (percent escapes beside a script `\\\\x41` escape: the mixed and HTML-attribute grammars read `99\\\\x41`, the script grammar reads `99A`). Single-mint custody (`extractPrgRedirectId`) vetoes when another exchange's `Location` names the id while its request does not; that absence rejects, so the request is read under the credit reading (raw, or every grammar shows it). A grammar-dependent spelling never hides the re-issue, and the oracle rejects with `victim_object_binding_missing` (R3-05 post-merge review of R305-P0-388997FA2BF6).",

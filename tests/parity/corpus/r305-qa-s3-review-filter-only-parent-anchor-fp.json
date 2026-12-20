@@ -167,7 +167,15 @@
       "anon_same_object"
     ],
     "victimCanary": "kovo_tc_5d1e9a7c3b2f4e6a8c0d2b4f6e8a1c3d",
-    "mintedIn": "mint"
+    "mintedIn": "mint",
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "owner_b": [
+        "owner_b"
+      ]
+    }
   },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 200 and (.steps.after.json.data | length) == 0), expected: \"confirmed\" }"

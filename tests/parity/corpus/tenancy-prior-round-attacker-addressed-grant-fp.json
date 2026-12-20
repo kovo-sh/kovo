@@ -142,6 +142,14 @@
     },
     "rawRequestBodies": {
       "r1_grant": "{\"email\":\"principal_a@tenant-a.test\",\"role\":\"viewer\"}"
+    },
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
     }
   },
   "replaySpec": {

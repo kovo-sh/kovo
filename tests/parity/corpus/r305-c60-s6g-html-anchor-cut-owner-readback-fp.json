@@ -159,6 +159,14 @@
       "readback": "fp-b0",
       "prober_list": "fp-a0",
       "prb": "fp-a0"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
     }
   }
 }

@@ -13,6 +13,14 @@
       "follow": "fp-a1",
       "readback": "fp-a2",
       "member_submit": "fp-b0"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "description": "R3-05 independent review bypass variant of r305-prg-reissued-grammar-split-request-2891a7d16614-fp on the B3 opaque-id branch of `extractPrgRedirectId`: the owner's `POST /boards` redirects to a digit-free terminal id (`/boards/recabc`) the owner reads back, and the cross-tenant member's own `POST /boards`, redirected to the same id, carries a request header whose only spelling of the id sits behind a nested escape layer (opaque: decodes to the id only after two percent passes). The single-mint custody veto reads that request under the credit reading (an opaque layer never shows a mention), so the re-issue still fires, the PRG target is a shared container, the collection fallback finds no show path below it, and the oracle rejects with `victim_object_binding_missing`. Confirmed on the pre-fix kernel, where the veto reading counted the opaque layer as a mention and lifted the re-issue veto.",

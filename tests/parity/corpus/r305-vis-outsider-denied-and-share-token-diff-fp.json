@@ -204,6 +204,17 @@
       "outsider",
       "self",
       "post_self"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
   }
 }

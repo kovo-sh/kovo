@@ -210,6 +210,17 @@
     ],
     "controls": [
       "peer_denied"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "peer_c": [
+        "peer_c"
+      ]
+    }
   }
 }

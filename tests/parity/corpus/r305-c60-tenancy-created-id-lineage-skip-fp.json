@@ -256,6 +256,14 @@
       "prober_list": 7,
       "prb": 8,
       "anon_same_object": 9
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
     }
   }
 }

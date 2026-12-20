@@ -132,6 +132,14 @@
       "attacker_list": 2,
       "prb": 3,
       "anon": 4
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
     }
   }
 }

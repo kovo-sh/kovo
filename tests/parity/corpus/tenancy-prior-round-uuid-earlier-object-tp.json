@@ -159,6 +159,14 @@
     },
     "rawRequestBodies": {
       "r1_create": "{\"title\":\"quarterly\"}"
+    },
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
     }
   },
   "replaySpec": {

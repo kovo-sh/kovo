@@ -56,6 +56,14 @@
       "before": "fp-peer_a",
       "prb": "fp-peer_b",
       "after": "fp-peer_a"
+    },
+    "identities": {
+      "peer_a": [
+        "peer_a"
+      ],
+      "peer_b": [
+        "peer_b"
+      ]
     }
   },
   "personas": [

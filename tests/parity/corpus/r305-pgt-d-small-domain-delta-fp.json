@@ -49,7 +49,18 @@
     ],
     "controls": [
       "outsider_served"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "actor_b": [
+        "actor_b"
+      ],
+      "peer_c": [
+        "peer_c"
+      ]
+    }
   },
   "personas": [
     {

@@ -144,6 +144,14 @@
     "priorRunGrants": [
       "explore_owner_ws",
       "explore_prober_ws"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
   }
 }

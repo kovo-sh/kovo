@@ -172,6 +172,14 @@
       "redeem": 4,
       "prb": 5,
       "anon": 6
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

@@ -66,6 +66,14 @@
           "body": "kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92"
         }
       ]
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "personas": [

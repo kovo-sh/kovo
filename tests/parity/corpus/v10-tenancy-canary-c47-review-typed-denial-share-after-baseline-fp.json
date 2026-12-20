@@ -153,6 +153,14 @@
       "owner_share": 3,
       "prb": 4,
       "anon": 5
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
     }
   }
 }

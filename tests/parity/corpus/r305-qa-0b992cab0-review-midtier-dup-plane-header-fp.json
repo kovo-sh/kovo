@@ -215,6 +215,14 @@
     "attackerBaseline": "peer_list",
     "anon": [
       "anon_same_object"
-    ]
+    ],
+    "identities": {
+      "editor_a": [
+        "editor_a"
+      ],
+      "editor_b": [
+        "editor_b"
+      ]
+    }
   }
 }

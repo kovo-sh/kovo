@@ -131,6 +131,14 @@
     ],
     "priorRunGrants": [
       "sibling_members_page"
-    ]
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
   }
 }

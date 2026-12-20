@@ -131,6 +131,14 @@
       "setup": "fp-a0",
       "readback": "fp-b0",
       "prb": "fp-b0"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

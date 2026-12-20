@@ -150,6 +150,14 @@
       "attacker_list": 3,
       "prb": 4,
       "anon": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

@@ -158,6 +158,14 @@
     "anon": [
       "anon_same_object_404",
       "anon_other_vhost_401"
-    ]
+    ],
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
   }
 }

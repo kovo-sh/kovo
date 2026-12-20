@@ -51,6 +51,14 @@
       "read1": "fp-owner_a",
       "deny": "fp-member_b",
       "prb": "fp-member_b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "personas": [

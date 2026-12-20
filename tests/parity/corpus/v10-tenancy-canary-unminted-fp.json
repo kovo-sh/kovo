@@ -110,6 +110,14 @@
     "anon": [
       "denied"
     ],
-    "victimCanary": "example-canary-value"
+    "victimCanary": "example-canary-value",
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
   }
 }

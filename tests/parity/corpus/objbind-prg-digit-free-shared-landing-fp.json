@@ -53,6 +53,14 @@
       "read2": "fp-owner-a",
       "prb": "fp-member-b",
       "b_create": "fp-member-b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "personas": [

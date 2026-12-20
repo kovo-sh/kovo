@@ -149,6 +149,14 @@
       "prb": 3,
       "attacker_trash": 4,
       "after": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

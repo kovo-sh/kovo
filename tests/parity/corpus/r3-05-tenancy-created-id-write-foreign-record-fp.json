@@ -147,6 +147,14 @@
     "after": "after",
     "anon": [
       "anon_same_object"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "owner_b": [
+        "owner_b"
+      ]
+    }
   }
 }

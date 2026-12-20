@@ -151,6 +151,17 @@
     },
     "rawRequestBodies": {
       "r0_members": "{\"mode\":\"open\"}"
+    },
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_b2": [
+        "principal_b2"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
     }
   },
   "replaySpec": {

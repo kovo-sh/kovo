@@ -249,6 +249,17 @@
       "prb": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
       "post_anon": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
       "post_self": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
     }
   }
 }

@@ -166,6 +166,14 @@
     ],
     "priorRunGrants": [
       "explore_anon_share"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
   }
 }

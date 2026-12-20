@@ -140,6 +140,14 @@
       "after": 3,
       "anon": 4
     },
-    "mutationDraw": "uuid"
+    "mutationDraw": "uuid",
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
+    }
   }
 }

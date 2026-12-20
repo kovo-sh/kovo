@@ -6,11 +6,17 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { WithRunGrantCustody } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../../src/server/kernel/support/tenancy-types.ts'
-import { ownFkWitnessOf, resolveTenancyPin, type TenancyPin } from './parity-tenancy-pin.ts'
+import {
+  ownFkWitnessOf,
+  pinRunGrantCustody,
+  resolveTenancyPin,
+  type TenancyPin,
+} from './parity-tenancy-pin.ts'
 
 export const CORPUS_ORIGIN = 'http://127.0.0.1:4410'
 const CORPUS_DIR = join(import.meta.dirname, '..', 'parity', 'corpus')
@@ -113,7 +119,11 @@ function toExchange(
 }
 
 /** The tenancy-canary kernel input a pinned capsule feeds (a faithful port of `kernel-parity-pin` `tenancyVerdict`). */
-export function corpusTenancyInput(c: PinnedCorpusCase): TenancyCanaryInput {
+/**
+ * The pinned kernel input, widened with the pin's run-grant custody (`pinRunGrantCustody`: the pin's explicit per-persona
+ * `identities`, else `unattested`).
+ */
+export function corpusTenancyInput(c: PinnedCorpusCase): WithRunGrantCustody<TenancyCanaryInput> {
   const pin = resolveTenancyPin(c)
   const exchanges = c.exchanges.map((ex, i) => toExchange(c, pin, ex, i))
   const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
@@ -242,6 +252,7 @@ export function corpusTenancyInput(c: PinnedCorpusCase): TenancyCanaryInput {
     transcript,
     priorRunGrants,
     ...(pin.bindingLedger ? { bindingLedger: pin.bindingLedger } : {}),
+    runGrantCustody: pinRunGrantCustody(pin, probe.actorPersona),
     ...(pin.smuggledFreshTenantAttestation
       ? ({
           freshTenantAttestation: pin.smuggledFreshTenantAttestation,

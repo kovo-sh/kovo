@@ -127,6 +127,14 @@
       "1b3f9a52-997e-46a8-a654-0aa4f02b5666": [
         "cookie"
       ]
+    },
+    "identities": {
+      "root": [
+        "root"
+      ],
+      "principal_b": [
+        "principal_b"
+      ]
     }
   },
   "personas": [

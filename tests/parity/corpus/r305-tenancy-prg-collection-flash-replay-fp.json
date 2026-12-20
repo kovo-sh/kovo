@@ -155,6 +155,17 @@
       "setup": "fp-b0",
       "flash": "fp-b0",
       "again": "fp-b0"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ],
+      "member_c": [
+        "member_c"
+      ]
     }
   }
 }

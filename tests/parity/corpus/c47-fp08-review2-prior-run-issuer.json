@@ -127,6 +127,14 @@
     ],
     "priorRunGrants": [
       "explore_owner_read"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
   }
 }

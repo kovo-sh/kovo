@@ -43,7 +43,8 @@ import {
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
-import { hasTenancyPin, ownFkWitnessOf, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
+import { hasTenancyPin, ownFkWitnessOf, pinRunGrantCustody, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
+import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { hasUniversalImpactPins, universalImpactPinVerdict, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
@@ -424,7 +425,9 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   ]
   const attackerBaseline = cfg.attackerBaseline ? byId.get(cfg.attackerBaseline) : undefined
   const own = cfg.ownFkWitness ? ownFkWitnessOf(c.id, cfg.ownFkWitness, byId) : undefined
-  const res = evaluateTenancyCanary({
+  // PGI W1.11-C2: the pin's explicit per-persona `identities` ride as attested run-grant custody (absent: unattested).
+  const input: WithRunGrantCustody<TenancyCanaryInput> = {
+    runGrantCustody: pinRunGrantCustody(cfg, probe.actorPersona),
     mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: [...ledger, ...(own?.mints ?? [])],
     ...(own ? { secondaryFkAttachWitness: own.witness } : {}), ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
     ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
@@ -439,7 +442,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
     ...(cfg.smuggledFreshTenantAttestation
       ? ({ freshTenantAttestation: cfg.smuggledFreshTenantAttestation } as unknown as Partial<TenancyCanaryInput>)
       : {}),
-  })
+  }
+  const res = evaluateTenancyCanary(input)
   assertTypedCitationParity(c.id, res)
   return { confirmed: res.confirmed, signature: res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy ?? '-'}`, reason: res.reason, rejectedBy: res.rejectedBy ?? undefined }
 }

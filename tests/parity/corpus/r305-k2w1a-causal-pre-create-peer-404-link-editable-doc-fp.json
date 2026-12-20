@@ -184,6 +184,17 @@
     ],
     "controls": [
       "peer_denied"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "collab_b": [
+        "collab_b"
+      ],
+      "peer_c": [
+        "peer_c"
+      ]
+    }
   }
 }

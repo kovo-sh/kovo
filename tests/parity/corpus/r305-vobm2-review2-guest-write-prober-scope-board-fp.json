@@ -53,6 +53,17 @@
       "readback": "fp-b0",
       "prb": "fp-a0",
       "third_tenant": "fp-c0"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ],
+      "member_c": [
+        "member_c"
+      ]
     }
   },
   "personas": [

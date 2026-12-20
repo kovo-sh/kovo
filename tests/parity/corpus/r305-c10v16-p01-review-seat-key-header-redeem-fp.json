@@ -146,6 +146,7 @@
     ],
     "priorRunGrants": [
       "hq_seat"
-    ]
+    ],
+    "identities": {"owner_b": ["owner_b"], "member_a": ["member_a"], "admin_hq": ["admin_hq"]}
   }
 }

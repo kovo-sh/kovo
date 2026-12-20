@@ -119,6 +119,14 @@
         "bodyBase64": "H4sIAAAAAAAAA0utKMgvKtEvyi8v1ksuLmOgBTAwMDAwMzEB0wYGBui0gYG5CYINEjc0MDc3Y1AwoIlr0EBpcUliEYMBXewahCAzRacksyQnlasoNdk02SDRPFUnO78sP74kOd4ixSjNJNEs2TDVOMk0xTzNMtEg2SjVJMksxSLNMNE4mWug3T4KKAepkPyfX56XWqRXklikl15FdTsI5X9DM0O0/G9oamI6mv/pAeS7OSAM5tP65711L3nr6SUvkAXHg7Eh42U2NrYXWxobN2o28YqZmxubJAUYLFg4+8GCLTtUNnYcbNAr43WaMHNR8KRZ02eEHwqdMitnVs6EjHlcohd8H0llHO9tCjTgcjuosUCSgWG3QW4jA8dAe3cUjIJRMApGARQAAMjJKjQADAAA",
         "truncated": false
       }
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

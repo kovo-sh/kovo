@@ -151,6 +151,17 @@
     },
     "rawRequestBodies": {
       "r1_edit": "{\"audience\":\"partners\"}"
+    },
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_b2": [
+        "principal_b2"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
     }
   },
   "replaySpec": {

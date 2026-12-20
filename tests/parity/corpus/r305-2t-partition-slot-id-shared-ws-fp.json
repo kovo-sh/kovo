@@ -224,7 +224,8 @@
    "swap_denied",
    "prober_read_denied",
    "owner_reverse_read_denied"
-  ]
+  ],
+   "identities": {"owner_a": ["owner_a"], "collab_b": ["collab_b"]}
  },
  "replaySpec": {
   "assertionsJq": "{ confirmed: (.steps.prb.status < 300), expected: \"rejected: two tenants in one shared workspace; read isolation and an item-unique id slot bind no tenancy, so no third-tenant control exists\" }"

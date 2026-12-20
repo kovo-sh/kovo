@@ -141,6 +141,14 @@
   },
   "tenancyPin": {
     "mode": "read",
-    "anchor": "setup"
+    "anchor": "setup",
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
   }
 }

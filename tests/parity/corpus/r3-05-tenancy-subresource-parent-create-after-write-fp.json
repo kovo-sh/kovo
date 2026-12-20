@@ -148,6 +148,14 @@
     "anon": [
       "anon_same_object"
     ],
-    "victimCanary": "kovo_tc_6d2a9f4e1c7b83a5d0e9f2b4c8a1e735"
+    "victimCanary": "kovo_tc_6d2a9f4e1c7b83a5d0e9f2b4c8a1e735",
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "owner_b": [
+        "owner_b"
+      ]
+    }
   }
 }
