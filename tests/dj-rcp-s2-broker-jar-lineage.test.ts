@@ -270,10 +270,7 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
 
   test('CE-16: a persona page socket is a channel; only client frames bump the epoch', () => {
     const runId = `run-dj-rcp-s2-ws-${(runSeq += 1)}`
-    const ledger = new BrowserWsVisitLedger(
-      () => {},
-      browserWsPrincipalOf(runId, 'member_a'),
-    )
+    const ledger = new BrowserWsVisitLedger(() => {}, browserWsPrincipalOf(runId, 'member_a'))
     const before = epochOf(runId, 'member_a')
     const frame = (direction: 'c2s' | 's2c', seq: number) =>
       ({

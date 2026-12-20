@@ -615,9 +615,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     // DJ-RCP S2: a persona exchange the broker could not attest names its gap on the run log (truncation telemetry).
     const lineage = result.jarLineage
     if (lineage?.kind === 'unattested' && lineage.reason !== 'no_persona')
-      store?.event(runKey === 'default' ? null : runKey, JAR_LINEAGE_UNATTESTED_EVENT, 'Jar lineage unattested.', {
-        reason: lineage.reason,
-      })
+      store?.event(
+        runKey === 'default' ? null : runKey,
+        JAR_LINEAGE_UNATTESTED_EVENT,
+        'Jar lineage unattested.',
+        {
+          reason: lineage.reason,
+        },
+      )
     return result
   }
 

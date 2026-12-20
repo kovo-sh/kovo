@@ -186,9 +186,15 @@ export type BrowserWsPrincipal =
   | { readonly kind: 'anonymous' }
 
 /** The page-socket principal of a visit: its persona's channel on the shared lineage registry (`runKey` as its hops'). */
-export function browserWsPrincipalOf(runKey: string, persona: string | null | undefined): BrowserWsPrincipal {
+export function browserWsPrincipalOf(
+  runKey: string,
+  persona: string | null | undefined,
+): BrowserWsPrincipal {
   if (!persona) return { kind: 'anonymous' }
-  return { kind: 'persona', openChannel: () => principalLineage.beginExternalChannel(runKey, persona) }
+  return {
+    kind: 'persona',
+    openChannel: () => principalLineage.beginExternalChannel(runKey, persona),
+  }
 }
 
 // kovo-cap: physical:BROWSER_WS_TAP_FRAME_DIGESTS — per-visit retained frame digests (surplus counted, never kept).
