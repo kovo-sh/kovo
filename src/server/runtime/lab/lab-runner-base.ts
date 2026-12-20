@@ -27,6 +27,7 @@ import {
   LAB_EXIT_LOG_BYTES,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
 import * as logSanitizer from './log-sanitizer.ts'
+import type { LogSanitizerPort } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { LAB_LABELS, assertSafeLabNamedVolumeMount } from './lab-proxy-spec.ts'
 import type { LabConfig, LabServiceSpec } from './lab-proxy-spec.ts'
@@ -607,7 +608,7 @@ type LabContainerState = z.infer<typeof labContainerStateSchema>
 async function labContainerExitLogs(
   docker: DockerRunner,
   containerName: string,
-  premask: (line: string) => string,
+  lineSanitize: (sanitizer: LogSanitizerPort) => logSanitizer.LogLineSanitize,
 ): Promise<string> {
   let raw: string, env: readonly string[]
   try {
@@ -618,7 +619,12 @@ async function labContainerExitLogs(
     return `logs unavailable: ${logsErr instanceof Error ? logsErr.message : String(logsErr)}`
   }
   const sanitizer = logSanitizer.createTargetLogSanitizer(logSanitizer.labEnvSecretSources(env))
-  const tail = logSanitizer.redactedLogTail(raw.trimEnd(), LAB_EXIT_LOG_BYTES, sanitizer, premask)
+  const tail = logSanitizer.redactedLogTail(
+    raw.trimEnd(),
+    LAB_EXIT_LOG_BYTES,
+    sanitizer,
+    lineSanitize,
+  )
   if (!tail.text) return 'logs: (empty)'
   const cut = tail.truncated
     ? `, truncated: last ${LAB_EXIT_LOG_BYTES} of ${tail.totalBytes} bytes`
@@ -683,7 +689,7 @@ export async function withLabContainerExitDiagnostics(
   const inspected = await inspectLabContainerState(docker, containerName)
   const detail =
     inspected.kind === 'state' ? describeLabContainerState(inspected.state) : inspected.detail
-  const logs = await labContainerExitLogs(docker, containerName, line => line)
+  const logs = await labContainerExitLogs(docker, containerName, logSanitizer.serverLineSanitize)
   return new Error(`${message} (lab container ${containerName}: ${detail}; ${logs})`, {
     cause: err,
   })
@@ -712,7 +718,7 @@ export async function withLabSidecarExitDiagnostics(
     const detail =
       inspected.kind === 'state' ? describeLabContainerState(inspected.state) : inspected.detail
     notes.push(
-      `(lab sidecar ${containerName}: ${detail}; ${await labContainerExitLogs(docker, containerName, logSanitizer.maskSqlLiterals)})`,
+      `(lab sidecar ${containerName}: ${detail}; ${await labContainerExitLogs(docker, containerName, logSanitizer.sqlLineSanitize)})`,
     )
   }
   if (notes.length === 0) return err instanceof Error ? err : new Error(message)

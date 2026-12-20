@@ -20,6 +20,7 @@ import { MAX_EXACT_SECRET_CHARS, type NamedSecret } from '../../redact.ts'
 import type { LogSanitizerPort } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import type { DbConnection } from './db-plant.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 
 const SANITIZER_ERROR_PLACEHOLDER = '[redacted:sanitizer_error]'
 const DSN_PLACEHOLDER = '[redacted:dsn]'
@@ -97,34 +98,59 @@ interface Span {
   readonly end: number
 }
 
-/** End (exclusive) of the quoted literal whose opening `'` is at `open`; an unterminated one ends the record. */
-function quotedEnd(sql: string, open: number, backslashEscapes: boolean): number {
-  let j = open + 1
-  while (j < sql.length) {
-    const ch = sql[j]
-    if (ch === '\\' && backslashEscapes) j += 2
-    else if (ch === "'" && sql[j + 1] === "'") j += 2
-    else if (ch === "'") return j + 1
-    else j += 1
+/** A literal left open at the end of a line: the next physical line of the same record starts inside it. */
+type OpenLiteral =
+  | { readonly kind: 'quoted'; readonly backslashEscapes: boolean }
+  | { readonly kind: 'dollar'; readonly tag: string }
+
+/** End (exclusive) of `open`'s literal whose body starts at `from`; `null` when it is still open at the end of `sql`. */
+function literalEnd(sql: string, from: number, open: OpenLiteral): number | null {
+  switch (open.kind) {
+    case 'quoted': {
+      let j = from
+      while (j < sql.length) {
+        const ch = sql[j]
+        if (ch === '\\' && open.backslashEscapes) j += 2
+        else if (ch === "'" && sql[j + 1] === "'") j += 2
+        else if (ch === "'") return j + 1
+        else j += 1
+      }
+      return null
+    }
+    case 'dollar': {
+      const close = sql.indexOf(open.tag, from)
+      return close === -1 ? null : close + open.tag.length
+    }
+    default:
+      return assertNever(open, 'Unhandled OpenLiteral')
   }
-  return sql.length
 }
 
-/** Literal spans of `sql` under one backslash convention. */
-function literalSpans(sql: string, backslashEscapes: boolean): Span[] {
+/** Literal spans of `sql` under one backslash convention, entered inside `entry`; `open` is the literal left open. */
+function literalSpans(
+  sql: string,
+  backslashEscapes: boolean,
+  entry: OpenLiteral | null,
+): { readonly spans: Span[]; readonly open: OpenLiteral | null } {
   const spans: Span[] = []
   let i = 0
+  const take = (start: number, from: number, lit: OpenLiteral): OpenLiteral | null => {
+    const end = literalEnd(sql, from, lit)
+    spans.push({ start, end: end ?? sql.length })
+    i = end ?? sql.length
+    return end === null ? lit : null
+  }
+  if (entry !== null && take(0, 0, entry) !== null) return { spans, open: entry }
   while (i < sql.length) {
     const ch = sql[i]!
     const boundary = !isIdentChar(sql[i - 1])
     if (ch === "'") {
-      const end = quotedEnd(sql, i, backslashEscapes)
-      spans.push({ start: i, end })
-      i = end
+      const open = take(i, i + 1, { kind: 'quoted', backslashEscapes })
+      if (open !== null) return { spans, open }
     } else if (boundary && LITERAL_PREFIXES.includes(ch) && sql[i + 1] === "'") {
-      const end = quotedEnd(sql, i + 1, backslashEscapes || ch === 'E' || ch === 'e')
-      spans.push({ start: i, end })
-      i = end
+      const escapes = backslashEscapes || ch === 'E' || ch === 'e'
+      const open = take(i, i + 2, { kind: 'quoted', backslashEscapes: escapes })
+      if (open !== null) return { spans, open }
     } else if (
       boundary &&
       ch === '0' &&
@@ -142,25 +168,16 @@ function literalSpans(sql: string, backslashEscapes: boolean): Span[] {
         i = k
         continue
       }
-      const tag = sql.slice(i, k + 1)
-      const close = sql.indexOf(tag, k + 1)
-      const end = close === -1 ? sql.length : close + tag.length
-      spans.push({ start: i, end })
-      i = end
+      const open = take(i, k + 1, { kind: 'dollar', tag: sql.slice(i, k + 1) })
+      if (open !== null) return { spans, open }
     } else i += 1
   }
-  return spans
+  return { spans, open: null }
 }
 
-/**
- * `rawSql` with every literal value replaced by `?`: `'..'` (`''` escapes), `E'..'` (`\'` escapes), `X'..'` / `B'..'` /
- * `N'..'`, `0x..`, `$tag$..$tag$` and the quoted values of a Postgres `DETAIL: parameters: $1 = '..'` record. Spans are
- * the union of both backslash conventions (fail closed); an unterminated literal masks to the end of the record.
- */
-export function maskSqlLiterals(rawSql: string): string {
-  const spans = [...literalSpans(rawSql, false), ...literalSpans(rawSql, true)].sort(
-    (a, b) => a.start - b.start,
-  )
+/** `sql` with every (merged) span replaced by `?`. */
+function maskSpans(sql: string, unsorted: readonly Span[]): string {
+  const spans = [...unsorted].sort((a, b) => a.start - b.start)
   let out = ''
   let from = 0
   let i = 0
@@ -172,10 +189,40 @@ export function maskSqlLiterals(rawSql: string): string {
       end = Math.max(end, spans[i]!.end)
       i += 1
     }
-    out += `${rawSql.slice(from, start)}?`
+    out += `${sql.slice(from, start)}?`
     from = end
   }
-  return out + rawSql.slice(from)
+  return out + sql.slice(from)
+}
+
+/**
+ * A stateful masker over the consecutive physical lines of one SQL log stream: a literal left open at the end of a
+ * line (Postgres logs a multi-line statement as several lines) stays open into the next line, so its continuation
+ * text is masked up to the closing quote / tag. Each backslash convention carries its own open literal. A clipped
+ * line drops its unread rest, so the literal state after it is unknown: every later line masks to `?` (fail closed).
+ */
+function createSqlLiteralLineMasker(): (line: string, clipped: boolean) => string {
+  let state: { readonly std: OpenLiteral | null; readonly esc: OpenLiteral | null } | 'lost' = {
+    std: null,
+    esc: null,
+  }
+  return (line, clipped) => {
+    if (state === 'lost') return '?'
+    const std = literalSpans(line, false, state.std)
+    const esc = literalSpans(line, true, state.esc)
+    state = clipped ? 'lost' : { std: std.open, esc: esc.open }
+    return maskSpans(line, [...std.spans, ...esc.spans])
+  }
+}
+
+/**
+ * `rawSql` with every literal value replaced by `?`: `'..'` (`''` escapes), `E'..'` (`\'` escapes), `X'..'` / `B'..'` /
+ * `N'..'`, `0x..`, `$tag$..$tag$` and the quoted values of a Postgres `DETAIL: parameters: $1 = '..'` record. Spans are
+ * the union of both backslash conventions (fail closed); an unterminated literal masks to the end of the record. One
+ * whole record only: a stream of physical log lines goes through `sqlLineSanitize` (literal state carried per line).
+ */
+export function maskSqlLiterals(rawSql: string): string {
+  return createSqlLiteralLineMasker()(rawSql, false)
 }
 
 // ------------------------------------------------------------------------------------------------ DSN userinfo
@@ -319,21 +366,28 @@ export const serverLineSanitize =
     sanitizer.sanitizeServerChunk(line, { tailTruncated: clipped })
 
 /**
- * The newest `maxBytes` of `raw`, newline-aligned (a cut partial first line is dropped) and sanitized line by line;
- * `premask` runs on each line before redaction (`maskSqlLiterals` for DB-shaped output, identity otherwise).
+ * Per-line SQL-log sanitize for ONE stream of physical lines (a fresh literal state per call): literals are masked
+ * across line breaks (`createSqlLiteralLineMasker`), then registered secrets are redacted.
+ */
+export function sqlLineSanitize(sanitizer: LogSanitizerPort): LogLineSanitize {
+  const mask = createSqlLiteralLineMasker()
+  return (line, clipped) =>
+    sanitizer.sanitizeServerChunk(mask(line, clipped), { tailTruncated: clipped })
+}
+
+/**
+ * The newest `maxBytes` of `raw`, newline-aligned (a cut partial first line is dropped) and sanitized line by line
+ * through `lineSanitize(sanitizer)` (`sqlLineSanitize` for DB-shaped output, `serverLineSanitize` otherwise).
  */
 export function redactedLogTail(
   raw: string,
   maxBytes: number,
   sanitizer: LogSanitizerPort,
-  premask: (line: string) => string,
+  lineSanitize: (sanitizer: LogSanitizerPort) => LogLineSanitize,
 ): { readonly text: string; readonly truncated: boolean; readonly totalBytes: number } {
   const bytes = Buffer.from(raw, 'utf8')
   const truncated = bytes.length > maxBytes
-  const sanitize = serverLineSanitize(sanitizer)
-  const stream = createLogLineStream((line, clipped) => sanitize(premask(line), clipped), {
-    headTruncated: truncated,
-  })
+  const stream = createLogLineStream(lineSanitize(sanitizer), { headTruncated: truncated })
   const kept = truncated ? bytes.subarray(bytes.length - maxBytes) : bytes
   const lines = [...stream.push(kept), ...stream.end(false)]
   return { text: lines.join('\n'), truncated, totalBytes: bytes.length }
