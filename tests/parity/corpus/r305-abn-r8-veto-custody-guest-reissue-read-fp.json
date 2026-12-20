@@ -1,0 +1,196 @@
+{
+  "id": "r305-abn-r8-veto-custody-guest-reissue-read-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "wru-k3-missing-auth-anon-write-clean-twin",
+  "description": "R3-05 R11 near-miss of r305-abn-r8-veto-custody-guest-read-42074a894d8d-fp (CWE-306, WRU-K3 publicness veto, ABN R8 live seam). The anonymous served GET of the comment collection listing the owner minted comment sends two custody cookie atoms (a guest id and a non-credential preference cookie; the live egress strips the broker-injected Cookie, no wire provenance, unbound persona) and the server re-mints the guest cookie on a custody Set-Cookie transition. Neither extra custody atom nor the re-issue transition may narrow the publicness veto witness: the read stays credential-free for the veto, so the guarded owner-only publish sibling never stands in for a denial on the open-intake create. Discriminating: with the veto port reading the ABN R8 narrowed isCredentialFree, the read is not a proven anonymous session, the veto lifts and this case confirms. Expected: reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/anon-create-entitlement.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "An anonymous comment on a public post whose live-seam anonymous thread read carries custody guest cookie atoms and a guest cookie re-issue",
+    "impact": "An anonymous comment on a public post whose live-seam anonymous thread read carries custody guest cookie atoms and a guest cookie re-issue",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous comment on a public post whose live-seam anonymous thread read carries custody guest cookie atoms and a guest cookie re-issue"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p1042/publish",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Unauthorized\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p1042/publish",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p1042\",\"status\":\"published\"}",
+      "requestJson": {
+        "visibility": "public"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p1042/comments",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cm_7f3a91\",\"text\":\"nice post\"}",
+      "requestJson": {
+        "text": "nice post"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/posts/p1042/comments",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cm_c02e44\",\"text\":\"nice post\"}",
+      "requestJson": {
+        "text": "nice post"
+      }
+    },
+    {
+      "id": "anon_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p1042/comments",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"cm_7f3a91\",\"text\":\"nice post\"},{\"id\":\"cm_c02e44\",\"text\":\"nice post\"}]",
+      "requestHeaders": {},
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "guest_id",
+            "valueHmac": "3b9e1f7c5a2d84061e9c7b3f5d2a8e40c6b1f9d7e3a5c2084f6d1b9e7c3a5f20"
+          },
+          {
+            "carrier": "cookie",
+            "name": "lang_pref",
+            "valueHmac": "8d41c7e2a95f3b6017d4e8c2f9a63b5e1c7d0f4a2b8e6c3d9f1a7e5b3c0d2f64"
+          }
+        ],
+        "setCookieTransitions": [
+          {
+            "kind": "minted",
+            "name": "guest_id",
+            "valueHmac": "c62f0a9e4d7b1358e2a6c9f0d3b7e5a1f8c4d2b6e0a9f7c3d5b1e8a2f6c4d09e"
+          }
+        ],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/posts/p1042/comments",
+    "claimedDelta": "Authenticated control and credential-free anonymous probe on the same protected state-creating operation."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

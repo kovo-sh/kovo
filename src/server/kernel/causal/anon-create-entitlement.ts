@@ -182,6 +182,15 @@ const {
   publicRoute: route => PUBLIC_ROUTE_RE.test(route),
 })
 
+/**
+ * WRU-K3 publicness veto witness: the base credential-free predicate, never narrowed by the ABN R8 custody-atom veto
+ * (R3-05 R11, `isAnonEquivalentEntry`): an anonymous read whose cookie rides only on a custody atom stays a witness,
+ * so a custody veto can never lift the publicness veto. The narrowed `isCredentialFree` keeps every premise.
+ */
+const isVetoCredentialFree = (entry: AnonCreateEntry, anon: AnonymousCarriers): boolean =>
+  isAnonymousHandle(entry.step.actor.handle) &&
+  (isCredentiallessEntry(entry as CredentiallessEntry) || anon.isAnonSession(entry))
+
 const originOfEntry = (e: AnonCreateEntry): string | null => e.origin ?? e.step.origin ?? null
 
 function sameOrigin(a: AnonCreateEntry, b: AnonCreateEntry): boolean {
@@ -643,7 +652,7 @@ export function assessMissingAuthenticationDifferential(
   const mintedKey = persisted.evidence.mintedIdKey
   const owned = typeof mintedKey === 'string' ? (mintedIds(control.step).get(mintedKey) ?? '') : ''
   const entitled = anonReadEntitlement(input.entries, probe, owned, {
-    credentialFree: e => isCredentialFree(e, anon),
+    credentialFree: e => isVetoCredentialFree(e, anon),
     served: isServed2xx,
     sameTarget: (read, at) =>
       bindEvidence([
