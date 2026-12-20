@@ -3,7 +3,10 @@
  * (seeds, defaultScope, non-third-party project assets, or a first-party same-apex sibling). Re-exported by `vault.ts`.
  */
 import {
-  isIpLiteralHost, isMultiTenantPublicSuffix, normalizeHostname, registrableApex,
+  isIpLiteralHost,
+  isMultiTenantPublicSuffix,
+  normalizeHostname,
+  registrableApex,
 } from '../../public-suffix.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -36,7 +39,12 @@ function originMatchesScopeAnchors(candidateOrigin: string, anchors: ReadonlySet
     return false
   }
   const candHost = normalizeHostname(candidateUrl.hostname)
-  if (!candHost || candHost === 'localhost' || isIpLiteralHost(candHost) || isMultiTenantPublicSuffix(candHost)) {
+  if (
+    !candHost ||
+    candHost === 'localhost' ||
+    isIpLiteralHost(candHost) ||
+    isMultiTenantPublicSuffix(candHost)
+  ) {
     return false
   }
   const candApex = registrableApex(candHost)
@@ -49,7 +57,12 @@ function originMatchesScopeAnchors(candidateOrigin: string, anchors: ReadonlySet
       const anchorPort = anchorUrl.port || (anchorUrl.protocol === 'https:' ? '443' : '80')
       if (anchorPort !== candPort) continue
       const anchorHost = normalizeHostname(anchorUrl.hostname)
-      if (!anchorHost || anchorHost === 'localhost' || isIpLiteralHost(anchorHost) || isMultiTenantPublicSuffix(anchorHost)) {
+      if (
+        !anchorHost ||
+        anchorHost === 'localhost' ||
+        isIpLiteralHost(anchorHost) ||
+        isMultiTenantPublicSuffix(anchorHost)
+      ) {
         continue
       }
       const anchorApex = registrableApex(anchorHost)
