@@ -161,7 +161,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
         ...(originAllowlist ? { originAllowlist } : {}),
         ...(canaryMarkers.length > 0 ? { canaryMarkers } : {}),
         ...(signIn.kind === 'none' ? {} : { signIn }),
-        // Boot custody (`swarmFloorPersonasOf`): a recon lane keeps prove-lane / pool accounts out of the floor.
+        // Boot custody (`swarmFloorPersonasOf`): the recon lane boots, prove-lane / pool accounts stay out.
         ...(grant ? { custody: personaCustodyOf(grant) } : {}),
       }
     }),
