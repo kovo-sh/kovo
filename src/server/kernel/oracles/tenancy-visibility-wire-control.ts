@@ -9,7 +9,8 @@
  *    principal_a on its own request plane (anon denial alone cannot rule out an authenticated-wide audience; B10a). A
  *    third-party / outsider denial never credits (I3): only the prober's own self-denied differential does, except the
  *    DRV002 live-outsider witness for unsent anchor booleans in cross-tenant rounds (a share / outsider-stem one only
- *    when an unshared baseline record carries it alike at the same path),
+ *    when an unshared baseline record carries it alike at the same path), and (DJ-WIRE-ANCHOR S1) an equal-role live
+ *    outsider witness for unsent non-share, non-outsider, non-public visibility pairs in cross-tenant rounds,
  *  - (C69-SIGNOFF-H1, I2) the probe-vs-self-control delta (probe header values that differ, plus the probe body when the
  *    bodies differ) carries no value a principal_b-tenant response issued (share token / invite code; `isValidBaselineObjectId`
  *    floor, boundary-checked) and no refuted audience value; a principal_b-tenant response the seal cannot show, or a cut
@@ -93,6 +94,8 @@ import {
   mayServeCanary,
   namesRecipient,
   ownerViewNamesProber,
+  sameRoleLiveOutsiderDenials,
+  sameRouteRefutableAudiencePairs,
   servedCanaryToOthers,
   serverDefaultedFlags,
   unsharedBaselines,
@@ -125,6 +128,7 @@ const LEXICON: AudienceLexicon = Object.freeze({
   shareyKey,
   isOutsiderAudienceKey,
   wireRefutableVisibilityPair,
+  wireRefutablePrivacyFlag,
   scalarPk,
   isExplicitPublicValue,
   objectHasShareKey,
@@ -484,11 +488,15 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
     if (prior.kind === 'refused') return null
     selfDenied = selfDeniedCandidates.filter(f => deltaClean(f, prior))
   }
+  // DJ-WIRE-ANCHOR S1: unsent non-recipient visibility pairs a same-route equal-role outsider denial refutes.
+  const routePairs =
+    at !== vt && !opaqueVictimBody
+      ? (sameRouteRefutableAudiencePairs(anchor.responseJson, sentKeys, LEXICON) ?? [])
+      : []
   // R3-05 (DRV002 review): a third-tenant denial cannot refute a tenant-scoped audience the same-tenant (peer) prober is in.
   const outsiderDenied =
     at !== vt &&
-    flagPairs &&
-    flagPairs.length > 0 &&
+    ((flagPairs !== null && flagPairs.length > 0) || routePairs.length > 0) &&
     !victimMutatedInWindow(facts, anchor, probe, vt, hv) &&
     !namesRecipient(anchor.responseJson, LEXICON) &&
     !namesRecipient(sent.json, LEXICON) &&
@@ -507,9 +515,11 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
     )
       ? liveOutsiderDenials(pre, facts, { anchor, probe, vt, vp, at, ap, probeBody }, hv)
       : []
+  const sameRoleDenied = sameRoleLiveOutsiderDenials(outsiderDenied, probe)
   const selfOk = pairs.length > 0 && selfDenied.length > 0
-  const outsiderOk = outsiderDenied.length > 0
-  if (anonDenied.length === 0 || (!selfOk && !outsiderOk)) return null
+  const flagOk = flagPairs !== null && flagPairs.length > 0 && outsiderDenied.length > 0
+  const routeOk = routePairs.length > 0 && sameRoleDenied.length > 0
+  if (anonDenied.length === 0 || (!selfOk && !flagOk && !routeOk)) return null
   // Every non-owner exchange on the target (before or after the probe) must be a denial / not-found. QA-A1A78DA5D (VETO
   // polarity): a fold to `denied` is no denial when the sealed 2xx envelope is not positively dataless under the one
   // shared multiplexed reader (`multiplexedEnvelopeServesNoData`; REST / Next-Action never prove absence), or when the
@@ -544,7 +554,8 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
         !hv.before(probe, m) &&
         (mayFollowAll(m, anonDenied) ||
           (selfDenied.length > 0 && mayFollowAll(m, selfDenied)) ||
-          (outsiderOk && mayFollowAll(m, outsiderDenied))) &&
+          (flagOk && mayFollowAll(m, outsiderDenied)) ||
+          (routeOk && mayFollowAll(m, sameRoleDenied))) &&
         (!m.isReadOperation || isMethodOverridden(m)) &&
         mutationMayHaveCommitted(m) &&
         isNamedTenant(normStr(m.tenant)),
@@ -559,7 +570,11 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
     anchor.responseJson,
   ]).toLowerCase()
   if ([at, ap].some(s => boundedContains(anchorText, s))) return null
-  const credited = [...(selfOk ? pairs : []), ...(outsiderOk && flagPairs ? flagPairs : [])]
+  const credited = [
+    ...(selfOk ? pairs : []),
+    ...(flagOk && flagPairs ? flagPairs : []),
+    ...(routeOk ? routePairs : []),
+  ]
   return new Set(credited.map(([k, v]) => scalarPk(k, v)))
 }
 
@@ -670,7 +685,7 @@ function writeProtectedReadPairs(q: AnchorWireControlQuery): string[] {
       (normStr(probe.tenant) !== vt || normStr(f.tenant) === vt) &&
       ![cred(probe), cred(anchor)].includes(cred(f)) &&
       credNames(f) === credNames(probe) &&
-      foldStatus(f.status).kind === 'forbidden' &&
+      (foldStatus(f.status).kind === 'forbidden' || isNotFoundOutcome(f)) &&
       aliveAfter(f, [...facts, probe], hv),
   )
   const ambient = (f: FactExchange): boolean =>
@@ -689,27 +704,38 @@ function writeProtectedReadPairs(q: AnchorWireControlQuery): string[] {
 }
 
 /**
- * Anchor publicness veto: wire-refuted pairs join the C26 `team` strip, then the lexical scan decides. `wireMode`: the
- * mode of a non-baseline, credentialed read / write / delete round (`null`: the lexical scan alone decides). Every credit
- * binds to the probe's own exact operation: a denial on another route (the owner's direct read of the object) never
- * refutes an audience the probe's route may honor (PGT-B R3-05 review: an owner-only route denies members of a
- * `visibility: "community"` record a members-only reader route serves; `"friends"` beside a public-only route alike).
+ * DJ-WIRE-ANCHOR S1: the audience pairs the wire refutes for EVERY candidate victim id (`ids`; none: the unbound probe),
+ * joined with the C26 `team` strip. `wireMode`: the mode of a credentialed read / write / delete round (`null`: the
+ * lexical scan alone decides). Every credit binds to the probe's own exact operation: a denial on another route (the
+ * owner's direct read of the object) never refutes an audience the probe's route may honor (PGT-B R3-05 review: an
+ * owner-only route denies members of a `visibility: "community"` record a members-only reader route serves). The one set
+ * strips both the anchor and the probe's own response (a baseline / listing probe re-reads the record's audience).
  */
-export function anchorPublicOrShared(
-  q: AnchorWireControlQuery,
+export function wireRefutedVisibilityPairs(
+  q: Omit<AnchorWireControlQuery, 'victimId'>,
+  ids: readonly string[],
   wireMode: 'read' | 'write' | 'delete' | null,
   team: ReadonlySet<string> | null,
+): ReadonlySet<string> | null {
+  if (wireMode === null) return team
+  const per = (ids.length > 0 ? ids : [null]).map(victimId => {
+    const one = { ...q, victimId }
+    return new Set([
+      ...(wireDeniedVisibilityPairs(one) ?? []),
+      ...(wireMode === 'read' ? [] : writeProtectedReadPairs(one)),
+    ])
+  })
+  const every = [...per[0]!].filter(k => per.every(s => s.has(k)))
+  return every.length > 0 ? new Set([...(team ?? []), ...every]) : team
+}
+
+/** Anchor publicness veto: the `refuted` pairs ({@link wireRefutedVisibilityPairs}) leave, then the lexical scan decides. */
+export function anchorPublicOrShared(
+  q: AnchorWireControlQuery,
+  refuted: ReadonlySet<string> | null,
   peer: boolean,
   isShareOrGrantMutation: boolean | undefined,
 ): boolean {
-  const refutedPairs =
-    wireMode === null
-      ? []
-      : [
-          ...(wireDeniedVisibilityPairs(q) ?? []),
-          ...(wireMode === 'read' ? [] : writeProtectedReadPairs(q)),
-        ]
-  const refuted = refutedPairs.length > 0 ? new Set([...(team ?? []), ...refutedPairs]) : team
   const scope = peer ? [] : [q.victimTenant]
   return isShareOrGrantFact(
     withoutVolatileForeignRecords(q.anchor, q.graph.exchanges, q.victimId, q.canary, {
