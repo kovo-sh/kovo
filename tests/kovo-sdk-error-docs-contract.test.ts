@@ -25,6 +25,7 @@ import {
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundRejectKind } from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
+import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { renderOracleRecipe } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
@@ -137,6 +138,7 @@ const REJECT_CODE_CARDS = {
   slot_delta_readback: ['missing_readback_field'],
   caller_rendering_calibration: ['read_only_response_mismatch'],
   uncalibrated_opaque_capability: ['uncalibrated_opaque_capability'],
+  signed_scope_replay_gap: ['same_principal_not_replay', 'same_tenant_and_scope_not_replay'],
 } as const satisfies Record<RejectCodeCardKind, readonly string[]>
 
 const HELPER_MODULES = new Set(['index.ts', 'card.ts', 'reject-code-card.ts'])
@@ -176,7 +178,7 @@ describe('/kovo-sdk/errors cards', () => {
       const refused = lintProofScriptBeforeRun(
         { oracle: c.oracle, mode: c.mode, script: c.example },
         {
-          routesOracle: o => resolveOracleRoute(o) !== null,
+          routesOracle: o => resolveOracleRoute(o) !== null || v8FamilySpecOf(o) !== null,
           oracleCapabilityStatus: () => ({ available: true }),
           tenantCount: 2,
           peerPairTenantCount: 1,
@@ -197,7 +199,7 @@ describe('/kovo-sdk/errors cards', () => {
       const rows = oracleModeContractsOf(c.oracle, c.mode)
       assert.equal(rows.length, 1, `${c.kind}: ${c.oracle} --mode ${c.mode}`)
       const m = rows[0]!
-      const canonical = resolveOracleRoute(c.oracle)!.canonical
+      const canonical = resolveOracleRoute(c.oracle)?.canonical ?? c.oracle
       const lines = c.markdown.split('\n')
       const at = lines.indexOf(`\`${renderOracleRecipe(canonical, m)}\``)
       assert.ok(at > 0, c.kind)

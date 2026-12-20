@@ -8,6 +8,7 @@
  * card verbatim in the verdict, so the card stays compact (`tests/asj-c4-rejection-dx-cards.test.ts` snapshots it).
  */
 import { renderOracleRecipe } from '../kovo-run-grammar.ts'
+import { v8FamilySpecOf } from '../oracle-spec-registry.ts'
 import { resolveOracleRoute, oracleModeContractsOf } from '../prove-oracle-routing.ts'
 import type { RoundRejectFacts, RoundRejectKind } from '../prove-reject-facts-types.ts'
 import type { RejectCodeCardKind } from './reject-code-card.ts'
@@ -32,11 +33,12 @@ export interface KovoSdkErrorCard<K extends WitnessCardKind> {
 
 /** The one registry row of a card's contract; a drifted or ambiguous contract fails closed at render. */
 function contractOf(oracle: string, mode: string) {
-  const route = resolveOracleRoute(oracle)
-  const rows = oracleModeContractsOf(oracle, mode)
-  if (route === null || rows.length !== 1)
+  // A kernel v8 family routes by its exact canonical id (no route-table entry): its own mode rows are the contract.
+  const canonical = resolveOracleRoute(oracle)?.canonical ?? v8FamilySpecOf(oracle)?.canonicalName
+  const rows = oracleModeContractsOf(oracle, mode).filter(m => m.mode === mode)
+  if (canonical === undefined || rows.length !== 1)
     throw new Error(`error card: ${oracle} --mode ${mode} resolves ${rows.length} registry rows`)
-  return { canonical: route.canonical, row: rows[0]! }
+  return { canonical, row: rows[0]! }
 }
 
 /**
