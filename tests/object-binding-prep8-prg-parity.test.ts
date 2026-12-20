@@ -99,6 +99,6 @@ test('OB-B2 PRG parity: no adversarial PRG start binds a node beside the authori
 test('OB-B2 PRG parity: every pinned k2 PRG arm binds >= 1 real tenancy TP', async () => {
   const { tp } = await replay
   const arms = new Set(tp.flatMap(r => r.shadows.flatMap(s => (s.id !== null ? [s.k2] : []))))
-  for (const arm of ['path', 'query_pk', 'third_tenant_query_pk', 'write_readback'])
+  for (const arm of ['path_swap', 'query_selector', 'write_readback'])
     assert.ok(arms.has(`bound:${arm}`), `no real tenancy TP binds through the k2 ${arm} arm`)
 })

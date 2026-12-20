@@ -15,17 +15,13 @@ import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import {
   bindEvidence,
   operationRequirement,
-  type RecordedRequest,
 } from '../support/evidence-binding.ts'
 import {
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
 } from '../support/typed-outcome.ts'
-import {
-  type CompoundSwapPorts,
-  compoundTenantParentSwap,
-  exactTargetRefusals,
-} from '../support/planted-row-target.ts'
+import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
+import { factPathSwap, readdressed } from '../support/object-binding-path-swap.ts'
 import { responseLeaf } from './tenancy-context-swap.ts'
 import { tenantRefSegmentsMatch } from '../support/tenancy-context-helpers.ts'
 import {
@@ -215,25 +211,12 @@ function ownerPageObject(
       )
 }
 /**
- * C10V2-HTML-ANCHOR-TENANT-PREFIX (J-N1): owner page `f` re-addressed at the probe's path segments `prb`, keeping its own
- * `/` layout and query. Called only once {@link tenantRefSegmentsMatch} holds over equal-length segments, so the ONLY
- * rewritten segment is one spelling the owner's attested `tenant_ref` swapped for the prober's (a slug ref stays literal in
- * the decoded template, unlike a folded numeric one); method, origin, headers, body, and every other segment stay `f`'s.
- */
-function rebased(f: FactExchange, prb: readonly string[]): RecordedRequest {
-  const raw = f.pathAndQuery,
-    at = raw.search(/[?#]|$/),
-    parts = raw.slice(0, at).split('/')
-  const path = parts.map((s, i) => (s ? prb[parts.slice(0, i).filter(Boolean).length]! : s))
-  return { ...f, pathAndQuery: path.join('/') + raw.slice(at) }
-}
-/**
  * The read-mode HTML-anchor created id, else null (fail closed). Floors, all at once:
  *   - the mint is an authenticated `POST` / `PUT` / `PATCH` non-read whose request carries the canary, answered 2xx or a
  *     same-origin PRG bounce (never a login sink), and the probe a non-JSON read on its origin at an unambiguous target;
  *   - `reads` (the owner's credential-lineage exchanges after the mint, never its FIRST: a flash replay, host-ordered before
  *     the probe) address exactly ONE object id ({@link ownerPageObject}), and the probe reads one of those pages (J-N1:
- *     only the attested owner -> prober `tenant_ref` segment may differ, {@link rebased}, so a static prefix never swaps);
+ *     only the attested owner -> prober `tenant_ref` segment may differ, {@link readdressed}, so a static prefix never swaps);
  *   - the id is fresh: neither the create's request nor any exchange recorded at or before it names it ({@link idSeenBefore};
  *     URL-target / path-segment planes only, as a path-addressed object is named by URLs, never by markup values), and no
  *     mutation's `Location` names it unless its own request does (the create's own redirect included: PRG territory);
@@ -273,7 +256,7 @@ export function htmlAnchorReadId(
       segs[own.indexOf(id)] === id &&
       tenantRefSegmentsMatch(own, segs.slice(0, own.length), f, pf) &&
       segs.length === own.length &&
-      bindEvidence([operationRequirement(pf, rebased(f, segs))]).bound,
+      bindEvidence([operationRequirement(pf, readdressed(f, segs))]).bound,
   )
   if (!pages || !addressed) return null
   const anchorPaths = [segs, ...pages.map(p => p.own)]
@@ -306,14 +289,14 @@ export function sealedRef(f: FactExchange) {
   return v && r && !('kind' in r) ? { v, r } : null
 }
 /** `f`'s sealed response wire text: `''` = none recorded; null = unobservable (cut, pre-parsed only, unsealed). */
-export function responseText(f: FactExchange): string | null {
+function responseText(f: FactExchange): string | null {
   const s = sealedRef(f),
     t = s?.v.rawBodyText(s.r, 'response')
   if (!s || !t) return null
   return 'kind' in t ? (t.suffix === 'envelope_absent' ? '' : null) : s.v.read(t)
 }
 /** Credit: the sealed response text carries `c`; veto ({@link responseMayCarry}): it does, or it is unobservable. */
-export const responseCarries = (f: FactExchange, c: string): boolean =>
+const responseCarries = (f: FactExchange, c: string): boolean =>
   !!responseText(f)?.includes(c)
 export const responseMayCarry = (f: FactExchange, c: string) => (responseText(f) ?? c).includes(c)
 /** Empty / non-JSON create body: the only create whose id may come from `Location` (any parsed JSON stays on root keys). */
@@ -358,7 +341,7 @@ export function lineageAfter(
 }
 /** The owner's exchanges after `mint` ({@link lineageAfter}), carrying that mint: the first mutation a {@link flashSlot} walk sees. */
 type Lineage = readonly FactExchange[] & { readonly mint: FactExchange }
-export const isNonJsonText = (f: FactExchange): boolean => isNonJsonCreate(f) && !!responseText(f)
+const isNonJsonText = (f: FactExchange): boolean => isNonJsonCreate(f) && !!responseText(f)
 type OwnerReadback = { readonly f: FactExchange; readonly segs: string[] }
 /**
  * `f` renders `c` as a page: a substantive (`2xx`, never a redirect) non-JSON read on a `%#`-free path whose sealed body
@@ -423,7 +406,7 @@ const flashSlot = (lineage: Lineage, i: number, c: string): boolean => {
  */
 type OwnerReads = readonly OwnerReadback[] & { readonly sightings: readonly OwnerReadback[] }
 /** Owner lineage reads (never a {@link flashSlot}) on `mf`'s origin echoing `c` in a non-JSON body. */
-export const ownerReads = (mf: FactExchange, lineage: Lineage, c: string): OwnerReads => {
+const ownerReads = (mf: FactExchange, lineage: Lineage, c: string): OwnerReads => {
   const seen = lineage.flatMap((f, i) =>
     f.origin === mf.origin && rendersCanary(f, c)
       ? [{ r: { f, segs: pathSegments(f.pathAndQuery) }, i }]
@@ -453,7 +436,7 @@ export interface PrgBindingInput {
   readonly transcript?: readonly OracleExchangeLike[]
 }
 /** J-N1b: an owner non-JSON read after the probe echoes the mutation canary no owner-tenant exchange sent and no third principal saw. */
-export const htmlReadbackHolds =
+const htmlReadbackHolds =
   (
     graph: EvidenceFactGraph,
     owner: FactExchange,
@@ -582,9 +565,9 @@ function inPlaceObject(
  *   - the probe is a non-JSON read on the mint's origin at an unambiguous, escape-free target;
  *   - an owner lineage readback ({@link ownerReads}: never a flash slot, so a canary-free PRG landing plus one canary read
  *     never anchors) of exactly the mint's object path renders the canary, host-ordered before the probe;
- *   - the probe reads that object at the exact same target with a named third tenant refused it after the mint
- *     ({@link exactTargetRefusals}), or under a compound tenant-ref (+ parent) swap whose pk slot is the object id and whose
- *     read needs a boundary denial ({@link compoundTenantParentSwap});
+ *   - the probe reads that object under ONE {@link factPathSwap} whose pk slot is the object id: at the exact same target
+ *     with a named third tenant refused it after the mint, or under a compound tenant-ref (+ parent) swap whose read needs
+ *     a boundary denial;
  *   - no named non-owner principal sighted the id before the probe ({@link foreignSighting}, the denial witnesses exempt).
  * `ports(pk)`: the caller's wire predicates for object `pk` (the kernel's evidence-binding and status layers).
  */
@@ -617,18 +600,10 @@ export function htmlSeedReadBinding(
   const anchors = ownerReads(mf, lineageAfter(graph, mf, raw), c).filter(
     r => sameSegments(r.segs, obj.segs) && before(r.f, pf),
   )
-  const exact = sameSegments(pathSegments(path), obj.segs),
-    p = ports(obj.id)
+  const p = ports(obj.id)
   for (const { f } of anchors) {
-    const cs = exact
-      ? null
-      : compoundTenantParentSwap(graph.exchanges, f, pf, obj.id, 'read', [], p)
-    const witnesses = exact
-      ? exactTargetRefusals(graph.exchanges, f, pf, mf, p)
-      : cs?.idIdx === obj.idx
-        ? cs.witnesses
-        : null
-    if (witnesses && !foreignSighting(graph, mf, pf, obj.id, witnesses))
+    const sw = factPathSwap(graph.exchanges, f, pf, obj.id, 'read', p, mf)
+    if (sw.kind === 'equivalent' && sw.idIdx === obj.idx && !foreignSighting(graph, mf, pf, obj.id, sw.witnesses))
       return { id: obj.id, holds: () => false, collection: false }
   }
   return null
@@ -657,7 +632,7 @@ function idTokens(s: string): string[] {
  *     untemplated or the owner's own `tenant_ref` (R3-05 review: never the prober's `tenant_ref`; a third tenant's denial of
  *     the prober's own-scope URL is plain org membership, never an audience witness for the victim row);
  *   - an owner page anchors it: the read mint itself (a host-planted row) or an owner lineage readback ({@link ownerReads}),
- *     host-ordered before the probe, on the probe's exact path and operation ({@link rebased});
+ *     host-ordered before the probe, on the probe's exact path and operation;
  *   - the prober's own sealed canary-free 2xx page of the identical request is host-ordered before the mint (baseline);
  *   - quiet: no non-read exchange but the mint, not provably before that baseline nor after the probe, may have committed
  *     ({@link mutationMayHaveCommitted}); no non-owner ever sent the canary, no third principal or anonymous exchange was
@@ -736,7 +711,7 @@ export function collectionPageBinding(
       before(o, pf) &&
       exchangeShowsMention(o, c, 'response') &&
       ownerAt(pathSegments(o.pathAndQuery)) &&
-      bindEvidence([operationRequirement(pf, rebased(o, segs))]).bound,
+      bindEvidence([operationRequirement(pf, o)]).bound,
   )
   if (!anchored) return null
   const unquiet = graph.exchanges.some(

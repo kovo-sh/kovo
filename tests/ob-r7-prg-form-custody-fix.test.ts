@@ -318,7 +318,7 @@ describe('OB-R7-1 (5): the owner lineage walks host order, never the ledger orde
   const form = { body: `title=${CANARY}`, contentType: FORM }
   it('TP: a sealed ledger handed over in reverse still binds the owner readback', () => {
     assert.equal(verdict({ ...notes, ...form }), 'confirmed')
-    assert.equal(reversedLedgerLeg({ ...notes, ...form }, '77'), 'bound:path')
+    assert.equal(reversedLedgerLeg({ ...notes, ...form }, '77'), 'bound:path_swap')
   })
   it('FP twin: a reversed ledger whose readback switched credential unattested never binds', () => {
     const broken = { ...notes, ...form, readbackFp: 'fp-other' }

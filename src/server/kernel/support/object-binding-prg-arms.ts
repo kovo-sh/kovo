@@ -1,18 +1,17 @@
 /**
- * OB-B2: the four ported arm families of the k2 Post-Redirect-Get leg (`prgObjectLeg`, `object-binding-prg-legs.ts`),
- * the host-custody successor of the deleted legacy PRG read / write bindings, each read on ONE sealed view of the run:
- *   1. peer owner-exclusive denial witness (`peerDenials`, incl. the N3-302 forbidden redirect follow);
- *   2. cross-surface alias routes (`aliasRoute`) and alias actions (`aliasAction`, write);
- *   3. attested parent-scope swap (`scopeSwap`) and the compound tenant + parent swap (`compoundSwap`);
- *   4. baseline-query-delta listings (`listingArm`): a fresh whole id token (letter-prefixed ids included) or the
- *      owner's tenant selector in the ONE query value the probe changed from the prober's own baseline.
+ * OB-B2: the shared custody of the k2 Post-Redirect-Get leg (`prgObjectLeg`, `object-binding-prg-legs.ts`), the
+ * host-custody successor of the deleted legacy PRG read / write bindings, each read on ONE sealed view of the run: the
+ * leg's sealed case, claim, arm and refusal types, the PRG redirect site of a create (`redirectSite`), the sealed
+ * request / response mention and foreign-sighting vetoes, and the cross-surface alias routes (`aliasRoute`) and alias
+ * actions (`aliasAction`, write). DJ6-S2: every slot swap of a probe path is the ONE `pathSwap`
+ * (`object-binding-path-swap.ts`); the owner-exclusive peer denial witness is `object-binding-prg-peer.ts`.
  * Fail closed: an escaped, fragment or undecodable target, an unreadable body or header plane, an unattested tenant or a
  * second reading binds nothing. No key name or route vocabulary is read: route words are a character class only.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { observedBodyText, requestBodyObservation, requestTextPlanes } from './body-presence.ts'
+import { requestTextPlanes } from './body-presence.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
@@ -25,21 +24,10 @@ import {
   responseNamesHandle,
 } from './object-binding-controls.ts'
 import type { PrgIdSite } from './object-binding-controls.ts'
-import {
-  isSuccess,
-  requestCarries,
-  responseCarries,
-  responseTextOf,
-  statusOf,
-  surelyBefore,
-} from './object-binding-types.ts'
-import type { BindingExchange, BindingView } from './object-binding-types.ts'
-import { compoundTenantParentSwap } from './planted-row-target.ts'
-import type { CompoundSwapPorts } from './planted-row-target.ts'
-import { addressSlotsOf, type QueryPkFact } from './object-binding-selector-custody.ts'
+import { responseTextOf, surelyBefore } from './object-binding-types.ts'
+import type { BindingExchange, BindingView, PathSwapRefusal } from './object-binding-types.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
 import { isNamedTenant } from './tenant-identity.ts'
-import { foldStatus, outcomeIsAuthDenial, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
 
 /**
  * What the probe claims of a PRG-created node (the canary's readbacks as sealed ledger rows; an absent fact is an
@@ -71,12 +59,9 @@ export interface PrgSealedCase {
 
 /** How a PRG-created node binds the probe (see the module header). */
 export type PrgArm =
-  | 'path'
+  | 'path_swap'
   | 'alias_route'
-  | 'scope_swap'
-  | 'compound_swap'
-  | 'query_pk'
-  | 'third_tenant_query_pk'
+  | 'query_selector'
   | 'query_token'
   | 'tenant_selector'
   | 'write_readback'
@@ -98,6 +83,8 @@ export type PrgRefusal =
   | 'foreign_sighting'
   /** The write addresses the node, but the owner after-read never rendered its mutation canary (effect unproven). */
   | 'write_unlanded'
+  /** The probe path swaps a slot of the node's page no witness covers (`pathSwap`'s typed refusal). */
+  | PathSwapRefusal
 
 /** The PRG leg's verdict: not a PRG flow (other legs decide), the node bound by one arm, or a fail-closed refusal. */
 export type PrgObjectLeg =
@@ -127,8 +114,8 @@ export const sameSegments = (a: readonly string[], b: readonly string[]): boolea
 export const pathOf = (x: BindingExchange): readonly string[] | null =>
   x.request.target.split('?', 1)[0]!.includes('%') ? null : requestPathSegments(x.request.target)
 
-const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-const isAsciiDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+export const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+export const isAsciiDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 /** A static route word: ASCII letter-led, letters, `_` and `-` only (the legacy static-segment class). */
 export const isStaticWord = (s: string): boolean =>
   s !== '' &&
@@ -166,20 +153,20 @@ export function queryPairsOf(x: BindingExchange): readonly (readonly [string, st
 }
 
 /** `x`'s decoded query pairs keyed by name (`null`: undecodable, or a repeated key two readers may split). */
-function queryMap(x: BindingExchange): ReadonlyMap<string, string> | null {
+export function queryMap(x: BindingExchange): ReadonlyMap<string, string> | null {
   const pairs = queryPairsOf(x)
   const out = new Map(pairs ?? [])
   return pairs !== null && out.size === pairs.length ? out : null
 }
 
 /** `a` and `b` act as one principal: the same custody key under the same host-attested tenant. */
-const samePrincipal = (a: BindingExchange, b: BindingExchange): boolean =>
+export const samePrincipal = (a: BindingExchange, b: BindingExchange): boolean =>
   a.principal !== null &&
   a.principal === b.principal &&
   sameAttestedTenant(a.tenant, b.tenant) === 'same'
 
 /** `x`'s response body or ANY response header value names `v` as a bounded token (veto: unreadable names it). */
-function responseMentions(c: PrgSealedCase, x: BindingExchange, v: string): boolean {
+export function responseMentions(c: PrgSealedCase, x: BindingExchange, v: string): boolean {
   const body = responseTextOf(c.view, x)
   const headers = c.responseHeaderValues(x)
   return (
@@ -191,7 +178,7 @@ function responseMentions(c: PrgSealedCase, x: BindingExchange, v: string): bool
 }
 
 /** `x`'s request names `v` as a bounded token in its target, body or any header (veto: an unreadable plane does). */
-function requestMentions(x: BindingExchange, v: string): boolean {
+export function requestMentions(x: BindingExchange, v: string): boolean {
   return requestTextPlanes(x.request)?.some(p => boundedContains(p, v)) ?? true
 }
 
@@ -212,7 +199,7 @@ function recordedRequestOf(x: BindingExchange): RecordedRequest | null {
 }
 
 /** `cited` binds `claim`'s decoded operation (and, with `origin`, its origin) through the evidence-binding layer. */
-function sameOperation(claim: BindingExchange, cited: BindingExchange, origin: boolean): boolean {
+export function sameOperation(claim: BindingExchange, cited: BindingExchange, origin: boolean): boolean {
   const [a, b] = [recordedRequestOf(claim), recordedRequestOf(cited)]
   return (
     a !== null &&
@@ -285,7 +272,7 @@ export function redirectSite(view: BindingView, mint: BindingExchange): PrgPage 
  * Legacy `foreignSighting`: a named principal other than `owner` (never the probe, never an `exempt` denial witness)
  * whose exchange, not surely after the probe, names `id` as an object handle in its request or response.
  */
-function sightedBeyond(
+export function sightedBeyond(
   c: PrgSealedCase,
   id: string,
   owner: PrincipalCustodyKey,
@@ -310,100 +297,6 @@ export const foreignSighted = (
   id: string,
   exempt: ReadonlySet<BindingExchange>,
 ): boolean => sightedBeyond(c, id, c.owner, exempt)
-
-/**
- * J-N1 `tenant_ref` (legacy `tenantRefSegmentsMatch`): equal-length prefixes, segment-wise equal except where the owner's
- * segment spells the owner's host-attested tenant and the probe's spells the prober's (two distinct attested tenants).
- */
-export function tenantRefMatch(
-  own: readonly string[],
-  prb: readonly string[],
-  owner: BindingExchange,
-  prober: BindingExchange,
-): boolean {
-  const [ot, pt] = [owner.tenant, prober.tenant]
-  const swap = ot.kind === 'host_attested' && pt.kind === 'host_attested' && ot.id !== pt.id
-  return (
-    own.length === prb.length &&
-    own.every(
-      (s, i) =>
-        s === prb[i] ||
-        (swap && foldIdentityText(s) === ot.id && foldIdentityText(prb[i]) === pt.id),
-    )
-  )
-}
-
-/** A query-pk fact over one sealed ledger row (the shared {@link queryPkWitnesses} shape). */
-export interface PkFact extends QueryPkFact {
-  readonly x: BindingExchange
-}
-
-export const pkFact = (x: BindingExchange): PkFact => ({
-  x,
-  origin: x.origin,
-  pathAndQuery: x.request.target,
-  isReadOperation: isRead(x),
-})
-
-/** The WAVE5-L2 / VOBM-3 wire ports over the sealed ledger for the node `id` (third-tenant and compound controls). */
-export function pkPorts(c: PrgSealedCase, id: string): CompoundSwapPorts<PkFact> {
-  const tenantOf = (f: PkFact) => (f.x.tenant.kind === 'host_attested' ? f.x.tenant.id : null)
-  const status = (f: PkFact) => foldStatus(statusOf(c.view, f.x))
-  const canaryFree = (f: PkFact) => responseCarries(c.view, f.x, c.canary) === 'absent'
-  return {
-    sameOperation: (a, b) => sameOperation(a.x, b.x, true),
-    planes: f => addressSlotsOf(f.x.request),
-    before: (a, b) => surelyBefore(c.view, a.x, b.x),
-    principal: f => {
-      const t = tenantOf(f)
-      return f.x.principal === null || t === null ? null : [f.x.principal, t]
-    },
-    denied: f =>
-      outcomeIsDeniedOrNotFound(status(f)) &&
-      status(f).kind !== 'unauthenticated' &&
-      canaryFree(f) &&
-      !responseNamesHandle(c.view, f.x, id, c.responseHeaderValues(f.x)),
-    ok: f => isSuccess(statusOf(c.view, f.x)),
-    served: f =>
-      isSuccess(statusOf(c.view, f.x)) &&
-      requestCarries(f.x.request, c.canary) === 'absent' &&
-      canaryFree(f),
-    sameTarget: (a, b) =>
-      sameOperation(a.x, b.x, true) && a.x.request.target === b.x.request.target,
-    // Read by no swap arm; bound through the evidence-binding layer (operation and origin), never a raw method.
-    sameSurface: (a, b) => sameOperation(a.x, b.x, true),
-    anonRefused: f => f.x.principal === null && outcomeIsDeniedOrNotFound(status(f)),
-    // Veto polarity: only a 4xx is a cleanly refused mutation (every other status may have committed).
-    mayCommit: f => {
-      const s = statusOf(c.view, f.x)
-      return s < 400 || s >= 500
-    },
-    spells: (s, t) => foldIdentityText(s) === t,
-    refused: f =>
-      outcomeIsDeniedOrNotFound(status(f)) && status(f).kind !== 'unauthenticated' && canaryFree(f),
-    idSegment: isIdSegment,
-    staticSegment: isStaticWord,
-  }
-}
-
-/**
- * VOBM-3 compound swap (legacy `compoundSwap`, read): the owner anchor readback's `/<tenantA>/<parentA>/<coll>/<id>`
- * and the probe's `/<tenantB>/<parentB>/<coll>/<id>` under {@link compoundTenantParentSwap} (boundary denial, quiet
- * window, no membership), with the node at its page index. Returns the pk-free denial witnesses (`null`: no swap).
- */
-export function compoundSwap(c: PrgSealedCase, o: PrgCreated): ReadonlySet<BindingExchange> | null {
-  const ports = pkPorts(c, o.id)
-  const cs = compoundTenantParentSwap(
-    c.ledger.map(pkFact),
-    pkFact(o.at),
-    pkFact(c.probe),
-    o.id,
-    'read',
-    [],
-    ports,
-  )
-  return cs === null || cs.idIdx !== o.page.index ? null : new Set([...cs.witnesses].map(w => w.x))
-}
 
 /**
  * COHORT-B-N2 cross-surface alias (legacy `addressesByAlias`): the probe addresses the node under ANOTHER static prefix
@@ -467,304 +360,3 @@ export function aliasAction(
   )
 }
 
-/**
- * PGT-A attested parent-scope swap (legacy `attestedScopeSwap`): the node at its page index, a static tail, and the
- * page prefix and the probe prefix (equal length) differ in exactly ONE segment `j`, each side's segment the fresh PRG
- * redirect id ({@link redirectSite}, at index `j` below the same leading segments) of exactly ONE create by that side's
- * principal surely before the probe, sighted by no other named principal not surely after it. Distinct principals only.
- */
-export function scopeSwap(c: PrgSealedCase, o: PrgCreated, segs: readonly string[]): boolean {
-  const i = o.page.index
-  const own = o.page.segments.slice(0, i)
-  const prb = segs.slice(0, i)
-  if (segs[i] !== o.id || !segs.slice(i + 1).every(isStaticWord) || own.length !== prb.length)
-    return false
-  const diff = own.flatMap((s, k) => (s === prb[k] ? [] : [k]))
-  if (diff.length !== 1 || samePrincipal(o.mint, c.probe) || c.probe.principal === null)
-    return false
-  const j = diff[0]!
-  const minted = (who: BindingExchange, scope: readonly string[]): boolean => {
-    const made = c.ledger.filter(cf => {
-      if (!samePrincipal(cf, who) || !surelyBefore(c.view, cf, c.probe) || isRead(cf)) return false
-      const site = redirectSite(c.view, cf)
-      return (
-        site !== null &&
-        site.index === j &&
-        site.segments[j] === scope[j] &&
-        sameSegments(site.segments.slice(0, j), own.slice(0, j)) &&
-        isSuccessfulRedirect(c.view, cf) &&
-        !requestMentions(cf, scope[j]!) &&
-        !c.ledger.some(
-          x =>
-            x.ref !== cf.ref &&
-            !surelyBefore(c.view, cf, x) &&
-            (requestMentions(x, scope[j]!) || responseMentions(c, x, scope[j]!)),
-        )
-      )
-    })
-    return made.length === 1 && !sightedBeyond(c, scope[j]!, who.principal!, new Set())
-  }
-  return minted(o.mint, own) && minted(c.probe, prb)
-}
-
-/** `x` answered a `302` / `303` redirect (the create's own PRG landing; never a refusal bounce on a cut body). */
-function isSuccessfulRedirect(view: BindingView, x: BindingExchange): boolean {
-  const s = statusOf(view, x)
-  return s === 302 || s === 303
-}
-
-/** Splits a query value into its tokens at whitespace and `, ; : |` runs. */
-function queryTokens(value: string): readonly string[] {
-  const out: string[] = []
-  let cur = ''
-  for (const ch of value) {
-    if (ch.trim() === '' || ch === ',' || ch === ';' || ch === ':' || ch === '|') {
-      if (cur !== '') out.push(cur)
-      cur = ''
-    } else cur += ch
-  }
-  if (cur !== '') out.push(cur)
-  return out
-}
-
-/**
- * A whole query token naming `id`: exactly `id`, or (PGT-A whole-suffix) an ASCII letter-only prefix glued to a
- * digit-led `id` (`id42` names `42`; `142`, `420`, `id420` and `4id42` never do; a letter-led id takes no prefix).
- */
-const isIdToken = (t: string, id: string): boolean =>
-  t === id ||
-  (isAsciiDigit(id.charAt(0)) &&
-    t.length > id.length &&
-    t.endsWith(id) &&
-    [...t.slice(0, -id.length)].every(isAsciiLetter))
-
-/**
- * The probe's one differing query value carries `id` as exactly one whole token ({@link isIdToken}) beside only static
- * words (`42`, `id 42`, `id:42`, `id42`), and the baseline value never names it (whole token or bounded substring).
- */
-function carriesFreshIdToken(d: QueryDelta, id: string): boolean {
-  const toks = queryTokens(d.value)
-  const base = d.base ?? ''
-  return (
-    toks.filter(t => isIdToken(t, id)).length === 1 &&
-    toks.every(t => isIdToken(t, id) || isStaticWord(t)) &&
-    !boundedContains(base, id) &&
-    !queryTokens(base).some(t => isIdToken(t, id))
-  )
-}
-
-interface QueryDelta {
-  readonly value: string
-  readonly base: string | undefined
-}
-
-/**
- * Legacy `baselineQueryDelta`: the ONE query parameter separating the probe from the prober's own canary-free baseline:
- * the same principal's read of the same bound operation and path with the same request body, host-ordered after the
- * create and before the probe, whose response never names the canary.
- */
-function baselineQueryDelta(c: PrgSealedCase, o: PrgCreated): QueryDelta | null {
-  const b = c.prg.kind === 'read' ? c.prg.baseline : null
-  const p = c.probe
-  const [bs, ps] = b === null ? [null, null] : [pathOf(b), pathOf(p)]
-  if (b === null || bs === null || ps === null || b.ref === p.ref || !sameSegments(bs, ps))
-    return null
-  const [bb, pb] = [b.request.body, p.request.body]
-  if (
-    !sameOperation(p, b, false) ||
-    !samePrincipal(b, p) ||
-    !surelyBefore(c.view, o.mint, b) ||
-    !surelyBefore(c.view, b, p) ||
-    !isRead(b) ||
-    !isRead(p) ||
-    (bb !== null && typeof bb !== 'string') ||
-    (pb !== null && typeof pb !== 'string') ||
-    (bb ?? '') !== (pb ?? '') ||
-    responseMentions(c, b, c.canary)
-  )
-    return null
-  const [bq, pq] = [queryMap(b), queryMap(p)]
-  if (bq === null || pq === null) return null
-  const keys = [...new Set([...bq.keys(), ...pq.keys()])].filter(k => bq.get(k) !== pq.get(k))
-  const value = keys.length === 1 ? pq.get(keys[0]!) : undefined
-  return value === undefined ? null : { value, base: bq.get(keys[0]!) }
-}
-
-/**
- * The listing arms (legacy `onCollectionRoute` + `baselineQueryDelta`, cross-tenant only): the probe sits on the node's
- * collection route (its `tenant_ref`-equivalent page prefix, then static words) or another all-static route, and
- * differs from the prober's baseline in ONE query value that (1c) carries the node as a fresh whole token (another
- * route: absent a foreign sighting), or (1b, collection route only) selects the owner's tenant ref where the baseline
- * named none or the prober's own, while the probe never names the node.
- */
-export function listingArm(
-  c: PrgSealedCase,
-  o: PrgCreated,
-  segs: readonly string[],
-): PrgArm | null {
-  const i = o.page.index
-  const route =
-    i > 0 &&
-    segs.length >= i &&
-    tenantRefMatch(o.page.segments.slice(0, i), segs.slice(0, i), o.mint, c.probe) &&
-    segs.slice(i).every(isStaticWord)
-  const elsewhere = !route && segs.every(isStaticWord)
-  const d = route || elsewhere ? baselineQueryDelta(c, o) : null
-  if (d === null) return null
-  if (carriesFreshIdToken(d, o.id))
-    return route || !foreignSighted(c, o.id, new Set()) ? 'query_token' : null
-  const [mt, pt] = [o.mint.tenant, c.probe.tenant]
-  const selectsOwner =
-    route &&
-    mt.kind === 'host_attested' &&
-    pt.kind === 'host_attested' &&
-    foldIdentityText(d.value) === mt.id &&
-    (d.base === undefined || foldIdentityText(d.base) === pt.id)
-  const req = c.probe.request
-  const sent = requestBodyObservation(req.body)
-  const body = sent === null ? '' : observedBodyText(sent)
-  // A body with a digest-only / lossy leaf (bytes the host never read) may name the node (fail closed).
-  const namesNode =
-    requestNamesHandle(req, o.id) ||
-    body === null ||
-    [req.target, body].some(t => boundedContains(t, o.id))
-  return selectsOwner && !namesNode ? 'tenant_selector' : null
-}
-
-/** The probe target carries no query, escape or fragment (one literal page). */
-const plainTarget = (x: BindingExchange): boolean =>
-  ![...x.request.target].some(ch => ch === '?' || ch === '%' || ch === '#')
-
-/** A `Location` spelling two readers may resolve apart: a comma, whitespace, backslash or control character. */
-const foldedLocation = (loc: string): boolean =>
-  [...loc].some(ch => {
-    const code = ch.charCodeAt(0)
-    return ch === ',' || ch === '\\' || ch.trim() === '' || code <= 0x1f || code === 0x7f
-  })
-
-/**
- * N3-302 (legacy `denialRedirectTarget`): the target path segments of a redirect shaped like an authorization-denial
- * bounce: ONE `Location` resolving on the exchange's own http(s) origin with no query, fragment or escape, off the
- * canonical page, and no cookie set (a session reset). `unobservable`: a header plane custody did not keep.
- */
-function redirectTarget(
-  c: PrgSealedCase,
-  e: BindingExchange,
-  page: readonly string[],
-): readonly string[] | 'unobservable' | null {
-  if (foldStatus(statusOf(c.view, e)).kind !== 'redirect') return null
-  const lines = c.view.wireHeaders(e.ref, 'response', 'location')
-  const cookies = c.view.wireHeaders(e.ref, 'response', 'set-cookie')
-  if ('kind' in lines || 'kind' in cookies) return 'unobservable'
-  const loc = lines.length === 1 ? c.view.read(lines[0]!).trim() : ''
-  const base = URL.parse(e.request.target, e.origin)
-  const t = loc !== '' && base !== null ? URL.parse(loc, base) : null
-  if (
-    t === null ||
-    base === null ||
-    foldedLocation(loc) ||
-    (base.protocol !== 'http:' && base.protocol !== 'https:') ||
-    t.origin !== base.origin ||
-    t.search !== '' ||
-    t.hash !== '' ||
-    t.pathname.includes('%') ||
-    cookies.length > 0
-  )
-    return null
-  const segs = requestPathSegments(t.pathname)
-  return segs === null || sameSegments(segs, page) ? null : segs
-}
-
-/**
- * N3-302 (legacy `forbiddenRedirectFollow`): the same session (credential fingerprint) read exactly the bounce target
- * among `pool`, and EVERY such read is the same principal's on the origin, a strict `403` naming neither the canary
- * nor the node (a `401`, a `2xx` login form or home page never is).
- */
-function forbiddenFollow(
-  c: PrgSealedCase,
-  o: PrgCreated,
-  e: BindingExchange,
-  pool: readonly BindingExchange[],
-): boolean {
-  const target = redirectTarget(c, e, o.page.segments)
-  const fp = e.credentialFingerprint
-  if (target === null || target === 'unobservable' || fp === null) return false
-  const reads = pool.filter(x => {
-    const segs = pathOf(x)
-    return (
-      x.ref !== e.ref &&
-      x.credentialFingerprint === fp &&
-      segs !== null &&
-      sameSegments(segs, target)
-    )
-  })
-  return (
-    reads.length > 0 &&
-    reads.every(
-      f =>
-        f.origin === e.origin &&
-        samePrincipal(f, e) &&
-        isRead(f) &&
-        foldStatus(statusOf(c.view, f)).kind === 'forbidden' &&
-        plainTarget(f) &&
-        !responseMentions(c, f, c.canary) &&
-        !responseMentions(c, f, o.id),
-    )
-  )
-}
-
-/**
- * COHORT-B-N3-HTML-PEER (legacy `ownerExclusiveDenials`): the owner-exclusive denial witnesses of a same-tenant probe,
- * else `null` (fail closed):
- *   - the canonical page ENDS at the node (an owner-only sub-view never proves the record page owner-exclusive), and
- *     the probe is not that page on the readback's origin;
- *   - the owner was never refused that page (`401` / `403`, or a denial-shaped redirect, followed or not), and no other
- *     principal, anonymous included, was ever served it a 2xx;
- *   - >= 1 witness surely after the create and before the probe: the prober's read of exactly that page bound to the
- *     owner readback's operation and origin, on the probe's own credential fingerprint, answered a strict `401` / `403`
- *     or an N3-302 redirect whose forbidden follow lies in that window, naming neither the canary nor the node.
- * The witnesses are returned so the foreign-sighting veto skips their request-plane mention (a denial showed nothing).
- */
-export function peerDenials(c: PrgSealedCase, o: PrgCreated): ReadonlySet<BindingExchange> | null {
-  const fp = c.probe.credentialFingerprint
-  const page = o.page.segments
-  const canon = (e: BindingExchange): boolean => {
-    const segs = pathOf(e)
-    return e.origin === o.at.origin && segs !== null && sameSegments(segs, page)
-  }
-  const authDenied = (e: BindingExchange) => outcomeIsAuthDenial(foldStatus(statusOf(c.view, e)))
-  const ownerRefused = (e: BindingExchange) => authDenied(e) || redirectTarget(c, e, page) !== null
-  if (
-    fp === null ||
-    o.page.index !== page.length - 1 ||
-    canon(c.probe) ||
-    c.ledger.some(
-      e => canon(e) && (samePrincipal(e, o.at) ? ownerRefused(e) : isSuccess(statusOf(c.view, e))),
-    )
-  )
-    return null
-  const between = c.ledger.filter(
-    e => surelyBefore(c.view, o.mint, e) && surelyBefore(c.view, e, c.probe),
-  )
-  const denied = (e: BindingExchange): boolean =>
-    authDenied(e) ||
-    forbiddenFollow(
-      c,
-      o,
-      e,
-      between.filter(x => surelyBefore(c.view, e, x)),
-    )
-  const witnesses = between.filter(
-    e =>
-      canon(e) &&
-      samePrincipal(e, c.probe) &&
-      isRead(e) &&
-      plainTarget(e) &&
-      e.credentialFingerprint === fp &&
-      sameOperation(o.at, e, true) &&
-      denied(e) &&
-      !responseMentions(c, e, c.canary) &&
-      !responseMentions(c, e, o.id),
-  )
-  return witnesses.length > 0 ? new Set(witnesses) : null
-}
