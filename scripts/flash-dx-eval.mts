@@ -7,7 +7,7 @@
  *   node scripts/flash-dx-eval.mts --spec <file.json|file.mts> [--trials 2] [--concurrency 6]
  *     [--model deepseek/deepseek-v4.1-flash-1017] [--max-output-tokens 8000] [--out <report.json|report.md>]
  *     [--dump-dir <dir>] [--credential-id <id>] [--base-url https://openrouter.ai/api/v1] [--timeout-ms 180000]
- *     [--price-in-per-mtok 0.3] [--price-out-per-mtok 1.2] [--dry-run] [--help]
+ *     [--price-in-per-mtok 0.3] [--price-out-per-mtok 1.2] [--min-pass-rate 0..1] [--dry-run] [--help]
  *
  * Spec (JSON, or a `.mts` whose default export is the same object; `grader` may then be a function):
  *   { "arms": [{ "id", "label", "systemPrompt"?, "promptCard" }],
@@ -27,8 +27,11 @@
  * `--dump-dir` defaults to `~/runs/flash-dx-eval/<utc-stamp>/` (on disk, never `/tmp`).
  *
  * The API key is read from `$KOVO_DATA_DIR/credentials/<credential-id>` (owner-only file, never printed); without
- * `--credential-id` the single credential there is used, and an ambiguous dir fails closed.
- * Exit: 0 eval complete (scores are data), 1 usage / spec / credential error, 2 a call failed at the transport layer.
+ * `--credential-id` the single provider credential there is used (`persona-*` target-app persona credentials are never
+ * candidates), and an ambiguous dir fails closed.
+ * `--min-pass-rate r` turns the eval into a gate: the overall pass rate (passed / all trials) below `r` exits 1.
+ * Exit: 0 eval complete (scores are data; or at / above `--min-pass-rate`), 1 usage / spec / credential error or below
+ * `--min-pass-rate`, 2 a call failed at the transport layer.
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -135,12 +138,17 @@ export function chatCompletionsTransport(
   }
 }
 
-/** The API key under `<dataDir>/credentials/<id>` (owner-only; an ambiguous dir without `--credential-id` fails). */
+/**
+ * The API key under `<dataDir>/credentials/<id>` (owner-only; an ambiguous dir without `--credential-id` fails).
+ * `persona-*` files are target-app persona credentials, never a provider key: they are not candidates.
+ */
 export function readApiKey(dataDir: string, credentialId: string | null): string {
   const dir = kovoCredentialsDir(dataDir)
   let id = credentialId
   if (id === null) {
-    const ids = readdirSync(dir).filter(n => !n.startsWith('.') && !n.endsWith('.pin'))
+    const ids = readdirSync(dir).filter(
+      n => !n.startsWith('.') && !n.endsWith('.pin') && !n.startsWith('persona-'),
+    )
     if (ids.length !== 1)
       throw new Error(
         `${dir} holds ${ids.length} credentials; pass --credential-id <one of: ${ids.join(', ')}>`,
@@ -432,6 +440,19 @@ function nonNegNumber(raw: string, flag: string): number {
   return n
 }
 
+function unitInterval(raw: string, flag: string): number {
+  const n = Number(raw)
+  if (raw.trim() === '' || !Number.isFinite(n) || n < 0 || n > 1)
+    throw new SpecError([`${flag}: expected a number in [0, 1], got ${raw}`])
+  return n
+}
+
+/** Overall pass rate: passed trials / all trials (a transport error or malformed reply counts as a failure). */
+const passRateOf = (report: EvalReport): number =>
+  report.records.length === 0
+    ? 0
+    : report.records.filter(r => r.pass).length / report.records.length
+
 const stampOf = (d: Date): string => d.toISOString().replace(/[:.]/g, '-')
 
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {
@@ -453,6 +474,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         'timeout-ms': { type: 'string', default: '180000' },
         'price-in-per-mtok': { type: 'string', default: '0.3' },
         'price-out-per-mtok': { type: 'string', default: '1.2' },
+        'min-pass-rate': { type: 'string' },
         'dry-run': { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -470,6 +492,10 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       concurrency: positiveInt(values.concurrency, '--concurrency'),
       maxOutputTokens: positiveInt(values['max-output-tokens'], '--max-output-tokens'),
     }
+    const minPassRate =
+      values['min-pass-rate'] === undefined
+        ? null
+        : unitInterval(values['min-pass-rate'], '--min-pass-rate')
     const spec = await loadSpec(values.spec)
     if (values['dry-run']) {
       const price = {
@@ -512,7 +538,16 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         values.out.endsWith('.md') ? `${card}\n` : `${JSON.stringify(report, null, 2)}\n`,
       )
     }
-    return report.transportErrors > 0 ? 2 : 0
+    if (report.transportErrors > 0) return 2
+    const rate = passRateOf(report)
+    if (minPassRate !== null && rate < minPassRate) {
+      io.stderr(
+        `flash-dx-eval: pass rate ${pct(report.records.filter(r => r.pass).length, report.records.length)} ` +
+          `is below --min-pass-rate ${minPassRate}`,
+      )
+      return 1
+    }
+    return 0
   } catch (err) {
     io.stderr(`flash-dx-eval: ${err instanceof Error ? err.message : String(err)}`)
     return 1
