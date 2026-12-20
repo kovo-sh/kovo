@@ -103,7 +103,11 @@ test('every rc_verdict / fail_check / train_check_failed caller passes a declara
       const ref = refs.get(name)
       assert.ok(ref, `${rel}: ${name} is not defined in this file`)
       // Exit 0 is a verdict in every declaration: `conclusive` proves the ref imports an exported VerdictExits.
-      assert.equal(shell(`rc_verdict 0 '${ref}' '${name}'`).out.trim(), 'conclusive', `${rel}: ${ref}`)
+      assert.equal(
+        shell(`rc_verdict 0 '${ref}' '${name}'`).out.trim(),
+        'conclusive',
+        `${rel}: ${ref}`,
+      )
     }
   }
 })
