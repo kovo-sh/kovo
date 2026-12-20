@@ -58,6 +58,13 @@ describe('P0 3944aae8fd67: derived_copy single_timeline needs raw seq == fact-lo
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
+  it('R3-05 near-miss: the round relay hop raw-sequenced below an on-axis prior-run issuer rejects (0 FP)', () => {
+    const skew = 'tests/parity/corpus/r305-pgi-w111-c1-flseq-round-hop-seq-skew-fp.json'
+    const v = assessDerivedCopy(input(JSON.parse(readFileSync(skew, 'utf8')) as PinnedCorpusCase))
+    assert.equal(v.confirmed, false, v.reason)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+  })
+
   it('recall: the clone with no hop presenting an owner-issued value confirms on the same prior-run shape', () => {
     const v = assessDerivedCopy(input(vulnerableTwin()))
     assert.equal(v.confirmed, true, v.reason)
