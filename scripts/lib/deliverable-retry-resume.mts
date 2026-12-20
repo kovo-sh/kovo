@@ -45,11 +45,9 @@ export interface DeliverableResumeDeps {
  * Attach `resumeJobDone` to every deliverable-infra-fault row (dag-runner.mts NodeFailure.resumeJobDone reads it).
  * Every other row is returned unchanged.
  */
-export function attachDeliverableResume<R extends { stream: string; exit: number; detail: string | null }>(
-  rows: readonly R[],
-  jobs: readonly ResumeBatchJob[],
-  deps: DeliverableResumeDeps,
-): R[] {
+export function attachDeliverableResume<
+  R extends { stream: string; exit: number; detail: string | null },
+>(rows: readonly R[], jobs: readonly ResumeBatchJob[], deps: DeliverableResumeDeps): R[] {
   return rows.map(row => {
     const bj = jobs.find(j => j.name === row.stream)
     if (row.detail !== DELIVERABLE_CHECK_INFRA_FAULT_DETAIL || !bj) return row
@@ -83,7 +81,9 @@ async function resumeJobDone(
     if (r.stderr) stderr.write(r.stderr.endsWith('\n') ? r.stderr : `${r.stderr}\n`)
     if (r.status !== 0 || !existsSync(join(resultsDir, `${bj.name}.json`))) {
       const why = r.error ? r.error.message : `status=${r.status ?? '-'} signal=${r.signal ?? '-'}`
-      say(`[kovo-dispatch] DELIVERABLE_RESUME_HOOK_FAILED job=${bj.name} ${why} (fail closed: not landed)`)
+      say(
+        `[kovo-dispatch] DELIVERABLE_RESUME_HOOK_FAILED job=${bj.name} ${why} (fail closed: not landed)`,
+      )
       return { exit: row.exit, detail: row.detail }
     }
     // node: null = no second post-job cooldown lease; the row keeps the hook's own node (JOB_NODE).

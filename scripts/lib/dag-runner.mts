@@ -363,7 +363,9 @@ async function resumeDeliverableRetry(
 ): Promise<SalvageOutcome> {
   const tag = `${PRE} ${DELIVERABLE_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch}`
   if (!f.resumeJobDone) {
-    say(`${tag} skipped=resume-unwired (fail closed: never land a tip whose job-done gates did not run)`)
+    say(
+      `${tag} skipped=resume-unwired (fail closed: never land a tip whose job-done gates did not run)`,
+    )
     return { exit: f.exit, detail: f.detail, salvaged: false }
   }
   say(

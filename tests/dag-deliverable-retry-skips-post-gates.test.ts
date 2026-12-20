@@ -112,7 +112,10 @@ test('deliverable-fault DAG retry never lands a tip whose sniper / Proof-GT gate
     // The production seam (deliverable-retry-resume.mts): job-done resumed at the deliverable step, then the
     // first-pass landing of its row.
     resumeJobDone: async () => {
-      await runJobDone(['--ctx', ctxFile, '--resume-from', 'deliverable'], () => ({ ok: true, why: 'ok' }))
+      await runJobDone(['--ctx', ctxFile, '--resume-from', 'deliverable'], () => ({
+        ok: true,
+        why: 'ok',
+      }))
       const resumed = readRow()
       if (resumed.exit !== 0 || !resumed.mergePending) return resumed
       return land()
