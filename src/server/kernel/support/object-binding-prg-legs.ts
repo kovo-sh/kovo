@@ -340,9 +340,9 @@ function collectionPage(
  * doubt (missing fingerprint, unattested change, unsequenced pair). `[]`: the create itself has no recorded credential.
  */
 function ownerLineage(c: PrgSealedCase, mint: BindingExchange): readonly BindingExchange[] {
-  const chain = c.ledger.filter(
-    x => x.principal === c.owner && x.ref !== mint.ref && !surelyBefore(c.view, x, mint),
-  )
+  const chain = c.ledger
+    .filter(x => x.principal === c.owner && x.ref !== mint.ref && !surelyBefore(c.view, x, mint))
+    .sort((a, b) => (surelyBefore(c.view, a, b) ? -1 : surelyBefore(c.view, b, a) ? 1 : 0))
   if (mint.credentialFingerprint === null || chain.some(x => !surelyBefore(c.view, mint, x)))
     return []
   const out: BindingExchange[] = []

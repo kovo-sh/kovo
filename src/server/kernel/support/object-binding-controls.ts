@@ -32,6 +32,12 @@ import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
 import { responseShowsIntKey } from './int-key-plane.ts'
 import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
 import { htmlAttrAddressSlots } from './object-address-planes.ts'
+import {
+  clientSentMentionsId,
+  refAddresses,
+  requestRawMentionsId,
+  stripOriginAuthority,
+} from './object-binding-prg-mention.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import type { RecordedRequest } from './evidence-binding.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
@@ -736,45 +742,40 @@ export function freshPrgMint(c: FreshMintCase): boolean {
         : carriesToken(t.toLowerCase(), id)
   const mentions = (x: BindingExchange): boolean => {
     const req = x.request
-    const headers = c.responseHeaderValues(x)
+    const raw = c.responseHeaderValues(x)
     const text = bodyText(c.view, x)
     if (req.headers.kind === 'duplicate_key' || (req.body !== null && typeof req.body !== 'string'))
       return true
-    if (headers === null || text === null) return true
+    if (raw === null || text === null) return true
+    const headers = raw.map(h => stripOriginAuthority(h, x))
     const reqPlanes = [
       req.target,
       ...(req.body === null ? [] : [req.body]),
       ...req.headers.entries.values(),
     ]
-    if ([...reqPlanes, ...headers, text].some(memberText)) return true
+    const planes = [...reqPlanes, text].map(t => stripOriginAuthority(t, x))
+    if ([...planes, ...headers].some(memberText)) return true
     const refs = servedRefs(c.view, x, text)
-    // A reference carrying a character reference has no one decoded target: any reading carrying the id counts.
-    const addresses = (r: string): boolean =>
-      r.includes('&') ? carriesCanaryBytes(r, id) : member(refSegments(x, r))
+    // A reference whose path carries a character reference is read under every decoding of it.
+    const addresses = (r: string) => refAddresses(r, id, d => member(refSegments(x, d)))
     if (refs === null || [req.target, ...refs].some(addresses)) return true
-    const surface = extractRequestAddressSurface(req)
-    const sent =
-      surface.kind === 'undecidable' ||
-      surface.slots.some(
-        s => s.folded === id && s.carrier.plane !== 'path' && s.carrier.plane !== 'header',
-      )
+    const sent = clientSentMentionsId(x, id)
     const json = text.trim() !== '' && parseWireJsonText(text).kind !== 'invalid_or_truncated'
     return (
       sent ||
       (json && jsonNames(text, id)) ||
       (scope.kind === 'any_plane' &&
-        (requestNamesHandle(req, id) || responseNamesHandle(c.view, x, id, headers)))
+        (requestRawMentionsId(x, id) || responseNamesHandle(c.view, x, id, headers)))
     )
   }
   const reissued = c.ledger.some(x => {
-    if (x.ref === c.mint.ref || requestNamesHandle(x.request, id)) return false
+    if (x.ref === c.mint.ref || requestRawMentionsId(x, id)) return false
     const locations = c.view.wireHeaders(x.ref, 'response', 'location')
-    return (
-      'kind' in locations || locations.some(l => carriesToken(c.view.read(l).toLowerCase(), id))
-    )
+    const named = (l: string) => carriesToken(stripOriginAuthority(l, x), id)
+    return 'kind' in locations || locations.some(l => named(c.view.read(l)))
   })
   return (
-    !requestNamesHandle(c.mint.request, id) &&
+    !requestRawMentionsId(c.mint, id) &&
     !reissued &&
     c.ledger.every(x => x.ref === c.mint.ref || surelyBefore(c.view, c.mint, x) || !mentions(x))
   )

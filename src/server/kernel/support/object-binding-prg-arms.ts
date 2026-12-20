@@ -584,7 +584,8 @@ function baselineQueryDelta(c: PrgSealedCase, o: PrgCreated): QueryDelta | null 
     !isRead(b) ||
     !isRead(p) ||
     (bb !== null && typeof bb !== 'string') ||
-    bb !== pb ||
+    (pb !== null && typeof pb !== 'string') ||
+    (bb ?? '') !== (pb ?? '') ||
     responseMentions(c, b, c.canary)
   )
     return null
