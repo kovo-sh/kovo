@@ -20,6 +20,7 @@ import {
 } from '../support/typed-outcome.ts'
 import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
 import { factPathSwap, readdressed } from '../support/object-binding-path-swap.ts'
+import { mintRequestOmitsId } from '../support/object-binding-prg-arms.ts'
 import { responseLeaf } from './tenancy-context-swap.ts'
 import { tenantRefSegmentsMatch } from '../support/tenancy-context-helpers.ts'
 import {
@@ -217,7 +218,7 @@ export function htmlAnchorReadId(
   if (!a || !id) return null
   // A redirect naming the id is PRG territory (judged first); another one not naming it in its request re-issues it.
   const fresh =
-    !exchangeMentions(mf, id, 'request', boundedContains) &&
+    mintRequestOmitsId(mf, id) &&
     !idSeenBefore(mf, exchanges, id, POST_CHILD_SCOPE) &&
     !exchanges.some(
       e =>
@@ -327,7 +328,6 @@ export function dbPlantedInPlaceHtmlReadId(
     ? pk
     : null
 }
-
 const setsCookie = (f: FactExchange): boolean =>
   Object.keys(f.responseHeaders).some(k => k.trim().toLowerCase() === 'set-cookie')
 /**
