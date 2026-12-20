@@ -75,6 +75,7 @@ import {
   type ProveBrowserApi,
 } from './prove-browser.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
+import { type PersonaMetadata, personaMetadataView } from './prove-persona-metadata-view.ts'
 import {
   createProveSnapshotState,
   openExploreState,
@@ -773,22 +774,11 @@ export function roundStateApi(
 export function sandboxScopeMetadataOf(
   origin: string,
   origins: Iterable<string>,
-  personas: Iterable<{
-    readonly id: string
-    readonly tenant: string | null
-    readonly role: string | null
-    readonly authenticated: boolean
-    readonly rank: number | null
-    readonly label: string | null
-  }>,
+  personas: Iterable<PersonaMetadata>,
 ) {
   return {
     origin,
     origins: Object.freeze([...origins]),
-    personas: Object.freeze(
-      [...personas].map(({ id, tenant, role, authenticated, rank, label }) =>
-        Object.freeze({ id, tenant, role, authenticated, rank, label }),
-      ),
-    ),
+    personas: Object.freeze([...personas].map(personaMetadataView)),
   }
 }

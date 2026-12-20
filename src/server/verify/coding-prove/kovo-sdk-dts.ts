@@ -64,19 +64,6 @@ const ARCHIVE_DECLARATIONS = [
   '',
 ].join('\n')
 
-/**
- * The realm `FormData` global (`prove-form-carriers.ts`) the `KovoHttpOptions` carriers name. The inert `DOMParser`
- * DOM (`prove-dom-linkedom.ts`) stays the standard, training-native API and is left undeclared (the round checker
- * types undeclared realm globals as `any`), which keeps `kovo.d.ts` under its byte budget.
- */
-export const DOM_FORM_DECLARATIONS = `interface FormData {
-  append(name: string, value: string | Blob, filename?: string): void; get(name: string): string | File | null
-  set(name: string, value: string | Blob, filename?: string): void; delete(name: string): void
-}
-/** \`new FormData(form, submitter?)\`: the HTML entry list of a form element from the inert \`DOMParser\`. */
-const FormData: { new (form?: object, submitter?: object | null): FormData }
-`
-
 /** Render the run's `kovo.d.ts` (deterministic: same catalogs, same bytes). */
 export function renderKovoSdkDts(): string {
   const oracles = describeOracles()
@@ -153,7 +140,6 @@ export function renderKovoSdkDts(): string {
     `type KovoExchangeRole = ${unionOf([...new Set([...Object.keys(SDK_SURFACE_SPEC.exchangeRoles), ...REGISTRY_ROLES])].sort())}`,
     SDK_SURFACE_SPEC.supportDeclarations,
     ARCHIVE_DECLARATIONS,
-    DOM_FORM_DECLARATIONS,
     KOVO_PAGE_DECLARATIONS,
     KOVO_CROSS_SITE_DECLARATIONS,
     KOVO_AUTH_JAR_DECLARATIONS,
