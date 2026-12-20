@@ -11,7 +11,11 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const LIB = fileURLToPath(new URL('../scripts/lib/', import.meta.url))
-const COPIED = ['proof-gt-replay-worker.mts', 'proof-gt-cassette-stream.mts', 'proof-gt-pair-accounting.mts']
+const COPIED = [
+  'proof-gt-replay-worker.mts',
+  'proof-gt-cassette-stream.mts',
+  'proof-gt-pair-accounting.mts',
+]
 
 async function replayWith(stub: string | null, records: number): Promise<unknown> {
   const dir = mkdtempSync(join(tmpdir(), 'proof-gt-load-throw-'))
@@ -21,7 +25,8 @@ async function replayWith(stub: string | null, records: number): Promise<unknown
     const bundle = join(dir, 'bundle.jsonl')
     writeFileSync(
       bundle,
-      Array.from({ length: records }, (_, i) => JSON.stringify({ caseId: `c${i}` })).join('\n') + '\n',
+      Array.from({ length: records }, (_, i) => JSON.stringify({ caseId: `c${i}` })).join('\n') +
+        '\n',
     )
     const mod = (await import(join(dir, 'proof-gt-replay-worker.mts'))) as {
       replayCassettesParallel: (p: string, jobs: number, s: unknown) => Promise<unknown>
@@ -36,7 +41,8 @@ async function replayWith(stub: string | null, records: number): Promise<unknown
   }
 }
 
-const THROWING = "throw new Error('candidate kernel load boom')\nexport const replayCassetteRecord = null\n"
+const THROWING =
+  "throw new Error('candidate kernel load boom')\nexport const replayCassetteRecord = null\n"
 
 for (const records of [3, 20]) {
   test(`load throw in candidate code is ProofGtKernelThrew (${records} cassettes)`, async () => {

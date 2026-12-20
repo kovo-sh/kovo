@@ -101,9 +101,13 @@ if (process.argv[1] === ENTRY && process.send !== undefined) {
   try {
     replayCassetteRecord = await loadReplayCassetteRecord()
   } catch (err) {
-    send({ kind: 'failed', message: errorText(err), kernelThrew: err instanceof ProofGtKernelThrew })
-    process.disconnect()
-    process.exit(1)
+    const failed: Reply = {
+      kind: 'failed',
+      message: errorText(err),
+      kernelThrew: err instanceof ProofGtKernelThrew,
+    }
+    process.send!(failed, () => process.exit(1))
+    await new Promise<never>(() => {})
   }
   process.on('message', (task: Task) => {
     switch (task.kind) {
