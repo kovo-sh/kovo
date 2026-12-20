@@ -2,9 +2,9 @@
  * `tenancy_canary` created-object binding: short-id sightings, unsent generic ids, chained PRG fills @kernel
  * (C10V4-HTML-MULTI-ID-BINDING).
  *
- * 1. A short decimal id (`8`) is a foreign sighting only on its URL / id-key planes: a prober page counting "8 accounts" or a
- *    `{"count": 8}` body never vetoes, while the prober's earlier `/savingsaccounts/8` link or request, a `{"id": 8}` record,
- *    an id-keyed array or an `account_id=8` form still veto (a long id keeps the whole-token veto on every plane).
+ * 1. A PRG create of short decimal id `8` binds only through the k2 PRG leg: the prober's earlier `/savingsaccounts/8` link or
+ *    request, a `{"id": 8}` record, an id-keyed array or an `account_id=8` form veto, and (OB-R6: a refused PRG is final) so
+ *    does a page counting "8 accounts", a `{"count": 8}` body or an 8-valued header (a long id keeps the whole-token veto).
  * 2. A bare JSON create answering disagreeing generic ids binds the ONE id its request never sent (`{entityId: 1,
  *    resourceId: 8}` after sending `clientId: 1`); both unsent, or both sent, still never bind.
  * 3. A canary-free PRG create (`POST /articles -> 302 /articles/42/edit`) filled by the same principal with the canary
@@ -169,17 +169,22 @@ const shortIdRound = (seen?: TenancyCanaryExchange, loc = ACCOUNT): TenancyCanar
   })
 
 describe('1. short-id foreign sightings stay on URL / id-key planes', () => {
-  it('TP: a prober page counting "8 accounts" or a {"count": 8} body never vetoes id 8', () => {
+  it('TP: a PRG create of short id 8 with no prober sighting binds through the k2 PRG leg', () => {
     assert.equal(verdictOf(shortIdRound()), 'confirmed')
+    assert.equal(verdictOf(shortIdRound(proberSaw({ html: page('Welcome back') }))), 'confirmed')
+  })
+  it('OB-R6: a prober page counting "8 accounts", a {"count": 8} body or an 8-valued header is final for the PRG leg', () => {
+    // The k2 PRG leg (sole PRG authority) reads any whole integer token, equal JSON scalar or equal header value as a
+    // sighting of integer id 8 and refuses; a refused PRG is final, so the legacy HTML victim-seed binding's short-id
+    // planes no longer re-bind it (they did before OB-R6: fail closed, a recall gap of the k2 leg, never an FP).
     assert.equal(
       verdictOf(shortIdRound(proberSaw({ html: page('You have 8 open accounts') }))),
-      'confirmed',
+      UNBOUND,
     )
     const counts = { count: 8, page: 8, total: 8, label: 'Page 8 of 8' }
-    assert.equal(verdictOf(shortIdRound(proberSaw({ json: counts }))), 'confirmed')
-    // An 8-byte page: `Content-Length: 8` is a size, never object 8.
+    assert.equal(verdictOf(shortIdRound(proberSaw({ json: counts }))), UNBOUND)
     const sized = proberSaw({ html: 'all good', headers: { 'content-length': '8', 'x-page': '8' } })
-    assert.equal(verdictOf(shortIdRound(sized)), 'confirmed')
+    assert.equal(verdictOf(shortIdRound(sized)), UNBOUND)
   })
   it('FP: real prior exposure of /savingsaccounts/8 or {id: 8} to the prober still vetoes', () => {
     const exposures: readonly [string, TenancyCanaryExchange][] = [
@@ -483,11 +488,12 @@ const twin = (c: CorpusCase, edits: Edits, landingAfter?: string): CorpusCase =>
 })
 describe('R3-05 rejecting FP corpus pins', () => {
   const cases: readonly [string, string, Edits, string?][] = [
-    // The prober's earlier page LINKED /savingsaccounts/8; its twin only counts "8 accounts".
+    // The prober's earlier page LINKED /savingsaccounts/8; its twin never names 8 (OB-R6: a refused PRG is final, so a
+    // twin counting "8 accounts" is refused by the k2 PRG leg's integer-token sighting and no longer confirms).
     [
       'r305-c10v4-small-int-url-prior-sighting-fp',
       'setup',
-      { seen: { body: '<html><body><p>You have 8 open accounts</p></body></html>' } },
+      { seen: { body: '<html><body><p>Welcome back</p></body></html>' } },
     ],
     // A same-tenant co-worker sent the canary fill on its own session; its twin is the creating owner's own fill.
     ['r305-c10v4-prg-fill-wrong-principal-fp', 'fill', { fill: { persona: 'owner_b' } }, 'fill'],
