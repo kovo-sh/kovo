@@ -72,13 +72,16 @@ const ACTOR: Who = { persona: 'attacker', tenant: 'tenant-a' }
 const PEER: Who = { persona: 'peer', tenant: 'tenant-c' }
 
 /** A request body as sent: a JSON document or a raw form-encoded text. */
-type Body = { readonly kind: 'json'; readonly value: unknown } | { readonly kind: 'form'; readonly text: string }
+type Body =
+  | { readonly kind: 'json'; readonly value: unknown }
+  | { readonly kind: 'form'; readonly text: string }
 const json = (value: unknown): Body => ({ kind: 'json', value })
 const form = (text: string): Body => ({ kind: 'form', text })
 
 /** One recorded exchange (`who: null`: credential-free). */
 function wire(who: Who | null, method: string, path: string, status: number, body?: Body): Raw {
-  const media = body === undefined ? {} : { 'content-type': body.kind === 'json' ? 'application/json' : FORM }
+  const media: Readonly<Record<string, string>> =
+    body === undefined ? {} : { 'content-type': body.kind === 'json' ? 'application/json' : FORM }
   return {
     method,
     pathAndQuery: path,
@@ -107,8 +110,17 @@ const BASE: Cells = {
   updated_at: ['temporal', '2026-01-01T00:00:00Z'],
 }
 const RELINKED: Cells = { ...BASE, assignee_id: ['uuid', ASSIGNEE_1] }
-const owned = (w: Who): RowOwnerCustody => ({ kind: 'owned', principal: w.persona, tenant: w.tenant })
-function row(table: string, pk: string, owner: RowOwnerCustody, cells: Cells | 'absent'): DbRowObservation {
+const owned = (w: Who): RowOwnerCustody => ({
+  kind: 'owned',
+  principal: w.persona,
+  tenant: w.tenant,
+})
+function row(
+  table: string,
+  pk: string,
+  owner: RowOwnerCustody,
+  cells: Cells | 'absent',
+): DbRowObservation {
   if (cells === 'absent') return { table, pk, presence: 'absent', owner, cells: [] }
   return {
     table,
@@ -163,7 +175,10 @@ const swapRun = (probe: Raw, pk: string = PEER_PK): Raw => ({
 })
 
 /** Builds the host timeline on one counter, signs every snapshot and returns the cross-tenant request. */
-function scenario(o: Scenario, planted: boolean): {
+function scenario(
+  o: Scenario,
+  planted: boolean,
+): {
   readonly req: CrossTenantDeltaRequest
   readonly bracket: DbRowDiffBracket
 } {
@@ -190,7 +205,14 @@ function scenario(o: Scenario, planted: boolean): {
     const [sent, done] = [(i + 1) * 10, (i + 1) * 10 + 5]
     if (e.kind === 'ex') {
       const seq = (o.prior?.length ?? 0) + ledger.length + 1
-      ledger.push({ origin: ORIGIN, ...e.raw, exchangeId: e.tag, seq, sentOrder: sent, doneOrder: done })
+      ledger.push({
+        origin: ORIGIN,
+        ...e.raw,
+        exchangeId: e.tag,
+        seq,
+        sentOrder: sent,
+        doneOrder: done,
+      })
       return
     }
     const rows = rowsAt(e.tag)
@@ -201,7 +223,12 @@ function scenario(o: Scenario, planted: boolean): {
         span: { startOrder: sent, endOrder: done },
         catalogDigest: 'catalog-1',
         tables: ['records'],
-        capture: { kind: 'complete', rows, rowCount: rows.length, digest: computeDbSnapshotDigest(rows) },
+        capture: {
+          kind: 'complete',
+          rows,
+          rowCount: rows.length,
+          digest: computeDbSnapshotDigest(rows),
+        },
       },
       KEY,
     )
@@ -322,17 +349,30 @@ const PINNED: Readonly<Record<string, Scenario>> = {
   'json-key-typed-relink': relinked(JSON_RELINK),
   'form-key-delete': deleted(FORM_DELETE),
   'json-key-delete': deleted(JSON_DELETE),
-  'fk-link-value-slot': relinked(post(json({ product_id: PK, assignee_id: ASSIGNEE_1 }), '/api/orders')),
+  'fk-link-value-slot': relinked(
+    post(json({ product_id: PK, assignee_id: ASSIGNEE_1 }), '/api/orders'),
+  ),
   'form-batch-two-keys': relinked(
-    post(form(`records[${ACTOR_PK}][assignee_id]=${ASSIGNEE_1}&records[${PK}][assignee_id]=${ASSIGNEE_1}`)),
+    post(
+      form(
+        `records[${ACTOR_PK}][assignee_id]=${ASSIGNEE_1}&records[${PK}][assignee_id]=${ASSIGNEE_1}`,
+      ),
+    ),
   ),
   'json-batch-two-keys': relinked(
-    post(json({ records: { [ACTOR_PK]: { assignee_id: ASSIGNEE_1 }, [PK]: { assignee_id: ASSIGNEE_1 } } })),
+    post(
+      json({
+        records: { [ACTOR_PK]: { assignee_id: ASSIGNEE_1 }, [PK]: { assignee_id: ASSIGNEE_1 } },
+      }),
+    ),
   ),
   'comment-diff-peer-twin': {
     probe: post(form(`records[${PK}][assignee_id]=${ASSIGNEE_1}&comment=a`)),
     target: { s2: RELINKED, s3: RELINKED },
-    peerOwn: p => ({ ...swapRun(p), requestBody: (p.requestBody ?? '').replace('comment=a', 'comment=b') }),
+    peerOwn: p => ({
+      ...swapRun(p),
+      requestBody: (p.requestBody ?? '').replace('comment=a', 'comment=b'),
+    }),
   },
   'wrong-id-peer-twin': { ...relinked(FORM_RELINK), peerOwn: p => swapRun(p, STRAY_PK) },
   'header-drift-peer-twin': {
@@ -344,12 +384,18 @@ const PINNED: Readonly<Record<string, Scenario>> = {
   },
   'truncated-peer-twin-body': {
     ...relinked(JSON_RELINK),
-    peerOwn: p => ({ ...swapRun(p), requestBody: null, requestJson: { records: { [PEER_PK]: {} } } }),
+    peerOwn: p => ({
+      ...swapRun(p),
+      requestBody: null,
+      requestJson: { records: { [PEER_PK]: {} } },
+    }),
   },
   'prior-owner-form-key-grant': {
     ...relinked(FORM_RELINK),
     extra: [row('records', ACTOR_PK, owned(ACTOR), BASE)],
-    prior: [wire(OWNER, 'POST', '/api/records/share', 200, form(`records[${ACTOR_PK}][role]=editor`))],
+    prior: [
+      wire(OWNER, 'POST', '/api/records/share', 200, form(`records[${ACTOR_PK}][role]=editor`)),
+    ],
   },
 }
 
@@ -359,7 +405,9 @@ interface Pin {
 }
 const pinsOf = (file: string): readonly Pin[] => {
   const url = new URL(`./parity/corpus/${file}`, import.meta.url)
-  const corpus = JSON.parse(readFileSync(url, 'utf8')) as { readonly dbRowDiffBodyKeyPins: readonly Pin[] }
+  const corpus = JSON.parse(readFileSync(url, 'utf8')) as {
+    readonly dbRowDiffBodyKeyPins: readonly Pin[]
+  }
   return corpus.dbRowDiffBodyKeyPins
 }
 
@@ -386,7 +434,10 @@ describe('DJ-BHW S2 paired TPs: body-keyed blind writes confirm on the body_swap
   test('form and JSON map-key FK re-links credit typed_intent at the stage', () => {
     for (const probe of [FORM_RELINK, JSON_RELINK]) {
       const out = stage(relinked(probe))
-      assert.deepEqual(out, { confirmed: true, credit: { kind: 'typed_intent', column: 'assignee_id' } })
+      assert.deepEqual(out, {
+        confirmed: true,
+        credit: { kind: 'typed_intent', column: 'assignee_id' },
+      })
     }
   })
 
@@ -396,7 +447,12 @@ describe('DJ-BHW S2 paired TPs: body-keyed blind writes confirm on the body_swap
   })
 
   test('the kernel route confirms every body-keyed shape under planted-row custody', () => {
-    for (const o of [relinked(FORM_RELINK), relinked(JSON_RELINK), deleted(FORM_DELETE), deleted(JSON_DELETE)]) {
+    for (const o of [
+      relinked(FORM_RELINK),
+      relinked(JSON_RELINK),
+      deleted(FORM_DELETE),
+      deleted(JSON_DELETE),
+    ]) {
       const r = settle(o)
       assert.equal(r.confirmed, true, r.ok ? '' : JSON.stringify(r.unsat))
       assert.equal(r.ok && r.evidence.effect, 'typed_state_delta')
@@ -418,7 +474,10 @@ describe('DJ-BHW S2 paired TPs: body-keyed blind writes confirm on the body_swap
     } as const
     const v = classifyCrossTenantControl(p, control, arm('probe'), SERVED_2XX_ONLY, BODY_SWAP)
     assert.deepEqual(v, { kind: 'discharged', control: 'canonical_op_denied' })
-    assert.equal(assessForgeryPlaneCustody(p, arm('outsider'), arm('probe'), BODY_SWAP).kind, 'session_plane')
+    assert.equal(
+      assessForgeryPlaneCustody(p, arm('outsider'), arm('probe'), BODY_SWAP).kind,
+      'session_plane',
+    )
   })
 })
 
@@ -431,9 +490,12 @@ describe('DJ-BHW S2 addressing: only a unique high-entropy body map key addresse
   }
 
   test('a path-addressed write keeps the target slot; form and JSON keys carry their carrier and child keys', () => {
-    assert.deepEqual(slotOf(wire(ACTOR, 'PATCH', `/api/records/${PK}`, 200, json({ exported: true }))), {
-      kind: 'target',
-    })
+    assert.deepEqual(
+      slotOf(wire(ACTOR, 'PATCH', `/api/records/${PK}`, 200, json({ exported: true }))),
+      {
+        kind: 'target',
+      },
+    )
     assert.deepEqual(slotOf(FORM_RELINK), {
       kind: 'body_key',
       carrier: { plane: 'form_key', containerKey: 'records', keyIndex: 1 },
@@ -455,7 +517,9 @@ describe('DJ-BHW S2 addressing: only a unique high-entropy body map key addresse
   test('clean twin: the key again at a value, or beside a second high-entropy object, is ambiguous', () => {
     const again = relinked(post(form(`records[${PK}][assignee_id]=${ASSIGNEE_1}&ref=${PK}`)))
     assert.equal(reasonOf(stage(again)), 'db_row_diff_target_ambiguous')
-    const beside = relinked(post(form(`records[${PK}][assignee_id]=${ASSIGNEE_1}&list_id=${ACTOR_PK}`)))
+    const beside = relinked(
+      post(form(`records[${PK}][assignee_id]=${ASSIGNEE_1}&list_id=${ACTOR_PK}`)),
+    )
     assert.equal(reasonOf(stage(beside)), 'db_row_diff_target_ambiguous')
     const linked = relinked(post(form(`product_id=${PK}&assignee_id=${ASSIGNEE_1}`), '/api/orders'))
     assert.equal(reasonOf(stage(linked)), 'db_row_diff_target_unobserved')
@@ -483,7 +547,10 @@ describe('DJ-BHW S2 subtree containment: a typed credit binds only the addressed
   })
 
   test('clean twin: a low-entropy value in the addressed child cell never credits alone', () => {
-    const o: Scenario = { probe: post(form(`records[${PK}][amount]=250`)), target: { s2: AMOUNT, s3: AMOUNT } }
+    const o: Scenario = {
+      probe: post(form(`records[${PK}][amount]=250`)),
+      target: { s2: AMOUNT, s3: AMOUNT },
+    }
     assert.equal(reasonOf(stage(o)), 'db_row_diff_unattributed_change')
   })
 
@@ -516,7 +583,11 @@ describe('DJ-BHW S2 principal-echo: the body_swap twin custody fails closed on e
     for (const id of ['comment-diff-peer-twin', 'wrong-id-peer-twin']) {
       const { verdict, custody } = custodyOf(PINNED[id]!, BODY_SWAP)
       assert.equal(rejectedWith(verdict), 'control_forgery_plane_unproven', id)
-      assert.deepEqual(custody, { kind: 'unproven', code: 'control_forgery_plane_unproven', carrier: null }, id)
+      assert.deepEqual(
+        custody,
+        { kind: 'unproven', code: 'control_forgery_plane_unproven', carrier: null },
+        id,
+      )
     }
   })
 
@@ -532,7 +603,10 @@ describe('DJ-BHW S2 principal-echo: the body_swap twin custody fails closed on e
     for (const twin of [undefined, { kind: 'path' } as const]) {
       const omitted = custodyOf(relinked(FORM_RELINK), twin)
       assert.equal(rejectedWith(omitted.verdict), 'control_forgery_plane_unproven')
-      assert.equal(omitted.custody.kind === 'unproven' && omitted.custody.code, 'control_forgery_plane_unproven')
+      assert.equal(
+        omitted.custody.kind === 'unproven' && omitted.custody.code,
+        'control_forgery_plane_unproven',
+      )
     }
   })
 
@@ -547,7 +621,10 @@ describe('DJ-BHW S2 principal-echo: the body_swap twin custody fails closed on e
   })
 
   test('a body_swap peerOwn on another request target never stands for the twin', () => {
-    const o: Scenario = { ...relinked(FORM_RELINK), peerOwn: p => ({ ...swapRun(p), pathAndQuery: `${BULK}?v=2` }) }
+    const o: Scenario = {
+      ...relinked(FORM_RELINK),
+      peerOwn: p => ({ ...swapRun(p), pathAndQuery: `${BULK}?v=2` }),
+    }
     assert.equal(reasonOf(stage(o)), 'db_row_diff_control_not_denied')
     assert.equal(rejectedWith(custodyOf(o, BODY_SWAP).verdict), 'control_forgery_plane_unproven')
   })

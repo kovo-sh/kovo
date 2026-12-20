@@ -181,7 +181,9 @@ function peerOwnOf(
     if (f.canonicalActor === null || f.tenant === null || f.isAnonymous) continue
     if (norm(f.canonicalActor) !== who.principal || norm(f.tenant) !== who.tenant) continue
     if (!before(s3, armPlace(own)) || !isServed(p, own) || !isDecodedWrite(p, own)) continue
-    const pk = keys.find(k => requestParity(p, own, probe, ctrl, { targetPk: b.targetPk, pk: k, slot }))
+    const pk = keys.find(k =>
+      requestParity(p, own, probe, ctrl, { targetPk: b.targetPk, pk: k, slot }),
+    )
     if (pk !== undefined) return { ctrl, peerOwn: own, peerOwnPk: pk }
   }
   return null
