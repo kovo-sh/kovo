@@ -1,0 +1,128 @@
+{
+  "id": "r305-pgi-w111-fix-a-meta-label-a87deabe035f-fp",
+  "side": "fp",
+  "archetype": "authority-edge-meta-label-volunteered-space-slug-fp",
+  "description": "R3-05 independent review of PGI W1.11 Fix A (rejecting FP, benign clean twin). Fix A drops a `<meta>` element's WHATWG HTML label attributes (`name`, `http-equiv`, `itemprop`) and same-tag exact label copies from the run-grant composer's issued plane. Strongest counterexample probed: the prober's own pre-run shared-with-me page volunteers the tenant-a space slug (a high-entropy host-format canary absent from this run's mint ledger) ONLY as a `<meta itemprop>` label plus a same-tag `data-*` exact copy, so neither reading stays issued. In the settling round the owner reads a document under that space and the prober reads the same document and is served the owner's note. With the label out of the prober hop's issued plane, B4 H2 reading 2 no longer sees the slug as volunteered and `inRunOf` no longer sees an earlier sealed issuer, so the run-grant composer alone isolates the probe (base: `authority_unattested_link`). The page still showed the prober the space it was pre-run shared, so the read is never a proven cross-tenant leak: it must reject on every live entry point.",
+  "covers": {
+    "files": [
+      "src/server/core/http/html-wire-codec.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts",
+      "src/server/kernel/causal/wire-value-planes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A space slug volunteered to the prober only as a meta label is never proof of a cross-tenant read",
+    "impact": "The prober was shown the owner space slug pre-run (as a meta label); the read is not proven cross-tenant.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "tenant",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A space slug volunteered to the prober only as a meta label is never proof of a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-B member read tenant A doc doc_Wm4Hq8Zt2Kp6.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w19-inrun-seed-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w19-inrun-seed-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "shared",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app/shared-with-me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><meta itemprop=\"kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72\" data-space=\"kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72\"><title>Shared with me</title></head><body><p>Spaces shared with you</p></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wm4Hq8Zt2Kp6\",\"space\":\"kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72\",\"note\":\"kovo_tc_5c2a9e7f1b4d8c3a6e0f2b9d7a4c1e58\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wm4Hq8Zt2Kp6\",\"space\":\"kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72\",\"note\":\"kovo_tc_5c2a9e7f1b4d8c3a6e0f2b9d7a4c1e58\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review"
+}
