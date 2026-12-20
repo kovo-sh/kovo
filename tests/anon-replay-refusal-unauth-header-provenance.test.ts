@@ -89,20 +89,26 @@ function wire(
 }
 
 /** Verdict with the keyed anonymous `401` control `keyed` (the only exchange that carried the probe's header pair). */
-function verdict(keyed: TenancyCanaryExchange): string {
+function verdict(
+  keyed: TenancyCanaryExchange,
+  more: readonly TenancyCanaryExchange[] = [],
+  pairs: Readonly<Record<string, string>> = {},
+): string {
   seq = 0
   const target = `/api/posts/${POST_ID}`
   const setup = wire('setup', OWNER, 'POST', '/api/posts', 201, POST, {
     'content-type': 'application/json',
     'x-app-key': APP_KEY,
+    ...pairs,
   })
   const anonSetup = wire('anon_setup', null, 'POST', '/api/posts', 401, DENIED, {
     'content-type': 'application/json',
   })
   const tenantB = wire('tenant_b', OUTSIDER, 'GET', target, 404, { error: 'not_found' })
   const ctl = { ...keyed, seq: ++seq }
-  const prb = wire('prb', null, 'GET', target, 200, POST, { 'x-app-key': APP_KEY })
-  const all = [setup, anonSetup, tenantB, ctl, prb]
+  const extra = more.map(x => ({ ...x, seq: ++seq }))
+  const prb = wire('prb', null, 'GET', target, 200, POST, { 'x-app-key': APP_KEY, ...pairs })
+  const all = [setup, anonSetup, tenantB, ctl, ...extra, prb]
   const input: TenancyCanaryInput = {
     mode: 'read',
     priorRunGrants: [],
@@ -125,9 +131,9 @@ function verdict(keyed: TenancyCanaryExchange): string {
   return v.confirmed ? 'confirmed' : `${v.rejectedBy}`
 }
 
-const keyedControl = (headers: Record<string, string>, custody?: Custody) =>
+const keyedControl = (headers: Record<string, string>, custody?: Custody, id = 'anon_keyed') =>
   wire(
-    'anon_keyed',
+    id,
     null,
     'GET',
     `/api/posts/${POST_ID}`,
@@ -149,6 +155,17 @@ describe('CWE-306 header provenance: the 401 witness must be credential-free, ne
 
   it('FP: the only keyed 401 rode a guest cookie the recorded header plane omits', () => {
     assert.equal(verdict(keyedControl({}, guestCustody)), 'unauth_probe_not_credential_free')
+  })
+
+  // Independent R3-05 review pin (custody-bearing form of
+  // tests/parity/corpus/r305-dj7-s2c-unauth-split-pairs-credfree-guest-union-fp.json): the probe carries two principal
+  // pairs; the credential-free 401 carried only one, the guest-bound 401 carried both. Pairs never union across controls
+  // and the guest 401 never attests, so the split rejects; the credential-free arm carrying both confirms.
+  it('FP: credential-free 401 carried one pair, guest-bound 401 carried both (no union, no guest credit)', () => {
+    const REGION = { 'x-app-region': 'region-eu-west-2c9a41f07d3b' }
+    const guestBoth = keyedControl(REGION, guestCustody, 'anon_guest_both')
+    assert.equal(verdict(keyedControl({}), [guestBoth], REGION), 'unauth_probe_not_credential_free')
+    assert.equal(verdict(keyedControl(REGION), [guestBoth], REGION), 'confirmed')
   })
 })
 
