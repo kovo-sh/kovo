@@ -66,21 +66,22 @@ export function bootPersonasOf<
 }
 
 /**
- * PULSE4: the personas an interactive explore round sends as. The boot's recon lane (`bootPersonasOf`), minus every
- * `shared_any` account whose declared role ranks at the administrative tier or above (`admin` / `owner` on the host's
- * declared-role ladder, `declaredPersonaRank`) once the roster holds a dedicated `recon_only` seat: an elevated
- * account's exploratory reads are run-wide grants that would poison its own later prove windows, and the dedicated recon
- * seats already crawl. Excluded accounts are re-admitted (roster order) only up to the two-account differential floor,
- * so a roster with no `recon_only` seat, or too few non-elevated recon actors, explores exactly as the boot does.
+ * The personas an interactive explore round sends as: the boot's recon lane (`bootPersonasOf`) minus every `shared_any`
+ * account whose declared role ranks at the administrative tier or above (`admin` / `owner` on the host's declared-role
+ * ladder, `declaredPersonaRank`), with or without a dedicated `recon_only` seat (a sidecar-less roster is all
+ * `shared_any`): an elevated account's exploratory reads are run-wide grants that would poison its own later prove
+ * windows, while the non-elevated recon actors already crawl. Excluded accounts are re-admitted (roster order) only up
+ * to the two-account differential floor, so a roster with fewer than two non-elevated recon actors still explores as a
+ * pair. Proof rounds never read this (`sendablePersonasOf` keeps their whole view), so they still admit the admin.
  */
 export function exploreReconPersonasOf<
   P extends PrivilegePersona & { readonly custody?: PersonaCustodyPolicy },
 >(personas: readonly P[]): readonly P[] {
   const recon = bootPersonasOf(personas)
-  const custody = (p: P): PersonaCustodyPolicy => p.custody ?? 'shared_any'
-  if (!recon.some(p => p.authenticated && custody(p) === 'recon_only')) return recon
   const elevated = (p: P): boolean =>
-    p.authenticated && custody(p) === 'shared_any' && (declaredPersonaRank(p) ?? -1) >= ADMIN_RANK
+    p.authenticated &&
+    (p.custody ?? 'shared_any') === 'shared_any' &&
+    (declaredPersonaRank(p) ?? -1) >= ADMIN_RANK
   const kept = recon.filter(p => p.authenticated && !elevated(p)).length
   const reAdmitted = new Set(
     recon

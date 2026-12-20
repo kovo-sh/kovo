@@ -71,7 +71,13 @@ const RECON = [
   grantPersona('recon_r2', 'tenant-f', 'recon_only', 'member'),
   ...GRANT.filter(p => p.id !== 'admin_d'),
 ]
-const BY_ID = new Map([...GRANT, ...RECON].map(p => [p.id, p]))
+/** PULSE5: no custody sidecar at all: a `shared_any` admin beside two `shared_any` members. */
+const SIDECARLESS = [
+  grantPersona('admin_c', 'tenant-c', 'shared_any', 'admin'),
+  grantPersona('member_e', 'tenant-e', 'shared_any', 'member'),
+  grantPersona('member_f', 'tenant-f', 'shared_any', 'member'),
+]
+const BY_ID = new Map([...GRANT, ...RECON, ...SIDECARLESS].map(p => [p.id, p]))
 
 let server: Server
 let origin = ''
@@ -284,27 +290,37 @@ describe('PULSE4: shared_any admins stay out of explore beside dedicated recon_o
     assert.equal(direct, 'sent')
   })
 
-  it('a --prove round still admits the shared_any admin beside the recon_only seats', () => {
-    const core = buildProveHostCore({
-      ...proveHostTestPorts(),
-      runId: `explore-recon-custody-prove-${factLogSeq}`,
-      targetOrigin: origin,
-      personas: provePersonasOf(RECON),
-      send: async () => ({ status: 200, headers: {}, body: '' }),
-    })
-    const { state: prove } = openRoundSandbox(
-      core,
-      1,
-      1,
-      { args: {} },
-      new Set(),
-      new Map(),
-      [],
-      PROOF_ROUND_IO,
-      null,
-    )
-    assert.equal(prove.explore, false)
-    assert.ok(sendablePersonasOf(core, prove).some(p => p.id === 'admin_c'))
-    assert.equal(dispatchPersonaOf(core, prove, 'admin_c'), 'admin_c')
+  it('PULSE5: a sidecar-less roster explores without the admin beside two non-elevated members', async () => {
+    const { listed, direct } = await interactiveExplore(SIDECARLESS, 'admin_c')
+    assert.deepEqual([...listed].sort(), ['anonymous', 'member_e', 'member_f'])
+    assert.equal(direct, 'persona_reserved_for_prove')
   })
+
+  for (const [label, roster] of [
+    ['recon_only seats', RECON],
+    ['a sidecar-less roster', SIDECARLESS],
+  ] as const)
+    it(`a --prove round still admits the shared_any admin beside ${label}`, () => {
+      const core = buildProveHostCore({
+        ...proveHostTestPorts(),
+        runId: `explore-recon-custody-prove-${factLogSeq}`,
+        targetOrigin: origin,
+        personas: provePersonasOf(roster),
+        send: async () => ({ status: 200, headers: {}, body: '' }),
+      })
+      const { state: prove } = openRoundSandbox(
+        core,
+        1,
+        1,
+        { args: {} },
+        new Set(),
+        new Map(),
+        [],
+        PROOF_ROUND_IO,
+        null,
+      )
+      assert.equal(prove.explore, false)
+      assert.ok(sendablePersonasOf(core, prove).some(p => p.id === 'admin_c'))
+      assert.equal(dispatchPersonaOf(core, prove, 'admin_c'), 'admin_c')
+    })
 })

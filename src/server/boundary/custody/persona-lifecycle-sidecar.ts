@@ -26,11 +26,11 @@ export interface PersonaCustodyRecord {
 
 const DEFAULT_RECORD: PersonaCustodyRecord = { lifecycle: 'shared', custody: 'shared_any' }
 
-/** The record a lifecycle implies when the operator declared no explicit custody policy. */
-export const personaCustodyRecordOf = (lifecycle: PersonaLifecycle): PersonaCustodyRecord => ({
-  lifecycle,
-  custody: custodyPolicyOfLifecycle(lifecycle),
-})
+/** The record of `lifecycle` with the operator's explicit custody policy, else the one the lifecycle implies. */
+export const personaCustodyRecordOf = (
+  lifecycle: PersonaLifecycle,
+  custody: PersonaCustodyPolicy = custodyPolicyOfLifecycle(lifecycle),
+): PersonaCustodyRecord => ({ lifecycle, custody })
 
 /** Persist `record` for the credential at `credentialPath` (owner-only); the default record = no sidecar. */
 export function writePersonaLifecycleFile(
@@ -76,17 +76,26 @@ export function readPersonaLifecycleFile(credentialPath: string): PersonaCustody
   return { lifecycle, custody }
 }
 
+/** A persona edit's custody patch: an omitted field keeps the stored value (see {@link carryPersonaLifecycleFile}). */
+export interface PersonaCustodyPatch {
+  readonly lifecycle: PersonaLifecycle | undefined
+  readonly custody: PersonaCustodyPolicy | undefined
+}
+
 /**
  * A persona edit: the sidecar follows the credential from `fromPath` to `toPath` (a rotation; the same path when
- * unrotated), set to `next`'s implied record, or kept as stored (custody included) when `next` is omitted.
+ * unrotated). A new lifecycle takes the explicit custody, else the one it implies; an omitted lifecycle keeps the stored
+ * one, with the explicit custody, else the stored custody.
  */
 export function carryPersonaLifecycleFile(
   fromPath: string,
   toPath: string,
-  next: PersonaLifecycle | undefined,
+  next: PersonaCustodyPatch,
 ): void {
-  const record =
-    next === undefined ? readPersonaLifecycleFile(fromPath) : personaCustodyRecordOf(next)
+  const stored = next.lifecycle === undefined ? readPersonaLifecycleFile(fromPath) : null
+  const record = stored
+    ? { lifecycle: stored.lifecycle, custody: next.custody ?? stored.custody }
+    : personaCustodyRecordOf(next.lifecycle ?? 'shared', next.custody)
   // Staged first, so a failed write never drops the stored record (a pool persona silently turning `shared`).
   const staging = `${toPath}.next`
   removeIfPresent(staging + PERSONA_LIFECYCLE_SUFFIX)
