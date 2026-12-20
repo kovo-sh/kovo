@@ -60,6 +60,11 @@ export interface WirePlaneValue {
   readonly key: string
   readonly role: WireValueRole
   readonly value: string
+  /**
+   * HTML attribute values only: the start-tag ordinal of the attribute's element (`htmlWireValues` `tag`), so a
+   * reader can group the attributes one element carries. Absent on every other value.
+   */
+  readonly htmlTag?: number
 }
 
 /** Why a side's values are not wholly read. */
@@ -249,7 +254,10 @@ function htmlValues(s: Side, plane: WirePlane, text: string): void {
       v.kind === 'attribute' && v.name === 'name' && FORM_CONTROL_ELEMENTS.has(v.element)
         ? 'key'
         : 'value'
-    for (const reading of htmlReadings(v.raw)) push(s, plane, key, role, reading)
+    for (const reading of htmlReadings(v.raw))
+      if (v.kind !== 'attribute') push(s, plane, key, role, reading)
+      else if (reading.length > 0)
+        s.values.push({ plane, key, role, value: reading, htmlTag: v.tag })
     if (v.kind === 'rawText' && startsJsonDocument(v.raw)) jsonDocumentValues(s, plane, v.raw, key)
   }
 }

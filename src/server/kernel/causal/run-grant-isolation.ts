@@ -30,8 +30,8 @@
  *    decoded operation args); `sent.readings`: the request's decoded field names (a role map keyed by user id names
  *    that id). A blind request side is `blind`.
  *  - `issued`: the decoded response body values, `Set-Cookie` values and `Location` value (the grant-window issued
- *    plane; W1.11: never a WAI-ARIA enumerated token of an HTML `aria-*` attribute); `null` when the response side is
- *    blind.
+ *    plane; W1.11: never a WAI-ARIA enumerated token of an HTML `aria-*` attribute, nor a `<meta>` label or a same-tag
+ *    exact copy of one); `null` when the response side is blind.
  *  - vault custody: an exchange's credential is `pre_run_vault` only when the host bound it to its persona and every
  *    atom is that persona's own attested vault atom, held by no other persona. Its fingerprint is the exact
  *    `(carrier, name, hmac)` set, so a `pre_write_ablation` replay must ride the probe's exact credential.
@@ -377,13 +377,51 @@ const isIssuedPlane = (v: WirePlaneValue): boolean =>
     v.plane === 'set_cookie' ||
     (v.plane === 'response_header' && v.key === 'location'))
 
+/**
+ * W1.11 Fix A: `<meta>` metadata labels (WHATWG HTML §4.2.5, the grammar `tenancy-grant-scope-helpers.ts` reads).
+ *  - Part 1 (spec grammar): a `<meta>` element's `name`, `http-equiv` and `itemprop` attribute names the metadata its
+ *    `content` carries. A label is a key, exactly like a JSON response object key, never a value the server handed over.
+ *  - Part 2 (a structural judgment, not a spec rule): any other attribute of that same `<meta>` start tag (same
+ *    `htmlTag`) whose exact stored reading (never folded) equals one of the tag's own Part 1 label readings is a copy of
+ *    the label, so it is no handed-over value either. No attribute name is special-cased.
+ * `content` always stays issued, and so does every other attribute value that is not such an exact copy
+ * (`<meta name="robots" data-ref="lantern">` keeps `lantern`), every other element's attributes and every JSON / text
+ * value. A value the response carries anywhere else as a non-label stays in the issued set (fail closed).
+ */
+// @syntactic-regex: WHATWG HTML §4.2.5 `<meta>` label attributes (markup grammar, not app vocabulary).
+const META_LABEL_KEYS: ReadonlySet<string> = new Set([
+  'html:meta@name',
+  'html:meta@http-equiv',
+  'html:meta@itemprop',
+])
+
+/** One complete response side's `<meta>` label filter: `false` for a Part 1 label or a Part 2 same-tag exact copy. */
+function notMetaLabel(vs: readonly WirePlaneValue[]): (v: WirePlaneValue) => boolean {
+  const labelsByTag = new Map<number, Set<string>>()
+  for (const v of vs)
+    if (v.plane === 'response_body' && v.htmlTag !== undefined && META_LABEL_KEYS.has(v.key))
+      labelsByTag.set(v.htmlTag, (labelsByTag.get(v.htmlTag) ?? new Set<string>()).add(v.value))
+  return v => {
+    // A Part 1 label key names exactly one element (`meta`), so a tag with labels is a `<meta>` start tag.
+    const labels =
+      v.plane === 'response_body' && v.htmlTag !== undefined
+        ? labelsByTag.get(v.htmlTag)
+        : undefined
+    if (labels === undefined) return true
+    if (META_LABEL_KEYS.has(v.key)) return false
+    return v.key === 'html:meta@content' || !labels.has(v.value)
+  }
+}
+
 /** The response values the exchange issued (`null`: a blind response side). */
 function issuedOf(side: WireSidePlanes): ReadonlySet<string> | null {
   switch (side.kind) {
     case 'blind':
       return null
-    case 'complete':
-      return valuesOf(side.values, isIssuedPlane)
+    case 'complete': {
+      const unlabelled = notMetaLabel(side.values)
+      return valuesOf(side.values, v => isIssuedPlane(v) && unlabelled(v))
+    }
     default:
       return unreachable(side)
   }

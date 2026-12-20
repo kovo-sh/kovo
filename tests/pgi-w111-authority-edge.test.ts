@@ -10,8 +10,9 @@
  *     (`aria-controls="shr_Vq7Nm3Kx8"`; R3-05 pin `r305-pgi-w111-authority-edge-fp` replays here).
  *  A. (pgt-fc153ddde7) `outsiderLink`'s issue reading reads the probe's `redeemPlane` (prober hops stay on
  *     `relayPlane`). `redeemPlane` is the whole relay plane (pmr-fcda2441c082 reverted the W1.10 schema-word floor after
- *     the W1.11 ruling's base), so a third tenant's `<meta name="description">` that the probe carries as a JSON field
- *     name still ties it (fail closed): no value-shape exemption, exactly like a handle-shaped `<meta>` token.
+ *     the W1.11 ruling's base): no value-shape exemption. W1.11 Fix A then drops a `<meta>` label from the issued plane
+ *     (issuer-side), so a third tenant's `<meta name="description">` the probe carries as a JSON field name no longer
+ *     ties it, while a `<meta>` `content` value still does.
  *
  * Pure, sync, <1s.
  */
@@ -222,13 +223,17 @@ describe('W1.11 (A) `outsiderLink` reads the probe redemption plane, never a val
     }),
   ]
 
-  it('a `<meta name>` the probe carries as a JSON field name still ties the third tenant (redeemPlane = relayPlane)', () => {
-    // pmr-fcda2441c082: decoder readings only ever add vetoes, so `description` stays on the redemption plane even
-    // though the prober's own page issued it first (the third tenant minted nothing, but the probe presents it).
-    const plain = isolate(shared('description', '{"description": "x"}'))
-    vetoedBy(plain, 'authority_outsider_linked', 'c_page', 'plain word')
-    const handle = isolate(shared('shr_Vq7Nm3Kx8', '{"shr_Vq7Nm3Kx8": "x"}'))
-    vetoedBy(handle, 'authority_outsider_linked', 'c_page', 'handle-shaped token')
+  it('W1.11 Fix A: a `<meta name>` label the probe carries as a JSON field name no longer ties the third tenant', () => {
+    // pmr-fcda2441c082: decoder readings only ever add vetoes, so `description` stays on the redemption plane. The fix
+    // is issuer-side: a `<meta>` label is a metadata key (like a JSON response key), never an issued value, whatever its
+    // shape (`tests/pgi-w111-fix-a-meta-label.test.ts`).
+    edgeClears(isolate(shared('description', '{"description": "x"}')))
+    edgeClears(isolate(shared('shr_Vq7Nm3Kx8', '{"shr_Vq7Nm3Kx8": "x"}')))
+  })
+
+  it('rejecting twin: a `<meta>` `content` value the probe carries as a JSON field name still ties the third tenant', () => {
+    const content = isolate(shared('description', '{"Quarterly reports": "x"}'))
+    vetoedBy(content, 'authority_outsider_linked', 'c_page', '`content` stays issued')
   })
 
   it('clean twin: a `<meta name>` the probe never presents is no tie', () => {
