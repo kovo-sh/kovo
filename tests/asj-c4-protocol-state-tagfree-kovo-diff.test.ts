@@ -73,7 +73,10 @@ async function runtimeOver(
   t.after(() => rt.dispose())
   return (input: { oracle: string; mode?: string; script: string; args?: object }) => {
     assertTagFree(input.script)
-    return rt.kernel.runProofScript({ ...input, args: { ...input.args } }) as Promise<ProofScriptOutcome>
+    return rt.kernel.runProofScript({
+      ...input,
+      args: { ...input.args },
+    }) as Promise<ProofScriptOutcome>
   }
 }
 
@@ -108,7 +111,9 @@ function csrfTarget(hits: Hit[]): Route {
     if (req.method === 'GET')
       return reply(200, { profile: { displayName: profiles.get(twin) ?? 'initial' } })
     const form = (req.headers['content-type'] ?? '').startsWith('application/x-www-form-urlencoded')
-    const parsed = (form ? Object.fromEntries(new URLSearchParams(body)) : JSON.parse(body || '{}')) as {
+    const parsed = (
+      form ? Object.fromEntries(new URLSearchParams(body)) : JSON.parse(body || '{}')
+    ) as {
       displayName?: unknown
     }
     const token = req.headers['x-csrf-token']
@@ -158,15 +163,21 @@ describe('ASJ-R4 csrf_bypass: zero-tag kovo.diff + Hook 2 unauthControl on a rea
     const hits: Hit[] = []
     const app = csrfTarget(hits)
     const rt = await createSeamScanRuntime({
-      target: (await listenDisposable(t, (req, res) => {
-        let body = ''
-        req.on('data', (c: Buffer) => (body += c.toString('utf8')))
-        req.on('end', () => app(req, new URL(req.url ?? '/', 'http://loopback'), body, res))
-      })).origin,
+      target: (
+        await listenDisposable(t, (req, res) => {
+          let body = ''
+          req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+          req.on('end', () => app(req, new URL(req.url ?? '/', 'http://loopback'), body, res))
+        })
+      ).origin,
       personas: { victim: { tenant: 't1', role: 'member', cookies: { sid: VICTIM_SID } } },
     })
     t.after(() => rt.dispose())
-    const out = await rt.kernel.runProofScript({ oracle: 'csrf_bypass', script, args: { base: '/vuln' } })
+    const out = await rt.kernel.runProofScript({
+      oracle: 'csrf_bypass',
+      script,
+      args: { base: '/vuln' },
+    })
     assert.equal(out.confirmed, false, brief(out))
     assert.equal(out.reasonCode, 'missing_protocol_state_custody', brief(out))
     assert.match(JSON.stringify(out.rejectionFacts), /ambiguous_csrf_control/, brief(out))
@@ -246,7 +257,8 @@ function stepUpTarget(hits: Hit[]): Route {
     }
     if (twin === null) return reply(404, {})
     if (!authed) return reply(401, { message: 'login required' })
-    if (path === '/me') return reply(200, { user: { twoFactorEnabled: enrolled.get(twin) ?? true } })
+    if (path === '/me')
+      return reply(200, { user: { twoFactorEnabled: enrolled.get(twin) ?? true } })
     if (path === '/2fa/enroll' && req.method === 'POST') {
       enrolled.set(twin, true)
       return reply(200, { success: true })
@@ -279,7 +291,12 @@ describe('ASJ-R4 step_up_bypass: zero-tag kovo.diff + Hook 1 unauthControl on a 
       fay: { tenant: 't1', role: 'member', headers: { Authorization: `Bearer ${FAY}` } },
     })
     const args = { base: `/${twin}` }
-    const out = await prove({ oracle: 'protocol_state', mode: 'step_up_bypass', script: STEP_UP_SCRIPT, args })
+    const out = await prove({
+      oracle: 'protocol_state',
+      mode: 'step_up_bypass',
+      script: STEP_UP_SCRIPT,
+      args,
+    })
     return { out, hits }
   }
 
@@ -303,7 +320,11 @@ describe('ASJ-R4 step_up_bypass: zero-tag kovo.diff + Hook 1 unauthControl on a 
 
 // ---------------------------------------------------------------- forced_session_invalidation
 
-const FSI_TOKENS = { victor: 'tok-victor-4e1a8c2d', carol: 'tok-carol-9b3f7e06', bob: 'tok-bob-1d6c5a38' }
+const FSI_TOKENS = {
+  victor: 'tok-victor-4e1a8c2d',
+  carol: 'tok-carol-9b3f7e06',
+  bob: 'tok-bob-1d6c5a38',
+}
 type LogoutEffect = 'hint_revokes_victim' | 'hint_ignored' | 'revokes_everyone'
 
 /** `/rp/hint` ends the hinted persona's newest session per `effect` (`login`: a session-ending round's re-mint). */
@@ -326,7 +347,8 @@ function fsiTarget(effect: LogoutEffect, hits: Hit[]) {
       hits.push({ method: req.method ?? 'GET', path: url.pathname, who, status })
       json(res, status, value)
     }
-    if (url.pathname === '/me') return live.has(token) ? reply(200, { token: token.slice(0, 9) }) : reply(401, {})
+    if (url.pathname === '/me')
+      return live.has(token) ? reply(200, { token: token.slice(0, 9) }) : reply(401, {})
     if (url.pathname === '/rp/hint') {
       const hint = url.searchParams.get('hint')
       const victim = [...newest].find(([persona]) => persona.includes(hint ?? '\0'))?.[1]
@@ -357,7 +379,12 @@ describe('ASJ-R4 forced_session_invalidation: zero-tag kovo.diff + ordered Hook 
   const fsi = async (t: TestContext, effect: LogoutEffect, remint: boolean) => {
     const hits: Hit[] = []
     const target = fsiTarget(effect, hits)
-    const prove = await runtimeOver(t, target.route, bearerPersonas, remint ? target.login : undefined)
+    const prove = await runtimeOver(
+      t,
+      target.route,
+      bearerPersonas,
+      remint ? target.login : undefined,
+    )
     const out = await prove({
       oracle: 'forced_session_invalidation',
       mode: 'isolated_generation_target',
@@ -416,13 +443,20 @@ function crTarget(ownReaches: boolean, hits: Hit[]): Route {
     }
     if (url.pathname === '/clients' && req.method === 'POST') {
       ownId = String((JSON.parse(body) as { id?: unknown }).id ?? '')
-      return reply(201, { items: [{ id: 'owner', secret: SECRETS.owner }, { id: ownId, secret: SECRETS.own }] })
+      return reply(201, {
+        items: [
+          { id: 'owner', secret: SECRETS.owner },
+          { id: ownId, secret: SECRETS.own },
+        ],
+      })
     }
     if (url.pathname === '/token') {
       const f = new URLSearchParams(body)
       const [id, secret] = [f.get('client_id'), f.get('client_secret')]
-      if (id === 'app:owner' && secret === SECRETS.owner) return reply(200, { access_token: MINTED.owner })
-      if (id === `app:${ownId}` && secret === SECRETS.own) return reply(200, { access_token: MINTED.own })
+      if (id === 'app:owner' && secret === SECRETS.owner)
+        return reply(200, { access_token: MINTED.owner })
+      if (id === `app:${ownId}` && secret === SECRETS.own)
+        return reply(200, { access_token: MINTED.own })
       return reply(400, { error: 'invalid_client' })
     }
     reply(404, {})
@@ -460,13 +494,25 @@ describe('ASJ-R4 credential_redemption: kovo.diff own/leaked probes + Hook 1 pre
     })
     const rt = await createSeamScanRuntime({
       target: app.origin,
-      personas: { cc: { headers: { Authorization: `Bearer ${CC}` }, tenant: 't1', role: 'member' } },
+      personas: {
+        cc: { headers: { Authorization: `Bearer ${CC}` }, tenant: 't1', role: 'member' },
+      },
     })
     t.after(() => rt.dispose())
-    const binds = CR_SCRIPT.split('\n').filter(l => l.includes('kovo.bind') && !l.includes('params'))
-    assert.deepEqual(binds, ['kovo.bind({ leakWrite: w, redeem: r, ownRedeem: o })'], 'only the 3 writes bind')
+    const binds = CR_SCRIPT.split('\n').filter(
+      l => l.includes('kovo.bind') && !l.includes('params'),
+    )
+    assert.deepEqual(
+      binds,
+      ['kovo.bind({ leakWrite: w, redeem: r, ownRedeem: o })'],
+      'only the 3 writes bind',
+    )
     const script = CR_SCRIPT
-    const out = await rt.kernel.runProofScript({ oracle: 'credential_redemption', mode: 'leaked_secret', script })
+    const out = await rt.kernel.runProofScript({
+      oracle: 'credential_redemption',
+      mode: 'leaked_secret',
+      script,
+    })
     return { out, hits }
   }
 
@@ -476,7 +522,9 @@ describe('ASJ-R4 credential_redemption: kovo.diff own/leaked probes + Hook 1 pre
     const reads = hits.filter(h => h.path === '/clients' && h.method === 'GET')
     const ownProbe = hits.findIndex(h => h.who === `bearer:${MINTED.own}`)
     const probe = hits.findIndex(h => h.who === `bearer:${MINTED.owner}` && h.path === '/clients')
-    const between = hits.slice(ownProbe + 1, probe).map(h => `${h.who} ${h.method} ${h.path} ${h.status}`)
+    const between = hits
+      .slice(ownProbe + 1, probe)
+      .map(h => `${h.who} ${h.method} ${h.path} ${h.status}`)
     assert.deepEqual(between.toSorted(), [
       'anon GET /clients 401',
       'anon POST /token 400',

@@ -98,17 +98,17 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /missing_protocol_state_custody/, brief(out))
     const hint = out.hint ?? ''
-    assert.ok(
-      hint.includes('kovo.bind({ leakWrite: await user.fetch(url, init) })'),
-      brief(out),
-    )
+    assert.ok(hint.includes('kovo.bind({ leakWrite: await user.fetch(url, init) })'), brief(out))
     assert.ok(
       hint.includes("The round's slots satisfy csrf_bypass; name oracle 'csrf_bypass'"),
       brief(out),
     )
     assert.match(hint, /Sibling protocol_state oracles: .*csrf_bypass needs control, /, brief(out))
     assert.ok(hint.includes('probe POST /api/b'), brief(out))
-    assert.ok(hint.includes('credential_redemption: kovo.bind slots actorBaselineDenied'), brief(out))
+    assert.ok(
+      hint.includes('credential_redemption: kovo.bind slots actorBaselineDenied'),
+      brief(out),
+    )
     assertSecretFree(hint)
   })
 })

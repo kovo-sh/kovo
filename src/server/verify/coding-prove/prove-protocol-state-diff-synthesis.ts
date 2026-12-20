@@ -53,7 +53,8 @@ const counter = (mode: string, leg: string): string =>
   `coding_prove.protocol_state.diff.${mode}.${leg}`
 
 /** The registry declares `role` a host role of the mode (`hostRoles`): the only roles a hook ever sends. */
-const hostOwns = (contract: OracleModeSpec, role: string): boolean => contract.hostRoles.includes(role)
+const hostOwns = (contract: OracleModeSpec, role: string): boolean =>
+  contract.hostRoles.includes(role)
 
 /** True when the round binds `role`, or one of its registry synonyms, to any exchange. */
 function roundBindsRole(
@@ -143,7 +144,11 @@ async function sendRoleRequest(
   leg: string,
 ): Promise<void> {
   try {
-    await dispatchPreparedExchange(core, state, await prepareExchange(core, state, persona, request, false))
+    await dispatchPreparedExchange(
+      core,
+      state,
+      await prepareExchange(core, state, persona, request, false),
+    )
   } catch (err) {
     if (!(err instanceof ProveHttpTransportError)) throw err
     core.onCounter?.(`coding_prove.protocol_state.diff.${leg}_failed.${err.reasonCode}`)
@@ -174,7 +179,10 @@ export async function armRedemptionControls(
   await armRoleAnonReplay(core, state, contract, ownProbe, 'anonControl')
   const leak = receiptOf(state, contract, 'leakWrite')
   if (leak === undefined) return
-  if (hostOwns(contract, 'actorBaselineDenied') && !roundBindsRole(state, contract, 'actorBaselineDenied')) {
+  if (
+    hostOwns(contract, 'actorBaselineDenied') &&
+    !roundBindsRole(state, contract, 'actorBaselineDenied')
+  ) {
     core.onCounter?.(counter(contract.mode, 'host_actorBaselineDenied'))
     const request = {
       method: ownProbe.method,

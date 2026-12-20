@@ -112,7 +112,10 @@ test('anon gate: script-bound and unrouted controls are never advertised as host
     const gate = resolveAutoArmerPlan({ oracle, mode }, () => {}).anonControl
     assert.equal(gate.kind, 'armed', oracle)
     for (const m of oracleModeContractsOf(oracle, mode).filter(c => c.requiresAnonControl))
-      assert.ok(m.hostRoles.length > 0, `${m.mode}: an armed +anon protocol_state mode declares its host roles`)
+      assert.ok(
+        m.hostRoles.length > 0,
+        `${m.mode}: an armed +anon protocol_state mode declares its host roles`,
+      )
   }
   const temporal = resolveAutoArmerPlan({ oracle: 'temporal_revocation' }, () => {})
   assert.equal(temporal.kind, 'unrouted')
