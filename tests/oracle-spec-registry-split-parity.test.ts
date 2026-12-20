@@ -66,7 +66,6 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:cross_tenant_read', '861908f39327103f'],
   ['route:cross_tenant_write', 'c02f87586732451d'],
   ['route:tenancy_handle_squat', '387751395119b5d1'],
-  ['route:tenancy_aggregate_count', 'bad1e9adcd8a3292'],
   ['route:intra_tenant_rbac', '8cb62441beaa57d7'],
   ['route:field_scope_rls', 'eee98a63c83d3bce'],
   ['route:sensitive_disclosure', 'e92f3b9601f2a1d9'],
@@ -99,7 +98,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '0d06400e99734eb1929edfce2bb90f8802d0a1da33b70f76acde164dce1178f9'
+const PRE_SPLIT_REGISTRY_SHA256 = '23ddf3886cae874f1ff0ec9d641bed7f316fe164d72f8bd9f6748eec187a53c4'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

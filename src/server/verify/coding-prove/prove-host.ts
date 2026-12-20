@@ -524,7 +524,7 @@ export class CodingProveHost {
     }
     let opened: RoundState | undefined
     let diffCalls: readonly DiffCallRecord[] = []
-    // One plaintext ledger for the round's script mints and its alt-route replay mints (window-disjoint draws).
+    // One plaintext ledger for the round's script mints (window-disjoint draws).
     const usedPlaintexts = new Set<string>()
     // The round's jar key is released once the round has fully drained (cleanups included).
     const out = runExploreRound(

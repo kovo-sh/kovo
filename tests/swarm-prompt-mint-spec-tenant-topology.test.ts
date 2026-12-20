@@ -76,7 +76,7 @@ const exceptions = (prompt: string): string[] =>
     )
 
 const CROSS_TENANT =
-  'Unwitnessed capability (distinct_tenants): cross_tenant_read, cross_tenant_write, tenancy_handle_squat, tenancy_aggregate_count, ' +
+  'Unwitnessed capability (distinct_tenants): cross_tenant_read, cross_tenant_write, tenancy_handle_squat, ' +
   'egress_exfil, dual_tenant_abac'
 const RANKED =
   'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure'

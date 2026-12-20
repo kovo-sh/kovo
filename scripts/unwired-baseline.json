@@ -27,6 +27,18 @@
       "disposition": "keep-unwired",
       "ticket": "MEASURED-GATE-SIGNED-SCOPE",
       "reason": "Precision-sensitive signed-scope manifest signing; keep unwired until measured-gate ticket lands."
+    },
+    {
+      "key": "src/server/kernel/oracles/tenancy-count-delta-witness.ts::evaluateAggregateCountWitness",
+      "disposition": "keep-unwired",
+      "ticket": "DJ-PROVE-KERNEL-AGGREGATE-COUNT-DELETE",
+      "reason": "PGT2-K4 aggregate-count kernel witness (never confirms) whose only prove route was deleted as dead by DJ-PROVE S3; the kernel file is hard-fenced and R3-05 corpus-pinned, so its deletion (with its kernel tests, corpus pins and reject-code registry) lands in a kernel-lane stream."
+    },
+    {
+      "key": "src/server/kernel/oracles/tenancy-count-delta-witness.ts::AGGREGATE_COUNT_ORACLE_ID",
+      "disposition": "keep-unwired",
+      "ticket": "DJ-PROVE-KERNEL-AGGREGATE-COUNT-DELETE",
+      "reason": "Oracle id of the PGT2-K4 aggregate-count kernel witness; unwired once DJ-PROVE S3 deleted its dead prove route, deleted together with the witness in the kernel-lane stream."
     }
   ],
   "baselinedExports": [
