@@ -14,12 +14,17 @@ import { endpointLabel, ProviderKeyBadge } from './ProvidersSection.tsx'
 export const NEW_PROVIDER = ''
 
 const FIELD_CLASS = 'flex flex-col gap-1 text-[12px] font-medium text-fg-muted'
-const sameEndpoint = (a: string, b: string) => a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '')
+const sameEndpoint = (a: string, b: string) =>
+  a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '')
 
 /** The saved provider the default (OpenRouter) setup reuses, so a second default model never asks for the key. */
-export function defaultSetupProvider(providers: readonly PublicModelProvider[]): PublicModelProvider | undefined {
+export function defaultSetupProvider(
+  providers: readonly PublicModelProvider[],
+): PublicModelProvider | undefined {
   const matches = providers.filter(
-    p => p.protocol === DEFAULT_PROVIDER.protocol && sameEndpoint(p.endpoint, DEFAULT_PROVIDER.endpoint),
+    p =>
+      p.protocol === DEFAULT_PROVIDER.protocol &&
+      sameEndpoint(p.endpoint, DEFAULT_PROVIDER.endpoint),
   )
   return matches.find(p => p.keyHealth.state === 'ok') ?? matches[0]
 }
@@ -55,10 +60,16 @@ function ProviderSummary({ provider, note }: { provider: PublicModelProvider; no
       data-testid="model-provider-summary"
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="neutral" className="bg-panel font-mono font-medium text-fg-muted" title={provider.endpoint}>
+        <Badge
+          variant="neutral"
+          className="bg-panel font-mono font-medium text-fg-muted"
+          title={provider.endpoint}
+        >
           {endpointLabel(provider.endpoint)}
         </Badge>
-        <Badge variant="neutral" className="font-medium">{PROTOCOL_LABEL[provider.protocol]}</Badge>
+        <Badge variant="neutral" className="font-medium">
+          {PROTOCOL_LABEL[provider.protocol]}
+        </Badge>
         <ProviderKeyBadge provider={provider} />
       </div>
       <span className="text-[11.5px] font-normal text-fg-subtle">{note}</span>

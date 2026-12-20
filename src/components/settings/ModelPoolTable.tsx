@@ -451,11 +451,17 @@ function ProviderKeyPointer({ provider }: { provider: PublicModelProvider }) {
   const status = providerKeyStatus(provider)
   return (
     <span
-      className={cn('mt-0.5 text-[11.5px]', status.tone === 'danger' ? 'text-danger' : 'text-warn-text')}
+      className={cn(
+        'mt-0.5 text-[11.5px]',
+        status.tone === 'danger' ? 'text-danger' : 'text-warn-text',
+      )}
       data-slot="profile-provider-key"
     >
       {`${provider.name}: ${status.label.toLowerCase()} · `}
-      <a className="font-medium text-inherit underline underline-offset-2" href="#model-providers-heading">
+      <a
+        className="font-medium text-inherit underline underline-offset-2"
+        href="#model-providers-heading"
+      >
         see Providers
       </a>
     </span>

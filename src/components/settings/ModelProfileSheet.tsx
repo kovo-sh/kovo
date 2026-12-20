@@ -117,8 +117,12 @@ const DEFAULT_PROVIDER_AUTO_LIMITS: Required<Pick<ProfileFormDefaults, AutoLimit
 
 /** Editable configuration of a profile (no health fields), used to detect edits made elsewhere. */
 function profileConfigKey(profile: PublicModelProfile): string {
-  const { providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens, thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } = profile
-  return JSON.stringify([providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens, thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok])
+  const { providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens } = profile
+  const { thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } = profile
+  return JSON.stringify([
+    providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens,
+    thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok,
+  ])
 }
 
 /**

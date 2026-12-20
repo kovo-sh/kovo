@@ -22,7 +22,8 @@ const TH_CLASS =
   'h-8 whitespace-nowrap border-b border-line bg-sunk px-3.5 text-[11.5px] font-medium text-fg-subtle'
 const ROW_BUTTON = 'h-6 rounded-[5px] px-[7px] text-[12px]'
 const FIELD_CLASS = 'flex flex-col gap-1 text-[12px] font-medium text-fg-muted'
-const KEY_HINT = 'Stored privately on your machine; never returned to the browser or target environments.'
+const KEY_HINT =
+  'Stored privately on your machine; never returned to the browser or target environments.'
 
 /** Operator-facing label and tone of a provider's key health (a key problem shows once, on the provider). */
 export function providerKeyStatus(provider: Pick<PublicModelProvider, 'keyHealth'>): {
@@ -42,7 +43,11 @@ export function providerKeyStatus(provider: Pick<PublicModelProvider, 'keyHealth
 }
 
 /** Key-health chip shared by the Providers table and the model sheet's provider summary. */
-export function ProviderKeyBadge({ provider }: { provider: Pick<PublicModelProvider, 'keyHealth'> }) {
+export function ProviderKeyBadge({
+  provider,
+}: {
+  provider: Pick<PublicModelProvider, 'keyHealth'>
+}) {
   const status = providerKeyStatus(provider)
   return (
     <Badge variant={status.tone} className="font-medium" data-testid="provider-key-status">
@@ -74,15 +79,25 @@ export function ProvidersSection({
   onStatus: (message: string) => void
 }) {
   // The last dialog stays rendered while it fades out; `seq` remounts it per open so no stale error carries over.
-  const [dialog, setDialog] = useState<{ state: ProviderDialogState; open: boolean; seq: number } | null>(null)
+  const [dialog, setDialog] = useState<{
+    state: ProviderDialogState
+    open: boolean
+    seq: number
+  } | null>(null)
   const openDialog = (state: ProviderDialogState) =>
     setDialog(prev => ({ state, open: true, seq: (prev?.seq ?? 0) + 1 }))
   const closeDialog = () => setDialog(prev => (prev ? { ...prev, open: false } : prev))
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="model-providers-heading" data-testid="model-providers">
+    <section
+      className="flex flex-col gap-3"
+      aria-labelledby="model-providers-heading"
+      data-testid="model-providers"
+    >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="m-0 mb-0.5 text-[11.5px] font-medium text-fg-subtle">One API key per provider</p>
+          <p className="m-0 mb-0.5 text-[11.5px] font-medium text-fg-subtle">
+            One API key per provider
+          </p>
           <h2
             id="model-providers-heading"
             className="m-0 text-[16px] font-semibold leading-[22px] tracking-[-0.015em] text-fg"
@@ -151,10 +166,16 @@ function ProviderRow({
   const inUse = provider.models.length > 0
   const modelNames = provider.models.map(model => model.name).join(', ')
   return (
-    <tr data-provider-id={provider.id} className="border-b border-line last:border-b-0 hover:bg-hover">
+    <tr
+      data-provider-id={provider.id}
+      className="border-b border-line last:border-b-0 hover:bg-hover"
+    >
       <td className="max-w-[360px] px-3.5 py-[11px] align-middle">
         <div className="flex min-w-[180px] flex-col gap-[3px] contain-inline-size">
-          <span className="line-clamp-2 font-medium text-fg [overflow-wrap:anywhere]" title={provider.name}>
+          <span
+            className="line-clamp-2 font-medium text-fg [overflow-wrap:anywhere]"
+            title={provider.name}
+          >
             {provider.name}
           </span>
           <span className="truncate text-[12px] text-fg-subtle" title={provider.endpoint}>
@@ -204,7 +225,11 @@ function ProviderRow({
             )}
             disabled={inUse}
             title={inUse ? `Used by ${modelNames}. Move or delete those models first.` : undefined}
-            aria-label={inUse ? `Remove ${provider.name} (in use by ${provider.models.length})` : `Remove ${provider.name}`}
+            aria-label={
+              inUse
+                ? `Remove ${provider.name} (in use by ${provider.models.length})`
+                : `Remove ${provider.name}`
+            }
             onClick={onRemove}
           >
             Remove
@@ -265,62 +290,73 @@ function ProviderDialog({
           </Button>
         </div>
         <form
-            className="flex flex-col"
-            onSubmit={event => {
-              event.preventDefault()
-              const form = new FormData(event.currentTarget)
-              const key = String(form.get('key') ?? '')
-              if (state.kind === 'add') {
-                const data = {
-                  name: String(form.get('name') ?? '').trim(),
-                  endpoint: String(form.get('endpoint') ?? ''),
-                  protocol: pickOption(providerProtocols, form.get('protocol'), DEFAULT_PROVIDER.protocol),
-                  key,
-                }
-                void action.submit(() => saveProvider({ data }), () => onDone(`Provider ${data.name} added.`))
-              } else if (state.kind === 'rotate') {
-                const { provider } = state
-                void action.submit(
-                  () => rotateProviderKey({ data: { providerId: provider.id, key } }),
-                  result => {
-                    const count = `${result.models} model${result.models === 1 ? '' : 's'}`
-                    onDone(`${provider.name}: API key rotated for ${count}.`)
-                  },
-                )
-              } else {
-                const { provider } = state
-                void action.submit(
-                  () => removeProvider({ data: { providerId: provider.id } }),
-                  result => {
-                    if (result.kind === 'in_use') throw new Error(result.message)
-                    onDone(`${provider.name} removed.`)
-                  },
-                )
+          className="flex flex-col"
+          onSubmit={event => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            const key = String(form.get('key') ?? '')
+            if (state.kind === 'add') {
+              const data = {
+                name: String(form.get('name') ?? '').trim(),
+                endpoint: String(form.get('endpoint') ?? ''),
+                protocol: pickOption(
+                  providerProtocols,
+                  form.get('protocol'),
+                  DEFAULT_PROVIDER.protocol,
+                ),
+                key,
               }
-            }}
-          >
-            <DialogBody className="flex flex-col gap-3 p-4 text-[12.5px] leading-5 text-fg-muted">
-              <ProviderDialogFields state={state} />
-              {action.error && (
-                <p role="alert" className="m-0 text-[12px] text-danger [overflow-wrap:anywhere]">
-                  {action.error}
-                </p>
-              )}
-            </DialogBody>
-            <DialogFooter className="gap-1.5 px-4 py-2.5">
-              <Button type="button" variant="ghost" disabled={action.pending} onClick={close}>
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant={state.kind === 'remove' ? 'outline' : 'default'}
-                className={state.kind === 'remove' ? DANGER_OUTLINE_BTN : undefined}
-                disabled={action.pending}
-              >
-                {state.kind === 'add' ? 'Save provider' : state.kind === 'rotate' ? 'Rotate key' : 'Remove provider'}
-              </Button>
-            </DialogFooter>
-          </form>
+              void action.submit(
+                () => saveProvider({ data }),
+                () => onDone(`Provider ${data.name} added.`),
+              )
+            } else if (state.kind === 'rotate') {
+              const { provider } = state
+              void action.submit(
+                () => rotateProviderKey({ data: { providerId: provider.id, key } }),
+                result => {
+                  const count = `${result.models} model${result.models === 1 ? '' : 's'}`
+                  onDone(`${provider.name}: API key rotated for ${count}.`)
+                },
+              )
+            } else {
+              const { provider } = state
+              void action.submit(
+                () => removeProvider({ data: { providerId: provider.id } }),
+                result => {
+                  if (result.kind === 'in_use') throw new Error(result.message)
+                  onDone(`${provider.name} removed.`)
+                },
+              )
+            }
+          }}
+        >
+          <DialogBody className="flex flex-col gap-3 p-4 text-[12.5px] leading-5 text-fg-muted">
+            <ProviderDialogFields state={state} />
+            {action.error && (
+              <p role="alert" className="m-0 text-[12px] text-danger [overflow-wrap:anywhere]">
+                {action.error}
+              </p>
+            )}
+          </DialogBody>
+          <DialogFooter className="gap-1.5 px-4 py-2.5">
+            <Button type="button" variant="ghost" disabled={action.pending} onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant={state.kind === 'remove' ? 'outline' : 'default'}
+              className={state.kind === 'remove' ? DANGER_OUTLINE_BTN : undefined}
+              disabled={action.pending}
+            >
+              {state.kind === 'add'
+                ? 'Save provider'
+                : state.kind === 'rotate'
+                  ? 'Rotate key'
+                  : 'Remove provider'}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )
@@ -352,7 +388,13 @@ function ProviderDialogFields({ state }: { state: ProviderDialogState }) {
         <>
           <label className={FIELD_CLASS}>
             Provider name
-            <Input className="w-full" name="name" required maxLength={150} placeholder="OpenRouter" />
+            <Input
+              className="w-full"
+              name="name"
+              required
+              maxLength={150}
+              placeholder="OpenRouter"
+            />
           </label>
           <label className={FIELD_CLASS}>
             Base URL
@@ -366,9 +408,15 @@ function ProviderDialogFields({ state }: { state: ProviderDialogState }) {
           </label>
           <label className={FIELD_CLASS}>
             Protocol
-            <NativeSelect className="w-full bg-panel font-normal text-fg" name="protocol" defaultValue={DEFAULT_PROVIDER.protocol}>
+            <NativeSelect
+              className="w-full bg-panel font-normal text-fg"
+              name="protocol"
+              defaultValue={DEFAULT_PROVIDER.protocol}
+            >
               {providerProtocols.map(protocol => (
-                <option key={protocol} value={protocol}>{PROTOCOL_LABEL[protocol]}</option>
+                <option key={protocol} value={protocol}>
+                  {PROTOCOL_LABEL[protocol]}
+                </option>
               ))}
             </NativeSelect>
           </label>
@@ -380,9 +428,9 @@ function ProviderDialogFields({ state }: { state: ProviderDialogState }) {
       return (
         <>
           <p className="m-0">
-            Replace the key of <strong className="text-fg">{state.provider.name}</strong>. Every model on this
-            provider ({count === 1 ? '1 model' : `${count} models`}) uses the new key from its next call, and the old
-            key is deleted from this machine.
+            Replace the key of <strong className="text-fg">{state.provider.name}</strong>. Every
+            model on this provider ({count === 1 ? '1 model' : `${count} models`}) uses the new key
+            from its next call, and the old key is deleted from this machine.
           </p>
           <KeyField label="New API key" placeholder="Paste the new key" />
         </>
@@ -391,8 +439,8 @@ function ProviderDialogFields({ state }: { state: ProviderDialogState }) {
     case 'remove':
       return (
         <p className="m-0">
-          Remove <strong className="text-fg">{state.provider.name}</strong> and delete its saved API key from this
-          machine. This cannot be undone.
+          Remove <strong className="text-fg">{state.provider.name}</strong> and delete its saved API
+          key from this machine. This cannot be undone.
         </p>
       )
   }
