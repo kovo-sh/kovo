@@ -72,7 +72,10 @@ test('the app menu with a current repo numbers 1-4 and maps each answer', async 
   for (const [index, choice] of expected.entries()) {
     const io = script([String(index + 1), 'given'])
     assert.deepEqual(await askApp(io, current), choice)
-    assert.match(io.asked[0], /Current repo: repo\.\n1\. This repo\n2\. Folder\n3\. GitHub repository\n4\. Running URL\n/)
+    assert.match(
+      io.asked[0],
+      /Current repo: repo\.\n1\. This repo\n2\. Folder\n3\. GitHub repository\n4\. Running URL\n/,
+    )
   }
 })
 
@@ -92,9 +95,16 @@ test('the app menu without a current repo starts at 1 and maps each answer', asy
 
 test('an answer that is not a listed number asks once more, then gives no choice', async () => {
   const retried = script(['4', ' 2 ', 'https://github.com/example/app-a'])
-  assert.deepEqual(await askApp(retried, undefined), { kind: 'github', url: 'https://github.com/example/app-a' })
+  assert.deepEqual(await askApp(retried, undefined), {
+    kind: 'github',
+    url: 'https://github.com/example/app-a',
+  })
   assert.match(retried.asked[1], /Type a number from 1 to 3\./)
-  for (const bad of [['0', 'x'], ['', '1.5'], ['-1', '5']]) {
+  for (const bad of [
+    ['0', 'x'],
+    ['', '1.5'],
+    ['-1', '5'],
+  ]) {
     const io = script([...bad])
     assert.equal(await askApp(io, current), undefined)
     assert.equal(io.asked.length, 2)
@@ -108,6 +118,9 @@ test('setup in a terminal with two invalid app answers returns the existing need
     setup: { ask: io.ask, listCandidates: async () => [] },
   })
   assert.equal(result.code, 3, result.stderr)
-  assert.match(result.stderr, /Which app should Kovo test\? Choose a folder, a GitHub repository or a running URL\./)
+  assert.match(
+    result.stderr,
+    /Which app should Kovo test\? Choose a folder, a GitHub repository or a running URL\./,
+  )
   assert.equal(io.asked.length, 2)
 })
