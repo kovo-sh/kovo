@@ -7,9 +7,9 @@
  * cross-epoch arms are unobserved). The comparison normalization adopts `ir/types-delta.ts` with the regex debt arm
  * banned by type: only `exact` or an observed self-churn mask (`c v v c`) is representable.
  *
- * `c v v c`: two control reads of the readback's own read operation on another object bracket the victim's baseline
+ * `c v v c`: two control reads of the readback's own read operation on another object bracket principal_b's baseline
  * (`v`) and readback (`v`). Every JSON leaf path the control changed across that window churns without any write; it
- * is masked from both victim states before comparing. Masking only ever turns `changed` into `unchanged`, so it can
+ * is masked from both principal_b states before comparing. Masking only ever turns `changed` into `unchanged`, so it can
  * never mint a delta the exact comparison would not; a supplied but unbound control fails closed (never exact).
  */
 import type { DeltaNormalization } from '../ir/types-delta.ts'

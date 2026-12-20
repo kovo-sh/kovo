@@ -1,5 +1,5 @@
 /**
- * CANARY10-READ-MODE-HTML-ANCHOR R3-05: `tenancy_canary` read-mode binding of a server-rendered victim create through the
+ * CANARY10-READ-MODE-HTML-ANCHOR R3-05: `tenancy_canary` read-mode binding of a server-rendered principal_b create through the
  * owner's own HTML show page (`tenancy-created-id.ts` `nonEchoingCreatedBinding`), plus the pure path / query helpers the
  * PRG HTML bindings share. A form create answering HTML, or a redirect naming no id, carries no server-declared id; the
  * owner's later page at a concrete object path echoing the canary anchors that path's ONE templated id, and only when it is
@@ -478,7 +478,7 @@ export const htmlReadbackHolds =
         (!sameOwner(e, owner) && !sameOwner(e, pf) && exchangeMentions(e, canary, 'response')),
     )
 /**
- * J-N2 `write`/`delete` binding for an HTML / text victim-seed before-read: an owner substantive 2xx read after the mint (never its
+ * J-N2 `write`/`delete` binding for an HTML / text principal_b-seed before-read: an owner substantive 2xx read after the mint (never its
  * FIRST exchange after it: a flash replay) echoing the canary in a non-JSON body, request never carrying it. The probe path is its
  * `tenant_ref`-equivalent ({@link tenantRefSegmentsMatch}) path plus static segments; the id is the ONE shared templated segment
  * that is not the owner's `tenant_ref`; no {@link foreignSighting}; the after-read holds the mutation canary ({@link htmlReadbackHolds}).
@@ -576,7 +576,7 @@ function inPlaceObject(
 }
 
 /**
- * VOBM-A in-place seed read (J-N2 `read` sibling of {@link htmlSeedPathBinding}): the victim mint updates an EXISTING object in
+ * VOBM-A in-place seed read (J-N2 `read` sibling of {@link htmlSeedPathBinding}): the principal_b mint updates an EXISTING object in
  * place, so no fresh-id custody exists; else null (fail closed). ALL must hold:
  *   - the mint is an in-place update of ONE templated path id ({@link inPlaceObject}); no principal but the owner sent the canary;
  *   - the probe is a non-JSON read on the mint's origin at an unambiguous, escape-free target;

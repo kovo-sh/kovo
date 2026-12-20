@@ -2,7 +2,7 @@
  * C108 W0 K2: the unique-value-position address slot of a server-minted entity handle (`layer: kernel` k2; pure, sync,
  * zero-I/O, zero-regex, zero-wordlist).
  *
- * An addressed request (write, baseline, readback) names the victim's entity only when the handle's value occurs at
+ * An addressed request (write, baseline, readback) names principal_b's entity only when the handle's value occurs at
  * exactly ONE position across the request's decoded address planes. The planes are the kernel's one object-addressing
  * grammar (`support/object-address.ts` `extractRequestAddressSurface`): path segments, query and form values, JSON body
  * leaves and address-header values, with every plane it cannot read exactly an explicit gap (a repeated query / form /
@@ -146,7 +146,7 @@ function surfaceOccurrences(
 
 /**
  * Whether `arm` addresses a host-planted entity's primary key `entity` at exactly one position across its decoded
- * address planes, a path segment at the SAME index under the SAME route prefix as the victim's own planted-row read
+ * address planes, a path segment at the SAME index under the SAME route prefix as principal_b's own planted-row read
  * `anchor` (which itself names it at one unique path slot). No create collection exists for a planted row, so the
  * anchor read's own route is the only address grammar; a query / body / header / GraphQL position never addresses.
  */

@@ -33,13 +33,13 @@ export type CrossTenantAuthzFamily = 'tenancy_canary' | 'field_scope_rls' | 'ten
 export type IntraTenantRoleAuthzFamily = 'intra_tenant_rbac' | 'repeated_transition'
 export type AuthzFamily = CrossTenantAuthzFamily | IntraTenantRoleAuthzFamily
 
-/** A row the host seed planted for the victim: its table, server primary key and planted plaintext (host custody). */
+/** A row the host seed planted for principal_b: its table, server primary key and planted plaintext (host custody). */
 export interface PlantedRow {
   readonly plaintext: string
   readonly table: string
   readonly pk: EntityHandle
 }
-/** How the victim entity is anchored: the owner's own readback, or additionally the host seed's planted row. */
+/** How the principal_b entity is anchored: the owner's own readback, or additionally the host seed's planted row. */
 export type VictimAnchor =
   | { readonly kind: 'owner_readback' }
   | { readonly kind: 'planted_row'; readonly row: PlantedRow }
@@ -59,7 +59,7 @@ export type AuthzCausalInput =
       readonly outsider: PeerDeniedControl
       /** A credential-free control of the probe's request, wire-denied. */
       readonly anon: CustodyArm
-      /** Host persona custody: the victim principal's tenant relative to the actor's. */
+      /** Host persona custody: principal_b's tenant relative to the actor's. */
       readonly victimTenancy: PersonaTenancy
       readonly anchor: VictimAnchor
       /** Gap 2A Blocker 2: an owner canary's veto-only custody, or a standalone claim the kernel confirms alone. */

@@ -43,7 +43,7 @@ export type ExchangeRefusal = 'auth_denied' | 'not_found' | 'untyped_denial' | '
 
 /**
  * A scalar member the REST envelope grammar reads as an envelope slot ({@link ENVELOPE_SLOT_FOLD}, case- and `_` / `-`
- * -insensitive: `msg`, `correlation_id`, `trace-id`), never under the payload member `data` (`data_` stays payload).
+ * -insensitive: `msg`, `correlation_id`, `trace-id`), never under the wire-body member `data` (`data_` stays wire body).
  */
 const envelopeSlotScalar = (k: string, v: unknown): boolean => {
   const fold = k.toLowerCase().replaceAll('_', '').replaceAll('-', '')

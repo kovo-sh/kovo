@@ -9,7 +9,7 @@
  *     credential and non-credential headers; the owner succeeds with that operation and reads the object after the
  *     denial; no prober success at or below the denied effect; no state change naming the object in between.
  *   - C62-AUDIT-MIDTIER-SOUNDNESS: owner positives need a codec-`ok` 2xx (a 200 REST denial envelope never counts), reads a
- *     substantive payload (a 200 login shell is no readback), and host stale-generation evidence earns no positive credit.
+ *     substantive wire body (a 200 login shell is no readback), and host stale-generation evidence earns no positive credit.
  */
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
@@ -29,7 +29,7 @@ type PeerTier = 'base' | 'mid_tier'
 const MISSING_PEER_WITNESS = 'missing_peer_isolation_denial_witness'
 
 /**
- * Same-tenant peer tier of a victim / attacker role pair, or `null` (elevated, unranked, unequal or role-name drift).
+ * Same-tenant peer tier of a principal_b / principal_a role pair, or `null` (elevated, unranked, unequal or role-name drift).
  * WRU-K4c: the kernel's own role-name ladder is retired; this tenancy peer-eligibility gate reads the host's one declared
  * order (`core/auth/persona-rank.ts`) until it moves onto the wire `equal_tier_peer` witness
  * (`causal/role-order-witness.ts`): without role names an editor / editor peer write and an admin / admin moderation
@@ -64,7 +64,7 @@ const bodiless = (f: FactExchange): boolean => {
 }
 /**
  * Owner positive: a wire 2xx, no typed denial error and a codec `ok` outcome (a 200 REST denial envelope is a denial).
- * A read must carry a substantive payload (a login shell / empty body is no readback); a write answers JSON, no body or
+ * A read must carry a substantive wire body (a login shell / empty body is no readback); a write answers JSON, no body or
  * substantive text (never a markup login shell).
  */
 const succeeded = (f: FactExchange): boolean =>
@@ -111,7 +111,7 @@ interface Rec {
 const strictObjectTarget = (ex: OracleExchangeLike, id: string): boolean =>
   targetsExactObject(ex, id, undefined, true)
 
-/** `x` is a REST exchange on the probe's origin naming the victim object (path segment, query or body). */
+/** `x` is a REST exchange on the probe's origin naming the principal_b object (path segment, query or body). */
 function namesObject(x: Rec, pf: FactExchange, victimId: string): boolean {
   return (
     x.f.transport === 'rest' &&

@@ -1,6 +1,6 @@
 /**
  * `browser_clickjacking` oracle (pure, sync, fail-closed; CWE-1021): a cross-site page framed the target document and
- * ONE trusted click inside that frame changed the victim's protected state, while the same framed click from an
+ * ONE trusted click inside that frame changed principal_b's protected state, while the same framed click from an
  * unauthenticated context changed nothing.
  *
  * Confirms only from host-sealed browser-stack facts (`browser-stack-custody.ts`):
@@ -10,16 +10,16 @@
  *     admits it (`frame-ancestors-policy.ts`), so a `'self'` / `'none'` / `DENY` / `SAMEORIGIN` target never confirms;
  *   - two-stage OOPIF hit test: the top-level hit is the iframe owner whose content frame is `childFrameId`, the
  *     child-frame hit is the protected control, and the control renders (`controlComputed.opacity > 0`); the iframe's
- *     own opacity is unrestricted (a transparent overlay is the attack);
+ *     own opacity is unrestricted (a transparent overlay is the contract violation);
  *   - strict causal host order `beforeReadback < framedDocument < preClickStabilityReadback < click < clickActionCdp <
  *     afterReadback`; the click lands as a user gesture in `childFrameId`, exactly one click was dispatched in the
  *     context, no dialog opened, and the child frame survived from before to after the click with no top-level
  *     (frame-busting) navigation of the embedder (no dwell time is imposed);
  *   - state change: the stability readback equals the before readback and the after readback differs;
  *   - negative control `unauthFramedTwin`: a distinct unauthenticated context's framed, trusted, single click leaves
- *     the protected state unchanged. A missing twin fails closed. The twin is bound to the victim's click: it framed
+ *     the protected state unchanged. A missing twin fails closed. The twin is bound to principal_b's click: it framed
  *     the identical target document URL and its host-recorded `actionSite` (embedder document URL, dispatched point,
- *     canonical action transcript) equals the victim's, so a control that framed or clicked anything else (a decoy
+ *     canonical action transcript) equals principal_b's, so a control that framed or clicked anything else (a decoy
  *     document, another control, a different embedder page) never vouches for a public action.
  */
 import { isHttp2xx } from '../fact-graph/predicates.ts'

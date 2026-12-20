@@ -7,7 +7,7 @@
  *   - `sole_exchange`: one exchange's raw request wire must witness the value and every other exchange (every plane, every
  *     decode depth) must witness its absence (a host-minted arm token carried by exactly one arm);
  *   - `holder`: only exchanges of one host-attested holder may carry the value; every other exchange must witness its
- *     absence (a victim-owned secret that was never public to anyone else).
+ *     absence (a principal_b-owned secret that was never public to anyone else).
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
@@ -21,8 +21,8 @@ export type CustodyRule =
   | { readonly scope: 'holder'; readonly obligation: CustodyObligation }
 
 /**
- * `egress_exfil`: each arm's broker callback token is held by its own arm alone, and the victim's watched secret is
- * held by the victim alone (`kernel/oracles/egress-exfil.ts`).
+ * `egress_exfil`: each arm's broker callback token is held by its own arm alone, and principal_b's watched secret is
+ * held by principal_b alone (`kernel/oracles/egress-exfil.ts`).
  */
 export const EGRESS_CALLBACK_CHANNEL = Object.freeze({
   armToken: Object.freeze({ scope: 'sole_exchange', obligation: 'token_exclusive' }),

@@ -1,14 +1,14 @@
 /**
  * Pure R3-05 universal impact oracle: temporal credential revocation (`same_surface_reuse`, Council 23 Move 3).
  *
- * Synchronous, deterministic, zero-I/O, fail-closed. Proves a revoked credential still reads victim-private data on the
+ * Synchronous, deterministic, zero-I/O, fail-closed. Proves a revoked credential still reads principal_b-private data on the
  * SAME surface, over Plane-1 host-witnessed exchanges with leaves read through `extractWireLeaves`:
  *   - monotonic host order `seq(baselineAuthRead) < seq(revocationEvent) < seq(postRevokeReplay)`;
- *   - `baselineAuthRead` (2xx) carries victim-private leaves that the anonymous control on that surface lacks;
+ *   - `baselineAuthRead` (2xx) carries principal_b-private leaves that the anonymous control on that surface lacks;
  *   - `revocationEvent` is a host-witnessed, state-changing (non-read) 2xx/3xx action on another surface that targets
  *     exactly the credential binding later replayed (self-service `logout` / `token_revoke` must come from that binding);
  *   - `postRevokeReplay` re-sends the exact pre-revocation credential binding (fingerprint + credential headers) on the
- *     same surface and STILL returns at least one identical (path, value) victim-private leaf absent from the control;
+ *     same surface and STILL returns at least one identical (path, value) principal_b-private leaf absent from the control;
  *   - the anonymous control is decisive (2xx / 401 / 403 / same-site 3xx), never a null / 404 / 429 / 5xx;
  *   - BH6-C23: a `password_reset` event is issued by `base.principal`; every caller-labelled `logout` / `token_revoke` /
  *     `password_reset` also needs a host-witnessed revocation EFFECT: the same binding read 2xx on another surface before the

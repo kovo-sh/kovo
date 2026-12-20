@@ -1,5 +1,5 @@
 /**
- * OB-W2A: `resolveObjectBindingLegs`, the scope-anchor claims (`ScopeAnchorClaim[]`) of one victim object node, read
+ * OB-W2A: `resolveObjectBindingLegs`, the scope-anchor claims (`ScopeAnchorClaim[]`) of one principal_b object node, read
  * from host custody alone (pure k2 support).
  *
  * The graph (`resolveObjectBindingGraph`) VERIFIES claimed containers, never trusts them, but somebody has to name
@@ -21,8 +21,8 @@
  * OB R5: a ledger observation names its owner in host custody space, so it crosses into the kernel only through the
  * sealed `principals` custody of every exchange it cites (`ledgerOwnerRow`: the observation's owner, the kernel owner's
  * row, one recorded credential); the same crosswalk names the `ledger_created` mint leg.
- * A probe path slot before the node that spells the PROBER's own host-attested tenant (distinct from the victim's) is
- * claimed as `prober_scope` (`proberScopeClaim`): it keys the swapped-scope slot and proves nothing victim-owned.
+ * A probe path slot before the node that spells the PROBER's own host-attested tenant (distinct from principal_b's) is
+ * claimed as `prober_scope` (`proberScopeClaim`): it keys the swapped-scope slot and proves nothing principal_b-owned.
  *
  * A claimed slot that does not resolve as an ancestor slot of the node in the probe address is dropped before the
  * claims are returned, so the claims always resolve together (`resolveScopedAddress`). Every claim is verified by the
@@ -72,7 +72,7 @@ export interface ObjectBindingLegsCase {
   /** Every sealed exchange of the run, in host order. */
   readonly ledger: readonly BindingExchange[]
   readonly probe: BindingExchange
-  /** Host custody key of the victim (the node's owner). */
+  /** Host custody key of the principal_b (the node's owner). */
   readonly owner: PrincipalCustodyKey
   /** The node's attested binding key. */
   readonly node: AttestedObjectId
@@ -278,7 +278,7 @@ export function resolveObjectBindingLegs(c: ObjectBindingLegsCase): readonly Sco
 
 /**
  * OB R5 Primitive 3: the ONE probe ancestor slot that spells the prober's own host-attested tenant, distinct from the
- * victim's (the owner rows' tenant), as a `prober_scope` claim that resolves beside `scopes` (`null`: none, or two).
+ * principal_b's (the owner rows' tenant), as a `prober_scope` claim that resolves beside `scopes` (`null`: none, or two).
  */
 function proberScopeOf(
   c: ObjectBindingLegsCase,

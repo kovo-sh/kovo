@@ -1,8 +1,8 @@
 /**
- * CE-01 / CE-04 (R3-05): the request custody of a victim entity handle (`layer: kernel` k2; pure, sync, zero-I/O,
+ * CE-01 / CE-04 (R3-05): the request custody of a principal_b entity handle (`layer: kernel` k2; pure, sync, zero-I/O,
  * zero-regex, zero-wordlist).
  *
- * A typed-state delta or small-domain transition names the victim's entity by the handle its create response holds at
+ * A typed-state delta or small-domain transition names principal_b's entity by the handle its create response holds at
  * a codec path. Two request-plane facts must hold before that handle stands for a server-minted entity the probe
  * addressed:
  *  - first sight (CE-04): the create request never carried the handle in ANY reading the server may decode: the raw,
@@ -101,7 +101,7 @@ function requestCarries(p: FactEvidenceProjection, arm: CustodyArm, needle: stri
 /**
  * `not_server_minted`: the create is no served state-changing exchange binding the handle at `entityPath`, or its
  * request already carried the handle (a read, or a write to an entity the request names, never stands in for the
- * victim's create). `minted`: first sight holds; `slotted` says every addressed request names the handle at its
+ * principal_b's create). `minted`: first sight holds; `slotted` says every addressed request names the handle at its
  * unique-value slot (judged by the caller after the effect's own value layer, so value misses keep their reasons).
  */
 export type EntityRequestCustody =

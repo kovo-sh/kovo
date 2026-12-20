@@ -27,7 +27,7 @@ type ShareOrGrantPort = (
 
 /**
  * `a` (the settling setup's sealed JSON request) and `b` (the earlier one) are the same document except that every leaf
- * where `a` sends the victim canary `canary`, `b` sends a distinct high-entropy tenancy canary (an earlier round's own
+ * where `a` sends the principal_b canary `canary`, `b` sends a distinct high-entropy tenancy canary (an earlier round's own
  * mint); at least one such swap. Any other difference (key set, array length, scalar, type, depth) fails closed.
  */
 function canarySwapped(a: unknown, b: unknown, canary: string, d = 0): 'same' | 'swapped' | null {
@@ -62,7 +62,7 @@ function canarySwapped(a: unknown, b: unknown, canary: string, d = 0): 'same' | 
  * container prefix) grants nothing the settling setup itself does not? ALL of: a foreign prober; `ex` is a non-refused
  * POST (no verb override) by the setup's owner persona and tenant, never the prober persona / credential, on the setup's
  * byte-identical request target; host order seals `ex` complete before the setup was sent; both requests are lossless JSON
- * identical but for the victim canary leaves `ex` fills with its own distinct host-format canary; and once own-tenant
+ * identical but for the principal_b canary leaves `ex` fills with its own distinct host-format canary; and once own-tenant
  * caps are scoped out, `ex` is no share / grant at all (an explicit grant flag never is). Every other grant, principal,
  * route, body, order or unreadable plane keeps vetoing (fail closed).
  */

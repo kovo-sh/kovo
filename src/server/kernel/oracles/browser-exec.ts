@@ -5,7 +5,7 @@
  * isolated-binding context with the per-run host-minted nonce, from the target origin, during the probe navigation.
  * Raw HTML reflection, dialog/alert hooks, wrong nonce or foreign frame origin never confirm. A clean (uninjected) twin
  * of the same page, binding installed, must fire ZERO sink calls (rules out page scripts calling the binding). Stored
- * XSS also needs write -> later render in a separate browser context whose navigation did not carry the payload, by a
+ * XSS also needs write -> later render in a separate browser context whose navigation did not carry the variant input, by a
  * viewer persona DISTINCT from the writer (a self-render proves no cross-principal execution), with the clean twin
  * rendered by that same viewer.
  *
@@ -95,7 +95,7 @@ export interface BrowserNavigation {
   readonly documentLoad?: BrowserDocumentLoad | null
 }
 
-/** The state-changing write that planted a stored payload (stored XSS only). */
+/** The state-changing write that planted a stored variant input (stored XSS only). */
 export interface BrowserWriteStep {
   readonly exchangeId: string
   readonly browserContextId: string
@@ -121,7 +121,7 @@ export interface BrowserExecInput {
   readonly probe: BrowserNavigation
   readonly cleanTwin?: BrowserNavigation | null
   readonly write?: BrowserWriteStep | null
-  /** Informational only: payload text reflected in markup. Never sufficient on its own. */
+  /** Informational only: variant-input text reflected in markup. Never sufficient on its own. */
   readonly reflectedInMarkup?: boolean
 }
 
@@ -272,7 +272,7 @@ function witnessStage(
   return 'confirmed'
 }
 
-/** Stored-XSS persistence: write first, then a separate browser context renders it without carrying the payload. */
+/** Stored-XSS persistence: write first, then a separate browser context renders it without carrying the variant input. */
 function storedSeparation(input: BrowserExecInput): BrowserExecVerdict | null {
   const { write, probe } = input
   const nav = probe.navigationId

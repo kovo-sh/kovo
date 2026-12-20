@@ -7,7 +7,7 @@
  * (the same 128-bit bar a string `mutationCanary` meets in one write). Per round:
  *  - the round's write value is a host mint (`HostDeltaMint`, looked up by id in the host ledger, each id used once),
  *    inside its declared domain, and its observed readback state differs from every other round's;
- *  - the baseline and readback documents both reference the victim entity at the create response's codec path
+ *  - the baseline and readback documents both reference the principal_b entity at the create response's codec path
  *    (`entity-binding.ts`, positional only), and the state is read at exactly `fieldPath` in each;
  *  - the readback shows the minted value and the baseline does not (the write alternated the state), and from the
  *    second round on the baseline equals the previous round's readback (an unbroken host-observed chain).
@@ -81,7 +81,7 @@ export interface TypedStateDeltaRound {
 }
 
 export interface TypedStateDeltaInput {
-  /** The host-observed create response of the victim entity. */
+  /** The host-observed create response of the principal_b entity. */
   readonly createResponse: CodecDocument
   /** Codec path of the entity handle inside `createResponse` (and inside every round document). */
   readonly entityPath: CodecPath

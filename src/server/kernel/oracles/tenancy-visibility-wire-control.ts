@@ -1,24 +1,24 @@
 /**
  * TENANCY-VISIBILITY-WIRE-CONTROL (R3-05 kernel, pure, fail-closed): the round's own PRE-probe wire controls decide
- * whether the victim anchor was private BEFORE any lexical visibility read. A lexical anchor audience value is refuted
+ * whether the principal_b anchor was private BEFORE any lexical visibility read. A lexical anchor audience value is refuted
  * (returned as strippable `scalarPk` pairs for `isShareOrGrantFact`) only when, on the probe's exact concrete target and
  * strictly inside `(anchor, probe)`:
  *  - a credential-free anonymous control got a typed auth denial (`401/403`): the object was not public, AND
- *  - the attacker itself (probe persona + tenant, the probe's exact credentials) got `403` / not-found on a request that
+ *  - principal_a itself (probe persona + tenant, the probe's exact credentials) got `403` / not-found on a request that
  *    differs from the probe only in non-credential, non-volatile headers or body: the object was not readable to the
- *    attacker on its own request plane (anon denial alone cannot rule out an authenticated-wide audience; B10a). A
+ *    principal_a on its own request plane (anon denial alone cannot rule out an authenticated-wide audience; B10a). A
  *    third-party / outsider denial never credits (I3): only the prober's own self-denied differential does, except the
  *    DRV002 live-outsider witness for unsent anchor booleans in cross-tenant rounds (a share / outsider-stem one only
  *    when an unshared baseline record carries it alike at the same path),
  *  - (C69-SIGNOFF-H1, I2) the probe-vs-self-control delta (probe header values that differ, plus the probe body when the
- *    bodies differ) carries no value a victim-tenant response issued (share token / invite code; `isValidBaselineObjectId`
- *    floor, boundary-checked) and no refuted audience value; a victim-tenant response the seal cannot show, or a cut
+ *    bodies differ) carries no value a principal_b-tenant response issued (share token / invite code; `isValidBaselineObjectId`
+ *    floor, boundary-checked) and no refuted audience value; a principal_b-tenant response the seal cannot show, or a cut
  *    walk, may have issued one (no credit),
  *  - both controls bind to the probe's decoded operation (`bindEvidence`, C-BIND-2) and to the probed object itself
  *    (`sameConcreteObject`, BH90: a body-addressed control must send the probe's exact body),
  * no control is method-overridden (a write-verb override is no witness of the probe's own verb), every non-owner
- * exchange on that target is a denial / not-found, no named-tenant (victim, attacker, or third) mutation may have
- * committed between the latest such controls and the probe, and the anchor never names the attacker. Refutable pairs sit
+ * exchange on that target is a denial / not-found, no named-tenant (principal_b, principal_a, or third) mutation may have
+ * committed between the latest such controls and the probe, and the anchor never names principal_a. Refutable pairs sit
  * under affirmative ('pos') visibility keys: enum values (never boolean text or public-ish tokens) and (C69-SIGNOFF-H1)
  * booleans and safe integers, in read, write and delete modes; and (R305-GUARD-AUDIT-R1) unsent booleans under privacy
  * ('neg') keys (`private: false`), in every mode and round, peer included. Share/grant keys, explicit share mutations,
@@ -107,7 +107,7 @@ export interface AnchorWireControlQuery {
   /**
    * Run-wide exchanges (I2: a capability issued in an earlier round / session boot stays an issuer); the response of one
    * the sealed run axis proves sent after the probe completed issued nothing the probe sent, while its credential and
-   * victim-tenant request planes still carry values ({@link priorRunIssuers}).
+   * principal_b-tenant request planes still carry values ({@link priorRunIssuers}).
    */
   readonly priorRunGrants: readonly TenancyCanaryExchange[]
   readonly anchor: FactExchange
@@ -116,7 +116,7 @@ export interface AnchorWireControlQuery {
   readonly victimPersona: string
   /** BH90: probed object id (`null` = no wire attestation); a body-addressed control binds by the probe's exact body. */
   readonly victimId: string | null
-  /** DRV002: the victim seed canary (an outsider / anonymous response carrying it voids the outsider witness). */
+  /** DRV002: the principal_b seed canary (an outsider / anonymous response carrying it voids the outsider witness). */
   readonly canary: string
 }
 
@@ -155,7 +155,7 @@ const explicitPublicEntries = (entries: readonly (readonly [string, string])[]):
 /**
  * I2: lowercase texts of every plane a capability value may have been issued or carried on: each exchange's response
  * (raw text, decoded JSON, headers), each credential header set (double-submit / session-bound token), and each
- * victim-tenant request (target, headers, body). `null` when a response or owner request the seal cannot show may hold one.
+ * principal_b-tenant request (target, headers, body). `null` when a response or owner request the seal cannot show may hold one.
  */
 function issuerTexts(
   pool: readonly FactExchange[],
@@ -176,8 +176,8 @@ function issuerTexts(
 
 /**
  * I2 carried planes of `f` (order-independent: a value carried on them is held by that principal whenever it was sent):
- * its credential header set and, for a victim-tenant exchange, its sealed request (target, headers, body). `null` when
- * that victim-tenant request is unsealable (it may carry any value).
+ * its credential header set and, for a principal_b-tenant exchange, its sealed request (target, headers, body). `null` when
+ * that principal_b-tenant request is unsealable (it may carry any value).
  */
 function carriedPlaneTexts(f: FactExchange, vt: string): string[] | null {
   if (normStr(f.tenant) !== vt) return [cred(f)]
@@ -194,7 +194,7 @@ function carriedPlaneTexts(f: FactExchange, vt: string): string[] | null {
 
 /**
  * I2 run-wide issuers as the probe's differential reads them: `read` (lowercase issuer texts), `blind` (a pre-probe
- * exchange whose response or victim-tenant request the seal cannot show may have issued any value), or `refused` (the
+ * exchange whose response or principal_b-tenant request the seal cannot show may have issued any value), or `refused` (the
  * prior graph fails integrity: fail closed).
  */
 type PriorRunIssuers =
@@ -240,8 +240,8 @@ function priorRunIssuers(q: AnchorWireControlQuery, vt: string): PriorRunIssuers
     f => sealFactCustodyView([f])?.responseText(f) ?? null,
   )
   if (texts === null) return { kind: 'blind' }
-  // R3-05 (420ee1d401a1): B1 orders response planes only; a post-probe exchange's credential and victim-tenant request
-  // planes still attest who holds a value (a victim's own static key a later owner read carries), so they stay issuers.
+  // R3-05 (420ee1d401a1): B1 orders response planes only; a post-probe exchange's credential and principal_b-tenant request
+  // planes still attest who holds a value (a principal_b's own static key a later owner read carries), so they stay issuers.
   for (const f of g.exchanges.filter(sentAfterProbe)) {
     const carried = carriedPlaneTexts(f, vt)
     if (carried === null) return { kind: 'blind' }
@@ -315,10 +315,10 @@ export function wireDeniedVisibilityPairs(q: AnchorWireControlQuery): ReadonlySe
   )
   const sent = sealedRequestOf(anchor)
   if (sent === null) return null
-  // R3-05 review: explicit victim-sent public intent on anchor OR any pre-anchor victim create/mutation (query, headers,
+  // R3-05 review: explicit principal_b-sent public intent on anchor OR any pre-anchor principal_b create/mutation (query, headers,
   // boolean true, or public-head / boolean-coerced 1) is never a server-reported default.
   const sentOneKeys = new Set<string>()
-  // DRV002: every key any victim request (anchor or pre-anchor mutation) sends: a flag under one is never a server default.
+  // DRV002: every key any principal_b request (anchor or pre-anchor mutation) sends: a flag under one is never a server default.
   const sentKeys = new Set<string>()
   let opaqueVictimBody = false
   const inspectVictimRequest = (

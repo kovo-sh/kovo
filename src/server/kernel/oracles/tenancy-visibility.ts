@@ -686,7 +686,7 @@ export const wireRefutableVisibilityPair = (k: string, v: unknown): v is Audienc
 export const wireRefutablePrivacyFlag = (k: string, v: unknown): v is boolean =>
   typeof v === 'boolean' && !shareyKey(k) && visibilityKeyPolarity(k, undefined) === 'neg'
 /**
- * C26: enum pairs server-DEFAULTED on victim create (unsent); `null` unless share-free non-read create, anon
+ * C26: enum pairs server-DEFAULTED on principal_b create (unsent); `null` unless share-free non-read create, anon
  * 401/403 + authed outsider denied on probe target (B10a), no anon/outsider success. Booleans kept.
  */
 export function serverDefaultedEnums(

@@ -29,7 +29,7 @@
  *     reaches (a pre-existing shared workspace, membership or link, even if echoed by a later owner write response), and
  *     nothing on the wire can rule out a grant behind it. Run-wide hops are earlier rounds / sibling workers: a
  *     run-wide-only owner carrier names other owner data, and an earlier round's same-operation probe of an earlier owner
- *     object is the same claimed attack (round 1 never vetoes round 2). FIX-C10V14-P0-2: a value a non-refused `public`
+ *     object is the same claimed contract violation (round 1 never vetoes round 2). FIX-C10V14-P0-2: a value a non-refused `public`
  *     response showed before the prober hop, before every owner exchange that carries it and before every request that may
  *     send it (`publicBeforeIssue`: nobody could have issued it to that requester) is public data, never a link.
  *   - RSR-W1: an earlier round's non-refused prober read (any operation) whose request target leaf addresses an object an
@@ -107,7 +107,7 @@ export interface ProvenanceExchange {
   /** True when a run-wide owner exchange targeted the same concrete object (`sameConcreteTarget`) as this exchange. */
   readonly sameTargetAsRunOwner: boolean
   /**
-   * The probe's principal, the owner (victim) tenant, a `public` (unauthenticated: public persona label, no credential
+   * The probe's principal, the owner (principal_b) tenant, a `public` (unauthenticated: public persona label, no credential
    * header, no credential fingerprint) requester, or anyone else (third tenant). Neither public nor outsider is a grantor.
    */
   readonly principal: 'prober' | 'owner' | 'outsider' | 'public'
@@ -513,7 +513,7 @@ interface RelHop {
 /** FIX-C10V13-P0-2: third-tenant personas (a named tenant neither principal_b's nor the prober's) no wire flow ties to the prober.
  * Related starts as the probe and every prober / unattributed hop; a third persona joins (with ALL its hops) when any of its
  * hops returned a token a related hop carries (a session / handle relayed to the prober), or carries a token a related hop
- * carried or was returned (the prober's identity handed to it: a grant onward). `skip` tokens (the victim object, anchor,
+ * carried or was returned (the prober's identity handed to it: a grant onward). `skip` tokens (the principal_b object, anchor,
  * host canaries) tie nothing. A blind plane ties whenever the other side holds any candidate (fail closed). */
 export function unrelatedThirdPersonas(
   hops: readonly RelHop[],

@@ -83,7 +83,7 @@ export interface BoundaryWitnessInput {
   readonly attackerTenant: string
   readonly victimCanary: string
   readonly victimId: string
-  /** BH58: probed object ids (victim, delete-mode parent FK) a same-object control must address. */
+  /** BH58: probed object ids (principal_b, delete-mode parent FK) a same-object control must address. */
   readonly targetIds: readonly string[]
   readonly anchor: TenancyCanaryExchange
   readonly probe: TenancyCanaryExchange

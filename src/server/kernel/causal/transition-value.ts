@@ -92,10 +92,10 @@ export type SmallDomainOwnerRead =
 
 /**
  * Gap 2A W2 (Move 6): the owner's own submission of the identical declared form key and submitter on an independent,
- * owner-created calibration entity (bound at the victim's `entityPath`), with its HTML reads before and after.
+ * owner-created calibration entity (bound at principal_b's `entityPath`), with its HTML reads before and after.
  */
 export interface OwnerCalibrationWitness {
-  /** Host-attested principals: the victim entity's owner, the calibration entity's creator and its submitter. */
+  /** Host-attested principals: the principal_b entity's owner, the calibration entity's creator and its submitter. */
   readonly principals: {
     readonly targetOwner: string
     readonly calibrationCreator: string
@@ -160,7 +160,7 @@ export interface JsonCommandCycle {
 }
 
 export interface SmallDomainTransitionWitness {
-  /** The host-observed (server-minted) create response of the victim entity. */
+  /** The host-observed (server-minted) create response of the principal_b entity. */
   readonly createResponse: CodecDocument
   readonly entityPath: CodecPath
   readonly target: SmallDomainTarget<unknown>

@@ -36,7 +36,7 @@ export interface NonRestGrantCtx {
   readonly idValue: (v: string) => boolean
   readonly proofLinked: (v: string) => boolean
   readonly proberLinked: (v: string) => boolean
-  /** One exchange carries `v` (path, payload, raw text; too deep = carried). */
+  /** One exchange carries `v` (path, wire body, raw text; too deep = carried). */
   readonly exchangeLinked: (x: OracleExchangeLike, v: string) => boolean
   /** The REST `coLinked` (one run exchange whose path carries `a` or `b` also carries the other). */
   readonly pathCoLinked: (a: string, b: string) => boolean

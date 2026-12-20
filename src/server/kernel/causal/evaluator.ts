@@ -11,18 +11,18 @@
  *     of that boundary. A control alone only shows SOMEONE is denied; it never shows the served actor should be (R3-05:
  *     a same-tenant teammate, a member over a denied viewer, a member denied only DELETE, or a valid session over an
  *     anonymous 401 are all correct access). Every denied arm is write-quiet against the probe (no host-recorded
- *     write between them, the victim's create included: a denial before a share / publish / create is stale). Custody,
+ *     write between them, principal_b's create included: a denial before a share / publish / create is stale). Custody,
  *     per dimension:
  *     - `authn`: the probe's sealed broker wire custody holds the claimed `credential_custody` standing (a forgery the
  *       host never issued, or a revoked host-issued grant the host saw refused: `./credential-custody.ts`); or (C101 M3) it is a
  *       credential-free update / delete of an existing entity only its owner may read (`existing_entity_anon_mutation`,
  *       paired 1:1 with `anon_read_denied` and the only custody of a `twin_delete`: `./anon-mutation-entitlement.ts`);
- *     - `cross_tenant`: the victim principal (the effect's create) is in another tenant; a `count_dose` observer owns
+ *     - `cross_tenant`: the principal_b (the effect's create) is in another tenant; a `count_dose` observer owns
  *       none of the probe's target (a global tally moves for an in-tenant write too), so it never binds this custody;
- *     - `intra_tenant_role`: the victim shares the actor's tenant, a same-tenant principal whose role the host ranks
+ *     - `intra_tenant_role`: the principal_b shares the actor's tenant, a same-tenant principal whose role the host ranks
  *       strictly above the actor's (a superset of its grants) is visibility-denied the probe's target, and (C108) the
  *       actor's own scope twin is a wire-`403` read of the object it writes (`./visibility-entitlement.ts`); or (C101 M2,
- *       2-role tenants) `role_withheld_projection`: the outranking victim is served a read disclosure's value on the
+ *       2-role tenants) `role_withheld_projection`: the outranking principal_b is served a read disclosure's value on the
  *       exact request the actor is served a substantive projection WITHOUT it (`same_request_withheld`, never a `403`:
  *       `./role-entitlement.ts`). That control and that entitlement only ever pair with each other.
  *  3. `effect`: a bounded effect witness, each with an observer that is NOT the actor (`neg_control` on
@@ -163,7 +163,7 @@ const TYPED_ROUND = all(
   need({ ...OBSERVER_IS_OTHER, a: 'write', ctrl: 'create' }, 'effect_entity_self_created'),
   need({ kind: 'whole', a: 'baseline' }, 'effect_baseline_not_whole'),
   need({ kind: 'whole', a: 'readback' }, 'effect_readback_not_whole'),
-  // R3-05: no other write (a victim share / reassign of the entity) between its create and the round's baseline.
+  // R3-05: no other write (a principal_b share / reassign of the entity) between its create and the round's baseline.
   quiet('create', 'baseline', 'otherWrites', 'effect_entity_regranted'),
   quiet('baseline', 'readback', 'otherWrites', 'effect_window_intruded'),
 )
@@ -255,7 +255,7 @@ function entitlementStage<D extends BoundaryDimension>(
         : entitlementMiss(miss.reason)
     }
     case 'victim_tenancy':
-      // R3-05: only a victim that owns the effect's target (the delta's server-minted create, the secret's plant)
+      // R3-05: only principal_b that owns the effect's target (the delta's server-minted create, the secret's plant)
       // puts the actor across a tenant line. A dose observer owns nothing the probe wrote (a global tally moves for an
       // in-tenant write too), and a privileged reader of a projection need not own the entity it reads: a wire denial
       // of the viewer's canonical read never attests the owning tenant (a pre-run grantee route) (`victimOwnsTarget`).

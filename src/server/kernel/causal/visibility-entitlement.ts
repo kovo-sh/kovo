@@ -18,7 +18,7 @@
  *    principal contradicted against the actor's (`role_denied` controls are discharged through this arm).
  *  - `role_withheld_projection` (C101 M2, 2-role tenants): the projection custody of `./role-entitlement.ts`, carried
  *    verbatim. Its values (the JSON-positional served / withheld judgment) are judged ONLY there, so routed here it
- *    fails closed (`projection_custody_elsewhere`) and never bypasses that positional guard.
+ *    fails closed (`projection_custody_elsewhere`) and never circumvents that positional guard.
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'

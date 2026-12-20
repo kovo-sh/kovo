@@ -1,7 +1,7 @@
 /**
  * C106-W0 (M1, M5): who may see the bound object, decided on wire controls only (pure k2 support).
  *
- *   - `causalAnchor`: the victim's own wire binds the canary to the node. A wire-created node anchors on its mint
+ *   - `causalAnchor`: principal_b's own wire binds the canary to the node. A wire-created node anchors on its mint
  *     response (canary and minted id leaves of ONE JSON object) or on an owner read in the mint's `lineageAfter`
  *     chain: same owner, host-ordered, a recorded credential fingerprint that changes only right after a response
  *     that set a cookie. The chain's first read after the mint (flash slot 0) anchors only through that same-object
@@ -10,7 +10,7 @@
  *   - `ancestorScopedShareVeto`: a veto-only scan of the canary's JSON node and its ancestor chain (never sibling
  *     subtrees) through the caller's share-flag predicate; it can refute, never confirm.
  *   - `cleanGrantWindow`: no possibly-committed mutation by ANY principal between the last non-entitlement proof and
- *     the probe (unordered or straddling counts as inside). A grant need not be victim-side or name the node: the
+ *     the probe (unordered or straddling counts as inside). A grant need not be principal_b-side or name the node: the
  *     prober redeeming a pre-window invitation token in its own tenant grants access just the same.
  *   - `outsiderControl` / `sameOwnerReadPlane`: the mandatory wire control and the owner read plane live in
  *     `object-binding-controls.ts` (re-exported here).
@@ -114,7 +114,7 @@ export type AnchorOrigin =
   | { readonly kind: 'wire_created'; readonly mint: BindingExchange }
   | { readonly kind: 'db_planted_exclusive'; readonly ownerReadback: BindingExchange }
 
-/** The victim exchange that binds the canary to the node before the probe (see the module header). */
+/** The principal_b exchange that binds the canary to the node before the probe (see the module header). */
 export function causalAnchor(
   view: BindingView,
   ledger: readonly BindingExchange[],
@@ -178,7 +178,7 @@ export interface GrantWindow {
 
 /**
  * Any possibly-committed mutation inside the window refutes the binding, whoever sent it (ported
- * `mutatedAfterControls`). Victim-side and key-naming mutations are not the only grants: a non-entitlement proof
+ * `mutatedAfterControls`). principal_b-side and key-naming mutations are not the only grants: a non-entitlement proof
  * cannot rule out a grant that is redeemed later (a pending invitation the prober accepts with a token-only body in its
  * own tenant), so a prober-side or third-party mutation counts too. Tenant and keys only name the reason.
  */

@@ -17,7 +17,7 @@ import { repeatsJsonKey } from './json-leaves.ts'
 
 /**
  * Codec sentinel opIds that name no observed operation: over-budget / ambiguous GraphQL documents, unidentified
- * persisted queries, unframeable or binary-only Engine.IO payloads, opaque WebSocket frames, and batch overflow tails (GraphQL, JSON-RPC, Socket.IO). Two requests sharing one never bind.
+ * persisted queries, unframeable or binary-only Engine.IO packets, opaque WebSocket frames, and batch overflow tails (GraphQL, JSON-RPC, Socket.IO). Two requests sharing one never bind.
  * Pinned against the live decoder in `tests/evidence-binding-matrix.test.ts`.
  */
 const OPAQUE_OPERATION_MARKERS: readonly string[] = [

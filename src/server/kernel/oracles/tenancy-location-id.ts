@@ -14,7 +14,7 @@
  *     plane, never an object mention, so it is blanked from every scanned plane;
  *   - first-appearance custody: the id never appears (same matching) in any request or response plane of an exchange
  *     recorded at or before the create (a redirect to an already-existing object is not a create).
- * Callers must still tie the id to a record carrying the victim canary: a fresh static view segment (`/posts/recent`)
+ * Callers must still tie the id to a record carrying the principal_b canary: a fresh static view segment (`/posts/recent`)
  * passes every check above.
  * No slug normalization: the id is the exact raw path segment. Pure, deterministic, zero I/O.
  * `extractPrgRedirectId` is the narrower server-rendered PRG sibling (`POST -> 302 Location: /edit/4/?language=en`): the id may

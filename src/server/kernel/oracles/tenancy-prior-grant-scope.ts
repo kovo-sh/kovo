@@ -412,7 +412,7 @@ function outsideGrantVetoes(
  * it is an attested leaf sibling grant (`inWindowLeafSiblingGrant`); a grant that surely completed before the anchor was
  * sent is a prior grant (`outsideGrantVetoes`; the pre-anchor pool is run context, never proof). */
 export function windowGrantVetoes(
-  // C10V4: no victim canary means no in-window exemption (fail closed: the grant vetoes).
+  // C10V4: no principal_b canary means no in-window exemption (fail closed: the grant vetoes).
   i: ScopeInput & { readonly victimCanary?: string },
   ex: OracleExchangeLike,
   f: FactExchange,
@@ -428,7 +428,7 @@ export function windowGrantVetoes(
     cv = sealScope([ex, w.end, w.anchor, ...pool, ...(i.priorRunGrants ?? [])])
   if (cv.before(w.end, ex)) return false
   if (bare) return true
-  // R3-05 review: the victim setup describes the proof object itself (parent / container links), so it stays proof.
+  // R3-05 review: the principal_b setup describes the proof object itself (parent / container links), so it stays proof.
   const pre = (x: OracleExchangeLike): boolean =>
     x !== i.victimSetupExchange && cv.before(x, w.anchor)
   const run = [...(i.priorRunGrants ?? []), ...pool.filter(pre)]
@@ -514,7 +514,7 @@ function inWindowLeafSiblingGrant(
   if (linked(ctx.proofSide, sib) || linked(ctx.proberSide, sib)) return false
   // R3-05 round 5: a proof / prober-side header naming the sibling (`Link: <.../sib>; rel="up"`) links it too.
   if ([...w.proof, ...ctx.proberLike].some(x => headLinked(x, sib))) return false
-  // R3-05 round 2: an exchange carrying the sibling beside the victim canary names (or holds) the proof object.
+  // R3-05 round 2: an exchange carrying the sibling beside the principal_b canary names (or holds) the proof object.
   const all = [...ctx.run, g]
   if (coLinkedWithHeads(all, ctx.cv, sib, proofId) || coLinkedWithHeads(all, ctx.cv, sib, canary))
     return false
@@ -565,7 +565,7 @@ export function priorRunGrantVeto<
           !scopeGrantAblated(i, cv, [...pool, ...run], TV.isEffectiveGrant, ex) &&
           !isPriorRoundSetupGrant(i, ex, cv, ctx, owner, TV.isShareOrGrantFact))),
   )
-  // C69 M5: tenancy-canary reads only (a squatted handle IS a prober-issued value the victim anchor names).
+  // C69 M5: tenancy-canary reads only (a squatted handle IS a prober-issued value the principal_b anchor names).
   const causal =
     hit || !ctx.proberForeign || v.oracleId !== 'tenancy_canary'
       ? null

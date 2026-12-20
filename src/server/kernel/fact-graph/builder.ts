@@ -396,7 +396,7 @@ function publicVetoObjectIds(
 }
 interface NormalizedExchange {
   readonly fact: FactExchange
-  /** Veto-polarity substance: truncated payload or optional-auth `WWW-Authenticate` text body still vetoes. */
+  /** Veto-polarity substance: truncated wire body or optional-auth `WWW-Authenticate` text body still vetoes. */
   readonly vetoSub: boolean
   /** Oversized (`> MAX_JSON_PARSE_CHARS`) JSON response wire text: never confirms a probe, still vetoes on 2xx. */
   readonly oversizedJson: boolean

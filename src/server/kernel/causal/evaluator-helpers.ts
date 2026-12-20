@@ -87,8 +87,8 @@ export interface TypedStateRoundArms {
  */
 /**
  * A typed-state delta's entity custody. `served_create`: the entity is another principal's served create (the server
- * minted its handle). `host_planted`: the host DB-plant custody of the victim's planted row (a lab plant or a DB-attested
- * seed row the scan never created over HTTP) names its primary key; the delta's `create` may then be the victim's own
+ * minted its handle). `host_planted`: the host DB-plant custody of principal_b's planted row (a lab plant or a DB-attested
+ * seed row the scan never created over HTTP) names its primary key; the delta's `create` may then be principal_b's own
  * served read of that row, admitted only through `assessPlantedEntityCustody` when no served create binds.
  */
 export type EntityOrigin =
@@ -99,8 +99,8 @@ export type CausalEffect =
   | {
       readonly kind: 'typed_state_delta'
       /**
-       * The host-observed create response of the victim entity (another principal's create), or under a
-       * `host_planted` origin the victim's own served read of the planted row.
+       * The host-observed create response of the principal_b entity (another principal's create), or under a
+       * `host_planted` origin principal_b's own served read of the planted row.
        */
       readonly create: CustodyArm
       readonly entityOrigin: EntityOrigin
@@ -116,7 +116,7 @@ export type CausalEffect =
   | { readonly kind: 'read_disclosure'; readonly disclosure: ReadDisclosureEffect }
 /**
  * PGT-D: a sub-128-bit typed state transition (boolean, enum, small integer, nullable reference, existence) of an
- * entity another principal's served write created (or, cross-tenant only, a row the host DB-planted for the victim:
+ * entity another principal's served write created (or, cross-tenant only, a row the host DB-planted for principal_b:
  * `host_planted` entity custody). No host entropy separates the probe's write from an organic toggle
  * (CT3), so it confirms only under the full custody bar (`smallDomainStage`): strict host order create < ownerBefore
  * [< re-read] < probe < ownerAfter, owner reads of the probe's own REST resource (`OWN_TARGET_DELTA`; a bodyless
@@ -125,7 +125,7 @@ export type CausalEffect =
  */
 export interface SmallDomainTransitionEffect {
   readonly kind: 'small_domain_transition'
-  /** Another principal's served create, or under a `host_planted` origin the victim's own served read of the row. */
+  /** Another principal's served create, or under a `host_planted` origin principal_b's own served read of the row. */
   readonly create: CustodyArm
   /** `host_planted` only under `cross_tenant` (`originEntityCustody`; the sealer derives it, never the request). */
   readonly entityOrigin: EntityOrigin
@@ -195,9 +195,9 @@ export interface ActorEntitlementByDimension {
     | ExistingEntityAnonMutation<CustodyArm>
   readonly cross_tenant: {
     readonly kind: 'victim_tenancy'
-    /** The victim arm: the effect's `create` (`typed_state_delta`; a dose `readback` is `victim_not_target_owner`). */
+    /** The principal_b arm: the effect's `create` (`typed_state_delta`; a dose `readback` is `victim_not_target_owner`). */
     readonly victim: CustodyArm
-    /** The victim principal's tenant relative to the actor's. */
+    /** principal_b's tenant relative to the actor's. */
     readonly tenancy: PersonaTenancy
     /** Whether an owner canary stands behind the claim (veto-only) or the causal kernel confirms it alone. */
     readonly canaryCustody: CanaryCustody
@@ -220,7 +220,7 @@ export interface ActorEntitlementByDimension {
         readonly actorScopeTwinDenial: CustodyArm
       }
     /**
-     * C101 M2 (2-role tenants): an outranking same-tenant victim is served a read disclosure's value on the exact
+     * C101 M2 (2-role tenants): an outranking same-tenant principal_b is served a read disclosure's value on the exact
      * request the actor is served WITHOUT it (`same_request_withheld` control; `./role-entitlement.ts`).
      */
     | RoleWithheldEntitlement<CustodyArm>

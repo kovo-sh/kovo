@@ -18,7 +18,7 @@
  *      under that same differential rule, and every deferred arm's stamp must name a challenge the
  *      terminal rule verified. Otherwise the original `replay_mode` rejection is restored.
  *
- * `attacker_provenance` (forbidden shortcut personas, privileged victim tenants) runs before this gate
+ * `attacker_provenance` (forbidden shortcut personas, privileged principal_b tenants) runs before this gate
  * and is not relaxed.
  */
 import { stepReadsState } from '../../oracle-invariants.ts'

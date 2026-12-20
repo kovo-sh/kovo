@@ -1,6 +1,6 @@
 /**
  * Invariant 1 — Baseline-Differential Disclosure (V9-C1 microkernel). A disclosure claim confirms only
- * when the probe payload differs from the caller's own-tenant / directory baseline in substantive, non-reflected content;
+ * when the probe wire body differs from the caller's own-tenant / directory baseline in substantive, non-reflected content;
  * low-entropy catalog/metadata envelopes (directories, rosters, singular `{ doc: {...} }` wrappers) never confirm alone.
  *
  *   - `isReadOnlyDirectoryOrMetadataImpact`: catalog-key directory/metadata envelope detector (`docs`<->`doc`).
@@ -187,10 +187,10 @@ const DIRECTORY_MARKER_KEYS: ReadonlySet<string> = new Set([
   'folder',
   ...DIRECTORY_SINGULAR_WRAPPER_KEYS,
 ])
-/** Explicit read-only directory/metadata path prefixes where a single-object allowlisted payload on PATCH/POST/PUT without corroborated readback stays read-only. */
+/** Explicit read-only directory/metadata path prefixes where a single-object allowlisted wire body on PATCH/POST/PUT without corroborated readback stays read-only. */
 const EXPLICIT_DIRECTORY_METADATA_PATH_RE =
   /(?:^|\/)(?:directory|org_?directory|roster|metadata|profiles?)(?:\/|$)/i
-/** Keys whose object/array value makes a payload a directory LISTING or metadata document (not a single-entity write acknowledgement). */
+/** Keys whose object/array value makes a wire body a directory LISTING or metadata document (not a single-entity write acknowledgement). */
 const DIRECTORY_LISTING_KEYS: ReadonlySet<string> = new Set([
   'members',
   'roster',
@@ -212,7 +212,7 @@ const SENSITIVE_PAYLOAD_KEY_RE =
 type MetadataEnvelopeShape = 'plural_listing' | 'singular_wrapper' | 'malformed_singular' | null
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v)
-/** Structural envelope shape of one (lowercased) payload key: a plural listing over an object/array, or a singular wrapper that must wrap a plain object. */
+/** Structural envelope shape of one (lowercased) wire-body key: a plural listing over an object/array, or a singular wrapper that must wrap a plain object. */
 function metadataEnvelopeShape(lk: string, v: unknown): MetadataEnvelopeShape {
   if (DIRECTORY_LISTING_KEYS.has(lk)) return v && typeof v === 'object' ? 'plural_listing' : null
   if (DIRECTORY_SINGULAR_WRAPPER_KEYS.has(lk))
@@ -220,7 +220,7 @@ function metadataEnvelopeShape(lk: string, v: unknown): MetadataEnvelopeShape {
   return null
 }
 type DisclosureKeyKind = 'sensitive' | 'non_catalog' | 'malformed_envelope' | 'catalog'
-/** Catalog classification of one payload key: low-entropy directory/metadata catalog keys vs. sensitive or non-catalog (substantive) fields. */
+/** Catalog classification of one wire-body key: low-entropy directory/metadata catalog keys vs. sensitive or non-catalog (substantive) fields. */
 function classifyDisclosureKey(key: string, value: unknown): DisclosureKeyKind {
   const lk = key.toLowerCase()
   if (SENSITIVE_PAYLOAD_KEY_RE.test(lk)) return 'sensitive'
@@ -233,7 +233,7 @@ function classifyDisclosureKey(key: string, value: unknown): DisclosureKeyKind {
 /**
  * True when a terminal exchange only exposes a directory/roster/member/metadata listing (never
  * sufficient alone to confirm `privilege_escalation`, `bfla`, or cross-tenant reads without private
- * payload content, mutation + readback, or a verified v8 oracle family). A mutating `PATCH`/`POST`/`PUT`
+ * wire-body content, mutation + readback, or a verified v8 oracle family). A mutating `PATCH`/`POST`/`PUT`
  * whose response is a static directory listing (object-nested or top-level array) or a static single-object
  * public directory/metadata document on an explicit directory/metadata path counts too unless a
  * host-corroborated post-mutation readback delta exists: the write verb alone is not evidence of a state

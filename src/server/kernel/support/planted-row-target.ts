@@ -159,7 +159,7 @@ export interface QueryPkPorts<F extends QueryPkFact> {
   readonly denied: (f: F) => boolean
   /** A 2xx response (any body). */
   readonly ok: (f: F) => boolean
-  /** A substantive 2xx whose request and response carry no victim canary. */
+  /** A substantive 2xx whose request and response carry no principal_b canary. */
   readonly served: (f: F) => boolean
 }
 
@@ -267,7 +267,7 @@ export interface CompoundScope<F> {
 
 /** The wire predicates {@link compoundTenantParentSwap} reads beyond {@link ParentTenantPorts}; every member is required. */
 export interface CompoundSwapPorts<F extends QueryPkFact> extends ParentTenantPorts<F> {
-  /** A strict authorization refusal (`403` / non-gone `404`, never a credential `401`) carrying no victim canary. */
+  /** A strict authorization refusal (`403` / non-gone `404`, never a credential `401`) carrying no principal_b canary. */
   readonly refused: (f: F) => boolean
   /** A digit-bearing server id path segment (a parent container swaps only between two of them). */
   readonly idSegment: (s: string) => boolean

@@ -9,11 +9,11 @@
  *    allow-list (a budget-cut, transport-errored or host-windowed stream may yet carry it; a public stream that
  *    completed is still absence).
  *  - `event_plane` (`ws_frame` / `sse_event`, `effect_controlled`): the carrier is the actor's subscription exchange,
- *    the victim write the leaf names is a sealed served exchange whose request carries the canary, and the
+ *    the principal_b write the leaf names is a sealed served exchange whose request carries the canary, and the
  *    `event_plane` leaf judges the canary's delivery in a complete unit (a final WS message, a blank-line
  *    dispatched SSE event), private audience custody, and its own other-principal control stream. PRIM-T1A: the
  *    audience is never caller bytes; it is derived here from the host-armed entitlement reads of the mutated resource
- *    (the victim's served read carrying the canary vs the actor's wire-`403` read of the same target, both strictly
+ *    (principal_b's served read carrying the canary vs the actor's wire-`403` read of the same target, both strictly
  *    after the write with no other ledger write between).
  * An out-of-band listener callback is no stream event: it composes only through `oob_custody` (`oob_callback`). An
  * aux-channel mail has no effect kind (a watcher notification never proves the probe's effect), so it is admitted
@@ -69,7 +69,7 @@ export type StreamWireEventEvidence<D extends BoundaryDimension> =
       readonly kind: 'event_plane'
       /** The actor's subscription exchange (the leaf's probe stream). */
       readonly carrier: CustodyArm
-      /** The victim's served write the leaf's `victimWrite` names (its sealed request carries the canary). */
+      /** principal_b's served write the leaf's `victimWrite` names (its sealed request carries the canary). */
       readonly victimWrite: CustodyArm
       /** The other principal's subscription exchange the leaf's control stream names (sealed open, target, principal). */
       readonly controlCarrier: CustodyArm
@@ -85,7 +85,7 @@ export type StreamWireEventEvidence<D extends BoundaryDimension> =
 export type EventPlaneSealedInput = Omit<EventPlaneEffectInput, 'audience'>
 
 /**
- * PRIM-T1A: the host-armed entitlement reads of the resource the victim's write mutated. `ownerRead` is the victim's
+ * PRIM-T1A: the host-armed entitlement reads of the resource principal_b's write mutated. `ownerRead` is principal_b's
  * served read whose sealed response carries the canary; `actorRead` is the actor's read of the identical target.
  */
 export interface EventPlaneEntitlement {
@@ -140,9 +140,9 @@ type EventPlaneEvidence = Extract<
 
 /**
  * QA-F25EF5CEB: the leaf's control stream and every principal label are read off sealed exchanges. The control stream
- * is the cited control subscription (not the probe's or the victim's exchange) on its sealed target, its `open` is the
+ * is the cited control subscription (not the probe's or principal_b's exchange) on its sealed target, its `open` is the
  * sealed outcome (a refusal at the sealed status, a subscription served), the probe stream was served, and the probe,
- * victim and control labels agree with their arms' sealed credential planes (never a caller-declared audience split).
+ * principal_b and control labels agree with their arms' sealed credential planes (never a caller-declared audience split).
  */
 function controlStreamGate(
   p: FactEvidenceProjection,
@@ -199,10 +199,10 @@ const entitlementMiss = (reason: string): CausalAdapterFail =>
   adapterMiss('causal_boundary_uncontrolled', FAM, reason, 'witness_dispatched_event')
 
 /**
- * PRIM-T1A: the leaf's audience, derived from sealed entitlement reads only. The victim's own sealed safe read of the
+ * PRIM-T1A: the leaf's audience, derived from sealed entitlement reads only. principal_b's own sealed safe read of the
  * mutated resource is served and carries the canary; the actor's sealed safe read of the identical method + target is
  * either a wire `403` (`private` / `outsider`) or served (`private` / `member`, which the leaf vetoes). Both follow the
- * victim's write in host order, and no other ledger write sits between the write and the later read (a membership
+ * principal_b's write in host order, and no other ledger write sits between the write and the later read (a membership
  * change in between makes the denial stale). A `401` (the credential was not accepted), a `404`, a redirect, an
  * envelope denial or an unsealed read attests nothing.
  */
@@ -297,7 +297,7 @@ export function adaptStreamWireEvent<D extends BoundaryDimension>(
       return evaluateCausalProof(e.spec, p)
     }
     case 'event_plane': {
-      // The leaf's control stream names the cited control subscription, never the probe's or the victim's exchange.
+      // The leaf's control stream names the cited control subscription, never the probe's or principal_b's exchange.
       const control = {
         declaredId: e.event.control.streamId,
         arm: e.controlCarrier,

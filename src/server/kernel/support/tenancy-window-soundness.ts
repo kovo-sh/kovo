@@ -2,7 +2,7 @@
  * C47 W0-K1 tenancy proof-window soundness leaves (pure, sync, zero I/O, fail-closed). Shared by `tenancy-canary.ts` and
  * `tenancy-context-swap.ts`:
  *  - `OriginQuiesceProof`: the broker's attestation that no foreign (sibling-worker) mutation reached the origin between
- *    the victim anchor and the readback. Absent = legacy single-worker transcript; W1-S3 mints it on every live
+ *    the principal_b anchor and the readback. Absent = legacy single-worker transcript; W1-S3 mints it on every live
  *    settlement (`LiveTenancySettlementInput` in `tenancy-canary.ts` makes it required there).
  *  - `mutationMayHaveCommitted`: an intervening mutation is excluded ONLY on a clean refusal; a PRG `3xx`, async `202`,
  *    partial-commit `5xx`, unknown status, or `2xx` error envelope may have committed.

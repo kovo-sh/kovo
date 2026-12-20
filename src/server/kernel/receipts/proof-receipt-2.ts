@@ -141,7 +141,7 @@ export interface ReceiptTranscriptEntry {
   hostRedirectCanary?: HostMintedRedirectCanary
   /** R3-16: Provenance of `step.arm` ('host_assigned' vs 'worker_selected'). */
   armProvenance?: ArmProvenance
-  /** Host attestation of the binary / ZIP upload bytes this exchange sent (absent: no binary payload was sent). */
+  /** Host attestation of the binary / ZIP upload bytes this exchange sent (absent: no binary body was sent). */
   binaryUploadCanariesCarried?: BinaryUploadCanariesCarried
 }
 

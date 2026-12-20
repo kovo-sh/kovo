@@ -36,7 +36,7 @@ function commandBody(body: SealedRequestBody): JsonCommandBody | null {
 
 /**
  * The calibrated intent of a probe whose field is owner-calibrated (`probeBody`: the probe's sealed request body;
- * `create`: the victim's create). A body that does not match the field's plane is `body_unbound` (fail closed).
+ * `create`: principal_b's create). A body that does not match the field's plane is `body_unbound` (fail closed).
  */
 export function calibratedProbeIntent(
   p: FactEvidenceProjection,

@@ -189,7 +189,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
       ))
   const ownScoped =
     ownTenantOnly || (!hasForeign && !pathForeign && segs.some(s => matchesAnyOwn(s, own)))
-  // Another account's tenant ids (read like own ones) no non-victim write carried: authored is not custody.
+  // Another account's tenant ids (read like own ones) no non-principal_b write carried: authored is not custody.
   const idsOf = (e: HEntry): string[] =>
     [e.step.actor.tenant, e.actorTenant, ...lblsOf(e).map(slugOf)].map(normKey)
   const atk = writtenText(all.filter(e => !(other(e) && idsOf(e).some(Boolean))))

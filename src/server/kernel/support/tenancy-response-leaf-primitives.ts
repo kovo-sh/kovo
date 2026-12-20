@@ -59,7 +59,7 @@ export function touchRefutesTargetCredit(touch: ObjectTouch): boolean {
   )
 }
 /**
- * Veto walk, fail-closed: the victim anchor's data view names the attacker's host-attested tenant as one exact scalar
+ * Veto walk, fail-closed: the principal_b anchor's data view names principal_a's host-attested tenant as one exact scalar
  * leaf (any key: the value, never a tenant-marker key name, attributes the record), or overflows the walk bounds.
  */
 export function namesTenantValue(node: unknown, tenant: string): boolean {

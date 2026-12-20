@@ -1,5 +1,5 @@
 /**
- * Pure R3-05 confirmation-kernel oracle: Differential `X-Forwarded-For` `RateLimit-Remaining` Bypass (`CC-BC`).
+ * Pure R3-05 confirmation-kernel oracle: Differential `X-Forwarded-For` `RateLimit-Remaining` Contract Violation (`CC-BC`).
  * Synchronous, deterministic, zero-I/O, fail-closed: confirms only when branded exchanges prove consistent
  * baseline decrements, 2 same-IP spoof resets+decrements, non-resetting IP-A control, and pre-expiry timing.
  * K2: with no limit-policy header on any arm, a `429` throttle witness stands in for `RateLimit-Remaining`.

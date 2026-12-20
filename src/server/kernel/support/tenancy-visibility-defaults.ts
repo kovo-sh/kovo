@@ -99,7 +99,7 @@ export const isCapabilityToken = (t: string): boolean =>
   isWireCapabilityToken(t, CAPABILITY_FLOOR_CHARS)
 
 /**
- * DRV002: server-reported boolean flags on the anchor response under a key no victim request sent (`null` = cut walk).
+ * DRV002: server-reported boolean flags on the anchor response under a key no principal_b request sent (`null` = cut walk).
  * A boolean names no recipient, so the outsider witness can only refute a recipient-free audience reading; every
  * recipient-bound grant (grantee lists, ACL entries, identity scalars) stays under the lexical veto. A scalar audience
  * state (`link_reach: "public"`) is never credited here.
@@ -191,8 +191,8 @@ export function serverDefaultedFlags(
 /**
  * DRV-002 (R3-05 r2): response records of baseline creates that the wire shows nobody shared. Each one is a 2xx of the
  * anchor create's own decoded operation (REST: method + path template), by a named tenant other than the prober's (the
- * prober never mints its own baseline) and the victim's (R3-05 r3: the victim's own create shares the victim context, an
- * account auto-share to the prober, alike), sealed, and for a distinct object (no victim id or canary in its response).
+ * prober never mints its own baseline) and principal_b's (R3-05 r3: principal_b's own create shares the principal_b context, an
+ * account auto-share to the prober, alike), sealed, and for a distinct object (no principal_b id or canary in its response).
  * Its request sends no query, no header the anchor omits (browser-ambient aside), and no body leaf except strings where
  * the anchor's request carries the seed canary, or digit-free top-level strings the anchor sends alike that name no
  * audience or identity ({@link baselineSend}: `type: "folder"`; the anchor sent that key, so a flag under it is never a
@@ -301,7 +301,7 @@ const isPlainNonEmpty = (v: unknown): boolean =>
 
 /**
  * DRV-002 explicit-recipient veto (wire identity, not field names): the owner's view of the object (anchor request and
- * response, victim-persona reads of the target) carries an identity-floor token (baseline id, mailbox, wire capability
+ * response, principal_b-persona reads of the target) carries an identity-floor token (baseline id, mailbox, wire capability
  * token) of a JSON value the wire served the prober itself on a 2xx read off the probed target (its own profile / own
  * records). A boolean, a count, or an option menu names no one. Fail closed: an owner exchange the seal cannot show, or
  * a prober read the bounded walk cannot finish or whose body cannot prove absence, may name the prober.
@@ -344,7 +344,7 @@ export function ownerViewNamesProber(
   return false
 }
 
-/** DRV002: an exchange by neither the victim nor the prober tenant whose response may carry the victim canary. */
+/** DRV002: an exchange by neither the principal_b nor the prober tenant whose response may carry the principal_b canary. */
 export function servedCanaryToOthers(
   facts: readonly FactExchange[],
   canary: string,
@@ -365,7 +365,7 @@ export function mayServeCanary(f: FactExchange, canary: string, hv: HostView): b
   )
 }
 
-/** DRV002: a committed (or uncertain) victim-tenant mutation other than the anchor the window cannot exclude. */
+/** DRV002: a committed (or uncertain) principal_b-tenant mutation other than the anchor the window cannot exclude. */
 export function victimMutatedInWindow(
   facts: readonly FactExchange[],
   anchor: FactExchange,
@@ -398,7 +398,7 @@ export const credNames = (f: FactExchange): string =>
   stableJson([...new Set(credentialHeaderEntries(f).map(([k]) => k.trim().toLowerCase()))].sort())
 
 /**
- * DRV002 outsider witness (read-only): a distinct named principal (tenant and persona differ from victim and prober,
+ * DRV002 outsider witness (read-only): a distinct named principal (tenant and persona differ from principal_b and prober,
  * credentials differ from both) replayed the probe's exact safe read (same non-credential headers, same body, same
  * credential header names) and got `403` / not-found, never `401`; and the same credentials then got an authenticated
  * 2xx (the session was alive past the denial, so the denial was no dead-session / anti-forgery artifact).
@@ -485,13 +485,13 @@ const namesNoAudienceOrIdentity =
 /**
  * DRV-002 (R3-05 r2): the wire shows baseline `b`'s object unreadable to the prober, so a placement leaf both creates
  * echo (a parent container) shared nothing with the prober. `b`'s response reports its own id at the one path where the
- * anchor's response reports the victim id; the probe is a bodyless, query-free safe read naming the victim id as exactly
+ * anchor's response reports the principal_b id; the probe is a bodyless, query-free safe read naming the principal_b id as exactly
  * one path segment. The prober (probe tenant, persona, exact credentials and non-credential headers) sent that read with
  * the segment swapped for `b`'s id strictly after `b`, and got 401 / 403 / not-found; the same session then got an
  * authenticated 2xx (the probe counts). No prober-tenant exchange naming `b`'s id may have been served, and no mutation
  * other than the anchor and `b` may have committed between `b` and that denial (fail closed).
  * R3-05 r2 review: the swapped read addresses `b` only when `b` was created at the anchor's exact create path and every
- * other probe path segment is a segment of that path (a victim-scoped read `/users/<owner>/folders/<id>` 404s on any
+ * other probe path segment is a segment of that path (a principal_b-scoped read `/users/<owner>/folders/<id>` 404s on any
  * other owner's object, shared or not); and the quiet window spans the anchor and the probe too (a container share the
  * prober held at the probe, revoked before `b`, leaves `b` denied while the anchor was legitimately shared).
  */

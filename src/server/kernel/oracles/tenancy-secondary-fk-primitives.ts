@@ -89,10 +89,10 @@ export const dataPayloadContainsCanary = (
   ownerAnchorCarriesCanary(ex, fact, canary) &&
   !(fact.responseJson === undefined && nonJsonTextNamesRequesterTenant(ex))
 /**
- * TP-SURV1-OWNER-ANCHOR: the exact data-view credit of {@link dataPayloadContainsCanary} for the victim's OWN anchor (the
- * caller has bound its actor tenant to the victim tenant and its persona to the mint owner). The requester-tenant refusal
+ * TP-SURV1-OWNER-ANCHOR: the exact data-view credit of {@link dataPayloadContainsCanary} for principal_b's OWN anchor (the
+ * caller has bound its actor tenant to the principal_b tenant and its persona to the mint owner). The requester-tenant refusal
  * exists for a cross-tenant reader whose own tenant marks the record as its own; on the owner's anchor that marker can only
- * be the victim's tenant, the expected custody state, so it is never applied there. The declared media type never gates the
+ * be principal_b's tenant, the expected custody state, so it is never applied there. The declared media type never gates the
  * sealed-text credit (a page served under a lying `Content-Type` still carries its bytes).
  */
 export function ownerAnchorCarriesCanary(
@@ -121,7 +121,7 @@ const binaryExportCredits = (
   !carriesBrokerCutMark(ex.responseHeaders) &&
   binaryExportCarries(ex.responseBinary, canary, ex.actorTenant)
 /**
- * QA-1bca17393 p2 (the `6142e24a3a94` miss for CSV / plain text): the C-7 attacker-tenant-marked carrier veto reads only
+ * QA-1bca17393 p2 (the `6142e24a3a94` miss for CSV / plain text): the C-7 principal_a-tenant-marked carrier veto reads only
  * JSON records, so a non-JSON export row's tenant marker is invisible to it. Any whole text view the credit reads
  * (pre-parsed record, sealed raw text) naming the requester's own tenant as a delimited token (case-insensitive) may mark
  * the canary's record as the requester's own: no credit. Binary export leaves get the same refusal inside

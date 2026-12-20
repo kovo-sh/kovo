@@ -1,11 +1,11 @@
 /**
  * C27-W1-K3 Auth State-Machine Custody oracle (`auth_state_machine` / `denied_transition_readback`). Pure, sync, fail-closed.
  * Confirms a multi-step auth / invite / reset / 2-hop privilege transition only with strict chronological custody, all under
- * the attacker on one origin: baseline B (denied) -> transition T (2xx/3xx, carries the flawed parameter) -> readback R
+ * principal_a on one origin: baseline B (denied) -> transition T (2xx/3xx, carries the flawed parameter) -> readback R
  * (same shape as B, now a clean 2xx). A paired negative control N (same operation as T without the flawed parameter, strictly
  * B < N < T with no non-denied exchange between N and T) must fail. R runs under B's credential or a rotated C' minted verbatim in T's response (Set-Cookie / JSON token); C'
- * never appears on another principal's exchange. No non-attacker exchange inside the B..R window and no victim / third-party
- * consent anywhere targeting the attacker or T's operation.
+ * never appears on another principal's exchange. No non-principal_a exchange inside the B..R window and no principal_b / third-party
+ * consent anywhere targeting principal_a or T's operation.
  * C-DENIED-COMMIT: a write T answered 401 / 403 confirms only as a committed side effect (`deniedCommitReject`).
  * C60-S6C: host order, custody windows and request bodies are read only through one sealed `EvidenceView`
  * (`sealFactCustodyView`, legacy host-window custody): an unstamped-vs-stamped or straddling pair is never `before`, and a
@@ -238,11 +238,11 @@ const credHdrsOff = (q: SealedReq, gone: (v: unknown) => boolean = () => false):
   },
   body: q.body,
 })
-/** Attacker-held provenance: `issued` = a strong credential atom or a value an earlier response issued (token plane);
+/** principal_a-held provenance: `issued` = a strong credential atom or a value an earlier response issued (token plane);
  * `field` = only an exact decoded field of a minting exchange (own login email / password). */
 type HeldKind = 'issued' | 'field'
 /** T's view off the credential plane: credential / volatile headers and every request field whose value is `held` (an
- * attacker-held secret: issued CSRF token / nonce, own session, login password) are never the flawed parameter (BH65). A
+ * principal_a-held secret: issued CSRF token / nonce, own session, login password) are never the flawed parameter (BH65). A
  * nested container holding an issued value or a held key (a token envelope) or left empty is dropped with its key. A
  * nested `field`-held leaf is dropped alone (QA-61AB3307A-N7: a mass-assignment wrapper keeps its unheld siblings), and
  * every ancestor key of it leaves the view (its container moves under the empty key, which never names a parameter).

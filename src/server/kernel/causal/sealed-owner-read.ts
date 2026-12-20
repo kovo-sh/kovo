@@ -28,7 +28,7 @@ function sealedContentType(
 }
 
 /**
- * The arm's response read whole (an uncontradicted payload walk under a complete envelope, `null` otherwise): its
+ * The arm's response read whole (an uncontradicted wire-body walk under a complete envelope, `null` otherwise): its
  * decoded JSON tree, or `not_json` (any other body).
  */
 function wholeResponse(

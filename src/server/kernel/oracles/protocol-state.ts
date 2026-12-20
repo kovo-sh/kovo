@@ -222,9 +222,9 @@ function sealedControlAccepted(ex: H.ProtocolExchange, av: ArmsView): boolean {
 const sealedWriteAccepted = (ex: H.ProtocolExchange, av: ArmsView): boolean =>
   writeAccepted(ex) && (!H.isOk(ex.status) || sealedAccepted(ex, av))
 
-// ===== 1. JWT / OAuth credential-verification bypass (3-arm): `protocol-state-jwt.ts` =====
+// ===== 1. JWT / OAuth credential-verification contract violation (3-arm): `protocol-state-jwt.ts` =====
 
-// ===== 2. CSRF bypass with victim-state readback custody =====
+// ===== 2. CSRF contract violation with principal_b-state readback custody =====
 
 export interface CsrfBypassInput {
   /** Host-minted canary the cross-origin probe writes, expected in the after-readback. */
@@ -302,7 +302,7 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (probeCanaryPaths.length === 0) return fail('probe_missing_canary', ev)
   if ([valid, unauth].some(c => H.requestCarries(c, canary)))
     return fail('control_carries_canary', ev)
-  // C60 / QA-03AAD72E4: readbacks credit only sealed raw-wire payloads; a cut, unrecorded or repeated-key body is an
+  // C60 / QA-03AAD72E4: readbacks credit only sealed raw-wire bodies; a cut, unrecorded or repeated-key body is an
   // `absent` baseline, never an empty canary-free one.
   const [bRes, aRes] = [av.response(before), av.response(after)]
   if (bRes.kind === 'absent' || aRes.kind === 'absent') return fail('readback_failed', ev)
@@ -348,7 +348,7 @@ export interface AuthorityTwinMassAssignInput extends MassPremiseFields {
   readonly benignFieldPath: H.JsonPath
   readonly benignValue: H.Scalar
   /**
-   * Benign field path in the readbacks' decoded payload. Omitted = `benignFieldPath` ONLY when the clean-twin
+   * Benign field path in the readbacks' decoded wire body. Omitted = `benignFieldPath` ONLY when the clean-twin
    * readback actually exposes that leaf (flat echo shape); otherwise `benign_read_path_unresolved`, never a guess.
    */
   readonly benignReadPath?: H.JsonPath

@@ -4,7 +4,7 @@
  *
  * A negative control contrasts a served probe only along the boundary it actually tests. `NegControl<D>` is indexed
  * by the claim's boundary dimension, so a control of the wrong dimension is a `tsc` error at every call site, and
- * {@link dischargeNegControl} re-checks the pairing at run time (a cast or decoded payload fails closed):
+ * {@link dischargeNegControl} re-checks the pairing at run time (a cast or decoded wire body fails closed):
  *  - `authn`: `anon_denied` (a credential-free control of the same request, wire-denied). It never proves a tenant or
  *    role boundary (CT4): a `peer_denied` / `role_denied` control must carry a CONTRADICTED principal (two different
  *    credentials), which an anonymous control can never bind. C101 M3 `anon_read_denied` (a credential-free and a
@@ -141,7 +141,7 @@ const TOGGLE_BOUND = need(
   'toggle_request_unbound',
 )
 const OUTSIDE_RELAXED = quiet('off', 'on', 'probeGroup', 'probe_inside_relaxed_window')
-/** R3-05: no host-recorded write between the probe and the enforced bracket (a later re-relaxation is no bypass). */
+/** R3-05: no host-recorded write between the probe and the enforced bracket (a later re-relaxation is no contract violation). */
 const PROBE_FIRST = all(need({ kind: 'before', a: 'probe', b: 'ctrl' }, 'probe_unordered'))
 const TOGGLED_PROBE_FIRST = all(
   TOGGLE_BOUND,

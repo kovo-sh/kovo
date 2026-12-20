@@ -131,7 +131,7 @@ export interface CredentialValueAtom {
 const unquotedCookieValue = (v: string): string | null =>
   v.length >= 2 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : null
 
-/** RFC 9110 §11.1 `<scheme> <credentials>` payload after the first ASCII space or tab (`null` when absent). */
+/** RFC 9110 §11.1 `<scheme> <credentials>` credentials segment after the first ASCII space or tab (`null` when absent). */
 function authSchemePayload(v: string): string | null {
   const sp = v.indexOf(' '),
     tab = v.indexOf('\t')

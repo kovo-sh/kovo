@@ -2,7 +2,7 @@
  * C106-W0 (M1, M5): object-binding wire controls (pure k2 support, extracted from `object-binding-audience.ts`).
  *
  *   - `outsiderControl`: the MANDATORY wire control. A principal host-attested indistinguishable from the prober (same
- *     tenant, same role tier; never the victim, never anonymous) got 403 / 404 on the probe's exact template incl. the
+ *     tenant, same role tier; never principal_b, never anonymous) got 403 / 404 on the probe's exact template incl. the
  *     action tail, after the anchor and before the probe, with header parity (credential carrier names, browser
  *     ambient names, every other non-volatile header equal) and a later 2xx on its own credential and ambient plane
  *     (`aliveAfter`). A direct-shape control performs the probe's OWN operation (`sameOperation`: the raw request
@@ -12,7 +12,7 @@
  *     principal is later served (any 2xx with the control's method naming the node, any spelling or cache-buster,
  *     before the probe or unordered) flipped in time and never counts (`servedAfter`). The prober's own credential
  *     denied that same operation is a 403 -> 2xx flip (time varies, not entitlement) and never counts, so a flat
- *     route (no verified victim-owned scope anchor: the prober's own credential only) has no admissible direct-shape
+ *     route (no verified principal_b-owned scope anchor: the prober's own credential only) has no admissible direct-shape
  *     control and never binds. A reference write's control is the prober's denied read of the node beside the owner's
  *     served read.
  *   - `sameOwnerReadPlane`: the delete bracket's owner read pair replays on one still-honoured owner credential.

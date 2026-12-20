@@ -35,7 +35,7 @@ const bijection =
   <const M extends Readonly<Record<O, C>>>(map: M & Bijection<M, O, C>): M =>
     Object.freeze(map)
 
-/** `egress_exfil`: an arm token held outside its own arm is malformed custody; a victim secret held outside is public. */
+/** `egress_exfil`: an arm token held outside its own arm is malformed custody; a principal_b secret held outside is public. */
 export const EGRESS_CUSTODY_REJECT_CODES = bijection<CustodyObligation, EgressCustodyRejectCode>()({
   token_exclusive: 'egress_exfil_malformed_input',
   secret_confined: 'egress_exfil_secret_public',

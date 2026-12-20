@@ -120,7 +120,7 @@ export function isCreditedForbidden(p: FactEvidenceProjection, arm: CustodyArm):
   )
 }
 
-/** A sealed served write: `ok` with or without a payload, never a partial multiplexed result. */
+/** A sealed served write: `ok` with or without a wire body, never a partial multiplexed result. */
 function isServedWrite(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
   return o.kind === 'ok' && o.payload !== 'partial'

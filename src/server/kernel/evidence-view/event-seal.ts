@@ -4,7 +4,7 @@
  * `sealEvidenceEventView` projects each admitted exchange onto one transport-agnostic `EvidenceEvent`
  * (`event-types.ts`) from the facts `seal.ts` decodes from its own raw custody and hands it (`EventSealPorts`), so
  * this module reads no sealed exchange and imports no kernel support codec. The object address is the REST resource
- * key or, on every other transport, the codec's positional argument slots (`operation-ir.ts`); the payload projection
+ * key or, on every other transport, the codec's positional argument slots (`operation-ir.ts`); the wire-body projection
  * keeps HTML documents and redirects behind typed variants. No regex, no wordlist, no heuristic.
  */
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'

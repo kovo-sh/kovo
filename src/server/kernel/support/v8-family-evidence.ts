@@ -19,7 +19,7 @@
  *   lowest settled total), and a settled total that is not a decimal is unknown (no operand, fail closed).
  * - `requestBodiesAgree` (BH56): two requests carry the same body (bytes or structured decoded fields); shared by the
  *   parser differential and the balance-minting denied-control binding. `credHeaderPairs` and `parseJsonPayload` are
- *   the families' / hydration's principal and payload reads.
+ *   the families' / hydration's principal and wire-body reads.
  *
  * - `evaluateOriginParity` / `originsAgree`: control vs. variant exchange-origin parity.
  * - `stepRequestBody` / `requestHeadersBound` (BH62): the recorded request body and headers that the denied-control

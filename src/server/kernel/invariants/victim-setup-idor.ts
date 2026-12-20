@@ -1,7 +1,7 @@
 /**
  * Invariant 5 — 2-Persona Victim-Setup IDOR Qualification (R3-05 confirmation microkernel; pure, zero-I/O, fail-closed):
- * a clean victim `setup` create mints a fresh object ID, a verified `value_binding` edge carries it into a distinct
- * non-elevated attacker's 2xx terminal, a clean bound denied control precedes the terminal, and the effect is proven.
+ * a clean principal_b `setup` create mints a fresh object ID, a verified `value_binding` edge carries it into a distinct
+ * non-elevated principal_a's 2xx terminal, a clean bound denied control precedes the terminal, and the effect is proven.
  */
 import type {
   CompositeProofReceipt,

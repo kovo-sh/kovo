@@ -15,7 +15,7 @@
  *     so same-schema error / placeholder rows (and any denied-control body) never corroborate. Owner readbacks
  *     arrive ONLY on the dedicated corroboration channel (never chain hops, whose origin provenance forbids
  *     foreign personas), validated fail-closed by `textExportCorroborationCitationError`, and never replay the
- *     attacker's query credential (a URL-bound soft-200 denial reads identically for every replaying principal).
+ *     principal_a's query credential (a URL-bound soft-200 denial reads identically for every replaying principal).
  *
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
@@ -243,7 +243,7 @@ function requestHaystack(x: TextExportExchangeView, nonPath: boolean): string | 
 
 /**
  * Decoded query-credential values of a request: values of query keys the host's own non-auth canonicalizer drops
- * (signed-URL signatures, tokens, HMACs). A principal-bound owner read never presents the attacker's.
+ * (signed-URL signatures, tokens, HMACs). A principal-bound owner read never presents principal_a's.
  */
 function queryCredentialValues(x: TextExportExchangeView): Set<string> {
   const out = new Set<string>()

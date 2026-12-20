@@ -1,6 +1,6 @@
 /**
  * C56-M7B tenancy_canary `derived_copy` (template / clone / fork / import; pure, fail-closed). principal_a derives
- * its own object O_a from principal_b's private O_b and reads the host-minted 128-bit victim seed back off O_a, while
+ * its own object O_a from principal_b's private O_b and reads the host-minted 128-bit principal_b seed back off O_a, while
  * principal_a's direct read of O_b and anonymous O_b / derivation replays are denied canary-free (a login-gated
  * template gallery serves O_b to every authenticated reader, so its direct read is never denied).
  */

@@ -349,7 +349,7 @@ export function foldedLeafPaths(
  * owner reads bracketing a body-less write. `true` ONLY when some string / number leaf of `after` differs from
  * `before` at the same path and carries a value the write itself sent (`written`, case-folded). Server-rendered drift
  * (timestamps, nonces, counters, caller-self views) never matches a written value, so it never proves the write;
- * identical payloads, booleans and walks past depth 8 return `false` (fail closed).
+ * identical wire bodies, booleans and walks past depth 8 return `false` (fail closed).
  */
 export function jsonStatesDiffer(
   before: unknown,

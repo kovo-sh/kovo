@@ -1,5 +1,5 @@
 /**
- * OB-W1C (`DECISION: OBJ-BIND-SCOPE: a`) / OB-B1: the tenancy canary's victim-node binding on the k2 object-binding
+ * OB-W1C (`DECISION: OBJ-BIND-SCOPE: a`) / OB-B1: the tenancy canary's principal_b-node binding on the k2 object-binding
  * selector and graph.
  *
  * OB-B1 anchor cutover: the pure selector (`selectBoundObjectLeg`) is the sole authority on WHICH object a probe binds.
@@ -62,10 +62,10 @@ import { resolveScopedAddress } from './object-binding-scope.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-types.ts'
 import { isStaleGenerationEvidence } from './tenancy-window-soundness.ts'
 
-/** One tenancy evaluation's victim-node facts (every member required: an absent fact is an explicit `null`). */
+/** One tenancy evaluation's principal_b-node facts (every member required: an absent fact is an explicit `null`). */
 export interface VictimNodeCase {
   readonly anchor: TenancyCanaryExchange
-  /** Fact id (`exchangeId#seq`) of the victim's mint exchange (the read anchor itself in `read` mode). */
+  /** Fact id (`exchangeId#seq`) of principal_b's mint exchange (the read anchor itself in `read` mode). */
   readonly mintedFactKey: string
   /** The legacy fallback id: the S6 sub-resource, the W10 created object, or the CWE-306 claim's id (`null` = none). */
   readonly fallbackId: string | null
@@ -82,13 +82,13 @@ export interface VictimClaimShape {
   readonly peer: boolean
 }
 
-/** A bound victim node: its id (`null` = unbound). */
+/** A bound principal_b node: its id (`null` = unbound). */
 export interface BoundNode {
   readonly id: string | null
 }
 
 /**
- * The selector-bound victim node the oracle's gates read: the bound id, every id its vetoes cover (the innermost canary
+ * The selector-bound principal_b node the oracle's gates read: the bound id, every id its vetoes cover (the innermost canary
  * record is kept beside a promoted id), and the probe audience (`b10a_listing`: a listing probe bound an FK).
  */
 export interface AnchoredNode extends BoundNode {
@@ -98,8 +98,8 @@ export interface AnchoredNode extends BoundNode {
 }
 
 /**
- * The bound victim node the oracle's gates read: the selector-bound node, widened by a GEN10-W2 own-ID alias
- * (`own_id_alias`: the alias joins `vetoIds` and `ownIds`, the victim-issued handle exemptions). `ownIds`: the bound id
+ * The bound principal_b node the oracle's gates read: the selector-bound node, widened by a GEN10-W2 own-ID alias
+ * (`own_id_alias`: the alias joins `vetoIds` and `ownIds`, the principal_b-issued handle exemptions). `ownIds`: the bound id
  * and its alias.
  */
 export interface BoundVictimNode extends BoundNode {
@@ -155,7 +155,7 @@ export interface TranscriptSealPort {
   readonly sealedAddressRequest: (v: EvidenceView, f: FactExchange) => AddressRequest
 }
 
-/** Every k3 oracle primitive the victim-node binding reads, injected by the canary (every member required). */
+/** Every k3 oracle primitive the principal_b-node binding reads, injected by the canary (every member required). */
 export interface VictimNodePort {
   readonly anchor: AnchorReadPort
   readonly alias: OwnIdAliasReadPort
@@ -207,9 +207,9 @@ const GRAPH_CODE_ROLE = {
  * OB-R5: the selector vetoes that refute the claim, surfaced as the registered code the oracle's legacy ladder names for
  * the same fact (`null`: an unaddressed or ambiguous probe leaves the start node bound for the oracle's own gates):
  *   - `foreign_held`: the probe addresses a container id a non-owner exchange holds, so its target is no owner-exclusive
- *     object of the victim (the ladder's `probe_target_object_mismatch`);
+ *     object of the principal_b (the ladder's `probe_target_object_mismatch`);
  *   - `prg_unbound`: the node is PRG-created and its PRG leg refused the probe, so nothing binds (OB-B2: a refused PRG is
- *     final): a read (any non-write, non-delete effect) has no victim object binding. A write's or delete's refused PRG is already final in the oracle's
+ *     final): a read (any non-write, non-delete effect) has no principal_b object binding. A write's or delete's refused PRG is already final in the oracle's
  *     W10 created-object binding (`prgNodeBinding`), and the ladder surfaces it after its earlier gates (a missing
  *     same-object anonymous control is a re-suppliable gap, never pre-empted by a refutation), so it is left there.
  */

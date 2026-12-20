@@ -83,7 +83,7 @@ export interface ContainmentHop {
  * `prober_scope`: a slot of the probe address) or by `object-binding-containment.ts` (`contained_in`: an
  * owner-attested multi-hop chain node -> hops[0] -> hops[1] -> ..., which occupies no address slot). `prober_scope` is
  * a swapped-scope slot holding the PROBER's own host-attested tenant (`/orgs/<prober org>/items/<victim item>`): it
- * names the slot so the template and controls key it, and it proves nothing victim-owned (never a container mint).
+ * names the slot so the template and controls key it, and it proves nothing principal_b-owned (never a container mint).
  */
 export type ScopeAnchorClaim =
   | { readonly kind: 'tenant_ref'; readonly tenant: TenantHandle }

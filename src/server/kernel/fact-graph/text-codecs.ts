@@ -4,7 +4,7 @@
  * Pure leaf helper for `hasReflectionInRequest`: recursive URL percent decoding (fail-closed on
  * malformed escapes), JSON `\uXXXX`/backslash unescaping, HTML named & numeric entity decoding,
  * zero-width stripping, and 3-alignment Base64 / Base64URL encoding & decoding. Decoded byte runs
- * (percent escapes, Base64 payloads) are read as UTF-8 by default (a run that is not valid UTF-8
+ * (percent escapes, Base64 runs) are read as UTF-8 by default (a run that is not valid UTF-8
  * keeps the byte-wise Latin-1 reading); the `'latin1'` reading is the legacy byte-wise decode, kept
  * so reflection vetoes can scan both readings (a server may decode escapes either way).
  *
@@ -16,7 +16,7 @@ const FROM_CHAR_CODE_CHUNK = 0x8000
 const B64_STD = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const ZERO_WIDTH_RE = /[\u200B-\u200F\u2060\uFEFF\u00AD]/g
 
-/** How a decoded byte run (percent escapes, Base64 payload) becomes text. */
+/** How a decoded byte run (percent escapes, Base64 run) becomes text. */
 export type ByteReading = 'utf8' | 'latin1'
 
 /** `'utf8'`: strict UTF-8, falling back to Latin-1 for a run that is not valid UTF-8. `'latin1'`: byte-wise. */

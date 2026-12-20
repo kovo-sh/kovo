@@ -61,7 +61,7 @@ export type RoleOrderWitnessKind = RoleOrderWitness<RoleOrderArm>['kind']
 /** Sealed readings the evaluator builds from its fact projection (no reading defaults to a positive). */
 export interface RoleOrderPort<A extends RoleOrderArm> {
   readonly view: ObligationView
-  /** A wire-credited `2xx` with a substantive payload. */
+  /** A wire-credited `2xx` with a substantive wire body. */
   readonly served: (arm: A) => boolean
   /**
    * A wire-credited AUTHORIZATION denial (`403` / typed). Never a `401`: an expired or revoked session is no capability

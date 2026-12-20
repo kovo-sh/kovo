@@ -67,7 +67,7 @@ export function baselineBooleanLeaves(
 
 /**
  * What a baseline create sends beside content (DRV-002, R3-05 r2):
- *  - `marked_only`: every leaf of `baseline` (its request) is a string at an unambiguous path where `anchor` (the victim's
+ *  - `marked_only`: every leaf of `baseline` (its request) is a string at an unambiguous path where `anchor` (principal_b's
  *    own create request) carries a string holding `marker` (the host-minted seed canary, so a content field the host
  *    chose). No recipient, flag, count, or option is sent.
  *  - `with_echoes`: the other leaves are structural echoes: a top-level, single-record, digit-free string the anchor sends

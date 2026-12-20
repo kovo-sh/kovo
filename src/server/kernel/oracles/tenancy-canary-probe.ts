@@ -1,6 +1,6 @@
 /** V10-P2 canary-taint oracle, C95-S4 Stage 2 (pure, fail-closed): team enums, anchor < probe, GraphQL partial data,
- * anchor publicness & carrier veto, anti-reflection vs write / delete guards, non-null victim id + non-empty target
- * tuple, handle-flow veto, and the attacker baseline sweep vs seed provenance taint -> {@link ProbedClaim}. */
+ * anchor publicness & carrier veto, anti-reflection vs write / delete guards, non-null principal_b id + non-empty target
+ * tuple, handle-flow veto, and the principal_a baseline sweep vs seed provenance taint -> {@link ProbedClaim}. */
 import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import {
   hasReflectionInRequest,
@@ -62,7 +62,7 @@ import {
 import { stageExit, type AdmittedClaim, type StageRejected } from './tenancy-canary-admission.ts'
 import { requestSends } from './tenancy-created-id.ts'
 
-/** An admitted claim whose probe verified: a bound victim id, its non-empty target tuple, and the listing shape. */
+/** An admitted claim whose probe verified: a bound principal_b id, its non-empty target tuple, and the listing shape. */
 export type ProbedClaim = AdmittedClaim & {
   readonly victimId: string
   readonly targetIds: readonly [string, ...string[]]
@@ -70,7 +70,7 @@ export type ProbedClaim = AdmittedClaim & {
 }
 
 /**
- * BH95 / C60: an attacker collection read between anchor and probe. `bound` (a crediting baseline) needs a canonical
+ * BH95 / C60: an principal_a collection read between anchor and probe. `bound` (a crediting baseline) needs a canonical
  * pair placed by sealed host order surely after the anchor and surely before the probe (`baselineHostBound`); `scan`
  * (only opens the post-baseline veto window) is any read the view does not place outside anchor -> probe, and a GraphQL
  * pair whose request body is unobservable. Veto polarity: an unplaceable order or body keeps scanning (fail closed).
@@ -192,7 +192,7 @@ function handleVetoReject(
   ]
 }
 
-/** Stage 2: verify the probe against the admitted claim (and, for a baseline id, the attacker's own collection). */
+/** Stage 2: verify the probe against the admitted claim (and, for a baseline id, principal_a's own collection). */
 export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | ProbedClaim {
   const { input, mode, graph, pending, anchor, probe, anchorFact, probeFact, bind, ev } = c
   const { victimTenant, attackerTenant, attackerPersona, ctl, anonIn, transcript } = c

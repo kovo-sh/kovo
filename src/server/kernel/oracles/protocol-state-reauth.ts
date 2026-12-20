@@ -14,7 +14,7 @@
  *    accepted readback presents;
  *  - the host-complete transcript holds no uncited mutation inside the custody window.
  *
- * C60-BATCH-8: arm order, request payloads and response text are read only through one sealed `EvidenceView` per
+ * C60-BATCH-8: arm order, request wire bodies and response text are read only through one sealed `EvidenceView` per
  * evaluation (`protocol_state_arms`, `legacy_host_window`, arms + transcript): host `[sentOrder, doneOrder]` stamps
  * order stamped arms (a straddling, half-stamped or unsealable arm is never ordered; wholly unstamped arms keep the
  * completion-seq fallback), and raw wire bodies win over the host's pre-parsed records. Every veto set keeps each
@@ -22,12 +22,12 @@
  
  *
  * `forced_session_invalidation` (`isolated_generation_target`): a non-elevated actor's probe ends ANOTHER principal's
- * live session. The victim's read is served before the probe and the byte-identical replay on the same credential is
- * auth-denied after it; an older bystander session of a third principal is served before the victim's reads and again
- * after the victim's denial (a global expiry, restart or key rotation would end it too); the probe never presents the
- * victim's fingerprint, and no actor exchange (probe, baseline or in-window call) carries, in any plane, a token only
- * the victim or bystander session holds; and every exchange the host recorded inside the victim window is the actor's
- * own (a victim self-logout, an admin kill or any other principal's call there may be what ended the session).
+ * live session. principal_b's read is served before the probe and the byte-identical replay on the same credential is
+ * auth-denied after it; an older bystander session of a third principal is served before principal_b's reads and again
+ * after principal_b's denial (a global expiry, restart or key rotation would end it too); the probe never presents the
+ * principal_b's fingerprint, and no actor exchange (probe, baseline or in-window call) carries, in any plane, a token only
+ * principal_b or bystander session holds; and every exchange the host recorded inside the principal_b window is the actor's
+ * own (a principal_b self-logout, an admin kill or any other principal's call there may be what ended the session).
  *
  * `credential_redemption` (`leaked_secret`): a server-generated secret served to the actor's permitted write is
  * redeemed for a credential that reaches an operation the actor's own session is denied. The redemption is a
@@ -526,7 +526,7 @@ const LIFECYCLE_SEAL_EPOCH = Object.freeze({ id: 'protocol-state-session-lifecyc
 const NOT_JSON: unique symbol = Symbol('not-json')
 
 interface ArmPlanes {
-  /** Decoded request payload: raw JSON, else a single-reading urlencoded form; `undefined` = no body sent. */
+  /** Decoded request wire body: raw JSON, else a single-reading urlencoded form; `undefined` = no body sent. */
   readonly request: unknown
   /** Decoded response JSON; `NOT_JSON` = observed non-JSON text. */
   readonly response: unknown
@@ -666,9 +666,9 @@ function heldTokens(x: ProtocolReadArm): Set<string> | null {
 }
 
 /**
- * R3-05: a token held by exactly one of the victim / bystander sessions (any plane of any exchange the host attributes
+ * R3-05: a token held by exactly one of the principal_b / bystander sessions (any plane of any exchange the host attributes
  * to that principal or credential) that any carrier's request carries (target, header or body; raw, decoded or
- * JSON-unescaped). Possession of the victim's own credential (a token in a body or query, where the header-only
+ * JSON-unescaped). Possession of principal_b's own credential (a token in a body or query, where the header-only
  * fingerprint is blind) ends a session legitimately. Tokens BOTH sessions hold are shared vocabulary, never one
  * session's secret. `'unobserved'` when a held plane or a carrier's request is not one reading (fails closed).
  */
@@ -701,11 +701,11 @@ function carriesHeldToken(
 }
 
 export interface ForcedSessionInvalidationInput {
-  /** Bystander (third principal) read, recorded before the victim's reads: served. */
+  /** Bystander (third principal) read, recorded before principal_b's reads: served. */
   readonly controlAliveBefore: LifecycleArm
-  /** The victim's own read of its private surface: served on its live credential. */
+  /** principal_b's own read of its private surface: served on its live credential. */
   readonly victimAliveBefore: LifecycleArm
-  /** The actor's probe (any method): the only exchange that may end the victim's session. */
+  /** The actor's probe (any method): the only exchange that may end principal_b's session. */
   readonly probe: LifecycleArm
   /** Byte-identical replay of `victimAliveBefore` (same credential) after the probe: auth-denied. */
   readonly victimAfter: LifecycleArm
@@ -846,13 +846,13 @@ export function evaluateForcedSessionInvalidation(
   for (const x of input.transcript) {
     if (!x || !H.targetOf(x)) return fail('missing_transcript')
     if (cited.has(x.exchangeId) || outsideWindow(x, alive, after)) continue
-    // R3-05: only the actor's own session may act inside the window (a victim self-logout, an admin kill or any other
-    // principal's call, a read included, may be what ended the victim's session).
+    // R3-05: only the actor's own session may act inside the window (a principal_b self-logout, an admin kill or any other
+    // principal's call, a read included, may be what ended principal_b's session).
     if (H.principal(x) !== actor || H.fingerprint(x) !== actorFp)
       return fail('foreign_window_exchange', { ...ev, foreign: x.exchangeId })
     carriers.push(x)
   }
-  // R3-05: no actor carrier presents a token only the victim or the bystander session holds (the fingerprint check
+  // R3-05: no actor carrier presents a token only principal_b or the bystander session holds (the fingerprint check
   // above only sees header credentials the host fingerprints).
   const sessionOf = (who: string, fp: string) =>
     [ctrl, alive, after, ctrlAfter, ...input.transcript].filter(
@@ -980,7 +980,7 @@ function secretLeaf(plane: unknown, path: H.JsonPath): string | null {
   return v.length >= MIN_REDEEMED_SECRET_CHARS ? v : null
 }
 
-/** Every non-blank string leaf of a decoded request payload (the values the actor chose), depth-bounded. */
+/** Every non-blank string leaf of a decoded request wire body (the values the actor chose), depth-bounded. */
 function chosenStrings(payload: unknown, out: string[], depth: number): readonly string[] {
   if (typeof payload === 'string' && payload.trim() !== '') out.push(payload)
   else if (payload && typeof payload === 'object' && depth < 12)
@@ -1241,7 +1241,7 @@ export function factorJarGuardGap(arms: FactorJarArms, chain: FactorJarChain): F
   return H.isAuthDenied(guard.status) ? null : 'guard_not_denied'
 }
 
-/** Non-empty string leaves of a decoded request payload (iterative walk). */
+/** Non-empty string leaves of a decoded request wire body (iterative walk). */
 function sentStrings(payload: unknown): string[] {
   const out: string[] = []
   const stack: unknown[] = [payload]

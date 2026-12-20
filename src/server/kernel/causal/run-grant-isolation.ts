@@ -23,7 +23,7 @@
  *
  * The composer adds no discharge of its own. It projects each sealed exchange onto the authority edge's typed planes:
  *  - principal: the probe's attested persona is the prober. Every other exchange is a candidate grantor. It is `null`
- *    when anonymous, `outsider` when it carries a tenant other than the victim's, and otherwise `owner`. An
+ *    when anonymous, `outsider` when it carries a tenant other than principal_b's, and otherwise `owner`. An
  *    unattributed or tenant-less authenticated exchange is the owner, the reading that adds the most link vetoes.
  *  - refusal: a complete clean `denied_or_not_found` refusal that set no cookie (as the handle-flow cone reads it).
  *  - `sent.held`: every decoded request value (path segments, query, header, cookie, JSON / form / HTML body leaves,
@@ -34,7 +34,7 @@
  *  - vault custody: an exchange's credential is `pre_run_vault` only when the host bound it to its persona and every
  *    atom is that persona's own attested vault atom, held by no other persona. Its fingerprint is the exact
  *    `(carrier, name, hmac)` set, so a `pre_write_ablation` replay must ride the probe's exact credential.
- *  - victim canary: a whole response body carrying, as an exact value, a host-minted canary the anchor carries.
+ *  - principal_b canary: a whole response body carrying, as an exact value, a host-minted canary the anchor carries.
  *
  * Scope (`IsolationScope`) passes through to the authority edge: B4 H2 runs for `cross_tenant` only, `same_tenant`
  * exempts its shared tenant handle, and `handle_squat` skips the prober-identity-in-anchor rule. An anonymous probe
@@ -106,7 +106,7 @@ export interface GrantShape {
 export type RunGrantIsolationInput = WithRunGrantCustody<{
   readonly scope: IsolationScope
   readonly probe: FactExchange
-  /** The victim anchor (owner create / first canary sighting) that opens the window. */
+  /** The principal_b anchor (owner create / first canary sighting) that opens the window. */
   readonly anchor: FactExchange
   /** Tenant whose object the probe claims to reach (its controls are never third-tenant). */
   readonly victimTenant: string

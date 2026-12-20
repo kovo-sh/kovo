@@ -3,7 +3,7 @@
  * browser-stack and wire facts (`browser-stack-custody.ts`):
  *
  * 3A `sso_credential_leak` (CWE-522 / CWE-601 class): the authorization response's artifact reached a cross-site page
- * and redeems, credential-free, into the victim's private data.
+ * and redeems, credential-free, into principal_b's private data.
  *   - the cross-site receiver's isolated-world listener recorded a trusted (`e.isTrusted === true`) callback carrying
  *     the artifact, at an origin provably cross-site to the relying party (`schemeful-site.ts`), delivered by the
  *     relying party itself: the host-attested sender origin (`MessageEvent.origin`, or the sealed 3xx hop /
@@ -25,19 +25,19 @@
  *     every non-artifact parameter kept verbatim, an artifact parameter only dropped or re-valued) and shows zero
  *     canary hits.
  *
- * 3B `sso_login_csrf` (CWE-352): a cross-site page logs the victim's browser into the attacker's account.
- *   - attacker, victim and control browser contexts are pairwise disjoint; the victim callback URL is the one minted in
- *     the attacker's context, delivered to the relying party as a `Sec-Fetch-Site: cross-site` navigation;
- *   - before the callback the victim context received zero relying-party `Set-Cookie` lines (no login it initiated, so
+ * 3B `sso_login_csrf` (CWE-352): a cross-site page logs principal_b's browser into principal_a's account.
+ *   - principal_a, principal_b and control browser contexts are pairwise disjoint; the principal_b callback URL is the one minted in
+ *     principal_a's context, delivered to the relying party as a `Sec-Fetch-Site: cross-site` navigation;
+ *   - before the callback the principal_b context received zero relying-party `Set-Cookie` lines (no login it initiated, so
  *     no state binding) over a lossless log, and dispatched zero inputs to the relying party;
  *   - the callback response set a session (`Set-Cookie`), and the host order `preReadback < callback < postReadback`
- *     shows the readback switching to the attacker account (its host-minted canary absent before, present after);
+ *     shows the readback switching to the principal_a account (its host-minted canary absent before, present after);
  *   - the readbacks are one request: pre, post and control readback share method, URL and every non-cookie,
  *     non-volatile header line, and carry no non-cookie principal credential; the post readback's `Cookie` pairs are
  *     all minted by the callback's `Set-Cookie` lines (at least one) and its request never carries the canary (echo);
  *   - negative control `invalidCallbackControl`: a fresh, isolated context delivering a tampered callback of the same
  *     endpoint, whose readback carries every non-empty cookie that tampered callback minted and no other, is NOT logged
- *     into the attacker account. A missing control fails closed.
+ *     into the principal_a account. A missing control fails closed.
  *
  * Out of scope: an untrusted identity provider (3C) never confirms here.
  */
@@ -170,7 +170,7 @@ type ClassVerdict = Issue | 'confirmed'
 /** Host-minted canary floor (chars) below which a hit could be coincidental. */
 const CANARY_MIN_CHARS = 16
 /**
- * RFC 6749 §4.1.2 / §4.1.3 parameters an attacker holding only the leaked artifact knows (closed world: any other
+ * RFC 6749 §4.1.2 / §4.1.3 parameters an principal_a holding only the leaked artifact knows (closed world: any other
  * non-artifact parameter, e.g. `code_verifier`, `client_secret` or an alias, may be client-bound and fails closed).
  */
 const PUBLIC_REDEMPTION_PARAMS: ReadonlySet<string> = new Set([

@@ -1,11 +1,11 @@
 /**
  * TENANCY-PRIOR-ROUND-ID-SLOT (`victimIssuedHandle`, pure, zero I/O): H2's prior-round probe exemption
- * (`isPriorRoundProbe`, tenancy-grant-provenance) for a non-decimal victim id in the sibling-slot read exemption
+ * (`isPriorRoundProbe`, tenancy-grant-provenance) for a non-decimal principal_b id in the sibling-slot read exemption
  * (`siblingSlotToken`, FIX-TENANCY-SIBLING-SLOT-READ).
  *
  * An earlier round's same-operation probe (round 1: principal_b mints object `x` with `POST /docs`, the prober reads
  * `GET /docs/x`; round 2: principal_b mints `vid`, the probe reads `GET /docs/vid`) carries `x`, which principal_b's
- * round-1 create issued, so the earlier probe read as a redeemer of a victim-issued handle and vetoed the fresh round.
+ * round-1 create issued, so the earlier probe read as a redeemer of a principal_b-issued handle and vetoed the fresh round.
  * The kernel's premise is that the probe's `vid` is an object address, not a capability; `x` is exempt for that one
  * run-wide hop only when the sealed wire proves it is a strictly earlier object id of the SAME role as `vid`:
  *

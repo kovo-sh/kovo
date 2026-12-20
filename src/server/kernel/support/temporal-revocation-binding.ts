@@ -111,7 +111,7 @@ export function opaqueBodyDigest(ex: WitnessedWireExchange): string | null {
 export const OPAQUE_DIGEST_LEAF_PATH = 'opaque:sha256'
 const NO_PRIVATE_LEAF = 'no_private_leaf_beyond_anonymous_control'
 
-/** What survived revocation: baseline victim-private text leaves the replay still served (identical path + value), and
+/** What survived revocation: baseline principal_b-private text leaves the replay still served (identical path + value), and
  * whether the replay served the baseline's exact opaque bytes, which the decisive anonymous control lacked. */
 export interface RetainedEvidence {
   readonly rejectedBy: string | null
@@ -119,7 +119,7 @@ export interface RetainedEvidence {
   readonly opaqueDigestRetained: boolean
 }
 
-/** Retained victim-private evidence of the replay vs the baseline over the anonymous control (`privateWireLeaves`); an
+/** Retained principal_b-private evidence of the replay vs the baseline over the anonymous control (`privateWireLeaves`); an
  * opaque byte digest stands in only for "no private text leaf", never for a cut / inconclusive control, and only when
  * the bytes meet the text arm's exclusions for both authenticated arms (`opaqueBytesPrivate`: 401 / 403 control, minimum
  * length, no request echo). */

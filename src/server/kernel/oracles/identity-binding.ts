@@ -1,12 +1,12 @@
 /**
  * V11-M6a K4 Identity Binding Witness (`identity_binding` / `selector_free_self_read`). Pure, sync, fail-closed. Confirms
- * only if: attacker-owned C (never outside the attacker, never issued naming the victim, no unseen cross-principal
- * artifact); F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no attacker write
- * but F lands between it and R), before selector-free self-read R on one origin; R returns victim-minted c; no echo /
+ * only if: principal_a-owned C (never outside principal_a, never issued naming principal_b, no unseen cross-principal
+ * artifact); F under C after a same-shape pre-F control lacking c (nobody else acts after it, and no principal_a write
+ * but F lands between it and R), before selector-free self-read R on one origin; R returns principal_b-minted c; no echo /
  * anon / third-party view; zero consent. C55-K2, no wordlists: F mints C' or submits an untraced binding artifact, and
- * after it R's root identity is displaced from the attacker's to the victim's host-attested one (`identityDisplaced`), and
- * every non-attacker act is a host-ledger canary mint, an inert read (`isInertRead`) or a self-scoped write
- * (`untracedArtifact`), and none may follow an attacker write / argument-carrying read (`answersAttacker`). BH94 / C60-S6E:
+ * after it R's root identity is displaced from principal_a's to principal_b's host-attested one (`identityDisplaced`), and
+ * every non-principal_a act is a host-ledger canary mint, an inert read (`isInertRead`) or a self-scoped write
+ * (`untracedArtifact`), and none may follow an principal_a write / argument-carrying read (`answersAttacker`). BH94 / C60-S6E:
  * every window, chronology step and body read goes through one sealed EvidenceView (`Custody`); a graph whose bodies the
  * view cannot show whole fails closed.
  */
@@ -41,7 +41,7 @@ export interface IdentityBindingClaim {
   readonly credentialOwner: string
   readonly bindingExchangeId: string
   readonly selfReadExchangeId: string
-  /** Host custody of the victim principal (vault login identifier, JWT `sub`; never wire-walked). */
+  /** Host custody of the principal_b (vault login identifier, JWT `sub`; never wire-walked). */
   readonly victimIdentifiers?: readonly string[]
   /** Host auth-custody principal digests (`attestPrincipalValue` of vault login identifiers / observed JWT `sub`). */
   readonly attestedPrincipalDigests?: readonly string[]

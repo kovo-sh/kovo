@@ -97,7 +97,7 @@ export type {
 
 // ---- cited effects and premises ----
 
-/** A typed state delta with its victim create and every round arm cited. */
+/** A typed state delta with its principal_b create and every round arm cited. */
 export interface CitedTypedStateDelta {
   readonly kind: 'typed_state_delta'
   readonly create: ArmId
@@ -174,7 +174,7 @@ export type StreamWireEventCausalRequest =
       /** The other principal's subscription exchange the leaf's control stream names. */
       readonly controlCarrier: ArmId
       /**
-       * PRIM-T1A: the host-armed entitlement reads of the mutated resource (the victim's served read, the actor's read
+       * PRIM-T1A: the host-armed entitlement reads of the mutated resource (principal_b's served read, the actor's read
        * of the same target). The leaf's audience is derived from them; a request never declares one.
        */
       readonly entitlement: { readonly ownerRead: ArmId; readonly actorRead: ArmId }

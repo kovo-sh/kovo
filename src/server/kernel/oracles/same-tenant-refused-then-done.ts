@@ -21,7 +21,7 @@
  * `alternate_route_readback` (SAME-TENANT-REFUSED-THEN-DONE-ALT-ROUTE): the refused effect achieved via ANOTHER route of
  * the same resource. Conditions 1 and 4 hold as above; in place of 3 and 5, ALL of:
  *  A. the refused route authenticates the credential: `P`'s substantive read of `d`'s own origin + path (`primaryRead`,
- *     same credential, before `d`): a refusal of the credential's MECHANISM (wrong auth scheme) is never a bypass;
+ *     same credential, before `d`): a refusal of the credential's MECHANISM (wrong auth scheme) is never a contract violation;
  *  F. the refusal is `P`'s authority, not the route refusing the credential TYPE: a distinct same-tenant persona whose
  *     credential rides the same carrier (the same credential header names) sent `d`'s request verbatim to `d`'s own
  *     route, a third fresh canary in place of `d`'s, before the baseline, and the baseline read shows that canary (the

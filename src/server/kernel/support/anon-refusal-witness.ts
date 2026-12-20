@@ -2,17 +2,17 @@
  * GEN10-W1 state-based anonymous write / delete refusal (pure, sync, fail-closed).
  *
  * An anonymous same-object replay of a write / delete probe that the server answers with something other than a bare
- * `401` / `403` (a login page, a `200` envelope, a redirect) is still a refusal when the victim object's STATE proves
+ * `401` / `403` (a login page, a `200` envelope, a redirect) is still a refusal when the principal_b object's STATE proves
  * the anonymous request changed nothing, read back by the owner's exact repeat of the kernel's own anchor read (the
  * read the kernel's after-readback must also repeat, so it is the very plane that shows the probe's effect):
  *   - delete: the owner readback, sent after the anon replay completed and completed before the probe was sent, still
- *     serves the victim canary, and no request carrying the canary may lie between the anon replay and the readback
+ *     serves the principal_b canary, and no request carrying the canary may lie between the anon replay and the readback
  *     (no re-creation);
  *   - write: the anon body differs from the probe's at exactly one aligned JSON leaf `P` holding high-entropy minted
  *     tokens (probe `M`, anon `V`). `M` is sent once, at `P`, by the probe only (every other `M` carrier, the anon replay
  *     included, is provably before the anon replay); the owner readback, sent after the anon replay completed, still
  *     serves `M` and may not serve `V`: the field reflects writes, and the anon write never landed.
- * In both modes the anon replay's response may not serve the victim canary. The credential-free identity, method-override
+ * In both modes the anon replay's response may not serve the principal_b canary. The credential-free identity, method-override
  * bar and `5xx` bound are the caller's: `anonReplayRefusal` (`anon-replay-refusal.ts`) is the only caller. Zero
  * error-body or status vocabulary: only host order, the sealed request planes and served canaries decide.
  */
@@ -49,7 +49,7 @@ export interface AnonStateRefusalInput {
   readonly before: (a: FactExchange, b: FactExchange) => boolean
   /** Veto polarity: `ex`'s response may serve `token` (an unobservable response may). */
   readonly mayServe: (ex: Ex, token: string) => boolean
-  /** Credit polarity: `ex`'s data payload provably serves `token`. */
+  /** Credit polarity: `ex`'s data body provably serves `token`. */
   readonly serves: (ex: Ex, f: FactExchange, token: string) => boolean
 }
 

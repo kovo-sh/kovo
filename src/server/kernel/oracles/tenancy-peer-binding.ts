@@ -1,4 +1,4 @@
-/** tenancy_canary stage: attacker-baseline attribution and same-principal peer binding (pure, moved verbatim). */
+/** tenancy_canary stage: principal_a-baseline attribution and same-principal peer binding (pure, moved verbatim). */
 import { hasPeriodicBody, rawResponseContainsCanary } from './tenancy-secondary-fk.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
@@ -51,10 +51,10 @@ const recordLeaves = (rec: Record<string, unknown>): RecordLeaves => {
 }
 
 /**
- * The served record reproduces the victim's baseline record when every baseline leaf address is present in it and holds
- * every value the victim's record held there. Any divergence (a differing private field, high-entropy or not, or a
+ * The served record reproduces principal_b's baseline record when every baseline leaf address is present in it and holds
+ * every value principal_b's record held there. Any divergence (a differing private field, high-entropy or not, or a
  * baseline leaf the served record lacks) marks the prober's own same-numbered record, whatever metadata (a concurrent
- * seed `created_at`) or tenant-label-coincident leaf it happens to share: it is then never the victim's object.
+ * seed `created_at`) or tenant-label-coincident leaf it happens to share: it is then never principal_b's object.
  */
 const reproducesBaseline = (vm: RecordLeaves, pm: RecordLeaves): boolean => {
   for (const [path, vVals] of vm) {
@@ -65,14 +65,14 @@ const reproducesBaseline = (vm: RecordLeaves, pm: RecordLeaves): boolean => {
 }
 
 /**
- * Attributes the probe's served object to the victim, by leaf address and attested value only (no key-name reading).
- * Any probe leaf naming the attacker's tenant is the attacker's own object; a leaf address holding the victim's tenant
- * on either side must agree with the victim's baseline. A non-reflected victim-tenant leaf attributes it (`okT`) only
- * when the victim's own baseline record holds the victim's tenant at that same address: a reference the victim's record
+ * Attributes the probe's served object to principal_b, by leaf address and attested value only (no key-name reading).
+ * Any probe leaf naming principal_a's tenant is principal_a's own object; a leaf address holding principal_b's tenant
+ * on either side must agree with principal_b's baseline. A non-reflected principal_b-tenant leaf attributes it (`okT`) only
+ * when principal_b's own baseline record holds principal_b's tenant at that same address: a reference principal_b's record
  * never carries there (billed-to / partner, a nested `billing.org_id`) never does. Neither attributes unless the served
- * record reproduces the victim's baseline record (`reproducesBaseline`). Else a non-reflected high-entropy victim value
+ * record reproduces principal_b's baseline record (`reproducesBaseline`). Else a non-reflected high-entropy principal_b value
  * at the same address, which the prober's and anonymous responses never carried, attributes it (`okP`); values spelling
- * the victim id or a probe path segment never do.
+ * the principal_b id or a probe path segment never do.
  */
 export function verifyBaselineAttribution(
   vObj: Record<string, unknown>,
@@ -127,7 +127,7 @@ export function verifyBaselineAttribution(
   }
   return okP ? null : 'baseline_victim_marker_absent'
 }
-/** A tagged attacker baseline must be the probing principal itself (never the owner or another persona / tenant). */
+/** A tagged principal_a baseline must be the probing principal itself (never the owner or another persona / tenant). */
 export const baselineNotProber = (
   b: TenancyCanaryExchange | undefined,
   probe: TenancyCanaryExchange,
