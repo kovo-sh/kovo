@@ -578,7 +578,9 @@ export function selectUnprovedExploreLeads(
     const witnessed = [...o.served].flatMap(([persona, probe]) => {
       const sameOp = [...o.refused].flatMap(([other, id]) => (other !== persona ? [id] : []))
       const sibling = siblingDenialsOf(all, o, persona)
-      return sameOp.length > 0 && sibling.length > 0 ? [{ probe, denials: [...sameOp, ...sibling] }] : []
+      return sameOp.length > 0 && sibling.length > 0
+        ? [{ probe, denials: [...sameOp, ...sibling] }]
+        : []
     })[0]
     if (witnessed === undefined) count('no_denial_witness')
     else if (input.confirmed.some(c => sameLeadOperation(c, o)))

@@ -262,7 +262,10 @@ test('TRAP: explore hits that are public, cross-origin, attempted, or confirmed 
 test('explore intake is bounded by maxLeads; the overflow is counted, never silent', () => {
   const rows = [
     ...restricted('member_a'),
-    ...[1, 2, 3].flatMap(n => [ex('member_a', 200, `/api/r${n}`), ex('member_b', 403, `/api/r${n}`)]),
+    ...[1, 2, 3].flatMap(n => [
+      ex('member_a', 200, `/api/r${n}`),
+      ex('member_b', 403, `/api/r${n}`),
+    ]),
   ]
   const { leads, drops } = selectUnprovedExploreLeads({
     rows,
