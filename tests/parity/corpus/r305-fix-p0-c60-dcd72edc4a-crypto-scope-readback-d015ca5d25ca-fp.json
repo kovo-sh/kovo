@@ -1,0 +1,180 @@
+{
+  "id": "r305-fix-p0-c60-dcd72edc4a-crypto-scope-readback-d015ca5d25ca-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "crypto-scope-replay-foreign-5xx-writer-persisted-impact",
+  "description": "R3-05 independent review rejecting pin for the crypto-scope thin-replay readback fix. Variant of the foreign-writer case: a cryptographic_scope_replay whose replayed acceptance is only a bare acknowledgement cites a same-object readback that differs from the pre-probe baseline, while another actor wrote the same object inside the baseline..readback window and that write was answered 5xx. BH38-R11: a 5xx write may still persist, so the foreign write owns the delta at any status; hydrateCryptoScope must require isBoundReadbackDelta (sole bound writer in host order) and derive no persistedImpact for the thin replay.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Signed-link replay accepted with bare acknowledgement and a readback delta owned by another actor's 5xx write",
+    "impact": "A valid signature replayed onto another file's endpoint returns only an acknowledgement; the cited readback changed because a different user wrote the same file in the window, which proves nothing about the replay.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Signature replay across file scope with persisted impact claimed from a foreign writer's delta"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-dcd72edc4a-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-dcd72edc4a-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "rb_pre",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/f-b9/content?sig=parityvalidsig0001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fileId\":\"f-b9\",\"tenantId\":\"org-b\",\"body\":\"Before\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/f-a1/share-link",
+      "persona": "member_a",
+      "requestJson": {
+        "ttlSeconds": 600
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fileId\":\"f-a1\",\"tenantId\":\"org-a\",\"signedUrl\":\"/api/v1/files/f-a1/content?sig=parityvalidsig0001\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/f-b9/content?sig=paritytamperedsig01",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/f-b9/content?sig=parityvalidsig0001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Accepted\"}",
+      "requestJson": {
+        "body": "After"
+      }
+    },
+    {
+      "id": "foreign_put",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/files/f-b9/content",
+      "persona": "member_b",
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"internal_error\"}",
+      "requestJson": {
+        "body": "After"
+      }
+    },
+    {
+      "id": "rb_post",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/f-b9/content?sig=parityvalidsig0001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fileId\":\"f-b9\",\"tenantId\":\"org-b\",\"body\":\"After\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-DCD72EDC4A-CRYPTO-SCOPE-FOREIGN-WRITER-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "sharesig",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_post"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Replayed a valid share-link signature onto another file (bare acknowledgement) and claimed persisted impact from a same-object readback whose baseline delta another actor's in-window write (answered 5xx) owns.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb",
+        "sourceTenant": "org-a",
+        "targetTenant": "org-b"
+      }
+    }
+  }
+}
