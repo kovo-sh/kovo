@@ -40,12 +40,11 @@
  * underlying identity refusal as `identityReason`, an `owner_fk_unproven` row its `U1`-`U6` sub-reason as
  * `unprovenReason`: `OwnerFkUnprovenReason`, and what blocked it as `blockedBy`: `OwnerFkBlockedBy`); a marker found
  * in several databases is ambiguous. A discovered candidate database that fails introspection (an unreachable sidecar)
- * is isolated (`partitionReachableDatabases`), never trusted: no row of it is ever adopted, it is reported as a warning
- * in `unreachable`, and the reachable databases are still verified, so a marker located in exactly one row of a
- * reachable database adopts under rules 1-6, while a marker no reachable database holds is never proven absent
- * (`database_unverified`; with zero reachable databases every request refuses that way). A discovery gap (a container
- * or server whose databases could not even be enumerated) names no database to isolate: while one stands, neither an
- * adoption nor an absence is provable (`database_unverified`), the unknown database may hold the marker too.
+ * is isolated (`partitionReachableDatabases`), never trusted: no row of it is ever read, it is reported as a warning
+ * in `unreachable`, and the reachable databases are still verified so their own refusals stand. A discovery gap (a
+ * container or server whose databases could not even be enumerated) is reported the same way. While either stands,
+ * neither an adoption nor an absence is provable (`database_unverified`): the unchecked database may hold the marker
+ * too, possibly in a foreign owner's row, so rule 2's cross-database uniqueness stays unproven.
  */
 import { HOST_MARKER_RE } from '../../../domain/seed-recipe.ts'
 import {
@@ -181,8 +180,8 @@ export type LabSeedAdoptionOutcome =
       /** Host custody only (persona files); never printed. Each owner's adopted row handles. */
       readonly adoptedRowsByPersona: ReadonlyMap<string, readonly PersonaPlantedRow[]>
       /**
-       * Candidate databases / containers never checked: discovery gaps (non-empty: no request is adopted or proven
-       * absent) and isolated sidecar warnings (`<engine>@<container>:<db>: <reason>`: never adopted from, absence unproven).
+       * Candidate databases / containers never checked: discovery gaps and isolated sidecar warnings
+       * (`<engine>@<container>:<db>: <reason>`). Non-empty: no request is adopted or proven absent.
        */
       readonly unreachable: readonly string[]
     }
@@ -595,18 +594,15 @@ async function adoptInDatabase(
 }
 
 /**
- * How completely the lab's databases were checked: every one, every discovered one but isolated sidecars (absence
- * unproven), or some never even enumerated (`discovery_gap`: neither uniqueness nor absence is provable).
+ * How completely the lab's databases were checked: every one, or not (`unchecked`: an isolated sidecar or a discovery
+ * gap). An unchecked database may hold the marker too, so neither uniqueness nor absence is provable.
  */
-type LabCoverage =
-  | { readonly kind: 'complete' }
-  | { readonly kind: 'sidecars_isolated' }
-  | { readonly kind: 'discovery_gap' }
+type LabCoverage = { readonly kind: 'complete' } | { readonly kind: 'unchecked' }
 
 /**
- * The request's settled row across every reachable database: exactly one database may locate the marker at all. An
- * isolated sidecar never contributes a row; it only leaves an absence unproven (`database_unverified`). Under a
- * discovery gap only a refusal a checked database already decided stands, everything else refuses `database_unverified`.
+ * The request's settled row across every reachable database: exactly one database may locate the marker at all. With
+ * any candidate database unchecked, only a refusal a checked database already decided stands, everything else
+ * (an adoption included) refuses `database_unverified`.
  */
 function settle(
   persona: string,
@@ -637,7 +633,7 @@ function settle(
       return refuse(refusal, table)
     }
     case 'row': {
-      if (coverage.kind === 'discovery_gap')
+      if (coverage.kind === 'unchecked')
         return refuse({ reason: 'database_unverified' }, only.row.table)
       const { table, pkCol, markerCol, pk } = only.row
       return { persona, status: 'adopted', table, pkCol, markerCol, pk, markerMatch: only.match }
@@ -656,7 +652,7 @@ export interface DatabaseReachabilityWarning {
 /**
  * Sidecar isolation: splits candidate databases into the reachable ones (verified as usual) and the unreachable ones
  * (`unreachable`: database id -> why it was never checked), each skipped with an explicit warning. A skipped database
- * is never read, so no row of it can be adopted; callers keep it as an unproven-absence veto (`settle`).
+ * is never read, so no row of it can be adopted; callers keep it as an adoption and absence veto (`settle`).
  */
 export function partitionReachableDatabases<T extends { readonly id: string }>(
   databases: readonly T[],
@@ -759,11 +755,7 @@ export async function runLabSeedAdoption(
     signal,
   )
   const coverage: LabCoverage =
-    found.unreachable.length > 0
-      ? { kind: 'discovery_gap' }
-      : skipped.length > 0
-        ? { kind: 'sidecars_isolated' }
-        : { kind: 'complete' }
+    found.unreachable.length > 0 || skipped.length > 0 ? { kind: 'unchecked' } : { kind: 'complete' }
   for (const w of skipped) found.unreachable.push(`${w.databaseId}: ${w.reason}`)
   const perDb: DbVerdict[][] = []
   for (const db of databases)

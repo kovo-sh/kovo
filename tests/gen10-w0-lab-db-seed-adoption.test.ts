@@ -4,8 +4,9 @@
  *
  * The lab has a healthy primary DB container and a sidecar container whose DB file is discovered but whose engine CLI
  * fails (introspection error: an unreachable sidecar). Paired cases:
- *   - TP-2: a marker held in exactly one owner-anchored primary row (in two of its columns) adopts; the sidecar is
- *     reported as a warning and the run settles partial (exit 3), never silently complete.
+ *   - FP-2 (pmr-66ef74f9e38d): a marker held in exactly one owner-anchored primary row still refuses
+ *     `database_unverified` while the sidecar is unchecked: the unread sidecar may hold the same marker in another
+ *     (possibly foreign) row, so cross-database uniqueness is unproven; the sidecar is reported as a warning.
  *   - Trap-1: zero reachable databases still refuses `database_unverified` (exit 1).
  *   - Trap-1b: a marker no reachable DB holds is never proven absent while the sidecar is unchecked.
  *   - Trap-2: a marker on two rows of conflicting owners, or on a foreign owner's row, still refuses.
@@ -150,18 +151,26 @@ describe('partitionReachableDatabases isolates only the unreachable candidates',
 })
 
 describe('seed adoption isolates an unreachable sidecar DB (real process)', () => {
-  test('TP-2: the primary multi-column owner row adopts; the sidecar is a warning (exit 3)', async t => {
+  test('FP-2: a unique primary owner row never adopts while the sidecar is unchecked (exit 1)', async t => {
     const { res, report, entries } = await runAdopt(t, ['ctr-app', 'ctr-sidecar'], ALICE_MARKER)
-    assert.equal(res.status, 3, res.stdout + res.stderr)
+    assert.equal(res.status, 1, res.stdout + res.stderr)
+    assert.equal(report.adoption['rowsAdopted'], 0, res.stdout)
+    assert.deepEqual(report.adoption['refusalsByReason'], { database_unverified: 1 }, res.stdout)
+    assert.ok(namesSidecar(report), res.stdout)
+    assert.ok(!aliceHolds(entries, ALICE_MARKER))
+    assert.ok(!res.stdout.includes(ALICE_MARKER), 'the report never echoes a marker')
+  })
+
+  test('TP-2: without the sidecar the same primary owner row adopts (exit 0)', async t => {
+    const { res, report, entries } = await runAdopt(t, ['ctr-app'], ALICE_MARKER)
+    assert.equal(res.status, 0, res.stdout + res.stderr)
     assert.equal(report.adoption['rowsAdopted'], 1, res.stdout)
     const [row] = report.adoption['rows'] as { status: string; table: string; markerCol: string }[]
     assert.deepEqual(
       { status: row!.status, table: row!.table, markerCol: row!.markerCol },
       { status: 'adopted', table: 'notes', markerCol: 'body' },
     )
-    assert.ok(namesSidecar(report), res.stdout)
     assert.ok(aliceHolds(entries, ALICE_MARKER))
-    assert.ok(!res.stdout.includes(ALICE_MARKER), 'the report never echoes a marker')
   })
 
   test('Trap-1: zero reachable databases refuses database_unverified (exit 1)', async t => {
