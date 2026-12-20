@@ -28,6 +28,7 @@ import type { Message } from '@earendil-works/pi-ai'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { ConversationId, EntryId, StorageWrite } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
+import { type Option7TurnUsage } from '../core/usage/turn-usage.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher, type NamedSecret, type SecretMatcher } from '../redact.ts'
 import { SQLITE_DEFAULT_BUSY_TIMEOUT_MS } from '../storage/store-session.ts'
 import type { AssistantReasoning } from './engine-contracts.ts'
@@ -54,16 +55,6 @@ export interface Option7TurnRecord {
   usage?: Option7TurnUsage
 }
 
-/** One served LLM turn's billed usage + latency, persisted on its durable row (`data.usage`). */
-export type Option7TurnUsage = {
-  readonly model: string
-  readonly durationMs: number
-  readonly inputTokens: number
-  readonly cachedInputTokens: number
-  readonly outputTokens: number
-  readonly costUsd: number
-}
-
 /** The provider response fields a turn's usage is read from (`SwarmLlmResponse` structurally). */
 interface ServedTurn {
   readonly model: string
@@ -85,27 +76,6 @@ export function turnUsageMetadata(res: ServedTurn, durationMs: number) {
     costUsd,
   }
   return { model: res.model, cachedInputTokens, usage }
-}
-
-const isFiniteNonNegative = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
-
-/** `metadata.usage` as a well-formed `Option7TurnUsage`; `undefined` when absent or malformed (never a partial record). */
-export function readTurnUsage(metadata: Readonly<Record<string, unknown>> | undefined): Option7TurnUsage | undefined {
-  const u = metadata?.['usage']
-  if (u === null || typeof u !== 'object' || Array.isArray(u)) return undefined
-  const r = u as Record<string, unknown>
-  const model = r['model']
-  if (typeof model !== 'string') return undefined
-  const nums = ['durationMs', 'inputTokens', 'cachedInputTokens', 'outputTokens', 'costUsd'] as const
-  if (!nums.every(k => isFiniteNonNegative(r[k]))) return undefined
-  return {
-    model,
-    durationMs: r['durationMs'] as number,
-    inputTokens: r['inputTokens'] as number,
-    cachedInputTokens: r['cachedInputTokens'] as number,
-    outputTokens: r['outputTokens'] as number,
-    costUsd: r['costUsd'] as number,
-  }
 }
 
 /**
