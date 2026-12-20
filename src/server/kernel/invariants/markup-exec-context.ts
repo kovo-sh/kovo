@@ -173,9 +173,16 @@ const decodeHtmlAndNumericEntities = (input: string): string =>
 type HtmlStartTag = { name: string; attrs: Array<[string, string]>; body: string }
 const HTML_SPACE = ' \t\n\r\f'
 const SVG_HTML_INTEGRATION = ' foreignobject desc '
-const MATH_HTML_INTEGRATION = ' mi mo mn ms mtext annotation-xml '
+const MATH_TEXT_INTEGRATION = ' mi mo mn ms mtext '
 const FOREIGN_BREAKOUT_TAGS =
   ' b big blockquote body br center code dd div dl dt em embed font h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p pre ruby s small span strong strike sub sup table tt u ul var '
+/** `<math><annotation-xml>` is an HTML integration point only with `encoding` text/html or application/xhtml+xml. */
+function annotationXmlIsHtml(attributes: readonly HtmlAttribute[]): boolean {
+  const enc = attributes.find(a => a.name === 'encoding')
+  const v = enc ? asciiLower(decodeHtmlAndNumericEntities(enc.value)) : ''
+  return v === 'text/html' || v === 'application/xhtml+xml'
+}
+
 function asciiLower(s: string): string {
   let out = ''
   for (let i = 0; i < s.length; i++) {
@@ -237,13 +244,20 @@ function svgScriptBody(html: string, from: number): { body: string; end: number 
  * script-data bodies with the script escape states) plus the tree-construction state it lacks: inert `<template>`
  * subtrees, `<plaintext>`, and `<svg>` / `<math>` foreign content (breakout tags, HTML integration points). The tokenizer
  * runs no tree builder, so wherever foreign content tokenizes differently the scan stops (fail closed: no later tag is
- * ever read): a foreign CDATA section the tokenizer cut early, a `<math><script>` whose body hides markup, and an
+ * ever read): a CDATA section under any open `<svg>` / `<math>` (HTML integration points included) that the tokenizer
+ * cut early, a `<math><script>` whose body hides markup, and an
  * `<svg><script>` that is self-closing, unterminated, or whose data-state body ({@link svgScriptBody}) ends anywhere but
- * the canonical raw-text extent. An unclosed HTML `<script>` and EOF inside a tag also stop the scan.
+ * the canonical raw-text extent. Also stopping it: a non-script raw-text element (`<svg><style>`) whose foreign data-state
+ * body holds a `<`, and an end tag popping through an integration point an untracked HTML child may still sit above (a
+ * browser ignores that end tag and the foreign ancestor stays open). `annotation-xml` counts as an integration point only
+ * with an HTML `encoding`; `mglyph` / `malignmark` stay MathML under `mi`-class text integration points. An unclosed HTML
+ * `<script>` and EOF inside a tag also stop the scan.
  */
 function scanHtmlStartTags(html: string): HtmlStartTag[] {
+  // `htmlChild`: an untracked start tag was read while this html-namespace entry was the top, so an HTML element may sit
+  // above it (a browser then ignores an end tag that would pop through it: a foreign ancestor stays open).
   const tags: HtmlStartTag[] = [],
-    nsStack: Array<{ tag: string; ns: 'svg' | 'math' | 'html' }> = []
+    nsStack: Array<{ tag: string; ns: 'svg' | 'math' | 'html'; htmlChild: boolean }> = []
   const currentNs = (): 'svg' | 'math' | 'html' => nsStack[nsStack.length - 1]?.ns ?? 'html'
   const attrsOf = (attributes: readonly HtmlAttribute[]): Array<[string, string]> =>
     attributes.map(a => [a.name, a.value])
@@ -251,9 +265,12 @@ function scanHtmlStartTags(html: string): HtmlStartTag[] {
   for (const token of htmlDomTokens(html).tokens) {
     if (token.kind === 'text') continue
     if (token.kind === 'comment') {
+      // The tokenizer opens a CDATA section whenever the adjusted current node is foreign. An HTML integration point
+      // (`foreignObject`, `mi`, ...) is itself a foreign element, and untracked HTML children may or may not sit above
+      // it, so any open foreign ancestor counts: a CDATA the canonical tokenizer cut early stops the scan.
       const span = html.slice(token.start, token.end)
-      if (currentNs() !== 'html' && span.startsWith('<![CDATA[') && !span.endsWith(']]>'))
-        return tags
+      const underForeign = nsStack.some(e => e.ns !== 'html')
+      if (underForeign && span.startsWith('<![CDATA[') && !span.endsWith(']]>')) return tags
       continue
     }
     if (token.kind === 'endTag') {
@@ -270,6 +287,7 @@ function scanHtmlStartTags(html: string): HtmlStartTag[] {
         for (let k = nsStack.length - 1; k >= 0; k--) {
           if (nsStack[k]!.tag === 'template') break
           if (nsStack[k]!.tag === name) {
+            if (nsStack.slice(k).some(e => e.htmlChild)) return tags
             nsStack.length = k
             break
           }
@@ -284,8 +302,11 @@ function scanHtmlStartTags(html: string): HtmlStartTag[] {
       while (nsStack.length > 0 && nsStack[nsStack.length - 1]!.ns !== 'html') nsStack.pop()
       ns = currentNs()
     }
+    const top = nsStack[nsStack.length - 1]
     let body = ''
     if (token.kind === 'rawText') {
+      // Foreign content keeps the tokenizer in the data state: a comment / CDATA / tag inside the body desyncs the scan.
+      if (ns !== 'html' && name !== 'script' && token.text.includes('<')) return tags
       if (name === 'script' && ns === 'math') {
         if (token.text.includes('<')) return tags
         continue
@@ -299,15 +320,22 @@ function scanHtmlStartTags(html: string): HtmlStartTag[] {
         body = svg.body
       } else body = token.text
     } else if (!token.selfClosing) {
-      if (name === 'svg' || name === 'math') nsStack.push({ tag: name, ns: name })
+      const mathTextTop = top?.ns === 'html' && MATH_TEXT_INTEGRATION.includes(` ${top.tag} `)
+      if (name === 'svg' || name === 'math') nsStack.push({ tag: name, ns: name, htmlChild: false })
       else if (ns === 'svg' && SVG_HTML_INTEGRATION.includes(` ${name} `))
-        nsStack.push({ tag: name, ns: 'html' })
-      else if (ns === 'math' && MATH_HTML_INTEGRATION.includes(` ${name} `))
-        nsStack.push({ tag: name, ns: 'html' })
-    }
+        nsStack.push({ tag: name, ns: 'html', htmlChild: false })
+      else if (ns === 'math' && MATH_TEXT_INTEGRATION.includes(` ${name} `))
+        nsStack.push({ tag: name, ns: 'html', htmlChild: false })
+      else if (ns === 'math' && name === 'annotation-xml' && annotationXmlIsHtml(token.attributes))
+        nsStack.push({ tag: name, ns: 'html', htmlChild: false })
+      // A MathML text integration point keeps `mglyph` / `malignmark` foreign (fail closed if an HTML child is open).
+      else if (mathTextTop && (name === 'mglyph' || name === 'malignmark'))
+        nsStack.push({ tag: name, ns: 'math', htmlChild: false })
+      else if (top?.ns === 'html') top.htmlChild = true
+    } else if (top?.ns === 'html' && name !== 'svg' && name !== 'math') top.htmlChild = true
     if (name === 'template') {
       templateDepth++
-      nsStack.push({ tag: 'template', ns: 'html' })
+      nsStack.push({ tag: 'template', ns: 'html', htmlChild: false })
     } else if (templateDepth === 0) tags.push({ name, attrs: attrsOf(token.attributes), body })
   }
   return tags
