@@ -30,6 +30,7 @@ import {
   hostPersonaIncarnationAt,
   hostPersonaSessionSend,
   roundPersonasOf,
+  roundExternalSignInsOf,
   sendablePersonasOf,
   type HostPersonaSessions,
 } from './prove-host-persona-sessions.ts'
@@ -488,9 +489,11 @@ export function sandboxPersonasOf(
   round: RoundState,
 ): readonly SandboxPersonaView[] {
   const sendable = new Set(sendablePersonasOf(core, round).map(p => p.id))
-  return sandboxPersonaViews(core.personaMap.values()).filter(
-    v => sendable.has(v.id) || v.id === ANONYMOUS_PERSONA,
-  )
+  // The round's own external sign-in is explore-sendable in the round that created it (`roundExternalSignInsOf`).
+  const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
+  return sandboxPersonaViews(core.personaMap.values())
+    .filter(v => sendable.has(v.id) || v.id === ANONYMOUS_PERSONA)
+    .map(v => (ownSignIns.has(v.id) ? { ...v, exploreSendable: true } : v))
 }
 
 /** The authenticated roster ids an explore round may send as (`exploreReconPersonasOf`); unauthenticated ids always may. */
