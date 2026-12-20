@@ -12,13 +12,13 @@
  * runs `merge-queue-daemon.mjs --daemon` (pid reuse). Anything else is "no live consumer": waiters fall back to
  * kicking sweeps, which is always safe.
  */
-import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { childVerdict, closeExit, foldInfraVerdict } from './merge-infra-verdict.mts'
+import { type ExitSettledResult, spawnExitSettled } from './exit-settled-spawn.mts'
+import { childVerdict, foldInfraVerdict } from './merge-infra-verdict.mts'
 import { readProcCmdline } from './merge-train-stall.mts'
 
 export const STANDING_CONSUMER_FILE = 'merge-queue-standing-consumer.json'
@@ -118,35 +118,35 @@ export function createPostLandingRecheck(o: {
 }) {
   let running: Promise<void> | null = null
   let again = false
-  const runOnce = () =>
-    new Promise<void>(done => {
-      const args = [QUEUED_RECHECK_SCRIPT, '--repo', o.repo, '--base', o.base, '--queue', o.file]
-      const child = spawn(process.execPath, args, {
+  /** Settles on the recheck child's own exit (exit-settled-spawn.mts): a descendant holding its output (a
+   *  pool-scheduler ssh ControlPersist master) never wedges the single-flight chain. Never rejects. */
+  const runOnce = async (): Promise<void> => {
+    const args = [QUEUED_RECHECK_SCRIPT, '--repo', o.repo, '--base', o.base, '--queue', o.file]
+    let r: ExitSettledResult
+    try {
+      const { child, settled } = spawnExitSettled(process.execPath, args, {
         cwd: o.repo,
         env: ensureKovoTmpEnv(process.env),
-        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: false,
+        stderr: 'capture',
       })
-      const out: Buffer[] = []
-      child.stdout.on('data', (c: Buffer) => out.push(c))
-      child.stderr.on('data', (c: Buffer) => out.push(c))
-      child.on('error', err => o.log(`QUEUED_RECHECK_FAILED spawn: ${err.message}`))
-      child.on('close', (code, signal) => {
-        for (const line of Buffer.concat(out).toString('utf8').split('\n')) if (line) o.log(line)
-        // The child's exit goes through the shared fault union: a crash / signal / non-zero exit only logs.
-        const exit = closeExit(code, signal, '')
-        foldInfraVerdict(
-          childVerdict(exit, 'queued recheck', c => (c === 0 ? c : null)),
-          {
-            conclusive: () => {},
-            inconclusive: (fault, detail) =>
-              o.log(
-                `QUEUED_RECHECK_FAILED fault=${fault} ${detail} (queued tickets left for the gate)`,
-              ),
-          },
-        )
-        done()
-      })
-    })
+      child.unref() // background work: a stopping daemon exits without waiting on it
+      r = await settled
+    } catch (err) {
+      o.log(`QUEUED_RECHECK_FAILED fault=spawn ${(err as Error).message} (queued tickets left for the gate)`)
+      return
+    }
+    for (const line of r.output.split('\n')) if (line) o.log(line)
+    // The child's exit goes through the shared fault union: a crash / signal / non-zero exit only logs.
+    foldInfraVerdict(
+      childVerdict(r.exit, 'queued recheck', c => (c === 0 ? c : null)),
+      {
+        conclusive: () => {},
+        inconclusive: (fault, detail) =>
+          o.log(`QUEUED_RECHECK_FAILED fault=${fault} ${detail} (queued tickets left for the gate)`),
+      },
+    )
+  }
   const start = (): Promise<void> =>
     (running = runOnce().then(() => {
       running = null
@@ -161,7 +161,5 @@ export function createPostLandingRecheck(o: {
       if (running) again = true
       else void start()
     },
-    /** Resolves once no recheck is running or scheduled (daemon shutdown). */
-    idle: (): Promise<void> => running ?? Promise.resolve(),
   }
 }

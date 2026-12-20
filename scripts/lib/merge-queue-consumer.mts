@@ -13,15 +13,15 @@
  * outside a red main, including while a merge-batch process is in flight, and right after a rolling-train cycle
  * settled a ticket failed (so an unowned failure is repaired at once).
  */
-import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, watch } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { spawnExitSettled } from './exit-settled-spawn.mts'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
 import { liveSafeKillDeps, safeKill } from './merge-infra-safe-kill.mts'
 import { formatMergeLogClockLine } from './merge-log-clock.mts'
-import { childVerdict, closeExit, exitStatus, type ChildExit } from './merge-infra-verdict.mts'
+import { childVerdict, exitStatus, type ChildExit } from './merge-infra-verdict.mts'
 import {
   createPostLandingRecheck,
   registerStandingConsumer,
@@ -94,6 +94,8 @@ export interface GroupResult {
 /**
  * Spawn `cmd args` capturing stdout (stderr inherited). With an `abort` signal the child leads its own
  * process group and an abort SIGTERMs the whole group, escalating to SIGKILL after KILL_GRACE_MS.
+ * Settles on the child's own exit (exit-settled-spawn.mts): a descendant that inherited stdout and outlives the
+ * child (a daemonized ssh ControlPersist master) never holds the await — before, `'close'` waited on it silently.
  */
 export function spawnGroup(
   cmd: string,
@@ -101,50 +103,48 @@ export function spawnGroup(
   o: { cwd: string; env?: NodeJS.ProcessEnv; abort?: AbortSignal },
 ): Promise<GroupResult> {
   const { abort } = o
-  return new Promise(resolveP => {
-    const aborted: ChildExit = { kind: 'signaled', signal: 'SIGTERM' }
-    if (abort?.aborted) return resolveP({ code: exitStatus(aborted), exit: aborted, output: '' })
-    const child = spawn(cmd, args, {
-      cwd: o.cwd,
-      env: o.env ?? process.env,
-      stdio: ['ignore', 'pipe', 'inherit'],
-      detached: Boolean(abort), // Keep one-shot merges in the invoking terminal's process group.
-    })
-    const chunks: Buffer[] = []
-    let escalation: NodeJS.Timeout | undefined
-    let result: GroupResult | undefined
-    let spawnError = ''
-    const finish = () => {
-      if (!result || escalation) return
-      abort?.removeEventListener('abort', terminate)
-      resolveP(result)
-    }
-    const terminate = () => {
-      if (!child.pid || !signalGroup(child.pid, 'SIGTERM')) return
-      escalation = setTimeout(() => {
-        signalGroup(child.pid!, 'SIGKILL')
-        escalation = undefined
-        finish()
-      }, KILL_GRACE_MS)
-    }
-    abort?.addEventListener('abort', terminate, { once: true })
-    child.stdout.on('data', (c: Buffer) => chunks.push(c))
-    child.on('error', err => {
-      spawnError ||= err.message
-      chunks.push(Buffer.from(`\nmerge-queue: spawn error: ${err.message}\n`))
-    })
-    child.on('close', (code, signal) => {
-      const exit: ChildExit = spawnError
-        ? { kind: 'spawn_error', message: spawnError }
-        : closeExit(code, signal, '')
-      result = { code: exitStatus(exit), exit, output: Buffer.concat(chunks).toString('utf8') }
-      // The leader can close its pipes while a descendant in the group is still alive.
-      if (escalation && child.pid && !groupAlive(child.pid)) {
-        clearTimeout(escalation)
-        escalation = undefined
-      }
+  const aborted: ChildExit = { kind: 'signaled', signal: 'SIGTERM' }
+  if (abort?.aborted) return Promise.resolve({ code: exitStatus(aborted), exit: aborted, output: '' })
+  const { child, settled } = spawnExitSettled(cmd, args, {
+    cwd: o.cwd,
+    env: o.env ?? process.env,
+    detached: Boolean(abort), // Keep one-shot merges in the invoking terminal's process group.
+    stderr: 'inherit',
+  })
+  let escalation: NodeJS.Timeout | undefined
+  let result: GroupResult | undefined
+  let resolveP: (r: GroupResult) => void = () => {}
+  const finish = () => {
+    if (!result || escalation) return
+    abort?.removeEventListener('abort', terminate)
+    resolveP(result)
+  }
+  const terminate = () => {
+    if (!child.pid || !signalGroup(child.pid, 'SIGTERM')) return
+    escalation = setTimeout(() => {
+      signalGroup(child.pid!, 'SIGKILL')
+      escalation = undefined
       finish()
-    })
+    }, KILL_GRACE_MS)
+  }
+  abort?.addEventListener('abort', terminate, { once: true })
+  return new Promise<GroupResult>((resolve, reject) => {
+    resolveP = resolve
+    settled.then(
+      ({ exit, output }) => {
+        result = { code: exitStatus(exit), exit, output }
+        // The leader can exit while a descendant in its group is still alive: the escalation then kills it.
+        if (escalation && child.pid && !groupAlive(child.pid)) {
+          clearTimeout(escalation)
+          escalation = undefined
+        }
+        finish()
+      },
+      err => {
+        abort?.removeEventListener('abort', terminate)
+        reject(err)
+      },
+    )
   })
 }
 
@@ -340,8 +340,9 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
     opts.abortSignal?.removeEventListener('abort', onAbort)
+    // The post-landing recheck is never awaited here: it is a background child that settles its own tickets
+    // (its recheck hold releases when its pid dies), so a SIGTERM exits as soon as the current cycle ends.
     await sweep
-    await recheck.idle()
   }
   log('daemon stopped')
   return exitCode
