@@ -104,7 +104,8 @@ export function spawnGroup(
 ): Promise<GroupResult> {
   const { abort } = o
   const aborted: ChildExit = { kind: 'signaled', signal: 'SIGTERM' }
-  if (abort?.aborted) return Promise.resolve({ code: exitStatus(aborted), exit: aborted, output: '' })
+  if (abort?.aborted)
+    return Promise.resolve({ code: exitStatus(aborted), exit: aborted, output: '' })
   const { child, settled } = spawnExitSettled(cmd, args, {
     cwd: o.cwd,
     env: o.env ?? process.env,

@@ -78,7 +78,9 @@ export function spawnExitSettled(
       if (child.pid === undefined) finish({ kind: 'spawn_error', message: spawnError })
     })
     child.on('exit', (code, signal) =>
-      finish(spawnError ? { kind: 'spawn_error', message: spawnError } : closeExit(code, signal, '')),
+      finish(
+        spawnError ? { kind: 'spawn_error', message: spawnError } : closeExit(code, signal, ''),
+      ),
     )
   })
   return { child, settled }

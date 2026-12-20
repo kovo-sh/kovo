@@ -133,7 +133,9 @@ export function createPostLandingRecheck(o: {
       child.unref() // background work: a stopping daemon exits without waiting on it
       r = await settled
     } catch (err) {
-      o.log(`QUEUED_RECHECK_FAILED fault=spawn ${(err as Error).message} (queued tickets left for the gate)`)
+      o.log(
+        `QUEUED_RECHECK_FAILED fault=spawn ${(err as Error).message} (queued tickets left for the gate)`,
+      )
       return
     }
     for (const line of r.output.split('\n')) if (line) o.log(line)
@@ -143,7 +145,9 @@ export function createPostLandingRecheck(o: {
       {
         conclusive: () => {},
         inconclusive: (fault, detail) =>
-          o.log(`QUEUED_RECHECK_FAILED fault=${fault} ${detail} (queued tickets left for the gate)`),
+          o.log(
+            `QUEUED_RECHECK_FAILED fault=${fault} ${detail} (queued tickets left for the gate)`,
+          ),
       },
     )
   }
