@@ -58,7 +58,7 @@ export function execVerdict<T>(
   return gateVerdict(code, label, exits)
 }
 /** A git query whose own answer is 0 / 1 (`merge-base --is-ancestor`, `diff --quiet`); 128 (fatal) names none. */
-export const GIT_YES_NO_EXITS = verdictExits({ 0: 0, 1: 1 })
+const GIT_YES_NO_EXITS = verdictExits({ 0: 0, 1: 1 })
 /** `git cat-file -e <sha>^{commit}`: 0 present, 1 / 128 absent or not a commit (unverifiable, fail closed). */
 const CAT_FILE_EXITS = verdictExits({ 0: 0, 1: 1, 128: 128 })
 
