@@ -71,7 +71,11 @@ async function settle(sidePages: number) {
     kernelSnapshots: { kind: 'unbound', reason: 'test' },
     onCounter: () => undefined,
   } as unknown as ProveHostCore
-  return settleHeaderContract(core, state, { oracle: 'header_contract', mode: 'open_redirect', script: '' })
+  return settleHeaderContract(core, state, {
+    oracle: 'header_contract',
+    mode: 'open_redirect',
+    script: '',
+  })
 }
 
 describe('header_contract open_redirect kovo.http arms fail closed on side script pages', () => {
