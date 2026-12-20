@@ -1,16 +1,15 @@
 /**
  * Run-session static surface: ONE static white-box pass per run over every mounted workspace unit (declared-spec route
- * IR -> sink hypotheses), structured counts-only telemetry, and empty surfaces for black-box / aborted runs. The Track d
- * entrypoint -> guard -> id -> sink index rides the SAME policy walk + polyglot IR (no extra grammar worker spawn) and is
- * staged in the run scratch root the live seam's sandbox publishes onto `/kovo-shared`.
+ * IR -> sink hypotheses), structured counts-only telemetry, and empty surfaces for black-box / aborted runs. The live
+ * pass never builds, stages or publishes the Track d entrypoint-sink index (operator `kovo index` CLI only): the Turn-0
+ * repo map is the run's ONE route / guard map on `/kovo-shared`.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { after, describe } from 'node:test'
 import { runtimeConfigEnv } from '../src/server/core/config/index.ts'
-import { ENTRYPOINT_SINK_INDEX_DOC } from '../src/server/discovery/surface-entrypoint-sink-index.ts'
 import {
   closePolyglotParseClient,
   polyglotParseClientStats,
@@ -130,7 +129,7 @@ describe('session static surface', () => {
     assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
   })
 
-  test('Track d index: built from the policy walk + run IR, staged in the run scratch root', () => {
+  test('no second route / guard producer: the live pass builds and stages no entrypoint-sink index', () => {
     const root = fixture({
       'app/views.py':
         'from flask import Flask\nimport subprocess\napp = Flask(__name__)\n\n' +
@@ -163,41 +162,12 @@ describe('session static surface', () => {
     assert.equal(after.spawns - before.spawns, parse.spawns)
     assert.equal(after.calls - before.calls, parse.calls)
     const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
-    const counts = built.entrypointSinkIndex as Record<string, number>
-    assert.equal(counts.irFiles, 1)
-    assert.equal(counts.entrypoint, 4)
-    assert.equal(
-      counts.unguardedAmongGuarded,
-      2,
-      'public_org + putItem diverge from guarded siblings',
-    )
-    assert.ok(kinds.includes('session.entrypoint_sink_index.staged'))
+    assert.equal(Object.hasOwn(built, 'entrypointSinkIndex'), false, 'no index telemetry')
+    assert.equal(kinds.filter(k => k.startsWith('session.entrypoint_sink_index')).length, 0)
     const runRoot = resolveRunScratchRoot(dataDir, RUN.id, runtimeConfigEnv())
     assert.ok(runRoot, 'run id is a custody token')
-    const rows = readFileSync(join(runRoot, ENTRYPOINT_SINK_INDEX_DOC), 'utf8')
-      .trim()
-      .split('\n')
-      .map(l => JSON.parse(l) as { kind: string; at: string; symbol: string })
-    const at = (kind: string, symbol: string): string | undefined =>
-      rows.find(r => r.kind === kind && r.symbol === symbol)?.at
-    assert.equal(at('entrypoint', 'public_org'), 'app/views.py:10')
-    assert.equal(at('entrypoint', 'putItem'), 'api/routes.ts:4')
-    assert.equal(at('sink', 'export_org'), 'app/views.py:8')
+    assert.ok(!existsSync(runRoot) || readdirSync(runRoot).length === 0, 'nothing staged')
     assert.ok(!JSON.stringify(events).includes('views.py'), 'telemetry stays counts-only')
-  })
-
-  test('a fake storage without a data dir reports the index unstaged (never silent)', () => {
-    const { graph, events } = fakeGraph()
-    buildSessionStaticSurface({
-      graph,
-      run: RUN,
-      assignmentId: 'asg_unstaged',
-      repoDir: fixture({ 'api/routes.ts': "app.get('/api/x/:id', h)\n" }),
-      runtimeServerActions: [],
-      deadlineMs: Number.POSITIVE_INFINITY,
-    })
-    const unstaged = events.find(e => e.kind === 'session.entrypoint_sink_index.unstaged')
-    assert.equal(unstaged?.detail.reason, 'write_failed')
   })
 
   test('black-box and aborted runs produce an empty surface with zero events', () => {

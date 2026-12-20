@@ -1,6 +1,7 @@
 /**
  * Standalone `$0` entrypoint -> sink index (`kovo index <repo-dir>`, hermetic, <5s):
- * - the CLI (stdout and `--out` modes) and the in-session static pass share ONE builder: byte-identical JSONL;
+ * - the CLI (stdout and `--out` modes) emits byte-identical JSONL; the live session static pass never builds, stages
+ *   or publishes the index (the Turn-0 repo map is the session's ONE route / guard map);
  * - non-slash decorator routes inside decorated classes (`@Get(':id')`, `@Get()`, `@Query(() => T)`) and GraphQL
  *   resolver maps are entrypoints; a guard decorator naming a class is chain, never a route;
  * - a degraded policy model keeps the index (`policyGuards: null`, no guard rows, `policyDegraded` count);
@@ -8,7 +9,15 @@
  *   byte budget (`reachEntriesClipped`) and the deadline probe (`reachEntriesSkipped`).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
@@ -17,7 +26,6 @@ import { runtimeConfigEnv } from '../src/server/core/config/index.ts'
 import { ENTRYPOINT_SINK_INDEX_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-whitebox.ts'
 import {
   buildEntrypointSinkIndex,
-  ENTRYPOINT_SINK_INDEX_DOC,
   type EntrypointSinkIndexInput,
 } from '../src/server/discovery/surface-entrypoint-sink-index.ts'
 import { createPolyglotSyntaxIndex } from '../src/server/discovery/syntax/index.ts'
@@ -126,7 +134,7 @@ async function cli(argv: string[]): Promise<{ code: number | null; out: string }
 }
 
 describe('standalone entrypoint sink index CLI', () => {
-  test('kovo index (stdout and --out) is byte-identical to the in-session staged doc', async () => {
+  test('kovo index (stdout and --out) emits one doc; the live session static pass never stages it', async () => {
     const root = fixture(REPO)
     const dataDir = tempDir('kovo-standalone-index-data-')
     const run = { id: 'run_standalone_index' } as Run
@@ -139,27 +147,29 @@ describe('standalone entrypoint sink index CLI', () => {
       runtimeServerActions: [],
       deadlineMs: Date.now() + 30_000,
     })
-    assert.ok(events.includes('session.entrypoint_sink_index.staged'), events.join(','))
+    // One authoritative route / guard map per live run (the Turn-0 repo map): no second in-session producer.
+    assert.ok(events.includes('session.static_surface.built'), events.join(','))
+    assert.equal(events.filter(e => e.startsWith('session.entrypoint_sink_index')).length, 0)
     const runRoot = resolveRunScratchRoot(dataDir, run.id, runtimeConfigEnv())
     assert.ok(runRoot, 'run id is a custody token')
-    const session = readFileSync(join(runRoot, ENTRYPOINT_SINK_INDEX_DOC), 'utf8')
-    assert.ok(session.length > 0)
+    assert.ok(!existsSync(runRoot) || readdirSync(runRoot).length === 0, 'nothing staged')
 
     const stdout = await cli(['index', root])
     assert.equal(stdout.code, 0)
-    assert.equal(stdout.out, session, 'stdout doc == in-session doc, byte for byte')
+    const doc = stdout.out
+    assert.ok(doc.length > 0)
 
-    const outPath = join(tempDir('kovo-standalone-index-out-'), ENTRYPOINT_SINK_INDEX_DOC)
+    const outPath = join(tempDir('kovo-standalone-index-out-'), 'entrypoint-sink-index.jsonl')
     const written = await cli(['index', root, '--out', outPath])
     assert.equal(written.code, 0)
-    assert.equal(readFileSync(outPath, 'utf8'), session, '--out doc == in-session doc')
+    assert.equal(readFileSync(outPath, 'utf8'), doc, '--out doc == stdout doc, byte for byte')
     const envelope = JSON.parse(written.out) as { status: string; data: Record<string, unknown> }
     assert.equal(envelope.status, 'ok')
     assert.equal(envelope.data.path, outPath)
     assert.equal((envelope.data.counts as Record<string, number>).policyDegraded, 0)
 
     // Non-slash decorator routes, GraphQL decorators and resolver maps, IR annotations: all entrypoints.
-    const rows = rowsOf(session)
+    const rows = rowsOf(doc)
     const findOne = find(rows, 'entrypoint', 'findOne')
     assert.equal(findOne?.hint, 'Get users/:userId')
     assert.deepEqual(findOne?.chain, ['UseGuards'], 'a guard decorator naming a class is chain')

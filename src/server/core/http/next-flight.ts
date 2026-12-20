@@ -7,6 +7,15 @@
 import { matchAuthWireSink } from './auth-custody-facts.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
 import { type HeaderBag, hasMediaType, headerCI } from './header-read.ts'
+import {
+  AUTH_DENIAL_CODE_KINDS,
+  type AuthDenialKind,
+  authDenialCodeKindOf,
+  wireCodeOf,
+} from './auth-denial-codes.ts'
+import { isGenericFailureToken } from './wire-failure-token.ts'
+
+export { AUTH_DENIAL_CODE_KINDS, type AuthDenialKind }
 
 export const NEXT_ACTION_HEADER = 'next-action'
 
@@ -62,8 +71,6 @@ const REDIRECT_PAYLOAD_KEYS: readonly string[] = Object.freeze([
 ])
 const HTTP_UNAUTHORIZED = 401
 const HTTP_FORBIDDEN = 403
-/** Structural auth-denial partition: an unauthenticated (dead / absent session, 401) vs. an authenticated refusal (403). */
-export type AuthDenialKind = 'unauthenticated' | 'forbidden'
 export const httpAuthDenialKind = (status: number | null): AuthDenialKind | null =>
   status === HTTP_UNAUTHORIZED ? 'unauthenticated' : status === HTTP_FORBIDDEN ? 'forbidden' : null
 export const isHttpAuthDeniedStatus = (status: number | null): boolean =>
@@ -79,33 +86,6 @@ const AUTH_PREFIX_SEG_RE = /^(?:users?|accounts?|sessions?)$/
 const NUMERIC_ERROR_STATUS_STR_RE = /^[45]\d{2}$/
 const GENERIC_ERROR_STATUS_VAL_RE =
   /^(?:error|err|fail|failed|failure|denied|rejected|refused|blocked|disallowed|invalid|not[_-]?found|timeout|aborted|cancelled|canceled)$/i
-const GENERIC_ERROR_TEXT_RE =
-  /^(?:error|failed|failure|denied|rejected|refused|blocked|not\s+found|internal\s+server\s+error|bad\s+request|invalid\s+request|validation\s+(?:error|failed)|something\s+went\s+wrong|request\s+(?:failed|denied|rejected))(?:[:.!]\s*.*)?$/i
-const CRASH_INDICATOR_RE =
-  /\b(?:TypeError|SyntaxError|ReferenceError|RangeError|URIError|EvalError|Unexpected\s+token|Cannot\s+read\s+prop|is\s+not\s+a\s+function|ECONNREFUSED|SQLITE|Prisma|Server\s+action\s+not\s+found)\b/i
-const EXPLICIT_AUTH_DENIAL_TEXT_RE =
-  /^(?:unauthorized|unauthorised|forbidden|unauthenticated|not[\s_-]+authenticated|not[\s_-]+authorized|not[\s_-]+authorised|auth(?:entication)?[\s_-]+required|login[\s_-]+required|sign[\s_-]?in[\s_-]+required|access[\s_-]+denied|permission[\s_-]+denied|insufficient[\s_-]+permissions?|you\s+(?:must|need\s+to)\s+(?:be\s+)?(?:logged|signed)\s+in(?:\s+to\s+[\w\s-]{1,48})?|please\s+(?:log|sign)\s+in(?:\s+to\s+[\w\s-]{1,48})?|session[\s_-]+(?:expired|invalid|required)|invalid[\s_-]+(?:session|credentials?|auth(?:entication)?))(?:\s*[:.!]\s*(?:please\s+(?:log|sign)\s+in|authentication\s+required|login\s+required|access\s+denied|insufficient\s+permissions?|session\s+expired|not\s+authenticated|not\s+authorized)?)?[.!]?$/i
-/**
- * Structured denial codes, each partitioned by {@link AuthDenialKind}: a code naming a dead / absent session is
- * `unauthenticated` (401), a code naming an authenticated refusal is `forbidden` (403). Exact keys, never prose; the
- * one table the Flight row classifier and the REST / WS codecs share.
- */
-export const AUTH_DENIAL_CODE_KINDS: Readonly<Record<string, AuthDenialKind>> = Object.freeze({
-  UNAUTHENTICATED: 'unauthenticated',
-  UNAUTHORIZED: 'unauthenticated',
-  UNAUTHORISED: 'unauthenticated',
-  NOT_AUTHENTICATED: 'unauthenticated',
-  AUTH_REQUIRED: 'unauthenticated',
-  AUTHENTICATION_REQUIRED: 'unauthenticated',
-  LOGIN_REQUIRED: 'unauthenticated',
-  SESSION_EXPIRED: 'unauthenticated',
-  INVALID_SESSION: 'unauthenticated',
-  FORBIDDEN: 'forbidden',
-  ACCESS_DENIED: 'forbidden',
-  PERMISSION_DENIED: 'forbidden',
-  NOT_AUTHORIZED: 'forbidden',
-  INSUFFICIENT_PERMISSIONS: 'forbidden',
-})
 /** Path-segment file extension (`login.php`), stripped before the positional auth-page check. */
 const SEGMENT_FILE_EXT_RE = /\.[a-z0-9]{1,5}$/
 /** Placeholder same origin for resolving origin-less relative `Location` / redirect references (never dereferenced). */
@@ -162,17 +142,9 @@ export function nextActionHeadersAgree(
 export const isFlightMediaType = (headers: HeaderBag): boolean =>
   hasMediaType(headers, 'text/x-component')
 
-function isExplicitAuthDenialText(raw: unknown): boolean {
-  if (typeof raw !== 'string') return false
-  const trimmed = raw.trim()
-  if (!trimmed || trimmed.length > 160 || CRASH_INDICATOR_RE.test(trimmed)) return false
-  return EXPLICIT_AUTH_DENIAL_TEXT_RE.test(trimmed)
-}
-
+/** A Flight row string that is, as a whole wire code, a generic failure token ({@link isGenericFailureToken}); never prose. */
 function isGenericErrorText(raw: unknown): boolean {
-  if (typeof raw !== 'string') return false
-  const trimmed = raw.trim()
-  return trimmed.length > 0 && trimmed.length <= 200 && GENERIC_ERROR_TEXT_RE.test(trimmed)
+  return typeof raw === 'string' && isGenericFailureToken(wireCodeOf(raw))
 }
 
 function normalizeOriginStrict(rawOrigin: string | null | undefined): string | null {
@@ -186,10 +158,8 @@ function normalizeOriginStrict(rawOrigin: string | null | undefined): string | n
   }
 }
 
-/** Exact (case-insensitive) {@link AUTH_DENIAL_CODE_KINDS} key. */
-function isAuthDenialCode(raw: unknown): boolean {
-  return typeof raw === 'string' && Object.hasOwn(AUTH_DENIAL_CODE_KINDS, raw.trim().toUpperCase())
-}
+/** A whole-string {@link AUTH_DENIAL_CODE_KINDS} key (code slot, status, or message): never a phrase inside prose. */
+const isAuthDenialCode = (raw: unknown): boolean => authDenialCodeKindOf(raw) !== null
 
 /** OAuth 2.0 authorization request / SAML 2.0 message by protocol grammar alone (any origin, e.g. an external IdP). */
 function isAuthProtocolRedirect(target: string, base: string): boolean {
@@ -314,13 +284,13 @@ function classifyFlightObjectRow(
   const httpErrStatus = parseHttpErrorStatusValue(rawStatus)
   const isHttpAuthStatus = isHttpAuthDeniedStatus(httpErrStatus)
   const statusStr = typeof rawStatus === 'string' ? rawStatus.trim() : ''
-  const isAuthStatusText = statusStr.length > 0 && isExplicitAuthDenialText(statusStr)
+  const isAuthStatusText = statusStr.length > 0 && isAuthDenialCode(statusStr)
   const isGenericStatusErr =
     (statusStr.length > 0 && GENERIC_ERROR_STATUS_VAL_RE.test(statusStr)) ||
     [obj.state, obj.result, obj.outcome].some(
       v =>
         typeof v === 'string' &&
-        (GENERIC_ERROR_STATUS_VAL_RE.test(v.trim()) || isExplicitAuthDenialText(v)),
+        (GENERIC_ERROR_STATUS_VAL_RE.test(v.trim()) || isAuthDenialCode(v)),
     )
 
   let hasAnyError =
@@ -335,7 +305,7 @@ function classifyFlightObjectRow(
     isAuthStatusText ||
     obj.authenticated === false ||
     obj.authorized === false ||
-    [obj.state, obj.result, obj.outcome].some(v => isExplicitAuthDenialText(v))
+    [obj.state, obj.result, obj.outcome].some(v => isAuthDenialCode(v))
 
   for (const codeVal of [obj.code, obj.errorCode, obj.error_code]) {
     if (isAuthDenialCode(codeVal)) {
@@ -349,7 +319,7 @@ function classifyFlightObjectRow(
   for (const errVal of [obj.error, obj.err, obj.errorMessage, obj.error_message]) {
     if (typeof errVal === 'string' && errVal.trim().length > 0) {
       hasAnyError = true
-      if (isExplicitAuthDenialText(errVal)) hasExplicitAuthSignal = true
+      if (isAuthDenialCode(errVal)) hasExplicitAuthSignal = true
     } else if (errVal === true) {
       hasAnyError = true
     } else if (errVal && typeof errVal === 'object' && !Array.isArray(errVal)) {
@@ -359,8 +329,8 @@ function classifyFlightObjectRow(
       if (
         isHttpAuthDeniedStatus(errSt) ||
         isAuthDenialCode(errObj.code) ||
-        isExplicitAuthDenialText(errObj.message) ||
-        isExplicitAuthDenialText(errObj.error)
+        isAuthDenialCode(errObj.message) ||
+        isAuthDenialCode(errObj.error)
       ) {
         hasExplicitAuthSignal = true
       }
@@ -376,7 +346,7 @@ function classifyFlightObjectRow(
   ) {
     hasAnyError = true
     const seMsg = se && typeof se === 'object' ? (se as Record<string, unknown>).message : se
-    if (isExplicitAuthDenialText(seMsg)) hasExplicitAuthSignal = true
+    if (isAuthDenialCode(seMsg)) hasExplicitAuthSignal = true
   }
   for (const ve of [obj.validationErrors, obj.fieldErrors, obj.formErrors]) {
     if (
@@ -390,14 +360,12 @@ function classifyFlightObjectRow(
   if (Array.isArray(obj.errors) && obj.errors.length > 0) {
     hasAnyError = true
     const allAuth = obj.errors.every(item => {
-      if (typeof item === 'string') return isExplicitAuthDenialText(item)
+      if (typeof item === 'string') return isAuthDenialCode(item)
       if (item && typeof item === 'object' && !Array.isArray(item)) {
         const eo = item as Record<string, unknown>
         const eoSt = parseHttpErrorStatusValue(eo.status ?? eo.statusCode)
         return (
-          isHttpAuthDeniedStatus(eoSt) ||
-          isExplicitAuthDenialText(eo.message) ||
-          isAuthDenialCode(eo.code)
+          isHttpAuthDeniedStatus(eoSt) || isAuthDenialCode(eo.message) || isAuthDenialCode(eo.code)
         )
       }
       return false
@@ -406,7 +374,7 @@ function classifyFlightObjectRow(
   }
 
   for (const msgVal of [obj.message, obj.detail, obj.reason, obj.msg]) {
-    if (isExplicitAuthDenialText(msgVal)) {
+    if (isAuthDenialCode(msgVal)) {
       hasAnyError = true
       hasExplicitAuthSignal = true
     } else if (!explicitlySucceeded && !hasNonEmptyDataPayload(obj) && isGenericErrorText(msgVal)) {
@@ -455,9 +423,9 @@ function scanFlightErrorFrame(
         res.sawStructuredAuthErrorFrame = true
       } else if (FLIGHT_NOT_FOUND_DIGEST_RE.test(digest)) {
         res.sawRscError = true
-      } else if (isExplicitAuthDenialText(eo.message)) {
+      } else if (isAuthDenialCode(eo.message)) {
+        // A message names no HTTP status: it never unlocks an HTTP 500 denial (only a fallback digest does).
         res.sawRscAuthDenial = true
-        res.sawStructuredAuthErrorFrame = true
       } else {
         res.sawRscError = true
       }
@@ -479,7 +447,7 @@ function classifyFlightJsonRow(
   const isObj = Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed))
   const rowCls =
     typeof parsed === 'string'
-      ? isExplicitAuthDenialText(parsed)
+      ? isAuthDenialCode(parsed)
         ? 'auth_denial'
         : isGenericErrorText(parsed)
           ? 'error'

@@ -1,5 +1,5 @@
 /**
- * Live-turn telemetry for the run-shared circuit's failback demotion stage (`provider-circuit-breaker.ts`).
+ * Live-turn telemetry for the run-shared circuit's failback demotion stage (`provider-failback-demotion.ts`).
  *
  * The router is the run's ONE failover/backoff state machine and stays pure: `recordFailure` / `recordSuccess` return
  * typed `ProviderFailbackEvent` transitions and `orderCandidates` reports a suppressed failback. This module only
@@ -11,7 +11,7 @@ import { assertNever } from './coding-swarm/seam-contracts.ts'
 import type {
   ProviderFailbackDemotedLead,
   ProviderFailbackEvent,
-} from './provider-circuit-breaker.ts'
+} from './provider-failback-demotion.ts'
 
 /** Live-trace counter: a turn whose leading profile was demoted behind a healthy sibling (failback suppressed). */
 const PROVIDER_FAILBACK_DEMOTED_COUNTER = 'provider.failback_backoff_demoted'

@@ -427,9 +427,13 @@
     "src/server/v8-oracle-hydrate.ts": "kernel",
     "src/server/engine/coding-swarm/builtin-command-parser.ts": "runtime",
     "src/server/engine/provider-circuit-breaker.ts": "runtime",
+    "src/server/engine/provider-failback-demotion.ts": "runtime",
     "src/server/verify-claims.ts": "kernel",
     "src/server/worker-session-reader.ts": "runtime",
     "src/step-status.ts": "shared",
+    "src/vuln-taxonomy-table-tail.ts": "shared",
+    "src/vuln-taxonomy-table.ts": "shared",
+    "src/vuln-taxonomy-types.ts": "shared",
     "src/vuln-taxonomy.ts": "shared"
   },
   "entrypoints": [

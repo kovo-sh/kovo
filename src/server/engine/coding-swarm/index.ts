@@ -30,6 +30,7 @@ import {
   type PostWorkerAdjudicator,
 } from '../../core/ports/post-worker-adjudicator.ts'
 import { projectSwarmRunMetrics } from '../swarm-wind-down.ts'
+import { runProviderCircuitSnapshot } from '../run-provider-circuit.ts'
 import { swarmRunFailureSettlement } from './run-failure-settlement.ts'
 import { initialToolCounts } from '../tools/index.ts'
 import {
@@ -133,7 +134,8 @@ function transcriptDurabilityOk(turnsUsed: number, snapshot: SeamBridgeSnapshot)
 /**
  * The engine's measured outcome in the run's completion contract (`finalizeRun` -> `RunSession.close`). Prefix-cache
  * hit turns and peak live-agent concurrency are the engine's measured counters; counters only the default swarm
- * produces (forks, blackboard recipes, provider circuits, ...) are zero for a `KovoEngine` run.
+ * produces (forks, blackboard recipes, ...) are zero for a `KovoEngine` run. The provider circuit snapshot is the run's
+ * live shared circuit (`runProviderCircuitSnapshot`), never a hardcoded empty one.
  */
 function projectSeamRunResult(
   runId: string,
@@ -159,17 +161,7 @@ function projectSeamRunResult(
     policyDenials,
     toolCounts: initialToolCounts(),
     authXRaySummary: null,
-    circuitBreakerSnapshot: {
-      providers: {},
-      totals: {
-        trips: 0,
-        stickyHits: 0,
-        stickyFailovers: 0,
-        avoidedRetries: 0,
-        allOpenFallbacks: 0,
-        activeStickySessions: 0,
-      },
-    },
+    circuitBreakerSnapshot: runProviderCircuitSnapshot(runId),
     turnsExecuted: turnsUsed,
     notes: [`engine:${engine.id}`],
     swarm: {

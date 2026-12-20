@@ -15,11 +15,6 @@ import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { accessPolicyReviews } from '../../access-policy-checks.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
-import type {
-  CompositeProofReceipt,
-  CompositeReceiptVerification,
-} from '../../composite-receipt.ts'
-import { normalizeMethodToken, type HostRecordedExchangeView } from '../../kernel/receipts/composite-host.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import { checkCoverage, readComparisons, verificationCommand, type EvidenceReview } from '../../evidence-checks.ts'
 import type { InlineVerificationVerdictPost } from '../../core/ports/remediation-and-verify.ts'
@@ -29,25 +24,22 @@ import {
   type ExecActiveJob,
   type ExecCapture,
   type ExecCoreServices,
-  type V8CompositeProofBundle,
   type ExecReviewInput,
   type ExecTier3ApprovalInput,
 } from './exec-verify-exchange.ts'
-import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
-import { proofReceiptMode, type ProofReceipt, type ReceiptVerification } from '../../proof-receipt.ts'
+import { proofReceiptMode } from '../../proof-receipt.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { buildInlineVerifyFeedback } from '../../replay-feedback.ts'
 import { verifyReplaySpec } from '../replay/replay-verifier.ts'
 import { responseReview } from '../../response-checks.ts'
 import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-primitives.ts'
-import { findings, type ReplayProofReceiptRow } from '../../storage/schema.ts'
+import { findings } from '../../storage/schema.ts'
 
 export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
 import { isGenericSharedAuthOrUtilityEndpoint } from '../../storage/repos/findings.ts'
 export { isGenericSharedAuthOrUtilityEndpoint }
 import {
   assessmentAssignments,
-  InvariantError,
   type Assignment,
   type BoardMessageRow,
   type Run,
@@ -82,7 +74,6 @@ export {
   replayUnclassifiedConfirmationNote,
 } from './exec-verify-finding-identity.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
-import { boundReceiptExchangeIds, terminalImpactExchangeIds } from '../receipt-exchange-ids.ts'
 export type { OobCarrierRecord, OobCustodyAttestation, OobPromotionRejectCode } from './exec-verify-oob.ts'
 export { findOobMatchingReplaySpec } from './exec-verify-finding-store.ts'
 
@@ -182,108 +173,6 @@ export function buildReplayFindingPatch(
     ...(staticCodeLocations?.length ? { codeLocations: staticCodeLocations } : {}),
   }
   return { patch, cleanObserved }
-}
-
-// --- v8 Layer-1 Vault, CompositeProofReceipt & CapabilityLedger Wiring ------
-
-
-export function serializeCompositeProofReceiptRow(
-  bundle: V8CompositeProofBundle,
-  singlePair?: { receipt: ProofReceipt; verification: ReceiptVerification } | null,
-  hostTerminal?: Pick<HostRecordedExchangeView, 'origin' | 'method' | 'pathAndQuery'> | null,
-): ReplayProofReceiptRow & {
-  compositeReceipt: CompositeProofReceipt
-  compositeVerification: CompositeReceiptVerification
-  hopActors: Record<string, string | null>
-} {
-  const { receipt: rawComp, verification: rawVer, hopActors } = bundle
-  const terminalHop = rawComp.hops.find(h => h.hopId === rawComp.terminalImpact.terminalHopId) ?? rawComp.hops[rawComp.hops.length - 1]!
-  const signedOrigin = hostTerminal?.origin?.trim() || ''
-  if (signedOrigin && terminalHop.target.origin && normalizeOrigin(terminalHop.target.origin) !== normalizeOrigin(signedOrigin)) {
-    throw new InvariantError(
-      'invariant.confirmation_evidence',
-      `CompositeProofReceipt terminal hop "${terminalHop.hopId}" declared origin "${terminalHop.target.origin}" disagrees with host-signed terminal exchange origin "${signedOrigin}".`,
-    )
-  }
-  const resolvedOrigin = signedOrigin || terminalHop.target.origin
-  const terminalEndpoint = rawVer.terminalEndpoint ?? hostTerminal?.pathAndQuery ?? terminalHop.target.pathAndQuery ?? null
-  const terminalMethod = normalizeMethodToken(hostTerminal?.method) ?? normalizeMethodToken(terminalHop.target.method) ?? undefined
-  const summaryText = rawComp.terminalImpact.summary && rawComp.terminalImpact.summary.length > 0
-    ? rawComp.terminalImpact.summary
-    : rawComp.terminalImpact.claimedImpact
-  const comp: CompositeProofReceipt = {
-    ...rawComp,
-    hops: rawComp.hops.map(h => {
-      if (h.hopId !== terminalHop.hopId) return h
-      return {
-        ...h,
-        target: {
-          ...h.target,
-          origin: resolvedOrigin,
-          ...(terminalMethod ? { method: terminalMethod } : {}),
-          ...(terminalEndpoint && !h.target.pathAndQuery ? { pathAndQuery: terminalEndpoint } : {}),
-        },
-      }
-    }),
-    terminalImpact: {
-      ...rawComp.terminalImpact,
-      claimedImpact: rawComp.terminalImpact.claimedImpact || summaryText,
-      ...(summaryText ? { summary: summaryText } : {}),
-    },
-  }
-  const compVer: CompositeReceiptVerification = {
-    ...rawVer,
-    confirmed: Boolean(rawVer.confirmed),
-    chainId: rawVer.chainId || comp.chainId,
-    terminalVulnClass: rawVer.terminalVulnClass || comp.terminalVulnClass,
-    replayMode: rawVer.replayMode || comp.replayMode,
-    modeBVerified: Boolean(rawVer.modeBVerified),
-    hopCount: typeof rawVer.hopCount === 'number' && rawVer.hopCount > 0 ? rawVer.hopCount : comp.hops.length,
-    verifiedEdges: Array.isArray(rawVer.verifiedEdges) ? rawVer.verifiedEdges : [],
-    reason: rawVer.reason || `CompositeProofReceipt confirmed (${comp.hops.length} hop(s), mode=${comp.replayMode}).`,
-    ...(rawVer.terminalOracleFamily !== undefined
-      ? { terminalOracleFamily: rawVer.terminalOracleFamily }
-      : comp.terminalImpact.oracleFamily
-        ? { terminalOracleFamily: comp.terminalImpact.oracleFamily }
-        : {}),
-    ...(terminalEndpoint ? { terminalEndpoint } : {}),
-  }
-  // Terminal id always retained (+ truncation telemetry); oob/trace ids are already bounded by the composite schema.
-  const allExchangeIds = boundReceiptExchangeIds([
-    ...comp.hops.flatMap(h => h.exchangeIds),
-    ...terminalImpactExchangeIds(comp.terminalImpact),
-  ], comp.terminalImpact.terminalExchangeId ?? terminalHop.exchangeIds.at(-1) ?? null, 'exec_verify_composite_row')
-  const base: ReplayProofReceiptRow = singlePair
-    ? serializeProofReceiptRow(singlePair)
-    : {
-        receipt: {
-          vulnClass: comp.terminalVulnClass,
-          target: {
-            origin: resolvedOrigin,
-            ...(terminalMethod ? { method: terminalMethod } : {}),
-            ...(terminalEndpoint ? { pathAndQuery: terminalEndpoint } : {}),
-            ...(terminalHop.target.param ? { param: terminalHop.target.param } : {}),
-          },
-          exchangeIds: allExchangeIds,
-          oobEventIds: [...new Set(comp.hops.flatMap(h => h.oobEventIds))],
-          browserTraceIds: [...new Set(comp.hops.flatMap(h => h.browserTraceIds))],
-          claimedDelta: comp.terminalImpact.claimedImpact,
-        },
-        verification: {
-          confirmed: compVer.confirmed,
-          vulnClass: compVer.terminalVulnClass,
-          rule: `composite:${compVer.replayMode}`,
-          reason: compVer.reason,
-          observed: `${compVer.hopCount}-hop CompositeProofReceipt (${compVer.verifiedEdges.length} verified causal edges)`,
-          expected: 'every hop and causal edge verifies over host-signed transcripts with attacker-origin provenance',
-        },
-      }
-  return {
-    ...base,
-    compositeReceipt: comp,
-    compositeVerification: compVer,
-    hopActors,
-  }
 }
 
 export class ExecVerifier extends ExecVerifierReplay {

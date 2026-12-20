@@ -38,7 +38,6 @@ import {
   SHARED_FILE_MODE,
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
-import { publishStagedEntrypointSinkIndex } from '../../discovery/surface-entrypoint-sink-index.ts'
 import {
   prepareRunSharedDir,
   prepareStickyScratchDir,
@@ -169,11 +168,6 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const dir = prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined)
     try {
       deps.seedSharedPlane(dir.sharedDir)
-      // Track d: the session static pass's staged `entrypoint-sink-index.jsonl` (run scratch root) onto the plane.
-      if (deps.runScratchDir) {
-        const published = publishStagedEntrypointSinkIndex(deps.runScratchDir, dir.sharedDir)
-        bump(`workspace.entrypoint_sink_index.${published ? 'published' : 'not_staged'}`)
-      }
       // Read-only proof-script SDK (`kovo.d.ts`, `oracles/*.md`, `examples/*`) at `/kovo-sdk` and
       // `/kovo-shared/kovo-sdk`; nested doc dirs (`examples/`) are created shared-mode like the SDK dir itself.
       const sdkDir = join(dir.sharedDir, RUN_SHARED_SDK_DIRNAME)

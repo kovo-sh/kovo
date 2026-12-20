@@ -240,11 +240,15 @@ describe('REST codec: JSON scalars, substantive data, oversized and nested envel
     assert.equal(classifyErrorObject({ json: { json: { code: 'FORBIDDEN' } } })?.outcome, 'denied')
   })
 
-  test('not allowed / not permitted phrasing stays a denial for every verb (fail-closed)', () => {
-    assert.equal(classifyErrorText('Not allowed'), 'denied')
-    assert.equal(classifyErrorText('You are not allowed to access this resource'), 'denied')
-    assert.equal(classifyErrorText('You are not permitted to delete this project'), 'denied')
-    assert.equal(restOutcome({ message: 'You are not allowed to export this invoice' }), 'denied')
+  test('message prose never mints an outcome; only a whole-message table code does (DJ-BL5-S1)', () => {
+    assert.equal(classifyErrorText('You are not allowed to access this resource'), null)
+    assert.equal(classifyErrorText('You are not permitted to delete this project'), null)
+    assert.equal(restOutcome({ message: 'You are not allowed to export this invoice' }), 'ok')
+    // Clean twin: a whole-message table code (any case / spacing / trailing period) still classifies.
+    assert.equal(classifyErrorText('Forbidden.'), 'denied')
+    assert.equal(classifyErrorText('permission denied'), 'denied')
+    assert.equal(classifyErrorText('Not found'), 'not_found')
+    assert.equal(classifyErrorText('Validation failed'), 'invalid')
   })
 
   test('payload-free non-envelope keys keep a denial envelope bare', () => {
