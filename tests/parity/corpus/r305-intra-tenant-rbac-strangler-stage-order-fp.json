@@ -31,7 +31,7 @@
     "title": "An app share to the prober inside the privileged-control -> probe window settles in Stage 3, never as a confirmed role escalation"
   },
   "paths": {
-    "replay": true,
+    "replay": false,
     "floorReceipt": false,
     "evaluateClaims": false,
     "composite": false,
