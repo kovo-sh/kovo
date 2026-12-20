@@ -51,7 +51,9 @@ export interface SignoffAuditDigest {
 }
 
 const isBaseline = (p: string): boolean =>
-  p.startsWith('scripts/') && !p.slice('scripts/'.length).includes('/') && p.endsWith('-baseline.json')
+  p.startsWith('scripts/') &&
+  !p.slice('scripts/'.length).includes('/') &&
+  p.endsWith('-baseline.json')
 
 /** Line count of a text blob (a final line without its newline still counts). */
 export function countLines(text: string): number {
@@ -150,19 +152,27 @@ export function collectSignoffAuditDigest(o: {
   const raw = gateGitRead(o.repoRoot, ['diff', '--name-status', '--no-renames', '-z', base, head])
   const parts = raw.split('\0')
   const entries: { status: string; path: string }[] = []
-  for (let i = 0; i + 1 < parts.length; i += 2) entries.push({ status: parts[i]!, path: parts[i + 1]! })
+  for (let i = 0; i + 1 < parts.length; i += 2)
+    entries.push({ status: parts[i]!, path: parts[i + 1]! })
   const live = entries.filter(e => e.status !== 'D')
-  const blobs = catFileBlobs(o.repoRoot, live.map(e => `${head}:${e.path}`))
+  const blobs = catFileBlobs(
+    o.repoRoot,
+    live.map(e => `${head}:${e.path}`),
+  )
   const lines = new Map(live.map((e, k) => [e.path, blobs[k] ?? null]))
   const files = entries.map((e): ChangedFile => {
     const text = lines.get(e.path)
     if (e.status === 'D') return { path: e.path, status: 'deleted', lines: null }
-    if (text === undefined || text === null) throw new Error(`git cat-file: ${head}:${e.path} is not a blob`)
+    if (text === undefined || text === null)
+      throw new Error(`git cat-file: ${head}:${e.path} is not a blob`)
     return { path: e.path, status: 'changed', lines: countLines(text) }
   })
   const ossScan: OssScanStatus =
     head === checkout
       ? runOssScan(o.repoRoot, base)
-      : { kind: 'skipped', reason: `--head ${head.slice(0, 12)} is not the checked-out HEAD the checker scans` }
+      : {
+          kind: 'skipped',
+          reason: `--head ${head.slice(0, 12)} is not the checked-out HEAD the checker scans`,
+        }
   return signoffAuditDigest({ base, head, files, ossScan })
 }

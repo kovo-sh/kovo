@@ -34,19 +34,29 @@ const NOW = Date.parse('2026-12-20T12:00:00.000Z')
 
 const changed = (path: string, lines: number): ChangedFile => ({ path, status: 'changed', lines })
 const digestOf = (files: ChangedFile[]) =>
-  signoffAuditDigest({ base: 'a'.repeat(40), head: 'b'.repeat(40), files, ossScan: { kind: 'pass' } })
+  signoffAuditDigest({
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+    files,
+    ossScan: { kind: 'pass' },
+  })
 
 test('digest: verdict.ts untouched vs touched (both verdict modules)', () => {
   const clean = digestOf([changed('scripts/lib/app-a.mts', 10)])
   assert.equal(clean.verdictUntouched, true)
   assert.deepEqual(clean.verdictFilesTouched, [])
-  for (const v of ['src/server/kernel/verdict.ts', 'src/server/verify/policy-corroboration/verdict.ts']) {
+  for (const v of [
+    'src/server/kernel/verdict.ts',
+    'src/server/verify/policy-corroboration/verdict.ts',
+  ]) {
     const d = digestOf([changed('scripts/lib/app-a.mts', 10), changed(v, 40)])
     assert.equal(d.verdictUntouched, false, v)
     assert.deepEqual(d.verdictFilesTouched, [v])
     assert.match(signoffAuditMarkdown(d), new RegExp(`verdict\\.ts untouched: NO \\(${v}\\)`))
   }
-  const deleted = digestOf([{ path: 'src/server/kernel/verdict.ts', status: 'deleted', lines: null }])
+  const deleted = digestOf([
+    { path: 'src/server/kernel/verdict.ts', status: 'deleted', lines: null },
+  ])
   assert.equal(deleted.verdictUntouched, false)
 })
 
@@ -58,7 +68,9 @@ test(`digest: files > ${LARGE_FILE_LINES} lines are flagged; kernel count and ba
     changed('scripts/lib/app-b-baseline.json', 3),
     { path: 'scripts/lib/app-c.mts', status: 'deleted', lines: null },
   ])
-  assert.deepEqual(d.largeFiles, [{ path: 'src/server/kernel/support/app-a.ts', lines: LARGE_FILE_LINES + 1 }])
+  assert.deepEqual(d.largeFiles, [
+    { path: 'src/server/kernel/support/app-a.ts', lines: LARGE_FILE_LINES + 1 },
+  ])
   assert.equal(d.kernelFilesTouched, 2)
   assert.deepEqual(d.baselineFiles, ['scripts/app-a-baseline.json'])
   assert.deepEqual(
@@ -75,7 +87,12 @@ test(`digest: files > ${LARGE_FILE_LINES} lines are flagged; kernel count and ba
 
 // ── Stale R3-05 review age (pure) ───────────────────────────────────────────────────────────────────────────────
 
-const range = (id: string) => ({ reviewId: id, base: 'a'.repeat(40), head: 'c'.repeat(40), landed: ['d'.repeat(40)] })
+const range = (id: string) => ({
+  reviewId: id,
+  base: 'a'.repeat(40),
+  head: 'c'.repeat(40),
+  landed: ['d'.repeat(40)],
+})
 const started = (id: string, ageMin: number) => ({
   kind: 'review_started' as const,
   ...range(id),
@@ -112,7 +129,10 @@ test(`R3-05 age: < ${KERNEL_REVIEW_SLA_MIN}m clean, >= ${KERNEL_REVIEW_SLA_MIN}m
     { id: 'r305-older-errored', ageMin: 300, targetSha: 'c'.repeat(40) },
     { id: 'r305-old', ageMin: KERNEL_REVIEW_SLA_MIN + 30, targetSha: 'c'.repeat(40) },
   ])
-  assert.deepEqual(staleKernelReviews(foldReviewStates([started('kernel-r305-young', 119)]).values(), NOW), [])
+  assert.deepEqual(
+    staleKernelReviews(foldReviewStates([started('kernel-r305-young', 119)]).values(), NOW),
+    [],
+  )
   const torn = foldReviewStates([{ ...started('kernel-r305-torn', 0), ts: 'not-a-time' }])
   assert.deepEqual(staleKernelReviews(torn.values(), NOW), [
     { id: 'r305-torn', ageMin: null, targetSha: 'c'.repeat(40) },
@@ -124,7 +144,10 @@ test(`R3-05 age: < ${KERNEL_REVIEW_SLA_MIN}m clean, >= ${KERNEL_REVIEW_SLA_MIN}m
 test('watchdog CLI (real process): staleKernelReviews in --json, R305_REVIEW_STALE text lines, verdict unchanged', t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-r305-age-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  writeFileSync(join(dir, 'merge-train-queue.json'), JSON.stringify({ schema: 'kovo.merge-train-queue/v1', entries: [] }))
+  writeFileSync(
+    join(dir, 'merge-train-queue.json'),
+    JSON.stringify({ schema: 'kovo.merge-train-queue/v1', entries: [] }),
+  )
   const now = Date.now()
   const row = (id: string, ageMin: number) =>
     JSON.stringify({ ...started(id, 0), ts: new Date(now - ageMin * MIN).toISOString() })
@@ -138,7 +161,9 @@ test('watchdog CLI (real process): staleKernelReviews in --json, R305_REVIEW_STA
   const v = JSON.parse(j.stdout)
   assert.equal(v.kind, 'healthy')
   assert.equal(v.reason, 'queue_empty')
-  assert.deepEqual(v.staleKernelReviews, [{ id: 'r305-stale', ageMin: 150, targetSha: 'c'.repeat(40) }])
+  assert.deepEqual(v.staleKernelReviews, [
+    { id: 'r305-stale', ageMin: 150, targetSha: 'c'.repeat(40) },
+  ])
   const txt = spawnSync(process.execPath, [WATCHDOG], { env, encoding: 'utf8' })
   assert.equal(txt.status, 0, txt.stderr)
   assert.deepEqual(txt.stdout.trim().split('\n').slice(1), [
@@ -155,7 +180,9 @@ test('pending-signoffs digest (real process): temp git repo, verdict touched + >
   const repo = mkdtempSync(join(tmpdir(), 'kovo-signoff-digest-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   const git = (...args: string[]) => {
-    const r = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' })
+    const r = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      encoding: 'utf8',
+    })
     assert.equal(r.status, 0, r.stderr)
     return r.stdout.trim()
   }
@@ -173,9 +200,13 @@ test('pending-signoffs digest (real process): temp git repo, verdict touched + >
   put('scripts/app-a-baseline.json', '{}\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'head')
-  const r = spawnSync(process.execPath, [SIGNOFFS, 'digest', '--base', base, '--repo', repo, '--json'], {
-    encoding: 'utf8',
-  })
+  const r = spawnSync(
+    process.execPath,
+    [SIGNOFFS, 'digest', '--base', base, '--repo', repo, '--json'],
+    {
+      encoding: 'utf8',
+    },
+  )
   assert.equal(r.status, 0, r.stderr)
   const d = JSON.parse(r.stdout)
   assert.equal(d.base, base)
@@ -183,16 +214,24 @@ test('pending-signoffs digest (real process): temp git repo, verdict touched + >
   assert.deepEqual(d.verdictFilesTouched, ['src/server/verify/policy-corroboration/verdict.ts'])
   assert.equal(d.kernelFilesTouched, 1)
   assert.deepEqual(d.baselineFiles, ['scripts/app-a-baseline.json'])
-  assert.deepEqual(d.largeFiles, [{ path: 'src/server/kernel/app-a.ts', lines: LARGE_FILE_LINES + 5 }])
+  assert.deepEqual(d.largeFiles, [
+    { path: 'src/server/kernel/app-a.ts', lines: LARGE_FILE_LINES + 5 },
+  ])
   assert.deepEqual(d.ossScan, { kind: 'pass' })
   // A --head that is not the checkout never borrows the checkout's OSS verdict.
-  const off = spawnSync(process.execPath, [SIGNOFFS, 'digest', '--base', base, '--head', base, '--repo', repo], {
-    encoding: 'utf8',
-  })
+  const off = spawnSync(
+    process.execPath,
+    [SIGNOFFS, 'digest', '--base', base, '--head', base, '--repo', repo],
+    {
+      encoding: 'utf8',
+    },
+  )
   assert.equal(off.status, 0, off.stderr)
   assert.match(off.stdout, /OSS-name scan: SKIPPED/)
   assert.match(off.stdout, /verdict\.ts untouched: yes/)
-  const usage = spawnSync(process.execPath, [SIGNOFFS, 'digest', '--repo', repo], { encoding: 'utf8' })
+  const usage = spawnSync(process.execPath, [SIGNOFFS, 'digest', '--repo', repo], {
+    encoding: 'utf8',
+  })
   assert.equal(usage.status, 2)
   assert.match(usage.stderr, /digest needs --base/)
 })

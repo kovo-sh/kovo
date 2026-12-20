@@ -160,7 +160,8 @@ export function staleKernelReviews(
     const ageMin = Number.isFinite(startMs)
       ? Math.floor(Math.max(0, nowMs - startMs) / 60_000)
       : null
-    if (ageMin === null || ageMin >= slaMin) out.push({ id, ageMin, targetSha: s.attempt.range.head })
+    if (ageMin === null || ageMin >= slaMin)
+      out.push({ id, ageMin, targetSha: s.attempt.range.head })
   }
   const rank = (r: StaleKernelReview): number => r.ageMin ?? Number.POSITIVE_INFINITY
   return out.sort((a, b) => rank(b) - rank(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
