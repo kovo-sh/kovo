@@ -339,7 +339,7 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
     attackerPersona,
     [...bind.ownIds, input.victimCanary, probeFact.origin, ...hostMinted(input.hostMintLedger)],
   )
-  // FIX-C10V13-P0-2: a run-wide issuer is cited `run_wide` (handleVetoReject).
+  // FIX-C10V13-P0-2: a victim-issued handle vetoes the probe; `handleVetoReject` cites a run-wide issuer `run_wide`.
   if (handle)
     return no(
       'intervening_share_or_grant',

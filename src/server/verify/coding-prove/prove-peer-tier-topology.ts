@@ -5,7 +5,7 @@
  * `peerIsolation` with, so the preflight never refuses a topology the settlement could bind and the hint names exactly
  * the precondition the kernel checked.
  */
-import { peerTierOf } from '../../kernel/oracles/tenancy-peer-midtier.ts'
+import { peerTierOf } from '../../kernel/support/tenant-boundary-relation.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 
 /** Configured run persona metadata (ids + tenants + roles only, never credentials). */

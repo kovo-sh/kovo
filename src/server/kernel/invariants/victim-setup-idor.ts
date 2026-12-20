@@ -26,7 +26,11 @@ import * as EH from '../support/entity-handle.ts'
 import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import * as HO from '../support/host-order.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
-import { nonCredHeadersMatch, type HeaderPlane } from '../support/request-credentials.ts'
+import {
+  exchangeAuthHeaderPredicate,
+  nonCredHeadersMatch,
+  type HeaderPlane,
+} from '../support/request-credentials.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import {
   decodeMultipartEnvelope,
@@ -91,11 +95,11 @@ const DENIAL_STRING_VAL_RE =
   /^(?:denied|forbidden|unauthorized|unauthorised|unauthenticated|rejected|refused|failed|error|not[_\s-]?found|access[_\s-]?denied|login[_\s-]?required|authentication[_\s-]?required)$/i
 const CREDENTIAL_CAP_RE =
   /(?:token|secret|key|auth|session|jwt|bearer|cookie|cred|pass|login|sign)/i
-const CRED_REQ_HDR_RE =
-  /^(?:authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token|x-access-token|x-session-token|x-csrf-token|x-xsrf-token|private-token|x-token)$/i
 const CSRF_REQ_HDR_RE = /^x-(?:csrf|xsrf)-token$/i
 const STRUCTURED_ENVELOPE_TRANSPORTS: ReadonlySet<string> = new Set(['graphql', 'trpc', 'jsonrpc'])
-const isCredReqHdr = (k: string): boolean => CRED_REQ_HDR_RE.test(k.trim())
+/** The kernel credential floor (no attested custody names) plus the anti-forgery header pair. */
+const isFloorCredHdr = exchangeAuthHeaderPredicate({ attestedAuthHeaders: [] })
+const isCredReqHdr = (k: string): boolean => isFloorCredHdr(k) || CSRF_REQ_HDR_RE.test(k.trim())
 const isTransportHdr = (lk: string): boolean => NON_SECRET_TRANSPORT_HDR_RE.test(lk)
 /** The vocabulary the response-plane walks (`victim-setup-idor-response.ts`) consult; its regexes stay ratcheted here. */
 const VOCAB: ResponseVocabulary = Object.freeze({

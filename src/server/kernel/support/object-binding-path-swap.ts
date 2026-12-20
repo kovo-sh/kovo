@@ -1,6 +1,6 @@
 /**
- * DJ6-S2: the ONE path-substitution primitive of the k2 PRG leg (`object-binding-prg-legs.ts`) and the VOBM-A HTML-seed
- * read (`tenancy-created-id-html-read.ts`), the successor of six cohort arms (J-N1 `path`, J-N2, PGT-A `scopeSwap`, VOBM-3
+ * DJ6-S2: the ONE path-substitution primitive of the k2 PRG leg (`pathSwap`, read by `object-binding-prg-legs.ts`) and the
+ * VOBM-A HTML-seed read (`factPathSwap`, read by `tenancy-created-id-html-read.ts`), the successor of six cohort arms (J-N1 `path`, J-N2, PGT-A `scopeSwap`, VOBM-3
  * `compoundSwap` / `compoundTenantParentSwap`, the in-place `exactTargetRefusals` and the delete `deleteScopeMatch`).
  *
  * A probe path addresses the owner's object under another prefix only when every differing slot before the object is

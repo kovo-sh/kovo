@@ -242,17 +242,17 @@ export const ID_KEY_RE = /^(?:id|key|ref|trace)$|(?:^|[a-z0-9_])(?:_id|Id)$/
 export const SCOPE_KEY_RE =
   /^(?:tenant|org|organization|workspace|owner|user|actor|merchant|account|roles?|email(?:_?raw)?|origin|via|mode|source|reason)(?:_?id|_?slug)?$/i
 const META_NUM_WORDS =
-  'ts ttl eta exp iat nbf age retries attempts progress priority count size bytes length horodatage timestamp expires expiry'
+  'ts ttl eta exp iat nbf age retries attempts progress priority count size bytes length timestamp expires expiry'
 const META_NUM_EXACT = words(META_NUM_WORDS)
 const META_EXACT = uwords(
   `${META_NUM_WORDS} ok success status status_code state kind type format scope scopes queued pending accepted ` +
     'created updated processed verified revoked linked cached primed active redeemed redacted',
 )
-const META_SFX_RE = /(?:_(?:en|am)|at|ms|sec|in|ts|status|state|kind|type|slug|key)$/i,
-  META_NUM_SFX_RE = /(?:_(?:en|am)|at|ms|sec|in|ts)$/i
+const META_SFX_RE = /(?:at|ms|sec|in|ts|status|state|kind|type|slug|key)$/i,
+  META_NUM_SFX_RE = /(?:at|ms|sec|in|ts)$/i
 export const isMetaKey = (k: string): boolean =>
   META_EXACT.has(k.toLowerCase()) || META_SFX_RE.test(k)
-const HTTP_ST_KEY_RE = /^(?:status|status_?code|code|estado|statut)$/i
+const HTTP_ST_KEY_RE = /^(?:status|status_?code|code|estado)$/i
 export const S_SUB = 1,
   S_URL = 2,
   S_TOK = 4,

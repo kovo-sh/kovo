@@ -1,6 +1,6 @@
 /**
  * C62 H1 (R3-05 `tenancy_canary`, pure / sync / fail-closed): mid-tier same-tenant peer isolation.
- *   - `peerTierOf` (DJ6-S3: moved to `support/tenant-boundary-relation.ts`, re-exported here): equal ranked roles below
+ *   - The peer tier gate `peerTierOf` lives in `support/tenant-boundary-relation.ts` (DJ6-S3): equal ranked roles below
  *     admin; a mid-tier pair must carry the EXACT same role name. Admin / owner and unranked roles are never peers.
  *   - {@link assessMidTierPeerWitness}: the monotone same-object denial witness every mid-tier peer (and every non-JSON
  *     peer baseline) needs: a pre-probe wire 403 of the prober on the probe's EXACT object (never a parent, sibling or
@@ -28,9 +28,6 @@ import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 
 type Ex = TenancyCanaryExchange
 const MISSING_PEER_WITNESS = 'missing_peer_isolation_denial_witness'
-
-/** DJ6-S3: the peer tier gate lives in the one tenant boundary relation module (re-exported for zero caller churn). */
-export { peerTierOf } from '../support/tenant-boundary-relation.ts'
 
 /** HTTP method effect rank (read < write < delete); any other method is unranked (`-1`, never a witness). */
 const EFFECT_RANK: Readonly<Record<string, number>> = {
