@@ -147,7 +147,7 @@ export function repairClaimLastHolder(stream: string, env: Env = process.env): n
  * Matched on inode alone: on btrfs the table's device differs from `stat`'s, and a foreign inode collision only reads
  * as "held" (the waiter keeps waiting: fail closed). An unreadable table is inconclusive, never "free".
  */
-function flockHeld(lockPath: string): InfraVerdict<boolean> {
+export function flockHeld(lockPath: string): InfraVerdict<boolean> {
   let ino: bigint
   try {
     ino = statSync(lockPath, { bigint: true }).ino
