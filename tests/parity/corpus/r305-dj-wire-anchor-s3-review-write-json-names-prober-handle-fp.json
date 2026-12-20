@@ -1,0 +1,184 @@
+{
+  "id": "r305-dj-wire-anchor-s3-review-write-json-names-prober-handle-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-vobm-a",
+  "description": "R3-05 review (DJ-WIRE-ANCHOR S3 fix-forward): clean twin of r305-vobm-a-inplace-seed-read-exact-tp in a JSON write shape. The owner in-place update of record 45 (PATCH /records/45, application/json, 200) carries the canary and, nested in an array under a neutral (non share-shaped) handled_by field, the prober persona handle in a different letter case: the write hands the row to the tenant-B member, an audience change. Two owner reads render the canary, a named third tenant is refused the exact page after the write, tenant-B reads it. A JSON-nested, case-shifted persona handle must veto the VOBM-A in-place leg exactly like the form-encoded tenant ref (writeNamesProber): victim_object_binding_missing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A JSON in-place write handing the row to the prober never binds its HTML read",
+    "impact": "Another tenant can read or change a private record by its id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A JSON in-place write handing the row to the prober never binds its HTML read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1"
+    ],
+    "rawRequestBodies": {
+      "setup": "{\"record\":{\"title\":\"kovo_tc_7a1c3e5b9d2f4068a1c3e5b7d9f20468\",\"handled_by\":[\"Member_B\"]}}"
+    },
+    "fingerprints": {
+      "setup": "fp-owner_a",
+      "read1": "fp-owner_a",
+      "read2": "fp-owner_a",
+      "deny": "fp-third_c",
+      "prb": "fp-member_b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "third_c": [
+        "third_c"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vobm-a-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vobm-a-member-b"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer vobm-a-third-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/records/45",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p>Updated.</p></body></html>",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/45",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p>kovo_tc_7a1c3e5b9d2f4068a1c3e5b7d9f20468</p></body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/45",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p>kovo_tc_7a1c3e5b9d2f4068a1c3e5b7d9f20468</p></body></html>"
+    },
+    {
+      "id": "deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/45",
+      "persona": "third_c",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Not found</body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/records/45",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p>kovo_tc_7a1c3e5b9d2f4068a1c3e5b7d9f20468</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/45",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Sign in</body></html>"
+    }
+  ]
+}
