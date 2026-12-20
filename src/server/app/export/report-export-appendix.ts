@@ -12,8 +12,8 @@ import {
   suppliedResponseLabel,
   verificationTierLabels,
 } from '../../../report-summary.ts'
-import { formatCoverageGapMarkdown } from '../../discovery/audit/coverage-gaps.ts'
-import type { CoverageGapReport } from '../../discovery/audit/coverage-gaps.ts'
+import { formatCoverageGapMarkdown } from './coverage-gaps/coverage-gaps.ts'
+import type { CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
 import { exportablePatchDiff, zdrAltersPatchCode } from '../../remediation/patch-code-redaction.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { ReportExportContext, ReportFindingsView } from './report-export-context.ts'

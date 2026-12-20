@@ -1,16 +1,16 @@
 /**
  * Risk ranking of the host-known GraphQL operation surface (briefing, unit dossiers, swarm work units).
  *
- * Structural only (no operation-name heuristics): a mutation bound to a white-box role-guard lead (`MissingRoleGuardLead`
+ * Structural only (no operation-name heuristics): a mutation bound to a white-box role-guard lead (`RouteHintedLead`
  * route hint) or a host role premise (`operationKey`) is privileged by guard evidence, so it ranks first and is tagged
  * `policyBound`: those are the credential / token / app-registration / role-granting writes a lower-privileged member,
  * another tenant, or an anonymous caller must not reach (`intra_tenant_rbac_bfla`, `identity_binding`,
  * `missing_authentication`). Other mutations follow, then reads. Ties stay in stable `mount, type, field` order.
  */
-import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
 import {
   parseGraphqlOperationSuffix,
   type GraphqlOperationAtMount,
+  type RouteHintedLead,
 } from './matrix-sweep-graphql-ops.ts'
 
 export interface RankedGraphqlOperation extends GraphqlOperationAtMount {
@@ -24,7 +24,7 @@ const opKey = (mount: string, type: string, field: string): string => `${mount}|
 
 /** `mount|type|field` keys of every op named by a role-guard lead route hint or a role-premise operation key. */
 function guardBoundKeys(
-  leads: readonly Pick<MissingRoleGuardLead, 'routeHint'>[],
+  leads: readonly RouteHintedLead[],
   premiseKeys: readonly string[],
 ): Set<string> {
   const out = new Set<string>()
@@ -42,7 +42,7 @@ function guardBoundKeys(
 /** Rank `ops`: guard-bound mutations, other mutations, guard-bound reads, other reads (stable within each band). */
 export function rankGraphqlOperations(
   ops: readonly GraphqlOperationAtMount[],
-  leads: readonly Pick<MissingRoleGuardLead, 'routeHint'>[],
+  leads: readonly RouteHintedLead[],
   premiseKeys: readonly string[],
 ): RankedGraphqlOperation[] {
   const bound = guardBoundKeys(leads, premiseKeys)

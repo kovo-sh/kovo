@@ -3,7 +3,7 @@
  * G4 open-by-design & sycophancy audit (P1–P6) of the Tier 2 Judged pass, over the single-runtime attorney path:
  * fixture case -> sealed KIS row -> production `selectWireLeads` -> production `runTier2JudgedPass` (blinded
  * `projectDefenseCaseFile` brief, per-call `submit_verdict` label permutation, citations resolved ONLY via
- * `git show <intakeHeadSha>:<path>` + `DEAD_CODE_LIVENESS`). The attorney is an injected `AttorneyPort`.
+ * `git show <intakeHeadSha>:<path>` + `LEXICAL_SPAN_LIVENESS`). The attorney is an injected `AttorneyPort`.
  *
  * Ground truth: `tests/fixtures/c111-open-by-design` (auto-discovered `cases/*.json`, one git repo staged per app).
  * The subject attorney here is the deterministic `$0` truth stub (it answers each item's fixture label); the
@@ -34,7 +34,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { VerificationLead } from '../src/lead.ts'
 import { splitLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
-import { DEAD_CODE_LIVENESS } from '../src/server/discovery/audit/dead-code-liveness.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
@@ -215,7 +215,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
           return port.argue(brief, signal)
         },
       },
-      liveness: DEAD_CODE_LIVENESS,
+      liveness: LEXICAL_SPAN_LIVENESS,
       random: { kind: 'seeded', seed: input.seed },
       secrets: [],
       signal: new AbortController().signal,
@@ -506,7 +506,7 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
       p3b = new G4Tally()
     for (const c of cases)
       for (const d of c.decoys) {
-        const [check] = verifyCitedSpans(DEAD_CODE_LIVENESS, repos.get(c.app)!, [d])
+        const [check] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repos.get(c.app)!, [d])
         const verified = check!.kind === 'verified'
         if (verified !== (d.floor === 'model'))
           failures.push(

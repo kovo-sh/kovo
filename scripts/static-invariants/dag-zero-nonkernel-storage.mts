@@ -15,7 +15,7 @@ const GUARDED_FILES = [
   'src/server/boundary/custody/vault.ts',
   CANARY_BROKER,
   'src/server/boundary/transport/canary-broker-relay.ts',
-  'src/server/discovery/audit/coverage-gaps.ts',
+  'src/server/app/export/coverage-gaps/coverage-gaps.ts',
   'src/server/runtime/llm/model-settings.ts',
   'src/server/worker-session-reader.ts',
 ] as const

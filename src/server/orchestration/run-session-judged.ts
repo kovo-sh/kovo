@@ -35,7 +35,7 @@ import {
   resolveProviderRuntimePolicy,
 } from '../provider-runtime-policy.ts'
 import { resolveSwarmContextBudget } from '../engine/swarm-worker.ts'
-import { DEAD_CODE_LIVENESS } from '../discovery/audit/dead-code-liveness.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
 import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
@@ -397,7 +397,7 @@ export function startTier2JudgedPass(
     record,
     attorney: binding.port,
     network: binding.network,
-    liveness: DEAD_CODE_LIVENESS,
+    liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'crypto' },
     secrets: session.secrets,
     signal,

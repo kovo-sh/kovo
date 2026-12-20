@@ -30,7 +30,7 @@ import {
   repoWalkPriority,
   type RepoSourceFile,
   type RepoSourceIndex,
-} from './data-access-obligations.ts'
+} from '../repo-walk.ts'
 
 /** Source extensions indexed (same set as the shared repo walk). */
 const SOURCE_EXTS: ReadonlySet<string> = new Set([

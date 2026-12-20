@@ -553,6 +553,27 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "split"
+    },
+    {
+      "from": "src/server/discovery/audit/coverage-gaps.ts",
+      "to": "src/server/app/export/coverage-gaps/coverage-gaps.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/discovery/audit/coverage-gaps-capped.ts",
+      "to": "src/server/app/export/coverage-gaps/coverage-gaps-capped.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/discovery/audit/coverage-gaps-operation.ts",
+      "to": "src/server/app/export/coverage-gaps/coverage-gaps-operation.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
     }
   ]
 }

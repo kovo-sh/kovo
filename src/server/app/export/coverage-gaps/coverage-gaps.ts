@@ -12,15 +12,15 @@ import {
   categoryToOwaspCoverageCategory,
   extractCoverageEvidenceMetadata,
   normalizeOriginForCoverage,
-} from '../../coverage-category.ts'
-import type { NamedSecret } from '../../redact.ts'
-import { routePatternForPath } from '../../core/scope/policy.ts'
-import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { erasedRoute, kernelRoute, matchesTemplate } from '../../core/url/route-shape.ts'
+} from '../../../coverage-category.ts'
+import type { NamedSecret } from '../../../redact.ts'
+import { routePatternForPath } from '../../../core/scope/policy.ts'
+import { splitOperationSuffix, withOperationSuffix } from '../../../protocol/operation-key.ts'
+import { erasedRoute, kernelRoute, matchesTemplate } from '../../../core/url/route-shape.ts'
 import { collectCappedOutGaps, createGapBuckets, formatRouteLabel, normalizeMethodAndRoute, scrub } from './coverage-gaps-capped.ts'
 import { exchangeOperationId, operationRoutePattern } from './coverage-gaps-operation.ts'
-import type { Store } from '../../store.ts'
-import type { RunCoverageTelemetry } from '../../storage/repos/run-telemetry-rows.ts'
+import type { Store } from '../../../store.ts'
+import type { RunCoverageTelemetry } from '../../../storage/repos/run-telemetry-rows.ts'
 
 export const coverageGapKinds = [
   'auth_failed',
@@ -72,12 +72,15 @@ export interface BuildCoverageGapOptions {
  * failure, cross-persona session state, and custody-confirmed unrecoverable session death. WAF: broker circuit-open
  * audits and target-throttle load events. OOB: canary relay stage faults.
  */
+// @syntactic-regex: host-emitted structured event-kind discriminants (closed internal enum), never message text
 const authGapEventKinds: ReadonlySet<string> = new Set([
   'persona.auth_failed',
   'broker.persona_scope_mismatch',
   'broker.persona_auth.degraded',
 ])
+// @syntactic-regex: host-emitted structured event-kind discriminants (closed internal enum), never message text
 const wafGapEventKinds: ReadonlySet<string> = new Set(['broker.circuit_open', 'broker.target_throttled'])
+// @syntactic-regex: host-emitted structured event-kind discriminants (closed internal enum), never message text
 const oobGapEventKinds: ReadonlySet<string> = new Set(['canary.stage_degraded'])
 
 type RunEvent = RunCoverageTelemetry['events'][number]

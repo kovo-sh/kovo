@@ -1,6 +1,6 @@
 /**
  * Run-scoped telemetry row reads, exposed on the `Store` facade as `store.runTelemetryRows`:
- * the persisted run telemetry `discovery/audit/coverage-gaps.ts` classifies, and the assignment /
+ * the persisted run telemetry `app/export/coverage-gaps/coverage-gaps.ts` classifies, and the assignment /
  * evidence rows `worker-session-reader.ts` renders into a worker transcript.
  */
 import { asc, eq } from 'drizzle-orm'

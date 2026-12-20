@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { parseGraphqlSdlOperations } from '../src/server/discovery/audit/data-access-obligations.ts'
+import { parseGraphqlSdlOperations } from '../src/server/discovery/route-ir/graphql-sdl.ts'
 
 const fields = (sdl: string, root: 'Query' | 'Mutation'): string[] =>
   parseGraphqlSdlOperations(sdl, 'schema.graphql')
