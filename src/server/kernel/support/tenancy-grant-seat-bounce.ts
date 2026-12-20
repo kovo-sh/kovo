@@ -12,9 +12,11 @@
  */
 import { authSinkPathKind } from '../../core/http/next-flight.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
+import { KERNEL_JSON_WALK_MAX_DEPTH } from './bounded-json-walk.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
 import {
@@ -25,13 +27,17 @@ import {
   idSeg,
   idValue,
   type Leaves,
+  keysOf,
   linked,
   mailbox,
+  percentDecode,
   proberOwnOf,
   requestJsonOf,
   requestLeaves,
   type ScopeCtx,
+  type ScopeCustody,
   segsOf,
+  type Side,
   sideOf,
 } from './tenancy-grant-scope-helpers.ts'
 import {
@@ -250,13 +256,11 @@ export function freshSeat(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   // principal id in a share / delegate field) may seat the prober beside the fresh login. An owner-tenant hop is never
   // prober-like, so `ctx.proberSide` never holds its own leaves; a third tenant IS folded in, so its side drops `g` alone.
   // A cut side links everything (fail closed).
-  const proberSide = own
-    ? ctx.proberSide
-    : sideOf([...ctx.proof, ...ctx.proberLike.filter(y => y !== g)], ctx.cv, [ctx.prober])
-  if (
-    [...r].some(v => allDigits(v) && (proberSide.leaves.truncated || proberSide.leaves.vals.has(v)))
-  )
-    return false
+  // c60-0a3c5e5a90: the shared prober-id sighting covers the unparsed (key / non-JSON text) and JSON URL planes too.
+  const exs = [...ctx.proof, ...(own ? ctx.proberLike : ctx.proberLike.filter(y => y !== g))]
+  const proberSide = own ? ctx.proberSide : sideOf(exs, ctx.cv, [ctx.prober])
+  const sighted = proberIdSighting(proberSide, exs, ctx.cv)
+  if ([...r].some(v => allDigits(v) && sighted(v))) return false
   const mineOf = proberOwnOf(ctx.probe),
     mine = [ctx.probe, ...ctx.proberLike].filter(
       x => mineOf(x) || normStr(x.actorTenant) === ctx.proberTenant,
@@ -294,6 +298,102 @@ export function freshSeat(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
           linked(sideOf([x], ctx.cv), v),
     )
   })
+}
+
+/**
+ * c60-0a3c5e5a90: did the prober side (`side`, read from `exs`) see id `id` on ANY plane? Shared by `freshSeat` and the
+ * nested grant-object read linkage, so no caller matches whole parsed scalar leaves alone. Three planes:
+ *   1. a WHOLE parsed scalar leaf (path segment / JSON / query / form value) of `side`;
+ *   2. the raw text the side never parses into scalars (pmr-8f2580029e5e): every query key, every request / response
+ *      JSON object key, a non-JSON request body, a non-JSON or duplicate-key response (raw and percent-decoded), matched
+ *      by bounded text;
+ *   3. a JSON string that is a URL (an absolute `http(s):` URL or a whitespace-free root-relative path): a whole
+ *      percent-decoded path segment, a bounded query key, or a whole query value. Prose (`joined 4 days ago`) and
+ *      timestamps carry neither a scheme nor a leading `/`, so a digit inside them never links.
+ * A cut side or a JSON value too deep to enumerate sights every id (fail closed).
+ */
+export function proberIdSighting(
+  side: Side,
+  exs: readonly OracleExchangeLike[],
+  cv: ScopeCustody,
+): (id: string) => boolean {
+  const texts = unparsedTexts(exs, cv),
+    urls = texts === null ? null : jsonUrlPlanes(exs, cv)
+  if (side.leaves.truncated || texts === null || urls === null) return () => true
+  return id =>
+    side.leaves.vals.has(id) ||
+    texts.some(t => boundedContains(t, id)) ||
+    urls.vals.has(id) ||
+    urls.keys.some(k => boundedContains(k, id))
+}
+
+/**
+ * pmr-8f2580029e5e: the raw text `sideOf` holds but never parses into whole scalar leaves: every query / form key, every
+ * request / response JSON object key, a non-JSON request body, and a non-JSON or duplicate-key response (raw and
+ * percent-decoded). `null` when a JSON key walk is too deep to enumerate (the caller links everything: fail closed).
+ */
+function unparsedTexts(exs: readonly OracleExchangeLike[], cv: ScopeCustody): string[] | null {
+  const out: string[] = []
+  for (const ex of exs) {
+    const body = cv.request(ex),
+      response = cv.response(ex)
+    for (const [k] of cv.query(ex) ?? []) out.push(k)
+    const json = body.kind === 'wire' ? body.json : undefined
+    for (const node of [json, ex.responseJson])
+      if (node !== undefined && keysOf(node, out) === null) return null
+    const raw = [body.kind === 'wire' && json === undefined ? body.text : '']
+    // R3-05 review: a duplicate-key / invalid response shadows raw values its parsed `responseJson` never holds.
+    if (
+      ex.responseJson === undefined ||
+      (response && parseWireJsonText(response).kind !== 'unique')
+    )
+      raw.push(response ?? '')
+    for (const t of raw) if (t) out.push(t, percentDecode(t))
+  }
+  return out
+}
+
+/** Whole-segment / whole-value (`vals`) and bounded-text (`keys`) ids of URL-shaped JSON strings. */
+interface UrlPlanes {
+  readonly vals: Set<string>
+  readonly keys: string[]
+}
+/** Every string of a decoded JSON value; `false` when deeper than the kernel JSON walk depth (fail closed). */
+function jsonStringsOf(node: unknown, out: string[], d = 0): boolean {
+  if (typeof node === 'string') {
+    out.push(node)
+    return true
+  }
+  if (!node || typeof node !== 'object') return true
+  if (d > KERNEL_JSON_WALK_MAX_DEPTH) return false
+  return Object.values(node as Record<string, unknown>).every(v => jsonStringsOf(v, out, d + 1))
+}
+const absoluteHttp = (s: string): boolean => {
+  const l = s.slice(0, 8).toLowerCase()
+  return l.startsWith('http://') || l.startsWith('https://')
+}
+/** A whitespace-free root-relative path (`/api/v1/roles/4`). */
+const rootRelative = (s: string): boolean => s.startsWith('/') && [...s].every(c => c.trim() === c)
+/** The URL planes of every request / response JSON string; `null` when a JSON value is too deep (fail closed). */
+function jsonUrlPlanes(exs: readonly OracleExchangeLike[], cv: ScopeCustody): UrlPlanes | null {
+  const planes: UrlPlanes = { vals: new Set(), keys: [] }
+  for (const ex of exs) {
+    const body = cv.request(ex),
+      strs: string[] = []
+    for (const node of [body.kind === 'wire' ? body.json : undefined, ex.responseJson])
+      if (!jsonStringsOf(node, strs)) return null
+    for (const s of strs) {
+      if (!absoluteHttp(s) && !rootRelative(s)) continue
+      const u = URL.parse(s, 'http://a.invalid')
+      if (u === null) continue
+      for (const seg of percentDecode(u.pathname).split('/')) if (seg) planes.vals.add(normStr(seg))
+      for (const [k, v] of u.searchParams) {
+        planes.keys.push(k)
+        if (v) planes.vals.add(normStr(v))
+      }
+    }
+  }
+  return planes
 }
 
 /** DJ-RG S1: a run-wide grant hop that seats nobody the prober could be (a session-less bounce or a fresh seat). */

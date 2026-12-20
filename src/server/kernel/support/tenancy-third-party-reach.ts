@@ -29,7 +29,6 @@ import {
   CANON_SEG_RE,
   headerTokens,
   idValue,
-  keysOf,
   type Leaves,
   linked,
   opaqueRequest,
@@ -49,7 +48,7 @@ import {
   safeReadGrantVerb,
 } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
-import { freshSeat } from './tenancy-grant-seat-bounce.ts'
+import { freshSeat, proberIdSighting } from './tenancy-grant-seat-bounce.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
 
 /** Route token delimiters (`?` / `#` too, so the fact-graph path scan below never stops before the last token). */
@@ -487,43 +486,14 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   // `ctx.proberSide` reads exactly `ctx.proof` + `ctx.proberLike`; a third tenant's side drops `g` alone.
   const exs = [...ctx.proof, ...(third ? ctx.proberLike.filter(y => run.has(y)) : ctx.proberLike)]
   const proberSide = third ? sideOf(exs, ctx.cv, [ctx.prober]) : ctx.proberSide
-  const texts = unparsedTexts(exs, ctx.cv)
-  if (texts === null) return true
-  // DJ-RG S1: a short decimal route id links as a WHOLE parsed scalar (path segment / JSON / query / form value), never
-  // a digit inside a JSON string's prose or timestamp. Evidence the sides never parse into scalars (a query / form /
-  // JSON KEY, a non-JSON body or response) still links by bounded text (pmr-8f2580029e5e); a cut side links everything.
-  const leaf = (side: Side, v: string): boolean => side.leaves.truncated || side.leaves.vals.has(v)
+  // DJ-RG S1: a short decimal route id links as a WHOLE parsed scalar, never a digit inside a JSON string's prose or
+  // timestamp; the shared prober-id sighting (c60-0a3c5e5a90) also links unparsed keys / non-JSON text
+  // (pmr-8f2580029e5e) and whole segments / query parts of JSON URL strings. A cut side links everything.
+  const sighted = proberIdSighting(proberSide, exs, ctx.cv),
+    proof = ctx.proofSide.leaves
   return segsOf(g.path).some(
-    s =>
-      allDigits(s) &&
-      (leaf(ctx.proofSide, s) || leaf(proberSide, s) || texts.some(t => boundedContains(t, s))),
+    s => allDigits(s) && (proof.truncated || proof.vals.has(s) || sighted(s)),
   )
-}
-
-/**
- * pmr-8f2580029e5e: the raw text `sideOf` holds but never parses into whole scalar leaves: every query / form key, every
- * request / response JSON object key, a non-JSON request body, and a non-JSON or duplicate-key response (raw and
- * percent-decoded). `null` when a JSON key walk is too deep to enumerate (the caller links everything: fail closed).
- */
-function unparsedTexts(exs: readonly OracleExchangeLike[], cv: ScopeCustody): string[] | null {
-  const out: string[] = []
-  for (const ex of exs) {
-    const body = cv.request(ex),
-      response = cv.response(ex)
-    for (const [k] of cv.query(ex) ?? []) out.push(k)
-    const json = body.kind === 'wire' ? body.json : undefined
-    for (const node of [json, ex.responseJson])
-      if (node !== undefined && keysOf(node, out) === null) return null
-    const raw = [body.kind === 'wire' && json === undefined ? body.text : '']
-    // R3-05 review: a duplicate-key / invalid response shadows raw values its parsed `responseJson` never holds.
-    if (
-      ex.responseJson === undefined ||
-      (response && parseWireJsonText(response).kind !== 'unique')
-    )
-      raw.push(response ?? '')
-    for (const t of raw) if (t) out.push(t, percentDecode(t))
-  }
-  return out
 }
 
 /**
