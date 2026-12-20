@@ -38,7 +38,12 @@ import { runEngineArgvTail, type EngineArgvTail } from './container-engine-runne
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { resolveAdminDbConnection } from './lab-db-anchor.ts'
 import { composeProjectLabels } from './lab-db-plant-startup.ts'
-import { createLogLineStream, serverLineSanitize, type LogLineSanitize } from './log-sanitizer.ts'
+import {
+  createLogLineStream,
+  serverLineSanitize,
+  sqlLineSanitize,
+  type LogLineSanitize,
+} from './log-sanitizer.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export type { TargetLogReaderPort }
@@ -559,13 +564,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       const log = armed.get(conn.container)!
       const read =
         log.kind === 'postgres'
-          ? await containerLines(
-              conn.container,
-              tail,
-              'sql',
-              line => sanitizer!.sanitizeSqlStatement(line),
-              signal,
-            )
+          ? await containerLines(conn.container, tail, 'sql', sqlLineSanitize(sanitizer!), signal)
           : await readMysql(log, tail, signal)
       lines.push(...read.lines.filter(l => l.ns >= log.armedAtNs))
       truncated ||= read.truncated

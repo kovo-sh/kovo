@@ -26,6 +26,7 @@ import {
   maskSqlLiterals,
   redactedLogTail,
   serverLineSanitize,
+  sqlLineSanitize,
   type TargetLogSecretSources,
 } from '../src/server/runtime/lab/log-sanitizer.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -157,10 +158,10 @@ describe('(a) log-only sanitizer: registered secrets never survive in any spelli
   it('a newline-aligned tail cut through a secret never yields its suffix', () => {
     const raw = `header ${PASSWORD}\nmiddle line\nnewest line`
     const cut = Buffer.byteLength('middle line\nnewest line', 'utf8') + 6
-    const tail = redactedLogTail(raw, cut, sanitizer, line => line)
+    const tail = redactedLogTail(raw, cut, sanitizer, serverLineSanitize)
     assert.equal(tail.truncated, true)
     assert.equal(tail.text, 'middle line\nnewest line')
-    const whole = redactedLogTail(raw, 4_096, sanitizer, line => line)
+    const whole = redactedLogTail(raw, 4_096, sanitizer, serverLineSanitize)
     assert.equal(whole.truncated, false)
     assert.match(whole.text, /^header \S+\nmiddle line\nnewest line$/)
     assertNoSecretBytes(whole.text, [PASSWORD])
@@ -213,6 +214,74 @@ describe('(b) SQL literal tokenizer masks values and keeps the statement shape',
     )
     assert.ok(!out.includes(CANARY) && !out.includes(CSRF), out)
     assert.match(out, /^SELECT \* FROM t WHERE owner_ref = \? -- /)
+  })
+})
+
+describe('(b2) a SQL literal spanning a physical line break stays masked on every line', () => {
+  const sanitizer = createTargetLogSanitizer(sources())
+  const streamed = (raw: string): string[] => {
+    const stream = createLogLineStream(sqlLineSanitize(sanitizer), { headTruncated: false })
+    return [...stream.push(Buffer.from(raw, 'utf8')), ...stream.end(false)]
+  }
+
+  it('quoted, E-escaped and dollar-quoted continuations are masked; text after the close survives', () => {
+    const raw = [
+      `LOG:  statement: INSERT INTO notes (owner, body) VALUES ('${PRINCIPAL_B_EMAIL}', 'first`,
+      `${CANARY} middle`,
+      `seed-value-alpha') RETURNING id`,
+      "LOG:  statement: SELECT E'it\\'s",
+      "seed-value-beta\\' tail' AS x",
+      'LOG:  statement: DO $fn$ BEGIN',
+      'seed-value-gamma; END $fn$ LANGUAGE plpgsql',
+      'LOG:  statement: SELECT 1',
+    ].join('\n')
+    const out = streamed(raw)
+    assert.deepEqual(out, [
+      'LOG:  statement: INSERT INTO notes (owner, body) VALUES (?, ?',
+      '?',
+      '?) RETURNING id',
+      'LOG:  statement: SELECT ?',
+      '? AS x',
+      'LOG:  statement: DO ?',
+      '? LANGUAGE plpgsql',
+      'LOG:  statement: SELECT 1',
+    ])
+    for (const v of [
+      PRINCIPAL_B_EMAIL,
+      CANARY,
+      'seed-value-alpha',
+      'seed-value-beta',
+      'seed-value-gamma',
+    ])
+      assert.ok(!out.join('\n').includes(v), v)
+  })
+
+  it('the lab sidecar boot tail carries literal state across lines (negative control: plain lines unchanged)', () => {
+    const raw =
+      "ERROR:  bad row\nSTATEMENT:  UPDATE t SET v = 'line one\nseed-value-delta' WHERE id = 7\nready"
+    const tail = redactedLogTail(raw, 4_096, sanitizer, sqlLineSanitize)
+    assert.equal(
+      tail.text,
+      'ERROR:  bad row\nSTATEMENT:  UPDATE t SET v = ?\n? WHERE id = 7\nready',
+    )
+  })
+
+  it('a clipped line loses the literal state, so every later line masks whole (fail closed)', () => {
+    const stream = createLogLineStream(sqlLineSanitize(sanitizer), { headTruncated: false })
+    const out = [
+      ...stream.push(Buffer.from(`SELECT 1 /* ${'x'.repeat(16_400)}`, 'utf8')),
+      ...stream.push(Buffer.from(" */, 'unread open\nseed-value-epsilon') AS y\nSELECT 2", 'utf8')),
+      ...stream.end(false),
+    ]
+    assert.equal(out.length, 3)
+    assert.deepEqual(out.slice(1), ['?', '?'])
+    assert.ok(!out.join('\n').includes('seed-value-epsilon'))
+  })
+
+  it('each stream starts with fresh literal state', () => {
+    const sanitize = sqlLineSanitize(sanitizer)
+    assert.equal(sanitize("SELECT 'open", false), 'SELECT ?')
+    assert.equal(sqlLineSanitize(sanitizer)('SELECT 3', false), 'SELECT 3')
   })
 })
 
