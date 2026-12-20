@@ -874,7 +874,11 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
     })
     assert.equal(wrote.confirmed, true)
     // A served join of the row is another operation on it (a grant), never the run's own re-probe.
-    const joined = settle({ ...flipped, planted: true, prior: [wire(ACTOR, 'POST', `${TARGET}/join`, 200)] })
+    const joined = settle({
+      ...flipped,
+      planted: true,
+      prior: [wire(ACTOR, 'POST', `${TARGET}/join`, 200)],
+    })
     assert.equal(joined.confirmed, false)
     assert.equal(miss(joined).reason, 'db_row_diff_actor_prior_write')
   })
@@ -969,7 +973,8 @@ describe('DJ-DBDIFF P0: an earlier served actor write vetoes the bracket (follow
   const flipped = { target: { s2: FLIPPED, s3: FLIPPED } } as const
   const GONE = { target: { s2: 'absent', s3: 'absent' } } as const
   /** A self-enroll write naming neither the judged row, its owner, nor the owner tenant. */
-  const join = (status: number): Raw => wire(ACTOR, 'POST', '/api/relations/join', status, { kind: 'member' })
+  const join = (status: number): Raw =>
+    wire(ACTOR, 'POST', '/api/relations/join', status, { kind: 'member' })
   const priorWrite = (r: ReturnType<typeof settle>): void => {
     assert.equal(r.confirmed, false)
     assert.equal(r.ok || r.rejectCode, 'causal_boundary_uncontrolled')
@@ -1006,8 +1011,14 @@ describe('DJ-DBDIFF P0: an earlier served actor write vetoes the bracket (follow
 
   test('paired TP: a refused write, a safe read, a credential-free login and a later write never veto', () => {
     assert.equal(vulnerable({ ...flipped, prior: [join(403)] }).confirmed, true)
-    assert.equal(vulnerable({ ...flipped, prior: [wire(ACTOR, 'GET', OWN_TARGET, 200)] }).confirmed, true)
-    assert.equal(vulnerable({ ...flipped, prior: [wire(null, 'POST', '/api/session', 200, {})] }).confirmed, true)
+    assert.equal(
+      vulnerable({ ...flipped, prior: [wire(ACTOR, 'GET', OWN_TARGET, 200)] }).confirmed,
+      true,
+    )
+    assert.equal(
+      vulnerable({ ...flipped, prior: [wire(null, 'POST', '/api/session', 200, {})] }).confirmed,
+      true,
+    )
     const later = vulnerable({
       ...flipped,
       timeline: probe => [...DEFAULT_TIMELINE(probe), ex('later', join(200))],

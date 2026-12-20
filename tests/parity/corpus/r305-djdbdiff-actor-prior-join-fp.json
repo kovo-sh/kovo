@@ -5,7 +5,8 @@
   "description": "DJ-DBDIFF P0 rejecting twin (actor follow / join / self-enroll): earlier in the run the member sends a served self-enroll write (POST /api/relations/join, 200) whose request and response name neither the owner record, its owner, nor the owner tenant, so no wire reach of the record exists. The member then writes the owner record (authorized by the join) and a third-tenant replay is refused. An earlier served unrefused actor write that is not the stage's sound own-row calibration may have granted the record, so the bracket never confirms (db_row_diff_actor_prior_write, causal_boundary_uncontrolled).",
   "covers": {
     "files": [
-      "src/server/kernel/causal/db-row-diff-stage.ts"
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
     ],
     "classes": [
       "idor",
