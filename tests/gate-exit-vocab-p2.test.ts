@@ -15,7 +15,16 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -86,11 +95,15 @@ test('static checks: a ratchet baseline deleted on the branch is a FAIL verdict 
   sh(repo, 'rm', '-q', BASELINE_REL_PATH)
   sh(repo, 'commit', '-q', '-m', 'drop the ratchet')
 
-  const r = spawnSync(NODE, ['--preserve-symlinks', '--preserve-symlinks-main', join(repo, entry)], {
-    cwd: repo,
-    env: { ...gitEnv, KOVO_GATE_BASE_REF: 'main' },
-    encoding: 'utf8',
-  })
+  const r = spawnSync(
+    NODE,
+    ['--preserve-symlinks', '--preserve-symlinks-main', join(repo, entry)],
+    {
+      cwd: repo,
+      env: { ...gitEnv, KOVO_GATE_BASE_REF: 'main' },
+      encoding: 'utf8',
+    },
+  )
   assert.equal(r.status, 1, `${r.stdout}${r.stderr}`)
   assert.match(r.stderr, /was deleted on this branch; the ratchet cannot be removed/)
   // run-static-checks' per-check grading: a conclusive FAIL, not exit 2's INCONCLUSIVE.
@@ -122,7 +135,10 @@ sh(deliverRepo, 'add', '-A')
 sh(deliverRepo, 'commit', '-q', '-m', 'feat')
 const state = join(root, 'deliver-state')
 mkdirSync(state)
-writeFileSync(join(state, 'compute-pool.json'), JSON.stringify({ nodes: [{ name: 'local', disabled: true }, 'kovo-test-nohost-1'] }))
+writeFileSync(
+  join(state, 'compute-pool.json'),
+  JSON.stringify({ nodes: [{ name: 'local', disabled: true }, 'kovo-test-nohost-1'] }),
+)
 const promptFile = join(root, 'brief.md')
 const proof = { id: 'proof', cmd: [NODE, '-e', 'require("fs").statSync("src/b.ts")'] }
 writeFileSync(
@@ -131,7 +147,13 @@ writeFileSync(
 )
 
 /** The gate with the heavy placement answering `place(argv, cwd, runLocal)` (local parked: every run offloads). */
-function deliver(place: (argv: readonly string[], cwd: string, runLocal: (a: readonly string[], cwd: string) => RunResult) => RunResult) {
+function deliver(
+  place: (
+    argv: readonly string[],
+    cwd: string,
+    runLocal: (a: readonly string[], cwd: string) => RunResult,
+  ) => RunResult,
+) {
   const lines: string[] = []
   const env = {
     ...gitEnv,
@@ -164,19 +186,30 @@ test('deliverable gate: only the checker exit-1 verdict fails the branch; host f
     return runLocal(argv, cwd)
   })
   assert.equal(red.verdict.ok, false)
-  assert.equal(!red.verdict.ok && red.verdict.detail, 'deliverable-check-failed', JSON.stringify(red))
+  assert.equal(
+    !red.verdict.ok && red.verdict.detail,
+    'deliverable-check-failed',
+    JSON.stringify(red),
+  )
   assert.match(red.log, /DELIVERABLE_CHECK_FAILED job=feat branch=agents\/feat exit=1 /)
 
   const faults: [string, RunResult][] = [
     ['offload host fault', { status: 75, stdout: '', stderr: 'remote-exec: node unreachable' }],
     ['unplaced / timed out', { status: null, stdout: '', stderr: 'deliverable-exit-cmd not run' }],
-    ['checker usage', { status: 2, stdout: '', stderr: 'Usage: node scripts/check-cutover-manifest.mts' }],
+    [
+      'checker usage',
+      { status: 2, stdout: '', stderr: 'Usage: node scripts/check-cutover-manifest.mts' },
+    ],
     ['killed', { status: 137, stdout: '', stderr: '' }],
   ]
   for (const [name, run] of faults) {
     const r = deliver(() => run)
     assert.equal(r.verdict.ok, false, `${name}: a fault never passes`)
-    assert.equal(!r.verdict.ok && r.verdict.detail, 'deliverable-check-infra-fault', `${name}: ${JSON.stringify(r)}`)
+    assert.equal(
+      !r.verdict.ok && r.verdict.detail,
+      'deliverable-check-infra-fault',
+      `${name}: ${JSON.stringify(r)}`,
+    )
     assert.match(r.log, /DELIVERABLE_CHECK_INFRA_FAULT job=feat branch=agents\/feat /, name)
     assert.doesNotMatch(r.log, /DELIVERABLE_CHECK_FAILED/, name)
   }
@@ -184,13 +217,23 @@ test('deliverable gate: only the checker exit-1 verdict fails the branch; host f
 
 // ---- R3-05 post-review kernel gates ---------------------------------------------------------------------------
 test('kernel gates: check-kernel-review exit 1 is a red gate; exits 2 / 3 are faults (kernel-check-fault)', () => {
-  const cmd = [NODE, 'scripts/check-kernel-review.ts', '--fail-on-pending', '--base', 'main', '--range-only']
+  const cmd = [
+    NODE,
+    'scripts/check-kernel-review.ts',
+    '--fail-on-pending',
+    '--base',
+    'main',
+    '--range-only',
+  ]
   assert.equal(kernelGateFailure(cmd, { status: 0, stdout: 'PASS', stderr: '' }, 'PASS'), null)
   assert.match(
     kernelGateFailure(cmd, { status: 1, stdout: '', stderr: 'pending' }, 'pending') ?? '',
     /--range-only exit=1: pending/,
   )
-  assert.match(kernelGateFailure(cmd, { status: null, stdout: '', stderr: '' }, 'x') ?? '', /exit=signal/)
+  assert.match(
+    kernelGateFailure(cmd, { status: null, stdout: '', stderr: '' }, 'x') ?? '',
+    /exit=signal/,
+  )
 
   // Real process: the real gate's usage exit (2) is a declared fault, never a red gate.
   const usage = spawnSync(NODE, [join(ROOT, 'scripts/check-kernel-review.ts'), '--no-such-flag'], {
@@ -219,5 +262,12 @@ test('kernel gates: check-kernel-review exit 1 is a red gate; exits 2 / 3 are fa
     { ok: false, detail: 'kernel-check-fault' },
   )
   assert.match(said.join('\n'), /KERNEL_CHECK_FAULT job=s1 .*infra fault, not a verdict/)
-  assert.equal(settleKernelCheckFault(() => 'red', 's1', () => {}), 'red')
+  assert.equal(
+    settleKernelCheckFault(
+      () => 'red',
+      's1',
+      () => {},
+    ),
+    'red',
+  )
 })

@@ -217,7 +217,9 @@ async function runCliFailingClosed(argv: readonly string[]): Promise<number> {
   try {
     return await runCli(argv)
   } catch (e) {
-    process.stderr.write(`${TAG} CHECKER_THREW ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`)
+    process.stderr.write(
+      `${TAG} CHECKER_THREW ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`,
+    )
     return CUTOVER_MANIFEST_SETUP_EXIT
   }
 }
