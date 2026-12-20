@@ -125,7 +125,8 @@ function childTargets(
 
 /**
  * Wave-1 targets of every resolved identity: one per holder (personas of one declared tenant sharing an identity row
- * plant it once; a row shared across tenants or by tenant-less personas refuses every holder `identity_shared`, pushed
+ * plant it once; a row shared across tenants or by tenant-less personas refuses every holder `identity_shared`
+ * (`cross_tenant_holder_shared`, naming the row's table), pushed
  * onto `identityRefusals`), then one per proven tenant-root row for every admitted persona of that root.
  */
 export function anchorTargets(
@@ -146,7 +147,9 @@ export function anchorTargets(
   for (const { identity, personas: group } of holders.values()) {
     const tenant = group[0]!.tenant
     if (group.length > 1 && (tenant === null || group.some(p => p.tenant !== tenant))) {
-      for (const p of group) identityRefusals.push({ persona: p.handle, reason: 'identity_shared' })
+      const shared = { kind: 'cross_tenant_holder_shared', table: identity.table } as const
+      for (const p of group)
+        identityRefusals.push({ persona: p.handle, reason: 'identity_shared', shared })
       continue
     }
     const anchor = { row: identity, skip: new Set<string>(), attested, visited: new Set<string>() }

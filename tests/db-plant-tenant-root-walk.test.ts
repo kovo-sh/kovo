@@ -193,7 +193,13 @@ describe('fail closed', () => {
       [3, 3],
     ])
     const { file, outcome, report } = await plant(schema, [ANNA_A, BERND_B, carla])
-    assert.deepEqual(report.identityRefusals, [{ persona: 'anna', reason: 'identity_shared' }])
+    assert.deepEqual(report.identityRefusals, [
+      {
+        persona: 'anna',
+        reason: 'identity_shared',
+        shared: { kind: 'multi_tenant_root_shared', rootTable: 'mandanten' },
+      },
+    ])
     assert.equal(outcome.plantedRowsByPersona.has('anna'), false)
     assert.ok(!report.rows.some(r => r.ownerPersona === 'anna'))
     assert.deepEqual(
