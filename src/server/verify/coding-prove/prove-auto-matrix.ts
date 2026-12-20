@@ -202,9 +202,17 @@ function readbackEligibility(
  * either side never orders the pair; a tenant-scoped admin / owner of another tenant is no global authority, so a
  * sibling tenant's cross-tenant read stays a probe (the persona model attests no parent-tenant link).
  */
-export function holdsGlobalAuthorityOver(owner: CodingProvePersonaInfo, p: CodingProvePersonaInfo): boolean {
+export function holdsGlobalAuthorityOver(
+  owner: CodingProvePersonaInfo,
+  p: CodingProvePersonaInfo,
+): boolean {
   const [ownerRank, proberRank] = [declaredPersonaRank(owner), declaredPersonaRank(p)]
-  return ownerRank !== null && proberRank !== null && proberRank > ownerRank && proberRank > TENANT_OWNER_RANK
+  return (
+    ownerRank !== null &&
+    proberRank !== null &&
+    proberRank > ownerRank &&
+    proberRank > TENANT_OWNER_RANK
+  )
 }
 
 /**
