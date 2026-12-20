@@ -237,7 +237,8 @@ function svgScriptBody(html: string, from: number): { body: string; end: number 
  * script-data bodies with the script escape states) plus the tree-construction state it lacks: inert `<template>`
  * subtrees, `<plaintext>`, and `<svg>` / `<math>` foreign content (breakout tags, HTML integration points). The tokenizer
  * runs no tree builder, so wherever foreign content tokenizes differently the scan stops (fail closed: no later tag is
- * ever read): a foreign CDATA section the tokenizer cut early, a `<math><script>` whose body hides markup, and an
+ * ever read): a CDATA section under any open `<svg>` / `<math>` (HTML integration points included) that the tokenizer
+ * cut early, a `<math><script>` whose body hides markup, and an
  * `<svg><script>` that is self-closing, unterminated, or whose data-state body ({@link svgScriptBody}) ends anywhere but
  * the canonical raw-text extent. An unclosed HTML `<script>` and EOF inside a tag also stop the scan.
  */
@@ -251,9 +252,12 @@ function scanHtmlStartTags(html: string): HtmlStartTag[] {
   for (const token of htmlDomTokens(html).tokens) {
     if (token.kind === 'text') continue
     if (token.kind === 'comment') {
+      // The tokenizer opens a CDATA section whenever the adjusted current node is foreign. An HTML integration point
+      // (`foreignObject`, `mi`, ...) is itself a foreign element, and untracked HTML children may or may not sit above
+      // it, so any open foreign ancestor counts: a CDATA the canonical tokenizer cut early stops the scan.
       const span = html.slice(token.start, token.end)
-      if (currentNs() !== 'html' && span.startsWith('<![CDATA[') && !span.endsWith(']]>'))
-        return tags
+      const underForeign = nsStack.some(e => e.ns !== 'html')
+      if (underForeign && span.startsWith('<![CDATA[') && !span.endsWith(']]>')) return tags
       continue
     }
     if (token.kind === 'endTag') {

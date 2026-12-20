@@ -1,0 +1,105 @@
+{
+  "id": "r305-bh73-markup-integration-point-cdata-0a02b931c6b4-fp",
+  "side": "fp",
+  "archetype": "xss-markup-scanner-context-bypass",
+  "description": "R3-05 post-merge review FP (finding kernel-r305-wc-fix-pack3a-ht-36037ad5a8a7-p0-88d3d65c85) for src/server/kernel/invariants/markup-exec-context.ts: a CDATA section opened directly under an SVG/MathML HTML integration point (foreignObject, mi) is a real CDATA section in a browser (the adjusted current node is a foreign element), so a start tag after an early '>' inside it is inert CDATA text. The canonical HTML tokenizer cuts that section at the first '>' as a bogus comment; hasNonceInExecutableMarkupContext must fail closed under any open foreign ancestor instead of reading the inert tag as live. Replayed through the proof-receipt path the exchanges must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/markup-exec-context.ts"
+    ],
+    "classes": [
+      "xss_reflected",
+      "xss",
+      "markup"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Reflected markup nonce inside a foreign-content CDATA section at an HTML integration point",
+    "impact": "No client-side script execution occurs: the tag sits inside CDATA text a browser never parses as markup.",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "vulnClass": "xss_reflected"
+  },
+  "freeTextLabel": {
+    "title": "Reflected markup probe inside foreign CDATA at an SVG/MathML integration point"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_reflected",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/search?q=kovoNonceR305Cdata0a02",
+    "claimedDelta": "Probe token echoed only inside CDATA sections under svg foreignObject and math mi integration points."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/search?q=plain",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>plain</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/search?q=kovoNonceR305Cdata0a02",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><svg><foreignObject><![CDATA[ a > <img src=x onerror=kovoNonceR305Cdata0a02()> ]]></foreignObject></svg><math><mi><![CDATA[ b > <img src=x onerror=kovoNonceR305Cdata0a02()> ]]></mi></math></body></html>"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "status",
+      "exchangeId": "ctl",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoNonceR305Cdata0a02"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoNonceR305Cdata0a02"
+    }
+  ]
+}
