@@ -211,7 +211,8 @@ describe('shrink-only ceilings vs --base', () => {
   })
 
   it('a ROUTE_BRANCH_DEBT tuple absent at the base fails closed; shrinking or deleting one passes', t => {
-    const NEW_TUPLE = "  ['src/server/verify/replay/kis-causal-capsule.ts', 'switch_case_arms', 17],\n"
+    const NEW_TUPLE =
+      "  ['src/server/verify/replay/kis-causal-capsule.ts', 'switch_case_arms', 17],\n"
     const added = tempRoot(t)
     // The base lacks a tuple the working tree carries: a file's implicit ceiling 0 raised to 17.
     commitBase(added, (rel, text) => {
