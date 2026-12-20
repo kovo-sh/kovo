@@ -6,8 +6,9 @@
  * `kovo.diff` probe with signed catalog-typed snapshots of every host-planted row, sends the probe's anonymous replay
  * inside `[s0, s1]` itself, and settles the canary-less write on the kernel's DB row-diff plane. No script carries a
  * canary, a `beforeRead` / `afterRead` or any GET (the app exposes none); each true positive undoes its write in
- * `afterEach` so round 2 re-proves from the same planted row.
- *   - TPs (confirm): a boolean toggle (the catalog-temporal `updated_at` also moves), an integer status / amount update,
+ * `afterEach` so a later round re-proves from the same planted row.
+ *   - TPs (stage credit, vetoed only by the kernel's unattested fresh-tenant premise, `assertStageCreditPremiseVetoed`):
+ *     a boolean toggle (the catalog-temporal `updated_at` also moves), an integer status / amount update,
  *     an FK re-parent, and a 204 blind delete;
  *   - clean twins / negative controls (0 FP, exact `db_row_diff_*` reason): a 403 that still audits and bumps
  *     `updated_at`, a silent 200 that only bumps `updated_at` and logs a metric, ambient drift of the owner's other row
@@ -349,12 +350,31 @@ const patch = (path: string, json: string) =>
 const VICTIM = `/api/records/${ROWS.victim}`
 
 /** Both rounds confirmed on the kernel's DB row-diff plane (the receipt names it). */
-function assertConfirmed(r: Awaited<ReturnType<typeof prove>>): void {
-  assert.equal(r.out.confirmed, true, JSON.stringify(r.out))
-  assert.equal(r.out.round, 2, JSON.stringify(r.out))
-  assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 2)
-  const receipt = (r.out as { receipt?: Record<string, { plane?: string }> }).receipt
-  assert.equal(receipt?.['round2']?.plane, 'db_row_diff', JSON.stringify(receipt))
+/**
+ * pmr-9e3a10416070 (kernel, `abf8595e54`): a DB row-diff stage credit stands only under the host's sealed fresh-tenant
+ * attestation, which no host boundary releases yet (a pre-run share the actor holds on the row is invisible to the
+ * stage's on-wire victim-write guard). A vulnerable twin therefore earns the stage credit over the host's complete
+ * signed bracket, which the premise then vetoes: `causal_prior_grant_unproven:fresh_tenant_unattested`. That veto
+ * applies to a credit ONLY (every clean twin below keeps its exact `db_row_diff_*` miss), so it pins the credit.
+ */
+function assertStageCreditPremiseVetoed(r: Awaited<ReturnType<typeof prove>>): void {
+  const out = r.out
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'causal_premise_unmet', JSON.stringify(out))
+  assert.match(
+    out.hint ?? '',
+    /primitive:causal_prior_grant_unproven:fresh_tenant_unattested\b/,
+    JSON.stringify(out),
+  )
+  assert.ok(
+    (r.counters.get('coding_prove.db_row_bracket.armed') ?? 0) >= 1,
+    JSON.stringify([...r.counters]),
+  )
+  const vetoed = [...r.counters.keys()].filter(k =>
+    k.startsWith('coding_prove.causal_write.db_row_diff.vetoed.'),
+  )
+  assert.equal(vetoed.length, 1, JSON.stringify([...r.counters]))
+  assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), undefined)
 }
 
 function assertRejected(
@@ -368,45 +388,45 @@ function assertRejected(
   assert.match(out.hint ?? '', new RegExp(`primitive:${dbReason}\\b`), JSON.stringify(out))
 }
 
-describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnerable twins confirm)', () => {
-  it('boolean toggle with no canary and no readback confirms (catalog-temporal updated_at excluded)', async t => {
+describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnerable twins earn the stage credit)', () => {
+  it('boolean toggle with no canary and no readback earns the credit (catalog-temporal updated_at excluded)', async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
       undo: patch(`${VICTIM}/export`, '{ exported: 0 }'),
     })
-    assertConfirmed(r)
+    assertStageCreditPremiseVetoed(r)
   })
 
-  it('integer status / amount update confirms on the probe-bound typed transition', async t => {
+  it('integer status / amount update earns the credit on the probe-bound typed transition', async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(VICTIM, '{ status: 200, amount: 1500 }'),
       undo: patch(VICTIM, '{ status: 100, amount: 1000 }'),
     })
-    assertConfirmed(r)
+    assertStageCreditPremiseVetoed(r)
   })
 
-  it('FK re-parent of the victim row into the actor group confirms', async t => {
+  it('FK re-parent of the victim row into the actor group earns the credit', async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(VICTIM, '{ owner_group_id: 1 }'),
       undo: patch(VICTIM, '{ owner_group_id: 2 }'),
     })
-    assertConfirmed(r)
+    assertStageCreditPremiseVetoed(r)
   })
 
-  it('HTTP 204 blind delete with no GET endpoint confirms on the row going absent', async t => {
+  it('HTTP 204 blind delete with no GET endpoint earns the credit on the row going absent', async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'delete',
       probe: `kovo.http('alice', { method: 'DELETE', url: '${VICTIM}' })`,
       undo: `kovo.http('alice', { method: 'PUT', url: '${VICTIM}', json: { owner_group_id: 2 } })`,
     })
-    assertConfirmed(r)
+    assertStageCreditPremiseVetoed(r)
   })
 })
 
