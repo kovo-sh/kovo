@@ -35,7 +35,11 @@ const goodRow = JSON.stringify({
   reviewer: null,
 })
 
-function stateDir(t: { after: (fn: () => void) => void }, entries: object[], ledger: string): string {
+function stateDir(
+  t: { after: (fn: () => void) => void },
+  entries: object[],
+  ledger: string,
+): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-train-bad-line-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   writeFileSync(
