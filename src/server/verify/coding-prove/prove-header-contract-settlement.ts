@@ -37,6 +37,7 @@ import type { ProveBrowserPort } from './prove-browser.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { rendersAsBrowserDocument } from './prove-explore-redirect-canary.ts'
 import { pairScriptPageArms } from './prove-live-nav-arms.ts'
+import { roundWireAuthCustodyOf } from './support/seal-round-exchange.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
@@ -249,7 +250,7 @@ export function settleOpenRedirectScriptPages(
   canaryOrigin: string,
   seal: (e: RoundState['exchanges'][number]) => WitnessedWireExchange,
 ): ScriptPageRedirectSettlement | ScriptPageRedirectUnpaired {
-  const paired = pairScriptPageArms(state, canaryOrigin)
+  const paired = pairScriptPageArms(state, canaryOrigin, id => roundWireAuthCustodyOf(core, id))
   if (paired.kind === 'none') return { kind: 'unpaired', hint: '' }
   if (paired.kind === 'gap') {
     core.onCounter?.(`coding_prove.live_submit_nav.${paired.code}`)

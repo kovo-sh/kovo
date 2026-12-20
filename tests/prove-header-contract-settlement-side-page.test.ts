@@ -47,17 +47,23 @@ async function roundOf(paths: readonly (string | null)[]): Promise<RoundState> {
   return state
 }
 
+const UNBOUND_CUSTODY = () => ({ kind: 'unprojected', reason: 'fact_log_unbound' }) as const
+
 const core = { onCounter: () => undefined } as unknown as ProveHostCore
 
 test('variant + control only: pairing proceeds past the isolation check', async () => {
-  const out = pairScriptPageArms(await roundOf([variantPath, '/login?next=%2Fhome']), CANARY)
+  const out = pairScriptPageArms(
+    await roundOf([variantPath, '/login?next=%2Fhome']),
+    CANARY,
+    UNBOUND_CUSTODY,
+  )
   assert.equal(out.kind === 'gap' && out.code, 'redirect_live_script_entry_unsealed')
 })
 
 test('a canary-free side page between the arms fails closed', async () => {
   for (const side of ['/settings', '/login?next=%2Fhome', null]) {
     const state = await roundOf([variantPath, side, '/login?next=%2Fhome'])
-    const out = pairScriptPageArms(state, CANARY)
+    const out = pairScriptPageArms(state, CANARY, UNBOUND_CUSTODY)
     assert.equal(out.kind === 'gap' && out.code, 'redirect_live_script_side_page', String(side))
   }
 })
