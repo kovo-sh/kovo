@@ -51,6 +51,7 @@ import { createWorkerShellPool } from '../engine/worker-shell-pool.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveTier2JudgedBudget, resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
+import { personaLabelOf } from '../engine/coding-swarm/seam-surface.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
@@ -356,6 +357,12 @@ export function startTier2JudgedPass(
     leads,
     snapshotOf: snapshots.snapshotOf,
     observedDenialsOf,
+    personaLabelOf: handle => {
+      const persona = session.personas.get(handle)
+      return persona === undefined
+        ? null
+        : personaLabelOf(persona.roleLabel, [persona.secret, ...(persona.secretHistory ?? [])])
+    },
     record,
     attorney: binding.port,
     liveness: DEAD_CODE_LIVENESS,

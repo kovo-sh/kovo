@@ -5,8 +5,10 @@
  * exactly one of the run's routes (`session.routes`, same origin + method, `matchesTemplate`; among several matching
  * templates the one with the most literal segments wins, as in any router; a path matching none, or tied between
  * equally literal templates, is dropped, fail closed). Per `(origin, method, routeTemplate)` and per refused persona,
- * ONE denial is kept: the persona's first 401/403/404 paired with the first 2xx a DIFFERENT persona received on the
- * same route template (row order = broker record order). An exchange the broker followed to another origin never
+ * EVERY distinct 401/403/404 exchange is kept (lossless: the full recorded `pathAndQuery`, so an RPC-over-GET call keeps
+ * its operation input, and an early refusal of an unrelated object id never hides a later refusal of the probed
+ * object), each paired with the first 2xx a DIFFERENT persona received on the same route template (row order = broker
+ * record order). The case file picks, per route and persona, the refusal sharing the most object ids with the probe. An exchange the broker followed to another origin never
  * witnesses its request origin, and a row without a host-injected persona is never an identity (skipped).
  *
  * A lead reads only the denials on its own origin, minus its own operation (the case timeline already carries it);
@@ -63,6 +65,7 @@ function routeTemplateOf(templates: ReadonlySet<string> | undefined, path: strin
   return tied ? null : best
 }
 
+/** The path alone: route-template matching only (the recorded fact keeps the full `pathAndQuery`). */
 const pathOf = (pathAndQuery: string): string => {
   const cut = pathAndQuery.search(/[?#]/)
   return cut === -1 ? pathAndQuery : pathAndQuery.slice(0, cut)
@@ -72,8 +75,8 @@ interface RouteGroup {
   readonly origin: string
   readonly method: string
   readonly routeTemplate: string
-  /** First refused exchange per persona handle (insertion = broker record order). */
-  readonly refused: Map<string, ObservedExchangeFact>
+  /** Every distinct refused exchange per persona handle (`pathAndQuery` + status; broker record order). */
+  readonly refused: Map<string, Map<string, ObservedExchangeFact>>
   /** First served exchange per persona handle (insertion = broker record order). */
   readonly served: Map<string, ObservedExchangeFact>
 }
@@ -111,8 +114,8 @@ export function observedDenialIndexOf(
     if (origin === null) continue
     if (row.finalOrigin != null && originOf(row.finalOrigin) !== origin) continue
     const method = row.method.toUpperCase()
-    const path = pathOf(row.pathAndQuery)
-    const routeTemplate = routeTemplateOf(templatesByOp.get(`${origin} ${method}`), path)
+    const path = row.pathAndQuery
+    const routeTemplate = routeTemplateOf(templatesByOp.get(`${origin} ${method}`), pathOf(path))
     if (routeTemplate === null) continue
     const key = `${origin} ${method} ${routeTemplate}`
     let group = groups.get(key)
@@ -120,18 +123,24 @@ export function observedDenialIndexOf(
       group = { origin, method, routeTemplate, refused: new Map(), served: new Map() }
       groups.set(key, group)
     }
-    const side = refused ? group.refused : group.served
-    if (!side.has(handle)) side.set(handle, { persona: personaOf(handle), path, status })
+    const fact: ObservedExchangeFact = { persona: personaOf(handle), path, status }
+    if (refused) {
+      const mine = group.refused.get(handle) ?? new Map<string, ObservedExchangeFact>()
+      const exchangeKey = `${status} ${path}`
+      if (!mine.has(exchangeKey)) mine.set(exchangeKey, fact)
+      group.refused.set(handle, mine)
+    } else if (!group.served.has(handle)) group.served.set(handle, fact)
   }
   const denials: OriginDenial[] = []
   for (const g of groups.values())
-    for (const [handle, refused] of g.refused) {
+    for (const [handle, refusals] of g.refused) {
       const served = [...g.served.entries()].find(([other]) => other !== handle)
       if (served === undefined) continue
-      denials.push({
-        origin: g.origin,
-        fact: { method: g.method, routeTemplate: g.routeTemplate, refused, served: served[1] },
-      })
+      for (const refused of refusals.values())
+        denials.push({
+          origin: g.origin,
+          fact: { method: g.method, routeTemplate: g.routeTemplate, refused, served: served[1] },
+        })
     }
   return lead => {
     const origin = originOf(lead.origin)

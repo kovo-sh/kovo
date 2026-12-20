@@ -126,6 +126,7 @@ function checkRun(
         secrets: [],
         draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
         observedDenials: [], // replayed KIS rows carry no run broker exchanges
+        personaLabelOf: () => null, // replayed KIS rows carry no operator persona labels
       })
       return { doc, text: projectDefenseCaseFile(doc) }
     }
