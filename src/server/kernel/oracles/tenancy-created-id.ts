@@ -24,11 +24,14 @@ import {
 } from '../fact-graph/predicates.ts'
 import { objectBindingKey, victimPrivateObjectHandle } from '../support/entity-handle.ts'
 import { ownerRecordHolds } from '../support/object-binding-id-plane.ts'
-import { responseTextOf } from '../support/object-binding-types.ts'
+import { responseCarries, responseTextOf, surelyBefore } from '../support/object-binding-types.ts'
+import { sameOwnerReadPlane } from '../support/object-binding-controls.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   addressSlotsOf,
+  keyedSelectorSlot,
   wireSelectorCustody,
+  type SelectorKeyRole,
 } from '../support/object-binding-selector-custody.ts'
 import { runPool, sealedRun, type SealedRun } from '../support/tenancy-sealed-run.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
@@ -43,7 +46,7 @@ import {
   isRec,
   stripErrorSubtrees,
 } from '../support/tenancy-response-leaf-primitives.ts'
-import { ID_KEY_RE } from '../support/tenancy-record-id-keys.ts'
+import { ID_KEY_RE, isRecordIdKey } from '../support/tenancy-record-id-keys.ts'
 import {
   collectionPageBinding,
   foreignSighting,
@@ -72,6 +75,7 @@ import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { oracleFactId, type OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   echoedCreateBinding,
+  hasQueryConflict,
   objectBoundCanary,
   responseLeaf,
   serverMintedOnFirstSight,
@@ -82,6 +86,7 @@ import {
   canaryMayBeListed,
   subtreeContainsCanary,
   tenantRefPathMatch,
+  tenantRefSegmentsMatch,
 } from '../support/tenancy-context-helpers.ts'
 import {
   exchangeMentions,
@@ -245,10 +250,13 @@ const createSendsCanary = (anchorFact: FactExchange, victimCanary: string): bool
   !anchorFact.hasTypedDenialError &&
   requestSends(anchorFact, victimCanary)
 /**
- * DJ6-S1: the ONE created-id candidate the probe selects through any address plane (query / form / multipart field, JSON
- * leaf, or one whole token of a query / form value), proven by `wireSelectorCustody` over the sealed run with the create
- * as the owner wire mint; only when no candidate is a probe path segment. A whole-value selection still needs the
- * exact-object credit (`addressesObjectForCredit`); a token's selection rests on its differential proof alone.
+ * DJ6-S1: the ONE created-id candidate the probe selects outside its path (only when no candidate is a probe path
+ * segment), through the shared decoded address planes (query / form / multipart field or JSON leaf):
+ *   - ORACLE-SHAPE-14 keyed field ({@link keyedSelectorSlot}, fail closed): the ONE decoded field keyed by a created-id
+ *     key, on the create's `tenant_ref`-equivalent collection route plus static segments, or (a `<collection>`-prefixed
+ *     key) on an all-static path; it still needs the exact-object credit (`addressesObjectForCredit`).
+ *   - else one whole token of a field value, proven by `wireSelectorCustody` over the sealed run with the create as the
+ *     owner wire mint (its differential proof alone).
  */
 function selectorCreatedId(
   graph: EvidenceFactGraph,
@@ -257,34 +265,53 @@ function selectorCreatedId(
   run: SealedRun | null,
 ): string | null {
   const mf = graph.exchangesById.get(mintKey),
-    pf = graph.exchangesById.get(oracleFactId(w.probeExchange))
-  if (!mf || !pf || run === null || pf.origin !== mf.origin) return null
-  const keys = createdIdKeys(pathSegments(mf.pathTemplate).at(-1))
+    pf = graph.exchangesById.get(oracleFactId(w.probeExchange)),
+    p = w.probeExchange
+  if (!mf || !pf || pf.origin !== mf.origin || ambiguousTarget(p.path)) return null
+  const last = pathSegments(mf.pathTemplate).at(-1),
+    keys = createdIdKeys(last)
   if (!createSendsCanary(mf, w.victimCanary) || keys === null) return null
-  const segs = pathSegments(w.probeExchange.path)
-  const cands = createdIdCandidates(mf, keys, w.victimCanary, graph.exchanges, false)
+  const segs = pathSegments(p.path)
+  const cands = createdIdCandidates(mf, keys, w.victimCanary, graph.exchanges, false).filter(
+    id => !PUBLIC_TENANTS.has(id.toLowerCase()),
+  )
   if (cands.some(c => segs.includes(c))) return null
-  const bound = cands.filter(id => {
-    const node = PUBLIC_TENANTS.has(id.toLowerCase()) ? null : objectBindingKey(victimPrivateObjectHandle(id))
-    const custody =
-      node === null
-        ? null
-        : wireSelectorCustody({
-            view: run.view,
-            ledger: run.ledger,
-            probe: run.probeRow,
-            owner: run.owner,
-            node,
-            provenance: { kind: 'owner_wire_mint', mint: run.mintRow.ref },
-            canary: w.victimCanary,
-            effect: { kind: 'read' },
-          })
-    return (
-      custody?.kind === 'bound' &&
-      (custody.spelling === 'token' || addressesObjectForCredit(w.probeExchange, id, pf))
-    )
+  const sealed = pf.transport === 'rest' && !hasQueryConflict(p) ? sealedRef(pf) : null
+  const request = sealed && sealedAddressRequest(sealed.v, pf)
+  const mint = pathSegments(mf.pathAndQuery),
+    n = mint.length
+  const onRoute =
+    segs.length >= n &&
+    tenantRefSegmentsMatch(mint, segs.slice(0, n), mf, pf) &&
+    isStaticTail(segs.slice(n))
+  const role = (k: string): SelectorKeyRole =>
+    keys.has(normKey(k)) ? 'selector' : isRecordIdKey(k) ? 'id_like' : 'other'
+  const keyed = cands.filter(id => {
+    const slot = request && keyedSelectorSlot(request, id, role)
+    if (!slot) return false
+    const c = slot.carrier
+    const name = 'foldedKey' in c ? c.foldedKey : 'slotPath' in c ? c.slotPath : ''
+    const at = onRoute || (!ID_SUFFIXES.includes(normKey(name)) && isStaticTail(segs))
+    return at && addressesObjectForCredit(p, id, pf)
   })
-  return bound.length === 1 ? bound[0]! : null
+  if (keyed.length > 0 || run === null) return keyed.length === 1 ? keyed[0]! : null
+  const token = cands.filter(id => {
+    const node = objectBindingKey(victimPrivateObjectHandle(id))
+    const custody =
+      node !== null &&
+      wireSelectorCustody({
+        view: run.view,
+        ledger: run.ledger,
+        probe: run.probeRow,
+        owner: run.owner,
+        node,
+        provenance: { kind: 'owner_wire_mint', mint: run.mintRow.ref },
+        canary: w.victimCanary,
+        effect: { kind: 'read' },
+      })
+    return custody !== false && custody.kind === 'bound' && custody.spelling === 'token'
+  })
+  return token.length === 1 ? token[0]! : null
 }
 /** The tenancy canary's ONE sealed run of the created-object binding (`null`: unsealable, or the probe / mint absent). */
 const createdRun = (graph: EvidenceFactGraph, mintKey: string, w: CreatedBindingInput) =>
@@ -314,7 +341,7 @@ function createdRecordHolds(
  * DJ6-S1: `f`'s sealed row in `run` is a non-JSON (HTML) readback holding ONE record of `id` and `marker`
  * (`ownerRecordHolds`: the smallest element enclosing both names no other value of the id's slot role). JSON records stay
  * on {@link createdRecordHolds} (the record's own id key); any doubt is not held. It binds a write / delete before-read
- * only: an HTML write lands solely through the settlement's W1-W5 leg (`tenancy-canary-settlement.ts`).
+ * only: an HTML write lands solely through the W1-W5 leg ({@link formWriteLands}).
  */
 function htmlRowHolds(run: SealedRun | null, f: FactExchange, id: string, marker: string): boolean {
   const row = run?.rowOfFact(f.exchangeId) ?? null
@@ -327,6 +354,42 @@ function htmlRowHolds(run: SealedRun | null, f: FactExchange, id: string, marker
     body?.kind === 'text' &&
     parseWireJsonText(body.text).kind === 'invalid_or_truncated' &&
     ownerRecordHolds(run.view, row, key, marker, null) === 'held'
+  )
+}
+/**
+ * DJ6-S1 W1-W5: a form / HTML write of the probe's mutation canary M lands on the created object K only when ALL hold over
+ * the binding's ONE sealed run: W1 the probe selects K (`wireSelectorCustody`, owner-record-readback provenance on the
+ * owner's before-read B: any plane, any spelling, its identity proofs included); W2 B and the after-read A are one owner
+ * read plane (`sameOwnerReadPlane`) with B < probe < A in host order; W3 A holds ONE record of K and M
+ * (`ownerRecordHolds`); W4 B holds ONE record of K and the victim canary; W5 B never carried M. The settlement's window /
+ * intruder vetoes still run after it.
+ */
+function formWriteLands(w: CreatedBindingInput, id: string, run: SealedRun | null): boolean {
+  const { beforeReadExchange: b, afterReadExchange: a, mutationCanary: m } = w
+  const key = objectBindingKey(victimPrivateObjectHandle(id))
+  const [before, after] = run === null ? [null, null] : [run.row(b), run.row(a)]
+  if (run === null || before === null || after === null || !m || key === null) return false
+  const { view, ledger, probeRow: probe } = run
+  const selected = wireSelectorCustody({
+    view,
+    ledger,
+    probe,
+    owner: run.owner,
+    node: key,
+    provenance: { kind: 'owner_record_readback', readback: before.ref },
+    canary: w.victimCanary,
+    effect: { kind: 'write', mutationCanary: m, ownerAfter: after.ref },
+  })
+  return (
+    w.mode === 'write' &&
+    selected.kind === 'bound' &&
+    before.principal === run.owner &&
+    sameOwnerReadPlane(view, ledger, before, after) &&
+    surelyBefore(view, before, probe) &&
+    surelyBefore(view, probe, after) &&
+    ownerRecordHolds(view, after, key, m, null) === 'held' &&
+    ownerRecordHolds(view, before, key, w.victimCanary, null) === 'held' &&
+    responseCarries(view, before, m) === 'absent'
   )
 }
 /** Array-free JSON object whose id-keyed scalars (any depth) all equal `id`; fail-closed past depth 8. */
@@ -471,10 +534,19 @@ function nonEchoingCreatedBinding(
   const holds = (f: FactExchange, id: string, canary: string): boolean =>
     createdRecordHolds(mf, f, id, canary) &&
     (!viaLocation || objectBoundCanary(stripErrorSubtrees(responseLeaf(f)), id, canary))
+  const lands = (f: FactExchange, id: string, canary: string): boolean =>
+    canary === w.mutationCanary &&
+    !!w.afterReadExchange &&
+    f.exchangeId === oracleFactId(w.afterReadExchange) &&
+    formWriteLands(w, id, run)
   const bound = (id: string | null): CreatedObjectBinding | null =>
     id === null
       ? null
-      : { id, holds: (f, fid, canary) => fid === id && holds(f, id, canary), collection: false }
+      : {
+          id,
+          holds: (f, fid, canary) => fid === id && (holds(f, id, canary) || lands(f, id, canary)),
+          collection: false,
+        }
   if (w.mode === 'read') {
     const id =
       createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges) ??

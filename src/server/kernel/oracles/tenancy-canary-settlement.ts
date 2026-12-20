@@ -1,7 +1,6 @@
 /** V10-P2 canary-taint oracle, C95-S4 Stage 3 (pure, fail-closed): publicness (`anonStateRefusal` + `anyPublicVeto`),
  * conservation, E1 / E2 witness, peer control, write / delete readback, window grant / mutation vetoes,
- * `findDeniedControl`, the strict E1 query / body re-check, and the confirmation verdict. DJ6-S1: a non-REST form / HTML
- * write lands only through the W1-W5 record leg ({@link formWriteLands}). */
+ * `findDeniedControl`, the strict E1 query / body re-check, and the confirmation verdict. */
 import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
@@ -67,13 +66,6 @@ import {
   type TenancyCanaryVerdict,
 } from './tenancy-canary-primitives.ts'
 import { consAnon } from './tenancy-canary-admission.ts'
-import { objectBindingKey, victimPrivateObjectHandle } from '../support/entity-handle.ts'
-import { sameOwnerReadPlane } from '../support/object-binding-controls.ts'
-import { ownerRecordHolds } from '../support/object-binding-id-plane.ts'
-import { wireSelectorCustody } from '../support/object-binding-selector-custody.ts'
-import { responseCarries, surelyBefore } from '../support/object-binding-types.ts'
-import { runPool, sealedRun } from '../support/tenancy-sealed-run.ts'
-import { factPrincipalKey, sealFactTranscript, sealedAddressRequest } from './tenancy-location-id.ts'
 import type { ProbedClaim } from './tenancy-canary-probe.ts'
 
 function evaluateBoundWitness(
@@ -218,44 +210,6 @@ function findDeniedControl(
   return null
 }
 
-/** The sealed-transcript port of the W1-W5 run (this oracle family's own `tenancy-location-id.ts` primitives). */
-const SEAL = { sealFactTranscript, factPrincipalKey, sealedAddressRequest }
-
-/**
- * DJ6-S1 W1-W5: a form / HTML write of mutation canary M lands on bound object K only when ALL hold over ONE sealed run of
- * the graph, read from the owner's before-read B: W1 the probe selects K (`wireSelectorCustody`, owner-record-readback
- * provenance on B: any plane, any spelling, its identity proofs included); W2 B and the after-read A are one owner read
- * plane (`sameOwnerReadPlane`) with B < probe < A in host order; W3 A holds ONE record of K and M (`ownerRecordHolds`);
- * W4 B holds ONE record of K and the victim canary; W5 B never carried M. The window / intruder vetoes still run after.
- */
-function formWriteLands(graph: EvidenceFactGraph, input: TenancyCanaryInput, victimId: string): boolean {
-  const { beforeReadExchange: b, afterReadExchange: a, mutationCanary: m } = input
-  const key = objectBindingKey(victimPrivateObjectHandle(victimId))
-  const run = b && a && m && key ? sealedRun(graph, input, oracleFactId(b), runPool(input), SEAL) : null
-  const after = run?.row(a) ?? null
-  if (run === null || after === null || !m || key === null) return false
-  const { view, ledger, mintRow: before, probeRow: probe } = run
-  const selected = wireSelectorCustody({
-    view,
-    ledger,
-    probe,
-    owner: run.owner,
-    node: key,
-    provenance: { kind: 'owner_record_readback', readback: before.ref },
-    canary: input.victimCanary,
-    effect: { kind: 'write', mutationCanary: m, ownerAfter: after.ref },
-  })
-  return (
-    selected.kind === 'bound' &&
-    sameOwnerReadPlane(view, ledger, before, after) &&
-    surelyBefore(view, before, probe) &&
-    surelyBefore(view, probe, after) &&
-    ownerRecordHolds(view, after, key, m, null) === 'held' &&
-    ownerRecordHolds(view, before, key, input.victimCanary, null) === 'held' &&
-    responseCarries(view, before, m) === 'absent'
-  )
-}
-
 /** Stage 3: settle the probed claim's controls; the only confirmation exit of the staged canary. */
 export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   const { input, mode, fail, graph, pending, anchor, probe, anchorFact, probeFact, bind, ev } = c
@@ -359,8 +313,7 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
         !(
           objectBoundCanary(aj, victimId, mut) ||
           (victimId === subId && subtreeContainsCanary(aj, mut)) ||
-          (!peer && !!made?.holds(afterFact, victimId, mut)) || // C62: a peer's team feed is no write
-          (!peer && formWriteLands(graph, input, victimId)) // DJ6-S1 W1-W5
+          (!peer && !!made?.holds(afterFact, victimId, mut)) // C62: a peer's team feed is no write
         )
       ) {
         return fail('mutation_canary_not_in_bound_object', 'mutation absent from object', evPub)

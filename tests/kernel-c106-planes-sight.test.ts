@@ -143,7 +143,10 @@ test('PGT-VOBM-1 query pk never binds a pk inside a filter term; the whole-value
   const term = fact('/items/search?filter=record:7319')
   assert.equal(selectorKey(term, term, '7319', planes), null)
   const whole = fact('/items/search?record=7319')
-  assert.equal(selectorKey(whole, whole, '7319', planes), JSON.stringify({ plane: 'query', foldedKey: 'record' }))
+  assert.equal(
+    selectorKey(whole, whole, '7319', planes),
+    JSON.stringify({ plane: 'query', foldedKey: 'record' }),
+  )
 })
 
 test('HTML attribute plane: quoted, unquoted and valueless attributes in order; ambiguous shapes are undecidable', () => {

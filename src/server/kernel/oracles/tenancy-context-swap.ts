@@ -19,7 +19,10 @@ import {
   leafVisitor,
   walkJsonBounded,
 } from '../support/bounded-json-walk.ts'
-import { soleSelectorSlot } from '../support/object-binding-selector-custody.ts'
+import {
+  keyedSelectorSlot,
+  type SelectorKeyRole,
+} from '../support/object-binding-selector-custody.ts'
 import { sealedAddressRequest } from '../support/tenancy-wire-primitives.ts'
 import { observedBodyText, requestBodyObservation } from '../support/body-presence.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
@@ -424,9 +427,9 @@ function structuralAnchorId(
   return mintedOnFirstSight(view, mint, v, prior) ? v : null
 }
 /**
- * ORACLE-SHAPE-14 / DJ6-S1: the ONE root id scalar of `root` the probe carries as the whole value of its ONE selector slot
- * ({@link soleSelectorSlot}: no other slot, key or path segment embeds it) under that same key: a query / form field or a
- * top-level JSON body field. Fail closed (`''`): a non-REST transport, a query conflict ({@link hasQueryConflict}), an
+ * ORACLE-SHAPE-14 / DJ6-S1: the ONE root id scalar of `root` the probe carries as the whole value of its ONE keyed selector
+ * slot ({@link keyedSelectorSlot}: no other id-like key, slot, key or path segment embeds it) under that same key: a query /
+ * form field or a top-level JSON body field. Fail closed (`''`): a non-REST transport, a query conflict ({@link hasQueryConflict}), an
  * unsealed view, an undecidable plane.
  */
 function planeRootId(
@@ -439,16 +442,10 @@ function planeRootId(
   const request = sealedAddressRequest(view, pf)
   const ids = Object.entries(root).flatMap(([k, x]) => {
     const v = typeof x === 'string' || Number.isSafeInteger(x) ? String(x) : ''
-    const c = v && isRecordIdKey(k) ? soleSelectorSlot(request, v)?.carrier : undefined
-    const name =
-      c === undefined
-        ? null
-        : c.plane === 'body_json'
-          ? c.slotPath.toLowerCase()
-          : (c.plane === 'query' || c.plane === 'form') && !('filterKey' in c)
-            ? c.foldedKey
-            : null
-    return name === k.toLowerCase() ? [v] : []
+    const own = k.toLowerCase()
+    const role = (f: string): SelectorKeyRole =>
+      f === own ? 'selector' : isRecordIdKey(f) ? 'id_like' : 'other'
+    return v && isRecordIdKey(k) && keyedSelectorSlot(request, v, role) ? [v] : []
   })
   return ids.length === 1 ? ids[0]! : ''
 }

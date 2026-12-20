@@ -7,7 +7,9 @@
     "files": [
       "src/server/kernel/oracles/tenancy-created-id.ts",
       "src/server/kernel/support/object-binding-selector-custody.ts",
-      "src/server/kernel/support/object-binding-id-plane.ts"
+      "src/server/kernel/support/object-binding-id-plane.ts",
+      "src/server/kernel/support/tenancy-prg-node-binding.ts",
+      "src/server/kernel/support/tenancy-sealed-run.ts"
     ],
     "classes": [
       "bola",

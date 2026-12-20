@@ -152,8 +152,7 @@ function crossTenantFloors<F extends QueryPkFact>(
   const onProbe = (f: F): boolean => p.sameTarget(probe, f)
   if (all.some(f => onProbe(f) && !isPrincipal(p, f, own) && !isPrincipal(p, f, prb) && p.ok(f)))
     return null
-  const ownScoped = (f: F): boolean =>
-    pathSegmentsOf(f.pathAndQuery).some(s => p.spells(s, own[1]))
+  const ownScoped = (f: F): boolean => pathSegmentsOf(f.pathAndQuery).some(s => p.spells(s, own[1]))
   const member = (f: F): boolean => {
     const c = p.principal(f)
     return (

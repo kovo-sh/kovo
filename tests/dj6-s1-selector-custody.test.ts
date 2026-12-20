@@ -45,7 +45,10 @@ interface Arm {
 }
 
 /** One sealed run: the live evidence view over `arms` in host order, plus its binding ledger. */
-function seal(arms: readonly Arm[]): { view: ReturnType<typeof sealLiveEvidenceView>; ledger: BindingExchange[] } {
+function seal(arms: readonly Arm[]): {
+  view: ReturnType<typeof sealLiveEvidenceView>
+  ledger: BindingExchange[]
+} {
   const headersOf = (a: Arm): Record<string, string> => ({
     ...(a.who === null ? {} : { authorization: `Bearer ${a.who}-credential` }),
     ...(a.body ? { 'content-type': a.body.contentType } : {}),
@@ -151,7 +154,10 @@ test('token selector: `?q=ID 7` binds through the third-tenant differential; the
   ]
   const token = custody(differential(v => `/api/memos/search?q=ID%20${v}`, false))
   assert.equal(codeOf(token), 'bound:token')
-  assert.ok(token.kind === 'bound' && token.differential !== null, 'the refusal is the cited differential')
+  assert.ok(
+    token.kind === 'bound' && token.differential !== null,
+    'the refusal is the cited differential',
+  )
   // Clean twin: a shared filter answers every tenant alike, so the value is never shown to select a private object.
   const shared = custody(differential(v => `/api/memos/search?category=${v}`, true))
   assert.equal(codeOf(shared), 'baseline_id_invalid')
@@ -161,14 +167,23 @@ test('token selector: `?q=ID 7` binds through the third-tenant differential; the
 })
 
 test('token selector: a key embedded twice, or beside a whole slot, is no selector', () => {
-  const twice = custody([MINT, read('member', 'tenant-b', '/api/memos/search?q=7%20and%207', 200, HIT)])
+  const twice = custody([
+    MINT,
+    read('member', 'tenant-b', '/api/memos/search?q=7%20and%207', 200, HIT),
+  ])
   assert.equal(codeOf(twice), 'probe_target_object_mismatch')
-  const both = custody([MINT, read('member', 'tenant-b', '/api/memos/search?id=7&q=ID%207', 200, HIT)])
+  const both = custody([
+    MINT,
+    read('member', 'tenant-b', '/api/memos/search?id=7&q=ID%207', 200, HIT),
+  ])
   assert.equal(codeOf(both), 'probe_target_object_mismatch')
 })
 
 test('selector provenance: the prober never selects through its own mint, nor as the owner', () => {
-  const own = custody([{ ...MINT, who: 'member', tenant: 'tenant-b' }, read('member', 'tenant-b', '/api/memos/7', 200, HIT)])
+  const own = custody([
+    { ...MINT, who: 'member', tenant: 'tenant-b' },
+    read('member', 'tenant-b', '/api/memos/7', 200, HIT),
+  ])
   assert.equal(codeOf(own), 'owner_is_probe_principal')
 })
 
@@ -176,7 +191,15 @@ const html = (inner: string): string =>
   `<!doctype html><html><head><title>t</title></head><body>${inner}</body></html>`
 function holds(target: string, inner: string, key = KEY): string {
   const { view, ledger } = seal([
-    { who: 'owner', tenant: 'tenant-a', method: 'GET', target, status: 200, text: html(inner), contentType: HTML },
+    {
+      who: 'owner',
+      tenant: 'tenant-a',
+      method: 'GET',
+      target,
+      status: 200,
+      text: html(inner),
+      contentType: HTML,
+    },
   ])
   return ownerRecordHolds(view, ledger[0]!, key, CANARY, null)
 }
@@ -184,7 +207,10 @@ function holds(target: string, inner: string, key = KEY): string {
 test('ownerRecordHolds HTML: one record holds the key and canary; a child-attach bleed is ambiguous', () => {
   assert.equal(holds('/memos/7', `<ul><li><a href="/memos/7">open</a> ${CANARY}</li></ul>`), 'held')
   assert.equal(
-    holds('/memos/7', `<ul><li><a href="/memos/7">open</a></li><li><a href="/memos/8">x</a> ${CANARY}</li></ul>`),
+    holds(
+      '/memos/7',
+      `<ul><li><a href="/memos/7">open</a></li><li><a href="/memos/8">x</a> ${CANARY}</li></ul>`,
+    ),
     'ambiguous',
   )
   assert.equal(holds('/memos/7', `<p><a href="/memos/7">open</a></p>`), 'absent')
@@ -193,7 +219,11 @@ test('ownerRecordHolds HTML: one record holds the key and canary; a child-attach
 test('ownerRecordHolds HTML: a pagination page names another page value and is ambiguous', () => {
   const key = '1' as AttestedObjectId
   assert.equal(
-    holds('/memos?page=1', `<div><span>page 1</span> ${CANARY} <a href="/memos?page=2">next</a></div>`, key),
+    holds(
+      '/memos?page=1',
+      `<div><span>page 1</span> ${CANARY} <a href="/memos?page=2">next</a></div>`,
+      key,
+    ),
     'ambiguous',
   )
   assert.equal(holds('/memos?page=1', `<div><span>page 1</span> ${CANARY}</div>`, key), 'held')
@@ -206,7 +236,10 @@ test('ownerRecordHolds: the readback must address the key; JSON needs ONE record
   }
   assert.equal(json('/api/memos/7', `{"memoId":7,"title":"${CANARY}"}`), 'held')
   assert.equal(json('/api/memos', `{"memoId":7,"title":"${CANARY}"}`), 'ambiguous')
-  assert.equal(json('/api/memos/7', `[{"memoId":7,"title":"a"},{"memoId":7,"title":"${CANARY}"}]`), 'ambiguous')
+  assert.equal(
+    json('/api/memos/7', `[{"memoId":7,"title":"a"},{"memoId":7,"title":"${CANARY}"}]`),
+    'ambiguous',
+  )
 })
 
 const planesOf = (target: string, contentType: string, body: string) =>
@@ -224,7 +257,11 @@ const planesOf = (target: string, contentType: string, body: string) =>
 test('multipart planes: text fields are form slots; a file part or a repeated name is unmodeled', () => {
   const ct = 'multipart/form-data; boundary=XyZ'
   const part = (head: string, value: string) => `--XyZ\r\n${head}\r\n\r\n${value}\r\n`
-  const text = planesOf('/memos/act', ct, `${part('Content-Disposition: form-data; name="memo_id"', '7')}--XyZ--\r\n`)
+  const text = planesOf(
+    '/memos/act',
+    ct,
+    `${part('Content-Disposition: form-data; name="memo_id"', '7')}--XyZ--\r\n`,
+  )
   assert.ok(text.kind === 'decoded')
   assert.deepEqual(
     text.slots.map(s => [s.carrier.plane, s.exact]),
@@ -235,11 +272,23 @@ test('multipart planes: text fields are form slots; a file part or a repeated na
     ],
   )
   const file = part('Content-Disposition: form-data; name="memo_id"; filename="a.txt"', '7')
-  assert.deepEqual(planesOf('/memos/act', ct, `${file}--XyZ--`), { kind: 'undecidable', gap: 'unmodeled_envelope' })
+  assert.deepEqual(planesOf('/memos/act', ct, `${file}--XyZ--`), {
+    kind: 'undecidable',
+    gap: 'unmodeled_envelope',
+  })
   const twice = `${part('Content-Disposition: form-data; name="a"', '7')}${part('Content-Disposition: form-data; name="A"', '8')}--XyZ--`
-  assert.deepEqual(planesOf('/memos/act', ct, twice), { kind: 'undecidable', gap: 'unmodeled_envelope' })
-  const binary = part('Content-Disposition: form-data; name="memo_id"\r\nContent-Type: application/octet-stream', '7')
-  assert.deepEqual(planesOf('/memos/act', ct, `${binary}--XyZ--`), { kind: 'undecidable', gap: 'unmodeled_envelope' })
+  assert.deepEqual(planesOf('/memos/act', ct, twice), {
+    kind: 'undecidable',
+    gap: 'unmodeled_envelope',
+  })
+  const binary = part(
+    'Content-Disposition: form-data; name="memo_id"\r\nContent-Type: application/octet-stream',
+    '7',
+  )
+  assert.deepEqual(planesOf('/memos/act', ct, `${binary}--XyZ--`), {
+    kind: 'undecidable',
+    gap: 'unmodeled_envelope',
+  })
 })
 
 test('multipart selector: a text field decodes as one whole form slot; a file-part upload is probe_target_object_mismatch', () => {
@@ -255,9 +304,16 @@ test('multipart selector: a text field decodes as one whole form slot; a file-pa
     contentType: JSON_CT,
     body: { contentType: ct, text: field(head) },
   })
-  const upload = custody([MINT, post('Content-Disposition: form-data; name="memo_id"; filename="m.txt"')])
+  const upload = custody([
+    MINT,
+    post('Content-Disposition: form-data; name="memo_id"; filename="m.txt"'),
+  ])
   assert.equal(codeOf(upload), 'probe_target_object_mismatch')
-  const decoded = planesOf('/memos/copy', ct, field('Content-Disposition: form-data; name="memo_id"'))
+  const decoded = planesOf(
+    '/memos/copy',
+    ct,
+    field('Content-Disposition: form-data; name="memo_id"'),
+  )
   assert.ok(decoded.kind === 'decoded')
   assert.equal(selectorTokenSlots(decoded, '7').length, 0, 'a whole field value is never a token')
 })

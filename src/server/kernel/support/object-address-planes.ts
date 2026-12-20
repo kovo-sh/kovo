@@ -572,7 +572,8 @@ function multipartPlane(body: string, declared: string, sink: Sink): PlaneResult
   const seen = new Set<string>()
   for (const part of parts.slice(1)) {
     const split = part.indexOf('\r\n\r\n')
-    const name = part.startsWith('\r\n') && split > 2 ? multipartFieldName(part.slice(2, split)) : null
+    const name =
+      part.startsWith('\r\n') && split > 2 ? multipartFieldName(part.slice(2, split)) : null
     const foldedKey = name?.toLowerCase()
     if (foldedKey === undefined || seen.has(foldedKey)) return gapOf('unmodeled_envelope')
     seen.add(foldedKey)
@@ -603,9 +604,15 @@ export function selectorTokenSlots(
 ): readonly TokenSlot[] {
   return planes.slots.flatMap(s => {
     const c = s.carrier
-    if ((c.plane !== 'query' && c.plane !== 'form') || 'filterKey' in c || s.folded === key) return []
+    if ((c.plane !== 'query' && c.plane !== 'form') || 'filterKey' in c || s.folded === key)
+      return []
     return carriesToken(s.folded, key) && !carriesToken(s.folded, key, 2)
-      ? [{ carrier: { plane: c.plane, foldedKey: c.foldedKey, token: true as const }, folded: s.folded }]
+      ? [
+          {
+            carrier: { plane: c.plane, foldedKey: c.foldedKey, token: true as const },
+            folded: s.folded,
+          },
+        ]
       : []
   })
 }

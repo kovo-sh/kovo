@@ -28,6 +28,7 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { firstSight } from './first-sight.ts'
+import { wireJsonHasCaseCollision } from './wire-collision.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
 import { selectorTokenSlots } from './object-address-planes.ts'
@@ -103,20 +104,56 @@ export function addressSlotsOf(request: AddressRequest): readonly AddressSlot[] 
   return s.kind === 'decoded' ? s.slots : null
 }
 
+/** How a caller reads one decoded field key: the selector key it binds, another id-like key (a veto), or neither. */
+export type SelectorKeyRole = 'selector' | 'id_like' | 'other'
+
 /**
- * The ONE query / form / unlisted JSON-body slot of `request` spelling `value` exactly, when no other slot, incidental key
- * or path segment embeds it (case-folded); `null` on any doubt (an undecidable plane included).
+ * The one field name every common decoder reads a folded key as (PHP: leading spaces dropped, `.` / ` ` -> `_`; `qs` /
+ * PHP: a `[...]` suffix nests under its stem). Two keys with one stem are one field to some server.
  */
-export function soleSelectorSlot(request: AddressRequest, value: string): AddressSlot | null {
+const fieldStem = (k: string): string =>
+  (k.trimStart().split('[', 1)[0] ?? '').split('.').join('_').split(' ').join('_')
+
+/**
+ * ORACLE-SHAPE-14: the ONE query / form / top-level JSON-body slot of `request` keyed by a `selector` key and spelling
+ * `value` exactly, when no other field is keyed `selector` / `id_like` (compared by {@link fieldStem}), no other slot,
+ * key or path segment embeds `value`, every plane decodes and no parser could split a pair differently (a `;` in the
+ * query or a form body, a non-canonical selector key); `null` on any doubt. The key vocabulary is the caller's
+ * (`role`), never this primitive's.
+ */
+export function keyedSelectorSlot(
+  request: AddressRequest,
+  value: string,
+  role: (foldedKey: string) => SelectorKeyRole,
+): AddressSlot | null {
   const surface = extractRequestAddressSurface(request)
   const key = value.toLowerCase()
-  if (surface.kind === 'undecidable' || key === '') return null
-  const hits = surface.slots.filter(s => s.folded.includes(key))
-  const hit = hits[0]
-  if (hits.length !== 1 || hit!.exact !== value || surface.incidental.some(t => t.includes(key)))
+  if (surface.kind === 'undecidable' || key === '' || request.target.includes(';')) return null
+  const body = typeof request.body === 'string' ? request.body : ''
+  const query = request.target.split('#', 1)[0]!.split('?').slice(1).join('?')
+  const planeOf = (p: AddressSlot['carrier']['plane']) =>
+    surface.slots.some(s => s.carrier.plane === p)
+  const pairs = [...(query ? [query] : []), ...(planeOf('form') ? [body] : [])]
+  if (pairs.some(raw => raw.split('&').some(part => part.indexOf('=') <= 0))) return null
+  if (
+    (planeOf('form') && body.includes(';')) ||
+    (planeOf('body_json') && wireJsonHasCaseCollision(body))
+  )
     return null
+  const spelled = surface.slots.filter(s => s.carrier.plane !== 'header' && embeds(s.folded, key))
+  const keyed = surface.incidental.filter(k => role(fieldStem(k)) !== 'other' || embeds(k, key))
+  const hit = spelled[0]
+  if (spelled.length !== 1 || keyed.length !== 1 || hit!.exact !== value) return null
   const c = hit!.carrier
-  return c.plane === 'query' || c.plane === 'form' || (c.plane === 'body_json' && !c.listed) ? hit! : null
+  const name =
+    (c.plane === 'query' || c.plane === 'form') && !('filterKey' in c)
+      ? c.foldedKey
+      : c.plane === 'body_json' && !c.listed && !['.', '[', '('].some(ch => c.slotPath.includes(ch))
+        ? c.slotPath.toLowerCase()
+        : null
+  return name !== null && name === keyed[0] && name === fieldStem(name) && role(name) === 'selector'
+    ? hit!
+    : null
 }
 
 /** `text` embeds `key`: as one whole token for a decimal key, as any substring otherwise. */
@@ -141,20 +178,33 @@ function selectionOf(request: AddressRequest, key: AttestedObjectId): Selection 
     if (at.kind === 'rejected') return at
     const paths = whole.filter(s => s.carrier.plane === 'path')
     const slot = paths.length === 1 ? paths[0]! : whole[0]!
-    return { slot, role: at.target, spelling: 'whole', needsProof: at.identity.kind !== 'run_unique' }
+    return {
+      slot,
+      role: at.target,
+      spelling: 'whole',
+      needsProof: at.identity.kind !== 'run_unique',
+    }
   }
   const tokens = selectorTokenSlots(surface, key)
   if (tokens.length !== 1)
-    return rejected('probe_target_object_mismatch', `object key is ${tokens.length} selector tokens`)
+    return rejected(
+      'probe_target_object_mismatch',
+      `object key is ${tokens.length} selector tokens`,
+    )
   const { plane, foldedKey } = tokens[0]!.carrier
   const host = surface.slots.filter(
-    s => s.carrier.plane === plane && s.carrier.foldedKey === foldedKey && !('filterKey' in s.carrier),
+    s =>
+      s.carrier.plane === plane && s.carrier.foldedKey === foldedKey && !('filterKey' in s.carrier),
   )
   const strays = surface.slots.filter(s => !host.includes(s) && embeds(s.folded, key))
   // A `key:scalar` filter sub-slot of the host value is the host value itself; any other embedding is a second site.
   const ownTerm = (s: AddressSlot): boolean =>
     s.carrier.plane === plane && 'filterKey' in s.carrier && s.carrier.foldedKey === foldedKey
-  if (host.length !== 1 || strays.some(s => !ownTerm(s)) || surface.incidental.some(t => embeds(t, key)))
+  if (
+    host.length !== 1 ||
+    strays.some(s => !ownTerm(s)) ||
+    surface.incidental.some(t => embeds(t, key))
+  )
     return rejected('probe_target_object_mismatch', 'another slot or key embeds the selector token')
   return { slot: host[0]!, role: { plane, foldedKey }, spelling: 'token', needsProof: true }
 }
@@ -195,7 +245,9 @@ function provenanceAnchor(c: SelectorCustodyInput): BindingExchange | BindingRej
         sight.kind === 'server_minted' &&
         sight.at === mint.ref &&
         sight.owner === owner
-      return minted ? mint : rejected('victim_object_binding_missing', `no owner wire mint (${sight.kind})`)
+      return minted
+        ? mint
+        : rejected('victim_object_binding_missing', `no owner wire mint (${sight.kind})`)
     }
     case 'owner_record_readback': {
       const rb = exchangeOf(ledger, p.readback)
@@ -203,7 +255,10 @@ function provenanceAnchor(c: SelectorCustodyInput): BindingExchange | BindingRej
         requestCarries(rb.request, canary) === 'absent' &&
         ownerRecordHolds(view, rb, node, canary, null) === 'held'
         ? rb
-        : rejected('victim_object_binding_missing', 'the owner readback holds no one record of the id')
+        : rejected(
+            'victim_object_binding_missing',
+            'the owner readback holds no one record of the id',
+          )
     }
     case 'creation_bracket': {
       const [before, after] = [exchangeOf(ledger, p.listBefore), exchangeOf(ledger, p.listAfter)]
@@ -216,7 +271,9 @@ function provenanceAnchor(c: SelectorCustodyInput): BindingExchange | BindingRej
         responseShowsKey(view, before, node) === 'absent' &&
         responseShowsKey(view, after, node) === 'present' &&
         responseCarries(view, after, canary) === 'present'
-      return bracketed ? after : rejected('victim_object_binding_missing', 'no owner creation bracket of the id')
+      return bracketed
+        ? after
+        : rejected('victim_object_binding_missing', 'no owner creation bracket of the id')
     }
     default: {
       const unhandled: never = p
@@ -428,12 +485,21 @@ function identityProof(
   const witnesses =
     read === null
       ? null
-      : queryPkWitnesses(ledger.map(rowFact), rowFact(read), rowFact(probe), carrierKey(sel.slot), ports)
+      : queryPkWitnesses(
+          ledger.map(rowFact),
+          rowFact(read),
+          rowFact(probe),
+          carrierKey(sel.slot),
+          ports,
+        )
   const witness = witnesses === null ? undefined : [...witnesses][0]
   if (witness !== undefined) return { differential: witness.x.ref }
   if (sel.spelling === 'whole' && unissuedIntRefusal(view, ledger, probe, node) === null)
     return { differential: null }
-  if (sel.spelling === 'whole' && mintedIntProof(view, ledger, { probe, anchor, owner: c.owner, key: node }) === null)
+  if (
+    sel.spelling === 'whole' &&
+    mintedIntProof(view, ledger, { probe, anchor, owner: c.owner, key: node }) === null
+  )
     return { differential: null }
   return rejected(
     'baseline_id_invalid',
@@ -445,14 +511,20 @@ function identityProof(
 export function wireSelectorCustody(c: SelectorCustodyInput): SelectorCustody {
   const { probe, owner } = c
   if (probe.principal === null)
-    return rejected('victim_object_binding_missing', 'a credential-free probe selects no owner object')
+    return rejected(
+      'victim_object_binding_missing',
+      'a credential-free probe selects no owner object',
+    )
   if (probe.principal === owner)
     return rejected('owner_is_probe_principal', 'the probe runs as the owner')
   const sel = selectionOf(probe.request, c.node)
   if ('kind' in sel) return sel
   // A selector names the node itself: a container reveal or a derived copy addresses another object.
   if (c.effect.kind === 'container_reveal' || c.effect.kind === 'derived_copy')
-    return rejected('probe_target_object_mismatch', `a ${c.effect.kind} effect selects another object`)
+    return rejected(
+      'probe_target_object_mismatch',
+      `a ${c.effect.kind} effect selects another object`,
+    )
   const anchor = provenanceAnchor(c)
   if ('kind' in anchor) return anchor
   const proof = identityProof(c, sel, anchor)

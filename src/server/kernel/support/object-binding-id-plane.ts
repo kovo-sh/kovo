@@ -136,7 +136,10 @@ function uriPath(local: string): readonly string[] | null {
   const path = local.split('#', 1)[0]!.split('?', 1)[0]!
   if (!path.startsWith('/') || path.startsWith('//')) return null
   try {
-    const segs = path.split('/').filter(seg => seg !== '').map(decodeURIComponent)
+    const segs = path
+      .split('/')
+      .filter(seg => seg !== '')
+      .map(decodeURIComponent)
     return segs.some(seg => seg === '.' || seg === '..') ? null : segs.map(seg => seg.toLowerCase())
   } catch (err) {
     if (err instanceof URIError) return null
