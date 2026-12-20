@@ -6,6 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-diff-request-values.ts",
+      "src/server/kernel/causal/db-row-diff-evaluation.ts",
       "src/server/kernel/causal/db-row-diff-stage.ts",
       "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
       "src/server/kernel/causal/db-row-diff-controls.ts",
