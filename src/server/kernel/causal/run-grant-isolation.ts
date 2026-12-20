@@ -404,7 +404,9 @@ function notMetaLabel(vs: readonly WirePlaneValue[]): (v: WirePlaneValue) => boo
   return v => {
     // A Part 1 label key names exactly one element (`meta`), so a tag with labels is a `<meta>` start tag.
     const labels =
-      v.plane === 'response_body' && v.htmlTag !== undefined ? labelsByTag.get(v.htmlTag) : undefined
+      v.plane === 'response_body' && v.htmlTag !== undefined
+        ? labelsByTag.get(v.htmlTag)
+        : undefined
     if (labels === undefined) return true
     if (META_LABEL_KEYS.has(v.key)) return false
     return v.key === 'html:meta@content' || !labels.has(v.value)

@@ -210,21 +210,49 @@ describe('W1.11 Fix A: a `<meta>` label and its same-tag exact copy are no issue
 
   it('FP #1 rejects: a non-copy `data-*` value of a labelled `<meta>` stays issued', () => {
     const meta = '<meta name="robots" data-ref="lantern">'
-    vetoedBy(isolate(minting(meta, LANTERN)), 'authority_minted_value_redeemed', 'anon_home', 'FP #1 anon')
-    vetoedBy(isolate(tying(meta, LANTERN)), 'authority_outsider_linked', 'c_page', 'FP #1 third tenant')
+    vetoedBy(
+      isolate(minting(meta, LANTERN)),
+      'authority_minted_value_redeemed',
+      'anon_home',
+      'FP #1 anon',
+    )
+    vetoedBy(
+      isolate(tying(meta, LANTERN)),
+      'authority_outsider_linked',
+      'c_page',
+      'FP #1 third tenant',
+    )
   })
 
   it('FP #2 rejects: `content` always stays issued', () => {
     const meta = '<meta name="share" content="lantern">'
-    vetoedBy(isolate(minting(meta, LANTERN)), 'authority_minted_value_redeemed', 'anon_home', 'FP #2 anon')
-    vetoedBy(isolate(tying(meta, LANTERN)), 'authority_outsider_linked', 'c_page', 'FP #2 third tenant')
+    vetoedBy(
+      isolate(minting(meta, LANTERN)),
+      'authority_minted_value_redeemed',
+      'anon_home',
+      'FP #2 anon',
+    )
+    vetoedBy(
+      isolate(tying(meta, LANTERN)),
+      'authority_outsider_linked',
+      'c_page',
+      'FP #2 third tenant',
+    )
   })
 
   it('rejecting twins: a label value `content` repeats, a copy on another tag, a non-meta `name`, a case-folded copy', () => {
     const twins: readonly (readonly [string, string, Partial<RawFactExchangeInput>])[] = [
       ['content repeats the label', '<meta name="lantern" content="lantern">', LANTERN],
-      ['copy on another meta tag', '<meta name="lantern"><meta data-ref="lantern" name="noindex">', LANTERN],
-      ['copy on a later tag', '<meta name="lantern"><link rel="preload" data-ref="lantern">', LANTERN],
+      [
+        'copy on another meta tag',
+        '<meta name="lantern"><meta data-ref="lantern" name="noindex">',
+        LANTERN,
+      ],
+      [
+        'copy on a later tag',
+        '<meta name="lantern"><link rel="preload" data-ref="lantern">',
+        LANTERN,
+      ],
       ['non-meta name attribute', '<a name="lantern" href="/app">Home</a>', LANTERN],
       ['case-folded copy', '<meta name="Lantern" data-ref="lantern">', LANTERN],
     ]

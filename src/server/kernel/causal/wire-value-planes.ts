@@ -256,7 +256,8 @@ function htmlValues(s: Side, plane: WirePlane, text: string): void {
         : 'value'
     for (const reading of htmlReadings(v.raw))
       if (v.kind !== 'attribute') push(s, plane, key, role, reading)
-      else if (reading.length > 0) s.values.push({ plane, key, role, value: reading, htmlTag: v.tag })
+      else if (reading.length > 0)
+        s.values.push({ plane, key, role, value: reading, htmlTag: v.tag })
     if (v.kind === 'rawText' && startsJsonDocument(v.raw)) jsonDocumentValues(s, plane, v.raw, key)
   }
 }
