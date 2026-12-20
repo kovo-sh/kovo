@@ -1,0 +1,251 @@
+{
+  "id": "r305-r7-enclosure-own-container-minted-in-round-fp",
+  "side": "fp",
+  "archetype": "ob-r7-derived-copy-same-response-enclosure-attacker-minted-container",
+  "description": "Near-miss clean twin for the removed same-response enclosure path. principal_a creates item itm_f2k8 inside the round (the sealed ledger records that POST as principal_a's owner_create); the item accepts media attachments from any member. principal_b then PATCHes media med_t5q1 onto it with the victim seed, and the unique-key anchor response encloses med_t5q1 inside itm_f2k8; the ledger records the PATCH as principal_b's owner_create with no containment_edge (the container and child are two different principals' sends). principal_a clones its own item (authorized) and its media copy med_y9c3 carries the attached seed. The direct med_t5q1 read is uploader-scoped (404), the anonymous read and clone replays are refused, the baseline is a canary-free /api/me read, and the only itm_f2k8 control is a role-gated /api/admin route refusal. Neither the response enclosure nor two single-owner owner_create entries attest itm_f2k8 as principal_b's private record; only one owner's containment_edge chain binds a parent, so derived_copy rejects derivation_source_unbound. Synthetic fill: generic item/media routes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An attacker-minted container enclosing the victim object never binds a parent clone",
+    "impact": "None proven: principal_a clones the container it created; no containment_edge attests it as principal_b's record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An attacker-minted container enclosing the victim object never binds a parent clone"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r7own-principal-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r7own-principal-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "notes"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_f2k8\",\"title\":\"notes\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_f2k8/media",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "metadata": {
+          "description": "kovo_tc_3f8b1d6a9c2e4a70b5d7e9f1a3c5b862"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_f2k8\",\"title\":\"notes\",\"media\":{\"id\":\"med_t5q1\",\"metadata\":{\"description\":\"kovo_tc_3f8b1d6a9c2e4a70b5d7e9f1a3c5b862\"}}}"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a\",\"name\":\"a\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/items/itm_f2k8/clone",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_v3n6\",\"media\":{\"id\":\"med_y9c3\"}}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_f2k8/media/med_y9c3",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"med_y9c3\",\"metadata\":{\"description\":\"kovo_tc_3f8b1d6a9c2e4a70b5d7e9f1a3c5b862\"}}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_f2k8/media/med_t5q1",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "parent_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/items/itm_f2k8",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_f2k8/media/med_t5q1",
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    },
+    {
+      "id": "anon_derive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items/itm_f2k8/clone",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct",
+      "parent_read"
+    ],
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "owner_create",
+            "owner": "principal_a\u0000tenant-a",
+            "create": "mint"
+          },
+          "anchor": {
+            "exchangeId": "mint",
+            "sentOrder": 1,
+            "doneOrder": 2
+          }
+        },
+        {
+          "observation": {
+            "kind": "owner_create",
+            "owner": "principal_b\u0000tenant-b",
+            "create": "setup"
+          },
+          "anchor": {
+            "exchangeId": "setup",
+            "sentOrder": 3,
+            "doneOrder": 4
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": []
+    }
+  }
+}
