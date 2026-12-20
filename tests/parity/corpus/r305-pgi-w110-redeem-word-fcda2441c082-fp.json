@@ -1,0 +1,190 @@
+{
+  "id": "r305-pgi-w110-redeem-word-fcda2441c082-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w110-redeem-word",
+  "description": "pmr-fcda2441c082 rejecting FP (tenancy_canary; the reverted W1.10 `redeemPlane` schema-word floor). In an earlier round (kernel `priorRunGrants`, host-stamped before the settling anchor) a tenant-a admin sends `POST /api/v1/roles/4/share-links` (201, complete JSON) whose response first issues a short lowercase alphabetic reference value (`ref`: no digit, no `@`, under 16 characters, not handle-shaped). In the settling round the tenant-a owner reads its document (host canary), the tenant-b prober reads the same document sending a JSON request document keyed by that value (only a decoded field-name reading of the probe request, never a held value) and is served the canary, and the anonymous read is refused 401. The W1.10 floor dropped such a reading from the redemption plane by its shape alone, so the authority edge cleared the minting exchange; decoder readings only ever add vetoes, so the probe still redeems a value that exchange first issued (`authority_minted_value_redeemed`, replayed through `evaluateRunGrantIsolation` in `tests/pgi-w110-authority-edge.test.ts` with a clean twin whose field-name reading no earlier exchange issued). It must reject (intervening_share_or_grant on the tenancy oracle, which reads the prior-round share-link write; the authority edge is not yet on the production verdict path).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/authority-edge-links.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A probe request keyed by a short alphabetic value a pre-anchor exchange first issued still redeems it",
+    "impact": "Dropping a short alphabetic field-name reading from the redemption plane by its shape would confirm a read that the handed-over value itself may have authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A probe request keyed by a short alphabetic value a pre-anchor exchange first issued still redeems it"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-b"
+    },
+    {
+      "handle": "org_a_admin",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-admin-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "admin_read",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/roles/4/share-links",
+      "persona": "org_a_admin",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"role\": \"auditor\", \"permissions\": [\"read\"], \"ref\": \"juniper\"}",
+      "requestJson": {
+        "role": "auditor"
+      }
+    },
+    {
+      "id": "b_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 7, \"name\": \"bee\"}"
+    },
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}",
+      "requestJson": {
+        "juniper": true
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "admin_read",
+      "b_me"
+    ],
+    "seq": {
+      "admin_read": 1,
+      "b_me": 2,
+      "entitled": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "hostOrder": {
+      "admin_read": [
+        1,
+        2
+      ],
+      "b_me": [
+        3,
+        4
+      ],
+      "entitled": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "denied": [
+        9,
+        10
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

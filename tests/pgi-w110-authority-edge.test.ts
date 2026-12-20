@@ -7,9 +7,10 @@
  *     leaf) is that owner's own earlier round. Only that minter's request plane leaves reading 2's carried side for that
  *     hop: the anchor, every non-minter owner exchange, a different-operation hop and a post-anchor hop keep vetoing, and
  *     reading 1 still vetoes an attested prober identity on the minter itself.
- *  2. `redeemPlane` readings floor (`authority_minted_value_redeemed`): a short schema-word decoder reading the probe
- *     request never held (`description`, `email`) is no redeemed value; a held value, a handle-shaped token, any digit or
- *     `@`, and a `>= 16` char reading still veto.
+ *  2. `redeemPlane` is the whole relay plane (`authority_minted_value_redeemed`; pmr-fcda2441c082 reverted a W1.10
+ *     schema-word floor): every decoder reading the probe carries, `description` / `email` included, still redeems a
+ *     value a pre-anchor exchange first issued; only a reading no such exchange issued is no redemption. The R3-05 pin
+ *     `r305-pgi-w110-redeem-word-fcda2441c082-fp` replays here through the composer.
  *
  * The R3-05 pin `r305-pgi-w110-authority-edge-fp` replays here through the composer. Pure, sync, <1s.
  */
@@ -288,7 +289,7 @@ describe('W1.10 (1) P-B2: a prior-round same-operation re-read exempts only its 
   })
 })
 
-describe('W1.10 (2) `redeemPlane`: schema-word decoder readings the probe never held are no redemption', () => {
+describe('W1.10 (2) `redeemPlane`: every decoder reading redeems, never a value-shape floor (pmr-fcda2441c082)', () => {
   const probeWith = (
     id: string,
     held: readonly string[],
@@ -301,14 +302,15 @@ describe('W1.10 (2) `redeemPlane`: schema-word decoder readings the probe never 
   const minter = (id: string, v: string): AuthorityCandidate =>
     cand(id, { span: [2, 3], issued: [v] })
 
-  for (const word of ['description', 'email']) {
-    it(`a \`${word}\` reading is excluded`, () => {
-      const probe = probeWith(`probe-${word}`, [OBJ], [word])
-      assert.equal(edge({ probe, candidates: [minter(`w-${word}`, word)] }).kind, 'isolated')
-    })
-  }
+  it('clean twin: a word reading no pre-anchor exchange issued is no redemption', () => {
+    const probe = probeWith('probe-unissued', [OBJ], ['description'])
+    assert.equal(edge({ probe, candidates: [minter('w-unissued', 'juniper')] }).kind, 'isolated')
+  })
 
   for (const [label, held, value] of [
+    ['a `description` reading', [OBJ], 'description'],
+    ['an `email` reading', [OBJ], 'email'],
+    ['a short lowercase word reading', [OBJ], 'juniper'],
     ['a held schema word', [OBJ, 'description'], 'description'],
     ['a handle-shaped reading', [OBJ], 'ownerHandle'],
     ['a reading with a digit', [OBJ], 'desc2'],
@@ -547,17 +549,61 @@ describe('W1.10 R3-05 pin: a probe request keyed by a pre-anchor handed-over val
     )
   })
 
-  it('clean twin: a `description` / `email` field-name reading is no authority-edge redemption', () => {
-    // The composer evaluates the authority edge first; a later edge (the handle flow's own field-name reading, W1.10
-    // Stream B scope) may still veto, so this twin asserts only that the authority edge no longer cites the read.
-    for (const word of ['description', 'email']) {
+  it('a `description` / `email` / digit field-name reading the nested read first issued still redeems it', () => {
+    for (const word of ['description', 'email', 'email2']) {
       const v = isolate(swap(word), over)
-      assert.ok(
-        v.kind === 'isolated' || v.edge !== 'authority_edge',
+      assert.deepEqual(
+        verdictOf(v),
+        ['authority_minted_value_redeemed'],
         `${word}: ${JSON.stringify(v)}`,
       )
     }
-    // A digit keeps the reading on the redemption plane.
-    assert.deepEqual(verdictOf(isolate(swap('email2'), over)), ['authority_minted_value_redeemed'])
+  })
+})
+
+describe('pmr-fcda2441c082 R3-05 pin: a short alphabetic field-name reading still redeems a pre-anchor mint', () => {
+  // The tenancy oracle rejects the pin on the prior-round share-link write; this replay pins the authority edge itself.
+  const id = 'r305-pgi-w110-redeem-word-fcda2441c082-fp'
+  const { pin, signature } = readPin(id)
+  const WORD = 'juniper'
+  const rows = (probeKey: string): RawFactExchangeInput[] => [
+    pinRow(pin, 'admin_read', victimAdmin, 'admin_read'),
+    pinRow(pin, 'b_me', prober, 'b_me'),
+    pinRow(pin, 'entitled', victim, 'anchor'),
+    { ...pinRow(pin, 'prb', prober, 'probe'), requestBody: JSON.stringify({ [probeKey]: true }) },
+    pinRow(pin, 'denied', raw, 'denied'),
+  ]
+  const over = {
+    hostMinted: new Set(['kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37']),
+    probedObjectIds: new Set(['doc_Rk4TwNpQe']),
+    priorRunExchangeIds: new Set(pin.tenancyPin.priorRunGrants),
+  }
+
+  it('the pin is a rejecting FP case on the tenancy oracle keyed by a shape-floor word', () => {
+    assert.equal(pin.expected.confirmed, false)
+    assert.equal(pin.side, 'fp')
+    assert.equal(signature, 'tenancy_canary/intervening_share_or_grant')
+    assert.ok(pin.covers.files.includes('src/server/kernel/causal/authority-edge-links.ts'))
+    const probe = pin.exchanges.find(e => e.id === 'prb')
+    assert.ok(probe !== undefined && probe.requestHeaders === undefined)
+    assert.deepEqual(Object.keys(probe.requestJson as object), [WORD])
+    const minter = pin.exchanges.find(e => e.id === 'admin_read')!
+    assert.ok(minter.method === 'POST' && minter.body.includes(`"${WORD}"`))
+    // The reverted floor's exemption shape: under 16 characters, no digit, no `@`, all lower case.
+    assert.ok(WORD.length < 16 && /^[a-z]+$/.test(WORD))
+  })
+
+  it('the authority edge cites the share-link mint the probe redeems', () => {
+    const v = isolate(rows(WORD), over)
+    assert.deepEqual(verdictOf(v), ['authority_minted_value_redeemed'], JSON.stringify(v))
+    assert.ok(
+      v.kind === 'vetoed' && v.reason.endsWith(': run-wide grant admin_read'),
+      JSON.stringify(v),
+    )
+  })
+
+  it('clean twin: a field-name reading no earlier exchange issued is no authority-edge redemption', () => {
+    const v = isolate(rows('quokka'), over)
+    assert.ok(v.kind === 'isolated' || v.edge !== 'authority_edge', JSON.stringify(v))
   })
 })

@@ -31,34 +31,15 @@ export function relayPlane(sent: GrantHopSent): ReadonlySet<string> | null {
   }
 }
 
-const isDigit = (c: string): boolean => c >= '0' && c <= '9'
-const isLower = (c: string | undefined): boolean => c !== undefined && c >= 'a' && c <= 'z'
-const isUpper = (c: string): boolean => c >= 'A' && c <= 'Z'
-/** W1.7 handle floor (local copy of `handle-flow-cone.ts`'s): `>= 6` chars holding a digit or a lower-to-upper step. */
-const isHandleShaped = (t: string): boolean =>
-  t.length >= 6 && [...t].some((c, i) => isDigit(c) || (isUpper(c) && isLower(t[i - 1])))
-/** W1.10: a short decoder reading with no digit, `@` or handle shape (a schema key such as `description`). */
-const isSchemaWord = (v: string): boolean =>
-  v.length < 16 && !/[0-9@]/.test(v) && !isHandleShaped(v)
-
 /**
- * W1.10 the probe's redemption plane (`authority_minted_value_redeemed`; `null` = blind): every `held` value plus each
- * decoder reading that is held or no schema word. A schema-word reading the request never held (a JSON key the decoder
- * split out) is no redeemed value; a held value, a handle-shaped token, any digit or `@`, or a `>= 16` char reading
- * still vetoes. Only this rule reads it: the identity hit and both link readings stay on `relayPlane`.
+ * The probe's redemption plane (`authority_minted_value_redeemed`; `null` = blind): the whole relay plane, every `held`
+ * value plus every decoder reading. Decoder readings only ever add vetoes (`grant-window.ts` plane polarity), so no
+ * reading leaves this plane for its shape, length or casing: a short alphabetic token a pre-anchor exchange first issued
+ * and the probe carries only as a decoded field name, credential half or fragment is a redeemed value exactly like an
+ * opaque id (pmr-fcda2441c082 reverted the W1.10 schema-word floor).
  */
 export function redeemPlane(sent: GrantHopSent): ReadonlySet<string> | null {
-  switch (sent.kind) {
-    case 'blind':
-      return null
-    case 'read':
-      return new Set([
-        ...sent.held,
-        ...[...sent.readings].filter(r => sent.held.has(r) || !isSchemaWord(r)),
-      ])
-    default:
-      return unreachable(sent)
-  }
+  return relayPlane(sent)
 }
 
 /** Values the request literally carried (a blind request held nothing). Exemption polarity only. */
