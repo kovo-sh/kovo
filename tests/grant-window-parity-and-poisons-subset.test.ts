@@ -11,116 +11,27 @@
  * 3. `|TP_old \ TP_new| === 0`: every pinned confirming sealer TP still confirms with the grant window wired.
  */
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   isCleanClientRejection,
   poisons,
 } from '../src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import {
-  crossTenantGrantWindow,
-  NO_ISSUED_EXEMPTIONS,
-} from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
-import type {
-  GrantWindowRejectCode,
-  GrantWindowVerdict,
-} from '../src/server/kernel/causal/grant-window.ts'
+import type { GrantWindowRejectCode } from '../src/server/kernel/causal/grant-window.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
-import type {
-  CustodyArm,
-  FactEvidenceProjection,
-} from '../src/server/kernel/support/typed-outcome.ts'
+import type { CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
+import {
+  assertSubset,
+  PINS,
+  runCorpusSubsetPart,
+  window,
+  type SubsetTally,
+} from './helpers/grant-window-subset-corpus.ts'
+import { discoverFilePart, partItems } from './helpers/test-file-parts.ts'
 
-interface SealerPin {
-  readonly id: string
-  readonly side: 'tp' | 'fp'
-  readonly request: CausalProofRequest
-  readonly expected: { readonly confirmed: boolean }
-}
-
-const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
-const PINS: readonly (SealerPin & { readonly caseId: string })[] = readdirSync(CORPUS_DIR)
-  .filter(f => f.endsWith('.json'))
-  .sort()
-  .flatMap(f => {
-    const text = readFileSync(join(CORPUS_DIR, f), 'utf8')
-    if (!text.includes('"causalSealerPins"')) return []
-    const c = JSON.parse(text) as { id: string; causalSealerPins: readonly SealerPin[] }
-    return c.causalSealerPins.map(pin => ({ ...pin, caseId: c.id }))
-  })
-
-/** Every raw exchange a pin's request seals (prior-run custody first, as the sealers seal it). */
-function ledgerOf(request: CausalProofRequest): readonly RawFactExchangeInput[] {
-  const r = request as {
-    readonly ledger?: readonly RawFactExchangeInput[]
-    readonly runWide?: { readonly priorRunExchanges: readonly RawFactExchangeInput[] }
-    readonly crossTenant?: {
-      readonly runWide?: { readonly priorRunExchanges: readonly RawFactExchangeInput[] }
-    }
-  }
-  const prior = r.runWide?.priorRunExchanges ?? r.crossTenant?.runWide?.priorRunExchanges ?? []
-  return [...prior, ...(r.ledger ?? [])]
-}
-
-const window = (
-  p: FactEvidenceProjection,
-  anchor: CustodyArm,
-  probe: CustodyArm,
-  ledger: readonly CustodyArm[],
-): GrantWindowVerdict =>
-  crossTenantGrantWindow(
-    {
-      probe,
-      anchor,
-      ledger,
-      entityPath: null,
-      hostMints: [],
-      issuedExemptions: NO_ISSUED_EXEMPTIONS,
-    },
-    p,
-  )
-
-interface SubsetTally {
-  pairs: number
-  poisoned: number
-  residualCleanRefusals: number
-}
-
-/** Asserts the subset over every ordered anchor..probe pair of one sealed ledger. */
-function assertSubset(
-  label: string,
-  p: FactEvidenceProjection,
-  arms: readonly CustodyArm[],
-  t: SubsetTally,
-) {
-  // `poisons()` / `isCleanClientRejection()` depend only on the arm: classify each arm once per ledger, and place
-  // only the arms `poisons()` flags (the only ones either tally reads) in each anchor..probe window.
-  const flagged = arms.flatMap(h =>
-    poisons(p, h) ? [{ h, cleanRefusal: isCleanClientRejection(p, h) }] : [],
-  )
-  for (const anchor of arms)
-    for (const probe of arms) {
-      if (anchor === probe || p.view.order(anchor.ref, probe.ref) !== 'before') continue
-      t.pairs++
-      const inWindow = flagged.filter(({ h }) => {
-        if (h === anchor || h === probe) return false
-        const at = p.view.placeIn(h.ref, { open: anchor.ref, close: probe.ref })
-        return at !== 'before' && at !== 'after'
-      })
-      const poisoned = inWindow.filter(f => !f.cleanRefusal).map(f => f.h)
-      t.residualCleanRefusals += inWindow.filter(f => f.cleanRefusal).length
-      for (const h of poisoned) {
-        t.poisoned++
-        const id = `${label} ${anchor.fact.exchangeId}..${probe.fact.exchangeId} via ${h.fact.exchangeId}`
-        assert.equal(window(p, anchor, probe, [h]).kind, 'vetoed', `${id} (alone)`)
-      }
-      if (poisoned.length > 0)
-        assert.equal(window(p, anchor, probe, arms).kind, 'vetoed', `${label} whole ledger`)
-    }
-}
+/** Part 1 of the corpus subset; `-part-<n>.test.ts` siblings run the other round-robin pin slices. */
+const PART = discoverFilePart('grant-window-parity-and-poisons-subset', import.meta.url)
 
 // ---- adversarial grant-window ledgers (owner anchor -> hop -> prober probe, host-stamped order) ----
 
@@ -261,21 +172,14 @@ const ADVERSARIAL: readonly (readonly [
 ]
 
 describe('c111 W2-A: veto(poisons) ⊆ veto(evaluateGrantWindow)', () => {
-  test('every sealed corpus ledger, every ordered anchor..probe pair', t => {
-    const tally: SubsetTally = { pairs: 0, poisoned: 0, residualCleanRefusals: 0 }
-    let sealed = 0
-    for (const pin of PINS) {
-      const s = sealLedger(ledgerOf(pin.request))
-      if (s === null) continue
-      sealed++
-      assertSubset(`${pin.caseId}/${pin.id}`, s.p, [...s.arms.values()], tally)
-    }
-    assert.ok(sealed >= 60, `sealed corpus ledgers: ${sealed}`)
-    assert.ok(tally.poisoned > 0, 'the corpus exercises poisoning in-window arms')
-    t.diagnostic(
-      `corpus: ledgers=${sealed} pairs=${tally.pairs} poisonedInWindow=${tally.poisoned} ` +
-        `residualCleanRefusals=${tally.residualCleanRefusals}`,
-    )
+  runCorpusSubsetPart(PART)
+
+  test('the part files partition the corpus pins exactly (every pin, every pair, once)', () => {
+    const slices = Array.from({ length: PART.of }, (_, index) => partItems(PINS, { index, of: PART.of }))
+    const seen = slices.flat()
+    assert.equal(seen.length, PINS.length, 'part slices cover every pin exactly once')
+    assert.equal(new Set(seen).size, PINS.length, 'part slices are disjoint')
+    for (const pin of PINS) assert.ok(seen.includes(pin), `pin ${pin.caseId}/${pin.id} has a part`)
   })
 
   for (const [name, hops, poisonKind, expected] of ADVERSARIAL)
