@@ -26,8 +26,6 @@ import type {
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { sessionDestructiveLogoutDenial } from '../src/server/boundary/transport/session-destructive-path.ts'
-import { SHARED_SESSION_END_CUSTODY } from '../src/server/boundary/transport/session-end-carriers.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
 import { getRunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
@@ -50,17 +48,10 @@ function classify(method: string, path: string, body?: string) {
 }
 
 describe('safe_interactive WireTap classifier aborts destructive requests', () => {
-  test('any DELETE and a destructive GraphQL mutation are hard-aborted', () => {
+  test('any DELETE is hard-aborted', () => {
     const del = classify('DELETE', '/api/projects/42')
     assert.equal(del.allowed, false)
     assert.equal(del.reason, 'harvest_delete_blocked')
-    const gql = classify(
-      'POST',
-      '/graphql',
-      JSON.stringify({ query: 'mutation Bye { deleteAccount { ok } }', variables: {} }),
-    )
-    assert.equal(gql.allowed, false)
-    assert.equal(gql.reason, 'harvest_session_destructive')
   })
 
   test('benign framework-RPC creates stay admitted (control)', () => {
@@ -70,35 +61,6 @@ describe('safe_interactive WireTap classifier aborts destructive requests', () =
     )
     const create = JSON.stringify({ query: 'mutation C { createProject(name: "a") { id } }' })
     assert.equal(classify('POST', '/graphql', create).allowed, true)
-  })
-})
-
-describe('authenticated logout admission guard', () => {
-  test('persona hitting /logout without opt-in is denied; opt-in, anon, and non-logout paths are not', () => {
-    const denial = sessionDestructiveLogoutDenial(
-      { personaHandle: 'owner' },
-      '/logout',
-      SHARED_SESSION_END_CUSTODY,
-    )
-    assert.equal(denial?.matchedRule, 'session_guard:authenticated_logout')
-    assert.ok(
-      sessionDestructiveLogoutDenial(
-        { personaHandle: 'owner' },
-        '/account/log%6Fut',
-        SHARED_SESSION_END_CUSTODY,
-      ),
-    )
-    const optIn = { personaHandle: 'owner', allowSessionDestructive: true }
-    assert.equal(sessionDestructiveLogoutDenial(optIn, '/logout', SHARED_SESSION_END_CUSTODY), null)
-    assert.equal(sessionDestructiveLogoutDenial({}, '/logout', SHARED_SESSION_END_CUSTODY), null)
-    assert.equal(
-      sessionDestructiveLogoutDenial(
-        { personaHandle: 'owner' },
-        '/settings',
-        SHARED_SESSION_END_CUSTODY,
-      ),
-      null,
-    )
   })
 })
 

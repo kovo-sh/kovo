@@ -1,9 +1,8 @@
 /**
  * Origin-wide shared-persona cookie-kill quarantine (in-process, no network): a confirmed death blamed on a route whose
- * response cleared persona A's session cookie (`GET /abmelden`, a logout the session-destructive vocabulary does not
- * name) quarantines that `(method, template)` for EVERY shared persona of the run — persona B is denied before the
- * wire — and emits `broker.session_vocabulary_miss`. A route the vocabulary already names is quarantined without the
- * miss telemetry, isolated sessions stay exempt, and `disposeRun` releases the quarantine.
+ * response cleared persona A's session cookie (`GET /abmelden`, `GET /logout`: no path vocabulary either way)
+ * quarantines that `(method, template)` for EVERY shared persona of the run — persona B is denied before the wire — and
+ * emits `broker.session_route_quarantined`. Isolated sessions stay exempt, and `disposeRun` releases the quarantine.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -62,7 +61,7 @@ function exchange(
 }
 
 const hop = (handle: string, path: string, isolated = false) => ({
-  ...{ runKey: RUN, handle, isolated, method: 'GET' },
+  ...{ runKey: RUN, handle, isolated, method: 'GET', lane: null, origin: ORIGIN },
   ...{ template: `${ORIGIN}\0${path}\0GET`, pathname: path },
 })
 
@@ -86,7 +85,7 @@ async function killPersonaA(path: string) {
   return { custody, ...h }
 }
 
-test('a non-vocabulary logout that killed persona A is quarantined for persona B and reported', async () => {
+test('a logout that killed persona A is quarantined for persona B and reported, whatever it spells', async () => {
   const { custody, all } = await killPersonaA('/abmelden')
   const quarantined = all('broker.session_self_brick_quarantined')
   assert.equal(quarantined.length, 1)
@@ -106,10 +105,10 @@ test('a non-vocabulary logout that killed persona A is quarantined for persona B
   )
   assert.equal(optIn, null)
 
-  const miss = all('broker.session_vocabulary_miss')
-  assert.equal(miss.length, 1)
+  const routes = all('broker.session_route_quarantined')
+  assert.equal(routes.length, 1)
   assert.deepEqual(
-    { ...miss[0]?.detail },
+    { ...routes[0]?.detail },
     {
       ...{ persona: 'alice', blamedPersona: 'alice', method: 'GET' },
       ...{ template: `${ORIGIN}\0/abmelden\0GET`, effect: 'cleared', pathname: '/abmelden' },
@@ -120,9 +119,9 @@ test('a non-vocabulary logout that killed persona A is quarantined for persona B
   assert.equal(custody.preWireDenial(hop('bob', '/abmelden'), {}, 400), null, 'run-scoped')
 })
 
-test('a vocabulary-named logout is quarantined for every shared persona without a vocabulary miss', async () => {
+test('an English logout gets the same wire-attested quarantine and report (one path, no vocabulary)', async () => {
   const { custody, all } = await killPersonaA('/logout')
   assert.ok(custody.preWireDenial(hop('bob', '/logout'), {}, 400))
-  assert.equal(all('broker.session_vocabulary_miss').length, 0)
+  assert.equal(all('broker.session_route_quarantined').length, 1)
   custody.disposeRun(RUN)
 })

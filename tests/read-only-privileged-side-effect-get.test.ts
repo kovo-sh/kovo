@@ -1,16 +1,12 @@
 /**
  * The persona-backed `readOnlyPrivileged` WireTap guard judges side-effecting GETs with the SHARED destructive-verb
- * predicate (`hasDestructiveActionToken`) plus the session-end vocabulary (`session-destructive-vocabulary.ts`), never
- * a private token list: credential rotation, account teardown, plan cancellation and glued single-case compounds are
+ * predicate (`hasDestructiveActionToken`), never a private token list: credential rotation, account teardown, plan
+ * cancellation, session ends and glued single-case compounds are
  * denied, while plain reads and static assets keep passing (clean twin).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { evaluateReadOnlyPrivilegedGuard } from '../src/server/core/scope/policy.ts'
-import {
-  isLogoutPath,
-  isSessionDestructiveOperationText,
-} from '../src/server/boundary/transport/session-destructive-vocabulary.ts'
 
 const guard = (pathAndQuery: string, method = 'GET') =>
   evaluateReadOnlyPrivilegedGuard({ method, pathAndQuery, readOperation: false }).reason
@@ -56,16 +52,13 @@ describe('readOnlyPrivileged side-effect GET guard', () => {
     test(`denies ${path}`, () => assert.equal(guard(path), 'privileged_side_effect_get'))
   }
   for (const path of SESSION_END_GETS) {
-    test(`denies session end ${path} (agrees with the shared session-end vocabulary)`, () => {
+    test(`denies session end ${path}`, () => {
       assert.equal(guard(path), 'privileged_side_effect_get')
-      const [p, q] = path.split('?')
-      assert.ok(isLogoutPath(p!) || isSessionDestructiveOperationText(q ?? ''), path)
     })
   }
   for (const path of READS) {
     test(`clean twin: allows ${path}`, () => {
       assert.equal(guard(path), null)
-      assert.equal(isLogoutPath(path), false)
     })
   }
   test('camel-joined session end stays denied at base-guard breadth (/doLogout, /userSignOut)', () => {

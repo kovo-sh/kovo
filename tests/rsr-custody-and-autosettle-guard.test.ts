@@ -1,11 +1,8 @@
 /**
  * RSR-W0 (`DECISION: RSR-EXEC: a + b`, Rung-1, < 5s, loopback only): custody bugs + the auto-settle guard.
  *
- *   1. Session shield: an `authMutation` probe is never a shield opt-in. A mutated credential the target accepts still
- *      ends / rotates / tears down the shared persona, so logout, session deletion and account teardown stay denied on
- *      the shared persona (it is where `resolveIsolatedSessionKey` routes every `authMutation`), and even a minted
- *      isolated session cannot exempt a mutated credential. Clean twins: a non-destructive `authMutation` read and an
- *      explicit `allowSessionDestructive` opt-in stay admitted; an unmutated isolated self-logout stays admitted.
+ *   1. Session routing: `resolveIsolatedSessionKey` routes every `authMutation` probe onto the shared persona session
+ *      (a mutated credential never mints an isolated login).
  *   2. Restore ordering: the restore re-probe runs after every script `afterEach` restore and BEFORE the host teardown
  *      the sandbox registered at round open (the revocation jar release). An unpinned round never verifies (fail
  *      closed: the epoch stays open).
@@ -20,19 +17,6 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { AuthMutation } from '../src/replay-spec.ts'
-import { SHARED_IMMUTABLE_ACCOUNT } from '../src/server/boundary/transport/broker-session-generations.ts'
-import {
-  sessionDestructiveLogoutDenial,
-  sessionGuardDecision,
-  sessionGuardOutcome,
-} from '../src/server/boundary/transport/session-destructive-path.ts'
-import {
-  mintedSessionEndCustody,
-  NO_SESSION_END_BODY,
-  SHARED_SESSION_END_CUSTODY,
-  type SessionEndCustody,
-  UNHELD_ISOLATED_REVOCATION,
-} from '../src/server/boundary/transport/session-end-carriers.ts'
 import { resolveIsolatedSessionKey } from '../src/server/broker-session-isolation.ts'
 import type { ExploreAutoSettle } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -54,73 +38,13 @@ import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prov
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-// ---- 1. session shield ----
+// ---- 1. authMutation session routing ----
 
 const ALG_NONE: AuthMutation = { kind: 'alg_none' }
-const OWN_SID = 'iso_sid_7d1e5b3f2a9c'
-const ISOLATED: SessionEndCustody = mintedSessionEndCustody({
-  personaHandle: 'member_a',
-  sessionHeaders: { Cookie: `sid=${OWN_SID}` },
-  hostCustody: [{ placeholder: '[redacted:own]', value: OWN_SID }],
-})
-
-const outcome = (
-  method: string,
-  pathAndQuery: string,
-  o: { authMutation: boolean; optIn?: boolean; session?: SessionEndCustody },
-) =>
-  sessionGuardOutcome({
-    account: SHARED_IMMUTABLE_ACCOUNT,
-    request: { pathAndQuery, body: NO_SESSION_END_BODY, callerHeaders: {} },
-    method,
-    allowSessionDestructive: o.optIn === true,
-    hasAuthMutation: o.authMutation,
-    session: o.session ?? SHARED_SESSION_END_CUSTODY,
-    revocation: UNHELD_ISOLATED_REVOCATION,
-  }).kind
-
-describe('session shield: authMutation is never a session-destructive opt-in', () => {
+describe('authMutation probes never ride an isolated login', () => {
   it('an authMutation probe rides the shared persona session (never an isolated login)', () => {
     const req = { session: 'probe-1', authMutation: ALG_NONE }
     assert.equal(resolveIsolatedSessionKey(req, { personaHandle: 'member_a' }), null)
-  })
-
-  it('blocks a mutated-credential logout, session deletion and account teardown on the shared persona', () => {
-    for (const [method, path] of [
-      ['POST', '/logout'],
-      ['DELETE', '/sessions/current'],
-      ['POST', '/auth/reset-password'],
-    ] as const) {
-      assert.equal(outcome(method, path, { authMutation: true }), 'blocked', `${method} ${path}`)
-    }
-  })
-
-  it('admission denies the authMutation logout with the structured session-guard rule', () => {
-    const denial = sessionDestructiveLogoutDenial(
-      { kind: 'http', method: 'POST', personaHandle: 'member_a', authMutation: ALG_NONE },
-      '/logout',
-      SHARED_SESSION_END_CUSTODY,
-    )
-    assert.equal(denial?.matchedRule, 'session_guard:authenticated_logout')
-  })
-
-  it('a minted isolated session cannot exempt a mutated credential self-logout (judged as shared)', () => {
-    assert.equal(outcome('POST', '/logout', { authMutation: true, session: ISOLATED }), 'blocked')
-    const exchange = sessionGuardDecision(
-      { kind: 'http', method: 'POST', personaHandle: 'member_a', authMutation: ALG_NONE },
-      '/logout',
-      ISOLATED,
-      SHARED_IMMUTABLE_ACCOUNT,
-      UNHELD_ISOLATED_REVOCATION,
-    )
-    assert.equal(exchange.kind, 'denied')
-  })
-
-  it('clean twins: a non-destructive authMutation read, an explicit opt-in, an unmutated isolated self-logout', () => {
-    assert.equal(outcome('GET', '/api/me', { authMutation: true }), 'admitted')
-    assert.equal(outcome('POST', '/logout', { authMutation: true, optIn: true }), 'admitted')
-    assert.equal(outcome('POST', '/logout', { authMutation: false, session: ISOLATED }), 'admitted')
-    assert.equal(outcome('POST', '/logout', { authMutation: false }), 'blocked')
   })
 })
 

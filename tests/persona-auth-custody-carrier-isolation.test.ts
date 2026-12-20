@@ -95,7 +95,7 @@ async function sentinel(
   const p = x.persona as unknown as { secret: string }
   return runPersonaSessionSentinel({
     ...{ keeper, custody, exchange: x, signal: x.status === 401 ? EXPIRED : OK_SIGNAL },
-    ...{ isolated: false, callerRevocation: false, autoReauth: true, livenessProbe: false },
+    ...{ lease: null, callerRevocation: false, autoReauth: true, livenessProbe: false },
     response: NO_HEADERS,
     personaHeaders: { Cookie: p.secret },
     host,
@@ -145,6 +145,7 @@ test('a script-set X-API-Key 401 never kills the cookie session or quarantines a
     assert.ok(!h.kinds().includes(kind), `${kind} must not fire`)
   const hop = (handle: string, method: string, template: string) => ({
     ...{ runKey: RUN, handle, isolated: false, method, template, pathname: template },
+    ...{ lane: null, origin: 'http://127.0.0.1:1' },
   })
   assert.equal(
     custody.preWireDenial(hop('bob', 'POST', '/api/items'), {}, 50),

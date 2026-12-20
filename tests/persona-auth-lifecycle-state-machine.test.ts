@@ -31,7 +31,7 @@ import {
   transitionPersonaAuth,
   wireCarrierSignature,
 } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
-import { degradedFenceDenial } from '../src/server/boundary/transport/persona-degraded-fence.ts'
+import { degradedFenceDecision } from '../src/server/boundary/transport/persona-degraded-fence.ts'
 import type { WireSessionCookies } from '../src/server/boundary/transport/persona-death-attribution.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
@@ -146,7 +146,9 @@ test('an isolated heal only heals an isolated-relogin degrade; a shared death ne
 })
 
 test('fence: armed only on a degraded state, lifted by an isolated re-login, half-open on the interval', () => {
-  assert.equal(degradedFenceDenial(INITIAL_PERSONA_AUTH_STATE, 'owner', 0), null)
+  const kindOf = (state: typeof INITIAL_PERSONA_AUTH_STATE, now: number) =>
+    degradedFenceDecision(state, 'owner', now).kind
+  assert.equal(kindOf(INITIAL_PERSONA_AUTH_STATE, 0), 'admitted')
   // A fence transition on an authenticated persona is a no-op (an armed authenticated fence is unrepresentable).
   const rearmed = transitionPersonaAuth(INITIAL_PERSONA_AUTH_STATE, { kind: 'rearm_fence', at: 1 })
   assert.equal(rearmed, INITIAL_PERSONA_AUTH_STATE)
@@ -154,14 +156,12 @@ test('fence: armed only on a degraded state, lifted by an isolated re-login, hal
     ...{ kind: 'degrade', source: 'isolated_relogin', reason: 'isolated_relogin_failed' },
     ...{ causingExchangeSeq: null, at: 100 },
   })
-  assert.match(
-    degradedFenceDenial(degraded, 'owner', 100) ?? '',
-    /^persona_degraded: persona "owner"/,
-  )
-  assert.equal(degradedFenceDenial(degraded, 'owner', 100 + INTERVAL), null, 'half-open probe slot')
+  const fenced = degradedFenceDecision(degraded, 'owner', 100)
+  assert.match(fenced.kind === 'fenced' ? fenced.message : '', /^persona_degraded: persona "owner"/)
+  assert.equal(kindOf(degraded, 100 + INTERVAL), 'half_open_probe', 'half-open probe slot')
   const lifted = transitionPersonaAuth(degraded, { kind: 'lift_fence' })
   assert.equal(lifted.kind, 'degraded')
-  assert.equal(degradedFenceDenial(lifted, 'owner', 100), null)
+  assert.equal(kindOf(lifted, 100), 'admitted')
 })
 
 test('lifecycle: degrade -> isolated heal -> degrade publishes distinct (kind, persona, generation) triples', t => {

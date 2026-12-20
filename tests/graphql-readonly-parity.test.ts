@@ -6,19 +6,13 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  harvestDestructiveReason,
-  isReadOnlyGraphqlOperation,
-} from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
+import { isReadOnlyGraphqlOperation } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import {
   isReadOnlyGraphqlRequest,
   stepMutatesState,
   stepReadsState,
 } from '../src/server/oracle-invariants.ts'
-import {
-  graphqlMutationRootFields,
-  isReadOnlyGraphqlPayload,
-} from '../src/server/protocol/graphql-document-ops.ts'
+import { isReadOnlyGraphqlPayload } from '../src/server/protocol/graphql-document-ops.ts'
 
 interface ParityCase {
   readonly name: string
@@ -190,66 +184,4 @@ test('oracle plane: the raw wire requestBody wins over the folded requestJson re
   assert.equal(stepMutatesState({ method: 'PUT', requestJson: read }), true)
   assert.equal(isReadOnlyGraphqlOperation(null), false)
   assert.equal(isReadOnlyGraphqlOperation(undefined), false)
-})
-
-test('boundary destructive-name scan reads mutation root fields from the token parser and fails closed when unparseable', () => {
-  const url = new URL('https://app.example.invalid/graphql')
-  const reason = (body: string): string | null =>
-    harvestDestructiveReason({ method: 'POST', url, body })
-  assert.equal(
-    reason(json({ query: 'mutation M { signOut { ok } }' })),
-    'harvest_session_destructive',
-  )
-  assert.equal(
-    reason(json({ query: 'mutation M { rename(id: 1) { ok } signOut { ok } }' })),
-    'harvest_session_destructive',
-  )
-  // Destructive-looking words inside a read or a string literal are not mutation root fields.
-  assert.equal(reason(json({ query: 'query Q { search(text: "sign out") { id } }' })), null)
-  assert.equal(reason(json({ query: 'mutation M { rename(note: "logout") { ok } }' })), null)
-  // An unparseable document exposes its full text to the destructive predicate.
-  assert.equal(
-    reason(json({ query: 'mutation M { signOut { ok }' })),
-    'harvest_session_destructive',
-  )
-})
-
-test('mutation root fields resolve fragment spreads, inline fragments, and aliases to the real root fields', () => {
-  const spread = 'mutation M { ...F } fragment F on Mutation { logout { ok } }'
-  assert.deepEqual(graphqlMutationRootFields(spread), ['logout'])
-  assert.deepEqual(
-    graphqlMutationRootFields(
-      'mutation M { ... on Mutation { safe: signOut { ok } } rename { ok } }',
-    ),
-    ['signOut', 'rename'],
-  )
-  const url = new URL('https://app.example.invalid/graphql')
-  const reason = (body: string): string | null =>
-    harvestDestructiveReason({ method: 'POST', url, body })
-  // Bypass shape: the destructive root field hides behind a named fragment spread.
-  assert.equal(reason(json({ query: spread })), 'harvest_session_destructive')
-  assert.equal(
-    reason(
-      json({
-        query:
-          'mutation M { ...A } fragment A on Mutation { ...B } fragment B on Mutation { signOut }',
-      }),
-    ),
-    'harvest_session_destructive',
-  )
-  // Clean twins: a benign spread mutation, and a destructive-named fragment spread only by a query, stay clean.
-  assert.equal(
-    reason(json({ query: 'mutation M { ...F } fragment F on Mutation { rename { ok } }' })),
-    null,
-  )
-  assert.equal(
-    reason(
-      json({
-        query:
-          'query Q { ...F } mutation M { rename { ok } } fragment F on Query { logout { ok } }',
-        operationName: 'M',
-      }),
-    ),
-    null,
-  )
 })

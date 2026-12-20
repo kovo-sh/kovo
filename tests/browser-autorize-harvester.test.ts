@@ -12,7 +12,6 @@ import {
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
-import { isSessionDestructiveOperationText } from '../src/server/boundary/transport/session-destructive-vocabulary.ts'
 import type {
   WireTapCapturedFrame,
   WireTapContext,
@@ -88,22 +87,12 @@ describe('safe_interactive browser request policy', () => {
     )
   })
 
-  test('hard-aborts DELETE and session-destructive operations even at Tier 3; paths are never vocabulary-matched', () => {
+  test('hard-aborts DELETE even at Tier 3; paths and operation names are never vocabulary-matched', () => {
     assert.equal(
       classify('DELETE', '/api/drafts/1', { harvest: true, tier: 3 }).reason,
       'harvest_delete_blocked',
     )
     assert.equal(classify('GET', '/auth/sign-out', { harvest: true }).allowed, true)
-    const gql = JSON.stringify({ query: 'mutation { deleteAccount(id: 1) { ok } }' })
-    assert.equal(
-      classify('POST', '/graphql', { harvest: true, body: gql }).reason,
-      'harvest_session_destructive',
-    )
-    const rpc = JSON.stringify({ jsonrpc: '2.0', method: 'user.changePassword', params: {} })
-    assert.equal(
-      classify('POST', '/rpc', { harvest: true, body: rpc }).reason,
-      'harvest_session_destructive',
-    )
   })
 
   test('read_only mode and Tier 1 keep the legacy decisions', () => {
@@ -130,20 +119,7 @@ describe('safe_interactive browser request policy', () => {
     assert.equal(isReadOnlyProtocolPost({ url, body: JSON.stringify(['arg-one', 2]) }), false)
   })
 
-  test('session-destructive predicate covers each family and spares benign text', () => {
-    for (const text of [
-      'Log out',
-      'signout',
-      'delete_account',
-      'deactivate-org',
-      'reset-mfa',
-      'revoke all',
-      'cancel subscription',
-      'transfer ownership',
-    ])
-      assert.equal(isSessionDestructiveOperationText(text), true, text)
-    for (const text of ['Create project', 'Settings', '/api/drafts', 'Invite teammate'])
-      assert.equal(isSessionDestructiveOperationText(text), false, text)
+  test('no path vocabulary: a percent-encoded session-end path is not a harvest abort', () => {
     assert.equal(
       harvestDestructiveReason({ method: 'GET', url: new URL(`${APP}/a/%6cogout`) }),
       null,

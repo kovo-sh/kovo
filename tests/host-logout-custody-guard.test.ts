@@ -1,7 +1,6 @@
 /**
- * Rung-1 real-process loopback: a credentialed `GET /logout` never reaches the wire (floor skip + runtime broker
- * refusal on the initial URL and on a followed redirect hop), and a session-clearing `Set-Cookie` never wipes a shared
- * persona's attested credential cookie — every persona's `GET /api/me` stays `200` for the rest of the run.
+ * Rung-1 real-process loopback: a session-clearing `Set-Cookie` never wipes a shared persona's attested credential
+ * cookie — every persona's `GET /api/me` stays `200` for the rest of the run.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -94,64 +93,6 @@ async function assertAllPersonasLive(
 }
 
 describe('host logout custody guard', () => {
-  it('deterministic floor never sends a credentialed GET /logout; every persona stays live', async () => {
-    const app = await startSessionApp()
-    const rt = await sessionRuntime(app.origin)
-    const ledger: SwarmFloorLedger = {
-      sends: 0,
-      sends2xx: 0,
-      sends403: 0,
-      sendsByPersona: new Map(),
-      ok2xxOps: new Set(),
-      confirmedByOracle: {},
-    }
-    const floor = await runSwarmDeterministicFloor({
-      rt,
-      personas: swarmFloorPersonasOf([
-        ...PERSONAS.map(id => ({ id, authenticated: true, tenant: null, role: null })),
-        { id: 'anonymous', authenticated: false, tenant: null, role: null },
-      ]),
-      target: `${app.origin}/`,
-      ledger,
-      shouldStop: () => false,
-      counterPrefix: 'logout_guard',
-    })
-    assert.deepEqual(floor.completion, { kind: 'completed' })
-    const credentialedLogouts = app.hits.filter(
-      h => h.startsWith('GET /logout ') && !h.endsWith(' -'),
-    )
-    assert.deepEqual(credentialedLogouts, [], 'no credentialed logout may reach the wire')
-    assert.equal(app.revoked.size, 0)
-    assert.equal(rt.counters()['logout_guard.floor.session_destructive_skipped'], PERSONAS.length)
-    await assertAllPersonasLive(rt)
-  })
-
-  it('seam broker refuses credentialed logout on the initial URL and never follows a redirect to it', async () => {
-    const app = await startSessionApp()
-    const rt = await sessionRuntime(app.origin)
-    for (const p of PERSONAS) {
-      for (const url of ['/logout', '/LogOut?next=/', '/sign-out', '/%6cogout']) {
-        await assert.rejects(
-          () => rt.broker.send(p, { method: 'GET', url }),
-          (err: unknown) => readBrokerRefusalCode(err) === 'BROKER_DENIED',
-        )
-      }
-      // The seam send is single-hop: the 3xx comes back unfollowed, so its logout target never reaches the wire.
-      const hop = await rt.broker.send(p, { method: 'GET', url: '/go-out' })
-      assert.equal(hop.status, 302)
-    }
-    assert.deepEqual(
-      app.hits.filter(h => !h.startsWith('GET /go-out ')),
-      [],
-      'only the redirecting hop may reach the wire',
-    )
-    assert.equal(app.revoked.size, 0)
-    assert.equal(rt.counters()['broker.refused.BROKER_DENIED'], PERSONAS.length * 4)
-    // Anonymous carries no persona session: its logout is not session-destructive.
-    assert.equal((await rt.broker.send('anonymous', { method: 'GET', url: '/logout' })).status, 200)
-    await assertAllPersonasLive(rt)
-  })
-
   it('a session-clearing Set-Cookie never wipes the shared persona credential cookie', async () => {
     const app = await startSessionApp()
     const rt = await sessionRuntime(app.origin)
