@@ -8,7 +8,9 @@
  *     unsealable transcript or a PRG-bound node never falls through to the bracket;
  *   - ONE sealed `bracket_span` on the mint crossing into the kernel as the owner's, with one broker-attested credential
  *     on `L0` / `L1` (`ledgerBracketOrigin`: none or two fail closed);
- *   - the candidate is the ONE value `L1` newly shows over `L0` in every slot role (`bracketFreshId`);
+ *   - the candidate is the ONE value `L1` newly shows over `L0` in every slot role (`bracketFreshId`), never a static
+ *     route word (`edit` off `/notes/4820/edit`: a route word names an action, never an object; OB R8) and never a
+ *     value any prior-run exchange sighted (`priorRunSighted`, veto polarity: a prior-run id is no fresh mint; OB R8);
  *   - `bindCreationBracket` re-proves the bracket on that id (host order, intruding writes, freshness, one new id,
  *     small-integer controls, record bleed) and returns `bracketed`;
  *   - the probe spells the bracketed key in its own address slots, in exactly one spelling.
@@ -23,6 +25,7 @@ import {
   ledgerBracketOrigin,
   type LedgerBracketCase,
 } from './object-binding-bracket.ts'
+import { isPrgRouteWord } from './object-binding-controls.ts'
 import { resolveScopedAddress } from './object-binding-scope.ts'
 import { exchangeOf } from './object-binding-types.ts'
 import {
@@ -44,10 +47,10 @@ export function bracketCreditedId(
   input: TenancyCanaryInput,
   c: Pick<VictimNodeCase, 'mintedFactKey' | 'pending'>,
   shape: VictimClaimShape,
-  port: Pick<VictimNodePort, 'seal'>,
+  port: Pick<VictimNodePort, 'seal' | 'alias'>,
 ): string | null {
   const { mintedFactKey: mintKey, pending } = c
-  const { seal } = port
+  const { seal, alias } = port
   const sealedLedger = input.bindingLedger
   if (shape.isBaseline || shape.unauth || shape.peer || sealedLedger === undefined) return null
   if (prgNodeBinding(graph, input, mintKey, seal).kind !== 'not_prg') return null
@@ -67,7 +70,8 @@ export function bracketCreditedId(
   const l0 = span && exchangeOf(run.ledger, span.listBefore)
   const l1 = span && exchangeOf(run.ledger, span.listAfter)
   const key = span && l0 && l1 ? bracketFreshId(run.view, l0, l1) : null
-  if (span === null || key === null) return null
+  if (span === null || key === null || isPrgRouteWord(key) || alias.priorRunSighted(input, key))
+    return null
   const proof = bindCreationBracket({
     view: run.view,
     ledger: run.ledger,
