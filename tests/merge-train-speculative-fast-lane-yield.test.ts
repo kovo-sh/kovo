@@ -1,0 +1,178 @@
+/**
+ * QA 558fcd95b (P2): a speculative cycle holds the consumer flock across back-to-back head passes, so a waiting
+ * `--fast-lane` (fast-lane-wait.json) must be honoured at every in-cycle claim point, not only at drainRollingTrain's
+ * cycle boundary: the speculative claim (`SPECULATIVE_YIELD_FAST_LANE`), the reuse of a gated speculation as the next
+ * head (`SPECULATIVE_DISCARD reason=fast_lane_wait`) and the pipeline continue (`PIPELINE_END reason=fast_lane_wait`).
+ * Each yield leaves the next ticket queued for the cycle after the fast lane.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
+import { clearFastLaneWait, writeFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
+import {
+  runSpeculativeBatches,
+  type BatchSummary,
+  type Gate,
+  type QueueClaim,
+  type SpeculativeIo,
+} from '../scripts/lib/merge-train-speculative.mts'
+
+interface Rig {
+  readonly logs: string[]
+  readonly queue: QueueClaim[]
+  readonly heads: string[][]
+  readonly specGates: string[][]
+  readonly run: () => ReturnType<typeof runSpeculativeBatches>
+}
+
+/**
+ * A continuous pipeline over tickets `a`, `b`: every head lands; `duringHead` runs inside each head pass after its
+ * gate started (a fast lane arrives then). `p` is every lane's first-try pass rate (0: never speculate).
+ */
+function rig(
+  t: TestContext,
+  p: number,
+  duringHead: (r: { stateDir: string; specGates: string[][] }) => Promise<void>,
+): Rig {
+  const stateDir = mkdtempSync(join(tmpdir(), 'kovo-spec-fast-lane-'))
+  t.after(() => {
+    clearFastLaneWait(stateDir)
+    rmSync(stateDir, { recursive: true, force: true })
+  })
+  const logs: string[] = []
+  const queue: QueueClaim[] = ['a', 'b'].map(b => ({ branch: `agents/${b}`, sha: `${b}`.repeat(40) }))
+  const heads: string[][] = []
+  const specGates: string[][] = []
+  let main = 'm0'
+  const io: SpeculativeIo = {
+    runMergeBatch: async (opts, deps) => {
+      const branches = opts.branches as string[]
+      heads.push(branches)
+      const inner: Gate = async () => ({ ok: true })
+      const gate = (deps.wrapGate as (g: Gate) => Gate)(inner)
+      const base = main
+      const tipSha = `tip-${branches.join('+')}`
+      const r = gate({
+        baseSha: base,
+        tipSha,
+        label: 'head',
+        hint: 'any',
+        branches,
+        priorityLane: 'landing',
+        shardRequest: DEFAULT_SHARD_REQUEST,
+      })
+      await duringHead({ stateDir, specGates })
+      assert.equal((await r).ok, true)
+      main = tipSha
+      return {
+        base: 'main',
+        baseSha: base,
+        gateCalls: 1,
+        landings: 1,
+        elapsedMs: 0,
+        results: branches.map(branch => ({ branch, status: 'merged' })),
+        merged: branches,
+        failed: [],
+      } satisfies BatchSummary
+    },
+    gate: async req => {
+      specGates.push([...req.branches])
+      return { ok: true }
+    },
+    buildTip: (_repo, onSha, branches) => ({
+      tip: `${onSha}+${branches.map(b => b.name).join('+')}`,
+      included: branches,
+    }),
+    revParse: () => main,
+    treeOf: (_repo, sha) => `tree:${sha}`,
+    queue: {
+      dequeueReadyBatch: () => queue.splice(0, 1),
+      claimableCount: () => queue.length,
+      criticalClaimable: () => false,
+      passRate: lane => ({ lane, p, samples: 10 }),
+      releaseClaims: claims => void queue.unshift(...claims),
+      applyBatchResults: claims => ({
+        landed: claims.map(c => c.branch),
+        requeued: [],
+        failed: [],
+        stale: [],
+      }),
+    },
+    redLockPath: join(stateDir, 'main-red.lock'),
+    recordCriticalLane: () => {},
+    pollMs: 1,
+    sleep: ms => delay(ms),
+    log: line => void logs.push(line),
+  }
+  return {
+    logs,
+    queue,
+    heads,
+    specGates,
+    run: () => runSpeculativeBatches({ repo: stateDir, base: 'main' }, {}, {}, io),
+  }
+}
+
+const announce = (stateDir: string) =>
+  writeFastLaneWait(stateDir, {
+    since: new Date().toISOString(),
+    branches: ['agents/fast'],
+    holderPid: process.pid,
+  })
+const has = (logs: readonly string[], prefix: string) => logs.some(l => l.startsWith(prefix))
+
+test('control: with no fast lane waiting the pipeline continues to the next head in the same cycle', async t => {
+  const r = rig(t, 0, async () => {})
+  await r.run()
+  assert.deepEqual(r.heads, [['agents/a'], ['agents/b']])
+  assert.ok(has(r.logs, 'PIPELINE_CONTINUE gate=2'), r.logs.join('\n'))
+})
+
+test('a fast lane arriving during a head pass gets its turn before the next PIPELINE_CONTINUE', async t => {
+  const r = rig(t, 0, async ({ stateDir }) => announce(stateDir))
+  const out = await r.run()
+  assert.deepEqual(r.heads, [['agents/a']], 'no second head claimed while the fast lane waits')
+  assert.ok(has(r.logs, `PIPELINE_END reason=fast_lane_wait gate=2 pid=${process.pid}`), r.logs.join('\n'))
+  assert.ok(!has(r.logs, 'PIPELINE_CONTINUE'), r.logs.join('\n'))
+  assert.deepEqual(
+    r.queue.map(c => c.branch),
+    ['agents/b'],
+  )
+  assert.deepEqual(out?.merged, ['agents/a'])
+})
+
+test('a waiting fast lane stops the speculative claim beside the head gate', async t => {
+  const r = rig(t, 1, async ({ stateDir }) => {
+    announce(stateDir)
+    await delay(30) // many speculation polls while the head gate runs
+  })
+  await r.run()
+  assert.deepEqual(r.specGates, [], 'no speculative candidate gated')
+  assert.ok(has(r.logs, 'SPECULATIVE_YIELD_FAST_LANE gate=2 on=tip-agents/a'), r.logs.join('\n'))
+  assert.deepEqual(r.heads, [['agents/a']])
+  assert.deepEqual(
+    r.queue.map(c => c.branch),
+    ['agents/b'],
+  )
+})
+
+test('a fast lane arriving after a speculation gated discards it instead of reusing it as the next head', async t => {
+  const r = rig(t, 1, async ({ stateDir, specGates }) => {
+    while (!specGates.length) await delay(1) // the speculative candidate for `b` is gating
+    announce(stateDir)
+  })
+  await r.run()
+  assert.deepEqual(r.specGates, [['agents/b']])
+  assert.ok(has(r.logs, 'SPECULATIVE_DISCARD reason=fast_lane_wait gate=2'), r.logs.join('\n'))
+  assert.ok(!has(r.logs, 'SPECULATIVE_REUSE'), r.logs.join('\n'))
+  assert.deepEqual(r.heads, [['agents/a']], 'the reusable speculation never became a head')
+  assert.deepEqual(
+    r.queue.map(c => c.branch),
+    ['agents/b'],
+    'its claim went back to the queue',
+  )
+})
