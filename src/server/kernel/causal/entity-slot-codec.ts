@@ -27,7 +27,9 @@
  * differential key control (`SealedBodyKeyAddressControl`); without one CE-01 stays the unconditional default.
  */
 import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
+import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { assessDecodedValue } from '../evidence-view/types.ts'
+import { bindEvidence } from '../support/evidence-binding.ts'
 import { sameKeyCarrier, uniqueKeySlot } from '../support/key-address-planes.ts'
 import {
   decodeKeyAddressSlots,
@@ -38,6 +40,7 @@ import {
   type KeyAddressCarrier,
 } from '../support/object-address-planes.ts'
 import { extractRequestAddressSurface, requestPathSegments } from '../support/object-address.ts'
+import { isObservedOperation } from '../support/observed-operation.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -298,8 +301,22 @@ function servedLeafAt(
   return read.ok ? read.leaf : null
 }
 
-/** `a` and `b` read one target (method and request target), host-ordered `a` first. */
+/** `a` and `b` decode as one observed operation, bound through {@link bindEvidence} (undecoded: `false`). */
+function sameOperation(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
+  const [x, y] = [p.view.decodedOperation(a.ref), p.view.decodedOperation(b.ref)]
+  return x.ok && y.ok && bindEvidence([{ dimension: 'operation', claim: x.value, citation: y.value }]).bound
+}
+
+/** Two decoded requests are observed, distinct operations: {@link bindEvidence} refuses them and their keys differ. */
+const distinctOperations = (a: DecodedRequest, b: DecodedRequest): boolean =>
+  isObservedOperation(a) &&
+  isObservedOperation(b) &&
+  !bindEvidence([{ dimension: 'operation', claim: a, citation: b }]).bound &&
+  a.operationKey !== b.operationKey
+
+/** `a` and `b` read one target (one bound operation, method and request target), host-ordered `a` first. */
 const samePairedRead = (p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean =>
+  sameOperation(p, a, b) &&
   a.fact.method === b.fact.method &&
   a.fact.pathAndQuery === b.fact.pathAndQuery &&
   p.view.order(a.ref, b.ref) === 'before'
@@ -376,6 +393,7 @@ function controlWitnessed(
   if (probeBody === null || writeBody === null || probeBody.includes(mine)) return unwitnessed
   const swapped = probeBody.replaceAll(theirs, mine)
   const lineMatches =
+    sameOperation(p, c.actorWrite, probe) &&
     c.actorWrite.fact.method === probe.fact.method &&
     c.actorWrite.fact.pathAndQuery === probe.fact.pathAndQuery &&
     writeBody === swapped &&
@@ -428,7 +446,7 @@ export function bindsBodyKeyedHandleAtSlot(
 ): SlotBinding {
   const anchorOp = p.view.decodedOperation(anchor.ref)
   const probeOp = p.view.decodedOperation(probe.ref)
-  if (anchorOp.ok && probeOp.ok && anchorOp.value.operationKey === probeOp.value.operationKey)
+  if (anchorOp.ok && probeOp.ok && !distinctOperations(anchorOp.value, probeOp.value))
     return refuse('slot_unbound')
   const carrier = keySlotAt(p, probe, String(entity.value))
   if (!('plane' in carrier)) return carrier
