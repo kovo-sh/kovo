@@ -40,9 +40,9 @@
  * `_NO_OFF_WIRE_DISCHARGE` fails `tsc` if either kind is ever added.
  *
  * Residual Heuristic (Debt): `ResidualGrantFilter` carries the legacy word-based `isEffectiveGrant` verdict that the
- * adapter computes. It only ever reaches a candidate that surely completed before the anchor was sent, or (W1.8 d) an
- * unstamped prior-run candidate recorded outside the proof round (`timeline: 'unstamped_prior_run'`), never a run-axis
- * one inside `[anchor, probe]`, and it never clears an effective grant. It lets an earlier round's non-grant entity edit
+ * adapter computes. It only ever reaches a candidate the view surely orders before the anchor was sent, never one inside
+ * `[anchor, probe]` and never an unstamped prior-run candidate (`timeline: 'unstamped_prior_run'`: recorded outside the
+ * proof round is not ordered before the anchor), and it never clears an effective grant. It lets an earlier round's non-grant entity edit
  * (`PUT /timesheet/12`, `POST /loans`) stay clear of a later round under default-deny. The wire still vetoes a cleared
  * pre-anchor candidate when any of these holds:
  *   - its plane is blind (`authority_blind_plane`);
@@ -156,8 +156,8 @@ export type AuthorityRefusal = 'clean_refusal' | 'may_have_taken_effect'
 
 /**
  * Residual Heuristic (Debt): the legacy word-based `isEffectiveGrant` verdict on the candidate (computed by the adapter,
- * never in this leaf). Read only for a candidate surely before the anchor or an unstamped prior-run one (W1.8 d);
- * deletion trigger in the module header.
+ * never in this leaf). Read only for a candidate the view surely orders before the anchor (never an unstamped prior-run
+ * one); deletion trigger in the module header.
  */
 export type ResidualGrantFilter = {
   readonly kind: 'residual_heuristic_debt'
@@ -220,10 +220,11 @@ export interface AuthorityCandidate {
   /** W1.7: `served` = a `2xx` on a complete envelope (`prior_round_setup_twin`). */
   readonly outcome: 'served' | 'not_served'
   /**
-   * W1.8 (d): `unstamped_prior_run` = a `priorRunGrants` exchange the host never stamped, off the `single_timeline` axis
-   * (it seals in its own `prior-run:<id>` epoch, `unordered` against the round). It was recorded outside the proof round,
-   * so it never sits in the window: only the pre-anchor Residual Heuristic (Debt) filter can clear it. `run_axis`:
-   * every other candidate (the view orders it).
+   * `unstamped_prior_run` = a `priorRunGrants` exchange the host never stamped, off the `single_timeline` axis (it seals
+   * in its own `prior-run:<id>` epoch, `unordered` against the round). Recorded outside the proof round is not ordered
+   * before the anchor (a sibling worker's write may race into `[anchor, probe]`), so it always stays in the window and
+   * never reaches the pre-anchor setup twin or Residual Heuristic (Debt) filter (fail closed). `run_axis`: every other
+   * candidate (the view orders it).
    */
   readonly timeline: 'run_axis' | 'unstamped_prior_run'
 }
@@ -561,8 +562,9 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
       clear(w, 'pre_write_ablation')
       continue
     }
-    // W1.8 (d): an unstamped prior-run exchange sits on a foreign timeline: never in the window, debt filter only.
-    const inWindow = w.timeline === 'run_axis' && !before(w, anchor)
+    // An unstamped prior-run exchange has no attested order against the anchor (a sibling's write may have raced into
+    // `[anchor, probe]`): it always stays in the window, never the pre-anchor setup twin or debt filter (fail closed).
+    const inWindow = w.timeline === 'unstamped_prior_run' || !before(w, anchor)
     const discharge = inWindowOrDebt(w, inWindow, probe.sent, !inWindow && setupTwin(w))
     if (typeof discharge !== 'string') return cite(discharge.code, discharge.why)
     // Every non-wire discharge still answers the wire: blind plane, named identity, minted value.

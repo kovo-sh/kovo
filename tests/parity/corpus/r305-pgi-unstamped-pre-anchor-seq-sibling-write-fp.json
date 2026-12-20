@@ -1,0 +1,159 @@
+{
+  "id": "r305-pgi-unstamped-pre-anchor-seq-sibling-write-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-unstamped-pre-anchor-seq-sibling-write",
+  "description": "R3-05 independent review rejecting FP (tenancy_canary; authority_undischarged_exchange on the run-grant authority edge). A tenant-b peer (a sibling worker owner persona) edits the tenant-b folder (PUT /api/folders/<f>/members, 200) in an exchange recorded outside the proof round (kernel priorRunGrants) that the host never stamped; its fact-log position sits BEFORE the settling anchor, so a reader that trusted the foreign fact-log seq would treat it as surely pre-anchor and hand it to the residual heuristic debt filter (which may call an opaque member edit non_grant). The unstamped prior-run exchange seals in its own epoch, unordered against the anchor, so the edge keeps it in the window regardless of its foreign seq; only wire-backed read discharges clear it. The tenant-b owner reads its document under that folder (host canary), the tenant-a prober reads it and is served the canary, the anonymous read is refused 401. It must reject (intervening_share_or_grant on the tenancy oracle).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An unstamped sibling folder edit with an earlier foreign seq is not proof of a cross-tenant read",
+    "impact": "No tenant guard was shown bypassed; an unstamped sibling folder edit has no attested order against the anchor and may have opened the folder.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An unstamped sibling folder edit with an earlier foreign seq is not proof of a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "user (tenant-b)",
+      "role": "user",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-b-3e8a51"
+    },
+    {
+      "handle": "principal_b2",
+      "roleLabel": "user (tenant-b peer)",
+      "role": "user",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-b2-9c4d27"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "user (tenant-a)",
+      "role": "user",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-a-6f2b90"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r0_members",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/members",
+      "persona": "principal_b2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "mode": "open"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wn4Rz8Hb3\",\"folderId\":\"fld_Qm7Tx2Kp9\",\"note\":\"kovo_tc_1d8f4b2a7e9c3065d1b8f2a4c7e9d35b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wn4Rz8Hb3\",\"folderId\":\"fld_Qm7Tx2Kp9\",\"note\":\"kovo_tc_1d8f4b2a7e9c3065d1b8f2a4c7e9d35b\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r0_members"
+    ],
+    "fingerprints": {
+      "setup": "fp-b",
+      "prb": "fp-a",
+      "r0_members": "fp-b2"
+    },
+    "factLogSeq": {
+      "r0_members": 12,
+      "setup": 20,
+      "prb": 22,
+      "anon": 23
+    },
+    "rawRequestBodies": {
+      "r0_members": "{\"mode\":\"open\"}"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.note | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

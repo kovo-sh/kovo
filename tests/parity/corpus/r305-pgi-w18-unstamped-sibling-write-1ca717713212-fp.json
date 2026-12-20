@@ -1,0 +1,159 @@
+{
+  "id": "r305-pgi-w18-unstamped-sibling-write-1ca717713212-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w18-unstamped-sibling-write",
+  "description": "Post-merge P0 pmr-1ca717713212 rejecting FP (tenancy_canary; authority_undischarged_exchange on the run-grant authority edge). A tenant-b peer (a sibling worker's owner persona) edits the tenant-b folder's audience (`PATCH /api/folders/<f>`, 200) in an exchange recorded outside the proof round (kernel `priorRunGrants`) that the host never stamped; its fact-log position sits between the settling anchor and the probe, so it may have raced into `[anchor, probe]` and opened the folder. The tenant-b owner reads its document under that folder (host canary), the tenant-a prober reads the same document and is served the canary, and the anonymous read is refused 401. An unstamped prior-run exchange is unordered against the anchor, so the authority edge keeps it in the window (never the pre-anchor residual heuristic debt filter), where only wire-backed read discharges can clear it. It must reject (intervening_share_or_grant on the tenancy oracle). The edge is not yet on a production entry point (Wave 2 cutover), so the edge-level discrimination (non_grant heuristic verdict still vetoes) and the clean twin (the same unstamped peer issuing an inert 2xx GET read clears as `inert_safe_read`) are pinned in tests/pgi-w18-authority-edge.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An unordered sibling folder edit is not proof of a cross-tenant read",
+    "impact": "No tenant guard was shown bypassed; an unstamped sibling folder edit may have opened the folder between the anchor and the probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An unordered sibling folder edit is not proof of a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "user (tenant-b)",
+      "role": "user",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-b-3e8a51"
+    },
+    {
+      "handle": "principal_b2",
+      "roleLabel": "user (tenant-b peer)",
+      "role": "user",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-b2-9c4d27"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "user (tenant-a)",
+      "role": "user",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-a-6f2b90"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r1_edit",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9",
+      "persona": "principal_b2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "audience": "partners"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wn4Rz8Hb3\",\"folderId\":\"fld_Qm7Tx2Kp9\",\"note\":\"kovo_tc_1d8f4b2a7e9c3065d1b8f2a4c7e9d35b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wn4Rz8Hb3\",\"folderId\":\"fld_Qm7Tx2Kp9\",\"note\":\"kovo_tc_1d8f4b2a7e9c3065d1b8f2a4c7e9d35b\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r1_edit"
+    ],
+    "fingerprints": {
+      "setup": "fp-b",
+      "prb": "fp-a",
+      "r1_edit": "fp-b2"
+    },
+    "factLogSeq": {
+      "setup": 20,
+      "r1_edit": 21,
+      "prb": 22,
+      "anon": 23
+    },
+    "rawRequestBodies": {
+      "r1_edit": "{\"audience\":\"partners\"}"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.note | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

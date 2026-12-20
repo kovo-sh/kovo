@@ -525,7 +525,7 @@ describe('W1.8 (c) `prior_round_setup_twin`: one differing high-entropy canary o
   })
 })
 
-describe('W1.8 (d) an unstamped prior-run candidate reads through the pre-anchor residual filter', () => {
+describe('pmr-1ca717713212: an unstamped prior-run candidate is unordered against the anchor and stays in the window', () => {
   const unstamped = (r: RawFactExchangeInput): RawFactExchangeInput => ({
     ...r,
     sentOrder: null,
@@ -543,26 +543,33 @@ describe('W1.8 (d) an unstamped prior-run candidate reads through the pre-anchor
   const run = (r1: RawFactExchangeInput) => [anchor(), control(2), probe(3), unstamped(r1)]
   const prior = { priorRunExchangeIds: new Set(['r1']) }
 
-  it('a non-grant unstamped prior-run edit clears; an effective grant still vetoes', () => {
-    assert.deepEqual(verdictOf(isolate(run(edit()), prior)), [
-      'control:clean_refusal',
-      'r1:residual_heuristic_debt',
-    ])
+  it('an unstamped sibling write the residual heuristic calls non_grant still vetoes (never residual debt)', () => {
+    // Recorded outside the proof round is not ordered before the anchor: a sibling worker's unstamped write may have
+    // raced into `[anchor, probe]`, so the pre-anchor debt filter never reaches it (fail closed).
+    assert.deepEqual(verdictOf(isolate(run(edit()), prior)), ['authority_undischarged_exchange'])
     assert.deepEqual(
       verdictOf(isolate(run(edit()), { ...prior, grantShapeOf: shapeFor('r1', EFFECTIVE) })),
       ['authority_undischarged_exchange'],
     )
   })
 
-  it('a host-stamped prior-run (live concurrent) write and a round write stay in the window (fail closed)', () => {
+  it('unstamped and host-stamped in-window writes answer alike (fail closed)', () => {
     const stamped = [anchor(), edit({ seq: 2, sentOrder: 6, doneOrder: 7 }), control(3), probe(4)]
     assert.deepEqual(verdictOf(isolate(stamped, prior)), ['authority_undischarged_exchange'])
     assert.deepEqual(verdictOf(isolate(stamped)), ['authority_undischarged_exchange'])
+    assert.deepEqual(verdictOf(isolate(run(edit()), prior)), verdictOf(isolate(stamped, prior)))
   })
 
-  it('the cleared prior-run edit still answers the wire: a named prober identity vetoes', () => {
-    const named = edit({ requestBody: '{"note":"quarterly","delegate":"11"}' })
-    assert.deepEqual(verdictOf(isolate(run(named), prior)), ['authority_prober_identity_named'])
+  it('clean twin: an unstamped prior-run inert read clears only by the in-window wire rule', () => {
+    const read = edit({
+      method: 'GET',
+      requestHeaders: { ...ACCEPT, cookie: 'sid=bb2' },
+      requestBody: '',
+    })
+    assert.deepEqual(verdictOf(isolate(run(read), prior)), [
+      'control:clean_refusal',
+      'r1:inert_safe_read',
+    ])
   })
 
   it('r305-pgi-w18-authority-edge-fp: an unstamped earlier-round share to the prober tenant rejects', () => {
@@ -628,19 +635,18 @@ describe('W1.8 (d) an unstamped prior-run candidate reads through the pre-anchor
         v.exchangeId === 'r1_share' &&
         v.reason.endsWith(': run-wide grant r1_share'),
     )
-    // Even if the residual heuristic missed the share, its request names the prober's attested tenant.
+    // Even if the residual heuristic missed the share, the unstamped share stays in the window and vetoes.
     assert.deepEqual(verdictOf(isolate(rows(), over(NON_GRANT, ['11', 'tenant-a']))), [
-      'authority_prober_identity_named',
+      'authority_undischarged_exchange',
     ])
-    // Clean twin: the earlier round's peer edits an unrelated folder note (no grant, no prober identity).
+    // An unrelated unstamped folder note edit is no longer cleared by the residual filter either (fail closed).
     const note = {
       method: 'PATCH',
       pathAndQuery: '/api/folders/fld_Qm7Tx2Kp9',
       requestBody: '{"note":"q4"}',
     }
     assert.deepEqual(verdictOf(isolate(rows(note), over(NON_GRANT, ['11', 'tenant-a']))), [
-      'anon:sent_after_probe',
-      'r1_share:residual_heuristic_debt',
+      'authority_undischarged_exchange',
     ])
   })
 })
