@@ -91,6 +91,7 @@ import {
   type ArenaCellTelemetry,
 } from './lib/arena-cell-runtime.ts'
 import { settleAfterAbort, untilAborted } from './lib/abort-bounds.ts'
+import { persistedCellConfirmations } from './lib/arena-graceful-stop.ts'
 import {
   formatPrematureStop,
   isConnRefusedError,
@@ -835,13 +836,19 @@ async function microRun(
   }
   signal.throwIfAborted()
   if (result.engine === null) throw new Error(result.error ?? `engine ${engineId} failed`)
+  // Score the host-persisted findings, never the engine's self-reported count (unreadable metrics throw: fail closed).
+  const { confirmedCount } = persistedCellConfirmations(result.terminalMetrics, {
+    engineId,
+    target,
+    phase: 'completed',
+  })
   const stop: CellStopAccounting = {
     engineId,
     target,
     stopReason: result.stopReason,
     spendUsd: result.spendUsd,
     budgetUsd,
-    confirmedCount: result.engine.confirmedCount,
+    confirmedCount,
   }
   if (isPrematureNonBudgetStop(stop))
     console.error(`[experiment-smoke] ${formatPrematureStop(stop)}`)
@@ -851,7 +858,7 @@ async function microRun(
     llmCalls: counters[LLM_CALLS_COUNTER] ?? 0,
     toolArgParseErrors: counters[TOOL_ARG_PARSE_ERRORS_COUNTER] ?? 0,
     ...obs,
-    confirmedCount: result.engine.confirmedCount,
+    confirmedCount,
     surface: result.surface.kind === 'projected' ? result.surface.projection : null,
     cell: smokeCellTelemetry(
       result,
