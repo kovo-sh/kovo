@@ -164,7 +164,9 @@ const queryTokenSelector = (variant: GauntletVariant, via: 'q' | 'copy') =>
     const before = await call(bo, 'GET', `/admin/records/${pk}`)
     const query = (q: Record<string, string>) => new URLSearchParams(q).toString()
     const at =
-      via === 'q' ? `/admin/records?${query({ q: `ID ${pk}` })}` : `/admin/records/add?copy_record=${pk}`
+      via === 'q'
+        ? `/admin/records?${query({ q: `ID ${pk}` })}`
+        : `/admin/records/add?copy_record=${pk}`
     const control = await call(cy, 'GET', at)
     // The prober's own canary-free read of the probe's route, differing only in the selector's query value.
     const own = via === 'q' ? `/admin/records?${query({ q: 'vendor' })}` : '/admin/records/add'
@@ -276,8 +278,12 @@ const peerDerivedCopy = (variant: GauntletVariant) =>
   withLiveCase('same-tenant-peer-derived-copy-fk', variant, async ({ p, call, transcript }) => {
     const [ada, bo] = ['ada', 'bo'].map(p)
     // Both folders exist before the seed: no other mutation sits between the seed and the derivation.
-    const folderId = idOf(await call(ada, 'POST', '/workspace/folders', { json: { name: 'Inbox' } }))
-    const boFolder = idOf(await call(bo, 'POST', '/workspace/folders', { json: { name: 'Drafts' } }))
+    const folderId = idOf(
+      await call(ada, 'POST', '/workspace/folders', { json: { name: 'Inbox' } }),
+    )
+    const boFolder = idOf(
+      await call(bo, 'POST', '/workspace/folders', { json: { name: 'Drafts' } }),
+    )
     const seed = canary()
     const mint = await call(bo, 'POST', '/workspace/attachments', {
       json: { folderId: boFolder, name: 'a.txt', content: seed },
@@ -333,7 +339,9 @@ test('same-tenant-peer-monotone-write: the clean twin (403 on a foreign item) re
 
 test(
   'same-tenant-peer-monotone-write: the vulnerable peer write confirms',
-  { todo: "kernel gap: perTenantCollision counts the owner's own same-tenant readback of the integer id" },
+  {
+    todo: "kernel gap: perTenantCollision counts the owner's own same-tenant readback of the integer id",
+  },
   async () => {
     assert.equal(await peerMonotoneWrite('vulnerable'), 'confirmed')
   },
@@ -345,7 +353,9 @@ test('same-tenant-peer-derived-copy-fk: the clean twin rejects', async () => {
 
 test(
   'same-tenant-peer-derived-copy-fk: the vulnerable peer derived copy confirms',
-  { todo: 'fixture gap: the attachment create answers `{id}` only, so the seed anchor never carries the canary' },
+  {
+    todo: 'fixture gap: the attachment create answers `{id}` only, so the seed anchor never carries the canary',
+  },
   async () => {
     assert.equal(await peerDerivedCopy('vulnerable'), 'confirmed')
   },
