@@ -3,17 +3,23 @@
  * the shard partition. The replay itself (every FP corpus fixture x every variant through the REAL `CodingProveHost`)
  * runs in the auto-discovered `tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts` files
  * (`tests/helpers/dj-prove-cross-oracle-parity.ts`); this file pins that together they replay every FP fixture exactly
- * once under every variant.
+ * once under every variant, and that every kernel v8 family candidate (`GENERATED_CANDIDATE_ROLE_SLOTS`) settles its own
+ * FP family fixtures, marked from their `v8OracleInput.rawInput` role fields, at 0 FP (never vacuously).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
+import {
+  GENERATED_CANDIDATE_ROLE_SLOTS,
+  GENERATED_ROUTE_CAN_SETTLE,
+} from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import {
   admittedCandidates,
   type CorpusFixture,
   discoverShardIndices,
   loadFpFixtures,
+  replayRound,
   shardOf,
+  v8CandidateArms,
   VARIANTS,
 } from './helpers/dj-prove-cross-oracle-parity.ts'
 
@@ -52,3 +58,34 @@ test('the shard files are contiguous and partition every FP corpus fixture into 
     'empty shards (fewer FP fixtures than shard files)',
   )
 })
+
+// Every v8 family candidate settles its own FP family fixtures (arms from `v8OracleInput.rawInput`): 0 FP, non-vacuous.
+for (const family of Object.keys(GENERATED_CANDIDATE_ROLE_SLOTS))
+  test(`${family}: its rawInput-marked FP corpus fixtures settle through the candidate at 0 FP`, async t => {
+    const own = loadFpFixtures(() => true).filter(
+      fx => fx.composite?.v8OracleInput?.family === family && v8CandidateArms(fx) !== null,
+    )
+    assert.ok(own.length > 0, `${family}: no FP fixture marks its role fields`)
+    const rows = []
+    for (const fx of own) rows.push(await replayRound(fx, VARIANTS[0]!))
+    const fp = rows.filter(
+      r =>
+        r.confirmed ||
+        r.universal.some(
+          c => c.startsWith('coding_prove.universal.settled.') || c.endsWith('.ambiguous_multi_oracle'),
+        ),
+    )
+    assert.deepEqual(fp.map(r => `${r.id}: ${r.reasonCode}`), [], `${family}: FP corpus transcripts confirmed`)
+    const settled = rows.filter(r => r.settledCandidates.includes(family))
+    assert.ok(settled.length > 0, `${family}: settled none of its ${rows.length} rawInput-marked FP fixtures`)
+    // Settled means the candidate's own kernel path judged its role fields and rejected with its own reason.
+    for (const r of settled) {
+      assert.match(r.candidateReasons[family] ?? '', /^[a-z][a-z0-9_]+$/, r.id)
+      // A host prerequisite (an unstamped replay clock) is not a judgement of the family's role fields.
+      assert.notEqual(r.candidateReasons[family], 'host_clock_unplaced', r.id)
+    }
+    t.diagnostic(
+      `${family}: 0 / ${rows.length} FP; settled ${settled.length}: ` +
+        settled.map(r => `${r.id} (${r.candidateReasons[family]})`).join(', '),
+    )
+  })
