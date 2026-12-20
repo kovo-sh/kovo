@@ -80,7 +80,11 @@ if (process.argv[1] === ENTRY && process.send !== undefined) {
         try {
           outcome = replayOrKernelThrew(replayCassetteRecord, task.record, select)
         } catch (err) {
-          send({ kind: 'failed', message: errorText(err), kernelThrew: err instanceof ProofGtKernelThrew })
+          send({
+            kind: 'failed',
+            message: errorText(err),
+            kernelThrew: err instanceof ProofGtKernelThrew,
+          })
           return
         }
         send({ kind: 'result', index: task.index, outcome })

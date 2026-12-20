@@ -121,12 +121,14 @@ function runStep(step: Step, wt: string, env: Env, spawn: AsyncSpawn): Promise<S
 /** A step's exit graded through its callee's declared exit vocabulary (a suite that ran no test names no verdict). */
 function stepVerdict({ step, exit, output }: StepExit): InfraVerdict<'pass' | 'fail'> {
   const label = `pre-R3-05 static gate: ${step.label}`
-  if (exit.kind !== 'exited') return childVerdict(exit, label, () => null)
+  if (exit.kind !== 'exited') return childVerdict<'pass' | 'fail'>(exit, label, () => null)
   const suite = step.suite
   const exits =
     suite === null
       ? step.exits
-      : step.exits.reading((_code, v) => (v === 'pass' && tapTestCount(output, suite) === 0 ? null : v))
+      : step.exits.reading((_code, v) =>
+          v === 'pass' && tapTestCount(output, suite) === 0 ? null : v,
+        )
   return gateVerdict(exit.code, label, exits)
 }
 
@@ -174,7 +176,10 @@ export async function runPreR305StaticGate(
     const v = stepVerdict(e)
     if (v.kind === 'inconclusive') {
       const last = tail(e.output).pop()
-      return { kind: 'fault', detail: last === undefined ? v.detail : `${v.detail}: ${last.trim()}` }
+      return {
+        kind: 'fault',
+        detail: last === undefined ? v.detail : `${v.detail}: ${last.trim()}`,
+      }
     }
     if (v.value === 'fail') failed.push(e)
   }

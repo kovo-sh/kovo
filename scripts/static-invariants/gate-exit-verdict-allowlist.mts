@@ -88,7 +88,8 @@ function declaredExits(sf: ts.SourceFile): DeclaredExits {
 /** A path literal naming a scripts module, resolved repo-relative (null: not a module path). */
 function modulePath(file: string, text: string): string | null {
   if (!EXTS.some(e => text.endsWith(e))) return null
-  if (text.startsWith('./') || text.startsWith('../')) return posix.normalize(posix.join(posix.dirname(file), text))
+  if (text.startsWith('./') || text.startsWith('../'))
+    return posix.normalize(posix.join(posix.dirname(file), text))
   return text.startsWith(`${ROOT}/`) ? posix.normalize(text) : null
 }
 

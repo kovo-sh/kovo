@@ -307,7 +307,10 @@ export function gateVerdict<T>(rc: number, label: string, exits: VerdictExits<T>
   if (fault) return fault
   const declared = exits.faults.get(rc)
   if (declared !== undefined)
-    return inconclusive('no_verdict', `${label}: exit ${rc} (declared ${declared} fault, no verdict)`)
+    return inconclusive(
+      'no_verdict',
+      `${label}: exit ${rc} (declared ${declared} fault, no verdict)`,
+    )
   if (!exits.codes.includes(rc))
     return inconclusive(
       'no_verdict',
