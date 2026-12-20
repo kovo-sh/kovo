@@ -79,5 +79,9 @@ export function staleJobRefPruneDefinition(): string {
   return PRUNE_FUNCTION
 }
 
-/** Cleanup-trap line: sweep `$REMOTE_REPO` (kept job dirs live beside `$REMOTE_TMP`) after the job's own branch delete; never alters `rc`. */
-export const STALE_JOB_REF_PRUNE_CALL = '  prune_stale_job_refs "$REMOTE_REPO" "${REMOTE_TMP%/*}" || true'
+/**
+ * Cleanup-trap line: sweep `$REMOTE_REPO` (kept job dirs live beside `$REMOTE_TMP`) after the job's own branch delete;
+ * never alters `rc`.
+ */
+export const STALE_JOB_REF_PRUNE_CALL =
+  '  prune_stale_job_refs "$REMOTE_REPO" "${REMOTE_TMP%/*}" || true'
