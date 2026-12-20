@@ -21,7 +21,10 @@ const SHIPPED = [
   'scripts/lib/static-check-spawn-meter.mts',
   `${CP}/oracle-spec-compile.ts`,
 ]
-const TABLES = ['scripts/check-zero-contention-registries.ts', 'scripts/lib/zero-contention-ceilings.mts']
+const TABLES = [
+  'scripts/check-zero-contention-registries.ts',
+  'scripts/lib/zero-contention-ceilings.mts',
+]
 
 type Run = { status: number | null; stdout: string; stderr: string }
 
@@ -97,7 +100,7 @@ describe('route-identity branch ratchets', () => {
     assert.equal(r.status, 1, r.stdout)
     assert.ok(r.stderr.includes(`FAIL switch_case_arms:${HUB} 2/0`), r.stderr)
     assert.ok(r.stderr.includes(`FAIL canonical_literal_branch:${HUB} 1/0`), r.stderr)
-    assert.ok(r.stderr.includes("r.canonical === ROUTE"), r.stderr)
+    assert.ok(r.stderr.includes('r.canonical === ROUTE'), r.stderr)
     assert.ok(r.stderr.includes('oracles/<canonical>.route.ts'), r.stderr)
   })
 
@@ -107,7 +110,11 @@ describe('route-identity branch ratchets', () => {
     const one = "export const a = (r: { canonical: string }) => r.canonical === 'timing_dose'\n"
     put(root, pinned, one)
     assert.equal(run(['--root', root]).status, 0)
-    put(root, pinned, `${one}export const b = (r: { canonical: string }) => r.canonical !== 'timing_dose'\n`)
+    put(
+      root,
+      pinned,
+      `${one}export const b = (r: { canonical: string }) => r.canonical !== 'timing_dose'\n`,
+    )
     const r = run(['--root', root])
     assert.equal(r.status, 1, r.stdout)
     assert.ok(r.stderr.includes(`FAIL canonical_literal_branch:${pinned} 2/1`), r.stderr)
@@ -153,9 +160,13 @@ describe('shrink-only ceilings vs --base', () => {
   function commitBase(root: string, edit: (rel: string, text: string) => string): void {
     for (const rel of TABLES) put(root, rel, edit(rel, readFileSync(join(REPO, rel), 'utf8')))
     const git = (...args: string[]) => {
-      const r = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
-        encoding: 'utf8',
-      })
+      const r = spawnSync(
+        'git',
+        ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+        {
+          encoding: 'utf8',
+        },
+      )
       assert.equal(r.status, 0, r.stderr)
     }
     git('init', '-q', '-b', 'main')
@@ -192,7 +203,10 @@ describe('shrink-only ceilings vs --base', () => {
     assert.equal(r.status, 1, r.stdout)
     assert.ok(r.stderr.includes('standalone-check-scripts ceiling raised 69 -> 70'), r.stderr)
     assert.ok(r.stderr.includes('oracle-availability.ts ceiling raised 15 -> 16'), r.stderr)
-    assert.ok(r.stderr.includes('registry retired-fixture-hub (ceiling 0 at main) was dropped'), r.stderr)
+    assert.ok(
+      r.stderr.includes('registry retired-fixture-hub (ceiling 0 at main) was dropped'),
+      r.stderr,
+    )
     assert.ok(!r.stderr.includes('src/gone.ts'), r.stderr)
   })
 
@@ -201,6 +215,9 @@ describe('shrink-only ceilings vs --base', () => {
     commitBase(root, (_rel, text) => text)
     const r = run(['--root', root, '--base', 'no-such-ref'])
     assert.equal(r.status, 1, r.stdout)
-    assert.ok(r.stderr.includes('FAIL ceilings diff FAILED: cannot resolve base no-such-ref'), r.stderr)
+    assert.ok(
+      r.stderr.includes('FAIL ceilings diff FAILED: cannot resolve base no-such-ref'),
+      r.stderr,
+    )
   })
 })

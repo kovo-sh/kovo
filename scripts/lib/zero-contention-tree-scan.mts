@@ -21,6 +21,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 import ts from 'typescript-v6'
+import { unwrapExpression } from './ts-unwrap-expression.mts'
 
 export type RouteBranchKind = 'switch_case_arms' | 'canonical_literal_branch'
 
@@ -79,7 +80,11 @@ function walk(root: string, rel: string, out: string[]): void {
     if (entry.isSymbolicLink() || SKIP_DIRS.has(entry.name)) continue
     const child = rel === '' ? entry.name : `${rel}/${entry.name}`
     if (entry.isDirectory()) walk(root, child, out)
-    else if (entry.isFile() && SOURCE_EXTS.some(ext => entry.name.endsWith(ext)) && !entry.name.endsWith('.d.ts'))
+    else if (
+      entry.isFile() &&
+      SOURCE_EXTS.some(ext => entry.name.endsWith(ext)) &&
+      !entry.name.endsWith('.d.ts')
+    )
       out.push(child)
   }
 }
@@ -94,12 +99,19 @@ function loadVocabulary(root: string): Vocabulary {
   if (!existsSync(join(root, CODING_PROVE))) return { kind: 'none' }
   const path = join(root, SETTLEMENT_KINDS_FILE)
   if (!existsSync(path))
-    return { kind: 'invalid', error: `${SETTLEMENT_KINDS_FILE} is missing (the settlement-kind vocabulary)` }
+    return {
+      kind: 'invalid',
+      error: `${SETTLEMENT_KINDS_FILE} is missing (the settlement-kind vocabulary)`,
+    }
   const sf = parse(SETTLEMENT_KINDS_FILE, readFileSync(path, 'utf8'))
   const decl = declarationsOf(sf).get('SETTLEMENT_KINDS')
-  let init = decl?.initializer
-  while (init && (ts.isAsExpression(init) || ts.isSatisfiesExpression(init))) init = init.expression
-  if (!init || !ts.isArrayLiteralExpression(init) || !init.elements.every(ts.isStringLiteral) || init.elements.length === 0)
+  const init = decl?.initializer === undefined ? undefined : unwrapExpression(decl.initializer)
+  if (
+    !init ||
+    !ts.isArrayLiteralExpression(init) ||
+    !init.elements.every(ts.isStringLiteral) ||
+    init.elements.length === 0
+  )
     return {
       kind: 'invalid',
       error: `${SETTLEMENT_KINDS_FILE}: \`SETTLEMENT_KINDS\` must be a non-empty string-literal array`,
@@ -107,7 +119,8 @@ function loadVocabulary(root: string): Vocabulary {
   const names = new Set(init.elements.map(e => (e as ts.StringLiteral).text))
   const rows = join(root, ROUTE_ROW_DIR)
   if (existsSync(rows))
-    for (const f of readdirSync(rows)) if (f.endsWith(ROUTE_ROW_SUFFIX)) names.add(f.slice(0, -ROUTE_ROW_SUFFIX.length))
+    for (const f of readdirSync(rows))
+      if (f.endsWith(ROUTE_ROW_SUFFIX)) names.add(f.slice(0, -ROUTE_ROW_SUFFIX.length))
   return { kind: 'loaded', names }
 }
 
@@ -142,27 +155,29 @@ function settlementTypedBindingsOf(sf: ts.SourceFile): Set<string> {
 const isConst = (d: ts.VariableDeclaration): boolean =>
   ts.isVariableDeclarationList(d.parent) && (d.parent.flags & ts.NodeFlags.Const) !== 0
 
-function unwrap(e: ts.Expression): ts.Expression {
-  let cur = e
-  while (ts.isParenthesizedExpression(cur) || ts.isNonNullExpression(cur) || ts.isAsExpression(cur))
-    cur = cur.expression
-  return cur
-}
-
 /** Named imports of a file: local name -> { module path, exported name } (relative specifiers only). */
-function namedImportsOf(sf: ts.SourceFile): Map<string, { readonly from: string; readonly name: string }> {
+function namedImportsOf(
+  sf: ts.SourceFile,
+): Map<string, { readonly from: string; readonly name: string }> {
   const out = new Map<string, { readonly from: string; readonly name: string }>()
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
     const bindings = stmt.importClause?.namedBindings
-    if (!bindings || !ts.isNamedImports(bindings) || !stmt.moduleSpecifier.text.startsWith('.')) continue
+    if (!bindings || !ts.isNamedImports(bindings) || !stmt.moduleSpecifier.text.startsWith('.'))
+      continue
     for (const el of bindings.elements)
-      out.set(el.name.text, { from: stmt.moduleSpecifier.text, name: (el.propertyName ?? el.name).text })
+      out.set(el.name.text, {
+        from: stmt.moduleSpecifier.text,
+        name: (el.propertyName ?? el.name).text,
+      })
   }
   return out
 }
 
-type ConstValue = { readonly kind: 'literal'; readonly text: string } | { readonly kind: 'opaque' } | { readonly kind: 'not_const' }
+type ConstValue =
+  | { readonly kind: 'literal'; readonly text: string }
+  | { readonly kind: 'opaque' }
+  | { readonly kind: 'not_const' }
 
 interface FileFacts {
   readonly file: string
@@ -190,7 +205,10 @@ function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
     const abs = resolve(root, dirname(fromFile), spec)
     const rel = relative(root, abs).split('\\').join(posix.sep)
     if (!importCache.has(rel))
-      importCache.set(rel, existsSync(abs) ? factsOf(rel, parse(rel, readFileSync(abs, 'utf8'))) : null)
+      importCache.set(
+        rel,
+        existsSync(abs) ? factsOf(rel, parse(rel, readFileSync(abs, 'utf8'))) : null,
+      )
     return importCache.get(rel) ?? null
   }
   /** What a constant-position identifier is bound to (one named-import hop; an unresolvable import is opaque). */
@@ -198,8 +216,10 @@ function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
     const decl = facts.decls.get(name)
     if (decl !== undefined) {
       if (!isConst(decl) || decl.initializer === undefined) return { kind: 'not_const' }
-      const init = unwrap(decl.initializer)
-      return ts.isStringLiteralLike(init) ? { kind: 'literal', text: init.text } : { kind: 'opaque' }
+      const init = unwrapExpression(decl.initializer)
+      return ts.isStringLiteralLike(init)
+        ? { kind: 'literal', text: init.text }
+        : { kind: 'opaque' }
     }
     const imported = facts.imports.get(name)
     if (imported === undefined) return { kind: 'not_const' }
@@ -208,21 +228,25 @@ function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
     return target === null ? { kind: 'opaque' } : constValueOf(target, imported.name, hops + 1)
   }
   const isRouteConstant = (facts: FileFacts, e: ts.Expression): boolean => {
-    const x = unwrap(e)
+    const x = unwrapExpression(e)
     if (ts.isStringLiteralLike(x)) return vocab.has(x.text)
     if (!ts.isIdentifier(x)) return false
     const v = constValueOf(facts, x.text, 0)
     return v.kind === 'opaque' || (v.kind === 'literal' && vocab.has(v.text))
   }
   const isRouteIdentity = (facts: FileFacts, e: ts.Expression): boolean => {
-    const x = unwrap(e)
+    const x = unwrapExpression(e)
     if (ts.isPropertyAccessExpression(x)) return IDENTITY_PROPS.has(x.name.text)
     if (!ts.isIdentifier(x)) return false
     if (facts.settlementTyped.has(x.text)) return true
     const decl = facts.decls.get(x.text)
     if (decl === undefined || !isConst(decl)) return false
-    const init = decl.initializer === undefined ? undefined : unwrap(decl.initializer)
-    return init !== undefined && ts.isPropertyAccessExpression(init) && IDENTITY_PROPS.has(init.name.text)
+    const init = decl.initializer === undefined ? undefined : unwrapExpression(decl.initializer)
+    return (
+      init !== undefined &&
+      ts.isPropertyAccessExpression(init) &&
+      IDENTITY_PROPS.has(init.name.text)
+    )
   }
   return (file, text) => {
     const facts = factsOf(file, parse(file, text))
@@ -246,7 +270,8 @@ function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
         const eq =
           op === ts.SyntaxKind.EqualsEqualsEqualsToken ||
           op === ts.SyntaxKind.ExclamationEqualsEqualsToken
-        if (eq && (pair(n.left, n.right) || pair(n.right, n.left))) site('canonical_literal_branch', n)
+        if (eq && (pair(n.left, n.right) || pair(n.right, n.left)))
+          site('canonical_literal_branch', n)
       }
       n.forEachChild(visit)
     }
@@ -255,7 +280,11 @@ function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
   }
 }
 
-function anchorSitesOf(file: string, text: string, anchors: readonly string[]): [string, AnchorSite][] {
+function anchorSitesOf(
+  file: string,
+  text: string,
+  anchors: readonly string[],
+): [string, AnchorSite][] {
   const flat = normalizeName(text)
   const wanted = anchors.filter(a => flat.includes(normalizeName(a)))
   if (wanted.length === 0) return []

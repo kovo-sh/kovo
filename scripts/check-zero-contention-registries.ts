@@ -149,7 +149,8 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     kind: 'array_literal_elements',
     anchor: 'STANDALONE_CHECK_SCRIPTS',
     ceiling: 70,
-    remediation: 'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script',
+    remediation:
+      'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script',
   },
   {
     id: 'baseline-jsons',
@@ -157,7 +158,8 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     kind: 'array_literal_elements',
     anchor: 'BASELINE_JSONS',
     ceiling: 26,
-    remediation: 'pin the ratchet structurally (per-item fixtures or a static-invariants plugin) instead of a new *-baseline.json',
+    remediation:
+      'pin the ratchet structurally (per-item fixtures or a static-invariants plugin) instead of a new *-baseline.json',
   },
   {
     id: 'typechecker-bedrock',
@@ -165,7 +167,8 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     kind: 'array_literal_elements',
     anchor: 'TYPECHECKER_BEDROCK',
     ceiling: 4,
-    remediation: 'reuse the shared per-tree program (StaticCheckContext.programs) instead of a new ts.createProgram',
+    remediation:
+      'reuse the shared per-tree program (StaticCheckContext.programs) instead of a new ts.createProgram',
   },
   {
     id: 'script-ast-debt',
@@ -173,7 +176,8 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     kind: 'array_literal_elements',
     anchor: 'AST_DEBT',
     ceiling: 4,
-    remediation: 'batch the spawn / precompile the RegExp / read ctx instead of pinning new AST debt',
+    remediation:
+      'batch the spawn / precompile the RegExp / read ctx instead of pinning new AST debt',
   },
   {
     id: 'spawn-ceiling-debt',
@@ -181,7 +185,8 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     kind: 'array_literal_elements',
     anchor: 'SPAWN_CEILING_DEBT',
     ceiling: 9,
-    remediation: 'batch per-commit / per-file child processes into one call instead of exempting the check',
+    remediation:
+      'batch per-commit / per-file child processes into one call instead of exempting the check',
   },
 ]
 
@@ -368,6 +373,8 @@ function overCeilingError(spec: RegistrySpec, count: number, scan: TreeScan): st
       `(${sites.map(s => `:${s.line} ${s.text}`).join('; ')}); ${spec.remediation}`
     )
   }
+  if (spec.kind !== 'object_literal_entries' && spec.kind !== 'array_literal_elements')
+    throw new Error(`unhandled registry kind ${spec.kind}`)
   return (
     `${spec.file}: ${spec.anchor} has ${count} entries, over the shrink-only ceiling of ` +
     `${spec.ceiling}; ${spec.remediation}`

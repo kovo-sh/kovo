@@ -41,7 +41,10 @@ export interface ProveOracleRoute {
  * otherwise throws at module load (never a silently mis-leased or mis-tallied route).
  */
 function checkedRouteSpec(spec: RouteOracleSpec): RouteOracleSpec {
-  if (isOobLabel(spec.kernelVulnClass) && (spec.isolation.kind !== 'token_unique' || !spec.nonAuthz))
+  if (
+    isOobLabel(spec.kernelVulnClass) &&
+    (spec.isolation.kind !== 'token_unique' || !spec.nonAuthz)
+  )
     throw new TypeError(
       `oracle routing: OOB-class route "${spec.canonicalName}" must declare isolation token_unique and nonAuthz true`,
     )

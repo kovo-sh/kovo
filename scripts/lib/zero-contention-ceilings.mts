@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ts from 'typescript-v6'
+import { unwrapExpression } from './ts-unwrap-expression.mts'
 import type { RouteBranchKind } from './zero-contention-tree-scan.mts'
 
 /** One file's frozen route-identity branch count: `[repo-relative file, kind, ceiling]`. */
@@ -37,17 +38,29 @@ export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [
   ['src/server/verify/coding-prove/auto-armer/csrf-surface.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/auto-armer/preflight.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/kovo-sdk-dts.ts', 'canonical_literal_branch', 1],
-  ['src/server/verify/coding-prove/oracles/missing-authentication.settle.ts', 'canonical_literal_branch', 2],
+  [
+    'src/server/verify/coding-prove/oracles/missing-authentication.settle.ts',
+    'canonical_literal_branch',
+    2,
+  ],
   ['src/server/verify/coding-prove/prove-arm-plan.ts', 'canonical_literal_branch', 3],
   ['src/server/verify/coding-prove/prove-auth-contract-arms.ts', 'canonical_literal_branch', 1],
   ['src/server/verify/coding-prove/prove-authz-peer-retarget.ts', 'canonical_literal_branch', 1],
   ['src/server/verify/coding-prove/prove-control-replay.ts', 'switch_case_arms', 2],
-  ['src/server/verify/coding-prove/prove-cross-site-redeemed-tokens.ts', 'canonical_literal_branch', 1],
+  [
+    'src/server/verify/coding-prove/prove-cross-site-redeemed-tokens.ts',
+    'canonical_literal_branch',
+    1,
+  ],
   ['src/server/verify/coding-prove/prove-cross-site-settlement.ts', 'canonical_literal_branch', 5],
   ['src/server/verify/coding-prove/prove-host.ts', 'canonical_literal_branch', 2],
   ['src/server/verify/coding-prove/prove-pre-probe-arms.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/prove-protocol-session-lifecycle.ts', 'switch_case_arms', 2],
-  ['src/server/verify/coding-prove/prove-protocol-state-contracts.ts', 'canonical_literal_branch', 4],
+  [
+    'src/server/verify/coding-prove/prove-protocol-state-contracts.ts',
+    'canonical_literal_branch',
+    4,
+  ],
   ['src/server/verify/coding-prove/prove-rate-limit-probe.ts', 'canonical_literal_branch', 3],
   ['src/server/verify/coding-prove/prove-rejection-detail.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/prove-script-preflight.ts', 'canonical_literal_branch', 2],
@@ -98,7 +111,8 @@ function literalOf(e: ts.Expression | undefined): string | number | null {
 function entryOf(el: ts.Expression): CeilingEntry | null {
   if (ts.isArrayLiteralExpression(el)) {
     const [file, kind, ceiling] = el.elements.map(literalOf)
-    if (el.elements.length !== 3 || typeof file !== 'string' || typeof kind !== 'string') return null
+    if (el.elements.length !== 3 || typeof file !== 'string' || typeof kind !== 'string')
+      return null
     return typeof ceiling === 'number' ? { key: `${kind}:${file}`, ceiling, droppable: true } : null
   }
   if (!ts.isObjectLiteralExpression(el)) return null
@@ -119,14 +133,15 @@ function parseCeilingTable(text: string, table: CeilingTable): TableParse {
   const sf = ts.createSourceFile(table.file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   let decl: ts.VariableDeclaration | undefined
   const visit = (n: ts.Node): void => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === table.name) decl = n
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === table.name)
+      decl = n
     else n.forEachChild(visit)
   }
   sf.forEachChild(visit)
   if (decl === undefined) return { kind: 'absent' }
-  let init = decl.initializer
-  while (init && (ts.isAsExpression(init) || ts.isSatisfiesExpression(init))) init = init.expression
-  if (!init || !ts.isArrayLiteralExpression(init)) return { kind: 'parsed', entries: [], opaque: [0] }
+  const init = decl.initializer === undefined ? undefined : unwrapExpression(decl.initializer)
+  if (!init || !ts.isArrayLiteralExpression(init))
+    return { kind: 'parsed', entries: [], opaque: [0] }
   const entries: CeilingEntry[] = []
   const opaque: number[] = []
   init.elements.forEach((el, i) => {
@@ -178,7 +193,8 @@ export function diffCeilingsAgainstBase(
     const parsed = existsSync(path)
       ? parseCeilingTable(readFileSync(path, 'utf8'), table)
       : ({ kind: 'absent' } as const)
-    if (parsed.kind === 'absent') treeErrors.push(`${table.file}: \`${table.name}\` is not declared`)
+    if (parsed.kind === 'absent')
+      treeErrors.push(`${table.file}: \`${table.name}\` is not declared`)
     else if (parsed.opaque.length > 0)
       treeErrors.push(
         `${table.file}: \`${table.name}\` element(s) ${parsed.opaque.join(', ')} are not literal entries ` +
@@ -248,7 +264,9 @@ export function formatCeilingDiff(d: CeilingDiff): string[] {
     case 'diffed': {
       const notes = [
         ...(d.bootstrapped.length > 0 ? [`bootstrapped ${d.bootstrapped.join(', ')}`] : []),
-        ...(d.undiffed.length > 0 ? [`not diffed (pre-literal base) ${d.undiffed.join(', ')}`] : []),
+        ...(d.undiffed.length > 0
+          ? [`not diffed (pre-literal base) ${d.undiffed.join(', ')}`]
+          : []),
       ]
       const head =
         `  ${d.errors.length === 0 ? 'ok  ' : 'FAIL'} ceilings ` +
