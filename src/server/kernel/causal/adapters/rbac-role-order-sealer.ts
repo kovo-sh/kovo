@@ -276,7 +276,8 @@ function capabilityDominance(
  *     the witness probe and the separating pair surely BEFORE the probe in host order (the probe's own state change
  *     never orders its sender) on a request bound to one object a third attested persona minted inside the transcript
  *     (an owner-only action on either persona's object separates by ownership, never by role, and an `unbound` reading
- *     may be an object minted off-transcript: both fail closed), and no holder refutes;
+ *     may be an object minted off-transcript: both fail closed) with no other write between that mint and either arm
+ *     (a per-object grant separates by grant, never by role), and no holder refutes;
  *   - `silent`: no witness either way, an anonymous probe, or a transcript the seal refuses.
  * Refutation always wins (two holders the wire orders both ways are ambiguous: fail closed, never `dominated`).
  */
@@ -299,11 +300,21 @@ export function sealWireRoleOrderDominance(
   // An object either persona of the pair minted may separate by ownership, never by role, and an `unbound` reading
   // never proves the request object-free (an object minted outside the transcript reads `no_minted_subject`): only a
   // request bound to an object a third attested persona minted inside the transcript orders (fail closed).
+  // A write between the object's mint and the arm may be a per-object grant (a share to the superior separates by
+  // grant, never by role): every other write must land surely before the mint or surely after the arm.
+  const byId = new Map(t.ledger.map(a => [a.fact.exchangeId, a] as const))
+  const untouched = (a: CustodyArm, mint: CustodyArm): boolean =>
+    t.port.writes.every(w => {
+      const x = byId.get(w)
+      if (x === undefined) return false
+      if (w === a.fact.exchangeId || w === mint.fact.exchangeId) return true
+      return t.view.order(x.ref, mint.ref) === 'before' || t.view.order(x.ref, a.ref) === 'after'
+    })
   const thirdParty = (a: CustodyArm, superior: string): boolean => {
     const o = t.port.objectId(a)
     if (o.kind !== 'bound') return false
     const minter = o.minter.fact.canonicalActor
-    return minter !== null && minter !== superior && minter !== t.actor
+    return minter !== null && minter !== superior && minter !== t.actor && untouched(a, o.minter)
   }
   const dominated = others.some(h => {
     const separating = (s: CustodyArm, d: CustodyArm) =>

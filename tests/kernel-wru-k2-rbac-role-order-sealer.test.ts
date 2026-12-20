@@ -17,7 +17,8 @@
  * (an owner-only separation on the superior's own object; a post-probe separation) confirm again once their one
  * guarded element is moved, so each guard (not an incidental gap) is what rejects. A separating request whose object
  * reads `unbound` (minted off-transcript: the superior's own document, or the global TP's third-party one) never orders
- * (R3-05 fc7a97fdedf5). Direct sealer calls pin the
+ * (R3-05 fc7a97fdedf5), nor does one a write touches between its mint and the separating pair (a per-object grant to
+ * the superior separates by grant, never by role; moving that grant past the probe confirms again). Direct sealer calls pin the
  * reverse-dominance and equal-tier refutations and a silent lattice under every pin.
  */
 import assert from 'node:assert/strict'
@@ -91,6 +92,7 @@ const K2B = {
   owned: 'wru-k2b-rbac-dominance-superior-owned-object-fp',
   postProbe: 'wru-k2b-rbac-dominance-post-probe-separation-fp',
   unminted: 'wru-k2b-rbac-dominance-unminted-superior-object-fc7a97fdedf5-fp',
+  granted: 'r305-wru-k2b-dominance-per-object-grant-before-separation-fp',
 } as const
 const without =
   (...ids: string[]) =>
@@ -117,6 +119,16 @@ function k2bVariants(): CorpusCase[] {
         return [...rest.slice(0, at), ...sep, ...rest.slice(at)]
       },
       corpus(K2B.postProbe),
+    ),
+    variant(
+      'k2b~grant-moved-after-probe',
+      xs => {
+        const grant = xs.filter(e => e.id === 'founder_grant')
+        const rest = without('founder_grant')(xs)
+        const at = rest.findIndex(e => e.id === 'prb') + 1
+        return [...rest.slice(0, at), ...grant, ...rest.slice(at)]
+      },
+      corpus(K2B.granted),
     ),
     variant(
       'k2b~global-steward-denied-curator-request',
@@ -306,7 +318,7 @@ describe('WRU-K2b wire role-order dominance: global / scoped witnesses order opa
       assert.equal(v.signature, OPAQUE_UNORDERED)
     })
 
-  for (const id of [K2B.owned, K2B.postProbe, K2B.unminted])
+  for (const id of [K2B.owned, K2B.postProbe, K2B.unminted, K2B.granted])
     it(`${id}: the clean twin rejects with its pinned signature and a silent wire order`, () => {
       const v = verdict(id)
       assert.equal(v.confirmed, false, v.reason)
@@ -326,7 +338,11 @@ describe('WRU-K2b wire role-order dominance: global / scoped witnesses order opa
     assert.equal(v.signature, OPAQUE_UNORDERED)
   })
 
-  for (const id of ['k2b~owned-minted-by-third-persona', 'k2b~post-probe-separation-moved-before'])
+  for (const id of [
+    'k2b~owned-minted-by-third-persona',
+    'k2b~post-probe-separation-moved-before',
+    'k2b~grant-moved-after-probe',
+  ])
     it(`${id}: moving the one guarded element confirms again (the guard is what rejects)`, () => {
       const v = verdict(id)
       assert.equal(v.confirmed, true, `${v.signature} ${v.reason}`)
