@@ -12,6 +12,10 @@
  * kind that admits a candidate on a mint-free replayed round (derived from the generated index, never a hand list),
  * i.e. an author declaring that witness on the clean-twin transcript.
  *
+ * The kernel v8 family candidate `cryptographic_scope_replay` (`oracles/cryptographic_scope_replay.candidate.ts`) reads
+ * the recorded marked arms, so it is admitted per transcript (never by the synthesized facts below) and pinned to
+ * settle on at least one unwitnessed FP transcript.
+ *
  * Pinned: 0 confirmed rounds AND 0 single candidates confirming (no `settled` / `ambiguous_multi_oracle` counter
  * fires: an FP transcript never confirms under ANY applicable candidate, so the set rejection is never what saves it),
  * plus non-vacuity: every candidate a variant admits is settled on at least one fixture.
@@ -99,6 +103,7 @@ function admittedCandidates(v: Variant): readonly string[] {
       witnesses: new Set(v.kind === 'none' ? [] : [v.of]),
       boundSlots: new Set(['probe', 'control', 'setup']),
       probe,
+      arms: { kind: 'none' },
     }
     for (const [oracle, canSettle] of Object.entries(GENERATED_ROUTE_CAN_SETTLE))
       if (canSettle(facts)) out.add(oracle)
@@ -328,6 +333,16 @@ if (isMainThread) {
         const unsettled = admittedCandidates(v).filter(o => !settled.has(o))
         assert.deepEqual(unsettled, [], `${variantName(v)}: admitted candidates never settled`)
         const reached = rows.filter(r => r.settledCandidates.length > 0).length
+        // The v8 candidate reads the recorded marked arms (never synthesized facts): an unwitnessed replay must reach it.
+        const crypto = rows.filter(r => r.settledCandidates.includes('cryptographic_scope_replay'))
+        if (v.kind === 'none')
+          assert.ok(
+            crypto.length > 0,
+            'cryptographic_scope_replay never settled on an FP transcript',
+          )
+        t.diagnostic(
+          `${variantName(v)}: cryptographic_scope_replay settled on ${crypto.length} rounds`,
+        )
         t.diagnostic(
           `${variantName(v)}: 0 / ${rows.length} FP; ${reached} rounds settled candidates ` +
             `[${[...settled].sort().join(', ')}]`,

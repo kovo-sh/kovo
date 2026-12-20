@@ -11,7 +11,8 @@
  *   - `observe`: a thunk the host runs right before and right after a probe thunk (bound `beforeRead` / `afterRead`).
  *   - `before` / `after`: recorded owner readbacks of a recorded probe (host-checked order `before < probe < after`).
  *   - `setup`: a recorded preparation exchange; bound `victimSetup` only when it planted one of this round's owner
- *     canaries (the tenancy owner anchor), else it stays unbound preparation (exactly `kovo.diff`'s setup rule).
+ *     canaries (the tenancy owner anchor), else it stays unbound preparation (exactly `kovo.diff`'s setup rule). The
+ *     call record keeps it either way (with the control), so a candidate reads the marked arms from the sealed facts.
  *   - `witness`: `{ kind }` of a physically distinct transducer or an irreducible clean-twin disambiguator
  *     (`PROVE_WITNESS_KINDS`); a witness-gated family is never a universal candidate without it.
  *
@@ -124,7 +125,12 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
         probe: probe.ex.exchangeId,
         ...(after === null ? {} : { afterRead: after.exchangeId }),
       })
-      deps.record({ probe: probe.ex.exchangeId, witness })
+      deps.record({
+        probe: probe.ex.exchangeId,
+        control: control?.kind === 'recorded' ? control.ex.exchangeId : null,
+        setup: setup?.exchangeId ?? null,
+        witness,
+      })
       return Object.freeze({
         probe: deps.diff.view(probe.ex),
         control: control?.kind === 'recorded' ? deps.diff.view(control.ex) : null,
@@ -155,7 +161,12 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     })
     const call = calls[0]
     if (call === undefined) throw misuse('probe thunk settled no attributed exchange')
-    deps.record({ probe: call.probe, witness })
+    deps.record({
+      probe: call.probe,
+      control: control?.kind === 'recorded' ? control.ex.exchangeId : call.control,
+      setup: setup?.exchangeId ?? null,
+      witness,
+    })
     const viewOf = (id: string | null): unknown => {
       const ex = id === null ? undefined : deps.exchanges().find(e => e.exchangeId === id)
       return ex === undefined ? null : deps.diff.view(ex)
