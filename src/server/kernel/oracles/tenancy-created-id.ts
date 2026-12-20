@@ -543,14 +543,13 @@ function nonEchoingCreatedBinding(
     const raw = [...(w.victimSetupExchange ? [w.victimSetupExchange] : []), ...(w.transcript ?? [])]
     const before = hostOrder(graph),
       ms = pathSegments(mf.pathAndQuery)
-    const reads = lineageAfter(graph, mf, raw)
-      .slice(1)
-      .filter(r => before(r, pf)) // CANARY10
+    const lineage = lineageAfter(graph, mf, raw) // F3: the planted leg anchors on non-flash owner reads alone
+    const reads = lineage.slice(1).filter(r => before(r, pf)) // CANARY10
     const seen = (x: string, denials?: ReadonlySet<FactExchange>) =>
       collectionScopedForeignSighting(graph, mf, pf, x, ms[ms.lastIndexOf(x) - 1] ?? null, denials)
     const anchored =
       htmlAnchorReadId(mf, pf, w, graph.exchanges, reads, seen) ??
-      dbPlantedInPlaceHtmlReadId(mf, pf, w, graph, reads, plantedCustodyPk(w), seen)
+      dbPlantedInPlaceHtmlReadId(mf, pf, w, graph, lineage, plantedCustodyPk(w), seen)
     const viaAnchor =
       anchored === null ? null : { id: anchored, holds: () => false, collection: false }
     return verdictOf(ownerReadbackBinding(graph, mf, pf, w) ?? viaAnchor)

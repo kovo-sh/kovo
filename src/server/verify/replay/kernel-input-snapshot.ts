@@ -117,6 +117,8 @@ export interface KisCanary extends KisMintCustodyFields {
   readonly plantedRowSlot?: typeof KIS_PLANTED_ROW_CUSTODY_TAG
   /** OB-W1B sealed owner-FK walk (`kis-planted-row-codec.ts`): `owned` exactly on `custody` slots. */
   readonly plantedRowOwnerFk?: KisPlantedRowFields['plantedRowOwnerFk']
+  /** DJ-WIRE-ANCHOR F3 host-observed pk address carrier (`kis-planted-row-codec.ts`): only beside a `custody` tag. */
+  readonly plantedRowCarrier?: KisPlantedRowFields['plantedRowCarrier']
 }
 /** The kernel planted row of a parsed capsule canary (parse already refused every undecodable slot). */
 const kernelRowOfCanary = (c: KisCanary) => {
