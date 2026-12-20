@@ -109,8 +109,8 @@ export function resolveTier2JudgedWallMs(maxDurationMs: number, leadCount: numbe
 // its wall is a proportional share of the run's remaining wall: the larger of `wallFraction` and `minMs`, never more
 // than the remaining wall itself or the hard ceiling (monotonic non-decreasing in the run wall). No turn limit; one soft
 // `[host notice]` is appended once the remaining recon wall is within `wrapUpFraction` of it.
-export const REPO_MAP_WALL_DEFAULTS = { minMs: 60_000, wallFraction: 0.08, wrapUpFraction: 0.25 } as const
-export const REPO_MAP_WALL_HARD_CEILINGS = { maxWallMs: 600_000 } as const
+const REPO_MAP_WALL_DEFAULTS = { minMs: 60_000, wallFraction: 0.08, wrapUpFraction: 0.25 } as const
+const REPO_MAP_WALL_HARD_CEILINGS = { maxWallMs: 600_000 } as const
 export function resolveRepoMapWallMs(remainingRunWallMs: number): {
   readonly wallMs: number
   readonly wrapUpWindowMs: number

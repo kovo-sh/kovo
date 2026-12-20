@@ -147,7 +147,7 @@ export function validateRepoMapArtifact(
 }
 
 /** The `METHOD /shape` key of one `METHOD /path` route string (`null` when it has no method / path pair). */
-export function repoMapRouteKey(methodAndPath: string): string | null {
+function repoMapRouteKey(methodAndPath: string): string | null {
   const at = methodAndPath.indexOf(' ')
   if (at <= 0) return null
   const path = methodAndPath.slice(at + 1).trim()
