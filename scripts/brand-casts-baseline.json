@@ -8,7 +8,7 @@
     "scripts/benchmark-realistic.ts": 2,
     "scripts/lib/path-aliases-ast.ts": 1,
     "scripts/synth-llm.ts": 2,
-    "src/components/run/data.tsx": 4,
+    "src/components/run/data-quarantine.ts": 4,
     "src/components/run/model.ts": 2,
     "src/components/run/views/workflow-graph.tsx": 1,
     "src/findings-view.ts": 1,
