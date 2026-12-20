@@ -13,6 +13,7 @@ import type { BrowserQuiesceOf, WireTapHopFacts } from './wire-tap.ts'
 import type { TappedBody } from './wire-tap-resource-types.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type { RootNavAttempt, SubmitResponseFact } from './wire-tap-nav-ledger.ts'
+import type { NamedSecret } from '../../redact.ts'
 
 /** Playwright `timeout` option bag shared by every live call (Playwright's own default when absent). */
 export interface LiveTimeoutOptions {
@@ -37,13 +38,31 @@ export interface ScopedLiveResponse {
   request(): ScopedLiveRequest
 }
 
-/** The read-only projection of an intercepted browser request. */
+/** The read-only projection of an intercepted browser request (every text and byte view scrubbed). */
 export interface ScopedLiveRequest {
   url(): string
   method(): string
   headers(): Record<string, string>
   postData(): string | null
+  /** Playwright `request.postDataBuffer()`: the body bytes (scrubbed like `postData`), `null` without a body. */
+  postDataBuffer(): Uint8Array | null
   resourceType(): string
+}
+
+/**
+ * Host-only custody of one browser request a live page issued (`capturedLiveRequestOf`): the pre-redaction header
+ * fields Chromium sent and the exact body, plus the secrets the page's persona custody held when it was captured. Never
+ * handed to a script: a replay (`user.fetch(req)`) re-sanitizes it for the replaying persona's own jar.
+ */
+export interface CapturedLiveRequestCustody {
+  readonly url: string
+  readonly method: string
+  readonly resourceType: string
+  readonly rawHeaders: RawCallerHeaders
+  /** The exact body (`unavailable`: Chromium exposed no lossless body, so no replay can send it). */
+  readonly wireBody: TappedBody | { readonly kind: 'unavailable' }
+  /** Every secret the page scrubs (persona, grant and run-registered jar cookie / CSRF custody) at capture. */
+  readonly sourceSecrets: readonly NamedSecret[]
 }
 
 /**
@@ -87,13 +106,18 @@ export interface ScopedLiveLocatorFactory {
 
 export type ScopedLiveFrameLocator = ScopedLiveLocatorFactory
 
+export interface LiveClickOptions extends LiveTimeoutOptions {
+  readonly noWaitAfter?: boolean
+}
+
 export type LiveWaitForState = NonNullable<NonNullable<Parameters<Locator['waitFor']>[0]>['state']>
 
 export interface ScopedLiveLocator extends ScopedLiveLocatorFactory {
   first(): ScopedLiveLocator
   last(): ScopedLiveLocator
   nth(index: number): ScopedLiveLocator
-  click(options?: LiveTimeoutOptions): Promise<void>
+  /** Playwright `noWaitAfter`: resolve once the click dispatched (a submit the script aborts never navigates). */
+  click(options?: LiveClickOptions): Promise<void>
   fill(value: string, options?: LiveTimeoutOptions): Promise<void>
   hover(options?: LiveTimeoutOptions): Promise<void>
   check(options?: LiveTimeoutOptions): Promise<void>
@@ -115,6 +139,10 @@ export type LiveResponseMatcher =
   | string
   | RegExp
   | ((response: ScopedLiveResponse) => boolean | Promise<boolean>)
+export type LiveRequestMatcher =
+  | string
+  | RegExp
+  | ((request: ScopedLiveRequest) => boolean | Promise<boolean>)
 
 /** One live persona page (or a popup it opened): Playwright `Page` idioms, host-custodied wire. */
 export interface ScopedLivePage extends ScopedLiveLocatorFactory {
@@ -128,6 +156,11 @@ export interface ScopedLivePage extends ScopedLiveLocatorFactory {
     matcher: LiveResponseMatcher,
     options?: LiveTimeoutOptions,
   ): Promise<ScopedLiveResponse>
+  /** Playwright `page.waitForRequest`: the next request the page issues (before any route handler settles it). */
+  waitForRequest(
+    matcher: LiveRequestMatcher,
+    options?: LiveTimeoutOptions,
+  ): Promise<ScopedLiveRequest>
   /** `'popup'`: the next page this page opens; `'close'`: this page, once it has closed (at once if it already has). */
   waitForEvent(event: 'popup' | 'close', options?: LiveTimeoutOptions): Promise<ScopedLivePage>
   keyboardPress(key: string): Promise<void>

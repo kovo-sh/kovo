@@ -12,7 +12,9 @@ import {
 import type {
   LiveLoadState,
   LiveNavCustody,
+  LiveClickOptions,
   LiveNavigationOptions,
+  LiveRequestMatcher,
   LiveResponseMatcher,
   LiveTimeoutOptions,
   LiveWaitForState,
@@ -31,6 +33,7 @@ import { browserInputFilesOf } from './prove-form-carriers.ts'
 import { bindDiffPageResponse } from './prove-diff.ts'
 import { PAGE_USAGE, stringArg, type FillTarget, type PageIo } from './prove-playwright-page-io.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { registerPageRequestHandle } from './prove-page-request-replay.ts'
 import { waitForUrlPredicate } from './prove-playwright-page-wait-url.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
@@ -47,7 +50,17 @@ export interface KovoPageResponse {
   readonly headers: () => Record<string, string>
   readonly text: () => Promise<string>
   readonly json: () => Promise<unknown>
-  readonly request: () => ReturnType<typeof requestOf>
+  readonly request: () => KovoPageRequest
+}
+
+/** A Playwright-style request a live page issued (host-masked); `user.fetch(req)` replays its host custody. */
+export interface KovoPageRequest {
+  readonly url: () => string
+  readonly method: () => string
+  readonly headers: () => Record<string, string>
+  readonly postData: () => string | null
+  readonly postDataBuffer: () => Uint8Array | null
+  readonly resourceType: () => string
 }
 
 /** Locator factories shared by pages, frame locators and locators (Playwright names and arguments). */
@@ -91,6 +104,7 @@ export interface KovoPage extends KovoLocatorFactory {
   readonly waitForURL: (matcher: unknown, options?: unknown) => Promise<void>
   readonly waitForLoadState: (state?: unknown, options?: unknown) => Promise<void>
   readonly waitForResponse: (matcher: unknown, options?: unknown) => Promise<KovoPageResponse>
+  readonly waitForRequest: (matcher: unknown, options?: unknown) => Promise<KovoPageRequest>
   readonly waitForEvent: (event: unknown, options?: unknown) => Promise<KovoPage>
   readonly keyboard: { readonly press: (key: unknown) => Promise<void> }
   readonly on: (event: unknown, listener: unknown) => void
@@ -228,14 +242,27 @@ function wireJsonValue(body: string): unknown {
 const maybeResponseOf = (r: ScopedLiveResponse | null, io: PageIo): KovoPageResponse | null =>
   r === null ? null : responseOf(r, io)
 
-function requestOf(r: ScopedLiveRequest, io: PageIo) {
-  return Object.freeze({
+/** Body bytes masked like `postData`: a UTF-8 body as text, any other byte for byte through its latin1 view. */
+function maskBytes(bytes: Uint8Array | null, io: PageIo): Uint8Array | null {
+  if (bytes === null) return null
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const utf8 = buf.toString('utf8')
+  if (Buffer.from(utf8, 'utf8').equals(buf)) return Buffer.from(io.mask(utf8), 'utf8')
+  return Buffer.from(io.mask(buf.toString('latin1')), 'latin1')
+}
+
+/** The frozen script view of `r`, registered for `user.fetch(req)` replay under the page's round. */
+function requestOf(r: ScopedLiveRequest, io: PageIo): KovoPageRequest {
+  const view: KovoPageRequest = Object.freeze({
     url: () => io.mask(r.url()),
     method: () => r.method(),
     headers: () => io.headers(r.headers()),
     postData: () => io.maskOrNull(r.postData()),
+    postDataBuffer: () => maskBytes(r.postDataBuffer(), io),
     resourceType: () => r.resourceType(),
   })
+  registerPageRequestHandle(view, r, io.roundId)
+  return view
 }
 
 function continueOverridesOf(raw: unknown, io: PageIo) {
@@ -317,6 +344,12 @@ function responseMatcherOf(raw: unknown, io: PageIo): LiveResponseMatcher {
   if (typeof raw !== 'function') return io.textOrRegExp(raw, 'waitForResponse url')
   const fn = raw as (...a: unknown[]) => unknown
   return async r => truthy(await io.callScript(fn, [responseOf(r, io)]))
+}
+
+function requestMatcherOf(raw: unknown, io: PageIo): LiveRequestMatcher {
+  if (typeof raw !== 'function') return io.textOrRegExp(raw, 'waitForRequest url')
+  const fn = raw as (...a: unknown[]) => unknown
+  return async r => truthy(await io.callScript(fn, [requestOf(r, io)]))
 }
 
 function factoryOf(
@@ -409,8 +442,11 @@ function locatorOf(l: ScopedLiveLocator, io: PageIo, site: ActionSite): KovoLoca
     },
     click: (o?: unknown) =>
       io.gate(async () => {
+        const options = optionsOf(o, ['timeout', 'noWaitAfter'], 'locator.click')
+        if (options.noWaitAfter !== undefined && typeof options.noWaitAfter !== 'boolean')
+          misuse('locator.click: noWaitAfter must be a boolean')
         act('click')
-        return l.click(t(o, 'click'))
+        return l.click(options as LiveClickOptions)
       }),
     fill: (v: unknown, o?: unknown) =>
       io.gate(() =>
@@ -517,6 +553,13 @@ export function pageOf(
       io.gate(async () =>
         responseOf(
           await live.waitForResponse(responseMatcherOf(m, io), timeoutOf(o, 'waitForResponse')),
+          io,
+        ),
+      ),
+    waitForRequest: (m: unknown, o?: unknown) =>
+      io.gate(async () =>
+        requestOf(
+          await live.waitForRequest(requestMatcherOf(m, io), timeoutOf(o, 'waitForRequest')),
           io,
         ),
       ),

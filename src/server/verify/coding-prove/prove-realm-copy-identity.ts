@@ -19,3 +19,15 @@ export function hostRecordOfRealmCopy(value: unknown): object | undefined {
     ? HOST_RECORD_OF_REALM_COPY.get(value)
     : undefined
 }
+
+/**
+ * A script hands a realm copy back to a host capability (`user.fetch(req)`): the membrane snapshots it into a host-owned
+ * argument copy (`materializeRealmArgument`). When the realm value is the FROZEN copy of a frozen host record (so the
+ * script could not have edited it), the argument copy resolves to that same host record; a Proxy, a spread or any
+ * script-built object never does.
+ */
+export function noteArgumentCopyOfRealmCopy(argumentCopy: object, realmValue: object): void {
+  const host = HOST_RECORD_OF_REALM_COPY.get(realmValue)
+  if (host !== undefined && Object.isFrozen(realmValue) && Object.isFrozen(host))
+    HOST_RECORD_OF_REALM_COPY.set(argumentCopy, host)
+}

@@ -163,6 +163,7 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
         newPage: async persona => fakePage(`${persona}#${++opened}`, closed),
         pages: () => [],
         waitForPage: async () => assert.fail('unused'),
+        replayRequest: () => assert.fail('unused'),
       },
       loginAs: async () => assert.fail('unused'),
       disposable: () => assert.fail('unused'),
@@ -210,6 +211,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
         newPage: async () => assert.fail('unused'),
         pages: () => [],
         waitForPage: async () => assert.fail('unused'),
+        replayRequest: () => assert.fail('unused'),
       },
       loginAs: async () => assert.fail('unused'),
       disposable: () => assert.fail('unused'),
@@ -231,7 +233,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
   it('kovo.d.ts and the topic docs never offer a role on user.fetch', () => {
     const dts = renderKovoSdkDts()
     assert.ok(
-      dts.includes('fetch(url: string, init?: KovoFetchInit)') &&
+      dts.includes('fetch(url: string | KovoPageRequest, init?: KovoFetchInit)') &&
         dts.includes(
           "type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'>",
         ) &&

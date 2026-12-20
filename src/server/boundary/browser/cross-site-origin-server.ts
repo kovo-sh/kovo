@@ -49,6 +49,7 @@ import {
   LiveFailureLatch,
   livePageLocators,
   liveResponse,
+  liveWaitForRequest,
   type LivePageGuards,
   type LocatorClickDispatch,
 } from './scoped-browser-live-locator.ts'
@@ -317,6 +318,7 @@ export function wrapCrossSiteLivePage(deps: {
     screenFiles: files => screenedInputFilePayloads(files, () => false),
     activate: onInput,
     intervene: () => undefined,
+    requestCustody: { kind: 'uncustodied', reason: 'cross_site_mode2_page' },
     latch,
   }
   const respond = (r: Awaited<ReturnType<Page['goto']>>) =>
@@ -345,6 +347,7 @@ export function wrapCrossSiteLivePage(deps: {
           : matcher
       return liveResponse(await latch.run(() => page.waitForResponse(native, options)), guards)
     },
+    waitForRequest: (matcher, options) => liveWaitForRequest(page, matcher, options, guards),
     waitForEvent: async (event, options) => {
       if (event === 'close') {
         if (!page.isClosed()) await latch.run(() => page.waitForEvent('close', options))

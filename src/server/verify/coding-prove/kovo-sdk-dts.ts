@@ -64,6 +64,14 @@ const ARCHIVE_DECLARATIONS = [
   '',
 ].join('\n')
 
+/** `KovoJar.fetch` also takes a captured `KovoPageRequest` (one union signature, so interface merging never shadows it). */
+const JAR_FETCH = 'fetch(url: string, init?: KovoFetchInit): Promise<KovoResponse>'
+const supportDeclarations = (decl: string): string => {
+  if (!decl.includes(JAR_FETCH))
+    throw new Error(`kovo.d.ts: KovoJar lost its "${JAR_FETCH}" signature`)
+  return decl.replace(JAR_FETCH, JAR_FETCH.replace('url: string', 'url: string | KovoPageRequest'))
+}
+
 /** Render the run's `kovo.d.ts` (deterministic: same catalogs, same bytes). */
 export function renderKovoSdkDts(): string {
   const oracles = describeOracles()
@@ -138,7 +146,7 @@ export function renderKovoSdkDts(): string {
         .map(([role, doc]) => `- \`${role}\`: ${doc}`),
     ]),
     `type KovoExchangeRole = ${unionOf([...new Set([...Object.keys(SDK_SURFACE_SPEC.exchangeRoles), ...REGISTRY_ROLES])].sort())}`,
-    SDK_SURFACE_SPEC.supportDeclarations,
+    supportDeclarations(SDK_SURFACE_SPEC.supportDeclarations),
     ARCHIVE_DECLARATIONS,
     KOVO_PAGE_DECLARATIONS,
     KOVO_CROSS_SITE_DECLARATIONS,

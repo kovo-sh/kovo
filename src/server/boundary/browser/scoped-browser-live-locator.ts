@@ -12,8 +12,14 @@ import type {
   PlaywrightResponse as Response,
 } from './launch.ts'
 import type { BrowserInputFile, PlaywrightFilePayload } from './scoped-browser-types.ts'
+import type { NamedSecret } from '../../redact.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
+import { tappedBodyOf } from './wire-tap-resource-types.ts'
 import type {
+  CapturedLiveRequestCustody,
   LiveContinueOverrides,
+  LiveRequestMatcher,
+  LiveTimeoutOptions,
   ScopedLiveLocator,
   ScopedLiveLocatorFactory,
   ScopedLiveRequest,
@@ -67,6 +73,14 @@ export class LiveFailureLatch {
   }
 }
 
+/**
+ * Whether a page's requests carry host replay custody: `custodied` (a WireTap lease: its persona custody secrets, read
+ * at capture) or `uncustodied` (a Mode 2 cross-site page, whose requests never ride the broker: no replay exists).
+ */
+export type LiveRequestCustodyPort =
+  | { readonly kind: 'custodied'; readonly secrets: () => readonly NamedSecret[] }
+  | { readonly kind: 'uncustodied'; readonly reason: string }
+
 /** Host screens + egress scrub one live page applies (built by `scoped-browser-live-page.ts`). */
 export interface LivePageGuards {
   scrub(text: string): string
@@ -83,7 +97,24 @@ export interface LivePageGuards {
   activate(): void
   /** Count a script-produced response (route install / abort) in the lease's host-intervention ledger. */
   intervene(kind: LivePageIntervention): void
+  readonly requestCustody: LiveRequestCustodyPort
   readonly latch: LiveFailureLatch
+}
+
+/** Pre-redaction custody of every custodied request view handed out (weak: dropped with the frozen view). */
+const LIVE_REQUEST_CUSTODY = new WeakMap<ScopedLiveRequest, CapturedLiveRequestCustody>()
+
+/** The host-only custody of a request view this module produced (`null`: a foreign object or an uncustodied page). */
+export function capturedLiveRequestOf(req: ScopedLiveRequest): CapturedLiveRequestCustody | null {
+  return LIVE_REQUEST_CUSTODY.get(req) ?? null
+}
+
+/** Scrubbed body bytes: a UTF-8 body is scrubbed as text, any other byte-for-byte through its latin1 view. */
+function scrubBytes(g: LivePageGuards, bytes: Buffer | null): Uint8Array | null {
+  if (bytes === null) return null
+  const utf8 = bytes.toString('utf8')
+  if (Buffer.from(utf8, 'utf8').equals(bytes)) return Buffer.from(g.scrub(utf8), 'utf8')
+  return Buffer.from(g.scrub(bytes.toString('latin1')), 'latin1')
 }
 
 function scrubNullable(g: LivePageGuards, text: string | null): string | null {
@@ -108,13 +139,42 @@ export function liveResponse(response: Response, g: LivePageGuards): ScopedLiveR
 }
 
 function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
-  return Object.freeze({
+  const view: ScopedLiveRequest = Object.freeze({
     url: () => g.scrub(request.url()),
     method: () => request.method(),
     headers: () => scrubHeaders(g, request.headers()),
     postData: () => scrubNullable(g, request.postData()),
+    postDataBuffer: () => scrubBytes(g, request.postDataBuffer()),
     resourceType: () => request.resourceType(),
   })
+  if (g.requestCustody.kind === 'custodied') {
+    const method = request.method().toUpperCase()
+    const rawHeaders = asRawCallerHeaders(request.headers())
+    LIVE_REQUEST_CUSTODY.set(
+      view,
+      Object.freeze({
+        url: request.url(),
+        method,
+        resourceType: request.resourceType(),
+        rawHeaders,
+        wireBody: tappedBodyOf(method, rawHeaders, request),
+        sourceSecrets: Object.freeze([...g.requestCustody.secrets()]),
+      }),
+    )
+  }
+  return view
+}
+
+/** Playwright `page.waitForRequest` over a live page: every request a matcher or the script sees is a scrubbed view. */
+export async function liveWaitForRequest(
+  page: Page,
+  matcher: LiveRequestMatcher,
+  options: LiveTimeoutOptions | undefined,
+  g: LivePageGuards,
+): Promise<ScopedLiveRequest> {
+  const native =
+    typeof matcher === 'function' ? (r: Request) => matcher(liveRequest(r, g)) : matcher
+  return liveRequest(await g.latch.run(() => page.waitForRequest(native, options)), g)
 }
 
 function screenOverrides(

@@ -53,6 +53,7 @@ import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
 import { registerUsersSlotMap } from './prove-users-slot-guard.ts'
+import { isPageRequestReplayInput } from './prove-page-request-replay.ts'
 import type { DisposableAccount } from './prove-disposable-pool.ts'
 
 const KOVO_SYNC_USAGE =
@@ -231,18 +232,43 @@ function userFetchInit(init: unknown): unknown {
 const REDIRECT_STATUSES: ReadonlySet<unknown> = new Set([301, 302, 303, 307, 308])
 
 /**
+ * `user.fetch(request, init?)` over a request a live page captured (`prove-page-request-replay.ts`): the host-sanitized
+ * replay request as one brokered `kovo.http` request object (`redirect: 'follow'` = the explore-only `followRedirects`).
+ */
+function pageRequestReplayOf(pages: UserPagesPort, input: unknown, init: unknown): unknown {
+  const req = pages.replayRequest(input, init)
+  const redirect = (init as { readonly redirect?: unknown } | undefined)?.redirect
+  if (
+    redirect !== undefined &&
+    redirect !== 'manual' &&
+    redirect !== 'error' &&
+    redirect !== 'follow'
+  )
+    throw userFetchMisuse(
+      `redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`,
+    )
+  return redirect === 'follow' ? { ...req, followRedirects: true } : req
+}
+
+/**
  * `user.fetch` as `persona`: the init is normalized synchronously (a misuse throws at the call, so `kovo.sync` captures
- * stay one request per thunk); `redirect: 'error'` rejects a redirect response with the Fetch `TypeError`.
+ * stay one request per thunk); `redirect: 'error'` rejects a redirect response with the Fetch `TypeError`. A captured
+ * page request (`page.waitForRequest`) replays its host custody as `persona`.
  */
 function userFetch(
-  http: KovoUsersDeps['http'],
+  deps: Pick<KovoUsersDeps, 'http' | 'pages'>,
   persona: string,
   url: unknown,
   init: unknown,
 ): Promise<unknown> {
-  if (init === undefined) return http(persona, url)
-  const sent = http(persona, url, userFetchInit(init))
-  if ((init as { readonly redirect?: unknown } | null)?.redirect !== 'error') return sent
+  const { http } = deps
+  const replay = isPageRequestReplayInput(url)
+  if (init === undefined && !replay) return http(persona, url)
+  const sent = replay
+    ? http(persona, pageRequestReplayOf(deps.pages, url, init))
+    : http(persona, url, userFetchInit(init))
+  if ((init as { readonly redirect?: unknown } | null | undefined)?.redirect !== 'error')
+    return sent
   // A host async frame awaits the round's (realm) promise and returns a HOST promise, which the membrane settles
   // inside a realm drain (a host `.then` on the realm promise would settle on the host queue, undrained).
   return (async () => {
@@ -277,7 +303,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
       authenticated: view.authenticated,
       rank: view.rank,
       label: view.label,
-      fetch: (url: unknown, init?: unknown) => userFetch(deps.http, view.id, url, init),
+      fetch: (url: unknown, init?: unknown) => userFetch(deps, view.id, url, init),
       secret: (slot: unknown) => deps.secret(view.id, slot),
       newPage: async (options?: unknown) =>
         enrolDiffArmPage(await deps.pages.newPage(view.id, options)),

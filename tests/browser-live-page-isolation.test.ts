@@ -193,6 +193,7 @@ function guardsOver(ledger: WireTapNavLedger, root: boolean): LivePageGuards {
     scrub: text => text,
     screenValue: () => undefined,
     screenSelector: () => undefined,
+    requestCustody: { kind: 'uncustodied', reason: 'test_guards' },
     screenUrl: raw => new URL(raw),
     screenFiles: () => [],
     activate: root ? () => ledger.stampUserActivation() : () => undefined,

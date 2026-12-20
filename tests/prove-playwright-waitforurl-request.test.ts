@@ -57,10 +57,10 @@ function strictDiagnostics(scripts: readonly string[]): string[] {
   })
 }
 
-describe('07-browser-playwright.md: standard Playwright response.request() / json() / waitForURL(predicate)', () => {
+describe('07-browser-playwright.md: standard Playwright response.request() / json() / waitForURL(predicate) / waitForRequest', () => {
   it('shows request(), json(), a waitForURL predicate and a kovo.diff page phase in its examples', () => {
-    assert.equal(FENCES.length, 2, DOC)
-    const [page, diff] = FENCES as [string, string]
+    assert.equal(FENCES.length, 3, DOC)
+    const [page, diff, replay] = FENCES as [string, string, string]
     for (const member of [
       '.request().method()',
       'await res.json()',
@@ -69,6 +69,12 @@ describe('07-browser-playwright.md: standard Playwright response.request() / jso
       assert.ok(page.includes(member), `the page example shows ${member}`)
     for (const member of ['await kovo.diff({', 'await user.newPage()', 'return res'])
       assert.ok(diff.includes(member), `the kovo.diff example shows ${member}`)
+    for (const member of [
+      'page.waitForRequest(',
+      'click({ noWaitAfter: true })',
+      'outsider.fetch(req)',
+    ])
+      assert.ok(replay.includes(member), `the replay example shows ${member}`)
   })
 
   it('every example type-checks under --strict against the generated kovo.d.ts', () => {
