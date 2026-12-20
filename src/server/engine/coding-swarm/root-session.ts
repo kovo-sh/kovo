@@ -35,6 +35,7 @@ import {
 import type { RootOrchestrator } from './root-orchestration.ts'
 import { isZeroEgressKovoRun } from './kovo-run-render.ts'
 import { assertNever } from './seam-contracts.ts'
+import type { WorkerActivity } from './worker-activity.ts'
 import type { SwarmBoard, SwarmBoardDelta } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
 import {
@@ -234,14 +235,15 @@ export function roleProgressFacts(role: SwarmSessionRole, counter: SwarmCounter)
 /** The fact line a tool-less reply appends (the session keeps looping); `null` = a child's reply ends its session. */
 export function narrationNotice(
   role: SwarmSessionRole,
-  activity: { proseReplyNotice(): string | null },
+  activity: Pick<WorkerActivity, 'proseReplyNotice'>,
   counter: SwarmCounter,
+  runwayRemains: boolean,
 ): string | null {
   switch (role.kind) {
     case 'root':
       return role.orchestrator.narrationOnly().notice
     case 'child': {
-      const notice = activity.proseReplyNotice()
+      const notice = activity.proseReplyNotice({ mode: role.mode, runwayRemains })
       if (notice !== null) counter('worker.prose_reply_notice')
       return notice
     }

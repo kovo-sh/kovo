@@ -32,7 +32,7 @@ export type CoverageFacts = Pick<
 /** A runtime without a coverage ledger: an empty frontier and `0/0` (the Root counts `root.coverage_facts_untracked`). */
 export const UNTRACKED_COVERAGE_FACTS: CoverageFacts = {
   openFrontier: () => ({ tier0Open: [] }),
-  sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
+  sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
   unprobedSinkLeadCount: () => 0,
 }
 
@@ -60,8 +60,8 @@ export function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null 
     unprobedSinkLeadCount: () =>
       pending().filter(o => o.kind === 'sink_hypothesis' && o.attempts === 0).length,
     sourceModulesProgress: () => {
-      const { inspected, total } = full().sourceModules
-      return { inspected, total }
+      const { inspected, total, dirsTouched, dirsTotal } = full().sourceModules
+      return { inspected, total, dirsTouched, dirsTotal }
     },
   }
 }

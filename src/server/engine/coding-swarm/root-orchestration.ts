@@ -125,8 +125,14 @@ export interface RootOrchestrationHost {
   uncollectedReports(): number
   /** Raw live activity of every running sub-worker (`SwarmWorkerPool.activeFacts`), read by a held `finish_scan`. */
   activeWorkerFacts(): readonly RootActiveWorkerFacts[]
-  /** Next worker report / board event or a bounded host heartbeat, rendered as raw JSON facts. */
-  waitForWorkers(waitSec: number | undefined): Promise<RootWaitDelivery>
+  /**
+   * Next worker report / board event or a bounded host heartbeat, rendered as raw JSON facts; `idleSurface` is read
+   * once the wait wakes (`null`: every worker slot is busy).
+   */
+  waitForWorkers(
+    waitSec: number | undefined,
+    idleSurface: () => RootIdleSurfaceFacts | null,
+  ): Promise<RootWaitDelivery>
   /** Kernel prove calls the run has made so far (any worker, any verdict). */
   provesRun(): OracleClassSplit
   /** Kernel-confirmed findings on the run board so far (floor + Root + sub-workers). */
@@ -147,12 +153,24 @@ export interface RootOrchestrationHost {
   openFrontier(): RootOpenFrontier
   /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
   sourceModulesProgress(): SourceModulesProgress
+  /** Route families explore rounds observed on the wire that no settled prove named (`SwarmRouteLedger`). */
+  unprobedRouteFamilies(): readonly string[]
   spendUsd(): number
   elapsedSec(): number
   counter(name: string): void
 }
 
 export type { OracleClassSplit } from './root-finish-telemetry.ts'
+
+/**
+ * Untouched-surface names `wait_for_workers` appends while a worker slot is idle (append-only raw facts, complete,
+ * never a partition or a gate): open tier-0 obligations as `METHOD /template oracle` and unprobed route families.
+ */
+export interface RootIdleSurfaceFacts {
+  readonly idleWorkerSlots: number
+  readonly tier0Open: readonly string[]
+  readonly unprobedRouteFamilies: readonly string[]
+}
 
 /** One `wait_for_workers` result: its raw JSON facts text and the new results it delivered into the Root's turn. */
 export interface RootWaitDelivery {
@@ -201,6 +219,9 @@ export interface RootOpenFrontier {
 export interface SourceModulesProgress {
   readonly inspected: number
   readonly total: number
+  /** Directories holding >= 1 inspected module out of every directory holding one (`dirs_touched`). */
+  readonly dirsTouched: number
+  readonly dirsTotal: number
 }
 
 /**
@@ -433,6 +454,21 @@ export class RootOrchestrator {
       boardLeadsUnclaimed: this.unclaimedLeads(events).length,
       tier0Open: host.openFrontier().tier0Open.length,
       sourceModules: host.sourceModulesProgress(),
+      unprobedRouteFamilies: host.unprobedRouteFamilies().length,
+    }
+  }
+
+  /** The untouched surface while `active_children < max_children` (`null` once every slot is busy). */
+  private idleSurface(): RootIdleSurfaceFacts | null {
+    const { host } = this.o
+    const idleWorkerSlots = this.liveMaxChildren().maxChildren - host.activeChildren()
+    if (idleWorkerSlots <= 0) return null
+    return {
+      idleWorkerSlots,
+      tier0Open: host
+        .openFrontier()
+        .tier0Open.map(o => `${o.method} ${o.pathTemplate} ${o.oracleFamily}`),
+      unprobedRouteFamilies: host.unprobedRouteFamilies(),
     }
   }
 
@@ -520,7 +556,7 @@ export class RootOrchestrator {
     const waitSec = args.waitSec ?? undefined
     if (waitSec !== undefined && (typeof waitSec !== 'number' || !(waitSec > 0)))
       return 'wait_for_workers: waitSec must be a positive number'
-    const delivery = await this.o.host.waitForWorkers(waitSec)
+    const delivery = await this.o.host.waitForWorkers(waitSec, () => this.idleSurface())
     const { reports, openLeads } = this.turnDelivery
     this.turnDelivery = {
       reports: reports + delivery.reports,

@@ -156,14 +156,17 @@ function runFactsOracleLine(
 /** Raw progress fields the Root reads on each turn. */
 const ROOT_PROGRESS_DOCS = `Every [host progress] line reports left=$<usd> (<pct>%) / <sec>s (remaining budget and seconds to the deadline),
 active_children, max_children, proves_run (kernel prove calls so far), confirmed (kernel confirmations),
-tier0_open (tier-0 coverage obligations still owed an attempt) and source_modules=<inspected>/<total> (white-box
-source modules read so far).`
+tier0_open (tier-0 coverage obligations still owed an attempt), source_modules=<inspected>/<total> (white-box
+source modules read so far), dirs_touched=<touched>/<total> (source directories with a module read) and
+unprobed_route_families (wire-observed route prefixes no prove has named yet).`
 
 /** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
 export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
   'and live surface (routes, auth boundaries and non-AuthZ sinks) by keeping idle worker slots filled with disjoint ' +
-  'leased areas while meaningful unexplored surface and budget remain. Do not stop after your first finding.'
+  'leased areas while meaningful unexplored surface and budget remain. Do not stop after your first finding; ' +
+  'before a verified finish_scan while runway remains, check the untouched dirs_touched, tier0_open and ' +
+  'unprobed_route_families.'
 
 /** Run-invariant session heads: byte-identical across every session of a role, run and target (one KV prefix). */
 const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {

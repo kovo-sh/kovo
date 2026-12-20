@@ -368,7 +368,7 @@ class MinimalCodingWorker {
         // A Root reply never ends the scan; a child's ends its session unless its open leads earn one fact notice.
         const notice =
           textOnly.kind === 'reply'
-            ? role.narrationNotice(this.o.role, this.activity, this.swarmCounter)
+            ? role.narrationNotice(this.o.role, this.activity, this.swarmCounter, this.runwayRemains())
             : null
         if (notice !== null) {
           await session.append({ role: 'user', content: notice }, { metadata: { narration: true } })
@@ -742,6 +742,12 @@ class MinimalCodingWorker {
         { oracle: c.oracle, subject: c.endpoint, receiptId: c.receiptId },
         script,
       )
+  }
+
+  /** The run signal is live and the bound deadline (if any) has not passed (the zero-prove notice's runway fact). */
+  private runwayRemains(): boolean {
+    const { deadlineMs, signal } = this.o
+    return !signal.aborted && (deadlineMs === undefined || this.now() < deadlineMs)
   }
 
   private refuseAfterStop(builtin: string): ToolOutput | null {

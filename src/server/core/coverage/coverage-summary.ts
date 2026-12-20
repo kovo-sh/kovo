@@ -82,6 +82,10 @@ export interface CoverageSummary extends RuntimeCoverageSummary {
     readonly uninspected: readonly CoverageSourceModule[]
     /** Uninspected handler-shaped modules block completion (white-box scan). */
     readonly gatesCompletion: boolean
+    /** Directories (each module's parent, `./` for the repo root) holding >= 1 inspected module. */
+    readonly dirsTouched: number
+    /** Distinct directories holding the tracked modules. */
+    readonly dirsTotal: number
   }
   readonly expansions: { readonly variantSweep: number }
   readonly blackBox: BlackBoxSaturationStats | null
@@ -328,12 +332,20 @@ export function summarizeCoverage(
       inspected: snapshot.sourceModules.length - uninspected.length,
       uninspected,
       gatesCompletion: sourceModulesGateCompletion(snapshot),
+      dirsTouched: new Set(snapshot.sourceModules.filter(m => m.inspected).map(m => sourceDirOf(m.rel))).size,
+      dirsTotal: new Set(snapshot.sourceModules.map(m => sourceDirOf(m.rel))).size,
     },
     expansions: { variantSweep },
     blackBox,
     seedsRejected: snapshot.seedsRejected,
     staticAssetSeedsSkipped: snapshot.staticAssetSeedsSkipped,
   }
+}
+
+/** The directory directly holding a repo-relative module (`./` for a repo-root file): the `dirs_touched` unit. */
+export function sourceDirOf(rel: string): string {
+  const slash = rel.lastIndexOf('/')
+  return slash < 0 ? './' : rel.slice(0, slash + 1)
 }
 
 /**

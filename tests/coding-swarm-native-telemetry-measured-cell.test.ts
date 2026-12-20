@@ -264,7 +264,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
     })
     assert.equal(counters.get('coding_swarm.activity.http_5xx'), 1)
 
-    const raw = JSON.parse((await pool.waitForWorkers(0.01)).text) as {
+    const raw = JSON.parse((await pool.waitForWorkers(0.01, () => null)).text) as {
       workers: Record<string, unknown>[]
     }
     const w1 = raw.workers.find(w => w['workerId'] === 'w1')!

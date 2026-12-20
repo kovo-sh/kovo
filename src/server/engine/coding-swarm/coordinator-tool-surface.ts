@@ -184,7 +184,9 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
       disposition: {
         type: 'string',
         enum: [...ROOT_TERMINAL_DISPOSITIONS],
-        description: 'Use verified when high-value areas have been proven or ruled out.',
+        description:
+          'Use verified when high-value areas have been proven or ruled out: while runway remains, first check ' +
+          'the untouched surface in [host progress] (dirs_touched, tier0_open, unprobed_route_families).',
       },
       summary: { type: 'string', description: 'What was covered, confirmed and left open.' },
     },

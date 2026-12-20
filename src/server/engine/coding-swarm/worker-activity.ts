@@ -44,6 +44,7 @@ import {
   renderProveDisposition,
   type ProveDisposition,
 } from './prove-rejection-disposition.ts'
+import type { RootWorkerMode } from './coordinator-tool-surface.ts'
 import { renderHostFacts, type HostFact, type WorkerProgressKey } from './host-facts.ts'
 import { KOVO_SHARED_DIR, SHARED_FACTS_FILE } from './shared-plane-readme.ts'
 import { leadRouteOf, type LeadAnchor, type SwarmBoard } from './swarm-board.ts'
@@ -101,6 +102,13 @@ const newRouteSignal = (round: string): RouteSignal => ({
 
 /** Path part of an exchange path (query / fragment dropped) in the kernel's id-normalized view. */
 const routePathOf = (path: string): string => kernelRoute(path.split(/[?#]/, 1)[0]!)
+
+/** What a child's prose-only reply is judged against: its spawn mode and whether the run still has runway. */
+export interface ProseReplyContext {
+  readonly mode: RootWorkerMode
+  /** The run signal is live and the bound deadline (if any) has not passed. */
+  readonly runwayRemains: boolean
+}
 
 export class WorkerActivity {
   commands = 0
@@ -329,15 +337,26 @@ export class WorkerActivity {
   }
 
   /**
-   * A child's prose-only reply (call after {@link textOnlyTurn} returned `reply`): while `unproved_signals` or
-   * `last_reject` is open, the FIRST such reply since the latest tool call yields one raw-fact `[host notice]` to append;
-   * a second consecutive one, or one with nothing open, yields `null` (the session ends).
+   * A child's prose-only reply (call after {@link textOnlyTurn} returned `reply`): the FIRST such reply since the latest
+   * tool call yields one raw-fact `[host notice]` to append while `unproved_signals` or `last_reject` is open, or while a
+   * `verify` child with runway left has made no prove call (`live_probes=N prove_calls=0 source_reads=M`). A second
+   * consecutive one, or one with nothing to report, yields `null` (the session ends cleanly: never a gate).
    */
-  proseReplyNotice(): string | null {
+  proseReplyNotice(reply: ProseReplyContext): string | null {
     this.proseReplyStreak += 1
+    if (this.proseReplyStreak > 1) return null
     const open = this.openFacts()
-    if (this.proseReplyStreak > 1 || open.length === 0) return null
-    return `[host notice] No tool called (prose only). ${renderHostFacts(open, 'assigned')}`
+    const zeroProve = reply.mode === 'verify' && reply.runwayRemains && this.proveCalls === 0
+    const counts: HostFact<WorkerProgressKey>[] = zeroProve
+      ? [
+          { key: 'live_probes', value: this.liveProbes },
+          { key: 'prove_calls', value: this.proveCalls },
+          { key: 'source_reads', value: this.sourceReads },
+        ]
+      : []
+    const facts = [...counts, ...open]
+    if (facts.length === 0) return null
+    return `[host notice] No tool called (prose only). ${renderHostFacts(facts, 'assigned')}`
   }
 
   /** The open-lead facts: `unproved_signals` and `last_reject` (each elided when none). */

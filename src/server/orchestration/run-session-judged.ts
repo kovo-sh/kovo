@@ -108,7 +108,18 @@ export type Tier2AttorneyBinding =
       readonly close: () => Promise<void>
       readonly spendUsd: () => number
     }
-  | { readonly kind: 'unavailable'; readonly reason: Tier2SkipReason }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: Exclude<Tier2SkipReason, 'attorney_profile_unavailable'>
+    }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: 'attorney_profile_unavailable'
+      /** The pinned `KOVO_TIER2_ATTORNEY_PROFILE` id (`null`: the run's tactical pool resolved empty). */
+      readonly requestedProfileId: string | null
+      /** Resolved model profiles the run graph holds (a stale pinned UUID reads `> 0` here). */
+      readonly availableProfiles: number
+    }
 
 export interface Tier2AttorneyBindInput {
   readonly session: Tier2JudgedSession
@@ -270,8 +281,11 @@ export function startTier2JudgedPass(
   session: Tier2JudgedSession,
   binder: Tier2AttorneyBinder,
 ): Promise<void> | null {
-  const skip = (reason: Tier2SkipReason): null => {
-    judgedEvent(session, TIER2_JUDGED_EVENT.skipped, 'Tier 2 Judged pass skipped.', { reason })
+  const skip = (reason: Tier2SkipReason, diag: Record<string, unknown> = {}): null => {
+    judgedEvent(session, TIER2_JUDGED_EVENT.skipped, 'Tier 2 Judged pass skipped.', {
+      reason,
+      ...diag,
+    })
     return null
   }
   const intake = session.repoIntake
@@ -305,7 +319,11 @@ export function startTier2JudgedPass(
     })
     return null
   }
-  if (binding.kind === 'unavailable') return skip(binding.reason)
+  if (binding.kind === 'unavailable') {
+    // Fail closed, self-diagnosing: the requested profile id and the graph's profile count ride the skip event.
+    const { kind: _kind, reason, ...diag } = binding
+    return skip(reason, diag)
+  }
   judgedEvent(session, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
     deadlineMs,
     maxWallMs,
@@ -459,7 +477,13 @@ export const bindLiveAttorney: Tier2AttorneyBinder = input => {
   if (session.turnSource === 'null') return { kind: 'unavailable', reason: 'llm_disabled' }
   if (graph.backend === null) return { kind: 'unavailable', reason: 'no_sandbox_backend' }
   const pool = attorneyPoolOf(config, graph.profiles)
-  if (pool.length === 0) return { kind: 'unavailable', reason: 'attorney_profile_unavailable' }
+  if (pool.length === 0)
+    return {
+      kind: 'unavailable',
+      reason: 'attorney_profile_unavailable',
+      requestedProfileId: config.kind === 'profile' ? config.profileId : null,
+      availableProfiles: graph.profiles.length,
+    }
   // Phase 1 is over: its cooled profiles are not the attorney's health evidence. The turn drivers below lazily open a
   // fresh run circuit that the attorneys share among themselves.
   releaseRunProviderCircuit(run.id)
