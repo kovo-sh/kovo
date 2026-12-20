@@ -1,12 +1,11 @@
 /**
- * Zero-contention per-oracle module foundation (`scripts/gen-oracle-module-index.mts`, `oracle-module-dispatch.ts`):
- * the committed index is fresh, a brand-new `oracles/<id>/{spec,settle}.ts` module auto-registers with zero hand edits
- * and settles through the dispatch table, every ambiguous module layout fails closed, the zero-contention registry check
- * gates index drift, and the merge train regenerates both outputs. A built-in route row `oracles/<canonical>.route.ts`
- * is listed in `GENERATED_ROUTE_SPECS` at its `menuRank` (duplicate / non-literal ranks fail closed). A flat route
- * settlement `oracles/<name>.settle.ts` (beside a flat `*.variant.ts` and a companion helper directory) is listed in
- * `GENERATED_ROUTE_SETTLEMENTS` under its snake_case arm and settles that arm ahead of the built-in handler; invalid
- * route settlements, key collisions and stray files fail closed. Real-process, hermetic, < 5s.
+ * Zero-contention oracle index (`scripts/gen-oracle-module-index.mts`): the committed index is fresh, a built-in route
+ * row `oracles/<canonical>.route.ts` is listed in `GENERATED_ROUTE_SPECS` at its `menuRank` and its `canSettle`
+ * universal candidate predicate in `GENERATED_ROUTE_CAN_SETTLE` (duplicate / non-literal ranks and a missing
+ * `canSettle` fail closed). A flat route settlement `oracles/<name>.settle.ts` (beside a flat `*.variant.ts` and a
+ * companion helper directory) is listed in `GENERATED_ROUTE_SETTLEMENTS` under its snake_case arm and settles that arm;
+ * invalid route settlements, key collisions and stray files fail closed, the zero-contention registry check gates
+ * index drift, and the merge train regenerates both outputs. Real-process, hermetic, < 5s.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -32,16 +31,9 @@ import type {
   SettlementArm,
 } from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import type {
-  OracleModuleSettle,
-  OracleModuleSpec,
   RouteSettle,
   RouteSettlementIndex,
 } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
-import {
-  compileOracleModuleTable,
-  resolveOracleModule,
-} from '../src/server/verify/coding-prove/oracle-module-dispatch.ts'
-import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { armRouteSettlements } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
 
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -58,6 +50,9 @@ const ROUTE_ROW_DEPS = [
   'oracle-spec-authz-rows.ts',
   'oracle-spec-session-lifecycle-rows.ts',
   'oracle-spec-recipe-copy.ts',
+  // The route rows' universal candidate predicates (`canSettle`) and their one core import.
+  'prove-sealed-round-facts.ts',
+  '../../core/http/method-semantics.ts',
 ].map(f => `src/server/verify/coding-prove/${f}`)
 
 type Run = { status: number | null; stdout: string; stderr: string }
@@ -99,38 +94,15 @@ function stripRouteSettlements(root: string): void {
       .filter(flat)
       .map(name => name.replace(/\.(?:settle|variant)\.ts$/, '')),
   )
-  for (const name of readdirSync(dir)) {
-    const companionDir = companions.has(name) && !existsSync(join(dir, name, 'spec.ts'))
-    if (flat(name) || companionDir) rmSync(join(dir, name), { recursive: true, force: true })
-  }
+  for (const name of readdirSync(dir))
+    if (flat(name) || companions.has(name)) rmSync(join(dir, name), { recursive: true, force: true })
 }
 
-function writeModule(root: string, id: string, files: { spec?: string; settle?: string }): void {
-  const dir = join(root, ORACLES_REL, id)
-  mkdirSync(dir, { recursive: true })
-  if (files.spec !== undefined) writeFileSync(join(dir, 'spec.ts'), files.spec)
-  if (files.settle !== undefined) writeFileSync(join(dir, 'settle.ts'), files.settle)
-}
-
-const specFile = (canonical: string, aliases: string): string =>
-  [
-    "import type { OracleModuleSpec } from '../../oracle-module-contract.ts'",
-    '',
-    `export const spec: OracleModuleSpec = { canonicalName: '${canonical}', aliases: ${aliases} }`,
-    '',
-  ].join('\n')
-
-const settleFile = (marker: string): string =>
-  [
-    "import type { OracleModuleSettle } from '../../oracle-module-contract.ts'",
-    '',
-    `export const settle = (async () => ({ marker: '${marker}' })) as unknown as OracleModuleSettle`,
-    '',
-  ].join('\n')
-
-const routeSpecFile = (canonical: string, rank: string): string =>
+const routeSpecFile = (canonical: string, rank: string, canSettle = 'export const canSettle = () => false'): string =>
   [
     "import type { RouteRow } from '../oracle-spec-row-helpers.ts'",
+    '',
+    canSettle,
     '',
     'export const spec: RouteRow = {',
     `  menuRank: ${rank},`,
@@ -161,52 +133,17 @@ function writeOracleFiles(root: string, files: Readonly<Record<string, string>>)
   }
 }
 
-describe('per-oracle module index', () => {
+describe('oracle route index', () => {
   it('--check passes on the committed tree', () => {
     const r = run(GEN, ['--check'])
     assert.equal(r.status, 0, r.stderr)
     assert.ok(r.stdout.includes('oracle-module-index: PASS'), r.stdout)
   })
 
-  it('auto-registers a new module with zero hand edits and settles it through the dispatch table', async t => {
+  it('lists a new route spec and its canSettle predicate at its menuRank with zero hand edits', async t => {
     const root = tempRoot(t)
+    // The regenerated settlement index is imported below: keep only the route rows' runtime closure.
     stripRouteSettlements(root)
-    writeModule(root, 'fixture_alpha', {
-      spec: specFile('fixture_alpha', "['fixture_alpha_alt']"),
-      settle: settleFile('alpha'),
-    })
-    const stale = run(GEN, ['--root', root, '--check'])
-    assert.equal(stale.status, 1)
-    for (const rel of [SPECS_REL, SETTLEMENTS_REL])
-      assert.ok(stale.stderr.includes(`${rel} is stale`), stale.stderr)
-    const moduleSpec = read(root, `${ORACLES_REL}/fixture_alpha/spec.ts`)
-    assert.equal(run(GEN, ['--root', root, '--write']).status, 0)
-    assert.equal(read(root, `${ORACLES_REL}/fixture_alpha/spec.ts`), moduleSpec)
-    assert.equal(run(GEN, ['--root', root, '--check']).status, 0)
-
-    const specs = (await import(pathToFileURL(join(root, SPECS_REL)).href)) as {
-      GENERATED_ORACLE_SPECS: Record<string, OracleModuleSpec>
-    }
-    const settlements = (await import(pathToFileURL(join(root, SETTLEMENTS_REL)).href)) as {
-      GENERATED_ORACLE_SETTLEMENTS: Record<string, OracleModuleSettle>
-    }
-    assert.deepEqual(Object.keys(specs.GENERATED_ORACLE_SPECS), ['fixture_alpha'])
-    assert.deepEqual(Object.keys(settlements.GENERATED_ORACLE_SETTLEMENTS), ['fixture_alpha'])
-    const table = compileOracleModuleTable(
-      specs.GENERATED_ORACLE_SPECS,
-      settlements.GENERATED_ORACLE_SETTLEMENTS,
-      () => false,
-    )
-    assert.deepEqual([...table.keys()], ['fixture_alpha', 'fixture_alpha_alt'])
-    const viaAlias = table.get('fixture_alpha_alt')!
-    assert.equal(viaAlias.id, 'fixture_alpha')
-    assert.deepEqual(await viaAlias.settle(...([] as unknown as Parameters<OracleModuleSettle>)), {
-      marker: 'alpha',
-    })
-  })
-
-  it('lists a new route spec at its menuRank with zero hand edits', async t => {
-    const root = tempRoot(t)
     const committed = (await import(pathToFileURL(join(REPO, SPECS_REL)).href)) as {
       GENERATED_ROUTE_SPECS: Record<string, { readonly menuRank: number }>
     }
@@ -219,12 +156,17 @@ describe('per-oracle module index', () => {
     )
     writeFileSync(
       join(root, ORACLES_REL, 'fixture_route.route.ts'),
-      routeSpecFile('fixture_route', String(ranks[0]! + 1)),
+      routeSpecFile('fixture_route', String(ranks[0]! + 1), 'export const canSettle = () => true'),
     )
     assert.equal(run(GEN, ['--root', root, '--check']).status, 1)
     assert.equal(run(GEN, ['--root', root, '--write']).status, 0)
     assert.equal(run(GEN, ['--root', root, '--check']).status, 0)
-    assert.equal(read(root, SETTLEMENTS_REL), read(REPO, SETTLEMENTS_REL))
+    const settlements = (await import(pathToFileURL(join(root, SETTLEMENTS_REL)).href)) as {
+      GENERATED_ROUTE_CAN_SETTLE: Record<string, (facts: unknown) => boolean>
+    }
+    const candidates = Object.keys(settlements.GENERATED_ROUTE_CAN_SETTLE)
+    assert.deepEqual(candidates, [before[0], 'fixture_route', ...before.slice(1)])
+    assert.equal(settlements.GENERATED_ROUTE_CAN_SETTLE.fixture_route!({}), true)
     const specs = (await import(pathToFileURL(join(root, SPECS_REL)).href)) as {
       GENERATED_ROUTE_SPECS: Record<string, { readonly route: readonly string[] }>
     }
@@ -255,13 +197,11 @@ describe('per-oracle module index', () => {
     assert.equal(wrote.status, 0, wrote.stderr)
     assert.ok(wrote.stdout.includes('route settlements: header_contract'), wrote.stdout)
     assert.equal(run(GEN, ['--root', root, '--check']).status, 0)
-    assert.equal(read(root, SPECS_REL), committedSpecs, 'GENERATED_ORACLE_SPECS stays untouched')
+    assert.equal(read(root, SPECS_REL), committedSpecs, 'GENERATED_ROUTE_SPECS stays untouched')
 
     const settlements = (await import(pathToFileURL(join(root, SETTLEMENTS_REL)).href)) as {
-      GENERATED_ORACLE_SETTLEMENTS: Record<string, OracleModuleSettle>
       GENERATED_ROUTE_SETTLEMENTS: RouteSettlementIndex
     }
-    assert.deepEqual(Object.keys(settlements.GENERATED_ORACLE_SETTLEMENTS), [])
     const index = settlements.GENERATED_ROUTE_SETTLEMENTS
     assert.deepEqual(Object.keys(index), ['header_contract'])
 
@@ -281,38 +221,19 @@ describe('per-oracle module index', () => {
     assert.deepEqual(counted, ['coding_prove.route_settlement.dispatched.header_contract'])
   })
 
-  it('fails closed on every ambiguous module layout and never writes the index', t => {
+  it('fails closed on every ambiguous layout and never writes the index', t => {
     const root = tempRoot(t)
     const committed = [read(root, SPECS_REL), read(root, SETTLEMENTS_REL)]
-    writeModule(root, 'no_settle', { spec: specFile('no_settle', '[]') })
-    writeModule(root, 'renamed', { spec: specFile('other_name', '[]'), settle: settleFile('r') })
-    writeModule(root, 'dup_a', {
-      spec: specFile('dup_a', "['shared_name']"),
-      settle: settleFile('a'),
-    })
-    writeModule(root, 'dup_b', {
-      spec: specFile('dup_b', "['shared_name']"),
-      settle: settleFile('b'),
-    })
-    writeModule(root, 'Upper', { spec: specFile('Upper', '[]'), settle: settleFile('u') })
-    writeModule(root, 'computed', {
-      spec: specFile('computed', 'ALIASES'),
-      settle: settleFile('c'),
-    })
-    writeModule(root, 'bad_settle', {
-      spec: specFile('bad_settle', '[]'),
-      settle: 'export function settle() {}\n',
-    })
     writeFileSync(join(root, ORACLES_REL, 'stray-helper.ts'), 'export const x = 1\n')
     const oracles = join(root, ORACLES_REL)
     writeFileSync(join(oracles, 'rank_twin_a.route.ts'), routeSpecFile('rank_twin_a', '100001'))
     writeFileSync(join(oracles, 'rank_twin_b.route.ts'), routeSpecFile('rank_twin_b', '100001'))
     writeFileSync(join(oracles, 'rank_computed.route.ts'), routeSpecFile('rank_computed', 'RANK'))
     writeFileSync(join(oracles, 'Upper_route.route.ts'), routeSpecFile('Upper_route', '100002'))
-    writeFileSync(join(oracles, 'dup_a.route.ts'), routeSpecFile('dup_a', '100003'))
+    writeFileSync(join(oracles, 'no_predicate.route.ts'), routeSpecFile('no_predicate', '100003', ''))
     writeOracleFiles(root, {
+      'module_dir/spec.ts': 'export const spec = {}\n',
       'no-const.settle.ts': 'export function settle() {}\n',
-      'dup-a.settle.ts': routeSettleFile('dup'),
       'twin-key.settle.ts': routeSettleFile('t1'),
       'twin_key.settle.ts': routeSettleFile('t2'),
       'Bad-Name.settle.ts': routeSettleFile('b'),
@@ -325,60 +246,23 @@ describe('per-oracle module index', () => {
       const r = run(GEN, ['--root', root, mode])
       assert.equal(r.status, 1, mode)
       for (const want of [
-        `${ORACLES_REL}/no_settle: missing settle.ts`,
-        `${ORACLES_REL}/renamed/spec.ts: \`canonicalName\` must be the string literal 'renamed'`,
-        "oracle name 'shared_name' is claimed by both module dup_a and module dup_b",
-        `${ORACLES_REL}/Upper: module directory is not a lowercase`,
-        `${ORACLES_REL}/computed/spec.ts: \`aliases\` must be an array literal`,
-        `${ORACLES_REL}/bad_settle/settle.ts: expected exactly one top-level \`export const settle\``,
-        `${ORACLES_REL}/stray-helper.ts: not a module directory`,
+        `${ORACLES_REL}/stray-helper.ts: not a route spec`,
+        `${ORACLES_REL}/module_dir: not a route spec`,
+        `${ORACLES_REL}/no_predicate.route.ts: expected exactly one top-level \`export const canSettle\``,
         'menuRank 100001 is claimed by both route spec rank_twin_a and rank_twin_b',
         `${ORACLES_REL}/rank_computed.route.ts: \`menuRank\` must be a non-negative integer literal`,
         `${ORACLES_REL}/Upper_route.route.ts: route spec is not a file named`,
-        "oracle name 'dup_a' is both a route spec and a module name",
         `${ORACLES_REL}/no-const.settle.ts: expected exactly one top-level \`export const settle\`, found 0`,
-        "route settlement key 'dup_a' (dup-a.settle.ts) duplicates oracle name 'dup_a' of module dup_a",
         "route settlement key 'twin_key' is claimed by both twin-key.settle.ts and twin_key.settle.ts",
         `${ORACLES_REL}/Bad-Name.settle.ts: not a file named <lowercase [a-z][a-z0-9_-]* name>.settle.ts`,
         `${ORACLES_REL}/-lead.variant.ts: not a file named <lowercase [a-z][a-z0-9_-]* name>.variant.ts`,
         `${ORACLES_REL}/helped/stray.ts: not a helper file`,
-        `${ORACLES_REL}/orphan_helpers: missing spec.ts`,
+        `${ORACLES_REL}/orphan_helpers: not a route spec`,
       ])
         assert.ok(r.stderr.includes(want), `${mode} missing "${want}":\n${r.stderr}`)
     }
     assert.deepEqual([read(root, SPECS_REL), read(root, SETTLEMENTS_REL)], committed)
     assert.equal(run(GEN, ['--root', root, '--bogus']).status, 2)
-  })
-})
-
-describe('per-oracle module dispatch', () => {
-  const settle = (async () => {
-    throw new Error('never settled')
-  }) as unknown as OracleModuleSettle
-
-  it('leaves an unclaimed unrouted name to the terminal fallback without counting it', () => {
-    const counted: string[] = []
-    const r = resolveOracleModule('no_such_oracle_module', name => counted.push(name))
-    assert.deepEqual(r, { kind: 'unclaimed' })
-    assert.deepEqual(counted, [])
-  })
-
-  it('throws at load when a module name is already a built-in route or misses its settlement', () => {
-    const builtIn = (name: string): boolean => resolveOracleRoute(name) !== null
-    const shadow = { canonicalName: 'shadow', aliases: ['cross_tenant_read'] }
-    assert.throws(
-      () => compileOracleModuleTable({ shadow }, { shadow: settle }, builtIn),
-      /claims cross_tenant_read, already a built-in route/,
-    )
-    const lone = { canonicalName: 'lone', aliases: [] }
-    assert.throws(
-      () => compileOracleModuleTable({ lone }, {}, builtIn),
-      /lone has no generated settlement/,
-    )
-    assert.throws(
-      () => compileOracleModuleTable({}, { lone: settle }, builtIn),
-      /lone has no generated spec/,
-    )
   })
 })
 
@@ -393,10 +277,10 @@ describe('zero-contention wiring', () => {
       'scripts/lib/static-check-spawn-meter.mts',
     ])
     assert.equal(run(ZC_CHECK, ['--root', root]).status, 0)
-    writeModule(root, 'fixture_beta', {
-      spec: specFile('fixture_beta', '[]'),
-      settle: settleFile('b'),
-    })
+    writeFileSync(
+      join(root, ORACLES_REL, 'fixture_beta.route.ts'),
+      routeSpecFile('fixture_beta', '100004'),
+    )
     const r = run(ZC_CHECK, ['--root', root, '--json'])
     assert.equal(r.status, 1, r.stdout)
     const report = JSON.parse(r.stderr) as {

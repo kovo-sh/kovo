@@ -1,6 +1,8 @@
 /** The `cross_tenant_write` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { unwitnessed, witnessedOnly, singleProbe } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   ...AUTHZ_ROUTE_ROWS.cross_tenant_write,
@@ -8,3 +10,10 @@ export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
 }
+
+/**
+ * Universal `kovo-run --prove` candidate (auto): a state-changing probe; `witness: { kind: 'secondary_fk' }` opts in
+ * a shared-FK write.
+ */
+export const canSettle: RouteCanSettle = f =>
+  (unwitnessed(f) || witnessedOnly(f, 'secondary_fk')) && singleProbe(f)?.read === false

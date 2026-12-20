@@ -10,6 +10,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import { defaultHostMintedOracle, type HostMintedOracle } from '../../proof-receipt.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import type {
   OriginQuiesceLeaseSnapshot,
   QuiesceHoldKind,
@@ -341,7 +342,7 @@ export function isRoutableOracle(
   oracle: string,
   route: ProveOracleRoute | null,
 ): boolean {
-  if (route) return true
+  if (route || isUniversalProveOracle(oracle)) return true
   if (core.kernel.terminalOracles.listRegisteredV8Families().some(f => f === oracle)) return true
   if (isUnroutedNearMiss(oracle)) return false
   return kernelVulnClassOf(core, oracle) !== null

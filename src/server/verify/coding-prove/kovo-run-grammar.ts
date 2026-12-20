@@ -6,6 +6,16 @@
  */
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 
+/**
+ * The universal proof's oracle id: a bare `kovo-run --prove` (no `<oracle>` token) names it, and its rounds settle
+ * through the witness-gated, fail-closed set settlement over every route row's `canSettle` (`prove-host-settlement.ts`)
+ * instead of one declared oracle. Never a route, alias or kernel family name (`prove-host-settlement.ts` asserts it at
+ * load), so it never shadows a declared oracle; a confirmed universal verdict reports the oracle that settled it.
+ */
+export const UNIVERSAL_PROVE_ORACLE = 'universal'
+
+export const isUniversalProveOracle = (oracle: string): boolean => oracle === UNIVERSAL_PROVE_ORACLE
+
 export const KOVO_RUN_FLAGS = [
   'prove',
   'mode',
@@ -39,11 +49,13 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
   Record<KovoRunFlag, { arg: string | null; help: string; modes: readonly KovoRunMode[] }>
 > = {
   prove: {
-    arg: '<oracle>',
-    help: 'prove mode: settle the script with this oracle via the kernel',
+    arg: '[<oracle>]',
+    help:
+      'prove mode: settle the script via the kernel; omit <oracle> to settle the kovo.prove({ probe }) call through ' +
+      'the one oracle its sealed facts admit (fails closed unless exactly one oracle confirms)',
     modes: ['prove'],
   },
-  mode: { arg: '<mode>', help: 'oracle mode', modes: ['prove'] },
+  mode: { arg: '<mode>', help: 'oracle mode (needs --prove <oracle>)', modes: ['prove'] },
   from: { arg: 'r<N>', help: 'replay explore script r<N> as the proof script', modes: ['prove'] },
   op: { arg: '<opId>', help: 'operation id the proof targets', modes: ['prove'] },
   path: { arg: '<targetPath>', help: 'target path the proof targets', modes: ['prove'] },
@@ -109,7 +121,7 @@ export function strayKovoRunFlagReason(flag: KovoRunFlag, mode: KovoRunMode): st
   if (KOVO_RUN_FLAG_SPEC[flag].modes.includes('premise') && !kovoRunFlagAllowsMode(flag, 'prove'))
     return `--${flag} is only valid with --premise '<METHOD> <path>'`
   return mode === 'explore'
-    ? `--${flag} is only valid with --prove <oracle>`
+    ? `--${flag} is only valid with --prove [<oracle>]`
     : `--${flag} is only valid for explore runs (a prove verdict is already JSON)`
 }
 
@@ -119,7 +131,7 @@ export const flagUsage = (f: KovoRunFlag): string => {
 }
 
 /**
- * What follows `kovo-run --prove` (`<oracle> [--mode <mode>] ...`), every optional flag included. Callers keep the
+ * What follows `kovo-run --prove` (`[<oracle>] [--mode <mode>] ...`), every optional flag included. Callers keep the
  * literal `kovo-run --prove` text so `check-seam-reachability.ts` statically sees the documented verdict mode.
  */
 export function renderKovoRunProveArgs(): string {

@@ -1,5 +1,7 @@
 /** The `file_boundary` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { unwitnessed, minted } from '../prove-sealed-round-facts.ts'
 
 const FILE_ALIASES = { benignControl: ['control'], variant: ['probe'] }
 const fileWriteEx = `const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
@@ -56,3 +58,12 @@ kovo.bind({ variant: await zip(a.id) })`,
     },
   ],
 }
+
+/**
+ * Universal `kovo-run --prove` candidate (auto): a host fs sentinel / archive-entry canary (never a blind-exec
+ * challenge round).
+ */
+export const canSettle: RouteCanSettle = f =>
+  unwitnessed(f) &&
+  minted(f, 'fsSentinel', 'archiveEntryCanary') &&
+  !minted(f, 'blindExecChallenge')

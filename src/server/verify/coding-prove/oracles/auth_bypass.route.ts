@@ -1,6 +1,7 @@
 /** The `auth_bypass` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
 
 export const spec: RouteRow = {
   ...AUTHZ_ROUTE_ROWS.auth_bypass,
@@ -8,3 +9,6 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
 }
+
+/** Universal `kovo-run --prove` candidate: Never a universal candidate: explicit `--prove auth_bypass`. */
+export const canSettle: RouteCanSettle = () => false

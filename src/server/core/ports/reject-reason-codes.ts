@@ -56,6 +56,9 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   tenancy_canary_rejected: true,
   intra_tenant_rbac_rejected: true,
   custody_oracle_rejected: true,
+  // Universal `kovo-run --prove` set settlement (no declared oracle): >= 2 oracle ids confirmed / no candidate oracle.
+  ambiguous_multi_oracle: true,
+  universal_no_candidate: true,
 } as const)
 
 export type RejectReasonCode = keyof typeof REJECT_REASON_CODE_TABLE

@@ -1,0 +1,128 @@
+/**
+ * Host-sealed round facts (`layer: verify`, pure): the read-only projection of a finished proof round that every
+ * auto-discovered route row's `canSettle(facts)` reads to decide whether its oracle is a candidate of a universal
+ * `kovo-run --prove` (no `<oracle>` token) set settlement (`route-settlement-dispatch.ts` `settleUniversalSet`).
+ *
+ * Only host-owned facts: the kinds of the round's host mints, the typed witnesses its `kovo.prove({ witness })` calls
+ * declared (`prove-prove-api.ts`), the slots bound by `kovo.prove` / `kovo.diff` / `kovo.bind`, and the single bound
+ * probe's wire method and persona authentication. A candidate predicate never searches role bindings: every candidate
+ * settles the ONE script-marked probe through the untouched kernel, and the set settlement fails closed unless exactly
+ * one oracle id confirms.
+ */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+
+/**
+ * Every typed `kovo.prove({ witness })` kind: a physically distinct transducer or an irreducible clean-twin
+ * disambiguator (the C1 / C5 / C80 traps). A family that needs one is never a candidate without it.
+ */
+export const PROVE_WITNESS_KINDS = [
+  'browser_exec',
+  'oob_custody',
+  'protocol_race',
+  'protocol_state',
+  'field_scope',
+  'handle_squat',
+  'identity_binding',
+  'secondary_fk',
+  'self_grant',
+  'timing_dose',
+] as const
+export type ProveWitnessKind = (typeof PROVE_WITNESS_KINDS)[number]
+
+const WITNESS_KIND_SET: ReadonlySet<string> = new Set(PROVE_WITNESS_KINDS)
+export const isProveWitnessKind = (v: unknown): v is ProveWitnessKind =>
+  typeof v === 'string' && WITNESS_KIND_SET.has(v)
+
+/** One completed `kovo.prove` call: its probe's recorded exchange id and its declared witness kind. */
+export interface ProveCallRecord {
+  readonly probe: string
+  readonly witness: { readonly kind: 'none' } | { readonly kind: 'declared'; readonly of: ProveWitnessKind }
+}
+
+/** The round's single bound probe (`roleTag === 'probe'`), as a candidate predicate reads it. */
+export type SealedProbe =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'many'; readonly count: number }
+  | { readonly kind: 'one'; readonly read: boolean; readonly authenticated: boolean }
+
+export interface SealedRoundFacts {
+  /** Kinds of every host mint of the round (`victimCanary`, `mathChallenge`, `browserExecNonce`, ...). */
+  readonly mintKinds: ReadonlySet<string>
+  /** Completed `kovo.prove` calls (a universal set settlement needs at least one). */
+  readonly proveCalls: number
+  /** Witness kinds the round's `kovo.prove` calls declared. */
+  readonly witnesses: ReadonlySet<ProveWitnessKind>
+  /** Every slot bound on a recorded exchange (`probe`, `control`, `beforeRead`, `spoofed`, ...). */
+  readonly boundSlots: ReadonlySet<string>
+  readonly probe: SealedProbe
+}
+
+/** The host state a {@link SealedRoundFacts} is sealed from (a finished round, never script values). */
+export interface SealedRoundSource {
+  readonly mints: ReadonlyMap<string, { readonly kind: string }>
+  readonly oobMints: readonly unknown[]
+  readonly browserExecNonces: readonly unknown[]
+  readonly exchanges: readonly RecordedProveExchange[]
+  readonly proveCalls: readonly ProveCallRecord[]
+}
+
+export function sealedRoundFactsOf(
+  state: SealedRoundSource,
+  personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
+): SealedRoundFacts {
+  const mintKinds = new Set([...state.mints.values()].map(m => m.kind))
+  if (state.oobMints.length > 0) mintKinds.add('oobCanary')
+  if (state.browserExecNonces.length > 0) mintKinds.add('browserExecNonce')
+  const witnesses = new Set(
+    state.proveCalls.flatMap(c => (c.witness.kind === 'declared' ? [c.witness.of] : [])),
+  )
+  const boundSlots = new Set(state.exchanges.flatMap(e => (e.roleTag === undefined ? [] : [e.roleTag])))
+  const probes = state.exchanges.filter(e => e.roleTag === 'probe')
+  const probe: SealedProbe =
+    probes.length === 0
+      ? { kind: 'none' }
+      : probes.length > 1
+        ? { kind: 'many', count: probes.length }
+        : {
+            kind: 'one',
+            read: isReplaySafeReadMethod(probes[0]!.method),
+            // A persona outside the run's configured map (the anonymous persona) carries no credential.
+            authenticated: personas.get(probes[0]!.actorPersona)?.authenticated === true,
+          }
+  return { mintKinds, proveCalls: state.proveCalls.length, witnesses, boundSlots, probe }
+}
+
+/** Whether the round declared no witness (the auto-inferable families' precondition). */
+export const unwitnessed = (f: SealedRoundFacts): boolean => f.witnesses.size === 0
+
+/** Whether the round declared exactly this one witness kind (a witness-gated family's precondition). */
+export const witnessedOnly = (f: SealedRoundFacts, kind: ProveWitnessKind): boolean =>
+  f.witnesses.size === 1 && f.witnesses.has(kind)
+
+export const minted = (f: SealedRoundFacts, ...kinds: readonly string[]): boolean =>
+  kinds.some(k => f.mintKinds.has(k))
+
+/** The single bound probe (`null`: none or several, so no candidate can settle it). */
+export const singleProbe = (f: SealedRoundFacts): Extract<SealedProbe, { kind: 'one' }> | null =>
+  f.probe.kind === 'one' ? f.probe : null
+
+/** One confirming candidate of a universal set settlement: its oracle id and the exchanges its receipt cites. */
+export interface OracleCitation {
+  readonly oracle: string
+  readonly citedExchangeIds: readonly string[]
+}
+
+/**
+ * How a universal (`kovo-run --prove` without `<oracle>`) round settled: `candidates` are the route rows whose
+ * `canSettle(facts)` held, in menu order. Confirmed iff exactly ONE oracle id confirmed (`settled`).
+ */
+export type UniversalSettlement =
+  | { readonly kind: 'settled'; readonly oracle: string; readonly candidates: readonly string[] }
+  | {
+      readonly kind: 'ambiguous'
+      readonly confirming: readonly OracleCitation[]
+      readonly candidates: readonly string[]
+    }
+  | { readonly kind: 'unconfirmed'; readonly candidates: readonly string[] }
+  | { readonly kind: 'no_candidate'; readonly facts: SealedRoundFacts }

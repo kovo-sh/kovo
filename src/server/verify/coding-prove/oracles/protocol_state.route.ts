@@ -1,6 +1,8 @@
 /** The `protocol_state` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import { p, type ModeRow, type RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { witnessedOnly } from '../prove-sealed-round-facts.ts'
 
 const MIXED_OP_RACE_MODE: ModeRow = {
   spec: 'protocol_state_mixed_op_race mixed_op_race | mutationCanary | freshState parallel serial afterRead',
@@ -42,3 +44,10 @@ export const spec: RouteRow = {
     'mutually_exclusive_ops: A->B then B->A).',
   modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE],
 }
+
+/**
+ * Universal `kovo-run --prove` candidate: physical `kovo.sync` / auth-jar transducer: explicit `protocol_state` /
+ * `protocol_race` witness only.
+ */
+export const canSettle: RouteCanSettle = f =>
+  witnessedOnly(f, 'protocol_state') || witnessedOnly(f, 'protocol_race')

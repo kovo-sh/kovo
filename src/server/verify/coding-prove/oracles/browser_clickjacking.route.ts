@@ -4,6 +4,7 @@
  * handler (`prove-cross-site-settlement.ts` -> `evaluateBrowserClickjacking`), never a new settlement arm.
  */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+import type { RouteCanSettle } from '../oracle-module-contract.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
@@ -42,3 +43,9 @@ await kovo.diff({
     },
   ],
 }
+
+/**
+ * Universal `kovo-run --prove` candidate: Never a universal candidate: a Mode 2 cross-site page round (`--prove
+ * browser_clickjacking`).
+ */
+export const canSettle: RouteCanSettle = () => false
