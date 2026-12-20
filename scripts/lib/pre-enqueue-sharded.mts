@@ -24,7 +24,8 @@ import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { type RetryJob, retryShard } from './pre-enqueue-shard-retry.mts'
 import {
   awaitPlanLine,
-  overlapPhases,
+  fanoutPhases,
+  formatPlanOverlapLine,
   PLAN_SCRIPT,
   type ShardPlan,
 } from './pre-enqueue-plan-overlap.mts'
@@ -125,12 +126,22 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     for (const handle of handles) handle.cancel()
   }
   const cancelled = () => inconclusive('crash', 'pre-enqueue shard dispatch cancelled')
-  /** Every conclusive shard failure merged (a closure read: retries may add one after an earlier check). */
-  const failedWith = (plan: ShardPlan, sharded: number): FanoutResult | null => {
+  /**
+   * Every conclusive shard failure merged (a closure read: retries may add one after an earlier check). Its receipt
+   * carries the fanout's own phases (`fanoutPhases`, exactly as a pass does), never the failing shard's.
+   */
+  const failedWith = (
+    plan: ShardPlan,
+    sharded: number,
+    clock: { readonly planMs: number; readonly fanStart: number },
+  ): FanoutResult | null => {
     const failure = mergeShardFailures(failures)
     if (!failure) return null
     say(failedFilesLine(failure))
-    return conclusive({ plan, result: { ...failure, sharded } })
+    const fanMs = Math.round(performance.now() - clock.fanStart)
+    const phasesMs = fanoutPhases(primaryPhases, clock.planMs, fanMs)
+    say(formatPlanOverlapLine('fail', clock.planMs, fanMs, phasesMs))
+    return conclusive({ plan, result: { ...failure, sharded, phasesMs } })
   }
   process.on('SIGTERM', cancel)
   process.on('SIGINT', cancel)
@@ -209,7 +220,8 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     if (!testOnly) {
       const passed = result.kind === 'conclusive' && result.value.ok ? result.value : null
       primaryTsc = passed ? passed.tsc : readChecksPassed(output)
-      primaryPhases = passed?.phasesMs ?? null
+      // A failing checks receipt measured its tsc / static too: a failed verdict reports them like a pass.
+      primaryPhases = result.kind === 'conclusive' ? (result.value.phasesMs ?? null) : null
     }
     if (result.kind === 'conclusive' && !result.value.ok) {
       failures.push(result.value)
@@ -291,6 +303,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       return conclusive(null)
     }
     const { plan: selected, planMs } = arrival
+    const clock = { planMs, fanStart }
     // An inconclusive checks run (lost node, infra fault) gets the test shards' cross-node retry, checks role.
     const checked1 = checks.then(r =>
       r.kind === 'inconclusive' ? retry(1, 'checks', req.primary, r) : r,
@@ -303,7 +316,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     )
     const placed = await placePreEnqueuePeers(lib, pool, [], tests.length - 1, say)
     for (const p of placed.picks) pendingLeases.add(p.leaseId)
-    const earlyFailure = failedWith(selected, 1)
+    const earlyFailure = failedWith(selected, 1, clock)
     if (earlyFailure) return earlyFailure
     if (stopped.signal.aborted) return cancelled()
     // Literally one reachable node: the ordinary single-node check; a busy pool starts on the primary alone.
@@ -364,7 +377,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     work.push(stream)
     const { settled, pending } = await stream
     const sharded = settled.length
-    const firstFailure = failedWith(selected, sharded)
+    const firstFailure = failedWith(selected, sharded, clock)
     if (firstFailure) return firstFailure
     if (stopped.signal.aborted) return cancelled()
     const attested: string[][] = []
@@ -376,7 +389,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     })
     work.push(...retries)
     const results = await Promise.all(retries)
-    const retryFailure = failedWith(selected, sharded)
+    const retryFailure = failedWith(selected, sharded, clock)
     if (retryFailure) return retryFailure
     if (stopped.signal.aborted) return cancelled()
     const stranded = results.find(
@@ -399,7 +412,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       attested.push(fallback.value.ran ?? [])
     }
     const checksResult = await checked1
-    const checksFailure = failedWith(selected, sharded)
+    const checksFailure = failedWith(selected, sharded, clock)
     if (checksFailure) return checksFailure
     if (checksResult.kind === 'inconclusive') return checksResult
     if (primaryTsc === null)
@@ -408,13 +421,9 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     // (pre-enqueue-phase-ms.mts critical path). A closure write (settleTree): TS narrows the `let` here.
     const checked = primaryPhases as PreEnqueuePhaseMs | null
     const fanMs = Math.round(performance.now() - fanStart)
-    const overlap = checked ? overlapPhases(checked, planMs, fanMs) : null
-    if (checked && overlap)
-      say(
-        `PRE_ENQUEUE_PLAN_OVERLAP plan_ms=${planMs} tsc_ms=${checked.tsc} static_ms=${checked.static} ` +
-          `plan_exposed_ms=${overlap.plan} fanout_ms=${fanMs}`,
-      )
-    const phases = checked && overlap ? { phasesMs: { ...checked, ...overlap } } : {}
+    const passPhases = checked ? fanoutPhases(checked, planMs, fanMs) : null
+    if (passPhases) say(formatPlanOverlapLine('pass', planMs, fanMs, passPhases))
+    const phases = passPhases ? { phasesMs: passPhases } : {}
     const cover = verifyExactCover(tests, attested)
     if (!cover.ok)
       return inconclusive(
