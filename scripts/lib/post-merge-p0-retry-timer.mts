@@ -15,7 +15,9 @@
  * The timer never wedges: a throw while settling a retry or inside a pass listener (EMFILE, ENOSPC ...) is ledgered
  * as `p0_dispatch_error` with its error text per due id (visible in `merge-queue-daemon.mjs --status`) and the tick
  * still resolves, so the next period fires. A P0 whose start-failure streak hit `p0RetryMaxFailures` is exhausted:
- * the timer logs POST_MERGE_P0_UNOWNED once (on the attempt that reached the bound) and never retries it again.
+ * the timer logs POST_MERGE_P0_UNOWNED once (on the attempt that reached the bound) and never retries it again. A
+ * failed attempt (`p0_attempt_failed`: committed or not, its dispatcher exited non-zero) joins the same streak, and a
+ * `repeated` failure signature is never due either (its supervisor already logged the one UNOWNED line).
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import { type IsAlive, pidAlive } from './pid-claim.mts'

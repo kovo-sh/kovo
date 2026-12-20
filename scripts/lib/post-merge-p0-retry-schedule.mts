@@ -2,11 +2,16 @@
  * Unowned post-merge P0 retry schedule (P0-UNOWNED-RETRY). Derived from the ledger alone, so every reader (the
  * standing consumer's timer, `dispatchOne`'s reclaim gate, `--status`) agrees without a second state file:
  *
- *   failures  consecutive `p0_dispatch_error` (a start that never owned it) and `p0_attempt_fault` (an attempt that
- *             never wrote a worker RESULT: pool unavailable, timeout, OOM) rows since the P0's latest `p0_dispatched`
- *             of an attempt that did not fault (a faulted attempt's own start row never resets the streak)
+ *   failures  consecutive `p0_dispatch_error` (a start that never owned it), `p0_attempt_fault` (an attempt that
+ *             never wrote a worker RESULT: pool unavailable, timeout, OOM) and `p0_attempt_failed` (an attempt whose
+ *             dispatcher exited non-zero after its RESULT: gate / merge failed, committed or not) rows since the P0's
+ *             latest `p0_dispatched` of an attempt that neither faulted nor failed (such an attempt's own start row
+ *             never resets the streak, so a failed dispatch is never `attempt=1 next_in=0s` again)
  *   anchor    ts of the latest owner row (`p0_claimed` / `p0_dispatched` / `p0_dispatch_error` / `p0_attempt_fault` /
- *             `p0_stalled`)
+ *             `p0_attempt_failed` / `p0_stalled`)
+ *   repeat    the streak's last two rows are `p0_attempt_failed` with the same non-null failure signature (same
+ *             failing files, same first assertion line): automatic retry stops (`repeated`). The supervisor that
+ *             ledgered the second one logs POST_MERGE_P0_UNOWNED once and ledgers `p0_needs_owner` (post-merge-p0-widen).
  *   delay     `p0UnownedRetryPeriodMs * 2^max(0, failures - 1)`, capped at `p0RetryBackoffCapMs` (3, 6, 12 ... 30 min)
  *   due       no owner row yet, or `now >= anchor + delay`
  *   exhausted `failures >= p0RetryMaxFailures`: the streak walked every doubling step up to the cap and failed once at
@@ -52,20 +57,31 @@ export type P0RetrySchedule =
   | { kind: 'due'; attempt: number }
   | { kind: 'backoff'; attempt: number; nextInMs: number }
   | { kind: 'exhausted'; attempt: number; maxFailures: number }
+  /** Two consecutive attempts failed with the same `signature`: never retried automatically. */
+  | { kind: 'repeated'; attempt: number; signature: string }
 
 interface Streak {
   failures: number
   anchorMs: number | null
+  /** Signature of the streak's latest row when it is a `p0_attempt_failed` (else null). */
+  lastSignature: string | null
+  /** The signature two consecutive `p0_attempt_failed` rows share (module doc `repeat`), else null. */
+  repeat: string | null
 }
 
 const attemptKey = (id: string, pid: number): string => `${id}:${pid}`
 
-/** Per P0 id: consecutive start failures / infra faults since its latest clean dispatch, and the latest owner row's time. */
+/** Per P0 id: consecutive start failures / infra faults / failed attempts since its latest clean dispatch, the latest
+ * owner row's time, and a repeated failure signature. */
 export function p0RetryStreaks(records: readonly LedgerRecord[]): Map<string, Streak> {
   const out = new Map<string, Streak>()
-  // A faulted attempt's `p0_dispatched` may land before or after its fault row (fast exit): judged by pid, not order.
+  // A faulted / failed attempt's `p0_dispatched` may land before or after its outcome row (fast exit): judged by pid.
   const faulted = new Set(
-    records.flatMap(r => (r.kind === 'p0_attempt_fault' ? [attemptKey(r.id, r.pid)] : [])),
+    records.flatMap(r =>
+      r.kind === 'p0_attempt_fault' || r.kind === 'p0_attempt_failed'
+        ? [attemptKey(r.id, r.pid)]
+        : [],
+    ),
   )
   for (const r of records) {
     if (
@@ -73,15 +89,31 @@ export function p0RetryStreaks(records: readonly LedgerRecord[]): Map<string, St
       r.kind !== 'p0_dispatched' &&
       r.kind !== 'p0_dispatch_error' &&
       r.kind !== 'p0_attempt_fault' &&
+      r.kind !== 'p0_attempt_failed' &&
       r.kind !== 'p0_stalled'
     )
       continue
-    const prev = out.get(r.id) ?? { failures: 0, anchorMs: null }
+    const prev = out.get(r.id) ?? { failures: 0, anchorMs: null, lastSignature: null, repeat: null }
     const at = Date.parse(r.ts)
-    const cleanStart = r.kind === 'p0_dispatched' && !faulted.has(attemptKey(r.id, r.pid))
+    const anchorMs = Number.isFinite(at) ? at : prev.anchorMs
+    if (r.kind === 'p0_dispatched' && !faulted.has(attemptKey(r.id, r.pid))) {
+      out.set(r.id, { failures: 0, anchorMs, lastSignature: null, repeat: null })
+      continue
+    }
+    if (r.kind === 'p0_attempt_failed') {
+      const sig = r.signature
+      const repeat = sig !== null && sig === prev.lastSignature ? sig : null
+      out.set(r.id, { failures: prev.failures + 1, anchorMs, lastSignature: sig, repeat })
+      continue
+    }
+    // A start failure or infra fault between two failed attempts breaks their run (no signature to compare).
     const failed = r.kind === 'p0_dispatch_error' || r.kind === 'p0_attempt_fault'
-    const failures = cleanStart ? 0 : prev.failures + (failed ? 1 : 0)
-    out.set(r.id, { failures, anchorMs: Number.isFinite(at) ? at : prev.anchorMs })
+    out.set(
+      r.id,
+      failed
+        ? { failures: prev.failures + 1, anchorMs, lastSignature: null, repeat: null }
+        : { ...prev, anchorMs },
+    )
   }
   return out
 }
@@ -111,6 +143,7 @@ export function p0RetrySchedule(
   const failures = streak?.failures ?? 0
   const attempt = failures + 1
   const maxFailures = p0RetryMaxFailures(b)
+  if (streak?.repeat) return { kind: 'repeated', attempt, signature: streak.repeat }
   if (failures >= maxFailures) return { kind: 'exhausted', attempt, maxFailures }
   if (!streak || streak.anchorMs === null) return { kind: 'due', attempt }
   const nextInMs = streak.anchorMs + p0RetryDelayMs(failures, b) - nowMs
@@ -121,6 +154,8 @@ export function p0RetrySchedule(
 export function p0RetryLine(id: string, s: P0RetrySchedule): string {
   if (s.kind === 'exhausted')
     return `P0_RETRY id=${id} attempt=${s.attempt} next_in=never exhausted=${s.maxFailures}`
+  if (s.kind === 'repeated')
+    return `P0_RETRY id=${id} attempt=${s.attempt} next_in=never repeat_signature=${s.signature}`
   const nextIn = s.kind === 'due' ? 0 : Math.ceil(s.nextInMs / 1000)
   return `P0_RETRY id=${id} attempt=${s.attempt} next_in=${nextIn}s`
 }

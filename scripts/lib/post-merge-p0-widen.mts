@@ -22,6 +22,15 @@
  * spent, or the widened retry itself came back empty), it ledgers `p0_needs_owner { files: the LEASE_WIDEN paths }`
  * and prints `POST_MERGE_P0_UNOWNED` exactly once.
  *
+ * Failed attempt (spent, retryable): an attempt that wrote a worker RESULT but whose dispatcher exited non-zero (a
+ * committed fix whose pre-enqueue gate or merge failed) ledgers `p0_attempt_failed { pid, exit, signature }` and logs
+ * `POST_MERGE_P0_ATTEMPT_FAILED`: it spends one attempt of the retry streak (post-merge-p0-retry-schedule.mts backoff +
+ * bound). Committing is not progress when the gate failed: such an attempt still gets its widened retry when the
+ * worker asked for one. A failed attempt whose signature (`p0FailureSignature`: the last PRE_ENQUEUE_FAIL's failing
+ * files + first assertion line) repeats the streak's previous failed attempt stops automatic retry: `p0_needs_owner`
+ * + POST_MERGE_P0_UNOWNED (repeat-signature reason), once. A kernel-lane infra stall (`isKernelLaneInfraStall` on the
+ * attempt's own verdict) never spends an attempt: nothing is ledgered.
+ *
  * Infra fault (retryable, never terminal): an attempt that never wrote a worker RESULT (pool unavailable, timeout,
  * OOM: `no-result`) or never spawned (`spawn-error`) says nothing about the P0 itself. It ledgers
  * `p0_attempt_fault { pid: this supervisor, fault }` and logs `POST_MERGE_P0_ATTEMPT_FAULT` once: the P0 folds to
@@ -52,7 +61,9 @@ import {
   p0DispatchLogPath,
 } from './post-merge-p0-dispatch.mts'
 import { type P0Id, parseP0Id } from './post-merge-p0-id.mts'
-import { type P0BranchProgress, p0BranchProgress } from './post-merge-p0-stall.mts'
+import { type P0BranchProgress, p0BranchProgress, readP0Stall } from './post-merge-p0-stall.mts'
+import { p0RetryBudgets, p0RetryLine, p0RetrySchedule, p0RetryStreaks } from './post-merge-p0-retry-schedule.mts'
+import { DISPATCH_LOG_PREFIX, PRE_ENQUEUE_LINE_TAG } from './pre-enqueue-check.mts'
 import { p0Stream, p0WidenedStream } from './post-merge-p0-superseded.mts'
 import {
   type P0AttemptFault,
@@ -84,6 +95,8 @@ type Widened = Extract<P0WidenPlan, { kind: 'widened' }>
 /** What the supervisor concluded once the first attempt's dispatcher exited. */
 export type P0WidenDecision =
   | { kind: 'progressed' }
+  /** Committed, but the dispatcher exited non-zero (gate / merge failed) and no widened retry follows. */
+  | { kind: 'gate-failed'; exit: number; reason: string }
   /** Infra fault: no worker RESULT marker (pool unavailable, timeout, OOM): retryable, never `p0_needs_owner`. */
   | { kind: 'no-result'; reason: string }
   | { kind: 'no-request' }
@@ -112,6 +125,8 @@ function skipReason(d: Exclude<P0WidenDecision, { kind: 'widen' }>): string {
   switch (d.kind) {
     case 'progressed':
       return 'first attempt committed'
+    case 'gate-failed':
+      return `first attempt committed but its gate failed (exit ${d.exit}); ${d.reason}`
     case 'no-result':
       return `no worker result: ${d.reason}`
     case 'no-request':
@@ -233,13 +248,46 @@ function committed(p: P0BranchProgress): boolean {
   }
 }
 
-/** Decide the single widened retry after the first attempt (`attemptText` = its dispatch-log bytes). */
+/** One finished attempt: its dispatch-log bytes and its dispatcher's exit code. */
+interface P0AttemptEnd {
+  text: string
+  exit: number
+}
+
+/**
+ * Decide the single widened retry after the first attempt. A commit is progress only when the dispatcher exited 0: a
+ * committed attempt whose gate failed may still widen on request, else it is `gate-failed` (never `needs_owner`).
+ */
 export async function decideP0Widen(
-  { repo, stateDir, id, argv, env }: P0Attempt,
+  attempt: P0Attempt,
+  end: P0AttemptEnd,
+  claimants: P0Claimants,
+): Promise<P0WidenDecision> {
+  const { repo, id, env } = attempt
+  const didCommit = committed(await p0BranchProgress(repo, p0Stream(id), env))
+  if (didCommit && end.exit === 0) return { kind: 'progressed' }
+  const d = await widenPlanFor(attempt, end.text, claimants)
+  switch (d.kind) {
+    case 'no-request':
+    case 'ineligible':
+    case 'refused':
+      return didCommit ? { kind: 'gate-failed', exit: end.exit, reason: skipReason(d) } : d
+    case 'progressed':
+    case 'gate-failed':
+    case 'no-result':
+    case 'widen':
+      return d
+    default:
+      return assertNever(d)
+  }
+}
+
+/** The widen plan from the first attempt's result text (`decideP0Widen` maps a committed attempt's skips). */
+async function widenPlanFor(
+  { repo, stateDir, id, argv }: P0Attempt,
   attemptText: string,
   claimants: P0Claimants,
 ): Promise<P0WidenDecision> {
-  if (committed(await p0BranchProgress(repo, p0Stream(id), env))) return { kind: 'progressed' }
   const result = attemptResult(attemptText, p0Stream(id))
   if (result.kind === 'missing') return { kind: 'no-result', reason: result.reason }
   const request = parseLeaseWidenRequest(result.text)
@@ -314,20 +362,6 @@ export async function superviseP0Attempts(
     appendP0Log(stateDir, line)
     deps.say(line)
   }
-  const first = await runAttempt(argv, { repo, deps, onSpawn: () => {} })
-  if (first.kind === 'spawn-error') {
-    deps.say(`POST_MERGE_P0_SUPERVISOR_SPAWN_FAILED id=${id} reason=${first.reason}`)
-    attemptFault(p0Stream(id), 'spawn-error', first.reason)
-    return 1
-  }
-  let decision: P0WidenDecision
-  try {
-    const attemptText = readFileSync(logFile).subarray(offset).toString('utf8')
-    decision = await decideP0Widen({ repo, stateDir, id, argv, env: deps.env }, attemptText, deps)
-  } catch (err) {
-    decision = { kind: 'ineligible', reason: message(err), requested: [] }
-  }
-  const stream = p0WidenedStream(id)
   /** Terminal: the last attempt ended without commits and no retry follows (module doc). Printed exactly once. */
   const needsOwner = (attempt: string, reason: string, files: readonly string[]) => {
     const foreign = claimNotOurs(id, stateDir, deps)
@@ -339,12 +373,53 @@ export async function superviseP0Attempts(
     appendP0Log(stateDir, line)
     deps.say(line)
   }
+  /** A RESULT-bearing attempt whose dispatcher exited non-zero: one spent attempt, or the repeat stop (module doc). */
+  const attemptFailed = (attempt: string, exit: number, attemptOffset: number) => {
+    const foreign = claimNotOurs(id, stateDir, deps)
+    if (foreign) return deps.say(`POST_MERGE_P0_ATTEMPT_FAILED_SKIPPED id=${id} reason=${foreign}`)
+    const stall = readP0Stall({ kind: 'attempt', file: logFile, offset: attemptOffset }, 1)
+    const head = `POST_MERGE_P0_ATTEMPT_FAILED id=${id} stream=${attempt} exit=${exit}`
+    const say = (line: string) => {
+      appendP0Log(stateDir, line)
+      deps.say(line)
+    }
+    if (stall.laneInfra)
+      return say(`${head} spent=0 reason=kernel review lane infra fault, not counted: ${stall.verdict}`)
+    const signature = p0FailureSignature(readFileSync(logFile).subarray(attemptOffset).toString('utf8'))
+    const row = { kind: 'p0_attempt_failed' as const, id, stream: attempt, pid: deps.pid, exit, signature }
+    appendLedger(ledger, [{ ...row, reason: stall.verdict, ts: nowIso() }])
+    const streak = p0RetryStreaks(readLedger(ledger).records).get(id)
+    const s = p0RetrySchedule(streak, Date.now(), p0RetryBudgets(deps.env))
+    say(`${head} spent=1 signature=${signature ?? '-'} ${p0RetryLine(id, s)} reason=${stall.verdict}`)
+    if (s.kind === 'repeated')
+      needsOwner(
+        attempt,
+        `repeat failure signature on consecutive attempts, automatic retry stopped: ${s.signature}`,
+        [],
+      )
+  }
+  const first = await runAttempt(argv, { repo, deps, onSpawn: () => {} })
+  if (first.kind === 'spawn-error') {
+    deps.say(`POST_MERGE_P0_SUPERVISOR_SPAWN_FAILED id=${id} reason=${first.reason}`)
+    attemptFault(p0Stream(id), 'spawn-error', first.reason)
+    return 1
+  }
+  let decision: P0WidenDecision
+  try {
+    const attemptText = readFileSync(logFile).subarray(offset).toString('utf8')
+    const end = { text: attemptText, exit: first.code }
+    decision = await decideP0Widen({ repo, stateDir, id, argv, env: deps.env }, end, deps)
+  } catch (err) {
+    decision = { kind: 'ineligible', reason: message(err), requested: [] }
+  }
+  const stream = p0WidenedStream(id)
   if (decision.kind !== 'widen') {
     const line = skipLine(id, decision)
     appendP0Log(stateDir, line)
     deps.say(line)
     if (decision.kind === 'no-result')
       attemptFault(p0Stream(id), 'no-result', `first attempt: ${decision.reason}`)
+    else if (decision.kind === 'gate-failed') attemptFailed(p0Stream(id), decision.exit, offset)
     else if (decision.kind !== 'progressed') {
       const files = 'requested' in decision ? decision.requested : []
       needsOwner(
@@ -392,7 +467,10 @@ export async function superviseP0Attempts(
     )
     return second.code
   }
-  if (committed(progress)) return second.code
+  if (committed(progress)) {
+    if (second.code !== 0) attemptFailed(stream, second.code, secondAt)
+    return second.code
+  }
   let result: JobResult
   try {
     result = attemptResult(readFileSync(logFile).subarray(secondAt).toString('utf8'), stream)
@@ -407,6 +485,28 @@ export async function superviseP0Attempts(
   const why = `lease-widened retry ${stream} ended without commits (exit ${second.code}); single retry spent`
   needsOwner(stream, why, requestedPaths(result.text))
   return second.code
+}
+
+const PRE_ENQUEUE_FAIL_HEAD = `${DISPATCH_LOG_PREFIX}${PRE_ENQUEUE_LINE_TAG.fail} `
+/** One ` name=value` field of a PRE_ENQUEUE_FAIL line (`failureFields`): a bare token or a `"…"` string, else null. */
+function failField(line: string, name: string): string | null {
+  const at = line.indexOf(` ${name}=`)
+  if (at < 0) return null
+  const rest = line.slice(at + name.length + 2)
+  if (!rest.startsWith('"')) return rest.split(' ', 1)[0] || null
+  const end = rest.indexOf('"', 1)
+  return end < 0 ? null : rest.slice(0, end + 1)
+}
+/**
+ * An attempt's failure signature: the failing files and first assertion line of its last PRE_ENQUEUE_FAIL line
+ * (pre-enqueue-check.mts `formatPreEnqueueLine`). Null when the attempt printed none or the line names no files or no
+ * first error: such failures never stop retry early (the streak bound still does).
+ */
+function p0FailureSignature(attemptText: string): string | null {
+  const line = attemptText.split('\n').findLast(l => l.startsWith(PRE_ENQUEUE_FAIL_HEAD))
+  if (!line) return null
+  const [failed, firstError] = [failField(line, 'failed'), failField(line, 'first_error')]
+  return failed && firstError ? `failed=${failed} first_error=${firstError}` : null
 }
 
 function parseCli(args: readonly string[]): { id: P0Id; stateDir: string; argv: string[] } {
