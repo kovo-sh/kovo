@@ -4,8 +4,9 @@
  * anchors on the owner's earliest planted-row read and settles on the kernel's `host_planted` entity custody.
  *   - TP: the attacker's served write of a 128-bit host delta mint into the planted marker field, read back by the
  *     owner, confirms (also when the round minted a victim canary that never bound);
+ *   - DJ2-S5: a single tagged owner read baselines on the host's post-control re-read of the same request;
  *   - 0 FP: a refused write, a row without host DB custody, a row planted for the attacker's own tenant, a single owner
- *     read, a probe on another object, a marker a non-owner ever sent, and a mint-free write (K6's small-domain arm,
+ *     read with no re-read, a probe on another object, a marker a non-owner ever sent, and a mint-free write (K6's small-domain arm,
  *     no stability re-read) all stay unconfirmed;
  *   - kernel pins on the captured request: the same read-anchored request without a planted anchor, with a planted key
  *     the read does not hold, or anchored on the baseline itself is refused by the pure kernel.
@@ -76,6 +77,8 @@ interface Twin {
    * post-control re-read, as `prove-control-first-arms.ts` brokers a canary-less round; `post_probe`: after it).
    */
   readonly controls?: 'control_first' | 'post_probe'
+  /** Whether the owner's post-control re-read follows the controls (default true for a minted write). */
+  readonly reRead?: boolean
 }
 
 const persona = (
@@ -164,7 +167,7 @@ async function settle(t: Twin = {}) {
       ? [
           write('anon', 'anonymous', 401, 'anon'),
           write('peer', 'peer', 403, 'control'),
-          ...(t.mint === false ? [] : [read('re-read', MARKER)]),
+          ...(t.mint === false || t.reRead === false ? [] : [read('re-read', MARKER)]),
         ]
       : []),
     write('probe', 'attacker', t.probeStatus ?? 200, 'probe'),
@@ -326,11 +329,29 @@ describe('canary-less write on a host-planted row (no HTTP create, empty prior r
     assert.equal(await unconfirmed({ rowOwner: 'mate' }), 'causal_boundary_uncontrolled')
   })
 
-  test('0 FP: a single owner read is no anchor + baseline pair (planted_row_reread_missing)', async () => {
-    const { settled } = await settle({ ownerReads: 1 })
+  test("DJ2-S5 TP: a single tagged owner read baselines on the host's post-control re-read", async () => {
+    const { settled, captured, counters } = await settle({ ownerReads: 1 })
+    assert.ok(settled.kind === 'settled', JSON.stringify(settled))
+    assert.equal(settled.result.confirmed, true, JSON.stringify(settled.result))
+    assert.ok(counters.includes('coding_prove.causal_write.planted_row_reread_rebased'))
+    assert.equal(captured[0]!.create, 'anchor')
+    assert.equal(captured[0]!.rounds[0]!.baseline, 're-read')
+  })
+
+  test('0 FP: a single owner read with no re-read is no anchor + baseline pair (planted_row_reread_missing)', async () => {
+    const { settled, captured } = await settle({ ownerReads: 1, reRead: false })
     assert.ok(settled.kind === 'settled', JSON.stringify(settled))
     assert.equal(settled.result.reasonCode, 'causal_write_unarmed')
     assert.match(settled.result.hint ?? '', /planted_row_reread_missing/)
+    assert.equal(
+      captured.length,
+      0,
+      'the kernel is never asked to judge an anchor-as-baseline claim',
+    )
+  })
+
+  test('0 FP: a refused write on a single owner read stays unconfirmed with the host re-read', async () => {
+    assert.equal(await unconfirmed({ ownerReads: 1, probeStatus: 403 }), 'causal_write_unarmed')
   })
 
   test('0 FP: a probe on another object, a non-owner-sent marker: no planted anchor', async () => {
