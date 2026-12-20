@@ -19,6 +19,7 @@
  * Never a verdict, never a forged or re-labelled script exchange: each leg is a fresh host-recorded exchange under its
  * host-owned role tag, and the untouched kernel judges it like any script-bound arm (a refused leg rejects there).
  */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { AnonControlPlan } from './prove-arm-plan.ts'
 import { causalRoleReceipts } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -100,7 +101,8 @@ export async function armOrderedControlAfter(
   if (state.explore || roundBindsRole(state, contract, 'controlAfter')) return
   const src = receiptOf(state, contract, 'controlAliveBefore')
   const victimAfter = receiptOf(state, contract, 'victimAfter')
-  if (src === undefined || victimAfter === undefined) return
+  // Only a replay-safe read is re-sent (the kernel's alive reads are reads): a script write is never replayed.
+  if (src === undefined || victimAfter === undefined || !isReplaySafeReadMethod(src.method)) return
   core.onCounter?.(counter(contract.mode, 'host_controlAfter'))
   const request = {
     method: src.method,

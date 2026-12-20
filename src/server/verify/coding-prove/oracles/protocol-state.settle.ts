@@ -137,7 +137,8 @@ export function settleProtocolState(
     const facts =
       shaped.reasonCode === 'missing_protocol_state_custody' ? custodyGapFacts(oracle, state) : ''
     const hint = `${fixFirst(oracle, gaps)}${facts}${armHintOf(oracle)}`
-    return reject(shaped.reasonCode, hint, custody(armGap() ?? shaped.subGap))
+    // The shaper's own typed refusal is the round's cause; a contract arm gap stays the fallback.
+    return reject(shaped.reasonCode, hint, custody(shaped.subGap ?? armGap()))
   }
   const out = dispatchNonAuthzCustody(shaped.request)
   // The untouched kernel judges first; ONLY its exact refusal of the host-defaulted writer tier is remapped (b13104363).
