@@ -485,7 +485,10 @@ Loop until it returns `ok` without `data.job`:
    again. If it is `kovo`, the problem is in Kovo itself: run the `remediation[].command`, or show the user
    `message`. When the app does not answer, `message` says which address the lab name resolves to inside Kovo and
    which address the app's container has. If they match, the app is not listening on that port. If they differ,
-   it is a Kovo networking problem (`fixBy` is `kovo`), not your lab file.
+   it is a Kovo networking problem (`fixBy` is `kovo`), not your lab file. If it is `sandbox_memory`, the build or
+   the app ran out of memory in Kovo's sandbox; the lab file is not wrong. `message` gives the sandbox's and the
+   host's memory and the fixes in order: make the build lighter (the app's prebuilt image, or skip optional build
+   steps), else give the sandbox more memory where the message says the user can.
 3. If the status is `needs_human`, several services publish ports and Kovo does not know which one is the app.
    Pick the right one from `data.candidates` and run that `remediation[].command`
    (`kovo lab boot --json --service <name> --port <n>`). Ask the user only if you cannot tell.

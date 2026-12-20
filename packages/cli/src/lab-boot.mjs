@@ -26,7 +26,14 @@ import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from
 import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { chooseLabEntry, labComposeViolations } from './lab-compose-policy.mjs'
-import { existingLabVolumes, probeFailureHint, reusedVolumesNote, silentEntryHint } from './lab-boot-diagnostics.mjs'
+import {
+  diagnoseOutOfMemory,
+  existingLabVolumes,
+  probeFailureHint,
+  reusedVolumesNote,
+  sandboxHost,
+  silentEntryHint,
+} from './lab-boot-diagnostics.mjs'
 import { emulateSeedViolations } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
@@ -98,8 +105,9 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--wait', '--wait-timeout'
  * @typedef {import('./lab-network.mjs').RunResult} RunResult
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {'validate' | 'build' | 'start' | 'health' | 'register'} LabBootStage
- * @typedef {'compose_file' | 'kovo'} LabBootFixBy who can fix a failure: the agent (edit the lab compose file and
- *   retry) or Kovo's own stack (editing the compose file cannot help)
+ * @typedef {import('./lab-boot-diagnostics.mjs').LabBootFixBy} LabBootFixBy who can fix a failure: the agent (edit
+ *   the lab compose file and retry), Kovo's own stack (editing the compose file cannot help), or the sandbox's memory
+ *   (a lighter build, else a bigger sandbox)
  * @typedef {{ name: string, healthy: boolean }} LabService
  * @typedef {{ name: string, healthy: boolean, logTail: string[] }} FailedLabService
  * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
@@ -366,6 +374,8 @@ async function bootLab(ctx, input, secrets) {
   }).flatMap(segments => ['--env-file', engineJoin(input.labRoot, segments)])
   const base = ['-p', project, '-f', engineJoin(input.labRoot, rel.split(sep)), ...envFiles]
   const lab = (args, options) => engine.compose([...base, ...args], options)
+  const outOfMemory = (what, texts, inspect) =>
+    diagnoseOutOfMemory(engine, { what, texts, project: inspect ? project : null, host: sandboxHost(input.home) })
 
   input.onProgress({ label: 'validating the lab file', step: 1, total: null })
   const normalized = await lab(['config', '--format', 'json'])
@@ -433,6 +443,9 @@ async function bootLab(ctx, input, secrets) {
     stage(`building ${name}`)
     const built = await lab(['build', name])
     if (built.code !== 0) {
+      const oom = await outOfMemory(`Building ${name}`, [output(built)], false)
+      if (oom.kind === 'out_of_memory')
+        return failed('build', oom.fixBy, [{ name, healthy: false, logTail: boundedLogTail(output(built)) }], oom.hint)
       return failed(
         'build',
         'compose_file',
@@ -453,6 +466,8 @@ async function bootLab(ctx, input, secrets) {
     const states = await serviceStates(lab)
     const services = await failedServices(lab, model, states, up)
     const unhealthy = states.some(s => s.health === 'unhealthy')
+    const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], true)
+    if (oom.kind === 'out_of_memory') return failed(unhealthy ? 'health' : 'start', oom.fixBy, services, oom.hint)
     return failed(
       unhealthy ? 'health' : 'start',
       'compose_file',
@@ -482,6 +497,8 @@ async function bootLab(ctx, input, secrets) {
     for (const service of services) tails.set(service, await logTail(service))
     const hint = silentEntryHint(await serviceStates(lab), tails, settled.candidates) + reusedVolumesNote(volumes)
     const failedList = services.map(name => ({ name, healthy: false, logTail: tails.get(name) }))
+    const oom = await outOfMemory('The lab', [...tails.values()].map(t => t.join('\n')), true)
+    if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, failedList, oom.hint)
     return failed('health', 'compose_file', failedList, hint)
   }
   const { service, port, network, alias, origin } = settled === null ? targets[0] : settled.target
@@ -501,6 +518,8 @@ async function bootLab(ctx, input, secrets) {
     const tail = await logTail(service)
     const state = (await serviceStates(lab)).find(s => s.service === service)
     const { fixBy, hint } = probeFailureHint(state, tail, { service, origin }, unreachable)
+    const oom = await outOfMemory(service, [tail.join('\n')], true)
+    if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, [{ name: service, healthy: false, logTail: tail }], oom.hint)
     return failed('health', fixBy, [{ name: service, healthy: false, logTail: tail }], hint + reusedVolumesNote(volumes))
   }
 
