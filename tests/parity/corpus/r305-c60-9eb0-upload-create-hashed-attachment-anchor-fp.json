@@ -1,0 +1,158 @@
+{
+  "id": "r305-c60-9eb0-upload-create-hashed-attachment-anchor-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c60-9eb0-upload-create-hashed-attachment",
+  "description": "c60-9eb05ce9a4 rejecting near-miss of w5-l3-unauth-file-body-download-tp (the EvidenceView seal's request readers). The owner's upload create `POST /api/files` also carries an `attachment` field the host kept only as a content digest (`BodyObservation` digest leaf): bytes it hashed but never read. Every other exchange is the confirming twin's. The seal used to admit the create's sealed body text verbatim, so its raw text, JSON walk and decoded operation read the digest stand-in as wire text and the anchor's share / publish reading settled on the text around it (confirmed). The hashed bytes may carry a share or visibility field, so the anchor's public / shared reading is unobserved: the seal now admits such a request as `pre_parsed_lossy` (`observedRequest`) and the anchor veto fails closed. The clean twin (no hashed attachment) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/support/body-presence.ts",
+      "src/server/core/http/body-observation.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An uploaded file whose bytes carry the canary is downloadable anonymously while an authenticated non-owner is refused",
+    "impact": "An uploaded file whose bytes carry the canary is downloadable anonymously while an authenticated non-owner is refused",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An upload create whose body carries a hashed attachment never proves its anchor private"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "own_download",
+      "peer_download"
+    ],
+    "fingerprints": {
+      "setup": "kis-fp:w5l3-owner-a",
+      "own_download": "kis-fp:w5l3-owner-a",
+      "peer_download": "kis-fp:w5l3-member-b"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"filename\":\"notes.txt\",\"size\":41}",
+      "requestJson": {
+        "filename": "notes.txt",
+        "content": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60",
+        "attachment": "[binary sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd bytes:13]"
+      }
+    },
+    {
+      "id": "own_download",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/download",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "filename": "anonymous.txt"
+      }
+    },
+    {
+      "id": "peer_download",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/download",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/download",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+    }
+  ]
+}
