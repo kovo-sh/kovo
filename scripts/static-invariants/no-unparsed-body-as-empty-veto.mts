@@ -29,11 +29,7 @@ const EXHAUSTED: ReadonlySet<string> = new Set(['exhausted', 'budget_exhausted']
  * Shrink-only debt (file -> exact call text) of `reject-guard` hits outside this flush's lease, each a follow-up
  * stream; a listed call no longer present is stale and must be removed.
  */
-const SHRINK_ONLY_DEBT: Readonly<Record<string, readonly string[]>> = {
-  'src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts': [
-    'hasFieldWithMarker(bFact.responseJson, cf, marker)',
-  ],
-}
+const SHRINK_ONLY_DEBT: Readonly<Record<string, readonly string[]>> = {}
 
 const isResponseJson = (n: ts.Node): boolean =>
   ts.isPropertyAccessExpression(n) && n.name.text === 'responseJson'

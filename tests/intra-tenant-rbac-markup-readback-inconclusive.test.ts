@@ -62,10 +62,7 @@ describe('pmr-59b3c9f2a1b5: a markup readback is inconclusive, never refuted', (
   }
 
   test('the closed outcome keeps JSON counter-evidence a refutation and markup unbound', () => {
-    assert.equal(
-      markerReadbackOutcome(UNBOUND, UNBOUND, 'title', MARKER),
-      'markup_unbound',
-    )
+    assert.equal(markerReadbackOutcome(UNBOUND, UNBOUND, 'title', MARKER), 'markup_unbound')
     assert.equal(
       markerReadbackOutcome(native({ title: 'old' }), native({ title: 'old' }), 'title', MARKER),
       'json_marker_absent',

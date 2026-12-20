@@ -97,7 +97,10 @@ function smallIntFkShownByLegD(
   id: string,
 ): boolean | null {
   if (factPrincipalKey(ef) === null) return null
-  const tenants = sameAttestedTenant(hostTenantHandle(ef.tenant), hostTenantHandle(probeFact.tenant))
+  const tenants = sameAttestedTenant(
+    hostTenantHandle(ef.tenant),
+    hostTenantHandle(probeFact.tenant),
+  )
   if (tenants === 'distinct') return null
   const ref = view.ref(ef.exchangeId)
   if ('kind' in ref) return true

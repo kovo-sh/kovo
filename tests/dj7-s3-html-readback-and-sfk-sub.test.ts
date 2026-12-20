@@ -86,7 +86,10 @@ const wire = (c: CorpusCase, e: CorpusExchange, seq: number) => {
     method: e.method,
     path: e.pathAndQuery,
     query: {},
-    requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(e.requestHeaders ?? {}) },
+    requestHeaders: {
+      ...(p ? { [p.headerName]: p.headerValue } : {}),
+      ...(e.requestHeaders ?? {}),
+    },
     ...(e.requestJson !== undefined ? { requestBody: e.requestJson } : {}),
     status: e.status,
     responseHeaders: e.responseHeaders,
@@ -255,7 +258,10 @@ describe('DJ7-S3: SV05 embedded-JSON markup readback for intra-tenant RBAC write
   test('FP: inert <template> content and a non-HTML media type never embed a record', () => {
     const tmpl = rbacVerdict(ECHO, {
       after: {
-        body: scriptPage(rec(CTRL), `<template><div data-record='${JSON.stringify(rec(MARKER))}'></div></template>`),
+        body: scriptPage(
+          rec(CTRL),
+          `<template><div data-record='${JSON.stringify(rec(MARKER))}'></div></template>`,
+        ),
       },
     })
     assertInconclusive(tmpl, 'markup_readback_unbound')
