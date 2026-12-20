@@ -32,7 +32,8 @@
  *                                                     DONE/FAILED line; a continuation re-dispatch follows)
  *   p0_attempt_fault  { id, stream, pid, fault, reason } (retryable infra fault: supervisor `pid`'s attempt never wrote
  *                                                     a worker RESULT (`no-result`: pool unavailable, timeout, OOM) or
- *                                                     never spawned (`spawn-error`). The P0 is left unowned for the
+ *                                                     never spawned (`spawn-error`), or its outcome was unreadable
+ *                                                     (`decide-fault`). The P0 is left unowned for the
  *                                                     retry timer's backoff (post-merge-p0-retry-schedule.mts); a
  *                                                     same-pid `p0_dispatched` (fast exit: logged after it) neither
  *                                                     re-owns the P0 nor resets the failure streak)
@@ -198,8 +199,11 @@ export interface ReviewSkippedRecord {
   ts: string
 }
 
-/** Why an attempt is an infra fault (retryable): it never produced a worker RESULT, or never spawned. */
-export type P0AttemptFault = 'no-result' | 'spawn-error'
+/**
+ * Why an attempt is an infra fault (retryable): it never produced a worker RESULT, never spawned, or its supervisor
+ * faulted reading its outcome (`decide-fault`: unreadable queue, killed git, ledger read).
+ */
+export type P0AttemptFault = 'no-result' | 'spawn-error' | 'decide-fault'
 /** Fix-forward ownership of one open P0 (scripts/lib/post-merge-p0-dispatch.mts). */
 export type P0OwnerRecord =
   | { kind: 'p0_claimed'; id: string; stream: string; pid: number; reclaim: boolean; ts: string }
