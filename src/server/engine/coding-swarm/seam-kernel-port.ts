@@ -722,9 +722,13 @@ export function createSeamKernelPort(
    * P0-PROVE-HOST-PROBE-ATTRIBUTION defense in depth: a decisive probe the confirming receipt never cited (a baseline
    * read of another route) never names the finding; it resolves within the receipt (its last cited exchange).
    */
-  function citedProbeOf(outcome: ProofScriptOutcome, probeExchangeId: string | null): string | null {
+  function citedProbeOf(
+    outcome: ProofScriptOutcome,
+    probeExchangeId: string | null,
+  ): string | null {
     const cited = receiptExchangeIdsOf(confirmingRound(outcome))
-    if (probeExchangeId === null || cited.size === 0 || cited.has(probeExchangeId)) return probeExchangeId
+    if (probeExchangeId === null || cited.size === 0 || cited.has(probeExchangeId))
+      return probeExchangeId
     st.bump('kernel.script_probe_outside_receipt')
     return null
   }

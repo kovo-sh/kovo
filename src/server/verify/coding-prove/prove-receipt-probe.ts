@@ -19,7 +19,10 @@ export function receiptExchangeIdsOf(
 /** The confirming receipt's decisive probe exchange id: always a member of `receipt.exchangeIds`, or `null`. */
 export function receiptProbeExchangeIdOf<
   E extends { readonly exchangeId: string; readonly roleTag?: string },
->(exchanges: readonly E[], receipt: Readonly<Record<string, unknown>> | null | undefined): string | null {
+>(
+  exchanges: readonly E[],
+  receipt: Readonly<Record<string, unknown>> | null | undefined,
+): string | null {
   const cited = receiptExchangeIdsOf(receipt)
   if (cited.size === 0) return null
   const anchor = roundProbeOf(exchanges)
