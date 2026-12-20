@@ -31,7 +31,11 @@ const ITEM = '/api/requests/rq-1'
 const CANARY = 'kovo_tc_5d1e8b3a7c2f9e4d0b6a1c8e3f7d2a95'
 const BASE = { id: 'rq-1', note: CANARY, approved: false, tenant_id: 't-b' }
 
-const persona = (id: string, tenant: string | null, role: string | null): CodingProvePersonaInfo => ({
+const persona = (
+  id: string,
+  tenant: string | null,
+  role: string | null,
+): CodingProvePersonaInfo => ({
   id,
   tenant,
   role,

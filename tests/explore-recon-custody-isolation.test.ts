@@ -292,8 +292,17 @@ describe('PULSE4: shared_any admins stay out of explore beside dedicated recon_o
       personas: provePersonasOf(RECON),
       send: async () => ({ status: 200, headers: {}, body: '' }),
     })
-    const args = [new Set<string>(), new Map(), [], PROOF_ROUND_IO, null] as const
-    const { state: prove } = openRoundSandbox(core, 1, 1, { args: {} }, ...args)
+    const { state: prove } = openRoundSandbox(
+      core,
+      1,
+      1,
+      { args: {} },
+      new Set(),
+      new Map(),
+      [],
+      PROOF_ROUND_IO,
+      null,
+    )
     assert.equal(prove.explore, false)
     assert.ok(sendablePersonasOf(core, prove).some(p => p.id === 'admin_c'))
     assert.equal(dispatchPersonaOf(core, prove, 'admin_c'), 'admin_c')
