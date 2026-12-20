@@ -1,10 +1,10 @@
 /** Shared input primitives (ids, text bounds) and run budget/concurrency defaults and ceilings. */
 import { z } from 'zod'
 
-export const id = z.uuid()
-export const shortText = z.string().trim().min(1).max(160)
-export const runLabelText = z.string().trim().max(160).nullable()
-export const goalText = z.string().trim().min(1).max(8000)
+export const id = /* @__PURE__ */ z.uuid()
+export const shortText = /* @__PURE__ */ z.string().trim().min(1).max(160)
+export const runLabelText = /* @__PURE__ */ z.string().trim().max(160).nullable()
+export const goalText = /* @__PURE__ */ z.string().trim().min(1).max(8000)
 export const maxScopeHosts = 500
 export const maxProjectSeeds = 100
 export const maxDnsExportBytes = 4 * 1024 * 1024
