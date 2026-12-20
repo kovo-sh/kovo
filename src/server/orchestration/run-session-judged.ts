@@ -9,7 +9,10 @@
  * Defense-Attorney conversation concurrently on the coding-swarm runtime (`createSeamLlmPort` over a turn driver
  * whose tool surface is `bash` + `submit_verdict`):
  *   - `bash` runs in the attorney's own sandbox (`createSeamSandbox`: `/repos` read-only, a fresh `/kovo-scratch`,
- *     `/kovo-shared/kovo.d.ts` + `docs/*.md`), with every host builtin off (`ATTORNEY_BASH_PI_TOOL`: no `kovo-board`);
+ *     `/kovo-shared/kovo.d.ts` + `docs/*.md`), never `kovo-board`; when the scan completed, its live broker stays open
+ *     READ-ONLY past `engine.run` (the post-worker adjudicator, disposed by `closeRunSession` once the pass settled)
+ *     and a plain `kovo-run` call is one `GET` / `HEAD`-only explore round over it (`liveReadOnlyKovoRun`); the prompt
+ *     and tool text say `There is no network.` only when no live broker is bound (`AttorneyNetwork`);
  *   - the conversation ends at `submit_verdict` (or a text-only turn / refused turn: abstain, never Judged);
  *   - once the pass wall enters its wrap-up window (`tier2WrapUpNoticeOf`), ONE `[host notice]` user message is
  *     appended (earlier turns untouched) asking for `submit_verdict` now; no turn count is ever capped.
