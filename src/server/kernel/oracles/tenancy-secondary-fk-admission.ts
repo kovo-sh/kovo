@@ -4,6 +4,8 @@
  * attribution, the sealed transcript and the verified principal_b anchor (preceding the probe), then hands the admitted
  * claim on as `admitted_baseline_id` or (CANARY10, after its in-run `mintedIntProof`) `admitted_small_int_fk`.
  */
+import { freezeJarLineage } from '../../core/ports/kernel-host-ports.ts'
+import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
@@ -14,8 +16,8 @@ import {
   victimPrivateObjectHandle,
 } from '../support/entity-handle.ts'
 import { canonicalFormKeyPath } from '../support/form-bracket-path.ts'
+import type { MintedIntRefusal } from '../support/object-binding-minted-int-legs.ts'
 import { isSmallIntKey as isSmallIntFkId, mintedIntProof } from '../support/object-binding-scope.ts'
-import type { MintedIntRefusal } from '../support/object-binding-scope.ts'
 import { sealedResponseHeaderValues } from '../support/object-binding-types.ts'
 import type { BindingExchange } from '../support/object-binding-types.ts'
 import {
@@ -73,7 +75,9 @@ import {
 /**
  * Every graph fact as one sealed ledger row (`null` = the seal refused one: the whole ledger fails closed). The
  * credential plane is the host fingerprint plus the sent `authorization` / `cookie` values; a superseded generation or a
- * repeated header name (duplicate-aware fold) records none (never a prober / owner plane).
+ * repeated header name (duplicate-aware fold) records none (never a prober / owner plane). DJ-RCP S1: a fresh row also
+ * carries its sealed session-jar lineage when attested (`freezeJarLineage`); pending repeats that disagree on it, a
+ * stale row, or an unattested lineage carry none (exact-plane credit only).
  */
 function bindingLedger(
   view: EvidenceView,
@@ -81,6 +85,13 @@ function bindingLedger(
   pending: readonly TenancyCanaryExchange[],
 ): readonly BindingExchange[] | null {
   const exOf = new Map(pending.map(x => [oracleFactId(x), x] as const))
+  const lineageOf = new Map<string, Readonly<JarLineage> | null>()
+  for (const x of pending) {
+    const id = oracleFactId(x),
+      l = freezeJarLineage(x.jarLineage),
+      had = lineageOf.get(id)
+    lineageOf.set(id, had === undefined || JSON.stringify(had) === JSON.stringify(l) ? l : null)
+  }
   const ledger: BindingExchange[] = []
   for (const f of graph.exchanges) {
     const ref = view.ref(f.exchangeId),
@@ -90,6 +101,7 @@ function bindingLedger(
     const h = request.headers.kind === 'folded' ? request.headers.entries : null
     const plane = [ex?.credentialFingerprint, h?.get('authorization'), h?.get('cookie')]
     const stale = !ex || isStaleGenerationEvidence(ex) || h === null
+    const lineage = stale ? null : (lineageOf.get(f.exchangeId) ?? null)
     ledger.push({
       ref,
       principal: factPrincipalKey(f),
@@ -100,6 +112,7 @@ function bindingLedger(
       request,
       generation: !ex || isStaleGenerationEvidence(ex) ? 'superseded' : 'current',
       responseHeaderValues: sealedResponseHeaderValues(view, ref, Object.keys(f.responseHeaders)),
+      ...(lineage?.kind === 'attested' ? { jarLineage: lineage } : {}),
     })
   }
   return ledger

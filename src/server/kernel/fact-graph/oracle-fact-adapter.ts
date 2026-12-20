@@ -6,7 +6,7 @@
  * anonymous-actor classification is the `support/tenant-identity.ts` `isAnonExchange` reading (C108-W0: no legacy
  * oracle owns it), and header-key folding stays with the calling oracle.
  */
-import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
+import type { JarLineage, WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import { boundedCanonicalJson } from '../support/bounded-json-walk.ts'
 import type { TenantActor } from '../support/tenant-identity.ts'
 import { decodeWireText, wireTextIdentity } from '../support/wire-text-identity.ts'
@@ -41,6 +41,11 @@ export interface OracleExchangeLike {
    * `unprojected` seals unattested, so principal / persona axes fall back to the header plane and never mix with it).
    */
   readonly wireAuthCustody?: WireAuthCustodyPlane | null
+  /**
+   * DJ-RCP S1: the broker's session-jar lineage of this hop as recorded (sealed by `freezeJarLineage` where a k2 ledger
+   * reads it); a repeat that disagrees on it is a conflicting repeat, never deduplicated.
+   */
+  readonly jarLineage?: JarLineage | null
   /** BH83: prove-host event-order stamps; windows compare them (`seq` is completion-ordered). */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
@@ -181,6 +186,7 @@ export function buildOracleFactGraphWith(
       ex.credentialFingerprint ?? null,
       ex.attestedAuthHeaders ?? null,
       ex.wireAuthCustody ?? null,
+      ex.jarLineage ?? null,
       ex.sentOrder ?? null,
       ex.doneOrder ?? null,
     ])

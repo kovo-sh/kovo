@@ -9,6 +9,8 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
+import { freezeJarLineage } from '../../core/ports/kernel-host-ports.ts'
+import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
@@ -71,6 +73,8 @@ function bindingExchange(
 ): BindingExchange | null {
   const ref = v.ref(f.exchangeId)
   if ('kind' in ref) return null
+  const current = custody.current.get(f.exchangeId) === true
+  const lineage = custody.lineages.get(f.exchangeId)
   return {
     ref,
     principal: seal.factPrincipalKey(f),
@@ -79,8 +83,9 @@ function bindingExchange(
     roleTier: f.role === null ? { kind: 'absent' } : { kind: 'host_attested', tier: f.role },
     origin: f.origin,
     request: seal.sealedAddressRequest(v, f),
-    generation: custody.current.get(f.exchangeId) === true ? 'current' : 'superseded',
+    generation: current ? 'current' : 'superseded',
     responseHeaderValues: sealedResponseHeaderValues(v, ref, Object.keys(f.responseHeaders)),
+    ...(current && lineage?.kind === 'attested' ? { jarLineage: lineage } : {}),
   }
 }
 
@@ -90,17 +95,36 @@ interface PoolCustody {
   readonly fingerprints: ReadonlyMap<string, string | null>
   /** `true`: every pooled exchange of the fact id carries no `evidenceInvalid` tag (no pool match: superseded). */
   readonly current: ReadonlyMap<string, boolean>
+  /**
+   * DJ-RCP S1: the sealed session-jar lineage (`freezeJarLineage`) by fact id; pooled repeats that disagree on it read
+   * `unattested: conflicting_repeat` (never the later one).
+   */
+  readonly lineages: ReadonlyMap<string, Readonly<JarLineage>>
 }
+
+const CONFLICTING_REPEAT: Readonly<JarLineage> = Object.freeze({
+  kind: 'unattested',
+  reason: 'conflicting_repeat',
+})
 
 function poolCustody(pool: readonly TenancyCanaryExchange[]): PoolCustody {
   const fingerprints = new Map<string, string | null>()
   const current = new Map<string, boolean>()
+  const lineages = new Map<string, Readonly<JarLineage>>()
   for (const x of pool) {
     const id = oracleFactId(x)
     fingerprints.set(id, x.credentialFingerprint?.trim() || null)
     current.set(id, current.get(id) !== false && !isStaleGenerationEvidence(x))
+    const lineage = freezeJarLineage(x.jarLineage)
+    const had = lineages.get(id)
+    lineages.set(
+      id,
+      had === undefined || JSON.stringify(had) === JSON.stringify(lineage)
+        ? lineage
+        : CONFLICTING_REPEAT,
+    )
   }
-  return { fingerprints, current }
+  return { fingerprints, current, lineages }
 }
 
 /**
