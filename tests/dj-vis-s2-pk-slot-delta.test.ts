@@ -114,7 +114,16 @@ function createInput(k: CreateKnobs): IntraTenantRbacInput {
     read('before', 6, k.before, '10:01'),
     ex('probe', 8, 'member', 'POST', '/api/jobs', 204, undefined, BODY),
     read('after', 10, k.after, '10:02'),
-    ex('anon_post', 11, 'anon', 'POST', '/api/jobs', 401, { error: 'auth_required' }, { name: 'X' }),
+    ex(
+      'anon_post',
+      11,
+      'anon',
+      'POST',
+      '/api/jobs',
+      401,
+      { error: 'auth_required' },
+      { name: 'X' },
+    ),
     ...(k.writeBeforeLater
       ? [ex('w_late', 12, 'admin', 'PATCH', '/api/jobs/1', 200, job(1, '10:03'), { name: 'N' })]
       : []),
@@ -148,7 +157,14 @@ function createInput(k: CreateKnobs): IntraTenantRbacInput {
 const createCode = (k: CreateKnobs) => {
   const { g, f } = graphOf(createInput(k))
   const claim = { marker: MARK, field: 'playbook', submitted: BODY }
-  const r = assessRowCreationSlotDelta(g.exchanges, f('probe'), f('before'), f('after'), claim, ports)
+  const r = assessRowCreationSlotDelta(
+    g.exchanges,
+    f('probe'),
+    f('before'),
+    f('after'),
+    claim,
+    ports,
+  )
   return r.kind === 'verified' ? 'verified' : r.code
 }
 const createVerdict = (k: CreateKnobs) => evaluateIntraTenantRbac(createInput(k))
@@ -210,7 +226,10 @@ test('@kernel DJ-VIS S2 clean twin: a marker field seen moving without the probe
   assert.equal(createCode(k), 'slot_delta_not_isolated')
   rejectsCreate(k)
   // Seen moving only over the quiet post-`after` read (on the new row itself): same veto.
-  const late: CreateKnobs = { ...TICKING_CREATE, later: [{ ...NEW, playbook: 'p-c' }, job(1, '10:03')] }
+  const late: CreateKnobs = {
+    ...TICKING_CREATE,
+    later: [{ ...NEW, playbook: 'p-c' }, job(1, '10:03')],
+  }
   assert.equal(createCode(late), 'slot_delta_not_isolated')
   rejectsCreate(late)
 })
@@ -295,7 +314,14 @@ function removalInput(k: RemovalKnobs): IntraTenantRbacInput {
 }
 const removalCode = (k: RemovalKnobs) => {
   const { g, f } = graphOf(removalInput(k))
-  const r = assessRowRemovalSlotDelta(g.exchanges, f('probe'), f('before'), f('after'), String(TARGET), ports)
+  const r = assessRowRemovalSlotDelta(
+    g.exchanges,
+    f('probe'),
+    f('before'),
+    f('after'),
+    String(TARGET),
+    ports,
+  )
   return r.kind === 'verified' ? 'verified' : r.code
 }
 const removalVerdict = (k: RemovalKnobs) => evaluateIntraTenantRbac(removalInput(k))
@@ -333,7 +359,11 @@ test('@kernel DJ-VIS S2 clean twin CE-7: a ticking target leaving a filtered vie
   assert.equal(removalCode(unfiltered), 'slot_delta_not_isolated')
   rejectsRemoval(unfiltered)
   // A stable target under a filtered view with any other row ticking: refuted as well.
-  const stableTarget: RemovalKnobs = { ...k, step: [tick('10:00'), task(TARGET)], before: [tick('10:01'), task(TARGET)] }
+  const stableTarget: RemovalKnobs = {
+    ...k,
+    step: [tick('10:00'), task(TARGET)],
+    before: [tick('10:01'), task(TARGET)],
+  }
   assert.equal(removalCode(stableTarget), 'slot_delta_not_isolated')
   rejectsRemoval(stableTarget)
 })
@@ -382,4 +412,3 @@ test('@kernel DJ-VIS S2 corpus pins: each rejects with its code and its clean tw
     assert.equal(tp.confirmed, true, `${c.id} clean twin: ${tp.reason}`)
   }
 })
-

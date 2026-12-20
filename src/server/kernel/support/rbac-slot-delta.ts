@@ -187,8 +187,17 @@ const UNKEYED: Calibration = Object.freeze({ kind: 'unkeyed' })
  * (`after` -> `later`). Any keyless row, duplicate normalized id or envelope mismatch is `unkeyed` (the exact path);
  * a null step whose row membership moved is `changed`. A `later` read with other rows only never widens `V`.
  */
-function calibrateKeyedSlot(step: unknown, before: unknown, after: unknown, later: unknown): Calibration {
-  const [s, b, a] = [indexRowsByPrimaryKey(step), indexRowsByPrimaryKey(before), indexRowsByPrimaryKey(after)]
+function calibrateKeyedSlot(
+  step: unknown,
+  before: unknown,
+  after: unknown,
+  later: unknown,
+): Calibration {
+  const [s, b, a] = [
+    indexRowsByPrimaryKey(step),
+    indexRowsByPrimaryKey(before),
+    indexRowsByPrimaryKey(after),
+  ]
   if (!s || !b || !a || s.key !== b.key || a.key !== b.key) return UNKEYED
   if (!samePkSet(s, b)) return { kind: 'changed' }
   const l = later === undefined ? null : indexRowsByPrimaryKey(later)
@@ -234,12 +243,18 @@ function keyedRemovalHolds(k: KeyedSlot, removed: unknown, unfiltered: boolean):
  */
 function keyedCreationHolds(k: KeyedSlot, created: unknown, field: string): boolean {
   const fresh = rowPk(created)
-  if (fresh === null || k.b.rows.has(fresh) || k.a.order.length !== k.b.order.length + 1) return false
+  if (fresh === null || k.b.rows.has(fresh) || k.a.order.length !== k.b.order.length + 1)
+    return false
   // A leaf path under the row's own top-level `field` member: `["field"]` or `["field",...]`.
   const head = JSON.stringify([field]).slice(0, -1)
   for (const v of k.volatile.values())
     for (const path of v) if (path === `${head}]` || path.startsWith(`${head},`)) return false
-  return sameOrder(k.b.order, k.a.order.filter(pk => pk !== fresh)) && survivorsHold(k, k.b.order)
+  return (
+    sameOrder(
+      k.b.order,
+      k.a.order.filter(pk => pk !== fresh),
+    ) && survivorsHold(k, k.b.order)
+  )
 }
 
 /** The shared custody / null-step / isolation window of one collection readback pair (see the module doc). */
@@ -298,9 +313,15 @@ function isolatedSlotWindow(
       wholeJsonRead(cv, n) !== null &&
       quiet(after, n, null),
   )
-  const keyed = calibrateKeyedSlot(sc.json, bc.json, ac.json, later ? wholeJsonRead(cv, later)?.json : undefined)
+  const keyed = calibrateKeyedSlot(
+    sc.json,
+    bc.json,
+    ac.json,
+    later ? wholeJsonRead(cv, later)?.json : undefined,
+  )
   if (keyed.kind === 'changed') return refuted('slot_delta_null_step_changed')
-  if (keyed.kind === 'unkeyed' && sc.canon !== bc.canon) return refuted('slot_delta_null_step_changed')
+  if (keyed.kind === 'unkeyed' && sc.canon !== bc.canon)
+    return refuted('slot_delta_null_step_changed')
   if (!ports.before(before, probe) || !ports.before(probe, after) || !quiet(before, after, probe))
     return refuted('slot_delta_window_unquiet')
   return { kind: 'bound', b: bc, a: ac, keyed: keyed.kind === 'keyed' ? keyed.slot : null }
