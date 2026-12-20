@@ -127,6 +127,8 @@ const isCookieName = (k: string): boolean => k.trim().toLowerCase() === 'cookie'
  * DJ-7 S2c: the arm's only principal-credential header (request plane, credential entries and broker attestation alike)
  * is `cookie`, so its wire cookie atoms decide the identity. Non-credential shaping headers (`origin`, `referer`, an
  * anti-forgery echo) ride freely; any other credential name, even empty or attested-but-stripped, fails closed.
+ * DJ-7 S2d: a broker-redacted `cookie` (stripped from the request plane, named only in `attestedAuthHeaders`) is the
+ * same cookie plane; an auth-flagged arm naming no credential header on either plane stays unexplained (`false`).
  */
 function cookieOnlyHeaderPlane(
   f: FactExchange,
@@ -134,11 +136,12 @@ function cookieOnlyHeaderPlane(
 ): boolean {
   const isAuth = exchangeAuthHeaderPredicate(f)
   const authKeys = Object.keys(f.requestHeaders).filter(isAuth)
+  const attestedAuthKeys = (f.attestedAuthHeaders ?? []).filter(isAuth)
   return (
-    authKeys.length > 0 &&
+    (authKeys.length > 0 || attestedAuthKeys.length > 0) &&
     authKeys.every(isCookieName) &&
-    entries.every(([k]) => isCookieName(k)) &&
-    (f.attestedAuthHeaders ?? []).every(k => !isAuth(k) || isCookieName(k))
+    attestedAuthKeys.every(isCookieName) &&
+    entries.every(([k]) => isCookieName(k))
   )
 }
 
