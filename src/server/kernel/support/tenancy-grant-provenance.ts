@@ -258,44 +258,20 @@ function wireLeaves(root: unknown, canaries: Set<string>): ReadonlySet<string> |
   return out
 }
 
-/** The value an `unattested_cross_tenant_link` veto rests on: the volunteering prober hop and the owner carrier it links. */
-export interface UnattestedLinkWitness {
-  readonly proberExchangeId: string
-  readonly value: string
-  readonly ownerExchangeId: string
-  readonly ownerScope: 'proof' | 'run'
-}
-
-/** A veto with its link witness (non-null exactly when the veto is `unattested_cross_tenant_link`). */
-type GrantProvenanceWitness = ReturnType<typeof causalGrantProvenanceVetoWitness>
-
-const unlinked = (veto: GrantProvenanceVeto | null): GrantProvenanceWitness => ({
-  veto,
-  link: null,
-})
-
 /** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */
 export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantProvenanceVeto | null {
-  return causalGrantProvenanceVetoWitness(input).veto
-}
-
-/** {@link causalGrantProvenanceVeto} plus the exact value, prober hop and owner carrier of an unattested link. */
-export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
-  readonly veto: GrantProvenanceVeto | null
-  readonly link: UnattestedLinkWitness | null
-} {
   const xs = input.exchanges,
     before = input.before
   const probe = xs.find(x => x.role === 'probe'),
     anchor = xs.find(x => x.role === 'anchor')
-  if (!probe) return unlinked({ kind: 'unsealable' })
+  if (!probe) return { kind: 'unsealable' }
   const leaves = new Map<ProvenanceExchange, ReadonlySet<string>>(),
     reqTexts = new Map<ProvenanceExchange, string | null>(),
     resTexts = new Map<ProvenanceExchange, string | null>(),
     canaryValues = new Set<string>()
   for (const x of xs) {
     const l = wireLeaves(x.responseJson, canaryValues)
-    if (l === null) return unlinked({ kind: 'unsealable' })
+    if (l === null) return { kind: 'unsealable' }
     leaves.set(x, l)
     reqTexts.set(x, x.requestText === null ? null : x.requestText.toLowerCase())
     resTexts.set(x, x.responseText === null ? null : x.responseText.toLowerCase())
@@ -434,7 +410,7 @@ export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
 
   const opaqueAnchor = anchor && (anchor.requestText === null || anchor.responseText === null)
   if (anchor?.principal === 'owner' && [...identity].some(v => opaqueAnchor || carries(anchor, v)))
-    return unlinked({ kind: 'prober_identity_in_anchor', exchangeId: anchor.id })
+    return { kind: 'prober_identity_in_anchor', exchangeId: anchor.id }
 
   const beforeProbe = (x: ProvenanceExchange): boolean =>
     x !== anchor && x !== probe && !before(probe, x)
@@ -475,14 +451,14 @@ export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
         ),
       )
     )
-      return unlinked({ kind: 'minted_value_redeemed_by_prober', exchangeId: anchor.id })
+      return { kind: 'minted_value_redeemed_by_prober', exchangeId: anchor.id }
   }
   for (const w of owner) {
     if (!w.committedWrite || !beforeProbe(w)) continue
     // R3-05 review: an explicit prober identity in ANY committed owner write not surely after the probe (including a
     // pre-anchor org/workspace seat in run scope) vetoes; inside the anchor..probe window an unreadable request vetoes too.
     if ([...identity].some(v => (inWindow(w) ? maySend(w, v) : reqHas(w, v))))
-      return unlinked({ kind: 'prober_identity_in_window_write', exchangeId: w.id })
+      return { kind: 'prober_identity_in_window_write', exchangeId: w.id }
     // The write acts on (or created, e.g. write-mode victimSetup before beforeRead) the proof object.
     const acted = actsOnAnchor(w)
     const created = !acted && createsAnchorObject(w)
@@ -492,7 +468,7 @@ export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
       p !== probe && !p.refused && !before(p, w) && (wInWindow || !isPriorRoundProbe(p))
     // A cut / unobservable response on an in-window owner write acting on the proof object may have minted any handle.
     if (wInWindow && w.responseText === null && prober.some(redeemerHop))
-      return unlinked({ kind: 'minted_value_redeemed_by_prober', exchangeId: w.id })
+      return { kind: 'minted_value_redeemed_by_prober', exchangeId: w.id }
     const minted = [...leaves.get(w)!].filter(
       v =>
         !hostIssued(v) &&
@@ -518,7 +494,7 @@ export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
             ),
         )
       )
-        return unlinked({ kind: 'minted_value_redeemed_by_prober', exchangeId: w.id })
+        return { kind: 'minted_value_redeemed_by_prober', exchangeId: w.id }
       continue
     }
     const redeemer = (p: ProvenanceExchange, v: string): boolean =>
@@ -531,7 +507,7 @@ export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
     // R3-05 review: a freshly minted handle (absent from the anchor) presented by a non-probe prober hop OR directly
     // on the probe itself (including an unreadable probe request) still redeems the owner write.
     if (minted.some(v => maySend(probe, v) || prober.some(p => redeemer(p, v))))
-      return unlinked({ kind: 'minted_value_redeemed_by_prober', exchangeId: w.id })
+      return { kind: 'minted_value_redeemed_by_prober', exchangeId: w.id }
   }
 
   if (
@@ -539,7 +515,7 @@ export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
     input.attestation.freshTenantsAttested === true &&
     input.attestation.noPreRunCrossTenantLinks === true
   )
-    return unlinked(null)
+    return null
   // A link binds the proof: an owner carrier among the settling proof's own exchanges, an in-window owner write acting
   // on the proof object, or (for non-prior-round prober hops) any pre-probe committed owner write explicitly sending
   // the volunteered value (closing directory-read identity exoneration + run-scope org/workspace seat writes). Exempt
@@ -603,22 +579,10 @@ export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
               valueBirth(birth, v, p).kind === 'born_in_proof')) &&
         !publicBeforeIssue(v, p),
     )
-    for (const v of volunteered) {
-      if (issuedInRun(v)) continue
-      const carrier = owner.find(o => linksOwner(o, v, priorProbe))
-      if (carrier === undefined) continue
-      return {
-        veto: { kind: 'unattested_cross_tenant_link', exchangeId: p.id },
-        link: {
-          proberExchangeId: p.id,
-          value: v,
-          ownerExchangeId: carrier.id,
-          ownerScope: carrier.scope,
-        },
-      }
-    }
+    if (volunteered.some(v => owner.some(o => linksOwner(o, v, priorProbe)) && !issuedInRun(v)))
+      return { kind: 'unattested_cross_tenant_link', exchangeId: p.id }
   }
-  return unlinked(null)
+  return null
 }
 
 /** One non-principal_b hop (or the probe) as relatedness reads it: its third-tenant persona (`null`: the prober, an unattributed
