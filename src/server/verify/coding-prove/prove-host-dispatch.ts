@@ -277,7 +277,9 @@ async function prepareHop(
   if (!personaInfoOf(core, persona).authenticated)
     Object.assign(
       rawHeaders,
-      Object.fromEntries(anonTargetRoutingHeaders(core.personaMap.values(), Object.keys(rawHeaders))),
+      Object.fromEntries(
+        anonTargetRoutingHeaders(core.personaMap.values(), Object.keys(rawHeaders)),
+      ),
     )
   const wireBody = proveWireBodyOf(rawReq)
   let rawBody = wireBody ? proveWireBodyTranscript(wireBody) : rawReq.body
