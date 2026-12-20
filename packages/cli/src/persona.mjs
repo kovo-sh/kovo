@@ -5,7 +5,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
-import { personaCoverage, personaView, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
+import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { RpcServerError, resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand, labForCwd } from './runs.mjs'
 import { shellQuote, userKovoCommand } from './user-command.mjs'
@@ -289,7 +289,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       }
     }
     if (typeof created?.id !== 'string') throw new CliError('The Kovo server returned no persona id.')
-    const persona = personaView(created)
+    // The register RPCs return only { id, handle }: read the stored persona back so the envelope is complete.
+    const persona = await findPersona(ctx, conn, project, created.id)
     const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
     return emit('ok', `Added persona ${describe(persona)} to project ${project.projectId}. Check that it signs in: ${test}`,
       { projectId: project.projectId, persona }, [{ text: 'Check that the persona signs in', command: test }])
@@ -338,8 +339,8 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     } catch (error) {
       // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
       if (!(error instanceof RpcServerError)) throw error
-      const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, hint: error.serverMessage }
-      const message = `Persona ${persona.handle} did not sign in: ${error.serverMessage} If the secret is wrong or `
+      const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, hint: error.message }
+      const message = `Persona ${persona.handle} did not sign in: ${error.message} If the secret is wrong or `
         + 'expired, remove the persona and add it again with a fresh secret.'
       return emit('error', message, { projectId: project.projectId, persona, check }, readd)
     }

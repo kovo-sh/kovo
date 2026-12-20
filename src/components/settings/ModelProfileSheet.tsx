@@ -33,7 +33,7 @@ import {
   ProviderPicker,
   SavedDefaultKey,
 } from './ModelProviderPicker.tsx'
-import { CLOSE_ICON_CLASS } from './settings-ui-shared.tsx'
+import { API_KEY_INPUT_PROPS, API_KEY_MASK_CLASS, CLOSE_ICON_CLASS } from './settings-ui-shared.tsx'
 import { useServerDraft } from './useServerDraft.ts'
 
 export interface ModelProfileSheetProps {
@@ -422,13 +422,12 @@ export function ModelProfileSheet({
                     </a>
                   </span>
                   <Input
-                    className="w-full font-mono"
+                    {...API_KEY_INPUT_PROPS}
+                    className={cn('w-full font-mono', API_KEY_MASK_CLASS)}
                     name="key"
-                    type="password"
                     required
                     minLength={8}
                     maxLength={512}
-                    autoComplete="off"
                     autoFocus
                     placeholder="sk-or-v1-..."
                   />
@@ -487,13 +486,12 @@ export function ModelProfileSheet({
                   <label className={FIELD_CLASS}>
                     API key
                     <Input
-                      className="w-full"
+                      {...API_KEY_INPUT_PROPS}
+                      className={cn('w-full', API_KEY_MASK_CLASS)}
                       name="key"
-                      type="password"
                       required
                       minLength={8}
                       maxLength={512}
-                      autoComplete="off"
                       placeholder="Enter your provider key"
                     />
                     <small className="text-[11.5px] font-normal text-fg-subtle" title="Stored privately on this machine">

@@ -5,7 +5,7 @@ import {
   checkHealth, DEGRADED_DOCKER_HINT, degradedDockerRemediation, describeHealth, listWorkspace, normalizeServerUrl, resolveConnection,
   resolveHome,
 } from './rpc.mjs'
-import { ServerMismatchError, describePin, serverMismatchEnvelope } from './server-pin.mjs'
+import { ServerMismatchError, assertImagePin, describePin, serverMismatchEnvelope } from './server-pin.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullStackImages, readContainerSessionToken,
@@ -132,12 +132,14 @@ async function upgradeStack(ctx, flags) {
 
   if (!flags.tag) await maybePrintUpdateHint(ctx, flags, DEFAULT_IMAGE_TAG)
 
+  // A pulled image that is not the pin is refused before the stack files name it or anything restarts.
+  const pulled = await pullStackImages(ctx, config, { ...flags, pull: true })
+  await assertImagePin(ctx, config, flags)
   const files = materializeStack(home, { now: ctx.now })
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
 
-  const pulled = await pullStackImages(ctx, config, { ...flags, pull: true })
   log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
   if (up.code !== 0) throw await composeUpFailure(up)

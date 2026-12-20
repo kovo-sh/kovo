@@ -7,8 +7,10 @@
  *   - `requestRawMentionsId` / `clientSentMentionsId` (OB R8: a 3-state {@link RequestMention}): a request names the id
  *     in a decoded address slot (`mentioned`), provably does not (`absent`), or cannot be read (`unreadable`). A
  *     declared form TEXT body the slot decoder does not model (a multipart envelope of text parts, a repeated form key)
- *     no longer makes the WHOLE request undecidable: its target and headers keep their slot reading and the body alone
- *     is read as whole tokens, raw and under every one-layer ASCII decoding. Any other undecidable body (an undeclared
+ *     no longer makes the WHOLE request undecidable: its target and headers keep their slot reading and each text leaf
+ *     the server decodes from the body (`extractVerifiedFormTextLeaves`: a part value JSON-decoded out of a live part
+ *     list, never its escaped wrapper) is read as whole tokens, raw and under every one-layer ASCII decoding. Any other
+ *     undecidable body (an undeclared
  *     or non-form media type, a multipart part declaring a non-text media type, a `_charset_` field, a JSON gap) reads
  *     `unreadable`. A body token, a repeated header, a lossy body, nested escapes, a transfer-encoded part, a NUL byte
  *     or a digest-only (hashed, never read) upload reads `unreadable`, never `mentioned`: a veto caller (`!== 'absent'`)
@@ -24,9 +26,12 @@
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import { decodeRecordedBody } from '../../core/http/body-observation.ts'
-import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
+import {
+  parseDecodedFormUrlEncodedPlane,
+  parseDecodedQueryPlane,
+} from '../../core/http/decoded-param-plane.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
-import { bodyPresence } from './body-presence.ts'
+import { bodyPresence, observedBodyText } from './body-presence.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
 import { carriesToken } from './carries-token.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
@@ -66,11 +71,11 @@ export function stripOriginAuthority(text: string, x: BindingExchange): string {
 export type RequestMention = 'mentioned' | 'absent' | 'unreadable'
 
 /**
- * A body the slot decoder could not read, as whole tokens of its raw and every one-layer decoded spelling, read through
- * the one body primitive (`bodyPresence`: a digest-only or lossy leaf is `unreadable`). Never `mentioned`: a body token
- * is not a decoded slot, so it vetoes but never exempts.
+ * One verified form TEXT leaf the slot decoder could not read, as whole tokens of its raw and every one-layer decoded
+ * spelling, read through the one body primitive (`bodyPresence`: a digest-only or lossy leaf, e.g. a NUL byte, is
+ * `unreadable`). Never `mentioned`: a body token is not a decoded slot, so it vetoes but never exempts.
  */
-function bodyTokenMention(body: string, x: BindingExchange, id: string): 'absent' | 'unreadable' {
+function bodyTokenMention(leaf: string, x: BindingExchange, id: string): 'absent' | 'unreadable' {
   const tokens = (text: string, key: string): boolean => {
     const decoded = asciiDecodings(text)
     return (
@@ -78,7 +83,7 @@ function bodyTokenMention(body: string, x: BindingExchange, id: string): 'absent
       [text, ...decoded].some(t => carriesToken(stripOriginAuthority(t, x), key))
     )
   }
-  return bodyPresence(decodeRecordedBody(body), id, tokens) === 'absent' ? 'absent' : 'unreadable'
+  return bodyPresence(decodeRecordedBody(leaf), id, tokens) === 'absent' ? 'absent' : 'unreadable'
 }
 
 function slotMention(
@@ -95,48 +100,78 @@ function slotMention(
   const bare = extractRequestAddressSurface({ ...req, body: null })
   if (bare.kind === 'undecidable') return 'unreadable'
   if (named(bare.slots)) return 'mentioned'
-  return declaresFormText(req.headers.entries, req.body)
-    ? bodyTokenMention(req.body, x, key)
-    : 'unreadable'
+  // The recorded body as a whole must be observed text (no digest stand-in straddling a leaf edge, no NUL byte).
+  if (observedBodyText(decodeRecordedBody(req.body)) === null) return 'unreadable'
+  const leaves = extractVerifiedFormTextLeaves(req.headers.entries, req.body)
+  if (leaves === null) return 'unreadable'
+  return leaves.every(leaf => bodyTokenMention(leaf, x, key) === 'absent') ? 'absent' : 'unreadable'
 }
 
 /**
- * OB-R7-1 P0: every byte of the body is declared form TEXT, so a whole ASCII token reading sees every spelling of an
- * id the server can read in it: an `application/x-www-form-urlencoded` body, or a `multipart/form-data` body (one
- * declared `boundary`) whose every part is declared text. The essence is read exactly as the slot decoder's
- * `bodyPlane` reads it. A multipart body is read in the one spelling it was recorded in: the wire envelope when the
- * declared delimiter (any letter case) occurs in it ({@link wireEnvelopeText}), else a host part record
- * ({@link hostPartsText}). Any other body (an undeclared or unknown media type, a JSON gap, a part declaring a binary or
- * nested media type, a non-ASCII-compatible charset, an unparsed part head or an envelope no grammar splits exactly)
- * can name an id in a spelling no ASCII token reading sees (a binary varint), so it stays `unreadable`, never a
- * token-read `absent`.
+ * OB-R7 P0 59c955bc77: the text leaves a server decodes out of a body whose every byte is declared form TEXT, so a
+ * whole ASCII token reading of each leaf ({@link bodyTokenMention}) sees every spelling of an id the server can read in
+ * it; `null` (`unreadable`) for any other body. A leaf is what the server reads, never the host's recording wrapper: a
+ * live JSON part list is JSON-decoded first, so a control escape (`\n`, `\t`, `\u0007`) whose last character is a
+ * letter never glues itself to the id it precedes (the raw wrapper `"\n77"` hid the token `77`).
+ *   - `application/x-www-form-urlencoded`: the raw body and every decoded key and value.
+ *   - `multipart/form-data` (one declared `boundary`), in the one spelling it was recorded in: the wire envelope when
+ *     the declared delimiter (any letter case) occurs in it ({@link wireEnvelopeLeaves}), else a host part record
+ *     ({@link hostPartLeaves}). Every part must be declared text.
+ * An undeclared or unknown media type, a JSON gap, a part declaring a binary or nested media type, a non-ASCII-compatible
+ * charset, a `_charset_` field, an unparsed part head or an envelope no grammar splits exactly can name an id in a
+ * spelling no ASCII token reading sees (a binary varint), so it reads `null`, never a token-read `absent`.
  */
-function declaresFormText(headers: ReadonlyMap<string, string>, body: string): boolean {
+function extractVerifiedFormTextLeaves(
+  headers: ReadonlyMap<string, string>,
+  body: string,
+): readonly string[] | null {
   const declared = headers.get('content-type')
-  if (declared === undefined) return false
+  if (declared === undefined) return null
   const media = declared.split(';')[0]!.trim().toLowerCase()
   const params = mediaParams(declared)
-  if (params === null || redeclaresCharset(body)) return false
-  if (media === 'application/x-www-form-urlencoded') return params.every(isTextCharset)
-  if (media !== 'multipart/form-data') return false
+  if (params === null || redeclaresCharset(body)) return null
+  if (media === 'application/x-www-form-urlencoded') {
+    // The one lossless form decoder (`+` a space): a malformed escape (no reading the server must share) is `null`.
+    const plane = parseDecodedFormUrlEncodedPlane(body)
+    if (!params.every(isTextCharset) || plane.kind === 'malformed_percent_encoding') return null
+    return [body, ...plane.entries.flat()]
+  }
+  if (media !== 'multipart/form-data') return null
   const boundaries = params.filter(([k]) => k === 'boundary')
   if (boundaries.length !== 1 || !params.every(p => p[0] === 'boundary' || isTextCharset(p)))
-    return false
+    return null
   const boundary = boundaries[0]![1]
   return body.toLowerCase().includes(`--${boundary.toLowerCase()}`)
-    ? wireEnvelopeText(body, boundary)
-    : hostPartsText(body)
+    ? wireEnvelopeLeaves(body, boundary)
+    : hostPartLeaves(body)
 }
 
-/** A well-formed RFC 7578 envelope (empty preamble, closed) whose every part head is declared text ({@link isTextPart}). */
-function wireEnvelopeText(body: string, boundary: string): boolean {
+/**
+ * A well-formed RFC 7578 envelope (empty preamble, closed) whose every part head is declared text ({@link isTextPart}):
+ * per part, its head (raw and with quoted-pairs unescaped: the `name` / `filename` a parser reads) and its content slice
+ * (no transfer coding is admitted, so the raw slice is the decoded content). Delimiters are never read as values.
+ */
+function wireEnvelopeLeaves(body: string, boundary: string): readonly string[] | null {
   const parts = `\r\n${body}`.split(`\r\n--${boundary}`)
   const close = parts.pop()
-  if (parts.length < 2 || parts[0] !== '' || (close !== '--' && close !== '--\r\n')) return false
-  return parts.slice(1).every(part => {
+  if (parts.length < 2 || parts[0] !== '' || (close !== '--' && close !== '--\r\n')) return null
+  const leaves: string[] = []
+  for (const part of parts.slice(1)) {
     const split = part.indexOf('\r\n\r\n')
-    return part.startsWith('\r\n') && split > 2 && isTextPart(part.slice(2, split))
-  })
+    if (!part.startsWith('\r\n') || split <= 2) return null
+    const head = part.slice(2, split)
+    if (!isTextPart(head)) return null
+    leaves.push(head, unquotePairs(head), part.slice(split + 4))
+  }
+  return leaves
+}
+
+/** `text` with every RFC 9110 quoted-pair (`\` + char) read as its char. */
+function unquotePairs(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++)
+    out += text[i] === '\\' && i + 1 < text.length ? text[++i] : text[i]
+  return out
 }
 
 /** The prove recorder's part head (`prove-wire-body.ts` `multipartObservation`). */
@@ -144,44 +179,53 @@ const TRANSCRIPT_HEAD = '--part '
 const PART_FIELDS: ReadonlySet<string> = new Set(['name', 'filename', 'contentType', 'value'])
 
 /**
- * A host part record whose every part is declared text: the prove transcript (`--part name="n"[; filename="f"]
- * [; type="t"]` + CRLF + content per part, an untyped part sent with no `Content-Type`: RFC 7578 `text/plain`) or the
- * live JSON part list (`live-wire-body.ts` `recordedRequestBody`: `{ name, filename?, contentType?, value }`, an
- * untyped text part sent as `text/plain; charset=utf-8`). A hashed (`content`) part, any other field, or a transcript
- * head line (a value spelling one included) that does not parse reads as not text.
+ * The leaves of a host part record whose every part is declared text: the prove transcript (`--part name="n"[;
+ * filename="f"][; type="t"]` + CRLF + content per part, an untyped part sent with no `Content-Type`: RFC 7578
+ * `text/plain`; per part its raw head line, its JSON-decoded `name` / `filename` and its raw content) or the live JSON
+ * part list (`live-wire-body.ts` `recordedRequestBody`: `{ name, filename?, contentType?, value }`, an untyped text part
+ * sent as `text/plain; charset=utf-8`; per part its JSON-decoded `name`, `filename` and `value`, never the JSON-escaped
+ * wrapper). A hashed (`content`) part, any other field, a repeated key or a transcript head line (a value spelling one
+ * included) that does not parse reads `null`.
  */
-function hostPartsText(body: string): boolean {
-  if (body.startsWith(TRANSCRIPT_HEAD))
-    return `\r\n${body}`
-      .split(`\r\n${TRANSCRIPT_HEAD}`)
-      .slice(1)
-      .every(seg => {
-        const type = transcriptHeadType(seg.split('\r\n')[0]!)
-        return type !== null && (type === undefined || isTextType(type))
-      })
+function hostPartLeaves(body: string): readonly string[] | null {
+  if (body.startsWith(TRANSCRIPT_HEAD)) {
+    const leaves: string[] = []
+    for (const seg of `\r\n${body}`.split(`\r\n${TRANSCRIPT_HEAD}`).slice(1)) {
+      const eol = seg.indexOf('\r\n')
+      const line = eol < 0 ? seg : seg.slice(0, eol)
+      const head = transcriptHead(line)
+      if (head === null || (head.type !== undefined && !isTextType(head.type))) return null
+      leaves.push(line, head.name, head.filename ?? '', eol < 0 ? '' : seg.slice(eol + 2))
+    }
+    return leaves
+  }
   const list = jsonReading(body)
-  return (
-    Array.isArray(list) &&
-    list.length > 0 &&
-    list.every((p: unknown) => {
-      if (typeof p !== 'object' || p === null || Array.isArray(p)) return false
-      const part = p as Record<string, unknown>
-      const type = part['contentType']
-      return (
-        Object.keys(part).every(k => PART_FIELDS.has(k)) &&
-        typeof part['name'] === 'string' &&
-        typeof part['value'] === 'string' &&
-        (type === undefined || (typeof type === 'string' && isTextType(type)))
-      )
-    })
-  )
+  if (!Array.isArray(list) || list.length === 0) return null
+  const leaves: string[] = []
+  for (const p of list as unknown[]) {
+    if (typeof p !== 'object' || p === null || Array.isArray(p)) return null
+    const part = p as Record<string, unknown>
+    const { name, filename, contentType: type, value } = part
+    if (
+      !Object.keys(part).every(k => PART_FIELDS.has(k)) ||
+      typeof name !== 'string' ||
+      typeof value !== 'string' ||
+      (filename !== undefined && typeof filename !== 'string') ||
+      (type !== undefined && (typeof type !== 'string' || !isTextType(type)))
+    )
+      return null
+    leaves.push(name, filename ?? '', value)
+  }
+  return leaves
 }
 
 /**
- * The declared type of a prove transcript part head (after `--part `): `undefined` when untyped, `null` when the head
- * is not exactly `name=` then optional `filename=` and `type=`, each a JSON string, joined by `; `.
+ * A prove transcript part head (after `--part `) as its JSON-decoded fields, or `null` when the head is not exactly
+ * `name=` then optional `filename=` and `type=`, each a JSON string, joined by `; `.
  */
-function transcriptHeadType(head: string): string | undefined | null {
+function transcriptHead(
+  head: string,
+): { readonly name: string; readonly filename?: string; readonly type?: string } | null {
   const fields = new Map<string, unknown>()
   let at = 0
   for (const key of ['name', 'filename', 'type']) {
@@ -191,15 +235,22 @@ function transcriptHeadType(head: string): string | undefined | null {
     while (head[from] === '"' && end < head.length && head[end] !== '"')
       end += head[end] === '\\' ? 2 : 1
     if (head[from] !== '"' || end >= head.length) return null
-    fields.set(key, jsonReading(head.slice(from, end + 1)))
+    const value = jsonReading(head.slice(from, end + 1))
+    if (typeof value !== 'string') return null
+    fields.set(key, value)
     at = end + 1
     if (at < head.length && !head.startsWith('; ', at)) return null
     if (at < head.length) at += 2
   }
-  const type = fields.get('type')
-  if (at !== head.length || typeof fields.get('name') !== 'string') return null
-  if (fields.has('filename') && typeof fields.get('filename') !== 'string') return null
-  return type === undefined ? undefined : typeof type === 'string' ? type : null
+  const name = fields.get('name')
+  if (at !== head.length || typeof name !== 'string') return null
+  const filename = fields.get('filename') as string | undefined
+  const type = fields.get('type') as string | undefined
+  return {
+    name,
+    ...(filename === undefined ? {} : { filename }),
+    ...(type === undefined ? {} : { type }),
+  }
 }
 
 /**

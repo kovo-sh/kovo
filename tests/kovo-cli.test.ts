@@ -351,7 +351,12 @@ test('kovo up: pulls pinned kovo + kovo-worker, starts compose with pinned env, 
   })
   const r = await cli(['up', '--dir', home, '--port', String(fake.port), '--json'], { runner, homedir: dir })
   assert.equal(r.code, 0, r.stderr)
-  const out = JSON.parse(r.stdout)
+  const envelope = JSON.parse(r.stdout)
+  assert.equal(envelope.schemaVersion, 'kovo.agent/v1', 'kovo up --json success is one agent envelope')
+  assert.equal(envelope.command, 'up')
+  assert.equal(envelope.status, 'ok')
+  assert.equal(envelope.exitCode, 0)
+  const out = envelope.data
   assert.equal(out.tag, version.DEFAULT_IMAGE_TAG)
   assert.deepEqual(out.pulled, [version.DEFAULT_KOVO_IMAGE, version.DEFAULT_WORKER_IMAGE])
   assert.equal(out.healthy, true)
@@ -400,9 +405,10 @@ test('kovo up --tag pins both images to the tag (and the guard names it); presen
   assert.equal(refused.status, 'error')
   assert.match(refused.data.message, /--tag v9\.9\.9-rc\.1 overrides the pin/)
   assert.equal(refused.remediation[0].command, `kovo up --dir ${home} --pull --json`)
-  const pinFile = readFileSync(join(home, 'compose.kovo-cli.yml'), 'utf8')
-  assert.ok(pinFile.includes('image: "ghcr.io/kovo-sh/kovo:v9.9.9-rc.1"'))
-  assert.ok(pinFile.includes('KOVO_WORKER_IMAGE: "ghcr.io/kovo-sh/kovo-worker:v9.9.9-rc.1"'))
+  // The image labels are checked before anything starts: the refused image never reaches compose up or the pin file.
+  assert.match(refused.data.message, /^Kovo was not started: the server image ghcr\.io\/kovo-sh\/kovo:v9\.9\.9-rc\.1 is v9\.9\.9-rc\.1/)
+  assert.ok(!existsSync(join(home, 'compose.kovo-cli.yml')), 'no pin file names a refused image')
+  assert.ok(!calls.some(c => c.args[0] === 'compose' && c.args.includes('up')), 'a refused image is never started')
   assert.ok(!calls.some(c => c.args[0] === 'pull'))
   const inspected = calls.filter(c => c.args[0] === 'image').map(c => c.args.at(-1))
   assert.deepEqual(inspected, ['ghcr.io/kovo-sh/kovo:v9.9.9-rc.1', 'ghcr.io/kovo-sh/kovo-worker:v9.9.9-rc.1'])
@@ -693,7 +699,7 @@ test('rpc: server error text is redacted with the full CLI redactor before it re
   })
   const r = await cli(['runs', 'list', '--url', fake.url, '--token', TOKEN, '--dir', join(tempDir(t), 'home')])
   assert.equal(r.code, 1)
-  assert.match(r.stderr, /workspaceData: upstream 502: Authorization: \[redacted\]/)
+  assert.match(r.stderr, /^kovo: upstream 502: Authorization: \[redacted\]/m, 'no internal RPC-name prefix')
   for (const secret of [jwt, ghp, TOKEN, 'c2lnbmF0dXJlLXZhbHVl']) assert.ok(!r.stderr.includes(secret), `${secret.slice(0, 8)}… redacted`)
 })
 
@@ -796,11 +802,13 @@ test('kovo runs list / inspect / export over Web-RPC', async t => {
   assert.equal((await cli(['runs', 'export', RUN_ID, ...conn, '--format', 'pdf'])).code, 8)
 
   // Server-side errors surface as clean CliErrors with redacted secrets.
-  const failing = await fakeKovo(t, { runData: () => { throw new Error(`MODEL_REQUIRED token=${TOKEN}`) } })
+  const failing = await fakeKovo(t, {
+    runData: () => { throw new Error(`MODEL_REQUIRED: Configure an AI model provider token=${TOKEN}`) },
+  })
   const err = await cli(['runs', 'inspect', RUN_ID, '--url', failing.url, '--token', TOKEN, '--dir', join(dir, 'home')])
   assert.equal(err.code, 1)
-  assert.match(err.stderr, /runData: MODEL_REQUIRED/)
-  assert.match(err.stderr, /Configure an AI model/)
+  assert.match(err.stderr, /^kovo: Configure an AI model provider token=\[redacted\]/m, 'no runData: or MODEL_REQUIRED: prefix')
+  assert.match(err.stderr, /kovo setup --json --model-key/, 'MODEL_REQUIRED names the command setup offers')
   assert.ok(!err.stderr.includes(TOKEN))
 })
 

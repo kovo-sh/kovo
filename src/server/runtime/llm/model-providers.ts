@@ -12,6 +12,7 @@ import {
   providerRemoveInput,
   providerRotateKeyInput,
   providerSaveInput,
+  type ProviderKeyCheck,
   type ProviderKeyHealth,
   type ProviderProtocol,
   type PublicModelProvider,
@@ -390,6 +391,23 @@ function keyHealthOf(row: ModelProviderRow): ProviderKeyHealth {
   return { state: row.keyHealth, error: row.keyError ?? '', at: row.keyHealthAt ?? row.updatedAt }
 }
 
+function setProviderKeyHealth(
+  storage: Store,
+  providerId: string,
+  health: { state: 'ok' } | { state: 'rejected' | 'no_credit'; error: string },
+): void {
+  storage.modelProviderRows.setKeyHealth(
+    providerId,
+    health.state === 'ok'
+      ? { keyHealth: 'ok', keyError: null, keyHealthAt: Date.now() }
+      : {
+          keyHealth: health.state,
+          keyError: redact(health.error).slice(0, 300),
+          keyHealthAt: Date.now(),
+        },
+  )
+}
+
 /**
  * Record a key-level failure (HTTP 401/403 `auth` -> `rejected`, HTTP 402 `quota` -> `no_credit`) on the provider of
  * the failing model, so it shows once per provider. Other failure kinds are model health and stay on the profile.
@@ -400,15 +418,20 @@ export function recordProviderKeyFailure(
   kind: ProviderFailureCode | null,
   message: string,
 ): void {
-  const keyHealth = kind === 'auth' ? 'rejected' : kind === 'quota' ? 'no_credit' : null
-  if (keyHealth === null) return
   const profile = storage.modelProfileRows.find(profileId)
-  if (!profile) return
-  storage.modelProviderRows.setKeyHealth(profile.providerId, {
-    keyHealth,
-    keyError: redact(message).slice(0, 300),
-    keyHealthAt: Date.now(),
-  })
+  if (profile) recordProviderKeyFailureOn(storage, profile.providerId, kind, message)
+}
+
+/** `recordProviderKeyFailure` for a provider whose stored key failed (the model sheet's connection test). */
+export function recordProviderKeyFailureOn(
+  storage: Store,
+  providerId: string,
+  kind: ProviderFailureCode | null,
+  message: string,
+): void {
+  const state = kind === 'auth' ? 'rejected' : kind === 'quota' ? 'no_credit' : null
+  if (state === null || !storage.modelProviderRows.find(providerId)) return
+  setProviderKeyHealth(storage, providerId, { state, error: message })
 }
 
 /** A successful call through the model proves the provider key works again. */
@@ -417,11 +440,30 @@ export function recordProviderKeySuccess(storage: Store, profileId: string): voi
   if (!profile) return
   const provider = storage.modelProviderRows.find(profile.providerId)
   if (!provider || provider.keyHealth === 'ok') return
-  storage.modelProviderRows.setKeyHealth(provider.id, {
-    keyHealth: 'ok',
-    keyError: null,
-    keyHealthAt: Date.now(),
-  })
+  setProviderKeyHealth(storage, provider.id, { state: 'ok' })
+}
+
+/**
+ * Record the save-time key check (`provider-key-check.ts`) on the provider, only while it still holds the checked key
+ * file (`credentialId`). `unchecked` (network failure, non-key status) records nothing new.
+ */
+export function recordProviderKeyCheck(
+  storage: Store,
+  providerId: string,
+  credentialId: string,
+  check: ProviderKeyCheck,
+): void {
+  const provider = storage.modelProviderRows.find(providerId)
+  if (!provider || provider.credentialId !== credentialId) return
+  switch (check.kind) {
+    case 'unchecked':
+      return
+    case 'ok':
+      return setProviderKeyHealth(storage, providerId, { state: 'ok' })
+    case 'rejected':
+    case 'no_credit':
+      return setProviderKeyHealth(storage, providerId, { state: check.kind, error: check.error })
+  }
 }
 
 // --- Provider RPCs ----------------------------------------------------------------------------------------------

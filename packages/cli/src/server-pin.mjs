@@ -1,5 +1,6 @@
-// The server-image guard: the CLI and its server move together. After `kovo up` / `kovo upgrade` / setup's start step
-// recreate the stack, the running `kovo` container's OCI labels (set by .github/workflows/docker-publish.yml on every
+// The server-image guard: the CLI and its server move together. Before `kovo up` / `kovo upgrade` / setup's start step
+// recreate the stack, the pulled `kovo` image's OCI labels must name the pinned image (a refused image is never
+// started); after it, the running `kovo` container's OCI labels (set by .github/workflows/docker-publish.yml on every
 // main and release image) must name the image this CLI pins (`serverPin` in version.mjs); anything else stops with
 // both versions and the exact fix. A container whose labels cannot be read is a mismatch too (fail closed).
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION } from './agent-envelope.mjs'
@@ -17,7 +18,25 @@ const VERSION_LABEL = 'org.opencontainers.image.version'
  *   | { kind: 'unreadable', reason: string }} RunningServer what the running `kovo` container says it is
  * @typedef {{ kind: 'match', pin: ServerPin, running: Extract<RunningServer, { kind: 'labeled' }> }
  *   | { kind: 'mismatch', pin: ServerPin, running: RunningServer }} ServerCheck
+ * @typedef {{ kind: 'image', image: string } | { kind: 'container' }} CheckedSubject what the labels came from: the
+ *   pulled image before it starts (refused = never started), or the running container after `compose up`
  */
+
+/** Semver prerelease suffix (`-rc.1`): dot-separated alphanumeric identifiers. */
+const PRERELEASE_SUFFIX_RE = /^-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/
+
+/**
+ * A release pin accepts its own version label, or, for a final release, a prerelease of that same version: release.yml
+ * promotes a final version by re-tagging the smoked prerelease manifest by digest, so `v0.0.6` keeps the
+ * `v0.0.6-rc.1` label. The CLI release records no image revision or digest, so the version stem is the bound; the
+ * image itself is the one GHCR serves under the pinned tag. Never an unrelated version.
+ * @param {string} tag @param {string | null} label
+ */
+export function releaseVersionMatches(tag, label) {
+  if (label === null) return false
+  if (label === tag) return true
+  return !tag.includes('-') && label.startsWith(tag) && PRERELEASE_SUFFIX_RE.test(label.slice(tag.length))
+}
 
 /** @param {unknown} labels a container's `.Config.Labels` @returns {RunningServer} */
 export function runningFromLabels(labels) {
@@ -35,7 +54,7 @@ export function checkServer(pin, running) {
   let matches
   switch (pin.kind) {
     case 'release':
-      matches = running.version === pin.tag
+      matches = releaseVersionMatches(pin.tag, running.version)
       break
     case 'exact':
       matches = running.revision === pin.commit
@@ -98,15 +117,54 @@ export function serverFixCommand(dir) {
  * job keeps only the message).
  */
 export class ServerMismatchError extends CliError {
-  /** @param {Extract<ServerCheck, { kind: 'mismatch' }>} check @param {string[]} named @param {string} command */
-  constructor(check, named, command) {
+  /**
+   * @param {Extract<ServerCheck, { kind: 'mismatch' }>} check @param {CheckedSubject} subject
+   * @param {string[]} named @param {string} command
+   */
+  constructor(check, subject, named, command) {
     const cause = named.length
       ? ` ${named.join(' and ')} ${named.length > 1 ? 'override' : 'overrides'} the pin: drop it (unset KOVO_IMAGE / omit --tag), then run \`${command}\`.`
       : ` Run \`${command}\` to pull the pinned image and recreate the server.`
-    super(`The running Kovo server is ${describeRunning(check.running)}, but this CLI pins ${describePin(check.pin)}.${cause}`)
+    super(`${describeSubject(subject, check.running)}, but this CLI pins ${describePin(check.pin)}.${cause}`)
     this.check = check
+    this.subject = subject
     this.remediation = [{ code: 'server_image_mismatch', message: 'Run the server image this CLI pins', command }]
   }
+}
+
+/** @param {CheckedSubject} subject @param {RunningServer} running */
+function describeSubject(subject, running) {
+  switch (subject.kind) {
+    case 'image':
+      return `Kovo was not started: the server image ${subject.image} is ${describeRunning(running)}`
+    case 'container':
+      return `The running Kovo server is ${describeRunning(running)}`
+    default:
+      throw new Error(`unhandled checked subject: ${JSON.stringify(subject)}`)
+  }
+}
+
+/** Labels of a local image or container (`docker inspect`), or why they cannot be read. @returns {Promise<RunningServer>} */
+async function inspectLabels(ctx, config, ref, what) {
+  const res = await runStackDocker(ctx, config, ['inspect', '--format', '{{json .Config.Labels}}', '--type', what, ref])
+  if (res.code !== 0) return { kind: 'unreadable', reason: `docker inspect ${what} exited ${res.code}` }
+  try {
+    return runningFromLabels(JSON.parse(String(res.stdout ?? '')))
+  } catch {
+    return { kind: 'unreadable', reason: `unparseable docker inspect ${what} labels` }
+  }
+}
+
+/**
+ * Refuse a local (just pulled or already present) server image that is not the pinned one, BEFORE `compose up`
+ * starts it: a refused image is never started and the previous server, if any, keeps running.
+ * @param {object} ctx @param {{ tag: string, pin: ServerPin, kovoImage: string }} config @param {{ dir?: string }} flags
+ * @returns {Promise<Extract<ServerCheck, { kind: 'match' }>>}
+ */
+export async function assertImagePin(ctx, config, flags) {
+  const check = checkServer(config.pin, await inspectLabels(ctx, config, config.kovoImage, 'image'))
+  if (check.kind === 'match') return check
+  throw new ServerMismatchError(check, { kind: 'image', image: config.kovoImage }, overrides(ctx, config), serverFixCommand(flags.dir))
 }
 
 /** Read the running `kovo` container's image labels. @returns {Promise<RunningServer>} */
@@ -114,13 +172,7 @@ async function readRunningServer(ctx, config) {
   const ps = await compose(ctx, config, ['ps', '-q', 'kovo'])
   const id = String(ps.stdout ?? '').trim().split('\n').filter(Boolean).at(-1)
   if (ps.code !== 0 || !id) return { kind: 'unreadable', reason: 'no running kovo container' }
-  const res = await runStackDocker(ctx, config, ['inspect', '--format', '{{json .Config.Labels}}', id])
-  if (res.code !== 0) return { kind: 'unreadable', reason: `docker inspect exited ${res.code}` }
-  try {
-    return runningFromLabels(JSON.parse(String(res.stdout ?? '')))
-  } catch {
-    return { kind: 'unreadable', reason: 'unparseable docker inspect labels' }
-  }
+  return inspectLabels(ctx, config, id, 'container')
 }
 
 /**
@@ -131,7 +183,7 @@ async function readRunningServer(ctx, config) {
 export async function assertServerPin(ctx, config, flags) {
   const check = checkServer(config.pin, await readRunningServer(ctx, config))
   if (check.kind === 'match') return check
-  throw new ServerMismatchError(check, overrides(ctx, config), serverFixCommand(flags.dir))
+  throw new ServerMismatchError(check, { kind: 'container' }, overrides(ctx, config), serverFixCommand(flags.dir))
 }
 
 /**
@@ -154,7 +206,10 @@ export function serverMismatchEnvelope(command, error, durationMs) {
     command,
     status: 'error',
     exitCode: AGENT_EXIT_CODES.error,
-    data: { message: error.message, server: { pinned: error.check.pin, running: error.check.running } },
+    data: {
+      message: error.message,
+      server: { pinned: error.check.pin, running: error.check.running, checked: error.subject },
+    },
     warnings: [],
     remediation: error.remediation,
     telemetry: { durationMs, runId: null },

@@ -310,6 +310,12 @@ export type ProviderKeyHealth =
   | { readonly state: 'ok' }
   | { readonly state: 'rejected' | 'no_credit'; readonly error: string; readonly at: number }
 
+/** Result of checking a key when a provider is saved or rotated; `unchecked` (network failure) proves nothing. */
+export type ProviderKeyCheck =
+  | { readonly kind: 'ok' }
+  | { readonly kind: 'rejected' | 'no_credit'; readonly error: string }
+  | { readonly kind: 'unchecked'; readonly reason: string }
+
 export interface PublicModelProvider {
   id: string
   name: string
