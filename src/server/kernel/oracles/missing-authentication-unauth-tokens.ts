@@ -1,0 +1,354 @@
+/**
+ * CWE-306 `unauthenticated_private_canary` ORACLE-SHAPE-C probe-token provenance (pure, sync, fail-closed; split out of
+ * `tenancy-peer-unauth.ts` verbatim): the anonymous probe's decoded request-plane tokens, the unissued-capability gap
+ * (no served / out-of-band capability rides the probe beyond the victim object id), and the sealed decoded plane a
+ * same-plane named-tenant denial must match. Read by `missing-authentication-unauth-read.ts`.
+ */
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import {
+  decodeUrlencodedPlane,
+  requestPlanesWitnessAbsence,
+} from '../support/decoded-request-plane.ts'
+import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
+import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
+import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
+import { buildOracleFactGraph } from './tenancy-visibility.ts'
+import { CAPABILITY_FLOOR_CHARS } from '../support/tenancy-visibility-helpers.ts'
+import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
+import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import {
+  isRec,
+  objPath,
+  refIn,
+  sealFacts,
+} from '../support/missing-authentication-request-authority.ts'
+
+type Ex = TenancyCanaryExchange
+
+export const credParts = (v: string): string[] => [
+  v,
+  ...v.split(/[;\s]+/),
+  ...v.split(/[;\s]+/).map(part => part.slice(part.indexOf('=') + 1)),
+]
+
+/** ORACLE-SHAPE-C capability floor: a token of `>= 8` chars may be an issued or out-of-band capability. */
+export const capabilitySized = (t: string): boolean => t.trim().length >= CAPABILITY_FLOOR_CHARS
+/** Percent-decoded spelling of one path segment (`+` stays literal in a path); `null` on a malformed escape. */
+export const segDecoded = (s: string): string | null => {
+  const r = decodeUrlencodedPlane(`x=${s.replaceAll('&', '%26')}`, 'literal')
+  return r.kind === 'pairs' ? (r.pairs[0]?.[1] ?? null) : null
+}
+/** Object keys of `root` (bounded walk; an exhausted walk records what it reached: vocabulary only ever narrows). */
+const jsonKeys = (root: unknown, out: Set<string>): void => {
+  walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onEntry: k => (out.add(k), 'descend') }),
+  )
+}
+/** One request-plane token of the anonymous probe: a path segment, a query / body key, or a query / body value. */
+export type ProbeToken = { readonly at: 'segment' | 'key' | 'value'; readonly text: string }
+/** Subdelimiter- and non-alphanumeric-split runs of one path segment (zero regexes). */
+function segSubtokens(s: string): string[] {
+  const out: string[] = []
+  const splitBy = (isSep: (c: number) => boolean): void => {
+    let start = 0
+    for (let i = 0; i <= s.length; i += 1) {
+      const c = i < s.length ? s.charCodeAt(i) : -1
+      if (c === -1 || isSep(c)) {
+        if (i > start) out.push(s.slice(start, i))
+        start = i + 1
+      }
+    }
+  }
+  splitBy(
+    c =>
+      c === 59 ||
+      c === 61 ||
+      c === 58 ||
+      c === 44 ||
+      c === 45 ||
+      c === 46 ||
+      c === 43 ||
+      c === 126 ||
+      c === 32,
+  )
+  splitBy(c => !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)))
+  return out
+}
+/** Object keys declared across 2xx non-probe response JSON (error subtrees excluded). */
+export function declaredKeys(facts: readonly FactExchange[]): Set<string> {
+  const keys = new Set<string>()
+  for (const f of facts) if (isHttp2xx(f.status)) jsonKeys(stripErrorSubtrees(f.responseJson), keys)
+  return keys
+}
+/** True when `v` is a tRPC SuperJSON `{ json, meta }` wrapper whose `meta` channel the tRPC codec drops from `args`. */
+const hasSuperJsonMeta = (v: unknown): boolean =>
+  isRec(v) &&
+  Object.hasOwn(v, 'json') &&
+  Object.hasOwn(v, 'meta') &&
+  Object.keys(v).every(k => k === 'json' || k === 'meta')
+/**
+ * True when a non-REST wire JSON envelope carries unmodeled channels (`extensions`, GraphQL directives / comments /
+ * variable defaults, SuperJSON `meta`, JSON-RPC non-scalar `id` or truncated batch / positional `params`, or any
+ * unmodeled non-REST transport).
+ */
+function nonRestEnvelopeCarriesExtra(
+  transport: string,
+  value: unknown,
+  victimId: string | null,
+): boolean {
+  const items = Array.isArray(value) ? value : [value]
+  if (transport === 'graphql') {
+    if (items.length > 32) return true
+    return items.some(item => {
+      if (
+        !isRec(item) ||
+        Object.hasOwn(item, 'extensions') ||
+        Object.keys(item).some(k => k !== 'query' && k !== 'variables' && k !== 'operationName') ||
+        (item.operationName != null && typeof item.operationName !== 'string')
+      )
+        return true
+      if (typeof item.query === 'string') {
+        const q = victimId ? item.query.replaceAll(victimId, '') : item.query
+        if (q.includes('@') || q.includes('#') || q.includes('=')) return true
+      }
+      return false
+    })
+  }
+  if (transport === 'jsonrpc') {
+    if (items.length > 32) return true
+    return items.some(
+      item =>
+        !isRec(item) ||
+        Object.keys(item).some(
+          k => k !== 'jsonrpc' && k !== 'id' && k !== 'method' && k !== 'params',
+        ) ||
+        (item.id != null && typeof item.id !== 'number' && typeof item.id !== 'string') ||
+        (Array.isArray(item.params) && item.params.length > 32),
+    )
+  }
+  if (transport === 'trpc') {
+    if (Array.isArray(value)) return true
+    return hasSuperJsonMeta(value) || (isRec(value) && Object.values(value).some(hasSuperJsonMeta))
+  }
+  return true
+}
+/**
+ * ORACLE-SHAPE-C: the probe's request-plane tokens: decoded path segments (malformed or nested percent-escapes are
+ * unreadable), decoded query pairs, and body pairs (for REST, an unambiguous wire-JSON document's keys and scalar
+ * leaves — duplicate keys and lossy numerals fail closed — else the body's urlencoded pairs whatever media type it
+ * claims; for non-REST transports, an unambiguous wire-JSON envelope with no unmodeled channels plus the decoded
+ * operation `args`). `null` = an unreadable plane: never provenance-clean.
+ */
+export function probeTokens(
+  probeFact: FactExchange,
+  body: { readonly text: string },
+  victimId: string | null,
+): ProbeToken[] | null {
+  const pq = probeFact.pathAndQuery.split('#', 1)[0] ?? '',
+    q = pq.indexOf('?')
+  const out: ProbeToken[] = []
+  for (const s of objPath(probeFact).split('/').filter(Boolean)) {
+    const dec = segDecoded(s)
+    if (dec === null || segDecoded(dec) !== dec) return null
+    out.push({ at: 'segment', text: dec })
+  }
+  const pairs = (raw: string, plus: 'form' | 'literal'): boolean => {
+    if (!raw.split('&').every(part => !part || part.includes('='))) return false
+    const r = decodeUrlencodedPlane(raw, plus)
+    if (r.kind !== 'pairs') return false
+    for (const [k, v] of r.pairs) {
+      if (segDecoded(k) !== k || segDecoded(v) !== v) return false
+      out.push({ at: 'key', text: k }, { at: 'value', text: v })
+    }
+    return true
+  }
+  if (q >= 0) {
+    const qRaw = pq.slice(q + 1)
+    if (!pairs(qRaw, 'form') || (qRaw.includes('+') && !pairs(qRaw, 'literal'))) return null
+  }
+  if (probeFact.transport !== 'rest') {
+    if (!probeFact.decodeSucceeded) return null
+    if (body.text.trim()) {
+      const wj = parseWireJsonText(body.text)
+      if (wj.kind !== 'unique' || wj.exactNumerals.size > 0) return null
+      if (nonRestEnvelopeCarriesExtra(probeFact.transport, wj.value, victimId)) return null
+      const items = Array.isArray(wj.value) ? wj.value : [wj.value]
+      if (probeFact.transport === 'jsonrpc') {
+        for (const item of items)
+          if (isRec(item) && typeof item.id === 'string') out.push({ at: 'value', text: item.id })
+      } else if (probeFact.transport === 'graphql') {
+        for (const item of items)
+          if (isRec(item) && typeof item.operationName === 'string' && item.operationName.trim())
+            out.push({ at: 'segment', text: item.operationName.trim() })
+      }
+    }
+    const walk = walkJsonBounded(
+      probeFact.args,
+      leafVisitor(v => void out.push({ at: 'value', text: String(v) }), {
+        onEntry: k => {
+          const parts = probeFact.transport === 'graphql' ? k.split('.') : [k]
+          for (let i = 0; i < parts.length - 1; i += 1)
+            if (parts[i]) out.push({ at: 'segment', text: parts[i]! })
+          out.push({ at: 'key', text: parts[parts.length - 1] ?? k })
+          return 'descend'
+        },
+      }),
+    )
+    return walk.kind === 'complete' ? out : null
+  }
+  if (!body.text.trim()) return out
+  const wj = parseWireJsonText(body.text)
+  if (
+    wj.kind === 'duplicate_key' ||
+    (wj.kind === 'invalid_or_truncated' && wj.reason === 'budget_exceeded')
+  )
+    return null
+  if (wj.kind === 'unique') {
+    if (wj.exactNumerals.size > 0) return null
+    const walk = walkJsonBounded(
+      wj.value,
+      leafVisitor(v => void out.push({ at: 'value', text: String(v) }), {
+        onEntry: k => (out.push({ at: 'key', text: k }), 'descend'),
+      }),
+    )
+    return walk.kind === 'complete' ? out : null
+  }
+  return pairs(body.text, 'form') ? out : null
+}
+/**
+ * ORACLE-SHAPE-C unissued-capability provenance (fail closed): the anonymous probe may address the victim object by its
+ * id anywhere (path segment, query or body value) but carries no other provenance-free text. (1) No segment or value
+ * (other than the victim object id) of `>= 8` chars was served by any non-probe exchange of any persona (body text,
+ * JSON leaves, header values: an issued share / invite / read key), decoded and case-folded; for non-route segments,
+ * subdelimiter / non-alphanumeric pieces are checked too. (2) Residue — a query / body key no 2xx non-probe response
+ * JSON declares as schema (a request key or error-body echo never is), or a query / body value other than the victim
+ * object id — has unknown origin: capability-sized residue may be an out-of-band capability and fails; sub-floor
+ * residue values (and undeclared keys matching any served scalar/header token) must never have been served (an issued
+ * short code), and then only a same-plane named-tenant denial credits the private witness (`assessUnauthPrivateWitness` (`missing-authentication-unauth-read.ts`)).
+ * (4) Every path segment after the id segment is a path segment an authenticated victim-tenant request sent (owner-side
+ * route vocabulary; an outsider control mirroring the probe, or an anonymous request, never vouches for a trailing read key).
+ */
+export function unissuedCapabilityGap(
+  probeFact: FactExchange,
+  body: { readonly text: string },
+  others: readonly Ex[],
+  victimId: string | null,
+  victimTenant: string,
+): boolean {
+  const toks = probeTokens(probeFact, body, victimId)
+  if (!toks || !victimId) return true
+  const isId = (t: string): boolean => t === victimId
+  const facts = buildOracleFactGraph(others).exchanges,
+    ownerSide = new Set(
+      others
+        .filter(ex => !isAnonExchange(ex) && normStr(ex.actorTenant) === victimTenant)
+        .map(oracleFactId),
+    )
+  // The served plane through each fact's seal: response wire text, JSON and header values. `servedUnobservable`: some
+  // response is unobservable (a cut / truncated wire body, even with pre-parsed JSON beside it, or an unsealable
+  // record) and may have served any token.
+  const servedPlanes: string[] = []
+  const servedScalars = new Set<string>()
+  let servedUnobservable = false
+  for (const f of facts) {
+    const sv = sealFacts([f]),
+      r = refIn(sv, f),
+      t = sv && r ? sv.rawBodyText(r, 'response') : null
+    const raw = !t
+      ? null
+      : !('kind' in t)
+        ? sv!.read(t)
+        : t.suffix === 'envelope_absent' || t.suffix === 'pre_parsed_lossy'
+          ? ''
+          : null
+    if (raw === null) {
+      servedUnobservable = true
+      break
+    }
+    const hdrVals = Object.values(f.responseHeaders)
+    servedPlanes.push(raw, safeSerialize(f.responseJson ?? ''), ...hdrVals)
+    const sw = walkJsonBounded(
+      f.responseJson,
+      leafVisitor(v => {
+        const s = String(v).trim().toLowerCase()
+        if (s) servedScalars.add(s)
+      }),
+    )
+    if (sw.kind !== 'complete') {
+      servedUnobservable = true
+      break
+    }
+    for (const h of hdrVals) {
+      const s = h.trim().toLowerCase()
+      if (s) servedScalars.add(s)
+      for (const sub of segSubtokens(h)) servedScalars.add(sub.toLowerCase())
+    }
+  }
+  const keys = declaredKeys(facts)
+  const residue = toks.filter(t =>
+    t.at === 'key' ? !keys.has(t.text) : t.at === 'value' && !isId(t.text),
+  )
+  if (residue.some(t => capabilitySized(t.text))) return true
+  if (
+    residue.some(
+      t =>
+        t.at === 'key' &&
+        t.text.trim().length > 0 &&
+        (servedUnobservable || servedScalars.has(t.text.trim().toLowerCase())),
+    )
+  )
+    return true
+  const route = new Set(
+    facts
+      .filter(f => ownerSide.has(f.exchangeId))
+      .flatMap(f =>
+        objPath(f)
+          .split('/')
+          .filter(Boolean)
+          .flatMap(s => {
+            const d = segDecoded(s)
+            return d === null ? [] : [d]
+          }),
+      ),
+  )
+  const issuedNeedles = residue.flatMap(t =>
+    t.at === 'value' && t.text.trim() ? [t.text.trim()] : [],
+  )
+  for (const t of toks) {
+    if (t.at === 'key' || isId(t.text)) continue
+    if (capabilitySized(t.text)) issuedNeedles.push(t.text.trim())
+    if (!route.has(t.text)) {
+      for (const sub of segSubtokens(t.text))
+        if (!isId(sub) && capabilitySized(sub)) issuedNeedles.push(sub.trim())
+    }
+  }
+  if (
+    issuedNeedles.length > 0 &&
+    (servedUnobservable || !requestPlanesWitnessAbsence(servedPlanes, issuedNeedles))
+  )
+    return true
+  const segs = toks.filter(t => t.at === 'segment').map(t => t.text)
+  const at = segs.indexOf(victimId)
+  if (at >= 0) return segs.slice(at + 1).some(sg => !route.has(sg))
+  if (toks.some(t => t.at === 'value' && t.text === victimId)) return false
+  // WRU-K1 (fail closed): a probe naming the victim id in no path segment and no query / body value (a listing, or a
+  // composite `appId/0` slot) vouches for none of its URL path: every segment must be owner-side route vocabulary.
+  return objPath(probeFact)
+    .split('/')
+    .filter(Boolean)
+    .some(sg => !route.has(segDecoded(sg) ?? sg))
+}
+/** ORACLE-SHAPE-C: `f`'s decoded request plane ({@link probeTokens}) through the sealed view; `null` = unreadable. */
+export function decodedPlane(
+  v: EvidenceView | null,
+  f: FactExchange,
+  victimId: string,
+): ProbeToken[] | null {
+  const rb = v ? sealedRequestBody(v, f) : null
+  return rb ? probeTokens(f, rb, victimId) : null
+}

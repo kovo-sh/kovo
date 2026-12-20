@@ -47,7 +47,8 @@ const LOSSY_TO_EMPTY_FOLD_ALLOWLIST: Counts = {
   // Follow-up: out-of-lease tenancy / RLS oracles with the same `rawBodyText(.., 'response')` fold.
   'src/server/kernel/oracles/field-scope-rls.ts::sealedResponseText': 1,
   'src/server/kernel/oracles/tenancy-control-audience.ts::sealedResponseText': 1,
-  'src/server/kernel/oracles/tenancy-peer-unauth.ts::unissuedCapabilityGap': 1,
+  // WRU Gap 1: moved verbatim out of the tenancy-peer-unauth.ts live shim.
+  'src/server/kernel/oracles/missing-authentication-unauth-tokens.ts::unissuedCapabilityGap': 1,
   // C95-S4: moved verbatim out of the tenancy-secondary-fk.ts live shim.
   'src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts::responseCanaryPresence': 1,
   // `responseJson` is read first, so the lossy arm is unreachable here; `''` is its documented "no state" sentinel.

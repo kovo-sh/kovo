@@ -178,6 +178,8 @@
     "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
     "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts",
     "src/server/kernel/oracles/intra-tenant-rbac.ts",
+    "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+    "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
     "src/server/kernel/oracles/oob-custody.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
     "src/server/kernel/oracles/protocol-state-jwt.ts",
@@ -210,6 +212,7 @@
     "src/server/kernel/oracles/tenancy-location-id.ts",
     "src/server/kernel/oracles/tenancy-peer-binding.ts",
     "src/server/kernel/oracles/tenancy-peer-denial-witness.ts",
+    "src/server/kernel/oracles/tenancy-peer-isolation.ts",
     "src/server/kernel/oracles/tenancy-peer-midtier.ts",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts",
     "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
@@ -321,6 +324,7 @@
     "src/server/kernel/support/missing-authentication-binary-upload.ts",
     "src/server/kernel/support/missing-authentication-cookie-plane.ts",
     "src/server/kernel/support/missing-authentication-lifecycle.ts",
+    "src/server/kernel/support/missing-authentication-request-authority.ts",
     "src/server/kernel/support/object-address-planes.ts",
     "src/server/kernel/support/object-address.ts",
     "src/server/kernel/support/object-binding-audience.ts",
@@ -3346,6 +3350,30 @@
       ]
     },
     {
+      "file": "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessUnauthClaim",
+        "assessUnauthPrivateWitness"
+      ],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/oracles/oob-custody.ts",
       "reasons": [
         "call_graph_reachable",
@@ -3692,6 +3720,21 @@
       ]
     },
     {
+      "file": "src/server/kernel/oracles/tenancy-peer-isolation.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessPeerIsolation",
+        "assessPeerTier"
+      ],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
       "file": "src/server/kernel/oracles/tenancy-peer-midtier.ts",
       "reasons": [
         "call_graph_reachable",
@@ -3707,7 +3750,6 @@
     {
       "file": "src/server/kernel/oracles/tenancy-peer-unauth.ts",
       "reasons": [
-        "call_graph_reachable",
         "export_signature"
       ],
       "matchedExports": [
@@ -3716,10 +3758,7 @@
         "assessUnauthClaim",
         "assessUnauthPrivateWitness"
       ],
-      "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
-      ]
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/oracles/tenancy-prior-grant-nonrest.ts",
@@ -5290,6 +5329,17 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/support/missing-authentication-request-authority.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
     },
     {
       "file": "src/server/kernel/support/object-address-planes.ts",
