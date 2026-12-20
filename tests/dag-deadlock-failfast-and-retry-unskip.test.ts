@@ -7,7 +7,14 @@
  *      started satisfies its dependents (DAG_PREREQ_SATISFIED_BY_RETRY): the skipped dependents run;
  *   3. a reverted landing never satisfies them, nor reads as landed to `branchLandedOnMainline`: git's
  *      `This reverts commit <merge-sha>` or the merge train's red-revert `Revert-of: <pre>..<merge>` (landed as
- *      `Merge agents/revert-<M8>`) on any trusted mainline ref; a reapplied landing and an unrelated revert stay landed.
+ *      `Merge agents/revert-<M8>`) on any trusted mainline ref; a reapplied landing and an unrelated revert stay landed;
+ *   4. the one landed-on-main predicate (`landedOnMain`) agrees (QA 558fcd95b proof, agents/bh-proof-558fcd95b-2);
+ *   5. a PARTIAL full-sha `Revert-of: <merge>` revert (gate repair / P0 fix-forward undoing a subset of the files)
+ *      keeps the landing landed and its milestone reaches SIGNOFF_DUE (dispatch settle in-process,
+ *      `pending-signoffs.mts overdue --check-git` as a real process); the same trailer undoing every file vetoes it;
+ *   6. the revert scan costs O(N + M) git reads for N tickets against M revert commits, never N x M (the 2026-12-20
+ *      merge-train consumer hang): one revert-history read per main head, 40 tickets below 40x one ticket, a warm
+ *      pass rereading no revert commit, and one shared GitRun per repo (counting GitRun; structural invariants only).
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -15,12 +22,24 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { waitForQueuePreconditions } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
 import {
   branchLandedOnMainline,
   retryStreamLandedOnMainline,
 } from '../scripts/lib/kovo-dispatch-dag-landed.mts'
-import { revertOfTrailer } from '../scripts/lib/merge-train-red-revert-record.mts'
+import {
+  REVERT_OF_TRAILER_KEY,
+  revertOfTrailer,
+} from '../scripts/lib/merge-train-red-revert-record.mts'
+import {
+  type GitRun,
+  type LandedOnMain,
+  landedOnMain,
+  spawnGitRun,
+} from '../scripts/lib/landed-on-main.mts'
+import { createDispatchSignoffs } from '../scripts/lib/kovo-dispatch-signoff.mts'
+import { loadPendingSignoffs } from '../scripts/pending-signoffs.mts'
 import { nodeReadiness } from '../scripts/lib/kovo-dispatch-dag-order.mts'
 
 type RunDag = (
@@ -403,5 +422,279 @@ describe('branchLandedOnMainline is revert-aware (ancestry alone is not a landin
       kind: 'not_landed',
       reason: 'reverted_on_mainline',
     })
+  })
+})
+
+describe('landedOnMain is revert-aware (agrees with branchLandedOnMainline)', () => {
+  const probes = (dir: string, branch: string, baseSha: string) => {
+    const tip = git(dir, 'rev-parse', `refs/heads/${branch}`)
+    const v = landedOnMain(
+      {
+        branch,
+        tipRefs: [`refs/heads/${branch}`],
+        mainRefs: ['refs/heads/main'],
+        landingRecords: [],
+        witnessedTip: null,
+        freshness: { kind: 'exact-tip', tip },
+      },
+      spawnGitRun(dir),
+    )
+    return { v, tip, dag: branchLandedOnMainline({ repoRoot: dir, branch, baseSha }) }
+  }
+  const reverted = { kind: 'not_landed', reason: 'reverted_on_mainline' }
+
+  it('clean twin: a merged, un-reverted branch is landed via merge on both probes', () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    mergeShaOnMain(dir, 'agents/lom-a')
+    const { v, dag } = probes(dir, 'agents/lom-a', baseSha)
+    assert.equal(v.kind === 'landed' && v.via, 'merge')
+    assert.equal(dag.kind, 'landed')
+  })
+
+  it("git revert of the merge ('This reverts commit') is not a landing", () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    revert(dir, mergeShaOnMain(dir, 'agents/lom-b'))
+    const { v, tip, dag } = probes(dir, 'agents/lom-b', baseSha)
+    assert.deepEqual(v, { kind: 'pending', tip, reason: 'reverted_on_mainline' })
+    assert.deepEqual(dag, reverted)
+  })
+
+  it("merge-train red revert ('Revert-of: <pre>..<post>') is not a landing", () => {
+    const dir = revertRepo()
+    const pre = git(dir, 'rev-parse', 'HEAD')
+    landRedRevert(dir, pre, mergeShaOnMain(dir, 'agents/lom-c'))
+    const { v, tip, dag } = probes(dir, 'agents/lom-c', pre)
+    assert.deepEqual(v, { kind: 'pending', tip, reason: 'reverted_on_mainline' })
+    assert.deepEqual(dag, reverted)
+  })
+})
+
+describe('a partial Revert-of: revert keeps the landing landed (QA 558fcd95b defect 2)', () => {
+  const LEDGER_CLI = fileURLToPath(new URL('../scripts/pending-signoffs.mts', import.meta.url))
+  const STREAM = 'partial-x'
+  const BRANCH = `agents/${STREAM}`
+
+  /** A two-file landing merged --no-ff onto main; `revertFiles` lands a full-sha fix-forward on main + origin/main. */
+  function landedRepo() {
+    const dir = revertRepo()
+    const base = git(dir, 'rev-parse', 'HEAD')
+    git(dir, 'checkout', '-q', '-b', BRANCH)
+    writeFileSync(join(dir, 'one.txt'), 'one\n')
+    writeFileSync(join(dir, 'two.txt'), 'two\n')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-q', '-m', 'work')
+    const tip = git(dir, 'rev-parse', 'HEAD')
+    git(dir, 'checkout', '-q', 'main')
+    const merge = mergeShaOnMainOf(dir, BRANCH)
+    const ledger = join(dir, '.ledger', 'pending-signoffs.jsonl')
+    const env = { PATH: process.env.PATH ?? '', HOME: dir, KOVO_PENDING_SIGNOFFS_PATH: ledger }
+    const revertFiles = (...files: string[]) => {
+      git(dir, 'rm', '-q', ...files)
+      git(dir, 'commit', '-q', '-m', `fix-forward\n\n${REVERT_OF_TRAILER_KEY} ${merge}`)
+      git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    }
+    return { dir, base, tip, env, revertFiles }
+  }
+  type Landed = ReturnType<typeof landedRepo>
+
+  /** `git merge --no-ff` of an existing branch, returning the merge sha. */
+  function mergeShaOnMainOf(dir: string, branch: string) {
+    git(dir, 'merge', '-q', '--no-ff', '-m', `Merge ${branch} (merge batch)`, branch)
+    return git(dir, 'rev-parse', 'HEAD')
+  }
+
+  const probes = (r: Landed) => ({
+    v: landedOnMain(
+      {
+        branch: BRANCH,
+        tipRefs: [`refs/heads/${BRANCH}`],
+        mainRefs: ['refs/heads/main', 'refs/remotes/origin/main'],
+        landingRecords: [],
+        witnessedTip: null,
+        freshness: { kind: 'exact-tip', tip: r.tip },
+      },
+      spawnGitRun(r.dir),
+    ),
+    dag: branchLandedOnMainline({ repoRoot: r.dir, branch: BRANCH, baseSha: r.base }),
+  })
+
+  /** Dispatch launch + settle of one implement job's milestone: the ledger row status and the say lines. */
+  function settle(r: Landed) {
+    const lines: string[] = []
+    const job = { stream: STREAM, mode: 'implement', originRoom: 'room-p', milestoneId: 'm' }
+    const s = createDispatchSignoffs([job], { env: r.env, say: l => lines.push(l) })
+    s.launch({ runId: 'run-1', baseSha: r.base })
+    s.settle({ repoRoot: r.dir })
+    return { status: loadPendingSignoffs(r.env.KOVO_PENDING_SIGNOFFS_PATH)[0]?.status, lines }
+  }
+
+  /** `pending-signoffs.mts <args>` as a real process. */
+  const ledgerCli = (r: Landed, ...args: string[]) =>
+    execFileSync(process.execPath, [LEDGER_CLI, ...args], { env: r.env, encoding: 'utf8' })
+
+  it('single-file fix-forward: landed on every probe, milestone reaches SIGNOFF_DUE', () => {
+    const r = landedRepo()
+    r.revertFiles('one.txt')
+    const { v, dag } = probes(r)
+    assert.equal(v.kind === 'landed' && v.via, 'merge', JSON.stringify(v))
+    assert.equal(dag.kind, 'landed', JSON.stringify(dag))
+    const s = settle(r)
+    assert.equal(s.status, 'SIGNOFF_DUE', s.lines.join('\n'))
+    assert.ok(s.lines.some(l => l.includes('SIGNOFF_DUE room=room-p milestone=m')))
+  })
+
+  it('overdue --check-git (real process) surfaces the partially reverted milestone', () => {
+    const r = landedRepo()
+    r.revertFiles('two.txt')
+    ledgerCli(
+      r,
+      'register',
+      '--room',
+      'room-p',
+      '--milestone',
+      'm',
+      '--branches',
+      BRANCH,
+      '--base',
+      r.base,
+    )
+    assert.match(
+      ledgerCli(r, 'overdue', '--check-git', '--repo', r.dir),
+      /^OVERDUE reason=branches_landed open {2}room=room-p {2}milestone=m/,
+    )
+  })
+
+  it('twin: the same trailer on a revert of every file vetoes the landing on every probe', () => {
+    const r = landedRepo()
+    r.revertFiles('one.txt', 'two.txt')
+    const { v, dag } = probes(r)
+    assert.deepEqual(v, { kind: 'pending', tip: r.tip, reason: 'reverted_on_mainline' })
+    assert.deepEqual(dag, { kind: 'not_landed', reason: 'reverted_on_mainline' })
+    const s = settle(r)
+    assert.equal(s.status, 'open')
+    assert.ok(
+      s.lines.some(l => l.includes(`SIGNOFF_PENDING room=room-p milestone=m unlanded=${BRANCH}`)),
+    )
+    assert.equal(ledgerCli(r, 'overdue', '--check-git', '--repo', r.dir), 'no overdue sign-offs\n')
+  })
+})
+
+// 6. landedOnMain revert scan cost: O(N + M) git reads for N tickets against M revert commits, never N x M.
+const TICKETS = 40
+const REVERTS = 30
+
+interface Ticket {
+  readonly branch: string
+  readonly sha: string
+}
+
+/** `TICKETS` merge-train landings, then `REVERTS` reverted unrelated commits, then a revert of ticket 0's merge. */
+function scanCostRepo(): { dir: string; tickets: Ticket[] } {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-landed-scan-cost-')))
+  roots.push(dir)
+  git(dir, 'init', '-q', '-b', 'main')
+  writeFileSync(join(dir, 'a.txt'), 'a\n')
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-q', '-m', 'init')
+  const tickets: Ticket[] = []
+  const merges: string[] = []
+  for (let i = 0; i < TICKETS; i++) {
+    const branch = `agents/t${i}`
+    git(dir, 'checkout', '-q', '-b', branch, 'main')
+    writeFileSync(join(dir, `t${i}.txt`), `${i}\n`)
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-q', '-m', `t${i}`)
+    tickets.push({ branch, sha: git(dir, 'rev-parse', 'HEAD') })
+    git(dir, 'checkout', '-q', 'main')
+    git(dir, 'merge', '-q', '--no-ff', '-m', `Merge ${branch} (merge batch)`, branch)
+    merges.push(git(dir, 'rev-parse', 'HEAD'))
+  }
+  for (let i = 0; i < REVERTS; i++) {
+    writeFileSync(join(dir, `u${i}.txt`), `${i}\n`)
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-q', '-m', `unrelated ${i}`)
+    git(dir, 'revert', '--no-edit', 'HEAD')
+  }
+  git(dir, 'revert', '--no-edit', '-m', '1', merges[0]!)
+  return { dir, tickets }
+}
+
+/** A GitRun that counts its calls (and the revert-history reads among them). */
+function counting(run: GitRun) {
+  const calls: string[][] = []
+  const counted: GitRun = args => {
+    calls.push(args)
+    return run(args)
+  }
+  const historyReads = () =>
+    calls.filter(a => a[0] === 'log' && a.some(x => x.startsWith('--grep='))).length
+  return { counted, calls, historyReads }
+}
+
+/** The orphan sweep's query (merge-train-orphan-lock landedChangedFiles): the train witnessed the ticket sha. */
+const judgeTicket = (t: Ticket, run: GitRun): LandedOnMain =>
+  landedOnMain(
+    {
+      branch: t.branch,
+      tipRefs: [`refs/heads/${t.branch}`],
+      mainRefs: ['refs/heads/main'],
+      landingRecords: [],
+      witnessedTip: t.sha,
+      freshness: { kind: 'exact-tip', tip: t.sha },
+    },
+    run,
+  )
+
+describe('landedOnMain revert scan cost is linear in tickets + revert commits', () => {
+  const { dir, tickets } = scanCostRepo()
+  const base = spawnGitRun(dir)
+
+  it('one history read per main head; 40 tickets cost far below 40x one ticket', () => {
+    const one = counting(base)
+    judgeTicket(tickets[TICKETS - 1]!, one.counted)
+    const all = counting(base)
+    const verdicts = tickets.map(t => judgeTicket(t, all.counted))
+
+    assert.equal(one.historyReads(), 1)
+    assert.equal(all.historyReads(), 1, 'no ticket walks the history on its own')
+    assert.ok(
+      all.calls.length < TICKETS * one.calls.length,
+      `${TICKETS} tickets: ${all.calls.length} calls vs 1 ticket: ${one.calls.length}`,
+    )
+    const perExtraTicket = (all.calls.length - one.calls.length) / (TICKETS - 1)
+    assert.ok(
+      perExtraTicket < REVERTS,
+      `each extra ticket costs ${perExtraTicket} calls, not one per revert commit (${REVERTS})`,
+    )
+
+    assert.deepEqual(verdicts[0], {
+      kind: 'pending',
+      tip: tickets[0]!.sha,
+      reason: 'reverted_on_mainline',
+    })
+    for (const v of verdicts.slice(1)) assert.equal(v.kind === 'landed' && v.via, 'merge')
+  })
+
+  it('a warm pass on the same head rereads no history and no revert commit', () => {
+    const warm = counting(base)
+    for (const t of tickets) judgeTicket(t, warm.counted)
+    const reverts = new Set(
+      git(dir, 'log', '--format=%H', '--grep=This reverts commit ', 'main').split('\n'),
+    )
+    const cold = warm.calls.length
+    for (const t of tickets) judgeTicket(t, warm.counted)
+    const second = warm.calls.slice(cold)
+    assert.equal(warm.historyReads(), 1, 'the second pass reread no history')
+    // `merge-base --is-ancestor <tip> <main chain commit>` is the landing-commit search along main's first-parent
+    // chain (which holds revert commits); every other read naming a revert commit belongs to the per-head index.
+    const revertReads = second.filter(a => a[0] !== 'merge-base' && a.some(x => reverts.has(x)))
+    assert.deepEqual(revertReads, [], 'revert commits are read once per head, never per ticket')
+  })
+
+  it('every caller of one repo shares the same GitRun (per-ticket spawnGitRun callers share the index)', () => {
+    assert.equal(spawnGitRun(dir), base)
+    assert.equal(spawnGitRun(`${dir}/.`), base)
   })
 })
