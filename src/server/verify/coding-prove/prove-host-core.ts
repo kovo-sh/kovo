@@ -44,6 +44,7 @@ import {
   type ProveSessionEnd,
 } from './prove-host-ports.ts'
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
+import { roundPlaneOriginsOf } from './prove-state-plane-domain.ts'
 import type { NonAuthzSnapshotTap } from '../inline/non-authz-dispatch.ts'
 import type { SettlementHoldRead } from './prove-settlement-clock.ts'
 import type { QueueWaitCredit } from './prove-realm-microtasks.ts'
@@ -540,8 +541,12 @@ export function roundQuiesceLeaseOf(
 }
 
 /**
- * {@link roundQuiesceLeaseOf} with the explicit `hold` the session acquires on `origin` when it holds no lease there
- * yet (an already held lease is re-entered as is: a session holds one lease per origin).
+ * {@link roundQuiesceLeaseOf} with the explicit `hold` the session acquires when it holds no lease there yet (an already
+ * held lease is re-entered as is). W0-M2b: the lease key is the origin's {@link roundPlaneOriginsOf} plane domain (every
+ * in-scope origin under the unattested shared plane, the window mint's own key): the session acquires every domain
+ * origin it does not hold yet, one after another in sorted order (one global order across rounds, so no two rounds
+ * deadlock), and the hop proceeds only once the whole domain is held, so no foreign mutation lands on a sibling origin
+ * of the same store inside the round's window. A refused acquisition refuses every later one of the chain.
  */
 export async function roundQuiesceHoldOf(
   core: ProveHostCore,
@@ -559,17 +564,31 @@ export async function roundQuiesceHoldOf(
   }
   let origins = core.roundLeases.get(session)
   if (!origins) core.roundLeases.set(session, (origins = new Map()))
-  const existing = origins.get(origin)
-  if (existing) return existing.pending
-  core.onCounter?.('coding_prove.quiesce.lease_requested')
-  const queued = round.clock.holdForQueueWait()
-  const pending = port
-    .acquire(origin, signal, hold, round.caller)
-    .finally(() => countQueueWaitCredit(core, queued()))
-    .then(token => (entry.settled = token))
-  const entry: RoundQuiesceHold = { pending, settled: null }
-  origins.set(origin, entry)
-  return pending
+  const domain = [...new Set([...roundPlaneOriginsOf(core, origin), origin])].sort()
+  const missing = domain.filter(o => !origins.has(o))
+  if (missing.length > 0) {
+    core.onCounter?.('coding_prove.quiesce.lease_requested')
+    if (domain.length > 1)
+      core.onCounter?.('coding_prove.quiesce.plane_domain_lease', missing.length)
+    const queued = round.clock.holdForQueueWait()
+    let chain: Promise<unknown> = Promise.resolve()
+    for (const o of missing) {
+      const pending = chain
+        .then(() => port.acquire(o, signal, hold, round.caller))
+        .then(token => (entry.settled = token))
+      const entry: RoundQuiesceHold = { pending, settled: null }
+      origins.set(o, entry)
+      chain = pending
+    }
+    // Every chain member is awaited below or at round end; the credit closes once the whole domain settled.
+    void chain.then(
+      () => countQueueWaitCredit(core, queued()),
+      () => countQueueWaitCredit(core, queued()),
+    )
+  }
+  const entries = domain.map(o => origins.get(o)!)
+  await Promise.all(entries.map(e => e.pending))
+  return entries[domain.indexOf(origin)]!.pending
 }
 
 /**

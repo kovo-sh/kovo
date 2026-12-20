@@ -34,7 +34,10 @@ import {
   OriginDispatchLedger,
   originDispatchLedgerOf,
 } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
-import { proveOriginQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+import {
+  judgedQuiesceSpan,
+  proveOriginQuiesceWindow,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'https://app.test'
@@ -115,8 +118,8 @@ describe('origin dispatch ledger abandoned ceiling', () => {
     const w = proveOriginQuiesceWindow(
       { kind: 'recorded', factLog: log, recordedIds: new Set() } as never,
       round,
-      round,
-      () => ({ kind: 'hop_lease' }),
+      judgedQuiesceSpan(round),
+      { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
     )
     assert.equal(w.kind, 'run_window')
     if (w.kind !== 'run_window') return

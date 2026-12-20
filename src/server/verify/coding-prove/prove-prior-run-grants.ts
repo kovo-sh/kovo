@@ -35,6 +35,12 @@ import {
 } from '../../kernel/support/tenancy-window-soundness.ts'
 import type { OperationStamp } from '../../protocol/operation-stamp.ts'
 import { assertNever } from '../../run-status.ts'
+import {
+  evidenceStatePlane,
+  planeOriginKey,
+  statePlaneDomainOf,
+  statePlaneDomainOrigins,
+} from './prove-state-plane-domain.ts'
 import { recordedExchangeOfFact } from './support/host-tenancy-helpers.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
@@ -314,25 +320,36 @@ function windowFacts(
   return facts
 }
 
-/** Same origin by URL normalization; an unparseable dispatch origin may be any origin (fail closed: it matches). */
-function sameOriginOrUnknown(dispatchOrigin: string, windowOrigin: string): boolean {
-  const key = (o: string): string | null => (URL.canParse(o) ? new URL(o).origin : null)
-  const d = key(dispatchOrigin)
-  return d === null || d === key(windowOrigin)
+/**
+ * The span one proof window covers: the `judged` exchanges open it at the earliest and close it no earlier than the
+ * latest; of the `verdictControls` (the controls the kernel verdict reads, never the anon pool) only the LAST one
+ * dispatched after the opening extends the close: a control never moves the opening, and no other control widens it.
+ */
+export interface ProveQuiesceSpan {
+  readonly judged: readonly RecordedProveExchange[]
+  readonly verdictControls: readonly RecordedProveExchange[]
 }
 
+/** A span with no verdict controls (the judged exchanges alone bound the window). */
+export const judgedQuiesceSpan = (judged: readonly RecordedProveExchange[]): ProveQuiesceSpan => ({
+  judged,
+  verdictControls: [],
+})
+
 /**
- * Mint the round's proof-window quiescence from the run fact log: the window runs from the earliest member's fact to
- * the latest member's fact (the anchor through the readback, never the round transcript alone) on the anchor's origin.
- * Every mutating hop ({@link isNonMutatingHop} false) advances the origin mutation epoch; an unrecorded dispatch (no
- * body on record) stays verb-only (not `GET` / `HEAD` / `OPTIONS`).
+ * Mint the round's proof-window quiescence from the run fact log: the window runs from the earliest judged fact to the
+ * latest judged fact, or the last verdict control after it (the anchor through the readback, never the round
+ * transcript alone), over the anchor's {@link StatePlaneDomain} (W0-M2b: every in-scope origin under the unattested
+ * shared plane, the same key the round's quiesce lease holds). Every mutating hop ({@link isNonMutatingHop} false) on
+ * any domain origin advances the plane mutation epoch; an unrecorded dispatch (no body on record) stays verb-only (not
+ * `GET` / `HEAD` / `OPTIONS`).
  * A foreign hop (outside the round) counts by DISPATCH order, not completion `seq`: any foreign mutation sent before the
- * readback landed and not settled before the anchor landed is in the window, including one answered after the readback,
+ * window end landed and not settled before the anchor landed is in the window, including one answered after the end,
  * one still in flight when the proof is minted, and one abandoned on a transport failure (`OriginDispatchLedger`).
- * A member missing from the run log, or an empty member list, can not bound the window: `unquiesced`
- * (`intervening_mutations_not_excluded`), fail closed. c111 W1: the proof's `uncertainEpoch` is minted `true` (the
- * kernel fails it closed as `origin_quiesce_uncertain_epoch`) when an abandoned span evicted past
- * `ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES` may overlap the window, or the round's exclusive lease on the window origin
+ * A span member missing from the run log, outside the anchor's domain, or an empty judged list can not bound the
+ * window: `unquiesced` (`intervening_mutations_not_excluded`), fail closed. c111 W1: the proof's `uncertainEpoch` is
+ * minted `true` (the kernel fails it closed as `origin_quiesce_uncertain_epoch`) when an abandoned span evicted past
+ * `ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES` may overlap the window, or the round's exclusive lease on any domain origin
  * retired an in-flight hop on a stalled drain (`OriginQuiesceLeaseSnapshot.uncertainEpoch`).
  */
 /**
@@ -348,36 +365,46 @@ export function isNonMutatingHop(method: string, op: OperationStamp): boolean {
 export function proveOriginQuiesceWindow(
   evidence: ProveEvidenceBinding,
   round: readonly { readonly exchangeId: string }[],
-  members: readonly RecordedProveExchange[],
-  leaseWindowOf: RoundLeaseWindowOf,
+  span: ProveQuiesceSpan,
+  scope: RoundQuiesceScope,
 ): ProveQuiesceWindow {
   if (evidence.kind === 'unbound')
     return { kind: 'single_worker_transcript', reason: evidence.reason }
-  const facts = windowFacts(evidence.factLog, members)
-  if (!facts || facts.length === 0) return unquiesced('intervening_mutations_not_excluded')
+  const facts = windowFacts(evidence.factLog, span.judged)
+  const controls = windowFacts(evidence.factLog, span.verdictControls)
+  if (!facts || !controls || facts.length === 0)
+    return unquiesced('intervening_mutations_not_excluded')
   const anchor = facts.reduce((a, f) => (f.seq < a.seq ? f : a))
-  const end = facts.reduce((a, f) => (f.seq > a.seq ? f : a))
-  if (facts.some(f => f.origin !== anchor.origin))
+  const end = [...facts, ...controls.filter(f => f.seq > anchor.seq)].reduce((a, f) =>
+    f.seq > a.seq ? f : a,
+  )
+  const plane = evidenceStatePlane(evidence)
+  const domainOrigins = statePlaneDomainOrigins(
+    statePlaneDomainOf(plane, scope.inScopeOrigins, anchor.origin),
+  )
+  const domain = new Set(domainOrigins)
+  // A dispatch / fact origin that does not parse may be any domain origin (fail closed: it is in the domain).
+  const inDomain = (o: string): boolean => !URL.canParse(o) || domain.has(planeOriginKey(o))
+  if ([...facts, ...controls].some(f => !domain.has(planeOriginKey(f.origin))))
     return unquiesced('intervening_mutations_not_excluded')
   const dispatches = originDispatchLedgerOf(evidence.factLog)
   const unrecorded = dispatches.unrecordedInWindow({ anchorSeq: anchor.seq, endSeq: end.seq })
   // An abandoned span evicted past the registered ceiling may sit in this window, or the round's lease retired an
   // in-flight hop: the counters may miss a mutation, so the epoch is uncertain (fail closed in the kernel).
   const uncertainEpoch =
-    unrecorded.abandonedOverflowed || leaseEpochUncertain(leaseWindowOf(anchor.origin))
+    unrecorded.abandonedOverflowed || leaseEpochUncertain(scope.leaseWindowOf(domainOrigins))
   const own = new Set(round.map(e => e.exchangeId))
   let epochStart = 0
   let ownMutatingExchanges = 0
   let foreignMutationsInWindow = 0
   for (const f of evidence.factLog.orderedExchanges()) {
-    if (f.origin !== anchor.origin || isNonMutatingHop(f.method, f.operation)) continue
+    if (!inDomain(f.origin) || isNonMutatingHop(f.method, f.operation)) continue
     if (f.seq < anchor.seq) epochStart += 1
     else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= end.seq ? 1 : 0
     else if (dispatches.dispatchedAfterSeq(f) < end.seq) foreignMutationsInWindow += 1
   }
   for (const d of unrecorded.spans)
-    if (!isReplaySafeReadMethod(d.method) && sameOriginOrUnknown(d.origin, anchor.origin))
-      foreignMutationsInWindow += 1
+    if (!isReplaySafeReadMethod(d.method) && inDomain(d.origin)) foreignMutationsInWindow += 1
   return {
     kind: 'run_window',
     proof: {
@@ -392,14 +419,21 @@ export function proveOriginQuiesceWindow(
 }
 
 /**
- * The round's exclusive quiesce lease on one origin as the window mint reads it: `round_lease` carries the lease
- * snapshot's `uncertainEpoch` (a stalled drain retired an in-flight hop inside it); `hop_lease` = the round holds no
- * granted lease on the origin (per-hop admission, or an unbound quiesce port), so only the fact-log counts speak.
+ * The round's exclusive quiesce leases on one plane domain's origins as the window mint reads them: `round_lease`
+ * carries the OR of the lease snapshots' `uncertainEpoch` (a stalled drain retired an in-flight hop inside one);
+ * `hop_lease` = the round holds no granted lease on any of them (per-hop admission, or an unbound quiesce port), so only
+ * the fact-log counts speak.
  */
 export type RoundLeaseWindow =
   | { readonly kind: 'round_lease'; readonly uncertainEpoch: boolean }
   | { readonly kind: 'hop_lease' }
-export type RoundLeaseWindowOf = (origin: string) => RoundLeaseWindow
+export type RoundLeaseWindowOf = (domainOrigins: readonly string[]) => RoundLeaseWindow
+
+/** What the window mint reads of the round: the approved (in-scope) origins and its leases over a plane domain. */
+export interface RoundQuiesceScope {
+  readonly inScopeOrigins: ReadonlySet<string>
+  readonly leaseWindowOf: RoundLeaseWindowOf
+}
 
 function leaseEpochUncertain(w: RoundLeaseWindow): boolean {
   switch (w.kind) {
@@ -415,19 +449,24 @@ function leaseEpochUncertain(w: RoundLeaseWindow): boolean {
 const HOP_LEASE_WINDOW: RoundLeaseWindow = Object.freeze({ kind: 'hop_lease' })
 
 /**
- * The {@link RoundLeaseWindowOf} of one round session: the granted round lease on the origin is snapshotted on the
- * bound quiesce port. A snapshot that throws (a torn-down run disposed its barrier) is uncertain (fail closed).
+ * The {@link RoundQuiesceScope} of one round session: every granted round lease on a domain origin is snapshotted on
+ * the bound quiesce port. A snapshot that throws (a torn-down run disposed its barrier) is uncertain (fail closed).
  */
-export function roundLeaseWindowOf(
-  core: Pick<ProveHostCore, 'originQuiesce' | 'roundLeases' | 'onCounter'>,
+export function roundQuiesceScopeOf(
+  core: Pick<ProveHostCore, 'originQuiesce' | 'roundLeases' | 'onCounter' | 'allowedOrigins'>,
   session: string,
-): RoundLeaseWindowOf {
-  return origin => {
+): RoundQuiesceScope {
+  const leaseWindowOf: RoundLeaseWindowOf = domainOrigins => {
     const port = core.originQuiesce
-    const token = core.roundLeases.get(session)?.get(origin)?.settled ?? null
-    if (port.kind !== 'bound' || token === null) return HOP_LEASE_WINDOW
+    if (port.kind !== 'bound') return HOP_LEASE_WINDOW
+    const leases = core.roundLeases.get(session)
+    const tokens = domainOrigins.flatMap(o => leases?.get(o)?.settled ?? [])
+    if (tokens.length === 0) return HOP_LEASE_WINDOW
     try {
-      return { kind: 'round_lease', uncertainEpoch: port.snapshot(token).uncertainEpoch }
+      return {
+        kind: 'round_lease',
+        uncertainEpoch: tokens.some(t => port.snapshot(t).uncertainEpoch),
+      }
     } catch (err) {
       const code = (err as { code?: unknown } | null)?.code
       core.onCounter?.(
@@ -436,6 +475,7 @@ export function roundLeaseWindowOf(
       return { kind: 'round_lease', uncertainEpoch: true }
     }
   }
+  return { inScopeOrigins: core.allowedOrigins, leaseWindowOf }
 }
 
 /** The kernel's own window-soundness verdict on a minted proof (`null` = holds); a single-worker transcript has none. */

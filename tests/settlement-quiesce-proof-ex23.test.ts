@@ -20,6 +20,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
+  judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
@@ -90,9 +91,17 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
   const round = [anchor, probe, readback]
 
   it('no bound run log => single-worker transcript (legacy kernel input)', () => {
-    const w = proveOriginQuiesceWindow({ kind: 'unbound', reason: 'test' }, round, round, () => ({
-      kind: 'hop_lease',
-    }))
+    const w = proveOriginQuiesceWindow(
+      { kind: 'unbound', reason: 'test' },
+      round,
+      judgedQuiesceSpan(round),
+      {
+        inScopeOrigins: new Set(),
+        leaseWindowOf: () => ({
+          kind: 'hop_lease',
+        }),
+      },
+    )
     assert.deepEqual(w, { kind: 'single_worker_transcript', reason: 'test' })
   })
 
@@ -107,7 +116,10 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
       ['s3', 'POST', '/api/x'], // after the readback: outside the window
     ])
     const proof = proofOf(
-      proveOriginQuiesceWindow(recorded(log), round, round, () => ({ kind: 'hop_lease' })),
+      proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
+        inScopeOrigins: new Set(),
+        leaseWindowOf: () => ({ kind: 'hop_lease' }),
+      }),
     )
     assert.deepEqual(proof, {
       kind: 'broker_origin_quiesced',
@@ -128,7 +140,10 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
       ['a3', 'GET', '/api/items/it-9'],
     ])
     const proof = proofOf(
-      proveOriginQuiesceWindow(recorded(log), round, round, () => ({ kind: 'hop_lease' })),
+      proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
+        inScopeOrigins: new Set(),
+        leaseWindowOf: () => ({ kind: 'hop_lease' }),
+      }),
     )
     assert.equal(proof?.kind === 'broker_origin_quiesced' && proof.foreignMutationsInWindow, 1)
     assert.equal(originQuiesceReject(proof!, 'delete'), 'foreign_mutations_in_window')
@@ -141,7 +156,10 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
     ])
     for (const members of [round, [anchor, probe], []]) {
       const proof = proofOf(
-        proveOriginQuiesceWindow(recorded(log), round, members, () => ({ kind: 'hop_lease' })),
+        proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(members), {
+          inScopeOrigins: new Set(),
+          leaseWindowOf: () => ({ kind: 'hop_lease' }),
+        }),
       )
       assert.deepEqual(proof, { kind: 'unquiesced', reason: 'intervening_mutations_not_excluded' })
       assert.equal(originQuiesceReject(proof!, 'delete'), 'origin_unquiesced')

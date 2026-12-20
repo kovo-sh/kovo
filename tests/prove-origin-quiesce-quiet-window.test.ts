@@ -120,10 +120,10 @@ describe('lazy hop-1 lease: a tenancy round leases its target origin before its 
   it('tenancy: the target-origin lease precedes the first target-origin hop (C96 SC-1, never at round open)', async () => {
     const h = host('tenancy_canary')
     await h.run()
-    const at = (entry: string) => h.log.indexOf(entry)
-    assert.equal(h.log[0], `acquire ${OTHER}`, h.log.join(' | '))
-    assert.ok(at(`acquire ${ORIGIN}`) > at(`send ${OTHER}`), h.log.join(' | '))
-    assert.ok(at(`acquire ${ORIGIN}`) < at(`send ${ORIGIN}`), h.log.join(' | '))
+    // W0-M2b: both approved origins front one unattested shared plane: the first in-plane hop (on OTHER) leases the
+    // whole plane domain (sorted, one global order) before any hop of the round reaches either origin.
+    const acquires = [ORIGIN, OTHER].sort().map(o => `acquire ${o}`)
+    assert.deepEqual(h.log, [...acquires, `send ${OTHER}`, `send ${ORIGIN}`], h.log.join(' | '))
   })
 
   it('clean twin: an origin-bound non-window oracle still leases on its first hop (no eager hold)', async () => {
@@ -202,18 +202,21 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
     const roundB = h.run()
     assert.equal(await settledWithin(roundB, 60), 'pending', 'B waits for the sibling hold')
     const lastEpochA = await mutateAsA()
-    // B's other-origin setup is outside the target window; its target hop waits for A's hold (lazy hop-1 lease).
-    assert.deepEqual(h.log, ['A POST', `B POST ${OTHER} @1`, 'A POST'], 'no B target hop went out')
+    // W0-M2b: B's other-origin setup hits the same shared plane, so it waits for A's hold too (lazy hop-1 lease).
+    assert.deepEqual(h.log, ['A POST', 'A POST'], 'no B hop went out on the plane A holds')
     const windowA = h.barrier.releaseLease(leaseA)
     assert.equal(windowA.foreignMutationsInWindow, 0, "B never collided with A inside A's window")
     const out = await roundB
     assert.doesNotMatch(String(out.reasonCode), /quiesce|foreign_mutations/, JSON.stringify(out))
     // B's target hop lands on the very next origin epoch after A's last write: nothing foreign in between.
-    assert.deepEqual(h.log.slice(3), [`B POST ${ORIGIN} @${lastEpochA + 1}`])
-    const targetWindow = h.windows.find(w => w.ownMutatingExchanges > 0)
-    assert.ok(targetWindow, 'B held its own target-origin window')
-    assert.equal(targetWindow.uncertainEpoch, false)
-    assert.ok(targetWindow.lockWaitMs > 0, 'B queued on the barrier instead of proceeding')
+    assert.deepEqual(h.log.slice(2), [`B POST ${OTHER} @1`, `B POST ${ORIGIN} @${lastEpochA + 1}`])
+    const own = h.windows.filter(w => w.ownMutatingExchanges > 0)
+    assert.equal(own.length, 2, 'B held its own window on both plane origins')
+    assert.ok(own.every(w => !w.uncertainEpoch))
+    assert.ok(
+      own.some(w => w.lockWaitMs > 0),
+      'B queued on the barrier instead of proceeding',
+    )
     assert.equal(h.counters.get('coding_prove.quiesce.lease_at_round_open'), 1)
     assert.ok(![...h.counters.keys()].some(k => k.includes('lease_at_round_open_refused')))
   })
@@ -229,8 +232,8 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
     assert.equal(out.reasonCode, 'quiesce_lease_contested', JSON.stringify(out))
     assert.deepEqual(
       h.log,
-      [`B POST ${OTHER} @1`],
-      'the refused round sent nothing to its target origin',
+      [],
+      'the refused round sent nothing to its plane (W0-M2b: OTHER shares it)',
     )
     assert.equal(h.counters.get('coding_prove.quiesce.lease_at_round_open_refused.wait_timeout'), 1)
     assert.equal(classifyKernelRejectCode('quiesce_lease_contested'), 'glue')

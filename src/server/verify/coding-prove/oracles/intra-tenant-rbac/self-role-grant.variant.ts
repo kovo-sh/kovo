@@ -40,9 +40,10 @@ import { roundHostOrder } from '../../prove-host-order.ts'
 import { sourceMassAssignPremise } from '../../prove-mass-assign-premise.ts'
 import { writerAuthorityPrivilege } from '../../prove-persona-privilege.ts'
 import {
+  judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   quiesceWindowReject,
-  roundLeaseWindowOf,
+  roundQuiesceScopeOf,
 } from '../../prove-prior-run-grants.ts'
 import {
   type GrantRestoreProbe,
@@ -138,8 +139,8 @@ function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQu
   const w = proveOriginQuiesceWindow(
     core.evidence,
     state.exchanges,
-    factLogMembersOf(state.exchanges),
-    roundLeaseWindowOf(core, state.session),
+    judgedQuiesceSpan(factLogMembersOf(state.exchanges)),
+    roundQuiesceScopeOf(core, state.session),
   )
   if (w.kind === 'single_worker_transcript') return { kind: 'unattested', reason: w.reason }
   const reject = quiesceWindowReject(w, 'write')

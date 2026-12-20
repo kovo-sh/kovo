@@ -5,7 +5,7 @@
  * 1. Kernel: `originQuiesceReject` returns `origin_quiesce_uncertain_epoch` for an otherwise-clean window with
  *    `uncertainEpoch: true`, and the clean twin (`false`) holds.
  * 2. Host: `proveOriginQuiesceWindow` threads the round lease's snapshot `uncertainEpoch` (a stalled drain retired one
- *    of the round's own in-flight writes) into the minted proof through `roundLeaseWindowOf`. A `hop_lease` window
+ *    of the round's own in-flight writes) into the minted proof through `roundQuiesceScopeOf`. A `hop_lease` window
  *    and a clean lease stay certain. A snapshot that throws (the barrier was disposed) is uncertain.
  *
  * Defensive QA verification only: in-process fixtures, no network.
@@ -22,8 +22,10 @@ import {
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
+  judgedQuiesceSpan,
   proveOriginQuiesceWindow,
-  roundLeaseWindowOf,
+  roundQuiesceScopeOf,
+  type RoundQuiesceScope,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { barrierQuiescePort } from './helpers/prove-host-test-ports.ts'
@@ -62,7 +64,10 @@ function recordedRound() {
   return { evidence: { kind: 'recorded', factLog: log, recordedIds } as const, round }
 }
 
-type LeaseCore = Pick<ProveHostCore, 'originQuiesce' | 'roundLeases' | 'onCounter'>
+type LeaseCore = Pick<
+  ProveHostCore,
+  'originQuiesce' | 'roundLeases' | 'onCounter' | 'allowedOrigins'
+>
 
 async function leasedCore(opts: { readonly retireOwnWrite: boolean }) {
   const barrier = new OriginQuiesceBarrierRegistry().forRun('c111-uncertain')
@@ -91,13 +96,14 @@ async function leasedCore(opts: { readonly retireOwnWrite: boolean }) {
       [SESSION, new Map([[ORIGIN, { pending: Promise.resolve(token), settled: token }]])],
     ]),
     onCounter: name => void counters.push(name),
+    allowedOrigins: new Set([ORIGIN]),
   }
   return { barrier, core, counters, token }
 }
 
-function mintedProof(leaseWindowOf: Parameters<typeof proveOriginQuiesceWindow>[3]) {
+function mintedProof(scope: RoundQuiesceScope) {
   const { evidence, round } = recordedRound()
-  const w = proveOriginQuiesceWindow(evidence, round, round, leaseWindowOf)
+  const w = proveOriginQuiesceWindow(evidence, round, judgedQuiesceSpan(round), scope)
   assert.equal(w.kind, 'run_window')
   if (w.kind !== 'run_window' || w.proof.kind !== 'broker_origin_quiesced')
     throw new Error('expected a broker_origin_quiesced run window')
@@ -114,14 +120,17 @@ describe('kernel: uncertainEpoch fails closed', () => {
 
 describe('host: round lease uncertainEpoch threads into the minted proof', () => {
   it('a hop_lease window stays certain (the fact-log counts alone speak)', () => {
-    const proof = mintedProof(() => ({ kind: 'hop_lease' }))
+    const proof = mintedProof({
+      inScopeOrigins: new Set([ORIGIN]),
+      leaseWindowOf: () => ({ kind: 'hop_lease' }),
+    })
     assert.equal(proof.uncertainEpoch, false)
     assert.equal(originQuiesceReject(proof, 'write'), null)
   })
 
   it('a clean round lease stays certain', async () => {
     const { core, barrier, token } = await leasedCore({ retireOwnWrite: false })
-    const proof = mintedProof(roundLeaseWindowOf(core, SESSION))
+    const proof = mintedProof(roundQuiesceScopeOf(core, SESSION))
     assert.equal(proof.uncertainEpoch, false)
     assert.equal(originQuiesceReject(proof, 'write'), null)
     barrier.releaseLease(token)
@@ -129,7 +138,7 @@ describe('host: round lease uncertainEpoch threads into the minted proof', () =>
 
   it('a lease that retired an in-flight write mints uncertainEpoch: true (kernel rejects)', async () => {
     const { core, barrier, token } = await leasedCore({ retireOwnWrite: true })
-    const proof = mintedProof(roundLeaseWindowOf(core, SESSION))
+    const proof = mintedProof(roundQuiesceScopeOf(core, SESSION))
     assert.equal(proof.uncertainEpoch, true)
     assert.equal(originQuiesceReject(proof, 'write'), 'origin_quiesce_uncertain_epoch')
     barrier.releaseLease(token)
@@ -137,15 +146,19 @@ describe('host: round lease uncertainEpoch threads into the minted proof', () =>
 
   it('a session without a lease on the origin reads as hop_lease', async () => {
     const { core, barrier, token } = await leasedCore({ retireOwnWrite: true })
-    assert.deepEqual(roundLeaseWindowOf(core, 'other-round')(ORIGIN), { kind: 'hop_lease' })
-    assert.deepEqual(roundLeaseWindowOf(core, SESSION)('https://other.test'), { kind: 'hop_lease' })
+    assert.deepEqual(roundQuiesceScopeOf(core, 'other-round').leaseWindowOf([ORIGIN]), {
+      kind: 'hop_lease',
+    })
+    assert.deepEqual(roundQuiesceScopeOf(core, SESSION).leaseWindowOf(['https://other.test']), {
+      kind: 'hop_lease',
+    })
     barrier.releaseLease(token)
   })
 
   it('a snapshot on a disposed barrier fails closed as uncertain and is counted', async () => {
     const { core, barrier, counters } = await leasedCore({ retireOwnWrite: false })
     barrier.dispose()
-    assert.deepEqual(roundLeaseWindowOf(core, SESSION)(ORIGIN), {
+    assert.deepEqual(roundQuiesceScopeOf(core, SESSION).leaseWindowOf([ORIGIN]), {
       kind: 'round_lease',
       uncertainEpoch: true,
     })

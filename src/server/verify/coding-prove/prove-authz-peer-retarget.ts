@@ -69,7 +69,7 @@ export async function settleTenantWideRbac(
     scriptGuardAnchor: state.bindings.guardAnchor ?? null,
     kernelSnapshots: core.kernelSnapshots,
     originQuiesce: (window: readonly RecordedProveExchange[], mode: string) =>
-      roundQuiesceWindowOf(core, state, window, mode, 'rbac'),
+      roundQuiesceWindowOf(core, state, window, mode, 'rbac', []),
     hostOrder: (id: string) => roundHostOrder(state, id),
     wireAuthCustodyOf: (id: string) => factLogWireAuthCustody(core, id),
     memberAlive: memberAliveProbeOf(core, state),

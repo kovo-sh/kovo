@@ -40,6 +40,7 @@ import {
   originDispatchLedgerOf,
 } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
+  judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
@@ -83,7 +84,12 @@ const recorded = (factLog: HostFactLog) =>
 
 /** The minted window's foreign-mutation count and the kernel's window-soundness verdict for a read-mode proof. */
 function mint(factLog: HostFactLog, round: readonly RecordedProveExchange[]) {
-  const w: ProveQuiesceWindow = proveOriginQuiesceWindow(recorded(factLog), round, round, HOP_LEASE)
+  const w: ProveQuiesceWindow = proveOriginQuiesceWindow(
+    recorded(factLog),
+    round,
+    judgedQuiesceSpan(round),
+    { inScopeOrigins: new Set(), leaseWindowOf: HOP_LEASE },
+  )
   assert.equal(w.kind, 'run_window')
   if (w.kind !== 'run_window' || w.proof.kind !== 'broker_origin_quiesced')
     throw new Error('expected a broker_origin_quiesced run window')

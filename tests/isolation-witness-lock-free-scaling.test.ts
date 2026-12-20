@@ -168,6 +168,7 @@ function workerRound(barrier: OriginQuiesceBarrier, worker: string, counters: Ma
     },
     targetOrigin: ORIGIN,
     allowedOrigins: new Set([ORIGIN]),
+    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
     roundLeases: new Map(),
     roundQuietWindows: new Map(),
     roundIsolation: new Map(),

@@ -20,6 +20,7 @@ import {
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
+  judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   quiesceWindowReject,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
@@ -201,8 +202,8 @@ describe('kovo.ws fact-log ids are unique per proof call', () => {
     const window = proveOriginQuiesceWindow(
       { kind: 'recorded', factLog: log, recordedIds: new Set() },
       members,
-      members,
-      () => ({ kind: 'hop_lease' }),
+      judgedQuiesceSpan(members),
+      { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
     )
     // Pre-fix, B's WS reused A's id: the run log kept A's earlier fact, the window saw no foreign mutation and the
     // origin read as quiesced, so a cross-tenant readback explained by B's write could confirm.

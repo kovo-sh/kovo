@@ -62,6 +62,7 @@ function roundOpenCore(barrier: OriginQuiesceBarrier, session = 'round-1') {
     originQuiesce: barrierQuiescePort(barrier, 'prover'),
     targetOrigin: ORIGIN,
     allowedOrigins: new Set([ORIGIN]),
+    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
     roundLeases,
     roundQuietWindows: new Map(),
     roundIsolation: new Map(),

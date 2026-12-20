@@ -8,7 +8,7 @@
  * origin parks until the window closes instead of landing inside `[beforePeerRead .. anonReadback]`. Every replay hop
  * re-enters the hold through the session's lease token (`roundHopQuiesceOf`), so the replay never waits on itself; a
  * foreign read still passes (an `exclusive_prove` hold excludes mutations only). Origins are acquired in sorted order
- * (one global order). `release` closes ONLY the holds this replay opened: a proof round's own pre-existing hold stays
+ * (one global order; an origin's lease spans its state plane domain). `release` closes ONLY the holds this replay opened: a proof round's own pre-existing hold stays
  * with the round (released at round end), and an explore session's lease map is dropped once empty.
  */
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -32,12 +32,13 @@ export async function acquireReplayQuiesceLease(
 ): Promise<ReplayQuiesceLease> {
   const owned: (readonly [origin: string, entry: HoldEntry])[] = []
   const release = () => releaseOwned(core, round.session, owned)
+  // W0-M2b: one acquisition may open every origin of its plane domain; the replay owns each entry it opened.
+  const preHeld = new Set(core.roundLeases.get(round.session)?.values() ?? [])
+  const own = () => {
+    for (const [o, entry] of core.roundLeases.get(round.session) ?? [])
+      if (!preHeld.has(entry) && !owned.some(([, e]) => e === entry)) owned.push([o, entry])
+  }
   for (const origin of [...origins].filter(o => core.allowedOrigins.has(o)).sort()) {
-    const preHeld = core.roundLeases.get(round.session)?.has(origin) === true
-    const own = () => {
-      const entry = core.roundLeases.get(round.session)?.get(origin)
-      if (!preHeld && entry !== undefined) owned.push([origin, entry])
-    }
     try {
       await roundQuiesceHoldOf(core, round, origin, signal, 'exclusive_prove')
     } catch (err) {

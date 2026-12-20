@@ -369,7 +369,7 @@ export function settleHandleSquatRound(
     toKernel: roundKernelView(core.evidence, state, n => core.onCounter?.(n)),
     ensureAnonControl: (probe, keepSecrets) =>
       armPlannedNegControls(core, state, { family: 'handle_squat', probe, keepSecrets }),
-    originQuiesce: (window, mode) => roundQuiesceWindowOf(core, state, window, mode, 'tenancy'),
+    originQuiesce: (window, mode) => roundQuiesceWindowOf(core, state, window, mode, 'tenancy', []),
     priorRunGrants: exchanges => priorRunGrantsOf(core, exchanges).priorRunGrants,
   }
   return settleHandleSquat(deps, state, input, inferPathTemplate(input, state.exchanges))
@@ -407,7 +407,7 @@ async function settleSecondaryFk(
     fkControl,
     ownFkControl,
   })
-  const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy')
+  const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy', [])
   const planned = plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce)
   // The plan's bound owner seed / readback hops (their kernel exchanges, resolved back to the round's records).
   const hop = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)

@@ -26,6 +26,7 @@ import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
+  judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
@@ -165,8 +166,8 @@ function windowOf(
   return proveOriginQuiesceWindow(
     { kind: 'recorded', factLog: log, recordedIds: new Set() },
     round,
-    round,
-    () => ({ kind: 'hop_lease' }),
+    judgedQuiesceSpan(round),
+    { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
   )
 }
 
