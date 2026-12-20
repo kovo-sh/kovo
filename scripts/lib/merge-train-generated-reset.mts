@@ -73,6 +73,7 @@ import { trainTriggerRows } from './merge-train-regen-scope.mts'
 import {
   type FencedRatchetRegen,
   fenceRatchetRegen,
+  ratchetCopyDefect,
   recordRatchetGrowth,
 } from './ratchet-regen-fence.mts'
 
@@ -272,7 +273,12 @@ function resetRow(
         : { kind: 'infra_fault', reason: out.detail }
     }
     case 'shrink-only-ratchet': {
-      const pre = carryTicketedAdds(baseText, tipText, new Date().toISOString().slice(0, 10))
+      const carried = carryTicketedAdds(baseText, tipText, new Date().toISOString().slice(0, 10))
+      // A carried copy its own codec rejects is discarded, never a fault: the regen starts from the base copy.
+      const defect = carried === baseText ? null : ratchetCopyDefect(carried)
+      if (defect !== null)
+        say(`GENERATED_RESET_CARRY_DISCARDED path=${row.path} reason="${oneLine(defect)}"`)
+      const pre = defect === null ? carried : baseText
       writeFileSync(file, pre)
       const out = regen(row, wt, c.env)
       const refused = (reason: string): RowReset => {
