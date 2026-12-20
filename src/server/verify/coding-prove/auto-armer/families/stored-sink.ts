@@ -104,7 +104,10 @@ type SinkPersonaInfo = PrivilegePersona & { readonly seedMarkers?: readonly stri
  * included); `round` (the round's `roundPersonasOf` view, a subset of `run`) marks the personas it may plan as actors.
  */
 export function storedSinkPersonasOf(
-  personas: { readonly run: readonly SinkPersonaInfo[]; readonly round: readonly SinkPersonaInfo[] },
+  personas: {
+    readonly run: readonly SinkPersonaInfo[]
+    readonly round: readonly SinkPersonaInfo[]
+  },
   actor: RecordedProveExchange,
   credentialOf: BrowserCredentialOf,
 ): readonly StoredSinkPersona[] {
@@ -133,13 +136,6 @@ export function hasCallerAuthHeaders(exchange: RecordedProveExchange): boolean {
   return [exchange.rawRequestHeaders, exchange.requestHeaders].some(h =>
     Object.keys(h).some(isCredentialHeaderName),
   )
-}
-
-/** `headers` minus every credential header (a cross-persona replay never carries the recorded caller's credential). */
-export function withoutCallerAuthHeaders(
-  headers: Readonly<Record<string, string>>,
-): Record<string, string> {
-  return Object.fromEntries(Object.entries(headers).filter(([k]) => !isCredentialHeaderName(k)))
 }
 
 /** The write's request planes as sent (path + query, header values, body). */
@@ -263,7 +259,9 @@ function replantRequest(write: RecordedProveExchange, from: string, to: string):
     method: write.method,
     url: swap(write.rawRequestUrl),
     headers: Object.fromEntries(
-      Object.entries(withoutCallerAuthHeaders(write.rawRequestHeaders)).map(([k, v]) => [k, swap(v)]),
+      Object.entries(write.rawRequestHeaders)
+        .filter(([k]) => !isCredentialHeaderName(k))
+        .map(([k, v]) => [k, swap(v)]),
     ),
     body: write.rawRequestBody === undefined ? undefined : swap(write.rawRequestBody),
     ...replayProveWireBody(write, swap),

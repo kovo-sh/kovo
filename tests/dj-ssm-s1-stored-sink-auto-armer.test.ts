@@ -672,7 +672,11 @@ describe('(d) caller-supplied credential headers: never re-armed as another pers
     assert.equal(rejected.reasonCode, 'xss_stored_privileged_writer')
     assert.deepEqual(plan, { kind: 'declined', reason: 'write_carries_caller_auth_headers' })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'xss_stored_privileged_writer', 'the rejection is relayed verbatim')
+    assert.equal(
+      out.reasonCode,
+      'xss_stored_privileged_writer',
+      'the rejection is relayed verbatim',
+    )
     assert.equal(state.exchanges.length, ledger, 'no low-persona replant reached the wire')
     assert.deepEqual(counters, [`${STORED_SINK}.declined.write_carries_caller_auth_headers`])
   })
@@ -684,7 +688,10 @@ describe('(d) caller-supplied credential headers: never re-armed as another pers
     const sentHeaders: Readonly<Record<string, string>>[] = []
     await armStoredSink(
       state,
-      { kind: 'steps', steps: [{ kind: 'replant_as', persona: 'bob', writeExchangeId: write.exchangeId }] },
+      {
+        kind: 'steps',
+        steps: [{ kind: 'replant_as', persona: 'bob', writeExchangeId: write.exchangeId }],
+      },
       {
         rejected,
         write,

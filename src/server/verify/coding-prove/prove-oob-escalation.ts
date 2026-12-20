@@ -27,7 +27,7 @@ import { escalateOobArms } from './auto-armer/families/oob.ts'
 import {
   planStoredSinkArm,
   STORED_SINK_COUNTER,
-  withoutCallerAuthHeaders,
+  hasCallerAuthHeaders,
   type StoredSinkPersona,
 } from './auto-armer/families/stored-sink.ts'
 import { plantingWriteCommitOf } from './prove-browser-planting-write.ts'
@@ -161,7 +161,6 @@ function swappedReplay(
   from: { readonly value: string; readonly handle: string | null },
   to: string,
   role: string,
-  headers: Readonly<Record<string, string>> = e.rawRequestHeaders,
 ): ProveHttpRequest {
   const pairs: [string, string][] = [
     [from.value, to],
@@ -172,7 +171,7 @@ function swappedReplay(
   return {
     method: e.method,
     url: swap(e.rawRequestUrl),
-    headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, swap(v)])),
+    headers: Object.fromEntries(Object.entries(e.rawRequestHeaders).map(([k, v]) => [k, swap(v)])),
     body: e.rawRequestBody === undefined ? undefined : swap(e.rawRequestBody),
     ...replayProveWireBody(e, swap),
     role,
@@ -187,7 +186,9 @@ const RECORDED_TRIGGER: TriggerPersona = Object.freeze({ kind: 'recorded' })
 
 /**
  * Replay the carriage with `next` swapped in, then (stored flow) each recorded trigger hop in order, swapped alike and
- * sent as `trigger` names; true iff the recorded create carries `next` and no longer the probe token.
+ * sent as `trigger` names; true iff the recorded create carries `next` and no longer the probe token. An override
+ * persona never replays a flow whose script set its own credential header (nothing is sent): the replay would carry
+ * the recorded caller's credential under `principal_b`'s name.
  */
 async function replayWith(
   port: OobHostArmPort,
@@ -195,6 +196,10 @@ async function replayWith(
   next: ProveOobMint,
   trigger: TriggerPersona,
 ): Promise<boolean> {
+  if (trigger.kind === 'override' && [c.exchange, ...c.followUps].some(hasCallerAuthHeaders)) {
+    port.onCounter(`${STORED_SINK_COUNTER}.rejected.write_carries_caller_auth_headers`)
+    return false
+  }
   const from = { value: c.mint.value, handle: port.handleOf(c.mint) }
   const sent = await port.dispatch(
     c.exchange.actorPersona,
@@ -202,12 +207,8 @@ async function replayWith(
   )
   if (!carries(sent, next.token) || carries(sent, c.mint.token)) return false
   for (const t of c.followUps) {
-    // An override persona never inherits the recorded caller's credential header (the planner declines such a flow).
-    const [persona, headers] =
-      trigger.kind === 'override'
-        ? [trigger.persona, withoutCallerAuthHeaders(t.rawRequestHeaders)]
-        : [t.actorPersona, t.rawRequestHeaders]
-    await port.dispatch(persona, swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG, headers))
+    const persona = trigger.kind === 'override' ? trigger.persona : t.actorPersona
+    await port.dispatch(persona, swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG))
   }
   return true
 }
