@@ -453,7 +453,7 @@ interface KovoHttpOptions {
    *  as JSON. */
   body?: string | number | boolean | object | null; json?: unknown
   /** Url-encoded (a FormData File entry throws: use \`body\`); a \`null\` / \`undefined\` field is omitted. */
-  form?: Record<string, string | number | boolean | null | undefined | readonly (string | number | boolean)[]> | URLSearchParams | FormData | null
+  form?: Record<string, string | number | boolean | readonly (string | number | boolean)[] | null | undefined> | URLSearchParams | FormData | null
   bodyBase64?: string
   multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>
   /** Do not send the target Origin header. */
