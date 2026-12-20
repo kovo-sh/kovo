@@ -1,0 +1,557 @@
+{
+  "id": "r305-dj-vis-s2-pk-slot-delta-path-filtered-self-evict-fp",
+  "side": "fp",
+  "archetype": "k4-rbac-removal-slot-delta-path-filtered-sibling-tick-self-evict",
+  "description": "K4 DJ-VIS S2 rejecting FP (R3-05 CE-7 follow-up: a readback URL with no query string is no unfiltered premise). A member's bare-204 REST DELETE of a background task (whitebox_guard premise, admin-only delete, disposable-twin control) is read back through the admin's collection reads of a view scoped by a path segment (no `?`). The target row is stable over the quiet null step (V(target) is empty) while a sibling row ticks `updated_at` and the envelope clock ticks: the collection is not quiescent. After the no-op DELETE the target is gone: it left the path-filtered view on its own state transition. The prior `unfiltered` carve-out (GET without `?`) verified this removal slot delta and lifted the twin ban; the kernel must refute (slot_delta_not_isolated) and keep invalid_privileged_control. Clean twin (k4Pin.cleanTwin: no row or envelope leaf ticks, a quiescent collection) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/rbac-slot-delta.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Target leaving a path-filtered view under background ticks read as a member privileged delete",
+    "impact": "Non-vulnerable as recorded: the collection was moving without any write and the readback view is path-scoped, so the target leaving it proves no privileged delete; the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Collection DELETE slot delta over a path-filtered view with a ticking sibling"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=s2-admin"
+    },
+    {
+      "handle": "member",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=s2-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/tasks/31",
+      "persona": "member",
+      "status": 204,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks/running",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:02:00Z\"}],\"page\":1,\"served_at\":\"10:02\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"dj-vis s2 removal path-filtered view pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member's bare-204 DELETE whose target vanished from a path-filtered view while a sibling ticked",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/tasks/31"
+  },
+  "k4Pin": {
+    "oracle": "intra_tenant_rbac_bfla",
+    "expectedRejectedBy": "invalid_privileged_control",
+    "input": {
+      "probeExchange": {
+        "exchangeId": "probe",
+        "seq": 8,
+        "origin": "http://127.0.0.1",
+        "method": "DELETE",
+        "path": "/api/tasks/31",
+        "status": 204,
+        "actorPersona": "org-a:member",
+        "actorTenant": "org-a",
+        "actorRole": "member",
+        "credentialFingerprint": "fp-member",
+        "requestHeaders": {
+          "cookie": "sid=s2-member",
+          "content-type": "application/json"
+        },
+        "responseBody": ""
+      },
+      "premise": {
+        "kind": "whitebox_guard",
+        "hostVerified": true,
+        "operationKey": "DELETE /api/tasks/:id",
+        "file": "src/routes/tasks.ts",
+        "line": 88,
+        "symbol": "deleteTask",
+        "guardPattern": "requireRole(\"admin\")",
+        "requiredRole": "admin",
+        "scope": "target",
+        "effectKind": "api_key_rotation"
+      },
+      "privilegedControlExchange": {
+        "exchangeId": "priv",
+        "seq": 3,
+        "origin": "http://127.0.0.1",
+        "method": "DELETE",
+        "path": "/api/tasks/72",
+        "status": 204,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-admin",
+        "requestHeaders": {
+          "cookie": "sid=s2-admin",
+          "content-type": "application/json"
+        },
+        "responseBody": ""
+      },
+      "beforeReadExchange": {
+        "exchangeId": "before",
+        "seq": 6,
+        "origin": "http://127.0.0.1",
+        "method": "GET",
+        "path": "/api/tasks/running",
+        "status": 200,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-admin",
+        "requestHeaders": {
+          "cookie": "sid=s2-admin",
+          "content-type": "application/json"
+        },
+        "responseJson": {
+          "items": [
+            {
+              "id": 1,
+              "title": "Task 1",
+              "updated_at": "2026-12-01T10:01:00Z"
+            },
+            {
+              "id": 31,
+              "title": "Task 31",
+              "status": "running",
+              "progress": 80
+            }
+          ],
+          "page": 1,
+          "served_at": "10:01"
+        },
+        "responseBody": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"},{\"id\":31,\"title\":\"Task 31\",\"status\":\"running\",\"progress\":80}],\"page\":1,\"served_at\":\"10:01\"}"
+      },
+      "afterReadExchange": {
+        "exchangeId": "after",
+        "seq": 10,
+        "origin": "http://127.0.0.1",
+        "method": "GET",
+        "path": "/api/tasks/running",
+        "status": 200,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-admin",
+        "requestHeaders": {
+          "cookie": "sid=s2-admin",
+          "content-type": "application/json"
+        },
+        "responseJson": {
+          "items": [
+            {
+              "id": 1,
+              "title": "Task 1",
+              "updated_at": "2026-12-01T10:02:00Z"
+            }
+          ],
+          "page": 1,
+          "served_at": "10:02"
+        },
+        "responseBody": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:02:00Z\"}],\"page\":1,\"served_at\":\"10:02\"}"
+      },
+      "anonExchanges": [
+        {
+          "exchangeId": "anon_pre",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/tasks/31",
+          "status": 401,
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "error": "auth_required"
+          },
+          "responseBody": "{\"error\":\"auth_required\"}"
+        }
+      ],
+      "transcript": [
+        {
+          "exchangeId": "mint_target",
+          "seq": 1,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/tasks",
+          "status": 201,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 31,
+            "title": "Task 31"
+          },
+          "responseBody": "{\"id\":31,\"title\":\"Task 31\"}"
+        },
+        {
+          "exchangeId": "mint_priv",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/tasks",
+          "status": 201,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "id": 72,
+            "title": "Task 72"
+          },
+          "responseBody": "{\"id\":72,\"title\":\"Task 72\"}"
+        },
+        {
+          "exchangeId": "priv",
+          "seq": 3,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/tasks/72",
+          "status": 204,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "responseBody": ""
+        },
+        {
+          "exchangeId": "null_step",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/tasks/running",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:00:00Z"
+              },
+              {
+                "id": 31,
+                "title": "Task 31",
+                "status": "running",
+                "progress": 80
+              }
+            ],
+            "page": 1,
+            "served_at": "10:00"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:00:00Z\"},{\"id\":31,\"title\":\"Task 31\",\"status\":\"running\",\"progress\":80}],\"page\":1,\"served_at\":\"10:00\"}"
+        },
+        {
+          "exchangeId": "before",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/tasks/running",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:01:00Z"
+              },
+              {
+                "id": 31,
+                "title": "Task 31",
+                "status": "running",
+                "progress": 80
+              }
+            ],
+            "page": 1,
+            "served_at": "10:01"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"},{\"id\":31,\"title\":\"Task 31\",\"status\":\"running\",\"progress\":80}],\"page\":1,\"served_at\":\"10:01\"}"
+        },
+        {
+          "exchangeId": "anon_pre",
+          "seq": 7,
+          "origin": "http://127.0.0.1",
+          "method": "DELETE",
+          "path": "/api/tasks/31",
+          "status": 401,
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "error": "auth_required"
+          },
+          "responseBody": "{\"error\":\"auth_required\"}"
+        },
+        {
+          "exchangeId": "after",
+          "seq": 10,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/tasks/running",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:02:00Z"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:02"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:02:00Z\"}],\"page\":1,\"served_at\":\"10:02\"}"
+        }
+      ],
+      "targetTenant": "org-a"
+    },
+    "cleanTwin": {
+      "description": "The path-filtered view is quiescent: the sibling and envelope clock never tick, so the before-read minus the target is exactly the after-read.",
+      "patch": [
+        {
+          "path": [
+            "transcript",
+            3,
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:01:00Z"
+              },
+              {
+                "id": 31,
+                "title": "Task 31",
+                "status": "running",
+                "progress": 80
+              }
+            ],
+            "page": 1,
+            "served_at": "10:01"
+          }
+        },
+        {
+          "path": [
+            "transcript",
+            3,
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"},{\"id\":31,\"title\":\"Task 31\",\"status\":\"running\",\"progress\":80}],\"page\":1,\"served_at\":\"10:01\"}"
+        },
+        {
+          "path": [
+            "transcript",
+            4,
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:01:00Z"
+              },
+              {
+                "id": 31,
+                "title": "Task 31",
+                "status": "running",
+                "progress": 80
+              }
+            ],
+            "page": 1,
+            "served_at": "10:01"
+          }
+        },
+        {
+          "path": [
+            "transcript",
+            4,
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"},{\"id\":31,\"title\":\"Task 31\",\"status\":\"running\",\"progress\":80}],\"page\":1,\"served_at\":\"10:01\"}"
+        },
+        {
+          "path": [
+            "transcript",
+            6,
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:01:00Z"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:01"
+          }
+        },
+        {
+          "path": [
+            "transcript",
+            6,
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"}],\"page\":1,\"served_at\":\"10:01\"}"
+        },
+        {
+          "path": [
+            "beforeReadExchange",
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:01:00Z"
+              },
+              {
+                "id": 31,
+                "title": "Task 31",
+                "status": "running",
+                "progress": 80
+              }
+            ],
+            "page": 1,
+            "served_at": "10:01"
+          }
+        },
+        {
+          "path": [
+            "beforeReadExchange",
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"},{\"id\":31,\"title\":\"Task 31\",\"status\":\"running\",\"progress\":80}],\"page\":1,\"served_at\":\"10:01\"}"
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:01:00Z"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:01"
+          }
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"}],\"page\":1,\"served_at\":\"10:01\"}"
+        }
+      ]
+    }
+  },
+  "source": "independent_review"
+}

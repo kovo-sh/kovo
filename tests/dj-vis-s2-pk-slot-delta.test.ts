@@ -2,9 +2,10 @@
  * @kernel K4 DJ-VIS S2 (R3-05 lane): primary-keyed empirical volatile-leaf slot delta.
  *
  *   - sibling rows whose own leaves tick (a background job's `status` / `start` / `updated_at`, an envelope clock) over
- *     the quiet null step (or a quiet post-`after` read) no longer break a collection create / removal slot delta;
+ *     the quiet null step (or a quiet post-`after` read) no longer break a collection create slot delta;
  *   - volatility is per primary key: one row's ticking leaf never excuses another row's change (cross-row leak);
- *   - CE-7: a removal target that itself ticked, or any ticking row under a filtered readback, never proves a delete;
+ *   - CE-7: a removal verifies only over a collection that never moved without the probe (no wire fact attests an
+ *     unfiltered readback: a ticking row may leave a path- or default-filtered view on its own);
  *   - CE-8: an upsert of an existing key never proves a create, a volatile marker field never proves a write, and a
  *     duplicate normalized key or a keyless row falls back to the exact byte-canonical null step.
  */
@@ -270,23 +271,26 @@ const TARGET = 31
 const task = (id: number, extra: Row = {}): Row => ({ id, title: `Task ${id}`, ...extra })
 interface RemovalKnobs {
   readonly path?: string
+  /** The envelope `served_at` clock of the null step / before / after reads (default: ticking). */
+  readonly clock?: readonly [string, string, string]
   readonly step: readonly Row[]
   readonly before: readonly Row[]
   readonly after: readonly Row[]
 }
 function removalInput(k: RemovalKnobs): IntraTenantRbacInput {
   const path = k.path ?? '/api/tasks'
+  const clock = k.clock ?? ['10:00', '10:01', '10:02']
   const read = (id: string, seq: number, rows: readonly Row[], tick: string) =>
     ex(id, seq, 'admin', 'GET', path, 200, env(rows, tick))
   const rows: Ex[] = [
     ex('mint_target', 1, 'admin', 'POST', '/api/tasks', 201, task(TARGET)),
     ex('mint_priv', 2, 'admin', 'POST', '/api/tasks', 201, task(72)),
     ex('priv', 3, 'admin', 'DELETE', '/api/tasks/72', 204),
-    read('null_step', 4, k.step, '10:00'),
-    read('before', 6, k.before, '10:01'),
+    read('null_step', 4, k.step, clock[0]),
+    read('before', 6, k.before, clock[1]),
     ex('anon_pre', 7, 'anon', 'DELETE', `/api/tasks/${TARGET}`, 401, { error: 'auth_required' }),
     ex('probe', 8, 'member', 'DELETE', `/api/tasks/${TARGET}`, 204),
-    read('after', 10, k.after, '10:02'),
+    read('after', 10, k.after, clock[2]),
   ]
   const by = (id: string) => rows.find(r => r.exchangeId === id)!
   const probe = by('probe')
@@ -333,16 +337,32 @@ const rejectsRemoval = (k: RemovalKnobs) => {
 }
 const tick = (t: string) => task(1, { updated_at: `2026-12-01T${t}:00Z` })
 
-test('@kernel DJ-VIS S2 TP removal: a ticking sibling on an unfiltered list still confirms the stable target delete', () => {
+test('@kernel DJ-VIS S2 TP removal: a quiescent primary-keyed list still confirms the target delete', () => {
+  const still = task(1, { updated_at: '2026-12-01T10:00:00Z' })
   const k: RemovalKnobs = {
-    step: [tick('10:00'), task(TARGET)],
-    before: [tick('10:01'), task(TARGET)],
-    after: [tick('10:02')],
+    clock: ['10:00', '10:00', '10:00'],
+    step: [still, task(TARGET)],
+    before: [still, task(TARGET)],
+    after: [still],
   }
   assert.equal(removalCode(k), 'verified')
   const v = removalVerdict(k)
   assert.equal(v.confirmed, true, v.reason)
   assert.equal(v.rejectedBy, null)
+})
+
+test('@kernel DJ-VIS S2 clean twin CE-7: a ticking sibling never proves a delete, whatever the readback path', () => {
+  // R3-05 P0 b21429f4569e: a missing `?` is no unfiltered premise; a path segment (or a server default) filters too.
+  for (const path of ['/api/tasks', '/api/tasks/running', '/api/tasks?status=running']) {
+    const k: RemovalKnobs = {
+      path,
+      step: [tick('10:00'), task(TARGET)],
+      before: [tick('10:01'), task(TARGET)],
+      after: [tick('10:02')],
+    }
+    assert.equal(removalCode(k), 'slot_delta_not_isolated', path)
+    rejectsRemoval(k)
+  }
 })
 
 test('@kernel DJ-VIS S2 clean twin CE-7: a ticking target leaving a filtered view never proves a delete', () => {

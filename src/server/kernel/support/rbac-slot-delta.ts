@@ -16,7 +16,8 @@
  * Primary-keyed calibration (`calibrateKeyedSlot`): when every row of `step`, `before` and `after` carries a
  * unique own primary id, a null step may differ from `before` only in leaves the quiet window itself saw move (per row,
  * never across rows); those empirically volatile leaves (plus any seen moving over a quiet post-`after` read) are the
- * only ones `after` may change on surviving rows. Otherwise the exact byte-canonical null step and row compare hold.
+ * only ones `after` may change on surviving rows of a create; a removal verifies only when no leaf moved at all (CE-7).
+ * Otherwise the exact byte-canonical null step and row compare hold.
  */
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
@@ -224,16 +225,15 @@ const sameOrder = (x: readonly string[], y: readonly string[]): boolean =>
   x.length === y.length && x.every((pk, i) => y[i] === pk)
 
 /**
- * CE-7: the removed row's own leaves never moved without the probe (`V(target) = ∅`), and any background movement in
- * the collection requires an unfiltered readback (a ticking row may leave a filtered view on its own); `after` is
- * exactly `before` minus the target's key, every survivor equal modulo its own `V(pk)`.
+ * CE-7: a removal verifies only over a collection that never moved without the probe (no `V(pk)` and no `V_rest`).
+ * Background movement means the window is not quiescent, and no wire fact attests that a readback is unfiltered (a
+ * path segment or a server default filter scopes a view as well as a query string), so a row may leave the view on
+ * its own state transition; `after` is exactly `before` minus the target's key, every survivor leaf-equal.
  */
-function keyedRemovalHolds(k: KeyedSlot, removed: unknown, unfiltered: boolean): boolean {
+function keyedRemovalHolds(k: KeyedSlot, removed: unknown): boolean {
   const target = rowPk(removed)
   if (target === null || !k.b.rows.has(target) || k.a.rows.has(target)) return false
-  if ((k.volatile.get(target) ?? NONE).size > 0) return false
-  const moving = k.volatileRest.size > 0 || [...k.volatile.values()].some(v => v.size > 0)
-  if (moving && !unfiltered) return false
+  if (k.volatileRest.size > 0 || [...k.volatile.values()].some(v => v.size > 0)) return false
   const survivors = k.b.order.filter(pk => pk !== target)
   return sameOrder(survivors, k.a.order) && survivorsHold(k, survivors)
 }
@@ -347,12 +347,10 @@ export function assessRowRemovalSlotDelta(
   if (at < 0) return refuted('slot_delta_target_absent_before')
   if (hits.lastIndexOf(true) !== at) return refuted('slot_delta_collection_unbound')
   if (rowHas(w.a.json, names) !== false) return refuted('slot_delta_target_still_present')
-  if (w.keyed) {
-    const unfiltered = before.method.toUpperCase() === 'GET' && !before.pathAndQuery.includes('?')
-    return keyedRemovalHolds(w.keyed, b.rows[at], unfiltered)
+  if (w.keyed)
+    return keyedRemovalHolds(w.keyed, b.rows[at])
       ? SLOT_VERIFIED
       : refuted('slot_delta_not_isolated')
-  }
   const kept = canonRows(b.rows.filter((_, i) => i !== at))
   return b.rest === a.rest && kept !== null && kept === canonRows(a.rows)
     ? SLOT_VERIFIED
