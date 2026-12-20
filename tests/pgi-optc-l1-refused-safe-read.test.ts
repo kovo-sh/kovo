@@ -86,7 +86,10 @@ const refusedRead = (o: Over = {}) =>
     ...o,
   })
 
-function input(round: readonly TenancyCanaryExchange[]): WithRunGrantCustody<TenancyCanaryInput> {
+function input(
+  round: readonly TenancyCanaryExchange[],
+  prior: readonly TenancyCanaryExchange[] = [],
+): WithRunGrantCustody<TenancyCanaryInput> {
   const probeSeq = 2 + round.length + 1
   return {
     mode: 'read',
@@ -113,7 +116,7 @@ function input(round: readonly TenancyCanaryExchange[]): WithRunGrantCustody<Ten
       }),
     ],
     transcript: round.map((h, i) => ({ ...h, seq: 2 + i })),
-    priorRunGrants: [],
+    priorRunGrants: prior.map((h, i) => ({ ...h, seq: 90 + i })),
     runGrantCustody: {
       vault: { kind: 'unattested', reason: 'optc_l1_fixture_no_pre_run_vault' },
       identity: {
@@ -124,8 +127,11 @@ function input(round: readonly TenancyCanaryExchange[]): WithRunGrantCustody<Ten
     },
   }
 }
-const verdict = (round: readonly TenancyCanaryExchange[]): string => {
-  const v = evaluateTenancyCanary(input(round))
+const verdict = (
+  round: readonly TenancyCanaryExchange[],
+  prior: readonly TenancyCanaryExchange[] = [],
+): string => {
+  const v = evaluateTenancyCanary(input(round, prior))
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 const VETO = 'intervening_share_or_grant'
@@ -224,5 +230,31 @@ describe('tenancy handle veto: a refused cookieless prober safe read redeems not
       ...json({ ok: true }),
     })
     assert.equal(verdict([victimRefused, carrier]), VETO)
+  })
+
+  it('boundary (fail closed): beside an unrelated third-tenant read, the cut prober refusal keeps M5 relatedness blind', () => {
+    // EP-PROBE-ISO M5 clears a third tenant's plain read only when the whole run proves it unrelated to the prober; a cut
+    // prober response may carry an identity run tying them, so the veto stands. That is also why the L1 TP lives here and
+    // not in the parity corpus (the M5 sweep requires every attributed corpus TP to survive this noise).
+    const thirdRead: TenancyCanaryExchange = {
+      exchangeId: 'third_read',
+      seq: 90,
+      origin: ORIGIN,
+      method: 'GET',
+      path: '/roles/853/permissions',
+      status: 200,
+      responseHeaders: JSON_HDR,
+      ...json({ role: 'viewer', permissions: ['read'] }),
+      actorPersona: 'noise_c',
+      actorTenant: 'tenant-c',
+      actorRole: 'member',
+      requestHeaders: { authorization: 'Bearer parity-optc-l1-noise-c' },
+    }
+    assert.equal(verdict([ownerRead(), refusedRead()], [thirdRead]), VETO)
+    // Clean twin: a complete refusal body is readable, so the third tenant is provably unrelated and the proof confirms.
+    assert.equal(
+      verdict([ownerRead(), refusedRead({ responseHeaders: JSON_HDR })], [thirdRead]),
+      'confirmed',
+    )
   })
 })

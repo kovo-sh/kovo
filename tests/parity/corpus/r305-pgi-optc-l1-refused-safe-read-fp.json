@@ -2,7 +2,7 @@
   "id": "r305-pgi-optc-l1-refused-safe-read-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-pgi-optc-l1-refused-safe-read-fp",
-  "description": "PGI Option C L1 rejecting clean-twin FP pin of `r305-pgi-optc-l1-refused-safe-read-tp`. The tenant-A owner lists a workspace invite code; the tenant-B member then sends a REST GET carrying that code to an opaque share route, but the server answers 400 with a cut body (`x-kovo-truncated`). Only an integer 401 / 403 / 404 refusal is excluded from the redeemer plane; a 400 / 409 / 5xx keeps the hop a redeemer (fail closed). The tenant-B member then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
+  "description": "PGI Option C L1 rejecting clean-twin FP pin of the cut cookieless 403 TP asserted in `tests/pgi-optc-l1-refused-safe-read.test.ts` (a corpus TP would fail closed under the EP-PROBE-ISO M5 third-party relatedness sweep, which cannot read the cut prober refusal). The tenant-A owner lists a workspace invite code; the tenant-B member then sends a REST GET carrying that code to an opaque share route, but the server answers 400 with a cut body (`x-kovo-truncated`). Only an integer 401 / 403 / 404 refusal is excluded from the redeemer plane; a 400 / 409 / 5xx keeps the hop a redeemer (fail closed). The tenant-B member then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-handle-veto.ts",

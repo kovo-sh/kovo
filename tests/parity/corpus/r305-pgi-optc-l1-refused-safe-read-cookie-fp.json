@@ -2,7 +2,7 @@
   "id": "r305-pgi-optc-l1-refused-safe-read-cookie-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-pgi-optc-l1-refused-safe-read-cookie-fp",
-  "description": "PGI Option C L1 rejecting clean-twin FP pin of `r305-pgi-optc-l1-refused-safe-read-tp`. The tenant-A owner lists a workspace invite code; the tenant-B member then sends a REST GET carrying that code to an opaque share route; the server answers 403 with a cut body (`x-kovo-truncated`) but sets a new `tenant_grant` cookie. Any `Set-Cookie` keeps a refused read a redeemer (a cut refusal is never a same-name session roll). The tenant-B member then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
+  "description": "PGI Option C L1 rejecting clean-twin FP pin of the cut cookieless 403 TP asserted in `tests/pgi-optc-l1-refused-safe-read.test.ts` (a corpus TP would fail closed under the EP-PROBE-ISO M5 third-party relatedness sweep, which cannot read the cut prober refusal). The tenant-A owner lists a workspace invite code; the tenant-B member then sends a REST GET carrying that code to an opaque share route; the server answers 403 with a cut body (`x-kovo-truncated`) but sets a new `tenant_grant` cookie. Any `Set-Cookie` keeps a refused read a redeemer (a cut refusal is never a same-name session roll). The tenant-B member then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-handle-veto.ts",
