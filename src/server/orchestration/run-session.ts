@@ -142,8 +142,6 @@ export interface RunSession extends LiveRunSession {
   readonly repoIntake: RepoIntakePin
   /** The run's FS sentinel binding (`seam.v9FsSentinel`): its lab mount, else `unavailable` (never a host temp dir). */
   readonly fsSentinel: SeamFsSentinelBinding
-  /** DJ-DBDIFF: the run's lab DB row snapshot port (`seam.v9DbSnapshot`; `unavailable`: no lab DB reachable). */
-  readonly dbSnapshot: ProveDbSnapshotPort
   /** `$0` pre-LLM target health (`preflight-target-health.ts`): an unhealthy run is never driven. */
   readonly preflight: PreflightTargetHealth
 }
@@ -174,7 +172,10 @@ function runDbSnapshotBinding(
         (isAttachableOrigin(origin) ? { kind: 'attach_origin', origin } : null))
   if (scope === null) return { kind: 'unavailable', reason: 'run_no_lab_db' }
   const exec: DbPlantExecutor = { run: (argv, signal) => runEngineArgv(argv, signal, 'lab', env) }
-  return bindLabDbSnapshotPort({ exec, connections: s => discoverKovoLabDbConnections(exec, scope, s) })
+  return bindLabDbSnapshotPort({
+    exec,
+    connections: s => discoverKovoLabDbConnections(exec, scope, s),
+  })
 }
 
 /**
@@ -395,7 +396,11 @@ export function openRunSession(
     deadlineMs,
   })
   const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
-  const dbSnapshot = runDbSnapshotBinding(labRunner?.oobPeerTopologyFor(run.id), run.id, primaryOrigin)
+  const dbSnapshot = runDbSnapshotBinding(
+    labRunner?.oobPeerTopologyFor(run.id),
+    run.id,
+    primaryOrigin,
+  )
   const entityFactory: RunEntityFactory = graph.canaryRegistry.createFactory({
     ledger: personaLedger,
     transport: createSessionSetupTransport(graph, run.id, assignment.id, grant, secrets, metrics),

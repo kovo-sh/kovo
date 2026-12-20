@@ -105,7 +105,11 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
         resolved = await resolve(signal)
       } catch (err) {
         if (signal.aborted)
-          return { catalogDigest: '', tables, capture: { kind: 'truncated', cause: 'read_aborted' } }
+          return {
+            catalogDigest: '',
+            tables,
+            capture: { kind: 'truncated', cause: 'read_aborted' },
+          }
         return refused(`lab_db_discovery_failed: ${errText(err)}`)
       }
       const holding = resolved.plants.filter(p => tables.every(t => p.tables.has(t)))

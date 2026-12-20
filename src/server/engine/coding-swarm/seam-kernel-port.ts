@@ -143,22 +143,18 @@ export function seamFsSentinelPort(
 declare module '../index.ts' {
   interface V9Option7ExecutionSeam {
     /**
-     * DJ-DBDIFF: the run's lab DB row snapshot port (live sessions: the run's lab DBs; in-process cells: none). A seam
-     * that declares none fails closed `unavailable` (`seam_db_snapshot_undeclared`): no probe is ever bracketed.
+     * DJ-DBDIFF: the run's lab DB row snapshot port (live sessions: the run's lab DBs; in-process cells and seams
+     * without a lab: `unavailable`, so no probe is ever bracketed).
      */
-    readonly v9DbSnapshot?: ProveDbSnapshotPort
+    readonly v9DbSnapshot: ProveDbSnapshotPort
   }
 }
 
 /** The prove host's DB snapshot port for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
 function seamDbSnapshotPort(
-  port: ProveDbSnapshotPort | undefined,
+  port: ProveDbSnapshotPort,
   bump: (name: string) => void,
 ): ProveDbSnapshotPort {
-  if (port === undefined) {
-    bump('kernel.db_snapshot_undeclared')
-    return { kind: 'unavailable', reason: 'seam_db_snapshot_undeclared' }
-  }
   bump(`kernel.db_snapshot_${port.kind}`)
   return port
 }

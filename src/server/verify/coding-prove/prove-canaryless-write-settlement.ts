@@ -49,7 +49,7 @@ import {
 } from './prove-causal-authz-settlement.ts'
 import { seededCreateOf } from './prove-causal-seed-anchor.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
-import { armDbRowDiffRequest, type DbRowDiffArming } from './prove-db-row-bracket.ts'
+import { armDbRowDiffRequest, buildDbRowDiffBracket } from './prove-db-row-bracket.ts'
 import { anonControlOf } from './prove-cross-tenant-control-planner.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -110,7 +110,15 @@ export async function settleCanarylessCausalWrite(
     const arming = await armDbRowDiffRequest(core, state, probe)
     if (arming.kind === 'not_applicable') return null
     if (arming.kind === 'unarmed') return unarmed(arming.reason)
-    return relayDbRowDiff(core, arming, pathTemplate, mode)
+    const dbRowDiff = buildDbRowDiffBracket(state, arming.bracket)
+    if (dbRowDiff === null) return unarmed('db_bracket_incomplete')
+    return relayDbRowDiff(
+      core,
+      { ...arming.request, dbRowDiff },
+      arming.exchangeIds,
+      pathTemplate,
+      mode,
+    )
   }
   if (seeded === null) return (await dbRowDiff()) ?? NOT_APPLICABLE
   if (typeof seeded === 'string') return unarmed(seeded)
@@ -197,14 +205,15 @@ export async function settleCanarylessCausalWrite(
   }
 }
 
-/** The kernel's DB row-diff verdict on an armed bracket, relayed (a miss verbatim; a confirm with its cited arms). */
+/** The kernel's DB row-diff verdict on a sealed bracket, relayed (a miss verbatim; a confirm with its cited arms). */
 function relayDbRowDiff(
   core: ProveHostCore,
-  arming: Extract<DbRowDiffArming, { kind: 'armed' }>,
+  request: Parameters<typeof evaluateCausalProofWithKis>[1],
+  exchangeIds: readonly string[],
   pathTemplate: string | undefined,
   mode: CanarylessWriteMode,
 ): CanarylessWriteSettlement {
-  const verdict = evaluateCausalProofWithKis(core, arming.request)
+  const verdict = evaluateCausalProofWithKis(core, request)
   if (!verdict.ok) {
     core.onCounter?.(`coding_prove.causal_write.db_row_diff.vetoed.${verdict.rejectCode}`)
     return { kind: 'settled', result: causalMissRejection(pathTemplate, verdict) }
@@ -215,7 +224,7 @@ function relayDbRowDiff(
     mode,
     causalFamily: verdict.family,
     plane: 'db_row_diff',
-    exchangeIds: arming.exchangeIds,
+    exchangeIds,
   }
   const { confirmed, reason } = verdict.verdict
   return { kind: 'settled', result: confirmedSettlement(confirmed, pathTemplate, reason, receipt) }

@@ -23,7 +23,11 @@ import { resolveAttachContainersByOrigin } from './target-log-reader.ts'
 /** Where the run's lab DBs live: its own `LabRunner`-booted containers, or an attached compose project. */
 export type KovoLabDbScope =
   | { readonly kind: 'kovo_lab'; readonly runId: string }
-  | { readonly kind: 'compose_project'; readonly project: string; readonly runtime: LabContainerRuntime }
+  | {
+      readonly kind: 'compose_project'
+      readonly project: string
+      readonly runtime: LabContainerRuntime
+    }
   | { readonly kind: 'attach_origin'; readonly origin: string }
 
 /** Every candidate DB connection of `scope` (each is verified later by catalog introspection). */
@@ -40,9 +44,15 @@ export async function discoverKovoLabDbConnections(
     }
     case 'attach_origin': {
       const attached = await resolveAttachContainersByOrigin(exec, scope.origin, signal)
-      if (attached.kind !== 'resolved') throw new Error(`lab db attach unresolved: ${attached.detail}`)
-      if (attached.project === null) throw new Error('lab db attach: the target is no compose project')
-      const project = { kind: 'compose_project', project: attached.project, runtime: 'podman' } as const
+      if (attached.kind !== 'resolved')
+        throw new Error(`lab db attach unresolved: ${attached.detail}`)
+      if (attached.project === null)
+        throw new Error('lab db attach: the target is no compose project')
+      const project = {
+        kind: 'compose_project',
+        project: attached.project,
+        runtime: 'podman',
+      } as const
       return discoverKovoLabDbConnections(exec, project, signal)
     }
     case 'kovo_lab': {

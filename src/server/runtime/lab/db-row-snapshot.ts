@@ -167,7 +167,8 @@ async function custodyOf(
       custody[at] = { kind: 'no_owner_fk' }
       continue
     }
-    const anchors = l.target.owner === null ? undefined : ownership.anchorsOf.get(l.target.owner.principal)
+    const anchors =
+      l.target.owner === null ? undefined : ownership.anchorsOf.get(l.target.owner.principal)
     if (anchors === undefined) {
       custody[at] = { kind: 'owner_fk_unproven', reason: 'U6' }
       continue
@@ -261,7 +262,10 @@ export async function captureDbRowSnapshot(
     if (read.kind === 'failed') return outcome(catalogDigest, read.capture)
     const located = read.rows
     const custody = await custodyOf(plant, graph, located, ownershipContext, signal)
-    return outcome(catalogDigest, { kind: 'complete', rows: observationsOf(graph, located, custody) })
+    return outcome(catalogDigest, {
+      kind: 'complete',
+      rows: observationsOf(graph, located, custody),
+    })
   } catch (err) {
     if (signal.aborted) return outcome(catalogDigest, { kind: 'truncated', cause: 'read_aborted' })
     return outcome(catalogDigest, { kind: 'refused', reason: `read_failed: ${errText(err)}` })

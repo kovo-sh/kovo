@@ -175,7 +175,8 @@ export async function dispatchPreparedExchange(
     throw proveSendFailureOf(err, 'http')
   }
   const recorded = recordPreparedExchange(core, state, prepared, sent)
-  if (prepared.hopRole === 'probe') await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
+  if (prepared.hopRole === 'probe')
+    await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
   return recorded
 }
 
@@ -355,7 +356,10 @@ async function prepareHop(
   const control = hostAnonControlArmDispatch(core, state)
   const arms = async (): Promise<void> => {
     await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'round'))
-    await brokerControlFirstWriteArms(core, state, pre, { round: hostArmDispatch(core, state, 'round'), control })
+    await brokerControlFirstWriteArms(core, state, pre, {
+      round: hostArmDispatch(core, state, 'round'),
+      control,
+    })
   }
   await bracketDbRowPreWindow(core, state, pre, signal, arms, control)
   // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.

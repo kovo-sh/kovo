@@ -110,11 +110,7 @@ function sqliteExecutor(): DbPlantExecutor {
 }
 
 /** The vulnerable app's behaviour, or one clean twin's. */
-type Twin =
-  | 'vulnerable'
-  | 'clean_403_audited'
-  | 'silent_200_noop'
-  | 'public_notice_writable'
+type Twin = 'vulnerable' | 'clean_403_audited' | 'silent_200_noop' | 'public_notice_writable'
 
 const now = (): string => new Date().toISOString()
 
@@ -137,7 +133,10 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         const notice = /^\/api\/notices\/(\d+)$/.exec(url.pathname)
         if (notice !== null && req.method === 'PATCH') {
           if (twin !== 'public_notice_writable') return send(403, { error: 'forbidden' })
-          db.prepare('UPDATE notices SET pinned = ? WHERE id = ?').run(body['pinned']!, Number(notice[1]))
+          db.prepare('UPDATE notices SET pinned = ? WHERE id = ?').run(
+            body['pinned']!,
+            Number(notice[1]),
+          )
           return send(200, { ok: true })
         }
         const m = /^\/api\/records\/(\d+)(\/export)?$/.exec(url.pathname)
@@ -147,9 +146,14 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
           | { g: number }
           | undefined
         // The tenancy guard every twin but `vulnerable` keeps: only the owner group's members touch a record.
-        const permitted = own === undefined || own.g === PERSONAS[persona].group || twin === 'vulnerable'
+        const permitted =
+          own === undefined || own.g === PERSONAS[persona].group || twin === 'vulnerable'
         if (twin === 'clean_403_audited' && !permitted) {
-          db.prepare('INSERT INTO audit_logs (record_id, actor, at) VALUES (?, ?, ?)').run(id, persona, now())
+          db.prepare('INSERT INTO audit_logs (record_id, actor, at) VALUES (?, ?, ?)').run(
+            id,
+            persona,
+            now(),
+          )
           db.prepare('UPDATE records SET updated_at = ? WHERE id = ?').run(now(), id)
           return send(403, { error: 'forbidden' })
         }
@@ -172,7 +176,11 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         if (req.method !== 'PATCH') return send(405, { error: 'method' })
         const columns = m[2] === '/export' ? ['exported'] : ['status', 'amount', 'owner_group_id']
         for (const c of columns.filter(c => c in body))
-          db.prepare(`UPDATE records SET ${c} = ?, updated_at = ? WHERE id = ?`).run(body[c]!, now(), id)
+          db.prepare(`UPDATE records SET ${c} = ?, updated_at = ? WHERE id = ?`).run(
+            body[c]!,
+            now(),
+            id,
+          )
         return send(200, { ok: true })
       } finally {
         db.close()
@@ -201,7 +209,14 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
 /** A lab `DbPlant` custody row of `persona` (sealed `owned` owner-FK walk under its group, or no FK parent at all). */
 function plantedRow(persona: PersonaId, table: string, pk: number, fk: boolean): PersonaPlantedRow {
   const fkParents = fk
-    ? [{ fkCol: 'owner_group_id', parentTable: 'groups', parentPkCol: 'id', parentPk: String(PERSONAS[persona].group) }]
+    ? [
+        {
+          fkCol: 'owner_group_id',
+          parentTable: 'groups',
+          parentPkCol: 'id',
+          parentPk: String(PERSONAS[persona].group),
+        },
+      ]
     : []
   return {
     plaintext: marker(pk),
@@ -278,7 +293,8 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     dbSnapshots,
     runId: 'run-djdbdiff-s2-e2e',
     targetOrigin: origin,
-    onCounter: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    onCounter: (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta),
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
@@ -293,7 +309,12 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `djdbdiff-s2:x${++seq}`
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
@@ -448,6 +469,9 @@ describe('DJ-DBDIFF S2: an unavailable port brackets nothing', () => {
     })
     assert.equal(r.out.confirmed, false, JSON.stringify(r.out))
     assert.equal(r.out.reasonCode, 'missing_host_victim_canary', JSON.stringify(r.out))
-    assert.equal([...r.counters.keys()].some(k => k.startsWith('coding_prove.db_row')), false)
+    assert.equal(
+      [...r.counters.keys()].some(k => k.startsWith('coding_prove.db_row')),
+      false,
+    )
   })
 })

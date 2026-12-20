@@ -16,7 +16,10 @@ import {
 } from '../core/budgets/run-safety-budgets-llm.ts'
 import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
-import { resolvePoolMinContextWindow, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
+import {
+  resolvePoolMinContextWindow,
+  resolveProviderRuntimePolicy,
+} from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
@@ -31,7 +34,10 @@ import {
   createHostFactLog,
   seedHostMintLedgerFromGrant,
 } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
-import { deriveVaultAuthCustodyFacts, deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
+import {
+  deriveVaultAuthCustodyFacts,
+  deriveVaultProberIdentities,
+} from '../boundary/auth/vault-auth-custody-facts.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
 import {
   bindLiveSeamBrowser,
@@ -145,7 +151,10 @@ export {
 } from './live-seam-helpers.ts'
 
 /** An engine failure as `finalizeRun` settles it: its message and typed settlement. */
-interface SeamRunFailure { readonly error: string; readonly settlement: SwarmRunFailureSettlement }
+interface SeamRunFailure {
+  readonly error: string
+  readonly settlement: SwarmRunFailureSettlement
+}
 
 export const V9_MODEL_REQUIRED_CODE = 'V9_MODEL_REQUIRED'
 
@@ -173,7 +182,10 @@ export function assertV9ModelConfigured(
  * `live` binds the run's tactical provider pool (fail fast without one); `disabled_no_llm` binds none, so the coding
  * swarm runs its deterministic `coding-prove` floor only (`--no-llm`, zero model profiles).
  */
-export type LiveSeamLlmBinding = Extract<RunLlmBinding, { readonly kind: 'live' | 'disabled_no_llm' }>
+export type LiveSeamLlmBinding = Extract<
+  RunLlmBinding,
+  { readonly kind: 'live' | 'disabled_no_llm' }
+>
 
 /** The live binding: the strict default every agentic seam root builds with (it asserts a tactical profile). */
 const LIVE_LLM_BINDING: LiveSeamLlmBinding = { kind: 'live' }
@@ -202,17 +214,41 @@ export function buildV9LiveSeam(
   session: LiveRunSession,
   llm: LiveSeamLlmBinding = LIVE_LLM_BINDING,
 ): V9Option7ExecutionSeam {
-  const { graph: host, run, assignment, metrics, deadlineMs, maxDurationMs, grant, secrets, principals } = session
-  const { personaLedger, wireCatalog, findingSink, approvedOrigins, routes, repoDir: v9RepoDir } = session
+  const {
+    graph: host,
+    run,
+    assignment,
+    metrics,
+    deadlineMs,
+    maxDurationMs,
+    grant,
+    secrets,
+    principals,
+  } = session
+  const {
+    personaLedger,
+    wireCatalog,
+    findingSink,
+    approvedOrigins,
+    routes,
+    repoDir: v9RepoDir,
+  } = session
   const onEvent: SeamEventSink = (kind, message, detail) => {
     if (isSeamCounter(kind)) host.trace.count(kind)
-    try { host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail }) } catch { /* ignore */ }
+    try {
+      host.storage.event(run.id, kind, message, { assignmentId: assignment.id, ...detail })
+    } catch {
+      /* ignore */
+    }
   }
   // The run's ONE stall-credited horizon: the turn driver credits discarded provider waits, every run-limit check reads it.
   // Capped only inside a hard stop the run's driver armed (CLI `--timeout-sec`); an arena cell clamps in `armedCellConfig`.
   const { hardStop } = host.config
   const horizon = createStallCreditedRunTimeHorizon({
-    baseDeadlineMs: deadlineMs, maxDurationMs, signal: host.signal, ...(hardStop === null ? {} : { hardStop }),
+    baseDeadlineMs: deadlineMs,
+    maxDurationMs,
+    signal: host.signal,
+    ...(hardStop === null ? {} : { hardStop }),
   })
   const v9Llm = bindLiveSeamLlm(llm, session, horizon, onEvent)
   const recordedExchanges: RecordedRequestExchange[] = []
@@ -222,26 +258,50 @@ export function buildV9LiveSeam(
   const { mints: hostMintLedger, dropped: droppedSeedMarkers, labelFallbacks } = seedLedger
   // Persona tenants still parsed from role-label text (no typed tenantRef): counted, never silent.
   if (labelFallbacks.length > 0)
-    onEvent('v9.persona_tenancy.label_fallback', 'Persona tenants parsed from role labels.', { labelFallbacks })
+    onEvent('v9.persona_tenancy.label_fallback', 'Persona tenants parsed from role labels.', {
+      labelFallbacks,
+    })
   // Grant canary markers failing the host marker grammar are never seeded: surface them (persona + reason, no bytes).
   if (droppedSeedMarkers.length > 0)
-    onEvent('v9.seed_marker.dropped', 'Grant canary markers failed host-marker attestation.', { droppedSeedMarkers })
+    onEvent('v9.seed_marker.dropped', 'Grant canary markers failed host-marker attestation.', {
+      droppedSeedMarkers,
+    })
   // The run's ONE fact log binds the operator's vault login custody (custody-gated oracles settle on it).
-  const factLog = createHostFactLog({ authCustodyFacts: deriveVaultAuthCustodyFacts(grant.personas ?? new Map()) })
+  const factLog = createHostFactLog({
+    authCustodyFacts: deriveVaultAuthCustodyFacts(grant.personas ?? new Map()),
+  })
   // PGI M3 (E2): the same vault custody per persona, bound beside the log as its prober identity port.
   bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
   const breaker = host.originBudgetBreaker
-  const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]))
+  const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(
+    principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]),
+  )
   // C62: page exclusivity only from the closed-world Phase-0 Next Server Action manifest (never crawl absence).
   const pageExclusive = deriveClosedWorldPageExclusivity(session.runtimeServerActions)
   const egress: V9EgressCtx = {
-    host, run, assignmentId: assignment.id, grant, secrets, metrics, recordedExchanges, exchangeMeta,
-    nonProbeArms, principalTiers, breaker, factLog, personaLedger, wireCatalog, hostMintLedger,
+    host,
+    run,
+    assignmentId: assignment.id,
+    grant,
+    secrets,
+    metrics,
+    recordedExchanges,
+    exchangeMeta,
+    nonProbeArms,
+    principalTiers,
+    breaker,
+    factLog,
+    personaLedger,
+    wireCatalog,
+    hostMintLedger,
     liveRoleDenial: { ledger: session.liveRoleDenialLedger, pageExclusive },
-    get deadlineMs() { return horizon.deadlineMs }, // live: broker run-limit checks honor the stall credit too
+    get deadlineMs() {
+      return horizon.deadlineMs
+    }, // live: broker run-limit checks honor the stall credit too
   }
   const v9Transport = createV9BrokerTransport(egress)
-  const v9AdjudicatorTransportOf = (deadline: RunDeadline) => openAdjudicatorEgress(egress, deadline)
+  const v9AdjudicatorTransportOf = (deadline: RunDeadline) =>
+    openAdjudicatorEgress(egress, deadline)
   const v9WebSocketTransport = createV9BrokerWebSocketTransport(egress)
   // The run's pure shell pool: `/repos` + sticky `/kovo-scratch` / `/kovo-shared` worker sessions (no `/kovo-rpc`).
   const workerShellPool: WorkerShellPool | null = host.backend
@@ -252,46 +312,75 @@ export function buildV9LiveSeam(
         reposDir: v9RepoDir ?? null,
         // One lazily-opened warm slot per agent the Root topology can run (operator env override still wins).
         capacity: resolveLiveSandboxReplCapacity(),
-        onCloseFailed: err => onEvent('v9.worker_shell_pool.close_failed', 'Worker shell session close failed', {
-          error: err instanceof Error ? err.message : String(err),
-        }),
+        onCloseFailed: err =>
+          onEvent('v9.worker_shell_pool.close_failed', 'Worker shell session close failed', {
+            error: err instanceof Error ? err.message : String(err),
+          }),
       })
     : null
 
   const reportGovernor = createLlmGovernorRunReporter(onEvent)
   // C62: every rendered-visit hop lands in the run's ONE fact log; the ledger feed keys on its host seq (else dropped).
   const browserVisits = createBrowserVisitRecorder({
-    grant, factLog, pageExclusive, recordLedger: ex => session.liveRoleDenialLedger.recordExchange(ex),
+    grant,
+    factLog,
+    pageExclusive,
+    recordLedger: ex => session.liveRoleDenialLedger.recordExchange(ex),
     count: name => host.trace.count(name), // EP-W0: `dispatch_ledger.browser_dispatch_opened` per pre-send span
     persist: exchange =>
-      host.exchangeRecorder.record({ assignmentId: assignment.id, exchange, secrets, attribution: { workerId: assignment.id } }).id,
+      host.exchangeRecorder.record({
+        assignmentId: assignment.id,
+        exchange,
+        secrets,
+        attribution: { workerId: assignment.id },
+      }).id,
   })
 
   const finalizeRun = (
-    result: Option7RunResult | null, failure: SeamRunFailure | null, adjudicator: PostWorkerAdjudicator,
+    result: Option7RunResult | null,
+    failure: SeamRunFailure | null,
+    adjudicator: PostWorkerAdjudicator,
   ): void => {
-    const failedError = failure?.error, turns = result?.turnsExecuted ?? 0, reason = metrics.terminationReason
+    const failedError = failure?.error,
+      turns = result?.turnsExecuted ?? 0,
+      reason = metrics.terminationReason
     const hasProgress = metrics.probesSent > 0 || metrics.tokens > 0 || turns > 0
     // A provider outage before any verdict, or a dead worker sandbox (never started, died mid-run, zero / near-zero
     // shell success), settles `failed` whatever ran before it: never a GREEN partial-progress completion.
     const failClosed = failure !== null && settlementFailsClosed(failure.settlement)
-    const markComplete = !failClosed && (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
+    const markComplete =
+      !failClosed &&
+      (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics
     reportGovernor()
     const dropped = browserVisits.dropped
     if (dropped > 0)
-      onEvent(LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED, 'Unattested browser visits dropped from the role-denial ledger.', { dropped })
+      onEvent(
+        LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED,
+        'Unattested browser visits dropped from the role-denial ledger.',
+        { dropped },
+      )
     const outcome = !failedError
       ? `Kovo Swarm completed (${confirmed} confirmed finding(s), ${probes} probe(s), ${reason}).`
-      : markComplete ? `Kovo Swarm finished with partial progress (${confirmed} confirmed, ${probes} probe(s)): ${failedError.slice(0, 180)}` : failedError
+      : markComplete
+        ? `Kovo Swarm finished with partial progress (${confirmed} confirmed, ${probes} probe(s)): ${failedError.slice(0, 180)}`
+        : failedError
     session.close({
-      workerStatus: markComplete ? 'complete' : 'failed', workerOutcome: outcome, turnsUsed: turns,
+      workerStatus: markComplete ? 'complete' : 'failed',
+      workerOutcome: outcome,
+      turnsUsed: turns,
       partialReport: Boolean(failedError) || reason !== 'completed',
-      runStatus: !markComplete ? 'failed' : reason === 'budget_exhausted' ? 'budget_paused' : 'complete',
+      runStatus: !markComplete
+        ? 'failed'
+        : reason === 'budget_exhausted'
+          ? 'budget_paused'
+          : 'complete',
       threatModel: result
         ? {
             assets: result.assets,
-            confirmedOrigins: new Set(result.confirmedFindings.map(f => f.terminal.origin.toLowerCase())),
+            confirmedOrigins: new Set(
+              result.confirmedFindings.map(f => f.terminal.origin.toLowerCase()),
+            ),
           }
         : null,
       sweep: {
@@ -304,8 +393,13 @@ export function buildV9LiveSeam(
   }
 
   return {
-    storage: host.storage, v9Transport, v9AdjudicatorTransportOf, v9Llm, v9WebSocketTransport,
+    storage: host.storage,
+    v9Transport,
+    v9AdjudicatorTransportOf,
+    v9Llm,
+    v9WebSocketTransport,
     v9TargetLogs: sessionTargetLogs(session), // `kovo.targetLogs`: the shared LabRunner's sanitized reader
+    v9DbSnapshot: session.dbSnapshot, // DJ-DBDIFF: the run's lab DB row snapshot port (`kovo_lab` / attach / env map)
     // Real rendered visits (the prove host's `kovo.browser`); each visit exchange persists through the run's canonical exchange recorder.
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),
     // The CORS browser witness: Mode 2 cross-site reads on the same run browser + approved-origin grant.
@@ -313,10 +407,16 @@ export function buildV9LiveSeam(
     // `kovo.crossSite(routes?)`: Mode 2 virtual cross-site origin on the same browser + grant; the run's lab aliases
     // (`http://mock-idp:8080`) reach their loopback mocks through the session's ONE split-horizon resolver map.
     v9CrossSiteOrigin: bindLiveSeamCrossSiteOrigin(
-      host.browser, grant, [...approvedOrigins], session.labExtResolverMap.virtualUpstreams(),
+      host.browser,
+      grant,
+      [...approvedOrigins],
+      session.labExtResolverMap.virtualUpstreams(),
     ),
-    v9RepoDir, routes, allowedOrigins: [...approvedOrigins],
-    wireCatalog, frontierStore: host.frontierStore,
+    v9RepoDir,
+    routes,
+    allowedOrigins: [...approvedOrigins],
+    wireCatalog,
+    frontierStore: host.frontierStore,
     swarmRuntime: {
       factLog,
       workerShellPool,
@@ -331,21 +431,47 @@ export function buildV9LiveSeam(
       liveRoleDenialLedger: session.liveRoleDenialLedger, // RBAC premise witnesses for the coding prove host
       persistSwarmLead: bindSwarmLeadPersistence(host.storage, run, secrets), // worker source leads -> board_messages
       // real kovo.mint('oobCanary'); the run's lab / direct scope gates callback routability + admission
-      oobCustody: bindBrokerOobCustody(host.canaryBroker, run.id, [...approvedOrigins][0], session.oobTarget),
-      persistProveArtifact: (findingId, artifact) => // confirmed proof scripts -> Gate-6 retest artifacts
-        host.storage.findingsRepo.recordProveArtifact(run.id, findingId, proveArtifactStorageRow(artifact)),
+      oobCustody: bindBrokerOobCustody(
+        host.canaryBroker,
+        run.id,
+        [...approvedOrigins][0],
+        session.oobTarget,
+      ),
+      persistProveArtifact: (findingId, artifact) =>
+        // confirmed proof scripts -> Gate-6 retest artifacts
+        host.storage.findingsRepo.recordProveArtifact(
+          run.id,
+          findingId,
+          proveArtifactStorageRow(artifact),
+        ),
       // Terminal file-boundary / account-takeover prove receipts persist directly (no verify_finding oracle re-settles them).
-      persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink: findingSink, factLog, secrets }),
+      persistHostConfirmedReceipt: bindHostReceiptPersistence({
+        sink: findingSink,
+        factLog,
+        secrets,
+      }),
     },
-    principals, signal: host.signal, horizon, onEvent, // the ONE stall-credited horizon (engine stop gate + runway)
+    principals,
+    signal: host.signal,
+    horizon,
+    onEvent, // the ONE stall-credited horizon (engine stop gate + runway)
     getMetrics: () => ({ ...metrics, elapsedMs: Date.now() - metrics.startedAt }),
     transcript: { directory: host.storage.directory, sessionId: assignment.sessionId, secrets },
-    onTurn: record => { try { host.storage.updateWorker(assignment.id, { turnsUsed: record.turnsExecuted }) } catch { /* ignore */ } },
+    onTurn: record => {
+      try {
+        host.storage.updateWorker(assignment.id, { turnsUsed: record.turnsExecuted })
+      } catch {
+        /* ignore */
+      }
+    },
     onComplete: (result, adjudicator) => finalizeRun(result, null, adjudicator),
     onError: err =>
       finalizeRun(
         null,
-        { error: err instanceof Error ? err.message : String(err), settlement: swarmRunFailureSettlement(err) },
+        {
+          error: err instanceof Error ? err.message : String(err),
+          settlement: swarmRunFailureSettlement(err),
+        },
         { kind: 'unavailable', reason: 'engine_failed' },
       ),
   }
@@ -378,25 +504,52 @@ function bindLiveTurnDriver(
   assertV9ModelConfigured(host.storage, run, host.profiles)
   // Dual-role routing: a `reasoning` conversation (role bound once per worker, `modelRoleOf`) is admitted to the
   // distinct reasoning pool once, run-constant, under the registered reasoning USD ceiling.
-  const { pool, reasoningPool, turnDriver } = bindReasoningPoolTurnDriver(host.profiles, run, metrics, onEvent, deps =>
-    createV9TurnDriver({
-      storage: host.storage, signal: host.signal, run, secrets, metrics, horizon, maxDurationMs,
-      turnTimeouts: host.config.turnTimeouts, ...deps,
-      checkRunLimit: () => checkRunLimit(host, run.id, metrics, horizon.deadlineMs),
-      assertRunLimit: () => assertRunLimit(host, run.id, metrics, horizon.deadlineMs),
-    }),
+  const { pool, reasoningPool, turnDriver } = bindReasoningPoolTurnDriver(
+    host.profiles,
+    run,
+    metrics,
+    onEvent,
+    deps =>
+      createV9TurnDriver({
+        storage: host.storage,
+        signal: host.signal,
+        run,
+        secrets,
+        metrics,
+        horizon,
+        maxDurationMs,
+        turnTimeouts: host.config.turnTimeouts,
+        ...deps,
+        checkRunLimit: () => checkRunLimit(host, run.id, metrics, horizon.deadlineMs),
+        assertRunLimit: () => assertRunLimit(host, run.id, metrics, horizon.deadlineMs),
+      }),
   )
   // C22: ONE pool-minimum runtime policy sizes every worker's startup floor, prefix and tool-result budgets (a bound
   // reasoning pool serves whole conversations too, so its windows join the minimum).
   const poolMinContextWindow = resolvePoolMinContextWindow([...pool, ...reasoningPool])
-  const runtimePolicy = resolveProviderRuntimePolicy(pool[0], { role: 'tactical', purpose: 'worker', poolMinContextWindow })
+  const runtimePolicy = resolveProviderRuntimePolicy(pool[0], {
+    role: 'tactical',
+    purpose: 'worker',
+    poolMinContextWindow,
+  })
   const contextBudget = resolveSwarmContextBudget(runtimePolicy.contextBudget)
   const ctxWindow = contextBudget.effectiveContextWindow
-  onEvent('llm.runtime_profile.resolved', `LLM runtime profile resolved (${runtimePolicy.model}, window ${ctxWindow})`, {
-    model: runtimePolicy.model, cacheStrategy: runtimePolicy.cacheStrategy, poolSize: pool.length,
-    reasoningPoolSize: reasoningPool.length, ...contextBudget,
-  })
-  return { turnDriver, model: runtimePolicy.model, contextWindow: contextBudget.effectiveContextWindow }
+  onEvent(
+    'llm.runtime_profile.resolved',
+    `LLM runtime profile resolved (${runtimePolicy.model}, window ${ctxWindow})`,
+    {
+      model: runtimePolicy.model,
+      cacheStrategy: runtimePolicy.cacheStrategy,
+      poolSize: pool.length,
+      reasoningPoolSize: reasoningPool.length,
+      ...contextBudget,
+    },
+  )
+  return {
+    turnDriver,
+    model: runtimePolicy.model,
+    contextWindow: contextBudget.effectiveContextWindow,
+  }
 }
 
 export const REASONING_POOL_BOUND_EVENT = 'swarm.code_auditor.reasoning_pool_bound'
@@ -446,7 +599,8 @@ export function bindReasoningPoolTurnDriver(
   const reasoningPool = resolveDistinctReasoningPool(profiles, pool)
   const bound = reasoningPool.length > 0
   const budget = Number(run.budgetUsd)
-  const usdCeiling = Number.isFinite(budget) && budget > 0 ? budget * CODE_AUDITOR_REASONING_USD_FRACTION : null
+  const usdCeiling =
+    Number.isFinite(budget) && budget > 0 ? budget * CODE_AUDITOR_REASONING_USD_FRACTION : null
   const driver = build(bound ? { pool, reasoningPool } : { pool })
   const conversations = new Map<string, 'reasoning' | 'tactical'>()
   const refusedReported = new Set<string>()
@@ -454,18 +608,44 @@ export function bindReasoningPoolTurnDriver(
   let inFlight = 0
   let windowStart = 0
   let settledSpend = 0
-  const spendUsd = () => settledSpend + (inFlight > 0 ? Math.max(0, metrics.costUsd - windowStart) : 0)
+  const spendUsd = () =>
+    settledSpend + (inFlight > 0 ? Math.max(0, metrics.costUsd - windowStart) : 0)
   const ceilingReached = () => usdCeiling !== null && spendUsd() >= usdCeiling
-  const truncated = (req: Parameters<Option7TurnDriver>[0], outcome: 'denied_at_admission' | 'refused_at_ceiling') =>
-    emit(REASONING_POOL_TRUNCATED_EVENT, `Code Auditor conversation ${req.branchId} lost the reasoning pool (${outcome}).`, {
-      conversationId: req.branchId, outcome, turn: req.turn, reasoningSpendUsd: spendUsd(), usdCeiling: usdCeiling ?? 0,
-    })
+  const truncated = (
+    req: Parameters<Option7TurnDriver>[0],
+    outcome: 'denied_at_admission' | 'refused_at_ceiling',
+  ) =>
+    emit(
+      REASONING_POOL_TRUNCATED_EVENT,
+      `Code Auditor conversation ${req.branchId} lost the reasoning pool (${outcome}).`,
+      {
+        conversationId: req.branchId,
+        outcome,
+        turn: req.turn,
+        reasoningSpendUsd: spendUsd(),
+        usdCeiling: usdCeiling ?? 0,
+      },
+    )
   const report = () => {
     if (reported) return
     reported = true
-    const detail = { reasoningProfiles: reasoningPool.length, tacticalProfiles: pool.length, usdCeiling }
-    if (bound) emit(REASONING_POOL_BOUND_EVENT, `Code Auditor reasoning pool bound (${reasoningPool.length} profile(s)).`, detail)
-    else emit(REASONING_POOL_UNBOUND_EVENT, 'No distinct reasoning profile; Code Auditor turns ride the tactical pool.', detail)
+    const detail = {
+      reasoningProfiles: reasoningPool.length,
+      tacticalProfiles: pool.length,
+      usdCeiling,
+    }
+    if (bound)
+      emit(
+        REASONING_POOL_BOUND_EVENT,
+        `Code Auditor reasoning pool bound (${reasoningPool.length} profile(s)).`,
+        detail,
+      )
+    else
+      emit(
+        REASONING_POOL_UNBOUND_EVENT,
+        'No distinct reasoning profile; Code Auditor turns ride the tactical pool.',
+        detail,
+      )
   }
   const turnDriver: Option7TurnDriver = async req => {
     if (req.role !== 'reasoning') return driver(req)
@@ -538,10 +718,12 @@ function createLlmGovernorRunReporter(
   return () => {
     const gov = llmConcurrencyGovernorTotals()
     onEvent('llm.governor_permits_granted', 'LLM AIMD governor permits granted during the run.', {
-      permitsGranted: gov.permitsGranted - base.permitsGranted, reclaimed: gov.reclaimed - base.reclaimed,
+      permitsGranted: gov.permitsGranted - base.permitsGranted,
+      reclaimed: gov.reclaimed - base.reclaimed,
     })
     onEvent('llm.governor_adjusted', 'LLM AIMD governor limit adjustments during the run.', {
-      decreases: gov.decreases - base.decreases, increases: gov.increases - base.increases,
+      decreases: gov.decreases - base.decreases,
+      increases: gov.increases - base.increases,
       limits: Object.fromEntries(Object.entries(gov.profiles).map(([id, p]) => [id, p.limit])),
     })
   }
@@ -552,9 +734,11 @@ function createLlmGovernorRunReporter(
  * slot per agent the Root topology can ever run (`resolveMaxSubWorkers` hard ceiling: `maxWorkerConcurrency + 1`),
  * capped at the REPL hard max. Slots open only on concurrent demand, so the budget-scaled topology governs real width.
  */
-export function resolveLiveSandboxReplCapacity(env?: Readonly<Record<string, string | undefined>>): number {
+export function resolveLiveSandboxReplCapacity(
+  env?: Readonly<Record<string, string | undefined>>,
+): number {
   const { envKey, hardMax } = SANDBOX_REPL_POOL_BOUNDS
-  if (parseBoundedBudgetEnv(envKey, env) !== undefined) return resolveSandboxReplPoolSize(hardMax, env)
+  if (parseBoundedBudgetEnv(envKey, env) !== undefined)
+    return resolveSandboxReplPoolSize(hardMax, env)
   return Math.min(hardMax, RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1)
 }
-

@@ -34,16 +34,14 @@ import type {
   DbRowTarget,
   DbSnapshotOwnershipContext,
 } from '../../runtime/lab/db-row-snapshot.ts'
-import {
-  rowKey,
-  type OwnershipAnchors,
-} from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
+import { rowKey, type OwnershipAnchors } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
+import { isObjectNode, losslessJsonOf, type JsonNode } from './prove-lossless-wire-body.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import {
   judgedQuiesceSpan,
@@ -78,13 +76,19 @@ function plantedScopeOf(core: ProveHostCore): Omit<DbBracketScope, 'target'> {
   const targets = [...claims.values()].map((c): DbRowTarget => {
     const [only] = c.owners
     const owner = c.owners.size === 1 && only !== undefined ? only : null
-    return { table: c.table, pk: c.pk, owner: owner === null ? null : { principal: owner, tenant: tenantOf.get(owner)! } }
+    return {
+      table: c.table,
+      pk: c.pk,
+      owner: owner === null ? null : { principal: owner, tenant: tenantOf.get(owner)! },
+    }
   })
   const parentsOf = (rows: ReturnType<typeof sealedRowsOf>): string[] =>
     rows.flatMap(r => r.fkParents.map(e => rowKey({ table: e.parentTable, pk: e.parentPk })))
   const anchorsOf = new Map<string, OwnershipAnchors>()
   for (const p of personas) {
-    const foreign = new Set(personas.filter(q => q.tenant !== p.tenant).flatMap(q => parentsOf(q.rows)))
+    const foreign = new Set(
+      personas.filter(q => q.tenant !== p.tenant).flatMap(q => parentsOf(q.rows)),
+    )
     const own = new Set(parentsOf(p.rows).filter(k => !foreign.has(k)))
     anchorsOf.set(p.principal, { own, ownRoots: own, foreign, outsiders: { kind: 'all_resolved' } })
   }
@@ -107,18 +111,15 @@ function addressedValues(url: URL, body: string | undefined): ReadonlySet<string
     }
   }
   for (const v of url.searchParams.values()) values.add(v)
-  const walk = (v: unknown): void => {
-    if (typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) values.add(String(v))
+  const walk = (v: JsonNode): void => {
+    if (typeof v === 'string') values.add(v)
+    // A number names a row only as an exact integer (a fraction / unsafe magnitude is no key spelling: fail closed).
+    else if (typeof v === 'number' && Number.isSafeInteger(v)) values.add(String(v))
     else if (Array.isArray(v)) v.forEach(walk)
-    else if (v !== null && typeof v === 'object') Object.values(v).forEach(walk)
+    else if (isObjectNode(v)) v.members.forEach(([, m]) => walk(m))
   }
   if (body !== undefined && body.length > 0) {
-    let json: unknown = undefined
-    try {
-      json = JSON.parse(body)
-    } catch {
-      json = undefined // a non-JSON body addresses by its form pairs below
-    }
+    const json = losslessJsonOf(body)
     if (json !== undefined) walk(json)
     else for (const v of new URLSearchParams(body).values()) values.add(v)
   }
@@ -234,13 +235,13 @@ export async function bracketDbRowPreWindow(
 
 /** The ONE snapshot of each phase (`null`: a phase missing or read twice). */
 function phaseFacts(state: RoundState): Record<DbBracketPhase, HostDbRowSnapshotFact> | null {
-  const out: Partial<Record<DbBracketPhase, HostDbRowSnapshotFact>> = {}
-  for (const phase of PHASES) {
+  const one = (phase: DbBracketPhase): HostDbRowSnapshotFact | null => {
     const read = state.dbRowSnapshots.snapshots.filter(s => s.phase === phase)
-    if (read.length !== 1) return null
-    out[phase] = read[0]!.fact
+    return read.length === 1 ? read[0]!.fact : null
   }
-  return out as Record<DbBracketPhase, HostDbRowSnapshotFact>
+  const [s0PreControl, s1PreProbe, s2PostProbe, s3Persist] = PHASES.map(one)
+  if (!s0PreControl || !s1PreProbe || !s2PostProbe || !s3Persist) return null
+  return { s0PreControl, s1PreProbe, s2PostProbe, s3Persist }
 }
 
 /**
@@ -249,10 +250,7 @@ function phaseFacts(state: RoundState): Record<DbBracketPhase, HostDbRowSnapshot
  */
 export function buildDbRowDiffBracket(
   state: RoundState,
-  probeId: string,
-  controlIds: readonly string[],
-  target: DbRowTarget,
-  originQuiesce: DbRowDiffOriginQuiesce,
+  { probeId, controlIds, target, originQuiesce }: DbRowDiffBracketArgs,
 ): DbRowDiffBracket | null {
   const ledger = state.dbRowSnapshots
   const scope = ledger.scope
@@ -279,9 +277,19 @@ export type DbRowDiffArming =
   | { readonly kind: 'unarmed'; readonly reason: string }
   | {
       readonly kind: 'armed'
-      readonly request: CrossTenantDeltaRequest
+      /** The sealed request minus its bracket, which the settler seals last (`buildDbRowDiffBracket`). */
+      readonly request: Omit<CrossTenantDeltaRequest, 'dbRowDiff'>
+      readonly bracket: DbRowDiffBracketArgs
       readonly exchangeIds: readonly string[]
     }
+
+/** The members `buildDbRowDiffBracket` binds a round's four snapshots to. */
+export interface DbRowDiffBracketArgs {
+  readonly probeId: string
+  readonly controlIds: readonly string[]
+  readonly target: DbRowTarget
+  readonly originQuiesce: DbRowDiffOriginQuiesce
+}
 
 const UNQUIESCED: DbRowDiffOriginQuiesce = Object.freeze({
   kind: 'unquiesced',
@@ -333,25 +341,34 @@ export async function armDbRowDiffRequest(
   // No bracket (or one whose pre-control read failed, so no control was sent for it): the round settles as before.
   if (scope === null || s0 === undefined || s1 === undefined || order.sentOrder === null)
     return { kind: 'not_applicable' }
-  if (order.sentOrder <= s1.endOrder) return { kind: 'unarmed', reason: 'db_bracket_probe_unbracketed' }
+  if (order.sentOrder <= s1.endOrder)
+    return { kind: 'unarmed', reason: 'db_bracket_probe_unbracketed' }
   const signal = effectiveRoundSignal(state.signal)
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
   await captureRoundDbSnapshot(core, state, 's3Persist', signal)
   const controls = state.exchanges.filter(e => {
     const o = roundHostOrder(state, e.exchangeId)
-    return o.sentOrder !== null && o.doneOrder !== null && o.sentOrder > s0.endOrder && o.doneOrder < s1.startOrder
+    return (
+      o.sentOrder !== null &&
+      o.doneOrder !== null &&
+      o.sentOrder > s0.endOrder &&
+      o.doneOrder < s1.startOrder
+    )
   })
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
   const owner = scope.target.owner
   const ownerPersona =
-    owner === null ? undefined : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
+    owner === null
+      ? undefined
+      : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
   if (ownerPersona === undefined) return { kind: 'unarmed', reason: 'db_bracket_owner_unresolved' }
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return { kind: 'unarmed', reason: `tenancy_${tenancy.reason}` }
   const roundLedger = roundFactExchanges(core, state)
   const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger)
-  if (run.kind === 'round_unstamped') return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
+  if (run.kind === 'round_unstamped')
+    return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
   // The run's fact-log sequence (sealed beside the prior run), on the round's own host ticks: the bracket's snapshot
   // spans and these exchanges share one counter (prior-run arms are never ordered against a snapshot).
   // Each hop also carries its host persona custody (tenant / role): the kernel credits only an attested actor.
@@ -367,15 +384,13 @@ export async function armDbRowDiffRequest(
   })
   const first = Math.min(probe.seq, ...controls.map(e => e.seq))
   const judged = state.exchanges.filter(e => e.seq >= first)
-  const bracket = buildDbRowDiffBracket(
-    state,
-    probe.exchangeId,
-    controls.map(e => e.exchangeId),
-    scope.target,
-    originQuiesceOf(core, state, judged),
-  )
-  if (bracket === null) return { kind: 'unarmed', reason: 'db_bracket_incomplete' }
-  const request: CrossTenantDeltaRequest = {
+  const bracket: DbRowDiffBracketArgs = {
+    probeId: probe.exchangeId,
+    controlIds: controls.map(e => e.exchangeId),
+    target: scope.target,
+    originQuiesce: originQuiesceOf(core, state, judged),
+  }
+  const request: Omit<CrossTenantDeltaRequest, 'dbRowDiff'> = {
     family: 'tenancy_canary',
     ledger,
     probe: probe.exchangeId,
@@ -395,8 +410,7 @@ export async function armDbRowDiffRequest(
       freshTenant: FRESH_TENANTS_UNATTESTED,
     },
     canaryCustody: { kind: 'standalone' },
-    dbRowDiff: bracket,
   }
   core.onCounter?.('coding_prove.db_row_bracket.armed')
-  return { kind: 'armed', request, exchangeIds: [...bracket.controlsInPreWindow, probe.exchangeId] }
+  return { kind: 'armed', request, bracket, exchangeIds: [...bracket.controlIds, probe.exchangeId] }
 }
