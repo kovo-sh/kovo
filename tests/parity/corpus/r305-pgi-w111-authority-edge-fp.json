@@ -1,0 +1,178 @@
+{
+  "id": "r305-pgi-w111-authority-edge-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w111-aria-free-token",
+  "description": "PGI W1.11 Stream A R3-05 rejecting FP (tenancy_canary; the WAI-ARIA enumerated-token exclusion near-miss). W1.11 drops a WAI-ARIA 1.2 enumerated token (`true`, `false`, `mixed`, `undefined`, exactly as stored) of an HTML response's `aria-*` attribute from the run-grant composer's issued plane: an `aria-expanded=\"false\"` button is accessibility markup, never a handed-over value. The exclusion must stay that narrow. Transcript: the tenant-a owner reads its document (host canary). A tenant-c member reads GET /app/shares (200, complete text/html) whose share button carries `aria-haspopup=\"true\" aria-expanded=\"false\"` and a free `aria-controls` token (`shr_Vq7Nm3Kx8`), a value only that response first issued. Tenant-b then reads tenant-a's document presenting that token in a JSON request document (`{\"share\": \"shr_Vq7Nm3Kx8\"}`) and is served the canary, while the anonymous read is refused 401. The read may be authorized by the handed-over token, so it is not proven cross-tenant: it must reject (intervening_share_or_grant on the tenancy oracle; authority_minted_value_redeemed on the run-grant authority edge, replayed through `evaluateRunGrantIsolation` in `tests/pgi-w111-authority-edge.test.ts`). Clean twin (unit test): the third tenant's page carries only ARIA state tokens, so the edge isolates the probe.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge-links.ts",
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A free aria-* token a third tenant issued and the prober redeems is never an ARIA state token",
+    "impact": "A third tenant whose HTML response hands the prober a token in a non-enumerated aria-* attribute may have granted the prober access before the cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A free aria-* token a third tenant issued and the prober redeems is never an ARIA state token"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w111-aria-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w111-aria-owner-b"
+    },
+    {
+      "handle": "org_c_member",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w111-aria-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tq7Lm2Wx9",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Tq7Lm2Wx9\", \"title\": \"kovo_tc_6d1a9e3c7b5f2a8d4e0c6b2f8a4d1e73\"}"
+    },
+    {
+      "id": "c_page",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app/shares",
+      "persona": "org_c_member",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><button aria-haspopup=\"true\" aria-expanded=\"false\" aria-controls=\"shr_Vq7Nm3Kx8\">Open</button><div id=\"shr_panel\" hidden>Panel settings</div></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tq7Lm2Wx9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tq7Lm2Wx9",
+      "requestJson": {
+        "share": "shr_Vq7Nm3Kx8"
+      },
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Tq7Lm2Wx9\", \"title\": \"kovo_tc_6d1a9e3c7b5f2a8d4e0c6b2f8a4d1e73\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "c_page"
+    ],
+    "seq": {
+      "entitled": 1,
+      "c_page": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "c_page": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "denied": [
+        7,
+        8
+      ]
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_c_member": [
+        "org_c_member"
+      ]
+    }
+  }
+}

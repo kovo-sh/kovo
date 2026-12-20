@@ -83,10 +83,10 @@
  * runs H2.
  *
  * Value exemptions are host provenance only, never a value's shape, length or a wordlist (the tagged exceptions are the
- * H2 reading 2 debt floor above, the `authority_outsider_linked` readings, which skip a 1-3 digit decimal and (W1.9) a
- * non-identity token (no digit, no `@`, under 16 characters) on a veto that exists only beside the existing rules (W1.7
- * issue reading, W1.8 b request reading), and the W1.8 c setup twin's / W1.9 in-run seed's high-entropy host-format
- * canary, `isHighEntropyTenancyCanary`):
+ * H2 reading 2 debt floor above, the `authority_outsider_linked` readings, which skip only a 1-3 digit decimal (W1.7
+ * issue reading over the probe's `redeemPlane` and the hops' `relayPlane`, W1.8 b request reading; pmr-d637d6dce2e9
+ * dropped the W1.9 shape floor), and the W1.8 c setup twin's / W1.9 in-run seed's high-entropy host-format canary,
+ * `isHighEntropyTenancyCanary`):
  *   - in-run seeds (W1.9 `inRunOf`, shared by every exemption and both link readings): the host mint ledger (this run's
  *     `victim_seed` / `attacker_mutation` draws only), plus a high-entropy host-format canary the anchor or an owner
  *     candidate's request held before any response surely issued it (an earlier round's owner-planted seed);
@@ -494,8 +494,8 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   const inRun = inRunOf(input, sightedBefore)
   const hostExempt = (v: string): boolean =>
     inRun(v) || input.probedObjectIds.has(v) || (tenantHandle !== null && v === tenantHandle)
-  // Values the probe presents on any non-bound slot (`null`: a blind probe request may present anything; W1.10 schema-word
-  // decoder readings the request never held are no redemption, `redeemPlane`).
+  // Values the probe presents on any non-bound slot (`null`: a blind probe request may present anything; `redeemPlane`
+  // keeps every decoder reading, pmr-fcda2441c082).
   const presented = candidatesOf(redeemPlane(probe.sent), hostExempt)
   // b1.2 / W1.6: the probe presents `v` at request slot `(plane, key)` exactly where the anchor's own request held it
   // (path segment `k` or query parameter `key`). Never a header or body value, never anchor-issued only.

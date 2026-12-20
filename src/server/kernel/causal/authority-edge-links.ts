@@ -292,8 +292,9 @@ export function unattestedLink(
  *  - its request carries a value (W1.8 b: never a 1-3 digit decimal) issued to the prober side (the probe's or a prober
  *    hop's response; a cut response may hold anything), except one it carries at the very path segment index where the
  *    probe's own request holds it (a third-tenant replay of the probe's target); or
- *  - its response issues a value (never a 1-3 digit decimal) the probe or a prober hop not surely before `w` presents (a
- *    blind request may present anything; a value the prober presented before `w` was sent was never handed over by `w`).
+ *  - its response issues a value (never a 1-3 digit decimal) the probe redeems (`redeemPlane`) or a prober hop not surely
+ *    before `w` relays (`relayPlane`) (a blind request may present anything; a value the prober presented before `w` was
+ *    sent was never handed over by `w`).
  * An enumerable 1-3 digit decimal (`/roles/1`, a short user id `7`) is no tie on either reading: it collides by chance.
  * W1.9: in-run seeds (`inRunOf`) are exempt on both sides. Exemptions are host provenance only, never a value's shape or
  * length: an alphabetic handle, org slug or username (`bravo`) is a tie exactly like an opaque id.
@@ -315,7 +316,7 @@ export function outsiderLink(
     return 'third-tenant request carries a value issued to the prober side'
   const presents = proberHops
     .filter(h => !before(h, w))
-    .reduce((acc, h) => unionPlane(acc, relayPlane(h.sent)), relayPlane(probe.sent))
+    .reduce((acc, h) => unionPlane(acc, relayPlane(h.sent)), redeemPlane(probe.sent))
   const offered = fold([...issued].filter(tie))
   if (mayShare(offered, fold(candidatesOf(presents, inRun))))
     return 'third-tenant response issues a value the prober side presents'

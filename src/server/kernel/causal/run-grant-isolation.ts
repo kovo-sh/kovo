@@ -30,7 +30,8 @@
  *    decoded operation args); `sent.readings`: the request's decoded field names (a role map keyed by user id names
  *    that id). A blind request side is `blind`.
  *  - `issued`: the decoded response body values, `Set-Cookie` values and `Location` value (the grant-window issued
- *    plane); `null` when the response side is blind.
+ *    plane; W1.11: never a WAI-ARIA enumerated token of an HTML `aria-*` attribute); `null` when the response side is
+ *    blind.
  *  - vault custody: an exchange's credential is `pre_run_vault` only when the host bound it to its persona and every
  *    atom is that persona's own attested vault atom, held by no other persona. Its fingerprint is the exact
  *    `(carrier, name, hmac)` set, so a `pre_write_ablation` replay must ride the probe's exact credential.
@@ -353,8 +354,25 @@ function requestPathOf(side: WireSidePlanes): RequestPathSlots {
   }
 }
 
+/**
+ * W1.11 (pgt-cdf6c7a9d4): the WAI-ARIA 1.2 enumerated state / property tokens (`true | false | mixed | undefined`, the
+ * spec's `true/false`, `tristate` and `true/false/undefined` value types). An HTML response's `aria-*` attribute holding
+ * one of them is accessibility markup grammar, never a value the server handed over. Matched exactly as stored: any
+ * other casing, any other token (`aria-label="tok_9x8y7z"`), any other attribute and every JSON / text value stays.
+ */
+// @syntactic-regex: WAI-ARIA 1.2 enumerated attribute value tokens (markup grammar, not app vocabulary).
+const ARIA_ENUMERATED_TOKENS: ReadonlySet<string> = new Set(['true', 'false', 'mixed', 'undefined'])
+
+/** An `html:<element>@aria-*` response body attribute value (exactly one `@`: an unambiguous element / name split). */
+const isAriaEnumeratedToken = (v: WirePlaneValue): boolean => {
+  if (v.plane !== 'response_body' || !v.key.startsWith('html:')) return false
+  const name = v.key.slice(v.key.indexOf('@') + 1)
+  return name.startsWith('aria-') && !name.includes('@') && ARIA_ENUMERATED_TOKENS.has(v.value)
+}
+
 const isIssuedPlane = (v: WirePlaneValue): boolean =>
   v.role === 'value' &&
+  !isAriaEnumeratedToken(v) &&
   (v.plane === 'response_body' ||
     v.plane === 'set_cookie' ||
     (v.plane === 'response_header' && v.key === 'location'))
