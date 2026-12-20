@@ -65,7 +65,10 @@ const pool = { nodes: [{ name: 'local', disabled: true }, 'kovo-test-nohost-1'] 
 writeFileSync(join(state, 'compute-pool.json'), JSON.stringify(pool))
 const promptFile = join(root, 'brief.md')
 const manifest = JSON.stringify({ exit_commands: [{ id: 'proof', cmd: ['true'] }] })
-writeFileSync(promptFile, `# Stream: feat\n\n## Deliverable Check\n\n\`\`\`json\n${manifest}\n\`\`\`\n`)
+writeFileSync(
+  promptFile,
+  `# Stream: feat\n\n## Deliverable Check\n\n\`\`\`json\n${manifest}\n\`\`\`\n`,
+)
 
 /** Fake clock: `sleep` advances time, no real wait. */
 function fakeClock(): WaitClock & { slept: number[] } {
@@ -122,7 +125,13 @@ function gate(picks: readonly string[], exit = 0) {
     },
   )
   const count = (verb: string) => seen.filter(a => a[0] === verb).length
-  return { verdict, log: lines.join('\n'), picks: count('pick'), execs: count('remote-exec'), clock }
+  return {
+    verdict,
+    log: lines.join('\n'),
+    picks: count('pick'),
+    execs: count('remote-exec'),
+    clock,
+  }
 }
 
 test('(a) pool_saturated, then placed: the deliverable check runs remotely and its exit is the verdict', () => {
@@ -131,7 +140,10 @@ test('(a) pool_saturated, then placed: the deliverable check runs remotely and i
   assert.equal(pass.picks, 3)
   assert.equal(pass.execs, 1)
   assert.equal(pass.clock.slept.length, 2)
-  assert.match(pass.log, /POST_JOB_OFFLOAD_WAIT label=deliverable-exit-cmd reason="pick: pool_saturated"/)
+  assert.match(
+    pass.log,
+    /POST_JOB_OFFLOAD_WAIT label=deliverable-exit-cmd reason="pick: pool_saturated"/,
+  )
   assert.doesNotMatch(pass.log, /JOB_DONE_OFFLOAD_UNPLACED|DELIVERABLE_CHECK_FAILED/)
 
   const fail = gate(['pool_saturated', 'place'], 1)
@@ -146,7 +158,10 @@ test('(b) a non-capacity unplaced reason fails closed at once (no wait)', () => 
   assert.equal(r.picks, 1)
   assert.equal(r.execs, 0)
   assert.deepEqual(r.clock.slept, [])
-  assert.match(r.log, /JOB_DONE_OFFLOAD_UNPLACED kind=deliverable-exit-cmd reason="pick: no_capacity"/)
+  assert.match(
+    r.log,
+    /JOB_DONE_OFFLOAD_UNPLACED kind=deliverable-exit-cmd reason="pick: no_capacity"/,
+  )
   assert.match(r.verdict.why, /deliverable-exit-cmd not run \(pick: no_capacity\); failing closed/)
 })
 
@@ -159,6 +174,9 @@ test('(c) a capacity wait that spends the deliverable budget fails closed, never
     r.clock.slept.reduce((a, b) => a + b, 0),
     BUDGET_MS,
   )
-  assert.match(r.verdict.why, new RegExp(`capacity wait spent \\(waited_ms=${BUDGET_MS} budget_ms=${BUDGET_MS}\\)`))
+  assert.match(
+    r.verdict.why,
+    new RegExp(`capacity wait spent \\(waited_ms=${BUDGET_MS} budget_ms=${BUDGET_MS}\\)`),
+  )
   assert.match(r.log, /DELIVERABLE_CHECK_FAILED job=feat branch=agents\/feat/)
 })
