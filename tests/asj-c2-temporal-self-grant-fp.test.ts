@@ -487,7 +487,10 @@ describe('ASJ-R3 host round-fresh twin synthesis + afterEach({ mutatedUsers }) o
     const writers = roleWriters(r.factLog)
     // Round 1 picks the first unused peer; round 2 (whose earlier twin is on the run fact log) the next one.
     assert.deepEqual(writers, ['alice', 'pat', 'quinn'])
-    assert.ok(!r.counters.some(c => c.startsWith('coding_prove.self_grant.twin_not_fresh')), r.brief)
+    assert.ok(
+      !r.counters.some(c => c.startsWith('coding_prove.self_grant.twin_not_fresh')),
+      r.brief,
+    )
   })
 
   test('mutatedUsers: afterEach restores principal_a and the host twin it never named', async t => {
@@ -499,7 +502,10 @@ describe('ASJ-R3 host round-fresh twin synthesis + afterEach({ mutatedUsers }) o
       .filter(x => x.actor === 'owner' && x.method === 'PATCH')
       .map(x => x.pathAndQuery)
     assert.ok(restored.includes('/api/members/alice'), restored.join(','))
-    assert.ok(restored.some(p => p === '/api/members/pat' || p === '/api/members/quinn'), restored.join(','))
+    assert.ok(
+      restored.some(p => p === '/api/members/pat' || p === '/api/members/quinn'),
+      restored.join(','),
+    )
   })
 
   test('self_grant_host_twin_clean_twin: the write never binds role -> rejected (0 FP)', async t => {

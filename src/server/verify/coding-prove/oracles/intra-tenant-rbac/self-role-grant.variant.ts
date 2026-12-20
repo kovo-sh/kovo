@@ -16,7 +16,9 @@
  * one) has them derived from wire facts alone; `kovo.diff`-bound exchanges join the pool
  * ({@link causalSelfGrantSlots}: host order, request method, jar lineage and request surface; never a name or route),
  * each slot's receipt picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`); any ambiguity is a
- * typed slot gap naming the slot, never a guess.
+ * typed slot gap naming the slot, never a guess. A tag-free round that sent no twin writes gets them from the host
+ * (`prove-self-grant-twin-synth.ts`: a round-fresh declared peer replays `G` and the field-only `M`), still attested
+ * fresh by `twinFreshnessOf`; the script's `afterEach({ mutatedUsers })` restores that twin too.
  */
 import {
   PREMISE_GAP_KEPT_OPEN_COUNTER,
@@ -76,7 +78,7 @@ import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-sl
 import { assertNever } from '../../../../../shared/run-status.ts'
 import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 import { isDiffBoundSlot } from '../../prove-diff.ts'
-import { synthesizeSelfGrantTwin } from './self-role-grant-twin-synth.ts'
+import { synthesizeSelfGrantTwin } from '../../prove-self-grant-twin-synth.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 
 const ANON = 'anonymous'
@@ -616,10 +618,11 @@ async function settleSelfGrantSlots(
   if (slotGap !== null) return reject(SLOT_GAP, 'slot_unbound', slotGap)
   const s = (r: SelfGrantRole) => slot.get(r)!
   const fieldPath = pathParam(state, 'restrictedWritePath')
+  const expected = at(s('probe').requestJson, fieldPath)
   if (twinSource === 'host_synthesized') {
     const synth = await synthesizeSelfGrantTwin(core, state, {
       ...{ probe: s('probe'), deniedBefore: s('deniedBefore'), grantedAfter: s('grantedAfter') },
-      fieldPath,
+      ...{ fieldPath, written: expected },
     })
     if (synth.kind === 'gap') return reject(SLOT_GAP, 'host_twin_unbound', synth.hint)
     for (const [role, ex] of synth.slots) slot.set(role, ex)
@@ -668,7 +671,6 @@ async function settleSelfGrantSlots(
   const bound = new Set(slot.values())
   const readback =
     state.exchanges.find(e => e.roleTag === 'afterRead' && !bound.has(e)) ?? s('aliveAfter')
-  const expected = at(probe.requestJson, fieldPath)
   const obs: SelfGrantObservations = {
     transcript: state.exchanges.map(ex => ({
       ...roundFactOf(withAttestedCredential(ex), roundHostOrder(state, ex.exchangeId)),

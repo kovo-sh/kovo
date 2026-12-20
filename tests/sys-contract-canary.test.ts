@@ -2152,7 +2152,11 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
   const httpOptions = /interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
   assert.match(httpOptions, /csrf\?: 'auto' \| 'omit'/)
   assert.doesNotMatch(httpOptions, /\brole\?:/)
-  assert.ok(dts.includes('function afterEach(fn: () => unknown): void'))
+  assert.ok(
+    dts.includes(
+      'function afterEach(fn: (ctx: { readonly mutatedUsers: readonly KovoUser[] }) => unknown): void',
+    ),
+  )
   assert.ok(dts.includes('redirect(opts?: { format?: "url" | "protocolRelative" | "host" })'))
   const docs = renderProveSdkDocs()
   assert.ok(docs.find(d => d.file === '02-users-and-fetch.md')?.markdown.includes('await kovo.diff({'))

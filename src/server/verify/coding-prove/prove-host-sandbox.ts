@@ -459,7 +459,9 @@ export function openRoundSandbox(
    * the cleanup runs, so a script restores every user the round wrote as, including users it never named.
    */
   const afterEachContextOf = () => {
-    const writers = state.exchanges.filter(e => !isReplaySafeReadMethod(e.method)).map(e => e.actorPersona)
+    const writers = state.exchanges
+      .filter(e => !isReplaySafeReadMethod(e.method))
+      .map(e => e.actorPersona)
     const byId = new Map(users.all.map(u => [u.id, u]))
     const mutatedUsers = [...new Set(writers)].flatMap(id => byId.get(id) ?? [])
     return Object.freeze({ mutatedUsers: Object.freeze(mutatedUsers) })
