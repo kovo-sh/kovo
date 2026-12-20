@@ -400,18 +400,17 @@ async function runCandidateAttempt(
 
 /**
  * Single-profile re-send backoff: the shared transport backoff (`computeProviderRetryBackoffMs`, indexed by the retry
- * number) floored under the provider's clamped `Retry-After` and the run circuit's remaining `OPEN` cooldown (a lone
- * profile never re-sends into its own open circuit), then clamped to the run horizon. Aborts end the wait early; the
- * loop head re-checks run limits. Returns the milliseconds waited.
+ * number) floored under the provider's clamped `Retry-After`, then clamped to the run horizon. Aborts end the wait
+ * early; the loop head re-checks run limits. Returns the milliseconds waited.
  */
 async function waitSingleProfileRetry(
   deps: V9TurnDriverDeps, req: Option7TurnRequest, profileId: string, kind: ProviderCircuitFailureKind,
-  retryAfterMs: number | null, retry: number, circuitCooldownMs: number,
+  retryAfterMs: number | null, retry: number,
 ): Promise<number> {
   const { random } = defaultRuntimeEnv()
   const backoffMs = computeProviderRetryBackoffMs({ attempt: retry, baseMs: defaultTransportRetryBaseMs, random })
   const hintedMs = retryAfterMs === null ? 0 : computeProviderRetryBackoffMs({ retryAfterMs, attempt: retry, baseMs: 0, random })
-  const waitMs = Math.max(0, Math.min(Math.max(backoffMs, hintedMs, circuitCooldownMs), deps.horizon.remainingMs()))
+  const waitMs = Math.max(0, Math.min(Math.max(backoffMs, hintedMs), deps.horizon.remainingMs()))
   if (retryAfterMs !== null) {
     try {
       const message = `Option 7 v9 honoring Retry-After ${waitMs}ms on ${req.asset.assetId} turn ${req.turn}.`
@@ -690,8 +689,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         } catch { /* telemetry is additive; the ledger's effective deadline stays authoritative */ }
       }
       if (single) {
-        const waitedMs = await waitSingleProfileRetry(
-          deps, req, candidate.id, kind, outcome.retryAfterMs ?? null, i + 1, circuitRouter.cooldownRemainingMs(candidate.id))
+        const waitedMs = await waitSingleProfileRetry(deps, req, candidate.id, kind, outcome.retryAfterMs ?? null, i + 1)
         tally.bump(LLM_COUNTERS.retryWaitMs, waitedMs)
       } else if (!nextCandidate && (transient || outcome.hard === true)) {
         // Routed hops exhausted while untried siblings cool: wait for the soonest recovery and re-route to it.
