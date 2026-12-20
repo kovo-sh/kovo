@@ -324,6 +324,11 @@ Never let the lab call a real third-party service when a fake can answer. Try th
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
    `.kovo/lab.json`. Never use anything a test could damage.
 
+Point the build at the fakes too. A build that prerenders pages (such as `next build`) can call vendor APIs while
+it runs, and values the framework inlines into client code (Next.js `NEXT_PUBLIC_*`) are fixed at build time. Pass
+those fake URLs and keys as `build.args` in the lab file (the Dockerfile reads them with `ARG`), not only as
+runtime `environment`.
+
 #### Emulate
 
 There is no official Emulate image, so the lab builds a pinned one from `.kovo/emulate/Dockerfile`:
@@ -427,6 +432,11 @@ default users (`admin`, `ghost`); they are not app data. Do not alias real vendo
 `github.com`) on the lab network: Kovo's server joins that network and would resolve them too. If the app hardcodes
 a vendor host with no setting to change it, use step 4 for that service.
 
+Clerk: `CLERK_API_URL` points the backend SDK at Emulate. The publishable key encodes the host of the frontend API,
+so encode a dotted lab name (such as `clerk.lab.test`) and add it as a network alias of the `emulate` service
+(`networks: { default: { aliases: [clerk.lab.test] } }`); never encode a real Clerk host. Repos sometimes commit a
+real Clerk key in `.env`: set both keys explicitly in the lab file (build args and `environment`) so the fakes win.
+
 Restarting or recreating `emulate` resets all its data and tokens: sign every user in again afterwards. Do not
 rebuild or restart it while Kovo is scanning (`docker compose up --build app` recreates it too; add `--no-deps`).
 
@@ -505,7 +515,8 @@ app starts empty: Kovo does not add test data to it yet (that comes in a later v
 
 The most serious bugs, such as one user reading or changing another user's data, only show up when Kovo is signed
 in. Kovo calls a test account a persona. Never use the user's own real account. Run these in the app's repo: they
-act on the lab's project (or pass `--project <id>`).
+act on the lab's project (or pass `--project <id>`). For a second app, also pass `--repo <path>` to `kovo lab boot`
+and `kovo lab down`: without it they act on the app chosen in setup, not the current directory.
 
 **Pick the accounts from the app's code.** Before asking for anything, read the app's sign-in code, its user, role
 and organization models, and its seed data. Learn whether the app has tenants (organizations, teams, workspaces) and
@@ -527,7 +538,13 @@ made-up, lab-only passwords instead of asking the user. Like a fake Emulate key,
 secret: it lives in the committed seed, never in `.kovo/.env`. Pass it on stdin, never as a `kovo` argument:
 `printf '%s' '<lab password>' | kovo persona add --handle ada --tenant org-a --privilege admin --kind login --email
 ada@app-a.test --secret-stdin --json`. Ask the user for accounts only when the lab cannot create them (for example
-sign-in through a real identity provider).
+sign-in through a real identity provider). If the app requires a verified email, mark the accounts verified in the
+seed: Kovo's mail fake does not exist at boot, so a verification email never arrives.
+
+Sign-in through a third-party provider that is not OIDC (such as GitHub OAuth or Clerk) goes through Emulate
+(step 2 of "External services"), seeded with the same users. When Kovo cannot sign in such an account (`kovo
+persona test` is not `ok`), fall back to a cookie account: `kovo persona add --kind cookie`, with the signed-in
+session cookie given as any other secret (below).
 
 ```sh
 kovo persona list --json
