@@ -134,7 +134,8 @@ function gitOf(repoRoot: string, spawn: GitSpawn) {
   const ancestry = (a: string, b: string) => git(['merge-base', '--is-ancestor', a, b]).status
   const isAncestor = (a: string, b: string) => {
     const code = ancestry(a, b)
-    if (code !== 0 && code !== 1) throw new GitFault(`merge-base --is-ancestor ${a} ${b} exit ${code}`)
+    if (code !== 0 && code !== 1)
+      throw new GitFault(`merge-base --is-ancestor ${a} ${b} exit ${code}`)
     return code === 0
   }
   /** `x` in `from..to` (`from` '' = everything reachable from `to`). */
@@ -158,7 +159,11 @@ function gitOf(repoRoot: string, spawn: GitSpawn) {
     if (!rev(sha)) return null
     const r = git(['rev-list', '--max-count=1', '--parents', sha])
     if (r.status !== 0) throw new GitFault(`rev-list --parents ${sha} exit ${r.status}`)
-    return String(r.stdout ?? '').trim().split(' ')[1] ?? ''
+    return (
+      String(r.stdout ?? '')
+        .trim()
+        .split(' ')[1] ?? ''
+    )
   }
   return { rev, ancestry, isAncestor, inRange, log, firstParent }
 }
@@ -177,11 +182,14 @@ const trustedRefs = (g: Git) =>
  * repo undoes nothing.
  */
 function claimCovers(g: Git, claim: RevertClaim, x: Undoable): boolean {
-  if (claim.kind === 'range') return g.rev(claim.to) !== null && g.inRange(x.sha, claim.from, claim.to)
+  if (claim.kind === 'range')
+    return g.rev(claim.to) !== null && g.inRange(x.sha, claim.from, claim.to)
   if (claim.sha === x.sha) return true
   const parent = g.firstParent(claim.sha)
   if (parent === null) return false
-  return g.inRange(claim.sha, x.base, x.sha) || (parent !== '' && g.inRange(x.sha, parent, claim.sha))
+  return (
+    g.inRange(claim.sha, x.base, x.sha) || (parent !== '' && g.inRange(x.sha, parent, claim.sha))
+  )
 }
 
 const revertsCover = (g: Git, claims: readonly RevertClaim[], x: Undoable) =>

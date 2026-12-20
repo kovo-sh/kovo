@@ -5,7 +5,9 @@
  *      `origin`) or an unexpired grace keeps the normal wait;
  *   2. a failed `dependsOn` upstream whose stream or numbered retry (`<stream>-r<N>`) merged on main since the DAG
  *      started satisfies its dependents (DAG_PREREQ_SATISFIED_BY_RETRY): the skipped dependents run;
- *   3. a reverted landing (`This reverts commit <merge-sha>` on any trusted mainline ref) never satisfies them.
+ *   3. a reverted landing never satisfies them, nor reads as landed to `branchLandedOnMainline`: git's
+ *      `This reverts commit <merge-sha>` or the merge train's red-revert `Revert-of: <pre>..<merge>` (landed as
+ *      `Merge agents/revert-<M8>`) on any trusted mainline ref; a reapplied landing and an unrelated revert stay landed.
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,7 +16,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { waitForQueuePreconditions } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
-import { retryStreamLandedOnMainline } from '../scripts/lib/kovo-dispatch-dag-landed.mts'
+import {
+  branchLandedOnMainline,
+  retryStreamLandedOnMainline,
+} from '../scripts/lib/kovo-dispatch-dag-landed.mts'
+import { revertOfTrailer } from '../scripts/lib/merge-train-red-revert-record.mts'
 import { nodeReadiness } from '../scripts/lib/kovo-dispatch-dag-order.mts'
 
 type RunDag = (
@@ -323,5 +329,79 @@ describe('a revert on any trusted mainline ref vetoes the landing', () => {
     git(dir, 'reset', '-q', '--hard', stale)
     const since = new Date(Date.now() - 60_000).toISOString()
     assert.equal(retryStreamLandedOnMainline({ repoRoot: dir, stream: 'baz', since }), null)
+  })
+})
+
+/** The merge train's red-revert of `pre..merge` exactly as buildRevert writes it, landed as `Merge agents/revert-<M8>`. */
+function landRedRevert(dir: string, pre: string, merge: string) {
+  const subject = git(dir, 'log', '-1', '--format=%s', merge)
+  const msg = `Revert "${subject}"\n\nRed-revert: gate red\n${revertOfTrailer(pre, merge)}\n`
+  const sha = git(dir, 'commit-tree', `${pre}^{tree}`, '-p', merge, '-m', msg)
+  const revertBranch = `agents/revert-${merge.slice(0, 8)}`
+  git(dir, 'update-ref', `refs/heads/${revertBranch}`, sha)
+  git(dir, 'merge', '-q', '--no-ff', '-m', `Merge ${revertBranch} (merge batch)`, revertBranch)
+}
+
+describe('the merge-train red-revert (Revert-of: <pre>..<merge>) vetoes a landing', () => {
+  const since = new Date(Date.now() - 60_000).toISOString()
+
+  it('retryStreamLandedOnMainline: a red-reverted retry landing no longer satisfies the edge', () => {
+    const dir = revertRepo()
+    const pre = git(dir, 'rev-parse', 'HEAD')
+    const m = mergeShaOnMain(dir, 'agents/foo-r2')
+    assert.equal(
+      retryStreamLandedOnMainline({ repoRoot: dir, stream: 'foo', since }),
+      'agents/foo-r2',
+    )
+    landRedRevert(dir, pre, m)
+    assert.throws(() => git(dir, 'show', 'HEAD:agents_foo-r2.txt'))
+    assert.equal(retryStreamLandedOnMainline({ repoRoot: dir, stream: 'foo', since }), null)
+  })
+
+  it('branchLandedOnMainline: a red-reverted landing is not landed', () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    const m = mergeShaOnMain(dir, 'agents/qux')
+    const where = { repoRoot: dir, branch: 'agents/qux', baseSha }
+    assert.equal(branchLandedOnMainline(where).kind, 'landed')
+    landRedRevert(dir, baseSha, m)
+    assert.deepEqual(branchLandedOnMainline(where), {
+      kind: 'not_landed',
+      reason: 'reverted_on_mainline',
+    })
+  })
+})
+
+describe('branchLandedOnMainline is revert-aware (ancestry alone is not a landing)', () => {
+  it('git revert -m 1 -> not landed; reapply -> landed; an unrelated revert never vetoes', () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    const m = mergeShaOnMain(dir, 'agents/quux')
+    const where = { repoRoot: dir, branch: 'agents/quux', baseSha }
+    writeFileSync(join(dir, 'unrelated.txt'), 'u\n')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-q', '-m', 'unrelated')
+    revert(dir, git(dir, 'rev-parse', 'HEAD'))
+    assert.equal(branchLandedOnMainline(where).kind, 'landed')
+    const r = revert(dir, m)
+    assert.deepEqual(branchLandedOnMainline(where), {
+      kind: 'not_landed',
+      reason: 'reverted_on_mainline',
+    })
+    revert(dir, r)
+    assert.equal(branchLandedOnMainline(where).kind, 'landed')
+  })
+
+  it('a revert on origin/main vetoes a stale local main', () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    const m = mergeShaOnMain(dir, 'agents/corge')
+    revert(dir, m)
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git(dir, 'reset', '-q', '--hard', m)
+    assert.deepEqual(branchLandedOnMainline({ repoRoot: dir, branch: 'agents/corge', baseSha }), {
+      kind: 'not_landed',
+      reason: 'reverted_on_mainline',
+    })
   })
 })
