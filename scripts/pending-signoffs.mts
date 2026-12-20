@@ -7,8 +7,8 @@
  * `overdue` lists every due record the coordinator has not pinged + accepted yet. State lives on disk, so a
  * coordinator context compaction or a multi-hour wave never loses a pending ping.
  *
- * Store: `~/.config/kovo/pending-signoffs.jsonl` (override: `KOVO_PENDING_SIGNOFFS_PATH`), one strict record per
- * line, keyed by `originRoom` + `milestoneId`. Every mutation runs under `<file>.lock` and publishes with a
+ * Store: `<kovo state dir>/pending-signoffs.jsonl` (state root default `$HOME/.config/kovo`; override:
+ * `KOVO_PENDING_SIGNOFFS_PATH`), one strict record per line, keyed by `originRoom` + `milestoneId`. Every mutation runs under `<file>.lock` and publishes with a
  * same-directory temp + rename. A malformed line fails the read loudly (never an empty ledger).
  *
  *   register --room <slug> --milestone <id> [--branches <a,b>] [--dag <runId>] [--base <sha>] [--note <text>]
@@ -20,17 +20,19 @@
  * Exit 0 ok, 1 store/IO failure, 2 usage/validation.
  */
 import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { writeFileAtomic } from './lib/atomic-write.mts'
 import { withFileLockSync } from './lib/file-lock.mts'
 import { branchLandedOnMainline } from './lib/kovo-dispatch-dag-landed.mts'
+import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 
 export const PENDING_SIGNOFFS_PATH_ENV = 'KOVO_PENDING_SIGNOFFS_PATH'
+const PENDING_SIGNOFFS_FILENAME = 'pending-signoffs.jsonl'
 export const SIGNOFF_STATUSES = ['open', 'SIGNOFF_DUE', 'ACCEPTED'] as const
 export type SignoffStatus = (typeof SIGNOFF_STATUSES)[number]
-export const DEFAULT_OVERDUE_MINUTES = 15
+/** The sign-off ping SLA: a due record unacknowledged this long is overdue (`overdue --minutes` overrides). */
+export const OVERDUE_AFTER_MINUTES = 15
 
 interface SignoffCore {
   readonly originRoom: string
@@ -124,7 +126,8 @@ function parseRecord(raw: unknown): PendingSignoff {
   }
   switch (raw.status) {
     case 'open':
-      if (raw.dueAt !== null || raw.acceptedAt !== null) fail('open records carry null dueAt/acceptedAt')
+      if (raw.dueAt !== null || raw.acceptedAt !== null)
+        fail('open records carry null dueAt/acceptedAt')
       return { ...core, status: 'open', dueAt: null, acceptedAt: null }
     case 'SIGNOFF_DUE':
       if (raw.acceptedAt !== null) fail('SIGNOFF_DUE records carry a null acceptedAt')
@@ -141,12 +144,15 @@ function parseRecord(raw: unknown): PendingSignoff {
   }
 }
 
-/** The ledger path: `KOVO_PENDING_SIGNOFFS_PATH`, else `~/.config/kovo/pending-signoffs.jsonl`. */
+/**
+ * The ledger path: `KOVO_PENDING_SIGNOFFS_PATH`, else `pending-signoffs.jsonl` under the kovo state root
+ * (kovo-state-dir.mts: `KOVO_STATE_DIR`, default `$HOME/.config/kovo`).
+ */
 export function pendingSignoffsPath(env: Readonly<Record<string, string | undefined>>): string {
   const override = env[PENDING_SIGNOFFS_PATH_ENV]
   return override?.trim()
     ? resolve(override)
-    : join(homedir(), '.config', 'kovo', 'pending-signoffs.jsonl')
+    : join(resolveKovoStateDir(env), PENDING_SIGNOFFS_FILENAME)
 }
 
 /** Parse the JSONL ledger (missing file = empty); any bad line throws `<file>:<line>: <reason>`. */
@@ -282,7 +288,8 @@ export function markSignoffDue(input: MarkDueInput, file: string): PendingSignof
   const now = iso(input.now, 'now')
   return mutate(file, records => {
     const live = records.filter(r => r.originRoom === room && r.status !== 'ACCEPTED')
-    const keys = milestone !== null ? [milestone] : live.length ? live.map(r => r.milestoneId) : [room]
+    const keys =
+      milestone !== null ? [milestone] : live.length ? live.map(r => r.milestoneId) : [room]
     let next = records
     for (const key of keys) {
       if (!next.some(r => sameKey(r, room, key))) {
@@ -422,8 +429,8 @@ const USAGE = `usage: node scripts/pending-signoffs.mts <register|mark-due|accep
   mark-due --room <slug> [--milestone <id>] [--sha <sha>]... [--dag <runId>]...
   accept   --room <slug> [--milestone <id>] [--sha <sha>]
   list     [--status open|SIGNOFF_DUE|ACCEPTED] [--json]
-  overdue  [--minutes ${DEFAULT_OVERDUE_MINUTES}] [--json] [--check-git [--repo <dir>]]
-Ledger: $${PENDING_SIGNOFFS_PATH_ENV} or ~/.config/kovo/pending-signoffs.jsonl
+  overdue  [--minutes ${OVERDUE_AFTER_MINUTES}] [--json] [--check-git [--repo <dir>]]
+Ledger: $${PENDING_SIGNOFFS_PATH_ENV}, else <kovo state dir>/${PENDING_SIGNOFFS_FILENAME}
 `
 const OPTIONS = {
   room: { type: 'string' },
@@ -475,7 +482,12 @@ export function main(
     const allowed = ALLOWED[cmd] ?? fail(`unknown command ${JSON.stringify(cmd)}`)
     let parsed
     try {
-      parsed = parseArgs({ args: [...rest], options: OPTIONS, strict: true, allowPositionals: false })
+      parsed = parseArgs({
+        args: [...rest],
+        options: OPTIONS,
+        strict: true,
+        allowPositionals: false,
+      })
     } catch (err) {
       return fail(err instanceof Error ? err.message : String(err))
     }
@@ -518,7 +530,8 @@ export function main(
       if ((v.sha?.length ?? 0) > 1) fail('accept takes at most one --sha')
       const input = { originRoom: room(), milestoneId: milestone, sha: v.sha?.[0] ?? null }
       const accepted = recordSignoffAccepted({ ...input, now: now() }, file)
-      for (const r of accepted) stdout.write(`ACCEPTED room=${r.originRoom} milestone=${r.milestoneId}\n`)
+      for (const r of accepted)
+        stdout.write(`ACCEPTED room=${r.originRoom} milestone=${r.milestoneId}\n`)
       return 0
     }
     const records = loadPendingSignoffs(file)
@@ -530,7 +543,7 @@ export function main(
       print(rows, rows.length ? `${rows.map(recordLine).join('\n')}\n` : 'no pending sign-offs\n')
       return 0
     }
-    const rawMinutes = v.minutes ?? String(DEFAULT_OVERDUE_MINUTES)
+    const rawMinutes = v.minutes ?? String(OVERDUE_AFTER_MINUTES)
     const minutes = Number(rawMinutes)
     if (!rawMinutes.trim() || !Number.isFinite(minutes) || minutes < 0)
       fail('--minutes must be a finite non-negative number')

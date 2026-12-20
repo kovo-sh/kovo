@@ -41,7 +41,9 @@ export function signoffOriginFields(
     ['milestoneId', milestoneId],
   ] as const) {
     if (v === undefined)
-      throw new UsageError(`${where}: originRoom and milestoneId must be declared together (${key} missing)`)
+      throw new UsageError(
+        `${where}: originRoom and milestoneId must be declared together (${key} missing)`,
+      )
     if (blank(v)) throw new UsageError(`${where}: ${key} must be a non-empty string`)
   }
   return { originRoom: String(originRoom).trim(), milestoneId: String(milestoneId).trim() }
@@ -113,7 +115,11 @@ export function createDispatchSignoffs(
   for (const j of jobs) {
     if (j.originRoom === undefined || j.milestoneId === undefined) continue
     const key = JSON.stringify([j.originRoom, j.milestoneId])
-    const g = groups.get(key) ?? { originRoom: j.originRoom, milestoneId: j.milestoneId, branches: [] }
+    const g = groups.get(key) ?? {
+      originRoom: j.originRoom,
+      milestoneId: j.milestoneId,
+      branches: [],
+    }
     if (j.mode === 'implement') g.branches.push(`${STREAM_BRANCH_PREFIX}${j.stream}`)
     groups.set(key, g)
   }
@@ -160,7 +166,10 @@ export function createDispatchSignoffs(
         const shas = landings.flatMap(l => (l.landing.kind === 'landed' ? [l.landing.tip] : []))
         try {
           const input = { originRoom: g.originRoom, milestoneId: g.milestoneId, landedShas: shas }
-          const due = markSignoffDue({ ...input, dagRunIds: runId === null ? [] : [runId], now: now() }, file)
+          const due = markSignoffDue(
+            { ...input, dagRunIds: runId === null ? [] : [runId], now: now() },
+            file,
+          )
           for (const r of due) say(`${PRE} ${signoffDueLine(r)}`)
         } catch (err) {
           // The work already landed: the run's exit stands; `pending-signoffs.mts overdue --check-git` re-derives it.

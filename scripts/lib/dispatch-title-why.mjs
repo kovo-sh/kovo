@@ -15,7 +15,13 @@ export const WORKER_TITLE_ENV = 'KOVO_JOB_TITLE'
 export const WORKER_WHY_ENV = 'KOVO_JOB_WHY'
 export const LABEL_KEYS = Object.freeze(['title', 'why'])
 const LABEL_ENV = Object.freeze({ title: WORKER_TITLE_ENV, why: WORKER_WHY_ENV })
-const MANIFEST_OBJECT_KEYS = new Set(['title', 'jobs', 'allowDeepDagReason', 'originRoom', 'milestoneId'])
+const MANIFEST_OBJECT_KEYS = new Set([
+  'title',
+  'jobs',
+  'allowDeepDagReason',
+  'originRoom',
+  'milestoneId',
+])
 
 /** One display line: control chars / newlines -> single space, whitespace collapsed, trimmed. */
 export function sanitizeLabel(value) {

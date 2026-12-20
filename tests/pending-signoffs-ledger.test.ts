@@ -11,21 +11,19 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import {
-  createDispatchSignoffs,
-  rejectAppendSignoffOrigin,
-} from '../scripts/lib/kovo-dispatch-signoff.mts'
-import {
-  loadPendingSignoffs,
-  markSignoffDue,
-  registerPendingSignoff,
-} from '../scripts/pending-signoffs.mts'
 import { runKovoDispatchCli } from './helpers/dispatch-cli.ts'
 
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const LEDGER_CLI = join(REPO, 'scripts', 'pending-signoffs.mts')
 const BACKLOG_CLI = join(REPO, 'scripts', 'coord-backlog.mts')
 const DISPATCH = join(REPO, 'scripts', 'kovo-dispatch.mjs')
+const SIGNOFF_WIRING = join(REPO, 'scripts', 'lib', 'kovo-dispatch-signoff.mts')
+const { loadPendingSignoffs, markSignoffDue, registerPendingSignoff } = (await import(
+  pathToFileURL(LEDGER_CLI).href
+)) as typeof import('../scripts/pending-signoffs.mts')
+const { createDispatchSignoffs, rejectAppendSignoffOrigin } = (await import(
+  pathToFileURL(SIGNOFF_WIRING).href
+)) as typeof import('../scripts/lib/kovo-dispatch-signoff.mts')
 const { parseDispatchArgs } = (await import(pathToFileURL(DISPATCH).href)) as {
   parseDispatchArgs(
     argv: string[],
@@ -96,9 +94,15 @@ describe('pending-signoffs ledger CLI', () => {
       run(LEDGER_CLI, ['register', '--room', 'jam-a', '--milestone', 'm1', ...extra], env)
     const first = reg('--branches', 'agents/x', '--dag', 'run-1', '--note', 'wave one')
     assert.equal(first.code, 0, first.stderr)
-    assert.match(first.stdout, /^registered open {2}room=jam-a {2}milestone=m1 {2}branches=agents\/x/)
+    assert.match(
+      first.stdout,
+      /^registered open {2}room=jam-a {2}milestone=m1 {2}branches=agents\/x/,
+    )
     assert.match(reg('--branches', 'agents/x', '--dag', 'run-1').stdout, /^unchanged /)
-    assert.match(reg('--branches', 'agents/x,agents/y').stdout, /^updated .*branches=agents\/x,agents\/y/)
+    assert.match(
+      reg('--branches', 'agents/x,agents/y').stdout,
+      /^updated .*branches=agents\/x,agents\/y/,
+    )
     const [r, ...rest] = loadPendingSignoffs(env.KOVO_PENDING_SIGNOFFS_PATH)
     assert.equal(rest.length, 0)
     assert.deepEqual(r?.expectedBranches, ['agents/x', 'agents/y'])
@@ -116,9 +120,15 @@ describe('pending-signoffs ledger CLI', () => {
     const file = env.KOVO_PENDING_SIGNOFFS_PATH
     const common = { expectedBranches: [], dagRunIds: [], baseSha: null, note: null }
     for (const m of ['old', 'young'])
-      registerPendingSignoff({ ...common, originRoom: 'jam-b', milestoneId: m, now: minutesAgo(60) }, file)
+      registerPendingSignoff(
+        { ...common, originRoom: 'jam-b', milestoneId: m, now: minutesAgo(60) },
+        file,
+      )
     const due = (m: string, at: string) =>
-      markSignoffDue({ originRoom: 'jam-b', milestoneId: m, landedShas: ['abc1234'], dagRunIds: [], now: at }, file)
+      markSignoffDue(
+        { originRoom: 'jam-b', milestoneId: m, landedShas: ['abc1234'], dagRunIds: [], now: at },
+        file,
+      )
     assert.equal(due('old', minutesAgo(20))[0]?.status, 'SIGNOFF_DUE')
     due('young', minutesAgo(5))
     const overdue = run(LEDGER_CLI, ['overdue', '--json'], env)
@@ -131,17 +141,31 @@ describe('pending-signoffs ledger CLI', () => {
     const wide = JSON.parse(run(LEDGER_CLI, ['overdue', '--minutes', '1', '--json'], env).stdout)
     assert.equal(wide.length, 2)
     // A repeat mark-due keeps the original dueAt (the overdue clock never resets).
-    const again = run(LEDGER_CLI, ['mark-due', '--room', 'jam-b', '--milestone', 'old', '--sha', 'def5678'], env)
+    const again = run(
+      LEDGER_CLI,
+      ['mark-due', '--room', 'jam-b', '--milestone', 'old', '--sha', 'def5678'],
+      env,
+    )
     assert.equal(again.stdout, 'SIGNOFF_DUE room=jam-b milestone=old shas=abc1234,def5678\n')
-    assert.match(run(LEDGER_CLI, ['overdue'], env).stdout, /OVERDUE reason=due_elapsed SIGNOFF_DUE {2}room=jam-b {2}milestone=old/)
-    const accept = run(LEDGER_CLI, ['accept', '--room', 'jam-b', '--milestone', 'old', '--sha', 'def5678'], env)
+    assert.match(
+      run(LEDGER_CLI, ['overdue'], env).stdout,
+      /OVERDUE reason=due_elapsed SIGNOFF_DUE {2}room=jam-b {2}milestone=old/,
+    )
+    const accept = run(
+      LEDGER_CLI,
+      ['accept', '--room', 'jam-b', '--milestone', 'old', '--sha', 'def5678'],
+      env,
+    )
     assert.equal(accept.stdout, 'ACCEPTED room=jam-b milestone=old\n')
     assert.equal(run(LEDGER_CLI, ['overdue'], env).stdout, 'no overdue sign-offs\n')
     const none = run(LEDGER_CLI, ['accept', '--room', 'jam-b', '--milestone', 'old'], env)
     assert.equal(none.code, 2)
     assert.match(none.stderr, /no open or due sign-off for room=jam-b milestone=old/)
     const listed = run(LEDGER_CLI, ['list', '--status', 'ACCEPTED', '--json'], env)
-    assert.deepEqual((JSON.parse(listed.stdout) as { milestoneId: string }[]).map(r => r.milestoneId), ['old'])
+    assert.deepEqual(
+      (JSON.parse(listed.stdout) as { milestoneId: string }[]).map(r => r.milestoneId),
+      ['old'],
+    )
   })
 
   it('overdue --check-git surfaces an open record once every expected branch landed on origin/main', () => {
@@ -150,7 +174,21 @@ describe('pending-signoffs ledger CLI', () => {
     const repo = join(dir, 'repo')
     mkdirSync(repo)
     const g = gitRepo(repo)
-    const reg = run(LEDGER_CLI, ['register', '--room', 'jam-c', '--milestone', 'm', '--branches', 'agents/jam-work', '--base', g.base], env)
+    const reg = run(
+      LEDGER_CLI,
+      [
+        'register',
+        '--room',
+        'jam-c',
+        '--milestone',
+        'm',
+        '--branches',
+        'agents/jam-work',
+        '--base',
+        g.base,
+      ],
+      env,
+    )
     assert.equal(reg.code, 0, reg.stderr)
     const check = () => run(LEDGER_CLI, ['overdue', '--check-git', '--repo', repo], env).stdout
     assert.equal(check(), 'no overdue sign-offs\n')
@@ -163,10 +201,22 @@ describe('pending-signoffs ledger CLI', () => {
 describe('kovo-dispatch originRoom / milestoneId', () => {
   const dir = fresh()
   const env = baseEnv(dir)
-  const manifest = (name: string, top: Record<string, unknown>, job: Record<string, unknown> = {}) => {
+  const manifest = (
+    name: string,
+    top: Record<string, unknown>,
+    job: Record<string, unknown> = {},
+  ) => {
     for (const id of ['a', 'b'])
-      writeFileSync(join(dir, `${id}.md`), `# Task ${id}\n\nAdd a small helper and one focused test.\n`)
-    const jobs = ['a', 'b'].map(id => ({ id, stream: `signoff-${id}`, promptFile: `${id}.md`, ...(id === 'a' ? job : {}) }))
+      writeFileSync(
+        join(dir, `${id}.md`),
+        `# Task ${id}\n\nAdd a small helper and one focused test.\n`,
+      )
+    const jobs = ['a', 'b'].map(id => ({
+      id,
+      stream: `signoff-${id}`,
+      promptFile: `${id}.md`,
+      ...(id === 'a' ? job : {}),
+    }))
     const path = join(dir, name)
     writeFileSync(path, JSON.stringify({ ...top, jobs }))
     return path
@@ -177,29 +227,58 @@ describe('kovo-dispatch originRoom / milestoneId', () => {
     const v = run(DISPATCH, ['--validate', '--dag', top], env)
     assert.equal(v.code, 0, v.stderr)
     assert.equal(JSON.parse(v.stdout).ok, true)
-    const job = manifest('job.json', { originRoom: 'jam-d', milestoneId: 'm-top' }, { originRoom: 'jam-x', milestoneId: 'm-job' })
+    const job = manifest(
+      'job.json',
+      { originRoom: 'jam-d', milestoneId: 'm-top' },
+      { originRoom: 'jam-x', milestoneId: 'm-job' },
+    )
     assert.equal(run(DISPATCH, ['--validate', '--dag', job], env).code, 0)
     const parsed = parseDispatchArgs(['--dag', job], { env, cwd: REPO }).jobs
     assert.deepEqual(
       parsed.map(j => [j.stream, j.originRoom, j.milestoneId]),
-      [['signoff-a', 'jam-x', 'm-job'], ['signoff-b', 'jam-d', 'm-top']], // a job's own pair wins over the manifest's
+      [
+        ['signoff-a', 'jam-x', 'm-job'],
+        ['signoff-b', 'jam-d', 'm-top'],
+      ], // a job's own pair wins over the manifest's
     )
   })
 
   it('--validate rejects non-string, blank or unpaired fields as DAG_INVALID / ARGV_INVALID', async () => {
     const cases: [string, Record<string, unknown>, Record<string, unknown>, RegExp][] = [
-      ['num.json', {}, { originRoom: 7, milestoneId: 'm' }, /originRoom must be a non-empty string/],
-      ['blank.json', { originRoom: 'jam-d', milestoneId: '   ' }, {}, /milestoneId must be a non-empty string/],
+      [
+        'num.json',
+        {},
+        { originRoom: 7, milestoneId: 'm' },
+        /originRoom must be a non-empty string/,
+      ],
+      [
+        'blank.json',
+        { originRoom: 'jam-d', milestoneId: '   ' },
+        {},
+        /milestoneId must be a non-empty string/,
+      ],
       ['unpaired.json', { originRoom: 'jam-d' }, {}, /declared together \(milestoneId missing\)/],
     ]
     for (const [name, top, job, why] of cases) {
-      const v = await runKovoDispatchCli(['--validate', '--dag', manifest(name, top, job)], { cwd: REPO, env })
+      const v = await runKovoDispatchCli(['--validate', '--dag', manifest(name, top, job)], {
+        cwd: REPO,
+        env,
+      })
       assert.equal(v.code, 2, name)
       assert.match(v.stderr, /PREFLIGHT_FAIL code=DAG_INVALID/, name)
       assert.match(v.stderr, why, name)
     }
-    writeFileSync(join(dir, 'single.md'), '# Task single\n\nAdd a small helper and one focused test.\n')
-    const single = ['--validate', '--stream', 'signoff-single', '--prompt-file', join(dir, 'single.md')]
+    writeFileSync(
+      join(dir, 'single.md'),
+      '# Task single\n\nAdd a small helper and one focused test.\n',
+    )
+    const single = [
+      '--validate',
+      '--stream',
+      'signoff-single',
+      '--prompt-file',
+      join(dir, 'single.md'),
+    ]
     const lone = await runKovoDispatchCli([...single, '--origin-room', 'jam-d'], { cwd: REPO, env })
     assert.equal(lone.code, 2)
     assert.match(lone.stderr, /PREFLIGHT_FAIL code=ARGV_INVALID .*declared together/)
@@ -208,7 +287,10 @@ describe('kovo-dispatch originRoom / milestoneId', () => {
   })
 
   it('--append refuses the pair (the launching run owns the ledger row)', () => {
-    assert.throws(() => rejectAppendSignoffOrigin([{ stream: 's' }], { originRoom: 'r' }, Error), /--append/)
+    assert.throws(
+      () => rejectAppendSignoffOrigin([{ stream: 's' }], { originRoom: 'r' }, Error),
+      /--append/,
+    )
     assert.throws(() => rejectAppendSignoffOrigin([{ milestoneId: 'm' }], {}, Error), /--append/)
     rejectAppendSignoffOrigin([{ stream: 's' }], {}, Error)
   })
@@ -228,9 +310,15 @@ describe('kovo-dispatch originRoom / milestoneId', () => {
     const make = () => createDispatchSignoffs(jobs, { env: caseEnv, say: l => lines.push(l) })
     const early = make()
     early.launch({ runId: 'run-9', baseSha: g.base })
-    assert.match(lines[0] ?? '', /SIGNOFF_REGISTERED room=jam-e milestone=m1 action=registered branches=agents\/jam-work$/)
+    assert.match(
+      lines[0] ?? '',
+      /SIGNOFF_REGISTERED room=jam-e milestone=m1 action=registered branches=agents\/jam-work$/,
+    )
     early.settle({ repoRoot: repo })
-    assert.match(lines.at(-1) ?? '', /SIGNOFF_PENDING room=jam-e milestone=m1 unlanded=agents\/jam-work/)
+    assert.match(
+      lines.at(-1) ?? '',
+      /SIGNOFF_PENDING room=jam-e milestone=m1 unlanded=agents\/jam-work/,
+    )
     g.land()
     const done = make()
     done.launch({ runId: 'run-9', baseSha: g.base })
@@ -249,8 +337,31 @@ describe('coord-backlog done -> SIGNOFF_DUE', () => {
     const env = baseEnv(dir)
     const store = join(dir, 'backlog.jsonl')
     const add = (id: string, file: string) =>
-      run(BACKLOG_CLI, ['add', '--file', store, '--id', id, '--source', 'jam-f', '--track', 'systemic', '--priority', 'p2',
-        '--urgency', 'pull', '--files', file, '--summary', `item ${id}`, '--origin-room', 'jam-f'], env)
+      run(
+        BACKLOG_CLI,
+        [
+          'add',
+          '--file',
+          store,
+          '--id',
+          id,
+          '--source',
+          'jam-f',
+          '--track',
+          'systemic',
+          '--priority',
+          'p2',
+          '--urgency',
+          'pull',
+          '--files',
+          file,
+          '--summary',
+          `item ${id}`,
+          '--origin-room',
+          'jam-f',
+        ],
+        env,
+      )
     assert.equal(add('jam-f-1', 'scripts/one.mts').code, 0)
     assert.equal(add('jam-f-2', 'scripts/two.mts').code, 0)
     assert.match(readFileSync(store, 'utf8'), /"originRoom":"jam-f"/)
@@ -259,7 +370,10 @@ describe('coord-backlog done -> SIGNOFF_DUE', () => {
     assert.equal(first.stdout, 'done jam-f-1 @aaaaaaa\n')
     const last = run(BACKLOG_CLI, ['done', '--file', store, 'jam-f-2', '--sha', 'bbbbbbb'], env)
     assert.equal(last.code, 0, last.stderr)
-    assert.equal(last.stdout, 'done jam-f-2 @bbbbbbb\nSIGNOFF_DUE room=jam-f milestone=jam-f shas=aaaaaaa,bbbbbbb\n')
+    assert.equal(
+      last.stdout,
+      'done jam-f-2 @bbbbbbb\nSIGNOFF_DUE room=jam-f milestone=jam-f shas=aaaaaaa,bbbbbbb\n',
+    )
     const [r] = loadPendingSignoffs(env.KOVO_PENDING_SIGNOFFS_PATH)
     assert.equal(r?.status, 'SIGNOFF_DUE')
   })

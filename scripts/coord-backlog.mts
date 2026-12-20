@@ -243,7 +243,8 @@ function markRoomSignoffsDue(
     if (ofRoom.some(i => i.status !== 'done')) continue
     const landedShas = [...new Set(ofRoom.flatMap(i => (i.landedSha ? [i.landedSha] : [])))]
     const input = { originRoom: room, milestoneId: null, landedShas, dagRunIds: [], now: io.now }
-    for (const r of markSignoffDue(input, pendingSignoffsPath(io.env))) io.stdout.write(`${signoffDueLine(r)}\n`)
+    for (const r of markSignoffDue(input, pendingSignoffsPath(io.env)))
+      io.stdout.write(`${signoffDueLine(r)}\n`)
   }
 }
 
