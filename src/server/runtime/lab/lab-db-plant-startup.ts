@@ -434,7 +434,8 @@ async function plantDatabase(
   const resolved = await resolveIdentities(plant, graph, personas, signal)
   for (const [at, persona] of personas.entries()) {
     const outcome = resolved[at]!
-    if (outcome.kind === 'refused') identityRefusals.push(identityRefusalOf(persona.handle, outcome))
+    if (outcome.kind === 'refused')
+      identityRefusals.push(identityRefusalOf(persona.handle, outcome))
     else identities.set(persona, outcome)
   }
   const anchorTables = [...identities.values()].flatMap(o => [o.row, ...o.tenantRoots])

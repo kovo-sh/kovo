@@ -84,7 +84,11 @@ export type IdentityRefusal =
       readonly kind: 'refused'
       readonly reason: Exclude<LabPlantIdentityRefusalReason, 'identity_shared'>
     }
-  | { readonly kind: 'refused'; readonly reason: 'identity_shared'; readonly shared: IdentitySharedCause }
+  | {
+      readonly kind: 'refused'
+      readonly reason: 'identity_shared'
+      readonly shared: IdentitySharedCause
+    }
 
 /** A persona's report refusal entry, keeping an `identity_shared` refusal's typed cause. */
 export const identityRefusalOf = (persona: string, r: IdentityRefusal): LabPlantIdentityRefusal =>

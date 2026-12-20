@@ -54,7 +54,11 @@ function lab(dbFile: string): DbPlantExecutor {
       assertSandboxRuleArgv(argv, 'lab')
       if (argv[0] === 'ps') return argv.at(-1) === DOCKER_LABEL ? 'ctr-app\n' : ''
       if (argv[0] === 'inspect')
-        return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`], '/srv'])
+        return JSON.stringify([
+          '/lab-app-1',
+          [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`],
+          '/srv',
+        ])
       if (argv[2] === 'find') return `${CONTAINER_DB_FILE}\n`
       assert.equal(argv[2], 'sqlite3')
       return runSql(dbFile, argv.at(-1)!)
@@ -182,10 +186,7 @@ describe('identity_shared names its typed cause and still fails closed', () => {
 
   test('cross_tenant_holder_shared: one identity row held across tenants refuses every holder', async () => {
     const file = db(ACCOUNTS)
-    const personas = [
-      person('anna', 'tenant-a', ['anna']),
-      person('mallory', 'tenant-b', ['anna']),
-    ]
+    const personas = [person('anna', 'tenant-a', ['anna']), person('mallory', 'tenant-b', ['anna'])]
     const { outcome, report } = await plant(file, personas)
     const shared = { kind: 'cross_tenant_holder_shared', table: 'konten' }
     assert.deepEqual(report.identityRefusals, [
