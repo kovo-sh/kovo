@@ -491,7 +491,8 @@ export async function superviseP0Attempts(
   }
   if (committed(progress)) {
     // A landed fix is terminal progress whatever the exit; only an unlanded commit's non-zero exit spends an attempt.
-    if (progress.kind === 'unlanded' && second.code !== 0) attemptFailed(stream, second.code, secondAt)
+    if (progress.kind === 'unlanded' && second.code !== 0)
+      attemptFailed(stream, second.code, secondAt)
     return second.code
   }
   let result: JobResult
