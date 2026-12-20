@@ -54,6 +54,8 @@ export interface OracleModeSpec {
   readonly requiresAnonControl: boolean
   /** `+witness`: a host-attested premise the settlement checks (source handler witness, settlement-minted nonce). */
   readonly requiresHostWitness: boolean
+  /** `+anonprobe`: the settlement judges only a credential-free anonymous `probe` arm (never an attested persona's). */
+  readonly probePrincipal: 'attested_persona' | 'anonymous'
   readonly syntax: OracleModeSyntax
   readonly exampleScript: string
 }
@@ -119,7 +121,8 @@ function compileMode(
   const premise = words(premiseText)
   const flags = premise.filter(t => t.startsWith('+'))
   const mints = premise.filter(t => !t.startsWith('+'))
-  for (const f of flags) if (f !== '+anon' && f !== '+witness') fail(`unknown premise flag ${f}`)
+  for (const f of flags)
+    if (f !== '+anon' && f !== '+witness' && f !== '+anonprobe') fail(`unknown premise flag ${f}`)
   for (const k of mints) if (!isPremiseMint(k)) fail(`unknown premise mint ${k}`)
   if (r.ex.trim() === '') fail('empty example script')
   if (!Object.hasOwn(MINT_CONTRACT.personaArity, personas))
@@ -143,6 +146,7 @@ function compileMode(
     chronologyGroups: Object.freeze(groups.map(g => Object.freeze(g))),
     requiresAnonControl: flags.includes('+anon'),
     requiresHostWitness: flags.includes('+witness'),
+    probePrincipal: flags.includes('+anonprobe') ? 'anonymous' : 'attested_persona',
     syntax: Object.freeze(r.syntax ?? { kind: 'none' }),
     exampleScript: personaPreamble(personas) + r.ex.trim(),
   })

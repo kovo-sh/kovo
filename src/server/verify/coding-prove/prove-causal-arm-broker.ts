@@ -18,6 +18,8 @@
  * - `after_read_replay` (write / delete, no owner `afterRead` recorded): the owner's `beforeRead` replayed after the
  *   probe when it is a decoded bodiless read (the kernel's same-operation readback pair). Never a mutating replay,
  *   never a guessed path.
+ * - `after_read_reread` (write, DJ-3): that owner readback's exact request replayed once more, untagged, strictly after
+ *   it: the persistence witness (`afterAgain`) a multi-leaf JSON delta and an owner-calibrated command owe the kernel.
  */
 import { isBodilessReadMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -79,6 +81,7 @@ const ARM_COUNTER_FAMILY = {
   prober_listing: 'coding_prove.prober_listing',
   prober_source_read: 'coding_prove.prober_source_read',
   after_read_replay: 'coding_prove.after_read_replay',
+  after_read_reread: 'coding_prove.after_read_reread',
 } as const
 type PostProbeArmCode = keyof typeof ARM_COUNTER_FAMILY
 
@@ -93,11 +96,13 @@ export async function completeTenancyCausalArms(
   plan: TenancyArmPlanInput,
 ): Promise<TenancyArmsCompleted> {
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
+  const replay = afterReadReplayOf(core, probe, plan)
   const decisions: readonly (readonly [PostProbeArmCode, ArmDecision])[] = [
     ['owner_probe_readback', ownerProbeReadbackOf(core, state, probe, plan)],
     ['prober_listing', proberListingOf(core, state, probe, plan)],
     ['prober_source_read', proberSourceReadOf(core, state, probe, plan)],
-    ['after_read_replay', afterReadReplayOf(core, probe, plan)],
+    ['after_read_replay', replay],
+    ['after_read_reread', afterReadRereadOf(core, state, plan, replay)],
   ]
   const arms: CausalArm[] = []
   for (const [code, d] of decisions) {
@@ -146,7 +151,7 @@ function outcomeSuffixOf(o: SandwichArmOutcome<CausalArm>): string {
 function postProbeArm(
   code: PostProbeArmCode,
   persona: string,
-  role: 'control' | 'afterRead',
+  role: 'control' | 'afterRead' | null,
   request: CausalArm['request'],
 ): ArmDecision {
   const demandKey = `${persona}\0${request.method ?? 'GET'}\0${request.url}`
@@ -398,6 +403,41 @@ function afterReadReplayOf(
 }
 
 /**
+ * DJ-3 `after_read_reread`: the owner readback of a write probe (the recorded `afterRead`, or the `after_read_replay`
+ * arm sent just before this one) replayed once more verbatim, untagged (never displacing the cited `afterRead`). An
+ * owner re-read of that request already recorded after a present readback is reused (`present`); a readback the
+ * broker neither holds nor sends has none.
+ */
+function afterReadRereadOf(
+  core: ProveHostCore,
+  state: RoundState,
+  { mode, afterRead }: TenancyArmPlanInput,
+  replay: ArmDecision,
+): ArmDecision {
+  if (mode !== 'write') return { kind: 'not_applicable' }
+  if (replay.kind === 'arm') {
+    const { persona, request } = replay.arm
+    return postProbeArm('after_read_reread', persona, null, request)
+  }
+  if (replay.kind !== 'present' || !afterRead || afterRead.actorPersona === ANONYMOUS_PERSONA)
+    return { kind: 'not_applicable' }
+  const method = afterRead.method.toUpperCase()
+  if (!isBodilessReadMethod(method)) return { kind: 'skipped.unreplayable_before_read' }
+  const reread = state.exchanges.some(
+    e =>
+      e.seq > afterRead.seq &&
+      isOwnerPersonaExchange(e, afterRead) &&
+      e.method.toUpperCase() === method &&
+      e.origin === afterRead.origin &&
+      e.pathAndQuery === afterRead.pathAndQuery,
+  )
+  if (reread) return { kind: 'present' }
+  const url = `${afterRead.origin}${afterRead.pathAndQuery}`
+  const headers = credentialFreeHeaders(core, afterRead)
+  return postProbeArm('after_read_reread', afterRead.actorPersona, null, { method, url, headers })
+}
+
+/**
  * C95-S1B: host persona custody of a control principal relative to an actor (`PersonaTenancy`, the `NegControl`
  * tenancy). Reads only the host-custodied `tenant` of each configured, authenticated persona — never a persona-name
  * guess; a missing persona or an anonymous / unassigned tenant fails closed.
@@ -474,7 +514,10 @@ export type ForeignPeerControlOutcome =
     }
   | {
       readonly ok: false
-      readonly reason: 'prober_tenant_unattested' | 'no_foreign_tenant_persona'
+      readonly reason:
+        | 'prober_tenant_unattested'
+        | 'no_foreign_tenant_persona'
+        | 'control_first_peer_missing'
     }
   | { readonly ok: false; readonly reason: 'replay_failed'; readonly error: string }
   | {
@@ -518,7 +561,9 @@ export function isControlFirstControlOf(
  * owner's nor the prober's, by host custody) denied the probe's exact request after the anchor's create. A recorded
  * such exchange is reused (a recorded served one fails closed); otherwise the lexicographically first eligible
  * persona replays the probe once. An unsafe probe cites its CONTROL_FIRST control (`isControlFirstControlOf`, the
- * latest pre-probe denial) over any post-probe one, so a script's own post-probe replay never displaces it.
+ * latest pre-probe denial) over any post-probe one, so a script's own post-probe replay never displaces it; with none
+ * recorded it is `control_first_peer_missing` (DJ-3): a post-probe replay of an unsafe write may itself commit and
+ * controls nothing the kernel credits, so the host never sends one.
  */
 export async function armForeignTenantPeerControl(
   deps: ForeignPeerReplayPort,
@@ -569,6 +614,8 @@ export async function armForeignTenantPeerControl(
   if (denied !== undefined) return settle('recorded', denied.actorPersona, denied)
   const peer = thirdTenantPeerOf(deps.personaMap, input.ownerTenantId, prober.tenant)
   if (peer === null) return { ok: false, reason: 'no_foreign_tenant_persona' }
+  if (!isReplaySafeReadMethod(input.probe.method))
+    return { ok: false, reason: 'control_first_peer_missing' }
   let replayed: RecordedRoundExchange
   try {
     replayed = await deps.replayAsPersona(peer, input.probe)

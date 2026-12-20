@@ -167,7 +167,7 @@ export function createProjectPersona(
     writePersonaExtraHeadersFile(path, headerTemplates)
     writePersonaRoutingHeadersFile(path, routing)
     writePersonaPlantedRowsFile(path, plantedRows)
-    lifecycleFile.writePersonaLifecycleFile(path, input.lifecycle ?? 'shared')
+    lifecycleFile.writePersonaLifecycleFile(path, lifecycleFile.personaCustodyRecordOf(input.lifecycle ?? 'shared'))
     const dedupedAllowlist = [...new Set(input.originAllowlist)]
     if (initialBrowserBundle) {
       try {
@@ -655,7 +655,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
       ...(retired.length > 0 ? { retiredNeedles: retired } : {}),
       ...(routing ? { routingHeaders: routing } : {}),
       ...(plantedRows.length > 0 ? { plantedRows } : {}),
-      lifecycle: lifecycleFile.readPersonaLifecycleFile(path),
+      ...lifecycleFile.readPersonaLifecycleFile(path),
     }
 
     if (row.authKind === 'login') {

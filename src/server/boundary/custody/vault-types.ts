@@ -1,5 +1,6 @@
 import type {
   PersonaAuthKind,
+  PersonaCustodyPolicy,
   PersonaLifecycle,
   PersonaLoginConfig,
   PersonaPlantedRow,
@@ -119,6 +120,8 @@ export interface ResolvedPersona {
   privilege?: PersonaPrivilege | null
   /** Vault `.lifecycle` sidecar (`persona-lifecycle-sidecar.ts`); absent = `shared` (a hand-built grant persona). */
   lifecycle?: PersonaLifecycle
+  /** Vault `.lifecycle` sidecar custody policy; absent (a hand-built grant persona) = `shared_any`, like a v1 sidecar. */
+  custody?: PersonaCustodyPolicy
   originAllowlist: string[]
   authKind: PersonaAuthKind
   headerName: string | null

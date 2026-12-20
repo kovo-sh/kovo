@@ -44,6 +44,8 @@ const RESIDUE: Readonly<Record<string, number>> = {
   'src/server/kernel/causal/rbac-dynamic-premise-eval.ts': 1,
   // Delete-readback absence (`after` reads not-found on a structured code), not a refusal decision.
   'src/server/kernel/oracles/intra-tenant-rbac-settlement.ts': 1,
+  // WRU Gap 1: the CWE-306 unauth arm, moved verbatim out of the tenancy-peer-unauth.ts live shim.
+  'src/server/kernel/oracles/missing-authentication-unauth-read.ts': 2,
   'src/server/kernel/oracles/temporal-revocation.ts': 1,
   // C95-S4: `unauthControl`'s named-tenant denial pool, moved verbatim out of the tenancy-canary.ts live shim.
   'src/server/kernel/oracles/tenancy-canary-settlement.ts': 1,
@@ -53,7 +55,6 @@ const RESIDUE: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/tenancy-created-id.ts': 3,
   'src/server/kernel/oracles/tenancy-derived-copy.ts': 3,
   'src/server/kernel/oracles/tenancy-handle-veto.ts': 5,
-  'src/server/kernel/oracles/tenancy-peer-unauth.ts': 2,
   // Provenance `refused` port (already GraphQL-partial guarded); migration tracked separately.
   'src/server/kernel/oracles/tenancy-prior-grant-scope.ts': 1,
   'src/server/kernel/oracles/tenancy-visibility-wire-control.ts': 2,

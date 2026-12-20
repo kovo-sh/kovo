@@ -66,6 +66,7 @@ import {
   type V9LiveMetrics,
   type V9TerminationReason,
 } from './live-bootstrap.ts'
+import { openAdjudicatorEgress } from './adjudicator-egress.ts'
 import {
   assertRunLimit,
   checkRunLimit,
@@ -73,6 +74,7 @@ import {
   createV9BrokerWebSocketTransport,
   executeV9BrokerWebSocket,
   toBrokerRequest,
+  type RunDeadline,
   type V9CsrfMode,
   type V9EgressCtx,
   type V9EngineHttpRequest,
@@ -215,7 +217,11 @@ export function buildV9LiveSeam(
   const recordedExchanges: RecordedRequestExchange[] = []
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
   const nonProbeArms = new Map<string, NonProbeArm>()
-  const { mints: hostMintLedger, dropped: droppedSeedMarkers } = seedHostMintLedgerFromGrant(grant.personas)
+  const seedLedger = seedHostMintLedgerFromGrant(grant.personas)
+  const { mints: hostMintLedger, dropped: droppedSeedMarkers, labelFallbacks } = seedLedger
+  // Persona tenants still parsed from role-label text (no typed tenantRef): counted, never silent.
+  if (labelFallbacks.length > 0)
+    onEvent('v9.persona_tenancy.label_fallback', 'Persona tenants parsed from role labels.', { labelFallbacks })
   // Grant canary markers failing the host marker grammar are never seeded: surface them (persona + reason, no bytes).
   if (droppedSeedMarkers.length > 0)
     onEvent('v9.seed_marker.dropped', 'Grant canary markers failed host-marker attestation.', { droppedSeedMarkers })
@@ -234,6 +240,7 @@ export function buildV9LiveSeam(
     get deadlineMs() { return horizon.deadlineMs }, // live: broker run-limit checks honor the stall credit too
   }
   const v9Transport = createV9BrokerTransport(egress)
+  const v9AdjudicatorTransportOf = (deadline: RunDeadline) => openAdjudicatorEgress(egress, deadline)
   const v9WebSocketTransport = createV9BrokerWebSocketTransport(egress)
   // The run's pure shell pool: `/repos` + sticky `/kovo-scratch` / `/kovo-shared` worker sessions (no `/kovo-rpc`).
   const workerShellPool: WorkerShellPool | null = host.backend
@@ -296,7 +303,7 @@ export function buildV9LiveSeam(
   }
 
   return {
-    storage: host.storage, v9Transport, v9Llm, v9WebSocketTransport,
+    storage: host.storage, v9Transport, v9AdjudicatorTransportOf, v9Llm, v9WebSocketTransport,
     // Real rendered visits (the prove host's `kovo.browser`); each visit exchange persists through the run's canonical exchange recorder.
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),
     // The CORS browser witness: Mode 2 cross-site reads on the same run browser + approved-origin grant.

@@ -338,7 +338,7 @@ describe('(e) host persona directory ranks on core/auth/persona-rank.ts', () => 
     ...over,
   })
   const roleOf = (p: ResolvedPersona) => {
-    const e = buildPersonaDirectory(new Map([[p.handle, p]])).get(p.handle)!
+    const e = buildPersonaDirectory(new Map([[p.handle, p]]), () => {}).get(p.handle)!
     return { role: e.role, roleRank: e.roleRank }
   }
   test('typed privilege, then role-label membership, never the handle spelling', () => {

@@ -10,11 +10,13 @@
  *    re-checks the pk binding, the slot, the order and every control.
  *  - Field target of a 128-bit host delta mint (`deriveDeltaFieldPath`): the UNIQUE position of the mint value in the
  *    owner readback, whose baseline scalar at the same position does not already carry the mint.
- *  - K6 JSON `SmallDomainTarget` (`deriveJsonSmallDomainTarget`): the UNIQUE position whose boolean / safe-integer leaf
- *    a JSON readback changed (a position the owner's two pre-probe reads already disagree on is volatile, e.g. a
- *    per-render nonce, never a target). An HTML page's K6 target is the kernel's own multi-leaf form delta
- *    (`small-domain-diff.ts`), never here.
- * Key names never select a target: zero, two or more matching positions fail closed. Field walks reuse
+ *  - K6 JSON `SmallDomainTarget` (`selectMultiLeafJsonTarget`, DJ-3): one boolean / safe-integer leaf of the JSON
+ *    readback's non-volatile delta (a position the owner's two pre-probe reads already disagree on, e.g. a per-render
+ *    nonce, never counts). A multi-leaf delta is the kernel's to judge whole (`jsonFieldDeltaMiss`,
+ *    `judgeJsonCommandCalibration`); the host only names its one field by wire type and probe-body custody and
+ *    requires the owner's post-readback re-reads to hold the whole delta. An HTML page's K6 target is the kernel's own
+ *    multi-leaf form delta (`small-domain-diff.ts`), never here.
+ * Key names never select a target: two or more equally eligible positions fail closed. Field walks reuse
  * `positionedLeaves` (`prove-causal-codec-paths.ts`) and re-read through the kernel's own `readCodecPath`.
  */
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
@@ -25,6 +27,7 @@ import {
   type CodecLeaf,
   type CodecPath,
 } from '../../kernel/causal/entity-binding.ts'
+import { jsonDocument } from '../../kernel/causal/small-domain-diff.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import { isPositional, positionedLeaves, type PositionedLeaf } from './prove-causal-codec-paths.ts'
 import {
@@ -194,6 +197,8 @@ export type SmallDomainTargetReason =
   | 'ambiguous_field_path'
   | 'ambiguous_form_control'
   | 'not_small_domain'
+  | 'readback_re_read_missing'
+  | 'readback_unstable'
 
 export type SmallDomainTargetResult =
   | { readonly ok: true; readonly target: SmallDomainFieldTarget }
@@ -221,18 +226,58 @@ function changedLeafKeys(
   )
 }
 
+/** A changed position's small-domain field (`null`: one side unread, a kind drift, a string or a non-safe integer). */
+function smallDomainFieldOf(
+  before: PositionedLeaf | undefined,
+  now: PositionedLeaf | undefined,
+): SmallDomainFieldTarget | null {
+  if (before === undefined || now === undefined) return null
+  const [b, a] = [before.leaf, now.leaf]
+  if (b.kind === 'boolean' && a.kind === 'boolean')
+    return { kind: 'field', fieldPath: now.path, domain: { kind: 'boolean' } }
+  if (
+    b.kind !== 'number' ||
+    a.kind !== 'number' ||
+    !Number.isSafeInteger(b.value) ||
+    !Number.isSafeInteger(a.value)
+  )
+    return null
+  const domain = {
+    kind: 'small_integer',
+    min: Math.min(b.value, a.value),
+    max: Math.max(b.value, a.value),
+  } as const
+  return { kind: 'field', fieldPath: now.path, domain }
+}
+
+/** The probe's JSON body names `leaf` key-aligned: the body holds the readback's after value at the same position. */
+function namedKeyAligned(probe: RecordedProveExchange, leaf: PositionedLeaf): boolean {
+  const doc = jsonDocument(probe.requestBody ?? '')
+  if (doc.kind !== 'json') return false
+  const named = readCodecPath(doc, leaf.path)
+  return named.ok && sameLeaf(named.leaf, leaf.leaf)
+}
+
 /**
- * K6 JSON target (HTML owner pages take the kernel's own multi-leaf delta, `prove-causal-small-domain-producer.ts`):
- * the kernel judges a JSON read only at the target leaf (it has no JSON multi-leaf delta bar), so the host names a JSON
- * target only when it is the UNIQUE position the readback changed from the baseline. Positions the baseline and its
- * pre-probe re-read (`reRead`) already disagree on are volatile (no write separates those reads) and never count; a
- * second changed, added or dropped position is `ambiguous_field_path` (fail closed, never a guessed field). The pair
- * must be a same-kind boolean or safe-integer flip: two observed strings span no declared domain (`not_small_domain`).
+ * K6 JSON target (DJ-3; HTML owner pages take the kernel's own multi-leaf delta, `prove-causal-small-domain-producer.ts`).
+ * The delta is every position the readback changed from the baseline, minus the positions the baseline and its
+ * pre-probe re-read (`reRead`) already disagree on (volatile: no write separates those reads); none is
+ * `no_field_changed`. ONE changed position is the target when it is a same-kind boolean or safe-integer flip
+ * (`not_small_domain` otherwise; a dropped position is `ambiguous_field_path`). A multi-leaf delta is the kernel's to
+ * judge whole (`jsonFieldDeltaMiss` binds a probe body naming the field key-aligned, `judgeJsonCommandCalibration` an
+ * owner-calibrated command), so the host only names its field and never widens what the kernel accepts:
+ *  - persistence: the owner's post-readback re-reads (`postReads`, the host's `after_read_reread`) hold every changed
+ *    position at its after value (none: `readback_re_read_missing`; a moved position: `readback_unstable`);
+ *  - eligibility: the small-domain flips; when the probe's JSON body names some of them key-aligned (the kernel's own
+ *    `D_req` bar) only those, and a `boolean` (the narrowest closed domain, the only one `P_term` calibrates beside
+ *    `enum`) before a `small_integer`; anything but ONE eligible position is `ambiguous_field_path` (fail closed).
  */
-export function deriveJsonSmallDomainTarget(
+export function selectMultiLeafJsonTarget(
   baselineDoc: CodecDocument,
   readbackDoc: CodecDocument,
   reReadDoc: CodecDocument,
+  probe: RecordedProveExchange,
+  postReads: readonly CodecDocument[],
 ): SmallDomainTargetResult {
   const base = jsonLeavesOf(baselineDoc)
   const after = jsonLeavesOf(readbackDoc)
@@ -243,24 +288,27 @@ export function deriveJsonSmallDomainTarget(
   const changed = changedLeafKeys(base, after).filter(k => !volatile.has(k))
   const [only] = changed
   if (only === undefined) return { ok: false, reason: 'no_field_changed' }
-  const before = base.get(only)
-  const now = after.get(only)
-  if (changed.length > 1 || now === undefined) return { ok: false, reason: 'ambiguous_field_path' }
-  if (before === undefined) return { ok: false, reason: 'not_small_domain' }
-  const [b, a] = [before.leaf, now.leaf]
-  if (b.kind === 'boolean' && a.kind === 'boolean')
-    return { ok: true, target: { kind: 'field', fieldPath: now.path, domain: { kind: 'boolean' } } }
-  if (
-    b.kind !== 'number' ||
-    a.kind !== 'number' ||
-    !Number.isSafeInteger(b.value) ||
-    !Number.isSafeInteger(a.value)
-  )
-    return { ok: false, reason: 'not_small_domain' }
-  const domain = {
-    kind: 'small_integer',
-    min: Math.min(b.value, a.value),
-    max: Math.max(b.value, a.value),
-  } as const
-  return { ok: true, target: { kind: 'field', fieldPath: now.path, domain } }
+  if (changed.length === 1) {
+    if (after.get(only) === undefined) return { ok: false, reason: 'ambiguous_field_path' }
+    const target = smallDomainFieldOf(base.get(only), after.get(only))
+    return target === null ? { ok: false, reason: 'not_small_domain' } : { ok: true, target }
+  }
+  if (postReads.length === 0) return { ok: false, reason: 'readback_re_read_missing' }
+  for (const doc of postReads) {
+    const later = jsonLeavesOf(doc)
+    if (later === null || changed.some(k => !sameLeaf(later.get(k)?.leaf, after.get(k)?.leaf)))
+      return { ok: false, reason: 'readback_unstable' }
+  }
+  const flips = changed.flatMap(k => {
+    const target = smallDomainFieldOf(base.get(k), after.get(k))
+    return target === null ? [] : [{ target, named: namedKeyAligned(probe, after.get(k)!) }]
+  })
+  const named = flips.filter(f => f.named)
+  const pool = named.length > 0 ? named : flips
+  const booleans = pool.filter(f => f.target.domain.kind === 'boolean')
+  const [pick, second] = booleans.length > 0 ? booleans : pool
+  if (pick === undefined) return { ok: false, reason: 'not_small_domain' }
+  return second === undefined
+    ? { ok: true, target: pick.target }
+    : { ok: false, reason: 'ambiguous_field_path' }
 }

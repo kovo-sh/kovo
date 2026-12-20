@@ -27,12 +27,17 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
+import { rosterPersonasOf } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import {
   disposableLifecycleOf,
   grantProvePersonaAttestationsOf,
 } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-web-response.ts'
-import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
+import {
+  readRawCapture,
+  type EngineHttpResponse,
+  type Option7HttpTransport,
+} from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
@@ -114,9 +119,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
     (seam.principals ?? []).filter(p => p.privilegeTier !== 'anon').map(p => [p.id, p]),
   )
   const grantPersonas = seam.swarmRuntime?.personas
-  const ids = new Set<string>([...(grantPersonas?.keys() ?? []), ...principals.keys()])
-  for (const id of ids) if (canonicalPersonaId(id) === ANONYMOUS_PERSONA) ids.delete(id)
-  const sorted = [...ids].sort()
+  const sorted = rosterPersonasOf(grantPersonas, principals.keys())
   // Grant-attested seed markers + routing headers per persona (the ONE projection the retests share).
   const attestationsOf = grantProvePersonaAttestationsOf(grantPersonas)
   const prove = sorted.map((id): CodingProvePersonaInfo => {
@@ -252,13 +255,16 @@ function resolveSendPersona(
   )
 }
 
-/** `broker.send` over the run's ONE broker transport (approval grant, `prod_readonly`, origin budget breaker). */
+/**
+ * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
+ * `seam.v9Transport`, or the post-worker adjudicator's own egress (`seam.v9AdjudicatorTransportOf`).
+ */
 export function createSeamSend(
   st: SeamBridgeState,
   personaIds: ReadonlySet<string>,
   observe: (exchange: ResponseExchange) => void,
+  transport: Option7HttpTransport,
 ): { send: SeamSend; proveSend: SeamProveSend } {
-  const transport = st.seam.v9Transport!
   const recoveryFor = resolveOriginRecoveryPolicies(st.runId)
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)

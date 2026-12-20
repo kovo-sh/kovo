@@ -1,0 +1,4 @@
+{
+  "id": "r305-wru-gap1-missing-auth-read-public-catalog-fp",
+  "signature": "tenancy_canary/missing_same_operation_denied_control"
+}

@@ -96,6 +96,8 @@ export interface DroppedSeedMarker {
 export interface GrantSeedLedger {
   readonly mints: HostCanaryMintRecord[]
   readonly dropped: readonly DroppedSeedMarker[]
+  /** Grant personas whose tenant rests on role-label text, not a typed `tenantRef` (counted run telemetry). */
+  readonly labelFallbacks: readonly string[]
 }
 
 /**
@@ -108,9 +110,10 @@ export function seedHostMintLedgerFromGrant(
 ): GrantSeedLedger {
   const mints: HostCanaryMintRecord[] = []
   const dropped: DroppedSeedMarker[] = []
-  if (!personas) return { mints, dropped }
+  const labelFallbacks: string[] = []
+  if (!personas) return { mints, dropped, labelFallbacks }
   const seen = new Set<string>()
-  for (const ident of buildPersonaDirectory(personas).values()) {
+  for (const ident of buildPersonaDirectory(personas, h => labelFallbacks.push(h)).values()) {
     if (!ident.tenant) continue
     for (const canary of ident.canaryMarkers) {
       const key = `${canary}|${ident.tenant}`
@@ -130,7 +133,7 @@ export function seedHostMintLedgerFromGrant(
       })
     }
   }
-  return { mints, dropped }
+  return { mints, dropped, labelFallbacks }
 }
 
 /** A grant persona's host-attested prove facts: its seed canary markers and its vault routing attestation. */

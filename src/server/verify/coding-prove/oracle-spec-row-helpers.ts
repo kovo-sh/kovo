@@ -3,7 +3,8 @@
  * `oracles/<canonical>.route.ts` exports as `spec`, compiled by `oracle-spec-compile.ts` into `ORACLE_SPEC_REGISTRY`.
  *
  * Mode rows use one compact, load-validated `spec` = `'<dialectId> <mode> | <premise> | <roles>'`: premise =
- * space-separated mint kinds plus `+anon` (an anonymous denied control) / `+witness` (a host-attested witness);
+ * space-separated mint kinds plus `+anon` (an anonymous denied control) / `+witness` (a host-attested witness) /
+ * `+anonprobe` (the `probe` arm is a credential-free anonymous request, never an attested persona);
  * roles = required roles in chronology groups separated by `>` (unordered inside a group), then `?` + optional roles.
  */
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'

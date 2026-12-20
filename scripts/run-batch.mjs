@@ -48,6 +48,7 @@ import { validateRemoteRepoDir } from './pool-scheduler.mjs'
 import { offlineEligibleNodes } from './lib/pool-headroom.mjs'
 import { offlineStreakPass, poolNodesOfflineDeadlineMs } from './lib/pool-offline-deadline.mts'
 import { createInflightLedger, LEDGER_ERROR_REASON } from './lib/run-batch-leases.mjs'
+import { createFailoverRegistry } from './lib/run-batch-failover-registry.mts'
 import { armJobDeadline } from './lib/lease-hang-policy.mts'
 import { isLocalDisabledRefusal, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
 import { createPoolPlanner as createPoolPlannerFor, createPoolProbeCache } from './lib/run-batch-pool-planner.mts'
@@ -398,6 +399,7 @@ export function runBatch(opts, deps = {}) {
   const pool = poolMode ? createPoolPlanner(opts, poolMode, { ...deps, env }) : undefined
   const ledger = pool ? deps.inflightLedger ?? createInflightLedger({ env, stderr, localDisabled: () => pool.localDisabled() }) : undefined
   const board = deps.admissionBoard ?? createAdmissionBoard({ env, stderr }) // P0 > P1 > P2 > P3 admission + age boost
+  const failover = createFailoverRegistry({ env, stderr }) // the registry row of a job relaunched after node loss
 
   return new Promise((resolveBatch) => {
     let finished = false
@@ -428,6 +430,7 @@ export function runBatch(opts, deps = {}) {
           j.last = statusLine(readTail(j.logPath)) || j.last
         }
       }
+      failover.close(reason === 'SIGINT' ? 130 : 143) // killed relaunches never keep a `running` row
       if (hooks.size > 0) {
         // Signals only get a short grace for in-flight hooks; a normal end waits up to HOOK_DRAIN_MS.
         const drainMs = reason === 'SIGTERM' || reason === 'SIGINT' ? killGraceMs : deps.hookDrainMs ?? HOOK_DRAIN_MS
@@ -500,6 +503,7 @@ export function runBatch(opts, deps = {}) {
       if (to) {
         stderr.write(`[run-batch] REMOTE_RETRY_SIBLING job=${job.name} from=${from} to=${to.host ?? to.name} (node cooled down)\n`)
         start(job, { node: to })
+        failover.relaunched(job, lost, to)
       } else if (poolMode === 'auto') {
         const localDisabled = pool.localDisabled()
         if (!localDisabled) stderr.write(`[run-batch] REMOTE_FALLBACK_LOCAL job=${job.name} host=${from} (ssh unreachable)\n`)
@@ -656,9 +660,7 @@ export function runBatch(opts, deps = {}) {
         return
       }
       let resolveClosed
-      job.closed = new Promise((r) => {
-        resolveClosed = r
-      })
+      job.closed = new Promise((r) => (resolveClosed = r))
       try {
         job.child = groups.spawn(spawnCmd, spawnArgs, { cwd: job.cwd ?? process.cwd(), env: jobEnv, stdio: ['ignore', fd, fd] })
       } catch (err) {
@@ -683,14 +685,10 @@ export function runBatch(opts, deps = {}) {
         if (job.state !== 'running' || finished) return
         job.timedOut = true
         killGroup(job, 'SIGTERM') // remote-exec rescues + pulls back a moved HEAD; local workers checkpoint
-        job.killTimer = setTimeout(() => {
-          if (job.state === 'running') killGroup(job, 'SIGKILL')
-        }, timeoutKillGraceMs(job, killGraceMs))
+        job.killTimer = setTimeout(() => job.state === 'running' && killGroup(job, 'SIGKILL'), timeoutKillGraceMs(job, killGraceMs))
         job.killTimer.unref?.()
       })
-      job.child.on('error', (err) => {
-        job.spawnError = `spawn failed: ${err?.code ?? err?.message}`
-      })
+      job.child.on('error', (err) => (job.spawnError = `spawn failed: ${err?.code ?? err?.message}`))
       job.child.on('close', (code, sig) => {
         clearJobTimers(job)
         resolveClosed()
@@ -752,6 +750,7 @@ export function runBatch(opts, deps = {}) {
 
     const onJobDone = (job) => {
       ledger?.remove(job)
+      failover.settle(job, job.exit)
       if (job.exit === HANDOFF_EXIT_CODE) stderr.write(handoffLine(job))
       if (opts.onJobDone) runHook(job)
       startNext()
