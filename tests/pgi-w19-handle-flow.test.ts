@@ -356,6 +356,34 @@ describe('W1.9 item 3: trailing-slash Location route segments (wave2c-location-s
     )
   })
 
+  it('R3-05 review 92ec8036d1: the prober’s own sighting never launders an owner-served capability slug', () => {
+    const SLUG = 'kqzwpxmtrb'
+    const cap = `/en/123/lead/3/${SLUG}/`
+    const ownSlug = prober('own', 0, {
+      pathAndQuery: '/en/123/lead/',
+      responseHeaders: JSON_HEADERS,
+      responseBody: `{"seen":"${SLUG}"}`,
+    })
+    const shared = (seq: number) =>
+      victim('form', seq, {
+        pathAndQuery: '/en/123/lead/add/',
+        responseHeaders: JSON_HEADERS,
+        responseBody: `{"share":"${SLUG}"}`,
+      })
+    const reader = probe(4, {
+      pathAndQuery: cap,
+      responseHeaders: { 'content-type': 'text/html' },
+      responseBody: `<html><body><input name="title" value="${CANARY}"></body></html>`,
+    })
+    const v = (before: readonly RawFactExchangeInput[], after: readonly RawFactExchangeInput[] = []) =>
+      kind(flow([...before, create(cap), ...after, reader], { probedObjectIds: ['3'] }))
+    // Clean twin: only the prober's own earlier read served the slug, so the route credit holds.
+    assert.equal(v([ownSlug]), 'clear')
+    // Mixed provenance: the owner also served it before the anchor, or between the anchor and the probe.
+    assert.equal(v([ownSlug, shared(1)]), 'issued_handle')
+    assert.equal(v([ownSlug], [shared(3)]), 'issued_handle')
+  })
+
   it('clean twins: another path, a fresh slug, a handle-shaped segment or no probed id keep it issued', () => {
     assert.equal(at('/en/123/lead/4/change/'), 'issued_handle')
     // A lowercase slug the anchor minted (never on the wire before it) is a possible capability.

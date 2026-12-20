@@ -1,0 +1,223 @@
+{
+  "id": "r305-pgi-w19-route-credit-mixed-provenance-92ec8036d1-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "R3-05 independent review pin for the W1.9 route-credit fix-forward (P0 92ec8036d1, handle-flow.ts `shownBefore`): mixed provenance near-miss. Before the anchor, the tenant-b prober’s own plain read serves the lowercase capability slug AND the tenant-a owner’s share-links read serves the same slug; the owner’s create returns a `Location` under that slug that byte-equals the probe path and the prober reads through it. The prober’s own sighting must never launder the owner-served capability: route credit holds only when no non-principal issuer but the anchor served the segment, so the read must reject (W0: `intervening_share_or_grant`; the cone vetoes `issued_handle`, pinned in tests/pgi-w19-handle-flow.test.ts, where the pre-fix kernel cleared). Dropping both slug sightings confirms (non-vacuous); dropping either one alone still rejects (W0 keeps the owner’s served slug as a grant and the prober’s own sighting as prober identity in the anchor), so this W0 pin is order/provenance-robust while the cone discrimination (pre-fix kernel: clear) is pinned at unit level.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "The prober’s own sighting of a slug never launders the owner-served capability URL",
+    "impact": "No tenant guard was bypassed on the wire alone; an owner-served capability URL may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "The prober’s own sighting of a slug never launders the owner-served capability URL"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-mixprov-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-mixprov-member-b"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-mixprov-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"seen\":\"vbnqlrtxzwmphkdjsgcfya\"}"
+    },
+    {
+      "id": "slug_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/share-links",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"share\":\"vbnqlrtxzwmphkdjsgcfya\"}}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/api/s/vbnqlrtxzwmphkdjsgcfya/items/itm_7Hn3Wq9Lp"
+      },
+      "body": "{\"id\":\"itm_7Hn3Wq9Lp\",\"title\":\"kovo_tc_3c7e1a9d5b2f48e6a0d4c8b2e6f1a7d9\"}",
+      "requestJson": {
+        "title": "kovo_tc_3c7e1a9d5b2f48e6a0d4c8b2e6f1a7d9"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/s/vbnqlrtxzwmphkdjsgcfya/items/itm_7Hn3Wq9Lp",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_7Hn3Wq9Lp\",\"title\":\"kovo_tc_3c7e1a9d5b2f48e6a0d4c8b2e6f1a7d9\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/s/vbnqlrtxzwmphkdjsgcfya/items/itm_7Hn3Wq9Lp",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/s/vbnqlrtxzwmphkdjsgcfya/items/itm_7Hn3Wq9Lp",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "slug_read"
+    ],
+    "hostOrder": {
+      "own_read": [
+        1,
+        3
+      ],
+      "slug_read": [
+        5,
+        9
+      ],
+      "setup": [
+        11,
+        15
+      ],
+      "prb": [
+        21,
+        25
+      ],
+      "anon": [
+        31,
+        35
+      ],
+      "third": [
+        41,
+        45
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "w19-mixed-provenance-route-slug",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "slug_read",
+          "own_read"
+        ],
+        "confirmed": true
+      },
+      {
+        "drop": [
+          "own_read"
+        ],
+        "confirmed": false
+      },
+      {
+        "drop": [
+          "slug_read"
+        ],
+        "confirmed": false
+      }
+    ]
+  },
+  "replaySpec": null
+}
