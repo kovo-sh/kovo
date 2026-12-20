@@ -7,9 +7,13 @@
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import {
+  leafVisitor,
+  walkJsonBounded,
+  walkJsonLeavesBounded,
+} from '../support/bounded-json-walk.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
-import { bodyNamesId, responseBodyPlane } from '../support/response-body-names.ts'
+import { type BodyNaming, bodyNamesId, responseBodyPlane } from '../support/response-body-names.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { assessMidTierPeerWitness } from './tenancy-peer-midtier.ts'
 import type {
@@ -131,10 +135,10 @@ function baselineShape(ex: Ex, f: FactExchange): 'whole' | 'markup' | 'partial' 
  * DJ6-G8 (veto polarity): a non-owner 2xx `ex` may serve principal_b's object id. An opaque id keeps the k2 custody
  * matcher. A non-opaque id (a short integer or slug) is a whole token of unrelated text far too often (any HTML page
  * holding the digit `3`), so when the probe addresses it as its own last path segment a markup body names the object
- * only as its own URL path. A decoded JSON body names it as ANY scalar leaf equal to the id, whatever its key or depth
- * (pmr-f57bd2c9dc31: the one veto body reading `bodyNamesId`, never a record-id key vocabulary), or as that path. An
- * unsealed, cut or lossy body, or a JSON walk past the registered ceilings, may carry it: fail closed. A probe that
- * never spells the id as its last path segment keeps the raw scan (unchanged).
+ * only as its own URL path. A decoded JSON body names it as ANY (trimmed) scalar leaf equal to the id, whatever its
+ * key or depth (pmr-f57bd2c9dc31: the one veto body reading `bodyNamesId`, never a record-id key vocabulary), or as that
+ * path. An unsealed, cut or lossy body, or a JSON walk past the registered ceilings, may carry it: fail closed. A probe
+ * that never spells the id as its last path segment keeps the raw scan (unchanged).
  */
 function servesObjectId(ex: Ex, f: FactExchange, id: string, pf: FactExchange): boolean {
   const opaque = servedCustodyMayHold(ex, id)
@@ -146,16 +150,29 @@ function servesObjectId(ex: Ex, f: FactExchange, id: string, pf: FactExchange): 
   const plane = responseBodyPlane(cv, f)
   switch (plane.kind) {
     case 'json':
-      return bodyNamesId(cv, f, id) !== 'absent' || rawResponseContainsCanary(ex, path)
+      return (
+        bodyNamesId(cv, f, id, paddedLeafNamesId) !== 'absent' ||
+        rawResponseContainsCanary(ex, path)
+      )
     case 'text':
-      return rawResponseContainsCanary(ex, path)
     case 'none':
-      return false
+      return rawResponseContainsCanary(ex, path)
     case 'unknown':
       return true
     default:
       return unreachablePlane(plane)
   }
+}
+/**
+ * Any scalar leaf equal to `id` once trimmed (a padded `" 4217 "` leaf names it, as the retired id-key matcher read it:
+ * the veto stays a superset); a walk past the registered ceilings is `unknown` (fail closed).
+ */
+function paddedLeafNamesId(root: unknown, id: string): BodyNaming {
+  const r = walkJsonLeavesBounded(
+    root,
+    l => typeof l.value !== 'boolean' && String(l.value).trim() === id,
+  )
+  return r.kind === 'exhausted' ? 'unknown' : r.value ? 'names' : 'absent'
 }
 function unreachablePlane(x: never): never {
   throw new TypeError(`unreachable response body plane: ${JSON.stringify(x)}`)
