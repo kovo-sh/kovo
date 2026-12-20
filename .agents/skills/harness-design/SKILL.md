@@ -71,7 +71,7 @@ Every harness change is judged empirically by scaling recall without false posit
 
 ## Pre-Change Harness Review Gate
 
-Before merging or proposing a harness change in `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**`:
+Before merging or proposing a harness change:
 
 1. **Governance check:** does the diff edit the Harness Design Laws themselves, or introduce, expand, or weaken mid-history compaction/context rewriting, KV-prefix mutation, static concurrency cages, or rigid turn/phase gating? If yes, stop and emit a human-only `<pino-action>` card (no `recommended`; `Lean:` line + per-option `lean=`, per [`human-only-decisions.md`](../../room-skills/room-manager/rules/human-only-decisions.md)); bug fixes and Law-enforcing cleanups that keep all six Laws intact proceed autonomously.
 2. **Prefix check:** does the request prefix remain byte-identical across turns (no mid-history rewrites, unstable prompt injections, or missing cache keys)?

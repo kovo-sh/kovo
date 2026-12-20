@@ -116,8 +116,7 @@ bash scripts/pool-join.sh kovo-worker-<N> --with-creds [--targets <csv>]
    ```
 5. **Local agent CLIs:**
    - `claude`: run `/login`; verify no stale `ANTHROPIC_BASE_URL` lingers in shell rc files.
-   - `codex` (local machine and `codexAttested` nodes, each signed in on that node): run `codex login` with hardware key; do **not** hardcode
-     `daybreak = true` globally in `~/.codex/config.toml` (dispatch passes per-tier flags).
+   - `codex` (local machine and `codexAttested` nodes, each signed in on that node): run `codex login` with hardware key; do **not** pin `service_tier` in `~/.codex/config.toml` (it applies whenever `--service-tier` is omitted; dispatch passes effort and `daybreak` explicitly).
    - `opencode`: install for Tier 5 fallback (`opencode-go/deepseek-v4.1-flash`).
 6. **Verification gate:**
    ```bash
@@ -149,13 +148,13 @@ never symlinks), and is **never printed, logged, passed in argv/env, or committe
 ## 5. Codex Attested-Node Policy & `AUTH_MISSING` vs Safety Stops
 
 - **Never copy `~/.codex/auth.json` between nodes:** a shared `auth.json` races OAuth refresh, and hardware-key attestation needs an interactive sign-in on each node; remove any copied file from `kovo-worker-*`.
-- **Attested placement (`scripts/lib/dispatch-codex.mjs` `placeCodexJob`):** Codex models (`CODEX_MODELS` aliases and `gpt-6.x` passthrough ids) run on `local` whenever it is `codexAttested` (registry flag; unset = `local` only), even under `--pool auto|remote`; an unattested `local` routes them over SSH to attested remote nodes (`splitCodexRemotePlan`), and with none it fails closed `CODEX_AUTH_MISSING`. A node's Codex sign-in never leaves it.
+- **Attested placement (`scripts/lib/dispatch-codex.mjs` `placeCodexJob`):** Codex models (`CODEX_MODELS` aliases and `gpt-6.x` passthrough ids) run on `local` whenever it is `codexAttested` and not parked (registry flag; unset = `local` only), even under `--pool auto|remote`; an unattested or parked (`local.disabled: true`) `local` routes them over SSH to attested remote nodes (`splitCodexRemotePlan`), and with none it fails closed (`CODEX_AUTH_MISSING`, or `CODEX_LOCAL_DISABLED_NO_ATTESTED_REMOTE` when `local` is parked). A node's Codex sign-in never leaves it.
 - **`AUTH_MISSING` vs `exit=42` safety stop:**
   - Unauthenticated `claude` on a worker prints `Not logged in · Please run /login` as `<synthetic>`.
     This is an **`AUTH_MISSING`** operator login failure — **not** a model safety refusal. Never
-    treat it as an `exit=42` safety stop or escalate it to Gemini Neon; fix `/login` on that node.
+    treat it as an `exit=42` safety stop or reroute it to `opus-cyber` or Gemini Neon; fix `/login` on that node.
   - Codex Daybreak Blue hardware-key failures (`codex-turn-failed` / `hardware_key_gate`) are local
-    hardware-key attestation gates — re-authenticate interactively on `local` rather than treating
+    hardware-key attestation gates — re-authenticate interactively on the node that ran the job rather than treating
     them as content-safety blocks.
 
 ## 6. Fleet Failure-Mode Ledger
