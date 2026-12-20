@@ -34,7 +34,7 @@ const AUTO_MATRIX_PROOF = { oracle: 'tenancy_canary', mode: 'read' } as const
 
 /**
  * The host code of a read round the auto-matrix swept completely with no wire leak (`settleWithAutoMatrix`): nothing
- * reached the kernel, a clean pre-kernel sweep, never a refutation or a missing-victim-anchor glue failure.
+ * reached the kernel, a clean pre-kernel sweep, never a refutation or a missing-owner-anchor glue failure.
  */
 export const AUTO_MATRIX_NO_WIRE_LEAK = 'auto_matrix_no_wire_leak'
 

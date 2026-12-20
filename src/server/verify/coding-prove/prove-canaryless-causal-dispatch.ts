@@ -1,7 +1,7 @@
 /**
- * Canary-less custody W0b / R2: host dispatch of the tenancy custody paths that hang on no bound host victim mint
+ * Canary-less custody W0b / R2: host dispatch of the tenancy custody paths that hang on no bound host owner mint
  * (`layer: verify`, a `prove-host-settlement.ts` sibling). The host only routes recorded exchanges; the kernel judges.
- *  - `dispatchCanarylessRound`: a round that bound no victim canary (no seed mint, no adopted baseline) and tags ONE
+ *  - `dispatchCanarylessRound`: a round that bound no owner canary (no seed mint, no adopted baseline) and tags ONE
  *    probe settles its causal claim on the pure causal kernel before the settlement's missing-canary exit: a WRITE or
  *    (CC-R4) a DELETE on `settleCanarylessCausalWrite`, a READ on `settleCanarylessCausalRead`; every other mode keeps
  *    the legacy diagnostic (`not_applicable`).
@@ -41,7 +41,7 @@ export const BASELINE_CUSTODY_VETO_COUNTER = 'coding_prove.tenancy.baseline_cust
 
 type TenancyMode = TenancyCanaryInput['mode']
 
-/** PGT5-K6 / R2: routes an unbound tenancy round (no victim mint, no baseline) by mode (module doc). */
+/** PGT5-K6 / R2: routes an unbound tenancy round (no owner mint, no baseline) by mode (module doc). */
 export async function dispatchCanarylessRound(
   core: ProveHostCore,
   state: RoundState,
@@ -71,22 +71,22 @@ export async function dispatchCanarylessRound(
 export interface ConfirmedTenancyClaim {
   readonly result: RoundExecutionResult
   readonly probe: RecordedProveExchange
-  /** The read baseline the verdict bound when NO seed / grant mint bound the victim (`null`: host mint custody). */
+  /** The read baseline the verdict bound when NO seed / grant mint bound the owner (`null`: host mint custody). */
   readonly noMintBaseline: OwnerBaselineBinding<RecordedProveExchange> | null
 }
 
 /**
  * The ONE custody veto of a kernel-confirmed tenancy verdict (module doc), else `null` (an unconfirmed result, a
- * mint-bound victim, a host mint plaintext and a write-minted or outsider-denied baseline are never touched). Facts
+ * mint-bound owner, a host mint plaintext and a write-minted or outsider-denied baseline are never touched). Facts
  * only: the custody class, the source step, the missing leg and the host remedy, never the id itself.
  *
- * Invariant (veto-only, pinned in `tests/prove-canaryless-host-dispatch.test.ts`): a confirmed verdict whose victim no
+ * Invariant (veto-only, pinned in `tests/prove-canaryless-host-dispatch.test.ts`): a confirmed verdict whose owner no
  * host / seed / grant mint bound survives only when the round's EARLIEST pre-probe response carrying the baseline id
  * is (a) an owner-tenant 2xx non-read whose request never carried the id (a `202` only once a later pre-probe
  * same-persona 2xx read serves it), or (b) any other sighting beside a never-served same-operation third-tenant denial;
  * otherwise it becomes `missing_same_operation_denied_control` (`missing_before_readback` for an unmaterialized `202`).
  * Post-probe exchanges never rescue custody, and the veto never returns a confirmed result.
- * Not a duplicate: the kernel judges the adopted id as the victim anchor and confirms a shared-catalog id every tenant
+ * Not a duplicate: the kernel judges the adopted id as the owner anchor and confirms a shared-catalog id every tenant
  * is served (`tests/dbadopt-option-a-async202-and-cta.test.ts`, gallery clean twin); the former exported
  * `baselineCustodyVeto` was folded into this function, the sole host custody veto of a no-mint baseline.
  */

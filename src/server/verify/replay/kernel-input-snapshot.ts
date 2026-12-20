@@ -126,7 +126,7 @@ const kernelRowOfCanary = (c: KisCanary) => {
 export interface KisClaims extends Pick<TenancyCanaryInput, 'peerIsolation' | 'originQuiesceProof'> {
   readonly mode?: string
   readonly probe: string
-  /** Flow seed / tenancy victim-setup (read) or before-readback (write/delete) anchor. */
+  /** Flow seed / tenancy owner-setup (read) or before-readback (write/delete) anchor. */
   readonly anchor?: string | null
   readonly before?: string | null
   readonly after?: string | null
@@ -229,7 +229,7 @@ export type KisHeaderContractInput =
 /**
  * `header_contract` (`open_redirect` / `cors_credentialed_read`; persisted `oracle: 'header_contract'`, discriminated by
  * `headerContract`): the kernel sees host-sealed wire exchanges (multi-value headers, binary custody, host order stamps),
- * so the capsule carries the sanitized kernel input itself (`claims.probe` = variant / victim read id, `claims.controls`
+ * so the capsule carries the sanitized kernel input itself (`claims.probe` = variant / owner read id, `claims.controls`
  * = benign control, `claims.anonControls` = anonymous control, `claims.transcript` = the open-redirect round).
  */
 export interface KisHeaderContractSnapshotV1 extends KisSnapshotEnvelope {
@@ -350,8 +350,8 @@ function exchangeFamilySnapshot(
 const windowPremises = ({ peerIsolation: p, originQuiesceProof: q }: Pick<KisClaims, 'peerIsolation' | 'originQuiesceProof'>) =>
   ({ ...(p !== undefined ? { peerIsolation: p } : {}), ...(q !== undefined ? { originQuiesceProof: q } : {}) })
 /**
- * Whether a tenancy mode's `claims.anchor` is its victim-setup exchange (the read / secondary-FK seed, and the
- * `derived_copy` victim seed its oracle binds O_b from); every other mode anchors on its before-readback. Capture and
+ * Whether a tenancy mode's `claims.anchor` is its owner-setup exchange (the read / secondary-FK seed, and the
+ * `derived_copy` owner seed its oracle binds O_b from); every other mode anchors on its before-readback. Capture and
  * hydrate share it, so a `derived_copy` snapshot never drops its seed and replays as `missing_victim_setup_exchange`.
  */
 const anchorsVictimSetup = (mode: TenancyCanaryInput['mode'] | undefined): boolean =>

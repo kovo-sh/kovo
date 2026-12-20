@@ -1,6 +1,6 @@
 /**
  * C92 M6: the ONE universal host auth-handshake primitive behind `user.loginAs` (`prove-auth-handshake-round.ts`). The
- * host owns every credential byte; the script (LLM) owns navigation and payload synthesis.
+ * host owns every credential byte; the script (LLM) owns navigation and differential input synthesis.
  *
  * Two closed modes (`AuthHandshakeSpec`, exhaustive `assertNever`):
  *  - `persona_login`: replays a vault persona's upstream login `repeat` times (`anon.loginAs(owner)`: once).

@@ -4,7 +4,7 @@
  * `contentBase64` bytes); file-path forms (`filePath` key, `@/path` value) fail closed as `sandbox_api_misuse` and
  * the host filesystem is never read.
  *
- * Every shape is bounded by `PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes` and parsed through one path. Binary payloads
+ * Every shape is bounded by `PROVE_SCRIPT_IO_BUDGETS.requestBodyBytes` and parsed through one path. Binary wire bodies
  * ride the brokered byte transport as structured `multipartParts` (`buildMultipartParts`) or canonical `bodyBase64`
  * (`canonicalBodyBase64`), so non-UTF-8 bytes are sent as raw `Buffer`s. The legacy text-body projection
  * (`wireTextOfBytes`) is byte-exact for valid UTF-8 and fails closed (`binary_body_requires_byte_transport`) on
@@ -240,7 +240,7 @@ export function buildMultipartParts(parts: unknown): readonly ProveMultipartWire
 
 /**
  * Canonical, bounded, non-empty `bodyBase64` for the brokered byte transport (the broker sends it verbatim as
- * `Buffer` bytes, so arbitrary non-UTF-8 payloads arrive byte-exact).
+ * `Buffer` bytes, so arbitrary non-UTF-8 wire bodies arrive byte-exact).
  */
 export function canonicalBodyBase64(text: unknown): string {
   const bytes = decodeBodyBase64(text)

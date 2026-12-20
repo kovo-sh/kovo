@@ -18,9 +18,9 @@ export type TenancyNegControlRequest =
       readonly family: 'tenancy_canary'
       readonly mode: TenancyCanaryInput['mode']
       readonly probe: RecordedProveExchange
-      /** The victim object is a host-minted (or adopted) canary, not a no-mint baseline. */
+      /** The owner object is a host-minted (or adopted) canary, not a no-mint baseline. */
       readonly victimMinted: boolean
-      /** Host-minted plaintexts the same-object control keeps verbatim (victim id, the probe's mutation canary). */
+      /** Host-minted plaintexts the same-object control keeps verbatim (owner id, the probe's mutation canary). */
       readonly keepSecrets: readonly string[]
     }
   | {
@@ -39,7 +39,7 @@ export type TenancyNegControlRequest =
 /**
  * The tenancy family's planned controls, in host send order:
  *  - `tenancy_canary`: the same-object anonymous replay (pre-probe for `delete`, whose kernel judges the dispatch-time
- *    control; post-probe otherwise). A minted victim's credential-free anonymous read probe IS that request, so a
+ *    control; post-probe otherwise). A minted owner's credential-free anonymous read probe IS that request, so a
  *    byte-equal replay could only self-veto: none is planned;
  *  - `handle_squat`: the post-probe anonymous replay keeping the squat's minted secrets;
  *  - `secondary_fk`: the canary-blank post-probe anonymous replay, then the small-int unissued-id control (kernel leg

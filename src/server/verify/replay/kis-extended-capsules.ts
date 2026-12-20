@@ -7,7 +7,7 @@
  *
  * Capture keeps the input verbatim (conservation's host witnesses as plain `KisWireWitness` data, the symbol-keyed seal
  * dropped); hydrate re-mints every witness and re-seals every wire exchange; the parse gate refuses a capsule whose
- * family / payload disagree or whose witnesses are not re-mintable. Diagnostic data only: never a finding or verdict.
+ * family / scenario body disagree or whose witnesses are not re-mintable. Diagnostic data only: never a finding or verdict.
  */
 import {
   createHostVerifiedExchangeWitness,
@@ -286,7 +286,7 @@ const isTwin = (t: unknown): boolean =>
 
 /**
  * Parse gate of a persisted capsule's `scenario` field: a scenario-family oracle carries exactly its own well-formed
- * payload (conservation witnesses re-mintable) and no other oracle carries one. Never coerces.
+ * scenario body (conservation witnesses re-mintable) and no other oracle carries one. Never coerces.
  */
 export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boolean {
   if (!SCENARIO_FAMILIES.has(String(v.oracle))) return v.scenario === undefined

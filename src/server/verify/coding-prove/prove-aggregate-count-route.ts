@@ -11,7 +11,7 @@
  *    by spans);
  *  - every arm's span is the round's host send / completion stamps; tenancy is host persona custody; its wire is the
  *    raw recorded row (`roundFactOf`), which the kernel reads only through its sealed custody view;
- *  - each plant's canary is the ONE host victim mint its wire request used (never a model-supplied value);
+ *  - each plant's canary is the ONE host owner mint its wire request used (never a model-supplied value);
  *  - the anonymous control is the host-recorded anonymous replay of the last read (dispatched here when absent);
  *  - `otherWrites` is every other mutating exchange of the round (`isNonMutatingHop`: a GraphQL `query` POST reads);
  *    the origin window is the broker's quiesce proof.
@@ -90,7 +90,7 @@ function kernelExchange(
   }
 }
 
-/** The ONE host victim mint (default seed or formatted secret) a plant's wire request used (none or several: unbound). */
+/** The ONE host owner mint (default seed or formatted secret) a plant's wire request used (none or several: unbound). */
 function plantCanaryOf(state: RoundState, plant: RecordedProveExchange): Bound<string> {
   const used = state.canaries.filter(
     c => c.kind === 'victimCanary' && plant.usedHandles.includes(c.handle),

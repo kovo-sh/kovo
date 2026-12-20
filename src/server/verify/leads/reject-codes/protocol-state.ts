@@ -71,7 +71,7 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     csrf_probe_requires_cors_preflight: 'flash_suppliable',
     // C104a forced_session_invalidation (`protocol-state-reauth.ts`): an actor not attested non-elevated is a
     // premise gap; missing / shared sessions and foreign window traffic are resuppliable; replay / baseline shape is
-    // integrity; a victim replay that is not a wire 401/403 (a redirect) or a bystander that also ended never refutes.
+    // integrity; an owner replay that is not a wire 401/403 (a redirect) or a bystander that also ended never refutes.
     actor_tier_unattested: 'premise_gap',
     victim_unattested: 'flash_suppliable',
     victim_credential_changed: 'flash_suppliable',

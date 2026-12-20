@@ -1,16 +1,16 @@
 /**
  * AuthZ / authentication route rows of `ORACLE_SPEC_REGISTRY` (`layer: verify`): cross-tenant reads / writes, handle
  * squats, same-tenant RBAC, denied state transitions, missing authentication, protocol-state sub-oracles and the
- * client-supplied-identity bypass. `oracle-spec-registry.ts` compiles them (same `spec` grammar, same load-time
+ * client-supplied-identity contract violation. `oracle-spec-registry.ts` compiles them (same `spec` grammar, same load-time
  * validation) at their fixed routing-table positions, keyed here by canonical route name.
  */
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
 import { PRG_SEED_RECIPE } from './oracle-spec-recipe-copy.ts'
 
 /**
- * The `auth_state_machine` mode the C55-K2 identity-binding kernel settles: after a victim persona's
- * `kovo.mint('victimCanary')` write, an attacker binding step (`probe`) makes the attacker's own selector-free
- * self-read (`afterRead`) return the victim's canary.
+ * The `auth_state_machine` mode the C55-K2 identity-binding kernel settles: after an owner persona's
+ * `kovo.mint('victimCanary')` write, a caller binding step (`probe`) makes the caller's own selector-free
+ * self-read (`afterRead`) return the owner's canary.
  */
 export const IDENTITY_BINDING_MODE = 'identity_binding'
 /** Route aliases selecting {@link IDENTITY_BINDING_MODE} when a call names no `mode` (the only way into that kernel). */

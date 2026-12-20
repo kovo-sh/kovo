@@ -9,7 +9,7 @@
  * (`binary_body_requires_byte_transport`) on non-UTF-8 bytes.
  *
  * Recorded exchanges carry a secret-free text transcript of the wire body (text part values verbatim for mint-handle
- * custody, binary payloads only as a content digest); the original wire body is kept host-side per recorded exchange
+ * custody, binary wire bodies only as a content digest); the original wire body is kept host-side per recorded exchange
  * so host settlement replays resend the exact bytes.
  */
 import { createHash } from 'node:crypto'
@@ -88,7 +88,7 @@ export function proveWireBodyOf(req: ProveWireBody): ProveWireBody | undefined {
   return req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : undefined
 }
 
-/** Map every script-authored text of a wire body (part values / filenames); binary payloads are opaque bytes. */
+/** Map every script-authored text of a wire body (part values / filenames); binary wire bodies are opaque bytes. */
 export function mapProveWireBodyText(
   body: ProveWireBody,
   fn: (t: string) => string,
@@ -169,7 +169,7 @@ const digestOf = (base64: string): string => {
 
 /**
  * Secret-free, non-JSON text transcript of a wire body for the recorded exchange: text part values verbatim (mint
- * handles stay visible to custody), binary payloads as a content digest only.
+ * handles stay visible to custody), binary wire bodies as a content digest only.
  */
 export function proveWireBodyTranscript(body: ProveWireBody): string {
   if (!body.multipartParts) return digestOf(body.bodyBase64 ?? '')

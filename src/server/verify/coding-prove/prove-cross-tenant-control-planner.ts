@@ -95,7 +95,7 @@ function refusedControlReplays(
  * Gap 2A W0a2: the cited anonymous + third-tenant controls' order against the probe. A pre-probe control (cited, or a
  * named refused replay) needs the owner's post-control re-read (`postControlReReadMiss`, else the named miss); every
  * armed claim counts its cited order
- * (`coding_prove.causal_authz.control_order.<first|later>`: a victim-canary round keeps post-probe controls), and a
+ * (`coding_prove.causal_authz.control_order.<first|later>`: an owner-canary round keeps post-probe controls), and a
  * cited CONTROL_FIRST peer (armed only on positive `ForgeryPlaneCustody`) counts `coding_prove.forgery_plane.peer_armed`.
  */
 function controlOrderMiss(

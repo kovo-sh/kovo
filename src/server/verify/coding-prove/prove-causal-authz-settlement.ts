@@ -8,7 +8,7 @@
  *  - the anonymous, third-tenant `peer_denied` and refused-replay controls with their H2 order
  *    (`planCrossTenantControls`, `prove-cross-tenant-control-planner.ts`) and the round's complete fact ledger;
  *  - PGT-E1: on a bound run log, run-wide grant provenance (`proveCausalRunLedger`: every other run exchange on the
- *    run-wide axis, fresh tenants unattested), the victim persona's host-attested planted row (`plantedRowSlotOf`) as a
+ *    run-wide axis, fresh tenants unattested), the owner persona's host-attested planted row (`plantedRowSlotOf`) as a
  *    `planted_row` anchor, and the entity's own tenant handle in the create response (`entityTenant`);
  *  - K6 on a host-planted row (no seed create): the owner's planted-row read as the create and its `db_plant_custody`
  *    row as the request's `plantedRow` (`plantedSmallDomainRowOf`), judged by the kernel's `host_planted` custody.
@@ -64,7 +64,7 @@ import {
 } from './prove-cross-tenant-control-planner.ts'
 import { deriveDeltaFieldPath, plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 
-/** The legacy settlement's picks for a write claim: the victim's create, the owner's baseline and readback. */
+/** The legacy settlement's picks for a write claim: the owner's create, the owner's baseline and readback. */
 export interface CausalDeltaClaim {
   readonly probe: RecordedRoundExchange
   readonly create: RecordedRoundExchange
@@ -137,7 +137,7 @@ function handleReadings(segment: string): readonly EntityHandle[] {
     : [{ kind: 'string', value: segment }]
 }
 
-/** The UNIQUE (probe path segment, create position) the victim entity binds at, held by every owner read. */
+/** The UNIQUE (probe path segment, create position) the owner entity binds at, held by every owner read. */
 function entityPathOf(
   probe: RecordedRoundExchange,
   createDoc: CodecDocument,
@@ -243,7 +243,7 @@ function readingAt(doc: CodecDocument, path: CodecPath, segment: string): Entity
 }
 
 /**
- * PGT-E1: the victim persona's host-attested planted row whose plaintext the owner's baseline holds at the delta field
+ * PGT-E1: the owner persona's host-attested planted row whose plaintext the owner's baseline holds at the delta field
  * (`planted_row`: the kernel then binds the create's handle to the planted pk), else the owner readback alone. A
  * pk the create does not hold keeps its string reading, so the kernel refuses it (`planted_pk_unbound`), never skips.
  */
@@ -302,7 +302,7 @@ function seedCreateOf(
 }
 
 /**
- * PGT-E1: the entity's own tenant custody: the UNIQUE create-response position holding a typed reading of the victim's
+ * PGT-E1: the entity's own tenant custody: the UNIQUE create-response position holding a typed reading of the owner's
  * tenant id that both owner reads also hold. Unbound (absent / ambiguous) keeps principal tenancy custody only.
  */
 function entityTenantOf(
@@ -321,7 +321,7 @@ function entityTenantOf(
   return { entityTenant: { ...only, actorTenant: { kind: 'string', value: actorTenant } } }
 }
 
-/** The claim's typed-delta codec paths: the victim entity's create position and the mint's field (else a miss). */
+/** The claim's typed-delta codec paths: the owner entity's create position and the mint's field (else a miss). */
 export function typedDeltaPathsOf(
   claim: CausalDeltaClaim,
   mint: HostDeltaMint,
@@ -457,7 +457,7 @@ export type RbacSmallDomainK6 =
   | {
       readonly kind: 'settled'
       readonly result: CausalProofFacadeResult
-      /** The exchanges the request cites as the victim's create, baseline, probe and readback. */
+      /** The exchanges the request cites as the owner's create, baseline, probe and readback. */
       readonly exchangeIds: readonly string[]
     }
 

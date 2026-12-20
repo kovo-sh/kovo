@@ -8,8 +8,8 @@
  * send that witness, so the host sends it once per round, strictly AFTER `afterRead` (the `beforeRead -> probe ->
  * afterRead` quiet window stays untouched) and before the kernel runs:
  *   1. two verbatim replays of the probe by the readback principal (the prober on its own plane, the owner on the
- *      owner's), each with every `fkLeafPath` leaf carrying the victim FK id set to the own FK id (`mapFkBody`: the
- *      prober's baseline analog, or the victim FK id itself on the owner's plane) and the probe's mutation canary swapped
+ *      owner's), each with every `fkLeafPath` leaf carrying the owner FK id set to the own FK id (`mapFkBody`: the
+ *      prober's baseline analog, or the owner FK id itself on the owner's plane) and the probe's mutation canary swapped
  *      for a fresh host-minted own canary (an `attacker_mutation` mint owned by the readback principal);
  *   2. the exact `afterRead` request again (`replayRequestOf`).
  * A different principal than the probe's replays with the probe's credential-free headers (`probeAnonReplayHeaders`)
@@ -90,8 +90,8 @@ export interface OwnFkPremiseFacts {
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
 
 /**
- * The witness premise (pure): the owner's readback writes at the victim FK id itself; the prober's at its own analog,
- * the first valid entity id its baseline lists in a victim anchor column (`anchorFkColumns` / `baselineAnalogIds`, the
+ * The witness premise (pure): the owner's readback writes at the owner FK id itself; the prober's at its own analog,
+ * the first valid entity id its baseline lists in an owner anchor column (`anchorFkColumns` / `baselineAnalogIds`, the
  * kernel's own readers: the kernel re-checks membership). Unarmed when no afterRead or mutation canary is bound, or the
  * reader is neither the round owner's nor the prober's tenant.
  */
@@ -148,9 +148,9 @@ const swapAll = (t: string, from: string, to: string): string =>
 
 /**
  * The probe replayed at the own FK id under `own` (pure besides the anti-forgery strip): every `fkLeafPath` leaf
- * carrying the victim id set to the own FK id, and the mutation canary (plaintext or handle) set to `own`'s handle,
- * everywhere it sits. Skipped when the body is no rewritable carrier, no leaf carries the victim id, or (prober plane)
- * the victim id survives outside the leaf.
+ * carrying the owner id set to the own FK id, and the mutation canary (plaintext or handle) set to `own`'s handle,
+ * everywhere it sits. Skipped when the body is no rewritable carrier, no leaf carries the owner id, or (prober plane)
+ * the owner id survives outside the leaf.
  */
 async function planOwnWrite(
   core: ProveHostCore,

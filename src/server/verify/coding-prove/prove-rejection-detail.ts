@@ -55,7 +55,7 @@ import {
   someCode,
 } from './prove-rejection-trace.ts'
 
-/** The kernel reject of a share/grant (or victim-issued handle) that reached the attacker inside the proof window. */
+/** The kernel reject of a share/grant (or owner-issued handle) that reached the caller inside the proof window. */
 const GRANT_CONTAMINATION_CODE = 'intervening_share_or_grant'
 /** The query-differential kernel reject of a true arm that is not structurally baseline-equivalent. */
 const QUERY_DIFF_TRUE_DIVERGED_CODE = 'true_not_baseline_equivalent'

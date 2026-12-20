@@ -30,7 +30,7 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     disposable_twin_unattested: 'flash_suppliable',
     missing_anon_denied_control: 'flash_suppliable',
     missing_capability_unlock_pair: 'flash_suppliable',
-    // C21 R3-05: an unbound shared-resource readback / absent victim-context anon replay is suppliable evidence.
+    // C21 R3-05: an unbound shared-resource readback / absent owner-context anon replay is suppliable evidence.
     tenant_resource_readback_unbound: 'flash_suppliable',
     // C32-W0-K1 dynamic RBAC premises: missing/mis-ordered denial or post-denial alive witness is host-resuppliable.
     denial_witness_not_before_probe: 'flash_suppliable',

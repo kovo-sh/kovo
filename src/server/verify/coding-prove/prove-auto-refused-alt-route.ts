@@ -337,7 +337,7 @@ function injectedCanaryBody(d0: RecordedProveExchange, body: string): CanaryBody
   return !probed.truncated && hits.length === 1 ? swap : null
 }
 
-/** `value` as an absolute http(s) URL off `origin` (`null`: not one): a benign external payload leaf, never `d0`'s own. */
+/** `value` as an absolute http(s) URL off `origin` (`null`: not one): a benign external wire-body leaf, never `d0`'s own. */
 function externalUrlOf(value: string, origin: string | null): URL | null {
   if (!URL.canParse(value)) return null
   const url = new URL(value)

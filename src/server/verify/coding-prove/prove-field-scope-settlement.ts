@@ -2,7 +2,7 @@
  * `field_scope_rls` settlement (`layer: verify`): routes a finished round to the untouched confirmation-kernel
  * `evaluateFieldScopeRls` (K2a field-scope differential mask). The host only assembles sealed facts: the round's
  * recorded exchanges (raw custody from the fact log, host event order, each persona's attested tenant / role), the ONE
- * host-ledger `victimCanary` mint and an anonymous replay of the bypass (the kernel's public-data veto). The script names
+ * host-ledger `victimCanary` mint and an anonymous replay of the contract violation (the kernel's public-data veto). The script names
  * the `baseline` (privileged canonical read) and `probe` arms and the claim's `objectId` / `fieldPath` (`kovo.bind({ params })` or `--args`);
  * the kernel itself derives every `p_low` canonical-read mask from the transcript and binds `objectId` through the
  * privileged read's own `c` at `(objectId, fieldPath)`. Never decides a verdict; relays the kernel's verdict verbatim.
@@ -247,7 +247,7 @@ export async function settleFieldScopeRls(
   const claim = claimParamsOf(effectiveProveArgs(state.bindings))
   if (claim.kind === 'gap')
     return withRejectFacts(gap(pathTemplate, 'missing_field_scope_claim', claim.hint), binary)
-  // The ONE victim mint the bypass principal did not send (several are ambiguous: the host never picks one).
+  // The ONE owner mint the acting principal did not send (several are ambiguous: the host never picks one).
   const mints = roundMintedCanaries(state).filter(m => m.persona !== probe.actorPersona)
   const mint = mints.length === 1 ? mints[0] : undefined
   if (!mint)

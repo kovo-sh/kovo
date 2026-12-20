@@ -3,7 +3,7 @@ import type { OracleRejectCodes } from './types.ts'
 /**
  * `browser_csrf` oracle reject codes (`kernel/oracles/browser-csrf.ts`). Codes that fold an unreadable or
  * indeterminate fact into a target-behaviour reading (SameSite policy, refused request, unchanged state) never refute;
- * only an unauthenticated cross-site twin that also changed the protected state (no victim authority exercised, read
+ * only an unauthenticated cross-site twin that also changed the protected state (no owner authority exercised, read
  * over lossless host-ordered readbacks) refutes the claim.
  */
 export const BROWSER_CSRF_REJECT_CODES: OracleRejectCodes = {

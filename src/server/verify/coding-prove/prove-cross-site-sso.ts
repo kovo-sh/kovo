@@ -9,8 +9,8 @@
  *   navigation or script-forged message. Each receipt carries its host-attested sender origin; the kernel (and the
  *   bearer broker registration) admits only callbacks the relying party itself delivered. Anonymous baseline +
  *   redemption come from recorded anonymous round exchanges.
- * - 3B (`sso_login_csrf`): pairs an attacker-minted relying-party callback URL (from an authenticated page or
- *   authenticated round exchange `Location`) with an unauthenticated victim context's bracketed readbacks and a
+ * - 3B (`sso_login_csrf`): pairs a caller-minted relying-party callback URL (from an authenticated page or
+ *   authenticated round exchange `Location`) with an unauthenticated owner context's bracketed readbacks and a
  *   disjoint unauthenticated negative-control context replaying a tampered callback of the same endpoint.
  */
 import {

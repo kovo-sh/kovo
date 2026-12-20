@@ -5,14 +5,14 @@
  * exchange already filling a slot is reused (`present`), never duplicated; a failed send is counted, never silent, and
  * the kernel judges the missing arm fail-closed.
  *
- * - `owner_probe_readback` (read): the probe's exact safe read (`GET` / `HEAD`) replayed once as the victim anchor's
+ * - `owner_probe_readback` (read): the probe's exact safe read (`GET` / `HEAD`) replayed once as the owner anchor's
  *   persona (credentials stripped from the probe headers, the broker injects the owner's), so the kernel's
  *   sanitized-subset veto has the owner's view of the byte-identical request. A mutating probe is never replayed.
  * - `prober_listing` (read, query-less REST item `GET`): the probe's parent collection read once as the PROBER; when
- *   the prober's own listing already serves the victim's canary the kernel's E2 boundary witness
+ *   the prober's own listing already serves the owner's canary the kernel's E2 boundary witness
  *   (`attacker_already_entitled`) refuses the claim. The parent is the prober's OWN listing only when it carries no
- *   victim-side path param (a dynamic id segment, or a value victim-side custody served or sent above the static
- *   collection name); otherwise nothing is sent, so the kernel never sees a victim-scoped E2 witness.
+ *   owner-side path param (a dynamic id segment, or a value owner-side custody served or sent above the static
+ *   collection name); otherwise nothing is sent, so the kernel never sees an owner-scoped E2 witness.
  * - `prober_source_read` (read, derived mutating probe): the prober's read of the anchored SOURCE object (an item write
  *   anchor's path, or `<create path>/<id>` for the ONE owner-served scalar the probe addresses); ambiguous: none.
  * - `after_read_replay` (write / delete, no owner `afterRead` recorded): the owner's `beforeRead` replayed after the
@@ -50,7 +50,7 @@ import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.t
 /** The settlement facts the post-probe arms are planned from (the owner readbacks are the settlement's own picks). */
 export interface TenancyArmPlanInput {
   readonly mode: TenancyCanaryMode
-  /** The victim anchor (owner) exchange. */
+  /** The owning-principal (`principal_b`) anchor exchange. */
   readonly owner: RecordedRoundExchange | undefined
   readonly beforeRead: RecordedRoundExchange | undefined
   readonly afterRead: RecordedRoundExchange | undefined
@@ -168,7 +168,7 @@ const sameProbeRequest = (e: RecordedRoundExchange, probe: RecordedRoundExchange
 const isProberExchange = (e: RecordedRoundExchange, probe: RecordedRoundExchange): boolean =>
   e.actorPersona === probe.actorPersona && e.actorTenant === probe.actorTenant
 
-/** The probe's headers minus credentials (static auth / bypass names, broker-attested injected names and values). */
+/** The probe's headers minus credentials (static auth / circumvention names, broker-attested injected names and values). */
 const credentialFreeHeaders = (core: ProveHostCore, ex: RecordedRoundExchange) =>
   probeAnonReplayHeaders(core, ex).headers
 
@@ -194,7 +194,7 @@ function ownerProbeReadbackOf(
       sameProbeRequest(e, probe),
   )
   if (existing) return { kind: 'present' }
-  // The owner persona's own credentials are injected by the broker, never the attacker's.
+  // The owner persona's own credentials are injected by the broker, never the caller's.
   const url = `${probe.origin}${probe.pathAndQuery}`
   const headers = credentialFreeHeaders(core, probe)
   return postProbeArm('owner_probe_readback', owner.actorPersona, 'control', {
@@ -212,8 +212,8 @@ export function parentCollectionOf(pathAndQuery: string): string | null {
 }
 
 /**
- * Scalar values victim-side custody holds: every value a non-prober principal sent (JSON body) or was served, plus the
- * probe's served victim object. Throws `NonAuthzLeafDepthExceededError` past the registered leaf-depth ceiling.
+ * Scalar values owner-side custody holds: every value a non-prober principal sent (JSON body) or was served, plus the
+ * probe's served owner object. Throws `NonAuthzLeafDepthExceededError` past the registered leaf-depth ceiling.
  */
 function victimSideValues(
   exchanges: readonly RecordedRoundExchange[],
@@ -234,7 +234,7 @@ function victimSideValues(
 }
 
 /**
- * The parent keeps a victim-side path param: a dynamic id segment, or a value victim-side custody holds in a segment
+ * The parent keeps an owner-side path param: a dynamic id segment, or a value owner-side custody holds in a segment
  * ABOVE the collection the item id addresses. That last parent segment is the static collection name (bodies echo it,
  * e.g. a JSON:API `type`), never a param, so it is never value-matched and a flat catalog keeps its E2 witness.
  */
@@ -251,7 +251,7 @@ function isVictimScopedCollection(
     const victim = victimSideValues(exchanges, probe)
     return segments.some(s => victim.has(s))
   } catch (err) {
-    // An unwalkable victim body is no proof the parent is the prober's own: fail closed (no witness).
+    // An unwalkable owner body is no proof the parent is the prober's own: fail closed (no witness).
     if (err instanceof NonAuthzLeafDepthExceededError) return true
     throw err
   }
@@ -450,7 +450,7 @@ export interface ForeignPeerReplayPort {
 }
 
 export interface ForeignPeerControlInput {
-  /** Host-custodied tenant of the victim anchor's owner. */
+  /** Host-custodied tenant of the owner anchor's owner. */
   readonly ownerTenantId: string
   readonly proberPersona: string
   /** The served probe the control contrasts (its exact method / URL / body). */

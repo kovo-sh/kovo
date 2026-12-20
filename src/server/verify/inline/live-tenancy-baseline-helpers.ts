@@ -216,7 +216,7 @@ export function isCleanEmptyQueryGet(ex: {
 }
 
 // ---- Host-sealed seed canaries (v11 host canary seeding & binding, C11 scoped proof ledger) --------------------------
-// Host seeders (Stage 0.5 World Builder, matrix-sweep victim seeding) mint `kovo_tc_<32hex>` tokens whose
+// Host seeders (Stage 0.5 World Builder, matrix-sweep owner seeding) mint `kovo_tc_<32hex>` tokens whose
 // INTENDED owning principal + purpose (+ optional `runId` scope) are sealed INTO the token: 16 hex nonce + 16 hex
 // HMAC-SHA256 tag under a per-process host key. There is NO process-global intent registry: binding re-derives custody
 // from the token alone, so nothing leaks across runs (a `runId`-scoped token never binds under another run) and nothing
@@ -289,7 +289,7 @@ function bindHostMintedCanariesFromExchange(
   if (res.outcome !== 'ok' || !isBindableCreateResponse(params.status, params.responseHeaders)) return
   const mintedAt = { mintedInExchangeId: params.exchangeId, ...(params.seq !== undefined ? { mintedSeq: params.seq } : {}) }
   for (const token of reqTokens) {
-    const intent = unsealHostIntent(token, persona, params.runId) // null: unsealed, attacker-echoed / foreign principal, or other run
+    const intent = unsealHostIntent(token, persona, params.runId) // null: unsealed, caller-echoed / foreign principal, or other run
     const idx = ledger.findIndex(m => m.canary === token && (!intent || m.purpose === intent))
     const existing = idx >= 0 ? ledger[idx]! : undefined
     if (intent) {
@@ -311,7 +311,7 @@ function bindHostMintedCanariesFromExchange(
  * Register host mint-ledger entries from one authenticated live exchange (called from `recordV9Exchange`):
  *   - binds host-sealed `victim_seed` / `attacker_mutation` canaries carried in the request of a successful mutating
  *     exchange (2xx, or a non-auth `Location` 3xx redirect create; pass `responseHeaders`) by their intended principal
- *     (exact `mintedInExchangeId` / `mintedSeq` = the CREATE exchange + victim principal/tenant);
+ *     (exact `mintedInExchangeId` / `mintedSeq` = the CREATE exchange + owner principal/tenant);
  *   - registers `victim_baseline_id` entries from an authenticated 2xx empty-query GET response.
  */
 export function registerBaselineIdsFromExchange(

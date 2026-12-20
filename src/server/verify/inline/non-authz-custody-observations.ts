@@ -227,7 +227,7 @@ export interface CustodyBrowserSinkCustody {
   readonly cleanTwin: CustodyAttestedNavigation | null
   /** Planting write (stored XSS only); `null` = none recorded. */
   readonly write: BrowserWriteStep | null
-  /** Informational: payload reflected in markup (never sufficient on its own). */
+  /** Informational: variant input reflected in markup (never sufficient on its own). */
   readonly reflectedInMarkup: boolean
 }
 
@@ -259,7 +259,7 @@ export function quiesceBreached(
 
 /**
  * Binding calls that mark the binding invoked: every verified and rejected call, plus prior-round nonce calls unless
- * each one's nonce settled strictly before the navigation started (a stored payload of an earlier round, not a page
+ * each one's nonce settled strictly before the navigation started (a stored variant input of an earlier round, not a page
  * script; exempt so it cannot poison a later round's clean twin).
  */
 function invokingCalls(nav: CustodyAttestedNavigation): number {
@@ -281,7 +281,7 @@ const KERNEL_FULL_ENTROPY_NONCE_CHARS = 22
  * presenting the same nonce: with a full-entropy sink nonce (every production mint, `mintBrowserExecNonce`) its call
  * is an `isolated_binding` witness exactly as the long binding's; only a compact nonce rides `isolated_short_binding`,
  * the one channel the kernel admits it on. Projecting the alias onto the compact channel for a full nonce would make
- * every executed alias payload unconfirmable (`xss_not_isolated_binding`).
+ * every executed alias variant input unconfirmable (`xss_not_isolated_binding`).
  */
 function witnessChannelOf(
   channel: BrowserBindingChannel,

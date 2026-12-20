@@ -119,7 +119,7 @@ const ROTATION_LOGIN_CUSTODY_GAP =
 /** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
 const STEP_UP_ARMS = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
 
-/** Step-up factor bypass: an exhaustive switch over the kernel's effects. */
+/** Step-up factor contract violation: an exhaustive switch over the kernel's effects. */
 export function shapeStepUp(
   core: ProveHostCore,
   state: RoundState,

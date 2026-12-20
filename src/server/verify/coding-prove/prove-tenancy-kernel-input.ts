@@ -1,6 +1,6 @@
 /**
  * Tenancy kernel input builder (`layer: verify`, a `prove-host-settlement.ts` sibling): the ONE seam that assembles a
- * settled tenancy round's bound victim / probe / readback facts into the untouched kernel's `TenancyCanaryInput`, and
+ * settled tenancy round's bound owner / probe / readback facts into the untouched kernel's `TenancyCanaryInput`, and
  * hands every evaluation (confirmed AND rejected) to the run's KIS tap. Pure projection of recorded host facts: no
  * dispatch, no binding decisions (those stay in the settlement choreography).
  */
@@ -65,7 +65,7 @@ export interface TenancyKernelInput {
   readonly kernelAnchor: RecordedRoundExchange | undefined
 }
 
-/** The settlement's bound victim hops a round's binding claims are taken over (the ledger re-checks each one). */
+/** The settlement's bound owner hops a round's binding claims are taken over (the ledger re-checks each one). */
 export interface TenancyBindingHops {
   readonly victimCanary: string
   readonly victimSetup: RecordedRoundExchange | undefined
@@ -75,7 +75,7 @@ export interface TenancyBindingHops {
 
 /**
  * OB-W1C live capture: seal the round's host binding ledger over its recorded exchanges, host order stamps and personas.
- * Claims name settlement-bound hops (owner create, owner readbacks, the planted victim marker's custody), OB R4, the
+ * Claims name settlement-bound hops (owner create, owner readbacks, the planted owner marker's custody), OB R4, the
  * owner create's container chain (`id_lineage` + `containment_edge`, `containmentChainClaims`) and, OB R6, its list
  * creation bracket (`bracket_span`, `bracketSpanClaims`); every one is re-checked against host custody and an
  * unprovable claim is kept as a typed refusal, never dropped.
@@ -154,7 +154,7 @@ export function tenancyKernelInputOf(
     ),
   ]
   // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
-  // mint, the probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
+  // mint, the probe in the owner's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
   const kernelAnchor = mode === 'read' ? victimSetup : beforeRead
   const peerIsolation =
     ownerMint !== undefined &&

@@ -370,7 +370,7 @@ export function oracleNotRoutableHint(name: unknown): string {
  * Whether a route settles a non-AuthZ class: the custody settlements (injection, expression, timing, browser
  * execution, protocol state, file / header boundary) are non-AuthZ; tenancy, intra-tenant RBAC and the
  * authentication / signed-URL / cross-tenant egress settlements are AuthZ. `terminal` hosts both the OOB custody
- * route and the AuthZ auth-bypass route, so it splits on the route's kernel class through the canonical taxonomy
+ * route and the AuthZ auth-contract route, so it splits on the route's kernel class through the canonical taxonomy
  * (`isOobLabel`).
  */
 export function routeSettlesNonAuthz(

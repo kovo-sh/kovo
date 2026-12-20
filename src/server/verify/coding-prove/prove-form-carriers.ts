@@ -283,7 +283,7 @@ export function browserInputFilesOf(
   })
 }
 
-/** Name or decoded content of any uploaded file carries the nonce (the session itself delivered the payload). */
+/** Name or decoded content of any uploaded file carries the nonce (the session itself delivered the variant input). */
 export const inputFilesCarry = (
   files: readonly RuntimeBrowserInputFile[],
   nonce: string,

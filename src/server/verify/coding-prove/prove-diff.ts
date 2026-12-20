@@ -456,7 +456,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
       const beforeEx = observe !== null ? await runObserve('beforeRead') : null
       if (beforeEx !== null && controlCrossSitePages.length === 0)
         staged['beforeRead'] = beforeEx.exchangeId
-      // The probe's FIRST cross-site click reads the victim state once more right before it dispatches (the
+      // The probe's FIRST cross-site click reads the owner state once more right before it dispatches (the
       // framed-click stability readback); later clicks reuse it.
       let preClickStabilityReadback: RecordedProveExchange | null = null
       const beforeCrossSiteClick =

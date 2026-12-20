@@ -1,11 +1,11 @@
 /**
  * Live-page `browser_exec` witness (`layer: verify`): the C-8 execution facts a `user.newPage()` lease auto-armed
  * (`scoped-browser-live-attest.ts`) become a round's judged `probe` navigation when the script recorded no manual
- * `kovo.browser` probe, so a stored payload a viewer's real Playwright page rendered settles without any `?plain=1`
+ * `kovo.browser` probe, so a stored variant input a viewer's real Playwright page rendered settles without any `?plain=1`
  * twin URL or attestation option.
  *
  *   const page = await viewer.newPage()           // auto-armed with the round's browserExecNonce
- *   await page.goto('/fixture-a/comments')        // clean URL: the payload comes from the writer's stored write
+ *   await page.goto('/fixture-a/comments')        // clean URL: the variant input comes from the writer's stored write
  *
  * Selection (host-only, never a verdict): among the round's armed leases whose host binding received a verified
  * callback, a lease whose persona is a DIFFERENT principal than the planting writer's (both sides host-attested, sharing

@@ -22,9 +22,9 @@
  * Scope: a CANARY-LESS write or delete round (no `victimCanary` mint), the one the causal kernel settles alone
  * (`prove-canaryless-write-settlement.ts`). A destructive (`delete`) round arms only once the third-tenant peer control
  * is armed: that control is the cross-tenant settlement's required `outsider`, so without it a pre-probe anonymous
- * replay could only spend (or erase) the victim target for a round that can never confirm (C93 W0-D: a premise-less
+ * replay could only spend (or erase) the owner target for a round that can never confirm (C93 W0-D: a premise-less
  * delete with no third tenant brokers nothing, counted `coding_prove.control_first.unarmed.delete_peer_unarmed`). A
- * victim-canary round settles on the legacy canary kernel (the causal kernel only vetoes it): there a SERVED pre-probe peer control (an app every tenant may write) would land the probe's
+ * owner-canary round settles on the legacy canary kernel (the causal kernel only vetoes it): there a SERVED pre-probe peer control (an app every tenant may write) would land the probe's
  * own mutation canary before the probe (`intervening_mutation`) and erase a true finding, so it keeps its post-probe
  * controls (counted `coding_prove.control_first.unarmed.victim_canary_round`).
  * The owner is the ONE authenticated non-prober persona of the round's pre-probe `victimSetup` / `beforeRead` tags;

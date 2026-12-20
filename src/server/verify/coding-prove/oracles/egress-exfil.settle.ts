@@ -36,7 +36,7 @@ function egressBoundPersonaOf(
 export const settle: RouteSettle = ({ core, state, input }) => settleEgressExfil(core, state, input)
 
 /**
- * `egress_exfil` -> `assessEgressExfil`: b's `role:'victimSetup'` stores a victim canary, then a's `role:'control'` (silent
+ * `egress_exfil` -> `assessEgressExfil`: b's `role:'victimSetup'` stores an owner canary, then a's `role:'control'` (silent
  * twin) and `role:'probe'` each carry exactly one round `oobCanary` token. The host drains the broker until both arms
  * called back (registered OOB drain window), stamps the watch close on the broker port's clock, then re-reads EVERY
  * round token's run-scoped callbacks (digest-only `watchedSecretEchoes`) and relays the untouched kernel verdict. The
@@ -78,7 +78,7 @@ async function settleEgressExfil(
       'egress_exfil needs recorded b kovo.bind({ victimSetup: res }), then kovo.diff control and probe arms, each arm ' +
         "carrying exactly one kovo.mint('oobCanary') URL of its own.",
     )
-  // Attacker vs victim comes from the broker-stamped persona binding of each recorded hop, never the actorPersona label:
+  // Caller vs owner comes from the broker-stamped persona binding of each recorded hop, never the actorPersona label:
   // a label the vault did not back (anonymous, caller-minted, jar-only) must not cast either principal.
   const bound = facts.flatMap(fact => {
     const persona = egressBoundPersonaOf(fact)

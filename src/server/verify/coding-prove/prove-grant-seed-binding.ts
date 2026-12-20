@@ -1,5 +1,5 @@
 /**
- * Grant seed binding (`layer: verify`, selection only): a read-mode tenancy round whose script minted no victim canary
+ * Grant seed binding (`layer: verify`, selection only): a read-mode tenancy round whose script minted no owner canary
  * and adopted no baseline id may still settle on an operator-seeded private object, through the host-attested seed
  * marker the grant registered on its owner persona (`CodingProvePersonaInfo.seedMarkers`, admitted by
  * `seedHostMintLedgerFromGrant`'s host marker grammar only).
@@ -14,12 +14,12 @@
  * can admit: an equal non-elevated peer (`assessPeerTier`), or a ranked peer-ladder prober below a named off-ladder
  * holder (the kernel's `holderOutranks` / `heldAbove`). Any other same-tenant pair (a prober that outranks the owner,
  * an unequal ranked role, an unranked prober) is a `tier_refused` binding the settlement names as
- * `same_tenant_not_cross_tenant`, never a missing victim canary. The kernel still judges every bound claim.
+ * `same_tenant_not_cross_tenant`, never a missing owner canary. The kernel still judges every bound claim.
  *
  * Origin custody: only a marker under host `DbPlant` custody (every owner persona's vault attests its one planted
  * row) binds. A pre-existing marker the owner merely reads back (`unattested_read_seed`: an operator recipe marker, or
  * a shared object an admin persona can read) is never promoted to a trusted owner seed: settlement counts it and
- * names the missing victim canary instead. Canary-less R3: the block yields only to the round's kernel-CONFIRMED
+ * names the missing owner canary instead. Canary-less R3: the block yields only to the round's kernel-CONFIRMED
  * canary-less causal read (`unattestedReadSeedYields`), never the marker (R3-05: a pre-seeded projection's wire denials
  * attest no ownership, so the kernel refuses it); any other canary-less outcome keeps the typed seed witness.
  *
@@ -44,13 +44,13 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isTenantAttributedActor } from './prove-request-targets.ts'
 import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
 
-/** Settlement counter: a read round bound its victim to a grant seed marker. */
+/** Settlement counter: a read round bound its owner to a grant seed marker. */
 export const GRANT_SEED_BOUND_COUNTER = 'coding_prove.tenancy.grant_seed_bound'
 /** Settlement counter: a same-tenant grant seed readback the probe's tier refused (`same_tenant_not_cross_tenant`). */
 export const GRANT_SEED_TIER_REFUSED_COUNTER = 'coding_prove.tenancy.grant_seed_tier_refused'
 /** Settlement counter: grant seed origins classified (`db_plant_custody` bound or `unattested_read_seed` blocked). */
 export const ORIGIN_PROVENANCE_CLASSIFIED_COUNTER = 'coding_prove.origin_provenance_classified'
-/** Settlement counter: an owner readback of a marker without `DbPlant` custody refused as a victim seed. */
+/** Settlement counter: an owner readback of a marker without `DbPlant` custody refused as an owner seed. */
 export const UNATTESTED_READ_SEED_BLOCKED_COUNTER = 'coding_prove.unattested_read_seed_blocked'
 /** Settlement counter: a blocked `unattested_read_seed` round the kernel confirmed on wire custody alone (R3 lift). */
 export const UNATTESTED_READ_SEED_WIRE_LIFTED_COUNTER =
@@ -121,7 +121,7 @@ export function countGrantSeedOrigin(
 
 /**
  * Whether a settled canary-less causal result may stand for a round whose grant seed binding is `b` (C106 / R3 lift).
- * An `unattested_read_seed` marker never binds as a victim seed; only the kernel's confirmation of the round's causal
+ * An `unattested_read_seed` marker never binds as an owner seed; only the kernel's confirmation of the round's causal
  * claim (attested from wire custody, never from the marker) lifts that block. A rejected causal outcome yields to the
  * typed seed custody witness (the actionable fault: seed the object under host `DbPlant` custody). Any other binding: yes.
  */
@@ -148,7 +148,7 @@ export function grantSeedTierRefusalHint(
   )
 }
 
-/** Victim-exclusive markers: each held by authenticated personas of exactly one tenant. */
+/** Owner-exclusive markers: each held by authenticated personas of exactly one tenant. */
 function exclusiveMarkersOf(personas: Iterable<CodingProvePersonaInfo>): PlantedSeedMarker[] {
   const owners = new Map<string, CodingProvePersonaInfo[]>()
   for (const p of personas) {
@@ -195,7 +195,7 @@ function bindingProbeOf(
  * anchored on its latest earlier 2xx readback that returned the marker without sending it (an explicit `victimSetup` /
  * `beforeRead` tag preferred). A marker the probe returned is preferred; otherwise the latest-anchored one binds so the
  * kernel names the probe's real outcome (denied / absent) instead of a missing mint. Fails closed (`none`) when no
- * probe is identifiable, the marker is registered by more than one tenant (not victim-exclusive), the probe's persona
+ * probe is identifiable, the marker is registered by more than one tenant (not owner-exclusive), the probe's persona
  * or credential owns it, a non-owner principal ever sent it (this round, or `runSends`: the run-wide host fact log), or
  * no owner readback exists; a same-tenant readback only the probe's tier refuses is `tier_refused`; an owner readback of
  * a marker without `DbPlant` custody (and nothing bound) is `unattested_read_seed`.

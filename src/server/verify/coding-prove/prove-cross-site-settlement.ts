@@ -5,9 +5,9 @@
  * `evaluateBrowserSso` (`prove-cross-site-sso.ts`), and implements the `browser_csrf`, `browser_clickjacking`, and
  * `browser_sso` routes' round settlement (the terminal arm's per-oracle handler, never a new settlement arm).
  *
- * Kernel input: the recording's facts verbatim (victim custody + sealed CDP exchange + host-stamped readbacks, and the
+ * Kernel input: the recording's facts verbatim (owner custody + sealed CDP exchange + host-stamped readbacks, and the
  * credential-free twin as `unauthTwin`). The session cookie is never chosen by the script: each persona cookie whose
- * `SameSite` custody attested off its own `Set-Cookie` AND whose value Chromium attached to the victim request is judged
+ * `SameSite` custody attested off its own `Set-Cookie` AND whose value Chromium attached to the owner request is judged
  * in custody order, and the first kernel confirmation stands; with none the first attested cookie is judged (the kernel
  * rejects `browser_csrf_ambient_cookie_unattested`), with no attested cookie at all an empty custody
  * (`browser_csrf_custody_unsealed`). Records live per round and are dropped with the round's deferred cleanups.

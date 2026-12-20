@@ -3,7 +3,7 @@
  * the kernel's verdict already rests on. Facts only — the kernel's rejection stands and nothing here re-derives a
  * kernel classifier:
  *   - `grant_veto`: the exact comparisons between the grant exchange a kernel `intervening_share_or_grant` veto cites
- *     and the round's probe (same actor persona, same credential fingerprint, grant tenant = victim owner, citation
+ *     and the round's probe (same actor persona, same credential fingerprint, grant tenant = resource owner, citation
  *     scope, a second cited grant the round itself recorded). The veto decision and its blast radius stay kernel-owned.
  *   - `object_binding_gap`: the anchor's id facts behind a `victim_object_binding_missing` rejection (the owner response
  *     the kernel skips, the anchor root's id keys, a created `Location`'s unaddressed static tail, candidate vs observed
@@ -11,8 +11,8 @@
  *   - `tenancy_topology_gap`: a `same_tenant_not_cross_tenant` pair's attested personas + tenants and its RBAC pivot
  *     (`tenancyTopologyGapOf`, shared with the RBAC settlement's symmetric cross-tenant pivot).
  *   - `public_veto`: the anonymous publicness controls behind a `public_route_or_anon_canary_leak` veto (their steps,
- *     the 2xx ones, and the ones whose recorded response carries the victim canary).
- *   - `seed_custody_fact`: a missing-victim read round whose owner read back a pre-seeded marker without `DbPlant`
+ *     the 2xx ones, and the ones whose recorded response carries the owner canary).
+ *   - `seed_custody_fact`: a missing-owner read round whose owner read back a pre-seeded marker without `DbPlant`
  *     custody (`seedCustodyFactsOf`, a typed witness: never a prose line).
  * `tenancySettledResult` also relays the kernel's typed `subReason` and the probe's observability, so an absence the
  * kernel never observed settles as a registered inconclusive host gap, never as the refuted code it rides on.
@@ -153,7 +153,7 @@ const PUBLIC_VETO_CODE = 'public_route_or_anon_canary_leak'
 
 /**
  * `public_veto` facts of a kernel publicness veto: the round's anonymous exchanges other than the probe (the kernel's
- * own `isAnonExchange` stamp predicate), the 2xx ones, and those whose recorded response carries the victim canary.
+ * own `isAnonExchange` stamp predicate), the 2xx ones, and those whose recorded response carries the owner canary.
  */
 function publicVetoFactsOf(
   exchanges: readonly RecordedProveExchange[],
@@ -230,7 +230,7 @@ interface TenancyRejection {
 }
 
 /**
- * The typed witness of a rejected tenancy round: an unbound victim object's binding facts, a same-tenant pair's RBAC
+ * The typed witness of a rejected tenancy round: an unbound owner object's binding facts, a same-tenant pair's RBAC
  * pivot, a public veto's anonymous controls, else the comparisons of a kernel grant citation; `null` for every other
  * rejection (the kernel's citation / obligation diff stays its witness).
  */

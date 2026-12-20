@@ -238,7 +238,7 @@ function roundSessionPlan(
  * The round's view of `core` whose sends key each persona's transport session once, on its first hop (so all of one
  * persona's hops share a single credential binding): a session-ending round's persona mints its own upstream login
  * unless `sessionEndingPersonaSession` rides it on the plain round jar (a temporal revoker whose bound
- * `revocationKind`, `--args` + `kovo.bind` so far, never ends its own login). Every send path that bypasses this view
+ * `revocationKind`, `--args` + `kovo.bind` so far, never ends its own login). Every send path that circumvents this view
  * keeps `state.session` (the isolated key). The plain jar is released at round end. Every send after the round's
  * session-end cause arm rides with broker auto re-auth disabled (`sessionEndingAutoReauth`), so the end reaches the
  * kernel as the target's real denial.

@@ -233,7 +233,7 @@ function convertOnePromotion(
   }
   // H-20: The exact request that carried the canary is the causal binding; consult the
   // run-scoped request-side carrier map first (captures `prove.oob` / `kovo_verify` injections
-  // that bypass `broker_exchanges`), then fall back to stored exchanges using request-side
+  // that skip `broker_exchanges`), then fall back to stored exchanges using request-side
   // fields ONLY (never echo-only response bodies).
   const carrier =
     recordedPromotionCarrier(

@@ -1,5 +1,5 @@
 /**
- * Cross-site arm window custody (`layer: verify`): a `kovo.diff` cross-site arm is judged on the victim state its
+ * Cross-site arm window custody (`layer: verify`): a `kovo.diff` cross-site arm is judged on the owner state its
  * `observe` readbacks bracket, so the window between the before-readback's completion and the after-readback's dispatch
  * must hold no traffic but the arm's own cross-site page hops (the `crossSiteCdp`-tagged ledger rows) and the declared
  * in-window readbacks (the probe's pre-click stability readback). Any other round exchange overlapping that window on

@@ -6,7 +6,7 @@
  * live denial ledger minus open grant epochs, {@link epochFilteredRoleWitnesses}). Equal ranks never order an RBAC pair,
  * so a premise-gap verdict whose probe persona is paired against an equal-rank same-tenant peer carries the typed
  * `facts.peerPivot` (the tenancy route that settles the horizontal read / write instead). {@link retargetPeerTenancy} upgrades such a rejection to
- * `retarget_peer_tenancy` ONLY when that peer owns the round's host-bound victim canary (bound peer owner custody: the
+ * `retarget_peer_tenancy` ONLY when that peer owns the round's host-bound owner canary (bound peer owner custody: the
  * tenancy kernel's peer-isolation claim needs exactly that mint). The current RBAC round is NEVER re-judged under the
  * tenancy kernel (zero in-round oracle shopping): {@link freshPeerTenancyProofOf} hands the proof driver a FRESH proof
  * input whose oracle class and mode are fixed up front for both rounds; the untouched tenancy kernel judges fresh wire.
@@ -144,7 +144,7 @@ export function epochFilteredRoleWitnesses(core: ProveHostCore): ProveRoleWitnes
 
 /**
  * Close a settled verdict into the outcome ADT: a rejection whose typed peer pivot (`facts.peerPivot`) names an
- * equal-rank peer that owns the round's host-bound victim canary (`mints`: owners attributed by the host from 2xx sends
+ * equal-rank peer that owns the round's host-bound owner canary (`mints`: owners attributed by the host from 2xx sends
  * only) retargets; anything else stays as settled.
  */
 export function retargetPeerTenancy(

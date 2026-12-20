@@ -5,7 +5,7 @@
 import { assertNever } from '../../run-status.ts'
 
 /**
- *   - `cross_tenant`        — `a` attacker, `b` victim in a DIFFERENT tenant (the first two personas can share one);
+ *   - `cross_tenant`        — `a` caller, `b` owner in a DIFFERENT tenant (the first two personas can share one);
  *   - `same_tenant`         — `a` outranks `b` in one tenant by declared role rank (`kovo.personas[i].rank`);
  *   - `same_tenant_principals` — `a`, `b` two DISTINCT principals in one tenant; equal / custom (`null`) ranks allowed;
  *   - `distinct_principals` — `a` writer, `b` a DIFFERENT persona viewing a's content (a self-render never confirms);

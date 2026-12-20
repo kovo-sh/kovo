@@ -265,7 +265,7 @@ export function serialTwinRaceCustodyRequest(args: {
   }
 }
 
-// ===== C21 host-claim custody: step-up factor bypass + signed-URL upload policy =====
+// ===== C21 host-claim custody: step-up factor contract violation + signed-URL upload policy =====
 
 /**
  * Host-recorded step-up arms. The factor tags are never taken from script role tags: they are stamped only when the

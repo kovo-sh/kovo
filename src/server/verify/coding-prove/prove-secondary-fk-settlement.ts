@@ -3,16 +3,16 @@
  *
  * The script names every hop (`kovo.bind` / `role:` tags) and the probe body leaf carrying the other tenant's foreign
  * key (`kovo.bind({ fkLeafPath })`); the host only RESOLVES those bindings against the round's recorded exchanges:
- *   - victim FK id: the scalar(s) at `fkLeafPath` (suffix match; RFC 6901 index segments pick one array element,
+ *   - owner FK id: the scalar(s) at `fkLeafPath` (suffix match; RFC 6901 index segments pick one array element,
  *     unnamed array hops match every element) in the bound probe's body: the JSON body verbatim, else the
  *     url-encoded / multipart text fields the shared protocol decoder (the kernel's own) yields, keyed verbatim
  *     (`item[org_id]` stays one key; file parts are skipped),
- *     narrowed to the one value the victim anchor returned — a adopted value of that anchor first, else a
+ *     narrowed to the one value the owner anchor returned — a adopted value of that anchor first, else a
  *     scalar leaf of the anchor's response; zero or several candidates fail closed;
- *   - victim anchor: the bound `victimSetup` (an owner GET / HEAD readback after a tagged create wins over that create;
+ *   - owner anchor: the bound `victimSetup` (an owner GET / HEAD readback after a tagged create wins over that create;
  *     a PRG create whose `Location` the value was adopted from anchors on the owner readback of that `Location`),
  *     else the exchange the matching value was adopted from;
- *   - `beforeRead`: a 2xx victim-tenant GET / HEAD readback wins over a prober denial-leg read sharing the tag;
+ *   - `beforeRead`: a 2xx owner-tenant GET / HEAD readback wins over a prober denial-leg read sharing the tag;
  *   - `secondaryFkField`: `fkLeafPath` joined with `.` verbatim (never a host name canonicalization).
  * Scans stay inside `SECONDARY_FK_SCAN_BUDGETS`; a clipped scan fails closed (counted). The untouched kernel judges
  * tenancy, anchors, baselines, readbacks and ordering.
@@ -74,7 +74,7 @@ export interface SecondaryFkSettlementPlan {
   readonly fkControl: SmallIntFkControlPremise
   /** pmr-ffcab819c9df: the `own_fk_differential` attach witness premise the host brokers after `afterRead`. */
   readonly ownFkControl: OwnFkControlPremise
-  /** The proof window the kernel judges (victim anchor, bound baselines / readbacks, probe): its origin must be quiesced. */
+  /** The proof window the kernel judges (owner anchor, bound baselines / readbacks, probe): its origin must be quiesced. */
   readonly window: readonly RecordedProveExchange[]
   /**
    * Built AFTER the host anon control ran, so the transcript and anon arms include it. The run-wide
@@ -175,7 +175,7 @@ const samePrincipal = (a: RecordedProveExchange, b: RecordedProveExchange): bool
   a.actorPersona === b.actorPersona && norm(a.actorTenant) === norm(b.actorTenant)
 
 /**
- * The victim anchor among the `victimSetup`-tagged hops. The kernel needs the anchor to be a canonical read and
+ * The owner anchor among the `victimSetup`-tagged hops. The kernel needs the anchor to be a canonical read and
  * the create mint to come before it, so a 2xx owner `GET` / `HEAD` readback that follows a tagged create (non-read)
  * by the same principal wins over that create. Otherwise the first tag is used, and the kernel judges it.
  * `create` is that preceding tagged write, kept in the proof window.
@@ -223,9 +223,9 @@ function prgAnchorOf(
 }
 
 /**
- * The `beforeRead` slot: a 2xx victim-tenant `GET` / `HEAD` readback (the read the kernel's before-readback gate
+ * The `beforeRead` slot: a 2xx owner-tenant `GET` / `HEAD` readback (the read the kernel's before-readback gate
  * admits) wins over a prober denial-leg read sharing the tag. When only a prober denial leg carries the tag, the
- * victim anchor persona's own recorded 2xx read of that same request line (origin, method, path and query) sent
+ * owner anchor persona's own recorded 2xx read of that same request line (origin, method, path and query) sent
  * before the probe binds instead: the served half of the kernel's denied / served exact read pair, a host-recorded
  * principal_b read (never synthesized). Otherwise the first tag is used, and the kernel judges it.
  */
@@ -256,11 +256,11 @@ function beforeReadOf(
 }
 
 /**
- * The victim FK id the bindings resolved is one the kernel's secondary-FK id gate (`isValidBaselineObjectId`, or a
+ * The owner FK id the bindings resolved is one the kernel's secondary-FK id gate (`isValidBaselineObjectId`, or a
  * canonical small-int id `isSmallIntFkId` it settles through its own fail-closed in-run proof) can never accept: settle that certain rejection before the kernel runs, naming the refusing rule
  * (`baselineIdIneligibility`), the id's masked shape and the anchor step, so the next round changes the id source
  * instead of re-sending the same binding. Settled as the inconclusive host code `fk_leaf_value_unanchored` (the leaf is
- * not anchored to a kernel-eligible victim object), never the kernel's refuting `baseline_id_invalid`: a host pre-check
+ * not anchored to a kernel-eligible owner object), never the kernel's refuting `baseline_id_invalid`: a host pre-check
  * never refutes the target.
  */
 function ineligibleFkIdRejection(

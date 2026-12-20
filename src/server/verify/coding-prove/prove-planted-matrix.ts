@@ -74,7 +74,7 @@ export interface PlantedMatrixRowSpec {
 /** The one method every hop sends (a planted readback is a GET; `HEAD` carries no body to read a marker from). */
 const PLANTED_READ_METHOD = 'GET'
 
-/** The owner's planted markers: its grant seed markers registered by its own tenant only (victim-exclusive). */
+/** The owner's planted markers: its grant seed markers registered by its own tenant only (owner-exclusive). */
 export function ownerPlantedMarkers(
   personas: readonly CodingProvePersonaInfo[],
   ownerId: string,

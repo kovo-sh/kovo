@@ -8,7 +8,7 @@
  * conversation the server closed or completed, an untruncated `kovo.http` body) OR the unpatched baseline's differential
  * positive control reproduced (`RetestPositiveControl`). Otherwise the refutation is `retest_stream_horizon_open`.
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
- * non-2xx victim setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
+ * non-2xx owner setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
  * `redacted_display_only` artifact (custody changed a replay input), persona-binding drift, or a vault disposable pool the
  * run already exhausted (`retest_disposable_pool_exhausted`) are all `inconclusive`. The retest's
  * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
@@ -245,11 +245,11 @@ function classifySettled(outcome: ProofScriptOutcome): {
   if (outcome.errorClass) {
     return { verdict: 'inconclusive', reasonCode: `retest_${outcome.errorClass}` }
   }
-  // Round 1 re-confirmed, Round 2 did not: the exploit still partially reproduces, never `fixed`.
+  // Round 1 re-confirmed, Round 2 did not: the contract violation still partially reproduces, never `fixed`.
   if (outcome.round === 2) return { verdict: 'inconclusive', reasonCode: 'retest_round2_diverged' }
   if (!outcome.reasonCode) return { verdict: 'inconclusive', reasonCode: 'retest_unsettled' }
   // `fixed` needs a positive, explicitly classified kernel refutation; a host setup / plumbing code (e.g. a 503 on the
-  // victim setup) or an unclassified code never judged the probe, so it stays inconclusive (fail closed).
+  // owner setup) or an unclassified code never judged the probe, so it stays inconclusive (fail closed).
   const code = outcome.reasonCode
   if (!isKernelRefutation(code)) {
     const rejectClass = isClassifiedRejectCode(code)

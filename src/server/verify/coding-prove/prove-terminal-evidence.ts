@@ -72,7 +72,7 @@ const CONTROL_ROLE_TAG = 'control'
 const PROBE_ROLE_TAG = 'probe'
 const READBACK_ROLE_TAG = 'afterRead'
 /**
- * Documented auxiliary choreography tags (state preparation, observation, teardown): never the attack request, so
+ * Documented auxiliary choreography tags (state preparation, observation, teardown): never the variant probe request, so
  * single-hop settlement forwards them under the kernel's non-probe arms instead of the transcript's default `probe`
  * (a 2xx mutating `setup` would otherwise be read as the mutating probe and mismatch the receipt target route).
  * The `economic_conservation` control-window readbacks (`controlBaselineReadback` / `controlFinalReadback`) ride the

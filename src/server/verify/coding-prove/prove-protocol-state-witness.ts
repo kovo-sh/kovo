@@ -23,7 +23,7 @@ import type { RoundState } from './prove-round-state.ts'
 type SubOracle = ProtocolStateOracleRequest['oracle']
 type ProtocolCustodyGapFacts = Extract<RoundRejectFacts, { kind: 'protocol_custody_gap' }>
 
-/** A settlement param sub-gap (`ProtocolParamError` payload). */
+/** A settlement param sub-gap (`ProtocolParamError` detail). */
 export type ProtocolParamSubGap = Extract<
   ResolvedProtocolCustodySubGap,
   { gap: 'param_missing' | 'param_malformed' }

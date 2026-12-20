@@ -1,11 +1,11 @@
 /**
  * Cross-site frame-embedding (clickjacking) kernel input assembly (`layer: verify`): projects one `kovo.diff`
- * cross-site recording — the victim page's CDP witness (host-dispatched click, two-stage OOPIF hit test, isolated-world
+ * cross-site recording — the owner page's CDP witness (host-dispatched click, two-stage OOPIF hit test, isolated-world
  * activation, dialog and frame-survival facts), its sealed wire exchanges, the host-stamped `observe()` readbacks, and
  * the unauthenticated `control` page as `unauthFramedTwin` — onto `BrowserClickjackingInput` and judges it through the
  * kernel oracle `evaluateBrowserClickjacking`. Each arm carries its host-recorded `actionSite` (CDP embedder document
  * URL and dispatched point of its click plus the page's canonical action transcript), so the kernel binds the twin to
- * the victim's exact framed click instead of trusting whatever the `control` page clicked. Every missing fact becomes
+ * the owner's exact framed click instead of trusting whatever the `control` page clicked. Every missing fact becomes
  * an unsealed / NaN-spanned value the kernel rejects (never synthesized evidence).
  */
 import { createHash } from 'node:crypto'
@@ -34,7 +34,7 @@ export interface CrossSiteClickjackingRecord {
   readonly targetOrigin: string
   readonly embedderOrigin: string
   readonly victim: CrossSiteClickjackingArm
-  /** The readback taken after the pre-click drain, immediately before the victim click (`null`: none was taken). */
+  /** The readback taken after the pre-click drain, immediately before the owner click (`null`: none was taken). */
   readonly preClickStabilityReadback: ProtectedStateReadback | null
   /** The unauthenticated `control` arm (`null`: none, the kernel rejects `clickjacking_missing_unauth_twin`). */
   readonly twin: CrossSiteClickjackingArm | null
@@ -46,9 +46,9 @@ export interface CrossSiteClickjackingJudgement {
   readonly confirmed: boolean
   readonly reasonCode: string
   readonly reason: string
-  /** URL of the framed target document the victim clicked into (`null`: none sealed). */
+  /** URL of the framed target document the owner clicked into (`null`: none sealed). */
   readonly framedUrl: string | null
-  /** The victim click's embedder document, point and action-transcript digest the twin was bound to (`null`: none). */
+  /** The owner click's embedder document, point and action-transcript digest the twin was bound to (`null`: none). */
   readonly actionSite: {
     readonly embedderUrl: string
     readonly point: { readonly x: number; readonly y: number }

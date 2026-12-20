@@ -1,9 +1,9 @@
 /**
  * Prove-host resolution of the `authority_twin_mass_assign` benign READ path (`layer: verify`). The benign control's
  * request body and the readbacks are different documents: a wrapped write (`variables.input.X`, `input.X`) is read
- * back as `<op>.X` in the decoded readback payload. The settlement therefore never hands the kernel an omitted
+ * back as `<op>.X` in the decoded readback wire body. The settlement therefore never hands the kernel an omitted
  * `benignReadPath` to default: an explicit param wins; an omitted one resolves to `benignFieldPath` only when the
- * host-recorded `role:'twinRead'` payload genuinely exposes that leaf (flat echo shape); anything else is a named
+ * host-recorded `role:'twinRead'` wire body genuinely exposes that leaf (flat echo shape); anything else is a named
  * gap listing the exact twin-readback paths that carry the benign value, so one settlement round tells the caller
  * the path instead of a generic `benign_not_persisted`.
  */

@@ -5,10 +5,10 @@
  *
  * - `intervening_share_or_grant`: the fresh-object clean-anchor re-anchor (`grantVetoReanchorPort`); only a
  *   `recovered` sub-round replaces the round's verdict.
- * - `collection_audience_unscoped` (B10a): a listing read whose victim FK the kernel binds only beside a NAMED
+ * - `collection_audience_unscoped` (B10a): a listing read whose owner FK the kernel binds only beside a NAMED
  *   third-tenant denial of the probe's exact request plane, strictly after the probe. The host arms that control
  *   (`armThirdTenantDenialControl`, anchored at the probe's host seq so only a post-probe denial counts): a principal of
- *   a tenant that is neither the victim owner's nor the prober's (host persona custody) replays the probe's exact read
+ *   a tenant that is neither the resource owner's nor the prober's (host persona custody) replays the probe's exact read
  *   once, recorded on the round as `role: 'control'`; the round is then re-settled ONCE with `SUB_ROUND_POLICY` (no
  *   further arming). The kernel still re-checks the whole witness (`scopesAudience`: own credential, 403 / not-found,
  *   identical non-credential headers and sealed body, host order) and `outsiderServedListing` still vetoes, so a third
@@ -45,7 +45,7 @@ const AUDIENCE_COUNTER_PREFIX = 'coding_prove.tenancy.third_tenant_control'
 /** A rejected tenancy settlement's kernel code and the custody facts its armers read. */
 export interface TenancyRejectionClaim extends FreshReanchorClaim {
   readonly rejectedBy: string | null
-  /** Host-custodied tenant of the bound victim owner (`null`: unattested, never armed). */
+  /** Host-custodied tenant of the bound resource owner (`null`: unattested, never armed). */
   readonly victimTenant: string | null
 }
 

@@ -4,7 +4,7 @@
  * anonymous control of every exposure through the shared host control spine, and settles through
  * `settleSensitiveDisclosureCausal` -> `kernel.evaluateCausalProof` (the only verdict source; relayed verbatim).
  *  - `secret_mint`: the first `lowBefore`, `plant` and `exposure` arms; param `fieldPath`; optionally (C101 M2, a
- *    2-role tenant) the first `served` (the victim's) and `withheld` (the viewer's) reads of ONE exact request after
+ *    2-role tenant) the first `served` (the owner's) and `withheld` (the viewer's) reads of ONE exact request after
  *    the plant, tagged together or not at all.
  *  - `projection_differential`: the i-th `privileged`, `lowBefore` and `exposure` arms form target i (`>= 2` targets,
  *    equal counts); params `privilegedEntityPath`, `privilegedFieldPath`, `exposureEntityPath`, `exposureFieldPath`.
@@ -200,7 +200,7 @@ export async function settleSensitiveDisclosureRound(
           )
         : null,
     )
-  // The producer cites each exposure's latest anonymous replay after the victim arm (the host records it here).
+  // The producer cites each exposure's latest anonymous replay after the owner arm (the host records it here).
   for (const exposure of claim.exposures) await armPlannedAnonReplay(core, state, input, exposure)
   const settled = await settleSensitiveDisclosureCausal(core, state, claim.spec)
   const probePath = normalizePathTemplate(claim.exposures[0]!.path)

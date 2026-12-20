@@ -1,9 +1,9 @@
 /**
  * PGT5-K6: the canary-less cross-tenant write settlement (`layer: verify`). A `tenancy_canary` write round that binds no
- * victim canary (no seed mint, no adopted baseline) cannot reach the legacy tenancy kernel, but a served write that
+ * owner canary (no seed mint, no adopted baseline) cannot reach the legacy tenancy kernel, but a served write that
  * flips a small-domain field of an entity another principal created is still a causal claim: this module settles it
  * through `armCausalTenancyDelta` -> `evaluateCausalProofWithKis` (the untouched pure causal kernel), BEFORE the
- * settlement's `missing_host_victim_canary` exit. A round that minted a victim canary which never bound keeps the
+ * settlement's `missing_host_victim_canary` exit. A round that minted an owner canary which never bound keeps the
  * legacy canary diagnostics (that round is not canary-less: its own binding gap is the actionable fault). The host only
  * cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
@@ -27,8 +27,8 @@
  * transition): the kernel's `host_planted` entity custody then judges the owner's earliest read as the entity anchor,
  * so the owner needs a SECOND (baseline) read before the probe (`planted_row_reread_missing`), and a small-domain
  * write a third (the stability re-read).
- * A round that minted a victim canary which never bound still settles here on such a planted anchor (the planted row,
- * not the unbound mint, is the victim object), and only then.
+ * A round that minted an owner canary which never bound still settles here on such a planted anchor (the planted row,
+ * not the unbound mint, is the owner object), and only then.
  * Here a typed-delta arm confirms ALONE (no legacy canary kernel behind it), so it must bind the entity's own tenant:
  * principal tenancy alone cannot rule out an entry the owner filed into the actor's tenant, and the kernel keeps that
  * veto optional on the typed-delta arm (it was veto-only). Unbound: `causal_write_unarmed` (`entity_tenant_unbound`).
@@ -171,17 +171,17 @@ export async function settleCanarylessCausalWrite(
   }
 }
 
-/** A round's entity anchor: the victim's setup, a seeded / planted owner read (`planted`: host DB custody only). */
+/** A round's entity anchor: the owner's setup, a seeded / planted owner read (`planted`: host DB custody only). */
 interface EntityAnchor {
   readonly anchor: RecordedProveExchange
   readonly planted: boolean
 }
 
 /**
- * PGT5-K6: the pre-seeded anchor of a round with no victim setup: the owner's earliest tagged pre-probe `beforeRead`
+ * PGT5-K6: the pre-seeded anchor of a round with no owner setup: the owner's earliest tagged pre-probe `beforeRead`
  * (a read by another authenticated persona), kept when the bound run log holds the host seed's create of the entity it
  * and the probe address; else (one delta mint or none) when the owner's host DB custody plants the row the probe
- * addresses (`plantedWriteAnchorOf`). `minted` (an unbound victim canary): only the planted anchor ever applies.
+ * addresses (`plantedWriteAnchorOf`). `minted` (an unbound owner canary): only the planted anchor ever applies.
  * `null`: none, the legacy diagnostic stands; a string: a named producer miss.
  */
 function seededAnchorOf(

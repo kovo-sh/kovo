@@ -53,7 +53,7 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     // C-BIND-2D browser_exec: clean twin navigated another origin than the target.
     xss_clean_twin_origin_unbound: true,
     xss_clean_twin_persona_mismatch: true,
-    // C55-K5: twin document is another page than the one the payload executed in.
+    // C55-K5: twin document is another page than the one the variant input executed in.
     xss_clean_twin_document_mismatch: true,
     // C55-K5: opaque (`CSP: sandbox` / sandboxed iframe) or foreign executing context; frame of another page.
     xss_executing_context_origin_mismatch: true,

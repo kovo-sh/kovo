@@ -11,9 +11,9 @@
  *   - seed binding: a default `kovo_tc_` seed and a seed-bar formatted `kovo.mint('victimCanary', { format })` secret
  *     (128-bit slug / email / httpsUrl or 122-bit uuid; host draw stamped on its ledger record) bind alike in read /
  *     write / delete ({@link isSeedVictimMint});
- *   - baseline victim binding (read mode, no seed mint): only explicit host-custody values bind as a
+ *   - baseline owner binding (read mode, no seed mint): only explicit host-custody values bind as a
  *     `victim_baseline_id` — a script-declared `adoptRecordedValue` value anchored on the exact exchange it came from, or a
- *     formatted secret the probe itself addresses anchored on the owner exchange that sent it. The host never scans responses to guess a victim id.
+ *     formatted secret the probe itself addresses anchored on the owner exchange that sent it. The host never scans responses to guess an owner id.
  *
  * Attribution reads attested host values only (credential fingerprint + configured tenant), never role labels.
  * Owner / cross-tenant probe slots are typed {@link AuthenticatedPersona}: an unauthenticated persona id can only
@@ -104,7 +104,7 @@ export interface ProveCanaryMint {
 
 /**
  * Read mode: a bound formatted seed the tagged probe itself sends (a slug path segment, an email query value) IS the
- * object id the probe requests, so a seed read there would only echo the attacker's own request (the kernel's
+ * object id the probe requests, so a seed read there would only echo the caller's own request (the kernel's
  * `canary_reflected_from_request` veto): it settles as a baseline id ({@link formattedOwnerBinding}) instead. A default
  * seed, or a formatted seed no probe sends, stays the seed.
  */
@@ -188,7 +188,7 @@ export function bindOwnerCanary(
 /**
  * Only the selected authenticated probe can claim a transmitted mutation mint: a cross-tenant probe, or a same-tenant
  * probe at the kernel's equal peer tier below admin ({@link assessPeerTier}; mid-tier pairs need the exact role and a
- * same-object denial witness the kernel judges) against a distinct persona owning the bound seed victim mint — the same rule settlement stamps `peerIsolation` with (the kernel re-judges both).
+ * same-object denial witness the kernel judges) against a distinct persona owning the bound seed owner mint — the same rule settlement stamps `peerIsolation` with (the kernel re-judges both).
  */
 export function bindMutationCanary(
   canaries: readonly ProveCanaryMint[],
@@ -205,7 +205,7 @@ export function bindMutationCanary(
   return mint
 }
 
-/** A bound seed victim mint owned by a distinct persona of the probe's tenant at the probe's equal peer tier. */
+/** A bound seed owner mint held by a distinct persona of the probe's tenant at the probe's equal peer tier. */
 const isPeerSeedOwnerOf = (c: ProveCanaryMint, probe: RecordedProveExchange): boolean =>
   isSeedVictimMint(c) &&
   c.mintedInExchangeId !== undefined &&
@@ -267,7 +267,7 @@ export type TenancyHintMode = 'read' | 'write' | 'delete'
  * kernel never sees a `victim_anchor_persona_mismatch` the host introduced), with matching paths preferred and no
  * invented exchanges. A tagged `beforeRead` is the LATEST tagged pre-probe read (the state right before the probe).
  * An untagged write / delete `beforeRead` first prefers the latest earlier owner 2xx readback whose response carries
- * the bound victim canary (the object's pre-mutation state, by host custody value), before the probe-path /
+ * the bound owner canary (the object's pre-mutation state, by host custody value), before the probe-path /
  * latest-read fallbacks.
  */
 export function selectOwnerReadbacks<E extends RecordedProveExchange>(
@@ -293,7 +293,7 @@ export function selectOwnerReadbacks<E extends RecordedProveExchange>(
     ? before.findLast(e => isHttp2xx(e.status) && e.responseBody.includes(canary))
     : undefined
   // The write / delete kernel anchor IS the `beforeRead`: a tagged non-read (create) whose response never echoed the
-  // victim canary cannot carry its object id, so the owner's latest readback echoing the canary anchors instead.
+  // owner canary cannot carry its object id, so the owner's latest readback echoing the canary anchors instead.
   const nonEchoingCreate =
     canary !== null &&
     tagged !== undefined &&
@@ -377,7 +377,7 @@ export function missingProbeTagHint(
 }
 
 /**
- * An explicit host-custody victim object id bound as a `victim_baseline_id` (read mode, no seed mint): a
+ * An explicit host-custody owner object id bound as a `victim_baseline_id` (read mode, no seed mint): a
  * adopted value or a formatted `victimCanary` secret. Never a host-guessed id.
  */
 export interface OwnerBaselineBinding<E> {
@@ -613,7 +613,7 @@ export function strayMutationCanaryNote(
 }
 
 /**
- * Facts for a `canary_provenance_tainted` rejection: every exchange whose request carried the bound victim mint
+ * Facts for a `canary_provenance_tainted` rejection: every exchange whose request carried the bound owner mint
  * besides the primary setup step (and the settlement probe, which the kernel's veto skips). Facts only; the kernel's
  * rejection stands.
  */

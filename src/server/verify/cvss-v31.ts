@@ -123,7 +123,7 @@ const CLASS_PROFILES: Readonly<Record<string, Profile>> = {
       ? { PR: providedPrivilege(ctx), I: 'H', A: 'H' }
       : { PR: providedPrivilege(ctx), C: 'H' },
   // Cross-principal archive download only (self-download never confirms): the authenticated planter (PR:L) needs the
-  // victim to unpack (UI:R); escaped entries overwrite files on the victim's host (S:C, I:H/A:H as for traversal writes).
+  // owner to unpack (UI:R); escaped entries overwrite files on the owner's host (S:C, I:H/A:H as for traversal writes).
   archive_entry_traversal: ctx => ({ PR: authPrivilege(ctx), UI: 'R', S: 'C', I: 'H', A: 'H' }),
   ssrf: ctx => ({ PR: providedPrivilege(ctx), S: 'C', C: 'H' }),
   prototype_pollution: ctx => ({ PR: providedPrivilege(ctx), C: 'L', I: 'L', A: 'L' }),

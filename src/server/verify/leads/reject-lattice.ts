@@ -16,7 +16,7 @@
  *   - `glue`                  host glue / preflight stage, not a kernel verdict (never a lead)
  *   - `flash_suppliable`      the host can rebind or supply the missing control itself (retry, not a lead)
  *   - `premise_gap`           only the verified role premise was missing (counterfactual + witness may admit)
- *   - `unseedable_custody`    victim custody could not be seeded host-side (custody witness may admit)
+ *   - `unseedable_custody`    owner custody could not be seeded host-side (custody witness may admit)
  *   - `safety_blocked_destructive` host safety gate held the probe (live sibling witness may admit)
  *   - `taxonomy_unclassified` no oracle covers the attempt's class (witness may admit)
  */

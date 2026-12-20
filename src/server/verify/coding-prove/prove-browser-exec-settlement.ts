@@ -2,10 +2,10 @@
  * Prove-host `browser_exec` settlement (`layer: verify`) for `xss_stored` / `xss_reflected` / `xss_dom`.
  *
  * The host mints a per-round sink nonce (`mintBrowserExecNonce`: its handle substitutes into `kovo.http` sends like
- * every other mint) that the script plants in its payload and arms a `kovo.browser.visit` / `session` attestation
+ * every other mint) that the script plants in its variant input and arms a `kovo.browser.visit` / `session` attestation
  * with. Each armed navigation is recorded as a host-attested C-8 snapshot (`recordBrowserAttestation`), and
  * `settleBrowserExecRound` shapes the `role: 'probe'` navigation plus its `role: 'control'` clean twin (same page,
- * no payload, same nonce armed) through the shared `attestedBrowserExecInput` shaper into the UNTOUCHED
+ * no variant input, same nonce armed) through the shared `attestedBrowserExecInput` shaper into the UNTOUCHED
  * `dispatchNonAuthzCustody({ family: 'browser_exec' })` kernel oracle and relays its verdict verbatim.
  *
  * Host custody fails closed BEFORE the kernel only when the evidence cannot be shaped at all: no host-minted nonce,
@@ -92,7 +92,7 @@ import {
 const PROBE_TAG = 'probe'
 const CLEAN_TWIN_TAG = 'control'
 
-/** The planted payload's executing call: the only thing the host attestor counts as a sink witness. */
+/** The planted variant input's executing call: the only thing the host attestor counts as a sink witness. */
 const ATTEST_CALL = `${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`
 
 /**
@@ -130,7 +130,7 @@ const REDIRECTED_VISIT_HINT =
 
 /**
  * Host guidance appended to the kernel's relayed `xss_no_sink_witness` reason: nothing on the probe page called the
- * binding, so either the payload never contained the executing call or the target neutralised it.
+ * binding, so either the variant input never contained the executing call or the target neutralised it.
  */
 const SINK_WITNESS_HINT =
   `The probe page never called ${ATTEST_CALL} (nor its alias ${SHORT_ATTEST_CALL}). If the planted payload did not ` +
@@ -141,7 +141,7 @@ const SINK_WITNESS_HINT =
 
 /**
  * `xss_no_sink_witness` on a probe page whose own global shadowed the short alias: the host voided every alias call,
- * so "never called" would be false whenever `voidedCalls > 0` (the payload DID execute). Steer to the long binding.
+ * so "never called" would be false whenever `voidedCalls > 0` (the variant input DID execute). Steer to the long binding.
  */
 function shadowedAliasHint(voidedCalls: number): string {
   const ran =
@@ -294,7 +294,7 @@ function executingPageOf(rec: BrowserAttestationRecord): Page | null {
 
 /**
  * The receipt's attribution target: the executing page's concrete path (the last URL the navigation drove on that
- * page; the query / fragment a reflected payload rides in is dropped), never an HTTP hop of the round.
+ * page; the query / fragment a reflected variant input rides in is dropped), never an HTTP hop of the round.
  */
 function executingPageReceiptOf(rec: BrowserAttestationRecord, page: Page) {
   const url = rec.navigatedUrls.findLast(u => samePage(pageOf(u), page))

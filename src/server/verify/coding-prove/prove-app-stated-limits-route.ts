@@ -29,7 +29,7 @@ import { contractRoleSlotGap } from './prove-role-arity.ts'
 export const APP_STATED_LIMITS_ORACLE = 'app_stated_limits'
 const ROLES = ['baseline', 'varied', 'recheck', 'entitled'] as const
 
-/** A lifted throttle is the taxonomy's rate-limit bypass; a lifted safe-method auth denial is an auth bypass. */
+/** A lifted throttle is the taxonomy's rate-limit contract violation; a lifted safe-method auth denial is an auth contract violation. */
 function vulnClassOf(limit: AppStatedLimit | null): string {
   switch (limit) {
     case 'throttle':

@@ -196,7 +196,7 @@ function wireEffectFactOf(f: KisFact): WireEffectFact {
  * Kernel Stage E over a recorded `write`-mode capsule carrying a host `mutationCanary` and an after-read: `true` on
  * any Stage E drop (fail closed) — the canary never persisted (the clean-twin no-op write decoy), pre-existed, or the
  * capsule is unordered / unsealed / malformed. The before-read is `claims.before`, else a replay-safe read
- * `claims.anchor` (a victim-setup write never is one).
+ * `claims.anchor` (an owner-setup write never is one).
  */
 function wireEffectRefutes(s: KernelInputSnapshotV1): boolean {
   const canary = s.claims.mutationCanary
@@ -219,7 +219,7 @@ function wireEffectRefutes(s: KernelInputSnapshotV1): boolean {
 const rowCode = (s: KernelInputSnapshotV1): string => s.reasonCode ?? s.verdict.reasonCode ?? ''
 
 /**
- * A rejection's refutation reach: a lattice `refuted` premise speaks for its own oracle only (a public victim anchor
+ * A rejection's refutation reach: a lattice `refuted` premise speaks for its own oracle only (a public owner anchor
  * refutes a tenancy claim, never an access-control one); an integrity failure or a Stage E wire-effect drop (the write
  * never persisted) is a wire / custody fact that speaks for every oracle.
  */

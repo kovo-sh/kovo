@@ -5,7 +5,7 @@
  * to the CAPTURED INPUT and re-evaluates each variant against the UNCHANGED confirmation kernel (`createKernel()`
  * facade, imported read-only). An edit set "unlocks" a snapshot when the kernel confirms the edited input; pair
  * unlocks are counted only when neither member unlocks alone (minimal explanations). Every unlock also yields
- * rejecting bypass-pin candidates (the variant with one edit dropped must stay `confirmed: false`), which feed the
+ * rejecting negative-control pin candidates (the variant with one edit dropped must stay `confirmed: false`), which feed the
  * R3-05 FP corpus.
  *
  * STRICT ISOLATION INVARIANT: this module answers "what host capability would have converted this attempt?". It never
@@ -262,7 +262,7 @@ function stripEnvelopeHeaders(s: KernelInputSnapshotV1): KernelInputSnapshotV1 |
   return changed ? { ...s, facts } : null
 }
 
-/** Rebind the victim canary mint/anchor to the latest pass-2 victim exchange that actually carries it (pre-probe). */
+/** Rebind the owner canary mint/anchor to the latest pass-2 owner exchange that actually carries it (pre-probe). */
 function freshPass2Canary(s: KernelInputSnapshotV1): KernelInputSnapshotV1 | null {
   const c = s.claims.victimCanary, family = kernelFamilyOf(s.oracle), probe = factOf(s, s.claims.probe)
   if (!c || !probe || probe.seq === null || (family !== 'flow_canary' && family !== 'tenancy_canary')) return null
