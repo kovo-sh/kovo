@@ -179,9 +179,15 @@ function redemptionLineageReceipts(
   contract: OracleModeSpec,
   ownProbe: RecordedProveExchange,
   armOf: (ex: RecordedProveExchange) => ProtocolReadArm,
-): { readonly leak: RecordedProveExchange | undefined; readonly redeem: RecordedProveExchange | undefined } {
+): {
+  readonly leak: RecordedProveExchange | undefined
+  readonly redeem: RecordedProveExchange | undefined
+} {
   if (REDEMPTION_LINEAGE_ROLES.some(role => roundBindsRole(state, contract, role)))
-    return { leak: receiptOf(state, contract, 'leakWrite'), redeem: receiptOf(state, contract, 'redeem') }
+    return {
+      leak: receiptOf(state, contract, 'leakWrite'),
+      redeem: receiptOf(state, contract, 'redeem'),
+    }
   const lineage = redemptionLineageOf(state.exchanges, ownProbe, armOf)
   if (lineage.kind === 'derived') return { leak: lineage.leakWrite, redeem: lineage.redeem }
   core.onCounter?.(counter(contract.mode, `host_lineage_${lineage.refusal}.${lineage.role}`))

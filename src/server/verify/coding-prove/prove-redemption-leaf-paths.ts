@@ -28,7 +28,11 @@
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import { hasDuplicateJsonKey } from '../../core/ports/recorded-exchange.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import { fingerprint, principal, requestCarries } from '../../kernel/oracles/protocol-state-helpers.ts'
+import {
+  fingerprint,
+  principal,
+  requestCarries,
+} from '../../kernel/oracles/protocol-state-helpers.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
 import { MIN_REDEEMED_SECRET_CHARS } from '../../kernel/oracles/protocol-state-reauth.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -226,7 +230,12 @@ export function redemptionLineageOf<E extends RecordedProveExchange>(
   const earlier = exchanges.filter(e => e.roleTag === undefined && e.seq < ownProbe.seq)
   const arms = new Map(earlier.map(e => [e, armOf(e)] as const))
   const served = new Map(
-    earlier.map(e => [e, jsonBodyLeaves(e.responseBody).filter(secretSized).map(l => l.value)]),
+    earlier.map(e => [
+      e,
+      jsonBodyLeaves(e.responseBody)
+        .filter(secretSized)
+        .map(l => l.value),
+    ]),
   )
   const carries = (e: E, v: string): boolean => requestCarries(arms.get(e)!, v)
   const anonymous = earlier.filter(e => !principal(arms.get(e)!) && !fingerprint(arms.get(e)!))
