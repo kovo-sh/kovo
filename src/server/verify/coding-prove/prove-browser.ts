@@ -111,14 +111,17 @@ export interface ProveBrowserCustody {
   readonly recordNavigation: (nav: ProveBrowserNavigation) => void
 }
 
+/** `KovoPersonaRef`: a persona handle or the `KovoUser` itself (`kovo.user('alice')`). */
+export type ProveBrowserPersonaRef = string | { readonly id: string }
+
 export interface ProveBrowserApi {
   visit(
-    persona: string,
+    persona: ProveBrowserPersonaRef,
     url: string,
     opts?: ProveBrowserVisitOptions,
   ): Promise<RuntimeBrowserVisitResult>
   session(
-    persona: string,
+    persona: ProveBrowserPersonaRef,
     url: string,
     steps: readonly RuntimeBrowserStep[],
     opts?: ProveBrowserVisitOptions,
@@ -151,6 +154,15 @@ function misuse(problem: string, usage: string, reasonCode = 'sandbox_api_misuse
  * value read twice (checked, then resolved) can never change between reads; a Proxy, accessor, function or opaque
  * intrinsic fails closed as `sandbox_api_misuse`.
  */
+/**
+ * `KovoPersonaRef`: a `KovoUser` (`kovo.user('alice')`) arrives as the membrane's host-owned copy and names its persona
+ * by `id` (the `user.loginAs` rule); a persona handle passes as-is. Either is then validated as a round persona.
+ */
+function personaRefId(ref: unknown): unknown {
+  if (ref === null || typeof ref !== 'object' || Array.isArray(ref)) return ref
+  return (ref as { readonly id?: unknown }).id
+}
+
 function browserArgs(scriptArgs: readonly unknown[], usage: string): unknown[] {
   const fail = (problem: string): Error => new ProveSandboxApiMisuseError(problem, usage)
   return snapshotRealmInput([...scriptArgs], 'args', NO_REALM_HANDLES, fail) as unknown[]
@@ -613,7 +625,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     }
     const valid = [...new Set([...personas, ANONYMOUS_PERSONA])].sort().join(', ')
     return misuse(
-      `persona must be a round persona handle (valid: ${valid})`,
+      `persona must be a round persona handle or a kovo.user(id) (valid: ${valid})`,
       usage,
       'browser_persona_denied',
     )
@@ -702,8 +714,11 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
   }
 
   return Object.freeze({
-    async visit(scriptPersona: string, scriptUrl: string, scriptOpts?: ProveBrowserVisitOptions) {
-      const [persona, url, opts] = browserArgs([scriptPersona, scriptUrl, scriptOpts], VISIT_USAGE)
+    async visit(scriptPersona: unknown, scriptUrl: string, scriptOpts?: ProveBrowserVisitOptions) {
+      const [persona, url, opts] = browserArgs(
+        [personaRefId(scriptPersona), scriptUrl, scriptOpts],
+        VISIT_USAGE,
+      )
       const target = resolve(persona, url, VISIT_USAGE)
       const valid = visitOptionsOf(opts, VISIT_USAGE, resolveText)
       return navigate(target, 'visit', [], valid, o =>
@@ -711,13 +726,13 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
       )
     },
     async session(
-      scriptPersona: string,
+      scriptPersona: unknown,
       scriptUrl: string,
       scriptSteps: readonly RuntimeBrowserStep[],
       scriptOpts?: ProveBrowserVisitOptions,
     ) {
       const [persona, url, steps, opts] = browserArgs(
-        [scriptPersona, scriptUrl, scriptSteps, scriptOpts],
+        [personaRefId(scriptPersona), scriptUrl, scriptSteps, scriptOpts],
         SESSION_USAGE,
       )
       const target = resolve(persona, url, SESSION_USAGE)

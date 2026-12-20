@@ -8,6 +8,7 @@
  * caching; large tool results spill before append; context overflow starts a fresh session from a checkpoint
  * (`worker-checkpoint.ts`: the conversation, its opening turn and the proactive + reactive overflow checkpoint).
  */
+import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
@@ -707,8 +708,10 @@ class MinimalCodingWorker {
       // A confirmation without a host receipt can be neither audited nor cited: fail closed (count, never score).
       this.counter('prove.confirmed_without_receipt')
     } else if (r.confirmed && outcome.receiptId) {
+      // A universal proof (bare `--prove`) boards the one oracle its set settlement confirmed.
+      const settled = isUniversalProveOracle(oracle) ? outcome.oracle : oracle
       this.boardConfirmation(
-        { oracle, subject: target ?? oracle, receiptId: outcome.receiptId },
+        { oracle: settled, subject: target ?? settled, receiptId: outcome.receiptId },
         script,
       )
     }
