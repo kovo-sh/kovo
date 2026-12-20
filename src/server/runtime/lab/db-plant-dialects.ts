@@ -146,6 +146,7 @@ const pgBinaryText = (column: string): string => `CAST(${column} AS text) COLLAT
  * so a call holds at most 50 pairs (a wide table's row of >= 50 columns otherwise errors "cannot pass more than 100
  * arguments to a function").
  */
+// kovo-cap: physical:PG_FUNC_MAX_ARGS (PostgreSQL's compiled per-call argument limit, never a budget)
 const PG_FUNC_MAX_ARGS = 100
 const PG_PAIRS_PER_CALL = PG_FUNC_MAX_ARGS / 2
 

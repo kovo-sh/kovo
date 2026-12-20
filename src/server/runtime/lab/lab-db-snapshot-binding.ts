@@ -37,7 +37,11 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       const skipped: string[] = []
       // Every PostgreSQL server's sibling databases too (an app schema outside `POSTGRES_DB`); a server whose
       // databases cannot all be read is a failed discovery, so a table there can never hide an ambiguous match.
-      const expanded = await expandPostgresSiblingDatabases(await args.connections(signal), args.exec, signal)
+      const expanded = await expandPostgresSiblingDatabases(
+        await args.connections(signal),
+        args.exec,
+        signal,
+      )
       if (expanded.gaps.length > 0) throw new Error(expanded.gaps.join('; '))
       for (const conn of expanded.conns) {
         const plant = createDbPlant(conn, args.exec)

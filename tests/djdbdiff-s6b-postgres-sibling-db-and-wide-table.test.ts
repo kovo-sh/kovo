@@ -75,12 +75,18 @@ function server(listFails: boolean): PgServer {
   new DatabaseSync(empty).close()
   const db = new DatabaseSync(app)
   db.exec(`CREATE TABLE wide (id INTEGER PRIMARY KEY, ${WIDE.map(c => `${c} TEXT`).join(', ')})`)
-  db.prepare(`INSERT INTO wide (id, ${WIDE.join(', ')}) VALUES (?, ${WIDE.map(() => '?').join(', ')})`).run(
-    7,
-    ...WIDE.map((c, i) => (i % 2 === 0 ? `v-${c}` : null)),
-  )
+  db.prepare(
+    `INSERT INTO wide (id, ${WIDE.join(', ')}) VALUES (?, ${WIDE.map(() => '?').join(', ')})`,
+  ).run(7, ...WIDE.map((c, i) => (i % 2 === 0 ? `v-${c}` : null)))
   db.close()
-  return { files: new Map([['postgres', empty], ['app_default', app]]), listFails, seen: [] }
+  return {
+    files: new Map([
+      ['postgres', empty],
+      ['app_default', app],
+    ]),
+    listFails,
+    seen: [],
+  }
 }
 
 const columnsOf = (database: string): unknown[] =>
@@ -165,10 +171,17 @@ test('a server whose databases cannot be listed refuses the capture (fail closed
   const pg = server(true)
   const port = bindLabDbSnapshotPort({ exec: pgExec(pg), connections: async () => [CONN] })
   if (port.kind !== 'bound') return assert.fail('unbound port')
-  const read = await port.capture([{ table: 'wide', pk: '7', owner: null }], { anchorsOf: new Map() }, signal)
+  const read = await port.capture(
+    [{ table: 'wide', pk: '7', owner: null }],
+    { anchorsOf: new Map() },
+    signal,
+  )
   assert.equal(read.capture.kind, 'refused')
   if (read.capture.kind !== 'refused') return
-  assert.match(read.capture.reason, /^lab_db_discovery_failed: postgres@ctr-pg databases: psql: permission denied/)
+  assert.match(
+    read.capture.reason,
+    /^lab_db_discovery_failed: postgres@ctr-pg databases: psql: permission denied/,
+  )
 })
 
 test('a sibling database reached through two connections is one candidate (no lab_db_ambiguous)', async () => {
@@ -176,6 +189,10 @@ test('a sibling database reached through two connections is one candidate (no la
   const twice: DbConnection[] = [CONN, { ...CONN, database: 'app_default' }]
   const port = bindLabDbSnapshotPort({ exec: pgExec(pg), connections: async () => twice })
   if (port.kind !== 'bound') return assert.fail('unbound port')
-  const read = await port.capture([{ table: 'wide', pk: '7', owner: null }], { anchorsOf: new Map() }, signal)
+  const read = await port.capture(
+    [{ table: 'wide', pk: '7', owner: null }],
+    { anchorsOf: new Map() },
+    signal,
+  )
   assert.equal(read.capture.kind, 'complete', JSON.stringify(read.capture))
 })
