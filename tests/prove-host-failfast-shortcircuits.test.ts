@@ -82,7 +82,10 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
     assert.equal(counters.get('coding_prove.quiesce.lease_requested'), undefined)
     assert.equal(counters.get('coding_prove.quiesce.lease_at_round_open'), undefined)
     assert.equal(counters.get('coding_prove.round1.short_circuit.lazy_quiesce_unacquired'), 1)
-    assert.equal(counters.get('coding_prove.round1.short_circuit.crash_refused_then_done_skipped'), 1)
+    assert.equal(
+      counters.get('coding_prove.round1.short_circuit.crash_refused_then_done_skipped'),
+      1,
+    )
     assert.equal(barrier.snapshotLease(sibling).holdsExclusive, true, 'the sibling hold is intact')
     barrier.releaseLease(sibling)
     barrier.dispose()
@@ -109,7 +112,10 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
       counters.get('coding_prove.round1.short_circuit.lazy_quiesce_unacquired'),
       undefined,
     )
-    assert.equal(counters.get('coding_prove.round1.short_circuit.crash_refused_then_done_skipped'), 1)
+    assert.equal(
+      counters.get('coding_prove.round1.short_circuit.crash_refused_then_done_skipped'),
+      1,
+    )
     barrier.dispose()
   })
 })
@@ -124,7 +130,10 @@ describe('SC-2 crash guard on the refused-then-done scan', () => {
       script: `await new Promise(() => {})`,
     })
     assert.equal(out.reasonCode, 'sandbox_timeout', JSON.stringify(out))
-    assert.equal(counters.get('coding_prove.round1.short_circuit.crash_refused_then_done_skipped'), 1)
+    assert.equal(
+      counters.get('coding_prove.round1.short_circuit.crash_refused_then_done_skipped'),
+      1,
+    )
     assert.equal(counters.get('coding_prove.round1.short_circuit.lazy_quiesce_unacquired'), 1)
     barrier.dispose()
   })

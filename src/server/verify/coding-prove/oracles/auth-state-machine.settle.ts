@@ -13,7 +13,10 @@ import type { RouteSettle } from '../oracle-module-contract.ts'
 import { effectiveProveArgs } from '../prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { roundFactExchanges, roundMintedCanaries } from '../prove-fact-exchange-views.ts'
-import { isIdentityBindingCall, settleIdentityBindingCall } from '../prove-identity-binding-settlement.ts'
+import {
+  isIdentityBindingCall,
+  settleIdentityBindingCall,
+} from '../prove-identity-binding-settlement.ts'
 import { firstRoleArm, oracleModeContractsOf } from '../prove-oracle-routing.ts'
 import { readbackShapeRejectFactsOf, revocationPivotHint } from '../prove-readback-shape-diff.ts'
 import { withRejectFacts } from '../prove-reject-facts-types.ts'

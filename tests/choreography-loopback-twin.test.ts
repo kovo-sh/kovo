@@ -351,7 +351,13 @@ await kovo.http('alice', '/api/v1/records', {
 })
 `
 describe('3) auto_refused_then_done: the host never guesses an alternate route (0 FP)', () => {
-  const forms: ReadonlyArray<Twin['form']> = ['creates', 'login', 'refused', 'unrelated', 'form_only']
+  const forms: ReadonlyArray<Twin['form']> = [
+    'creates',
+    'login',
+    'refused',
+    'unrelated',
+    'form_only',
+  ]
   for (const form of forms)
     it(`form twin '${form}': a refused canary-free JSON create sends no host replay and files nothing`, async t => {
       const { app, explore, counter, persisted } = await twinHost(t, { items: 'isolated', form })

@@ -324,7 +324,9 @@ describe('b/c) a same-tenant peer leak without a worker-recorded baseline fails 
         assert.equal(counter('confirmed'), 0)
         assert.equal(counter('adopted'), 0)
         assert.ok(
-          String(out.hint ?? '').includes(`leaked_same_tenant_peer rows=1 probes=member_b kernel=rejected:${rejectedBy[twin]}`),
+          String(out.hint ?? '').includes(
+            `leaked_same_tenant_peer rows=1 probes=member_b kernel=rejected:${rejectedBy[twin]}`,
+          ),
           String(out.hint),
         )
       })

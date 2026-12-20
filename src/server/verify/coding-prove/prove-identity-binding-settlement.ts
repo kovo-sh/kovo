@@ -15,7 +15,11 @@ import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import { evaluateIdentityBindingOracle } from '../../kernel/oracles/identity-binding.ts'
 import { IDENTITY_BINDING_MODE, IDENTITY_BINDING_ORACLE_NAMES } from './oracle-spec-authz-rows.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { roundFactExchanges, roundMintedCanaries, type HostCanaryMint } from './prove-fact-exchange-views.ts'
+import {
+  roundFactExchanges,
+  roundMintedCanaries,
+  type HostCanaryMint,
+} from './prove-fact-exchange-views.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'

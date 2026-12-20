@@ -108,7 +108,6 @@ async function startApp(t: Pick<TestContext, 'after'>, twin: Twin) {
   return { origin: listener.origin, state }
 }
 
-
 function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
   const p = PERSONAS[id]
   return {

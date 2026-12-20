@@ -242,7 +242,11 @@ async function runIsolatedRound(
     // SC-2: auto refused-then-done (never throws, sends nothing) scans only a script that ran to completion on a live
     // run; a crashed / timed-out / cancelled script's partial transcript is never scanned.
     if (scriptRan && !cancel?.aborted)
-      roundOut.autoRefusedThenDone = autoRefusedThenDoneOfRound(core, state, runner.autoRefusedThenDoneFiled)
+      roundOut.autoRefusedThenDone = autoRefusedThenDoneOfRound(
+        core,
+        state,
+        runner.autoRefusedThenDoneFiled,
+      )
     else countShortCircuit(core, round, 'crash_refused_then_done_skipped')
     // C100 M3: the verdict is fixed; a non-quiet-window round's cleanups never hold an exclusive origin lock.
     settleRoundIsolation(core, state.session)

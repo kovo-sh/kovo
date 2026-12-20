@@ -120,7 +120,10 @@ describe('a PRG Location is adoptable by default: the host never guesses which s
     const listing = redirect('/lists/')
     assert.equal(adopt(listing, '/location/path/0', undefined).value, 'lists')
     assert.equal(adopt(listing, '/location/path/0', { from: 'location' }).value, 'lists')
-    assert.match(thrown(() => adopt(listing, '/id', { from: 'body' })).message, /location=adoptable/)
+    assert.match(
+      thrown(() => adopt(listing, '/id', { from: 'body' })).message,
+      /location=adoptable/,
+    )
     const queryOnly = redirect('/items?id=42')
     assert.equal(adopt(queryOnly, '/location/query/id', undefined).value, '42')
     assert.equal(adopt(queryOnly, '/location/query/id', { from: 'location' }).value, '42')
