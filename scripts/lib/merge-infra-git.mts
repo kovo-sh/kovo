@@ -160,7 +160,12 @@ export type BranchCasDelete =
  * caller's safety checks ran against. A non-zero delete exit is never read as a verdict by itself (a moved ref, a stale
  * lock and ENOSPC all exit 128): the ref is re-read, and only a live ref at another sha is a CAS miss (`moved`).
  */
-export function deleteBranchAt(cwd: string, branch: string, sha: string, env: Env): BranchCasDelete {
+export function deleteBranchAt(
+  cwd: string,
+  branch: string,
+  sha: string,
+  env: Env,
+): BranchCasDelete {
   const ref = `refs/heads/${branch}`
   const del = trainGit(cwd, ['-c', 'rerere.enabled=false', 'update-ref', '-d', ref, sha], env)
   const fault = gitStepFault(del, `git update-ref -d ${ref} ${sha}`)

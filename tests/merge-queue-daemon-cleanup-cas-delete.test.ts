@@ -27,7 +27,9 @@ function cleanupPass(t: TestContext, onDelete: OnDelete) {
   const bin = join(dir, 'bin')
   for (const d of [repo, state, bin]) mkdirSync(d)
   const env: NodeJS.ProcessEnv = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_)/.test(k))),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_)/.test(k)),
+    ),
     KOVO_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
     KOVO_TMPDIR: join(dir, 'tmp'),
@@ -87,8 +89,25 @@ function cleanupPass(t: TestContext, onDelete: OnDelete) {
 
   const r = spawnSync(
     process.execPath,
-    [DAEMON, '--once', '--branches', BRANCH, '--cleanup-worktrees', '--no-push', '--json', '--repo', repo, '--merge-cmd', mergeCmd],
-    { cwd: repo, env: { ...env, PATH: `${bin}:${env.PATH ?? ''}` }, encoding: 'utf8', timeout: 30_000 },
+    [
+      DAEMON,
+      '--once',
+      '--branches',
+      BRANCH,
+      '--cleanup-worktrees',
+      '--no-push',
+      '--json',
+      '--repo',
+      repo,
+      '--merge-cmd',
+      mergeCmd,
+    ],
+    {
+      cwd: repo,
+      env: { ...env, PATH: `${bin}:${env.PATH ?? ''}` },
+      encoding: 'utf8',
+      timeout: 30_000,
+    },
   )
   const out = JSON.parse(r.stdout.trim().split('\n').pop() ?? 'null')
   const tip = spawnSync(REAL_GIT, ['rev-parse', '--verify', '--quiet', `refs/heads/${BRANCH}`], {
@@ -114,7 +133,9 @@ const casMissLines = (stderr: string) => stderr.split('\n').filter(l => l.includ
 test('tip unchanged since the containment check: the branch is deleted', t => {
   const p = cleanupPass(t, 'none')
   assert.equal(p.code, 0, p.stderr)
-  assert.deepEqual(p.cleanup, [{ branch: BRANCH, ok: true, action: 'branch-removed', worktree: null }])
+  assert.deepEqual(p.cleanup, [
+    { branch: BRANCH, ok: true, action: 'branch-removed', worktree: null },
+  ])
   assert.equal(p.tip, null)
   assert.deepEqual(casMissLines(p.stderr), [])
 })
@@ -129,7 +150,10 @@ test('tip moved after the containment check: the branch is kept with its new com
   assert.ok(p.reachable(p.late))
   const lines = casMissLines(p.stderr)
   assert.equal(lines.length, 1, p.stderr)
-  assert.ok(lines[0]?.includes(BRANCH) && lines[0].includes(p.checked) && lines[0].includes(p.late), lines[0])
+  assert.ok(
+    lines[0]?.includes(BRANCH) && lines[0].includes(p.checked) && lines[0].includes(p.late),
+    lines[0],
+  )
 })
 
 test('a git fault on the delete is a typed infra fault and the branch is kept', t => {
