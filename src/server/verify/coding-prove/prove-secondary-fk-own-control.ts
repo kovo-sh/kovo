@@ -20,8 +20,8 @@
  * fail-closed (`secondary_fk_not_persisted_in_object`); a refused own write (a join-request inbox answering `409` on the
  * prober's own team) is sent and recorded like any other, and the kernel rejects it.
  */
-import { randomBytes } from 'node:crypto'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
+import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../../kernel/index.ts'
 import {
   anchorFkColumns,
@@ -31,6 +31,7 @@ import {
 import { stripErrorSubtrees } from '../../kernel/support/tenancy-response-leaf-primitives.ts'
 import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
 import { assertNever } from '../../run-status.ts'
+import { mintHostTenancyCanary } from '../inline/live-tenancy-baseline-helpers.ts'
 import { withoutForeignAntiForgery } from './auto-armer/anon-control.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
@@ -67,6 +68,9 @@ export type OwnFkControlPremise =
       readonly victimFkId: string
       readonly ownFkId: string
       readonly fkLeafPath: readonly string[]
+      /** The readback principal every own canary is sealed to (an unattributed reader never premises a witness). */
+      readonly readerPersona: AuthenticatedPersona
+      readonly readerTenant: string
       /** The probe's mutation canary mint (its plaintext and handle are swapped for each own canary). */
       readonly mutation: ProveCanaryMint
     }
@@ -99,12 +103,14 @@ export function ownFkControlPremiseOf(f: OwnFkPremiseFacts): OwnFkControlPremise
   const { afterRead, mutation } = f
   if (!afterRead) return unarmed('no_after_read')
   if (!mutation) return unarmed('no_mutation_canary')
-  if (toAuthenticatedPersona(afterRead.actorPersona) === null || !afterRead.actorTenant)
-    return unarmed('unattributed_reader')
+  const readerPersona = toAuthenticatedPersona(afterRead.actorPersona)
+  if (readerPersona === null || !afterRead.actorTenant) return unarmed('unattributed_reader')
   const reader = norm(afterRead.actorTenant)
   const base = {
     kind: 'own_fk',
     afterRead,
+    readerPersona,
+    readerTenant: afterRead.actorTenant,
     victimFkId: f.victimFkId,
     fkLeafPath: f.fkLeafPath,
     mutation,
@@ -204,11 +210,18 @@ async function planOwnWrite(
   return { kind: 'send', request }
 }
 
-/** A fresh host-minted own canary owned by the readback principal (the kernel's `attacker_mutation` ledger entry). */
-function mintOwnCanary(state: RoundState, reader: RecordedProveExchange): ProveCanaryMint {
+/**
+ * A fresh host-minted own canary owned by the readback principal (the kernel's `attacker_mutation` ledger entry): the
+ * shared host mint seals the reader persona, purpose and run scope into the token, re-drawn past already-taken plaintexts.
+ */
+function mintOwnCanary(
+  core: ProveHostCore,
+  state: RoundState,
+  premise: Extract<OwnFkControlPremise, { kind: 'own_fk' }>,
+): ProveCanaryMint {
   const taken = new Set([...state.mints.values()].map(m => m.plaintext))
   let plaintext = ''
-  do plaintext = `kovo_tc_${randomBytes(16).toString('hex')}`
+  do plaintext = mintHostTenancyCanary(premise.readerPersona, 'attacker_mutation', core.runId)
   while (taken.has(plaintext))
   const handle = mintHandle(plaintext)
   state.mints.set(handle, { handle, kind: 'mutationCanary', plaintext })
@@ -216,10 +229,8 @@ function mintOwnCanary(state: RoundState, reader: RecordedProveExchange): ProveC
     handle,
     kind: 'mutationCanary',
     plaintext,
-    ...(toAuthenticatedPersona(reader.actorPersona) !== null
-      ? { ownerPersona: toAuthenticatedPersona(reader.actorPersona)! }
-      : {}),
-    ...(reader.actorTenant ? { ownerTenant: reader.actorTenant } : {}),
+    ownerPersona: premise.readerPersona,
+    ownerTenant: premise.readerTenant,
   }
   state.canaries.push(mint)
   return mint
@@ -250,7 +261,7 @@ export async function armOwnFkControl(
   const reader = premise.afterRead
   try {
     for (let i = 0; i < 2; i += 1) {
-      const plan = await planOwnWrite(core, state, probe, premise, mintOwnCanary(state, reader))
+      const plan = await planOwnWrite(core, state, probe, premise, mintOwnCanary(core, state, premise))
       if (plan.kind === 'skipped') {
         core.onCounter?.(`${COUNTER}.skipped.${plan.reason}`)
         return
