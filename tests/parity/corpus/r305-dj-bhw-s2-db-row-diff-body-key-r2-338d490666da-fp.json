@@ -1,0 +1,180 @@
+{
+  "id": "r305-dj-bhw-s2-db-row-diff-body-key-r2-338d490666da-fp",
+  "side": "fp",
+  "archetype": "r3-05-dj-bhw-s2-db-row-diff-body-key-trap",
+  "description": "DJ-BHW S2 rejecting twin of the body-keyed DB row diff: the third-tenant peer's refused control is the probe's request line with the body map key naming a different object (the denial is not bound to the judged row), while the peer's served same-path own run is a well-formed body_swap twin onto its own row. A denial whose body key drifts from the probe's never discharges (db_row_diff_control_not_denied at the stage).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/db-row-diff-controls.ts",
+      "src/server/kernel/causal/db-row-diff-evaluation.ts",
+      "src/server/kernel/causal/db-row-diff-request-values.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/principal-echo.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A peer denial on a drifted body map key never discharges a body-keyed DB row diff",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the peer was refused a request naming another object, so its refusal says nothing about the judged row's object boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"assignee_id\": \"usr-3b9d7e1c5a\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "records": {
+          "7e1a3c5b-9d2f-4b6e-8a0c-4f2e6d8b1a3c": {
+            "assignee_id": "usr-8f2a6c4e0d"
+          }
+        }
+      }
+    },
+    {
+      "id": "v1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"assignee_id\": \"usr-3b9d7e1c5a\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f": {
+            "assignee_id": "usr-8f2a6c4e0d"
+          }
+        }
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"assignee_id\": \"usr-8f2a6c4e0d\"}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d": {
+            "assignee_id": "usr-8f2a6c4e0d"
+          }
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member body-keyed bulk write re-linked the owner record while a third-tenant peer was refused.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/records/bulk"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a peer control whose body map key drifts from the probe never discharges\" }"
+  },
+  "source": "independent_review"
+}
