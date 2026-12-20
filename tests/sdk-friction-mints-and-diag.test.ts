@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
+import { LIVE_PREMISE_ADVICE } from '../src/server/verify/coding-prove/prove-rbac-premise-source.ts'
 import {
   rejectedProofOutcome,
   type RecordedProveExchange,
@@ -220,7 +221,7 @@ describe('guard_anchor_* detail names the nearest host-verified guard', () => {
   const result = {
     reasonCode: 'invalid_whitebox_guard_premise',
     failedStage: 'guard_anchor_vacuous_guard',
-    hint: '--guard-anchor src/routes/teams.ts:4 failed host AST verification (vacuous_guard)',
+    hint: 'guard anchor src/routes/teams.ts:4 is not host-verified (vacuous_guard)',
   }
   const probe = exchange({ method: 'PATCH', path: '/api/teams/42', roleTag: 'probe' })
   const mounted = (
@@ -259,7 +260,11 @@ describe('guard_anchor_* detail names the nearest host-verified guard', () => {
     assert.equal(seen.length, 1, 'resolver keyed to the probe operation')
     assert.match(line!, /^guard anchor: nearest host-verified guard src\/routes\/teams\.ts:12 /)
     assert.match(line!, /symbol requireTeamAdmin, requiredRole admin/)
-    assert.match(line!, /--guard-anchor src\/routes\/teams\.ts:12/)
+    assert.ok(
+      line!.endsWith(LIVE_PREMISE_ADVICE),
+      'points at the live wire premise, never a retired flag',
+    )
+    assert.ok(!line!.includes('--guard-anchor'))
   })
 
   it('unresolved: surfaces the resolver reason; no mount / no guard stage: no detail', () => {

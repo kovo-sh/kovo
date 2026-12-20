@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 
 const REL = 'src/api/handlers/users.rs'
@@ -49,12 +48,6 @@ function repo(): string {
   return root
 }
 
-const lineOf = (marker: string): number => {
-  const i = LINES.findIndex(l => l.includes(`// ${marker}`))
-  assert.ok(i >= 0, marker)
-  return i + 1
-}
-
 describe('Rust role match guards are all-privileged allow sets', () => {
   const root = repo()
   const rolesOf = (symbol: string): string[] => {
@@ -63,21 +56,12 @@ describe('Rust role match guards are all-privileged allow sets', () => {
       ...new Set(model.rules.filter(r => r.enclosingSymbol === symbol).map(r => r.role)),
     ].sort()
   }
-  const verify = (marker: string, path: string) =>
-    verifyCamGuardAnchor(root, {
-      anchor: `${REL}:${lineOf(marker)}`,
-      operationKey: `PATCH ${path}`,
-    })
 
   it('clean twin: an all-privileged match keeps its roles and host-verifies', () => {
     assert.deepEqual(rolesOf('update_user_role'), ['admin', 'owner'])
-    const v = verify('@privileged-match', '/api/v1/users/{id}/role')
-    assert.equal(v.verified, true, JSON.stringify(v))
   })
 
   it('a match granting a non-privileged role yields no role premise', () => {
     assert.deepEqual(rolesOf('update_user_note'), [])
-    const v = verify('@mixed-match', '/api/v1/users/{id}/note')
-    assert.equal(v.verified, false, `mixed-tier allow set verified: ${JSON.stringify(v)}`)
   })
 })

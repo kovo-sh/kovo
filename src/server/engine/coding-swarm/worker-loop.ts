@@ -37,7 +37,6 @@ import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
   kovoRunHelpOf,
   parseKovoRunArgv,
-  proveGuardAnchorOf,
   proveScriptSourceOf,
   renderProveRun,
 } from './kovo-run-render.ts'
@@ -661,11 +660,6 @@ class MinimalCodingWorker {
     args: KovoRunArgs,
   ): Promise<ToolOutput> {
     const { rt } = this.o
-    const anchored = proveGuardAnchorOf(args)
-    if (typeof anchored === 'string') {
-      this.counter('tool.invalid_args')
-      return usageError(anchored)
-    }
     // The worker's explore `kovo.state`, frozen once for both rounds (unreadable state fails closed, never reset).
     let stateSnapshot: Readonly<Record<string, unknown>>
     try {
@@ -688,7 +682,6 @@ class MinimalCodingWorker {
         ...(args.args ? { args: args.args } : {}),
         ...(args.dryRun ? { dryRun: true } : {}),
         ...(args.parentReceiptIds.length > 0 ? { parentReceiptIds: args.parentReceiptIds } : {}),
-        ...anchored,
       })
     } catch (err) {
       this.counter('prove.error')

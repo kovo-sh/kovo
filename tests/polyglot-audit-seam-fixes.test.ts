@@ -17,10 +17,6 @@ import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
 import {
-  camGuardAnchorPortOf,
-  verifyCamGuardAnchor,
-} from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
-import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
@@ -28,12 +24,8 @@ import {
   openPolicySyntaxPhase,
   policySyntaxDeadlineAtMs,
   syntaxFileOf,
-  withPolicySyntaxPhase,
 } from '../src/server/discovery/audit/policy-syntax-phase.ts'
-import {
-  closePolyglotParseClient,
-  polyglotParseClientStats,
-} from '../src/server/discovery/syntax/polyglot-client.ts'
+import { closePolyglotParseClient } from '../src/server/discovery/syntax/polyglot-client.ts'
 import type { PolicyUnitSyntaxHost } from '../src/server/discovery/syntax/polyglot-ir.ts'
 
 type Files = Readonly<Record<string, readonly string[]>>
@@ -184,86 +176,6 @@ describe('policy model extractor IR soundness', () => {
       routed.map(r => [r.role, r.line]),
       [['admin', 9]],
       JSON.stringify(m.rules),
-    )
-  })
-})
-
-const PHP_LIB: readonly string[] = [
-  '<?php',
-  "function isAdmin() { return !empty($_SESSION['admin']); }",
-  'function denySoft($soft) {',
-  '    if ($soft) return;',
-  '    exit();',
-  '}',
-  'function denyHard() { exit(); }',
-  'function toLoginSoft($soft) {',
-  '    if ($soft) return;',
-  "    header('Location: /login.php');",
-  '}',
-  "function toLogin() { header('Location: /login.php'); }",
-]
-const phpEntry = (guard: readonly string[]): readonly string[] => [
-  '<?php',
-  "require_once(__DIR__ . '/../lib/auth.php');",
-  ...guard,
-]
-
-describe('PHP structural deny callees need path dominance (P1-4)', () => {
-  const root = repoOf({
-    'lib/auth.php': PHP_LIB,
-    'web/soft.php': phpEntry(['if (!isAdmin()) {', '    denySoft(true);', '}', 'purgeAll();']),
-    'web/hard.php': phpEntry(['if (!isAdmin()) {', '    denyHard();', '}', 'purgeAll();']),
-    'web/else-soft.php': phpEntry([
-      'if (!isAdmin()) {',
-      '    toLoginSoft(true);',
-      '} else {',
-      '    purgeAll();',
-      '}',
-    ]),
-    'web/else-hard.php': phpEntry([
-      'if (!isAdmin()) {',
-      '    toLogin();',
-      '} else {',
-      '    purgeAll();',
-      '}',
-    ]),
-  })
-  const verify = (page: string) =>
-    verifyCamGuardAnchor(root, {
-      anchor: `web/${page}.php:3`,
-      operationKey: `POST /web/${page}.php`,
-    })
-
-  it('`if ($soft) return; exit;` never makes a deny callee always exit', () => {
-    assert.deepEqual(verify('soft'), { verified: false, reason: 'vacuous_guard' })
-    const hard = verify('hard')
-    assert.ok(hard.verified, `control: an always-exiting callee denies (${JSON.stringify(hard)})`)
-  })
-
-  it('a redirect callee that may return first never confines the work to the else arm', () => {
-    assert.deepEqual(verify('else-soft'), { verified: false, reason: 'vacuous_guard' })
-    const hard = verify('else-hard')
-    assert.ok(hard.verified, `control: an unconditional redirect callee (${JSON.stringify(hard)})`)
-  })
-
-  it('the guard-anchor port retires its grammar worker when each call returns', () => {
-    const port = camGuardAnchorPortOf(root, () => undefined)
-    assert.equal(port.kind, 'mounted')
-    if (port.kind !== 'mounted') return
-    const v = port.verify({
-      anchor: 'web/hard.php:3',
-      operationKey: 'POST /web/hard.php',
-      scope: 'target',
-    })
-    assert.ok(v.verified, JSON.stringify(v))
-    const before = polyglotParseClientStats().spawns
-    withPolicySyntaxPhase(root, policySyntaxDeadlineAtMs(), s =>
-      syntaxFileOf(s, 'web/fresh.php', '<?php echo 1;\n'),
-    )
-    assert.equal(
-      polyglotParseClientStats().spawns - before,
-      1,
-      'a parse after the port call spawns a fresh worker (the port ended its phase)',
     )
   })
 })

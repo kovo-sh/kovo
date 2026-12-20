@@ -8,12 +8,8 @@
  *   - ES-module exports and plain function handlers are unchanged; an unexported class stays no handler.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import ts from 'typescript-v6'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { boundCallee, findHandlerAt } from '../src/server/discovery/audit/cam-guard-ts-handlers.ts'
 import {
   collectRoutes,
@@ -148,35 +144,5 @@ describe('findHandlerAt: bound registrations', () => {
     const h = findHandlerAt(sf, lineOf(ROUTER, '@plain'))
     assert.equal(h?.symbol, 'router.get /api/plain')
     assert.equal(h?.terminal?.getText(sf), 'listItems')
-  })
-})
-
-describe('verifyCamGuardAnchor: bound middleware in a CommonJS router class', () => {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-c10v4-bind-'))
-  after(() => rmSync(root, { recursive: true, force: true }))
-  const FILE = [
-    "const itemController = require('./ItemController')",
-    'function requireAdmin(req, res, next) {',
-    "  if (req.user.role !== 'admin') return res.status(403).end()",
-    '  next()',
-    '}',
-    'class ApiRouter {',
-    '  init(router) {',
-    "    router.post('/api/items/:id', requireAdmin.bind(this), itemController.update.bind(this)) // @guarded",
-    '  }',
-    '}',
-    'module.exports = ApiRouter',
-    '',
-  ]
-  const rel = 'server/ApiRouter.js'
-  mkdirSync(dirname(join(root, rel)), { recursive: true })
-  writeFileSync(join(root, rel), FILE.join('\n'))
-  it('the bound middleware guards the bound registration', () => {
-    const res = verifyCamGuardAnchor(root, {
-      anchor: `${rel}:${lineOf(FILE, '@guarded')}`,
-      operationKey: 'POST /api/items/:id',
-    })
-    assert.equal(res.verified, true, JSON.stringify(res))
-    if (res.verified) assert.equal(res.requiredRole, 'admin')
   })
 })

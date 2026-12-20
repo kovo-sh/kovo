@@ -19,7 +19,6 @@ import {
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import type { NextServerActionBinding } from '../src/server/discovery/audit/policy-schema-premises.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { withUnifiedPolicyWalk } from '../src/server/discovery/audit/policy-source-walk.ts'
 import { POLICY_REPO_WALK_MAX_FILES } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import { resolvePolicyModelScanBudget } from '../src/server/run-safety-budgets.ts'
@@ -243,20 +242,10 @@ const trpcRouter = (target: string): Files => ({
   ),
 })
 
-test('tRPC router: a weakly guarded mutation attests its >= 2 admin sibling procedures as a target guard', () => {
-  const m = modelOf(trpcRouter('updateUserName'))
-  const v = resolveVerifiedRolePremise(m, 'POST /api/trpc/user.updateUserName')
-  assert.ok(v, 'expected a multiplexed sibling premise')
-  assert.equal(v.requiredRole, 'admin')
-  assert.equal(v.kernelPremise?.kind, 'whitebox_guard')
-  if (v.kernelPremise?.kind === 'whitebox_guard') assert.equal(v.kernelPremise.scope, 'target')
-})
-
 test('0 FP: a tRPC mutation without an entity-key input beside admin siblings yields no admin premise', () => {
   for (const target of ['updateOwnProfile', 'touchOwnSession']) {
     const m = modelOf(trpcRouter(target)),
       key = `POST /api/trpc/user.${target}`
-    assert.equal(resolveVerifiedRolePremise(m, key), undefined, target)
     assert.deepEqual(adminPremises(m, key), [], target)
   }
 })
@@ -280,17 +269,6 @@ const actionModule = (target: string): Files => ({
     `  await db.team.update({ where: { id }, data: { name } })`,
     `}`,
   ),
-})
-const ACTIONS = (target: string): NextServerActionBinding[] => [
-  { actionId: 'a1b2c3d4e5f6a7b8c9d0', exportName: target, pageRoute: '/settings/team' },
-]
-
-test('Next.js Server Action: a weakly guarded action attests its same-module admin sibling actions', () => {
-  const m = modelOf(actionModule('renameTeam'), ACTIONS('renameTeam'))
-  const v = resolveVerifiedRolePremise(m, 'POST /settings/team#next-action:a1b2c3d4e5f6a7b8c9d0')
-  assert.ok(v, 'expected a next-action sibling premise')
-  assert.equal(v.requiredRole, 'admin')
-  assert.equal(v.kernelPremise?.kind, 'whitebox_guard')
 })
 
 test('colliding Server Action export names bind by the unique (pageRoute, action dir) pairing', () => {
@@ -330,62 +308,6 @@ test('colliding Server Action export names bind by the unique (pageRoute, action
 })
 
 // ---- 4. multiplexed sibling binding, relaxed resolver class group, unified walk budget ----------------------------
-
-test('multiplexed tRPC sibling group binds a kernel target premise on the unguarded mutation', () => {
-  const v = resolveVerifiedRolePremise(
-    modelOf(trpcRouter('updateUserName')),
-    'POST /api/trpc/user.updateUserName',
-  )
-  assert.equal(v?.kind, 'sibling_handler_premise')
-  if (v?.kernelPremise?.kind === 'whitebox_guard') assert.equal(v.kernelPremise.scope, 'target')
-  else assert.fail('expected a whitebox_guard kernel premise')
-})
-
-test('GraphQL resolver group relaxes the file stem only for a single resolver class whose stem names no operation', () => {
-  const resolver = (target: string): string =>
-    lines(
-      `@Resolver(() => UserEntity)`,
-      `export class CoreResolver {`,
-      ...['banAccount', 'purgeAccount', target].map(op =>
-        lines(
-          op === target ? `  @UseGuards(AuthGuard)` : `  @UseGuards(AuthGuard, AdminGuard)`,
-          `  @Mutation(() => UserEntity)`,
-          op === 'updateProfile'
-            ? `  async ${op}(@Context() ctx: GqlContext) {`
-            : `  async ${op}(@Args('id') id: string) {`,
-          op === 'updateProfile'
-            ? `    return this.users.${op}(currentOf(ctx))`
-            : `    return this.users.${op}(id)`,
-          `  }`,
-        ),
-      ),
-      `}`,
-    )
-  const guard = lines(
-    `export class AdminGuard implements CanActivate {`,
-    `  canActivate(ctx: ExecutionContext): boolean {`,
-    `    const user = ctx.switchToHttp().getRequest().user`,
-    `    if (user.role !== 'admin') throw new ForbiddenException()`,
-    `    return true`,
-    `  }`,
-    `}`,
-  )
-  const m = modelOf({
-    'src/core/core.resolver.ts': resolver('renameAccount'),
-    'src/auth/admin.guard.ts': guard,
-  })
-  const v = resolveVerifiedRolePremise(m, 'POST /graphql#gql:mutation:renameAccount')
-  assert.equal(v?.requiredRole, 'admin', JSON.stringify(m.rolePremises.map(p => p.operationHint)))
-  // A mutation without an entity-key parameter in the same class never inherits the admin floor.
-  const self = modelOf({
-    'src/core/core.resolver.ts': resolver('updateProfile'),
-    'src/auth/admin.guard.ts': guard,
-  })
-  assert.equal(
-    resolveVerifiedRolePremise(self, 'POST /graphql#gql:mutation:updateProfile'),
-    undefined,
-  )
-})
 
 test('policy walk file ceiling unifies at 50k unless an override or operator env pin decides it', () => {
   const budget = resolvePolicyModelScanBudget({ env: {} })

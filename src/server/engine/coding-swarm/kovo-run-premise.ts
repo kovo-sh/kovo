@@ -1,16 +1,15 @@
 /**
- * `kovo-run --premise '<METHOD> <path>' --as <persona> [--guard-anchor <relPath:line> [--guard-scope target|sibling]]`
- * (`layer: engine`): the CLI side of the zero-send `intra_tenant_rbac` premise query. Validates the parsed argv into
- * the host's typed `RbacPremiseQuery` (fail closed on a script, a missing `--as` or a malformed operation) and renders
- * the host answer (`rt.kernel.queryRbacPremise`) as one JSON document. The query never sends a request.
- * Argument-less `kovo-run --premise` is the `guard_anchor_listing` query: every verified route guard anchor
- * `{ operationKey, requiredRole, anchor }` of the mounted repo (no operation, persona or anchor flags).
+ * `kovo-run --premise '<METHOD> <path>' --as <persona>` (`layer: engine`): the CLI side of the zero-send
+ * `intra_tenant_rbac` premise query. Validates the parsed argv into the host's typed `RbacPremiseQuery` (fail closed on
+ * a script, a missing `--as` or a malformed operation) and renders the host answer (`rt.kernel.queryRbacPremise`) as
+ * one JSON document. The query never sends a request; its premise is the live wire-attested role-denial ledger (the
+ * static source guard-anchor verifier is retired, so the query names no anchor).
  */
 import type {
   RbacPremiseQuery,
   RbacPremiseQueryResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { KOVO_RUN_EXIT, proveGuardAnchorOf, type KovoRunArgs } from './kovo-run-render.ts'
+import { KOVO_RUN_EXIT, type KovoRunArgs } from './kovo-run-render.ts'
 
 const usage = (why: string): { readonly usage: string } => ({
   usage: `kovo-run: ${why}. Run: kovo-run --help`,
@@ -40,14 +39,6 @@ export function premiseQueryOf(
 ): RbacPremiseQuery | { readonly usage: string } {
   if (script !== undefined)
     return usage('--premise takes no script (the query sends no request); drop the heredoc / stdin')
-  // `parseKovoRunArgv` yields '' only for an argument-less `--premise` (a blank value is a usage error there).
-  if (args.premise === '')
-    return args.as === undefined && args.guardAnchor === undefined && args.guardScope === undefined
-      ? { kind: 'guard_anchor_listing' }
-      : usage(
-          "argument-less --premise lists every verified route guard anchor; name '<METHOD> <path>' to query " +
-            'one operation with --as / --guard-anchor',
-        )
   if (args.as === undefined)
     return usage('--premise needs --as <persona> (the configured persona the query probes as)')
   const tokens = whitespaceTokens(args.premise)
@@ -56,14 +47,12 @@ export function premiseQueryOf(
     return usage(
       `--premise needs '<METHOD> <path>', e.g. 'DELETE /api/items/1' (got '${args.premise}')`,
     )
-  const anchored = proveGuardAnchorOf(args)
-  if (typeof anchored === 'string') return { usage: anchored }
   return {
     kind: 'operation',
     method: method.toUpperCase(),
     target,
     persona: args.as.trim(),
-    guardAnchor: anchored.guardAnchor ?? null,
+    guardAnchor: null,
   }
 }
 

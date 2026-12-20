@@ -2,16 +2,12 @@
  * Guard role operands fold in later writes (hermetic, <5s): a role operand is read from its declaration only when the
  * name is never written afterwards. A reassigned local / module constant, a guard parameter the body overwrites, a
  * compound write, a destructured binding, or a subject reassigned to the compared constant credits no role (0 FP),
- * so `verifyCamGuardAnchor` never emits a `whitebox_guard` premise with the declaration-time `requiredRole`. Clean
+ * so no guard premise carries the declaration-time `requiredRole`. Clean
  * twins (the same gates without the write) still resolve the exact role.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import ts from 'typescript-v6'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { localBindings, soleValue } from '../src/server/discovery/audit/cam-guard-local-bindings.ts'
 import { roleAnalyzer } from '../src/server/discovery/audit/cam-guard-role-operands.ts'
 
@@ -145,54 +141,5 @@ describe('cam guard role operands: reassignment-aware provenance', () => {
       b.get('d')!.values.map(v => v.getText(sf)),
       ['xs'],
     )
-  })
-})
-
-describe('guard anchor: reassigned role operands emit no premise', () => {
-  const roots: string[] = []
-  after(() => {
-    for (const r of roots) rmSync(r, { recursive: true, force: true })
-  })
-  const FILE = 'src/routes/roles.ts'
-  const LINES = [
-    "let ROLE = 'admin'",
-    "export function configure() { ROLE = 'user' }",
-    "const FIXED = 'admin'",
-    'export async function reassigned(req: any) {',
-    "  let need = 'admin'",
-    "  need = 'user'",
-    "  if (req.user.role !== need) throw new Error('forbidden') // @reassigned-local",
-    '  return 1',
-    '}',
-    'export async function moduleWritten(req: any) {',
-    "  if (req.user.role !== ROLE) throw new Error('forbidden') // @module-written",
-    '  return 1',
-    '}',
-    'export async function fixed(req: any) {',
-    "  if (req.user.role !== FIXED) throw new Error('forbidden') // @fixed",
-    '  return 1',
-    '}',
-  ]
-  const root = mkdtempSync(join(tmpdir(), 'kovo-guard-reassigned-'))
-  roots.push(root)
-  mkdirSync(dirname(join(root, FILE)), { recursive: true })
-  writeFileSync(join(root, FILE), `${LINES.join('\n')}\n`)
-  const verify = (marker: string) =>
-    verifyCamGuardAnchor(root, {
-      anchor: `${FILE}:${LINES.findIndex(l => l.endsWith(`// ${marker}`)) + 1}`,
-      operationKey: 'POST /api/x',
-      scope: 'sibling',
-    })
-
-  it('a reassigned local or module role operand is never a verified whitebox guard', () => {
-    for (const marker of ['@reassigned-local', '@module-written']) {
-      const v = verify(marker)
-      assert.equal(v.verified, false, `${marker}: ${JSON.stringify(v)}`)
-    }
-  })
-
-  it('clean twin: an unwritten module constant still verifies its exact role', () => {
-    const v = verify('@fixed')
-    assert.equal(v.verified && v.requiredRole, 'admin', JSON.stringify(v))
   })
 })

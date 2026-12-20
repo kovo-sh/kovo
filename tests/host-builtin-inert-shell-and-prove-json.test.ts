@@ -10,7 +10,6 @@ import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/built
 import {
   isZeroEgressKovoRun,
   parseKovoRunArgv,
-  proveGuardAnchorOf,
   proveScriptSourceOf,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { countKovoRun } from '../src/server/engine/coding-swarm/root-session.ts'
@@ -130,6 +129,9 @@ describe('--prove CLI usage errors are structured JSON', () => {
       [['--prove=bola', '--bogus'], /unknown flag '--bogus'/],
       [['--mode', '--x', '--prove', 'bola'], /--mode needs a value/],
       [['--prove', 'bola', '--args', '[1]'], /must be one JSON object/],
+      // The static guard-anchor verifier is retired: its CLI flags are unknown, never a silent no-op.
+      [['--prove', 'bola', '--guard-anchor', 'src/a.ts:3'], /unknown flag '--guard-anchor'/],
+      [['--prove', 'bola', '--guard-scope', 'target'], /unknown flag '--guard-scope'/],
     ] as const) {
       const out = json(parseKovoRunArgv(argv))
       assert.equal(out.confirmed, false)
@@ -139,7 +141,7 @@ describe('--prove CLI usage errors are structured JSON', () => {
     }
   })
 
-  it('script-source and guard-anchor errors', () => {
+  it('script-source errors', () => {
     const args = parseKovoRunArgv(['--prove', 'bola', '--from', 'r9'])
     assert.equal(typeof args, 'object')
     const a = args as Exclude<typeof args, string>
@@ -150,8 +152,6 @@ describe('--prove CLI usage errors are structured JSON', () => {
     const noScript = proveScriptSourceOf(scriptless, undefined, new Map())
     assert.ok('usage' in noScript)
     assert.equal(json(noScript.usage).oracle, 'bola')
-    const anchored = proveGuardAnchorOf({ ...a, guardAnchor: 'src/a.ts' })
-    assert.match(json(anchored).usageError as string, /--guard-anchor must be <relPath:line>/)
   })
 
   it('a bare --prove line (universal settlement) reports argv errors as JSON too', () => {

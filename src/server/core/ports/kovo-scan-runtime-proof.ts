@@ -26,7 +26,7 @@ export type ProofCleanupWarning =
       readonly message: string
     }
 
-/** `kovo-run --guard-anchor <relPath:line> [--guard-scope target|sibling]`: a source role guard the host AST-verifies. */
+/** `kovo.bind({ guardAnchor, guardScope })`: a named source role guard, bound only via a mounted guard-anchor port. */
 export interface ProofScriptGuardAnchor {
   readonly anchor: string
   readonly scope: 'target' | 'sibling'
@@ -46,7 +46,7 @@ export interface RbacPremiseOperationQuery {
   /** Origin-relative path (`/a/b?q`) or an absolute in-scope URL. */
   readonly target: string
   readonly persona: string
-  /** `--guard-anchor` / `--guard-scope` named with the query (the cascade's advisory anchor step), else null. */
+  /** A named guard anchor for the cascade's advisory anchor step, else null (the `--premise` CLI names none). */
   readonly guardAnchor: ProofScriptGuardAnchor | null
 }
 

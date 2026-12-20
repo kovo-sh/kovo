@@ -8,32 +8,13 @@
  *   (c) the principal topology reads the ONE canonical `core/auth/persona-rank` order.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import {
   createPersonaRankPort,
   rankRole,
   type PersonaDenialWitness,
 } from '../src/server/core/auth/persona-rank.ts'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { rankOfRole } from '../src/server/engine/principal-topology.ts'
-
-const roots: string[] = []
-after(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
-})
-
-function repoWith(files: Readonly<Record<string, string>>): string {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-c50-lattice-'))
-  roots.push(root)
-  for (const [rel, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), text)
-  }
-  return root
-}
 
 const witness = (owner: string, member: string, path: string): PersonaDenialWitness => ({
   tenant: 'tenant-a',
@@ -104,94 +85,6 @@ describe('subtractive declared-rank persona lattice', () => {
     })
     assert.equal(covered.outranks('rev', 'bill', 'tenant-a'), true, 'clean asymmetric dominance')
     assert.equal(covered.outranks('rev', 'bill', 'tenant-b'), false, 'tenant-scoped')
-  })
-})
-
-const GUARDS = [
-  "import { ForbiddenException } from '@nestjs/common'",
-  'function Roles(...roles: string[]) {',
-  '  return (_t: unknown, _k: string, d: PropertyDescriptor) => {',
-  '    const run = d.value',
-  '    d.value = function (user: { role: string }, ...rest: unknown[]) {',
-  '      if (!roles.includes(user.role)) throw new ForbiddenException()',
-  '      return run.call(this, user, ...rest)',
-  '    }',
-  '  }',
-  '}',
-  'export class ReleasesController {', // 11
-  "  @Roles('maintainer')",
-  '  async publish(user: { role: string }) {', // 13
-  '    return 1',
-  '  }',
-  '}',
-  'export async function vacuous(user: { role: string }) {', // 17
-  "  if (false) throw new ForbiddenException('403')",
-  '  return 1',
-  '}',
-  'export async function ownerOnly(user: { id: string }, entity: { ownerId: string }) {', // 21
-  '  if (entity.ownerId !== user.id) throw new ForbiddenException()',
-  '  return 1',
-  '}',
-  'export async function nonDominating(user: { role: string }, debug: boolean) {', // 25
-  "  if (user.role !== 'admin') { if (debug) throw new ForbiddenException() }",
-  '  return 1',
-  '}',
-  "router.patch('/api/docs/:id', async (req: any, res: any) => {", // 29
-  '  const doc = await db.docs.find(req.params.id)',
-  "  if (doc.visibility !== 'team') return res.status(403).end()",
-  '  res.json(doc)',
-  '})',
-  'export const appRouter = router({', // 34
-  '  archive: t.procedure.mutation(async ({ input, ctx }: any) => {', // 35
-  '    const project = await db.projects.get(input.id)',
-  "    if (ctx.user.role !== 'admin' && project.ownerId !== ctx.user.id) throw new Error('FORBIDDEN')",
-  '    return 1',
-  '  }),',
-  '})',
-  'export async function staffGate(user: { role: string }) {', // 41
-  "  if (user.role !== 'staff') throw new ForbiddenException()",
-  '  return 1',
-  '}',
-  '',
-].join('\n')
-
-describe('guard-anchor verifier: opaque roles under a dominating live deny exit', () => {
-  const root = repoWith({ 'src/releases.ts': GUARDS })
-  // Role extraction only (`sibling` skips the target operation binding pinned in kernel-rbac-guard-anchor-route-binding-fp).
-  const verify = (anchor: string) =>
-    verifyCamGuardAnchor(root, { anchor, operationKey: 'POST /api/x', scope: 'sibling' })
-
-  it('a custom @Roles("maintainer") resolving to a live deny exit verifies (never role_not_privileged)', () => {
-    const res = verify('src/releases.ts:13')
-    assert.ok(res.verified, JSON.stringify(res))
-    assert.equal(res.requiredRole, 'maintainer')
-    assert.equal(res.symbol, 'ReleasesController.publish')
-    const staff = verify('src/releases.ts:41')
-    assert.ok(staff.verified && staff.requiredRole === 'staff', JSON.stringify(staff))
-  })
-
-  it('rejects vacuous, non-dominating, per-owner and request entity-ID guards', () => {
-    const cases: Array<[string, string]> = [
-      ['src/releases.ts:17', 'vacuous_guard'],
-      ['src/releases.ts:21', 'entity_binding_guard'],
-      ['src/releases.ts:25', 'no_role_guard_ast'],
-      ['src/releases.ts:29', 'entity_binding_guard'],
-      ['src/releases.ts:35', 'entity_binding_guard'],
-    ]
-    for (const [anchor, reason] of cases)
-      assert.deepEqual(verify(anchor), { verified: false, reason }, anchor)
-  })
-
-  it('a caller-named role must be one the guard actually admits', () => {
-    const named = (requiredRole: string) =>
-      verifyCamGuardAnchor(root, {
-        anchor: 'src/releases.ts:13',
-        operationKey: 'POST /api/x',
-        scope: 'sibling',
-        requiredRole,
-      })
-    assert.ok(named('Maintainer').verified)
-    assert.deepEqual(named('admin'), { verified: false, reason: 'role_not_guarded' })
   })
 })
 

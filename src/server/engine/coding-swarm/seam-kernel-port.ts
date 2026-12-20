@@ -13,9 +13,9 @@
  *                         `cmdi`, ...), else the route's kernel vulnClass (an exact-id kernel class outside the route
  *                         table under its own id), relaying the sink's calibration. A sink refusal downgrades the
  *                         outcome. An unroutable oracle stays the host's rejection (`kernel.script_unroutable`).
- *   - RBAC premises    -> the run's live role-denial ledger (`createRoleWitnessPort`) and the white-box guard-anchor
- *                         port (`guardAnchors`: `--guard-anchor`, `kovo.bind({ guardAnchor })` or the auto-resolved
- *                         route guard), both judged inside the host round by the untouched kernel.
+ *   - RBAC premises    -> the run's live wire-attested role-denial ledger (`createRoleWitnessPort`), judged inside the
+ *                         host round by the untouched kernel. The static source guard-anchor verifier is retired: the
+ *                         `guardAnchors` port is `unavailable`, so every named anchor fails closed (advisory only).
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
  *   - Source leads     -> `postSourceLead` hands each worker `kovo-board lead` / child final reply to the run's
  *                         durable board (`swarmRuntime.persistSwarmLead`) at emission time; a seam without a swarm
@@ -60,7 +60,6 @@ import {
 } from '../../verify/coding-prove/prove-explore-auto-matrix.ts'
 import { persistAutoRefusedThenDone } from '../../verify/coding-prove/prove-auto-refused-then-done.ts'
 import type { CodingProveHostOptions } from '../../verify/coding-prove/prove-host.ts'
-import { camGuardAnchorPortOf } from '../../discovery/audit/cam-guard-anchor-verifier.ts'
 import {
   buildPersistedProveArtifact,
   type PersistedProveArtifact,
@@ -77,6 +76,7 @@ import type {
   ProveDbSnapshotPort,
   ProveFsSentinelPort,
 } from '../../verify/coding-prove/prove-host-ports.ts'
+import type { ProveGuardAnchorPort } from '../../verify/coding-prove/prove-host-core.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold } from '../live-egress.ts'
 import { KIS_RUN_STORAGE_CEILING_BYTES } from '../../run-safety-budgets.ts'
@@ -105,6 +105,15 @@ export { createSeamRoundCustody, type SeamRoundCustody } from './seam-round-cust
  * (`labFsSentinelPortOf`: read-only mount -> `mounted_lab_read_only`, none -> `unavailable`); `host_local_tmp`
  * declares the target host-colocated (an in-process / loopback fixture sharing the host filesystem).
  */
+/**
+ * The static source guard-anchor (AST) verifier is retired: RBAC premises come from the live wire-attested role-denial
+ * ledger, and any script-named anchor fails closed as an advisory fallthrough (as the retest / adjudicator hosts do).
+ */
+const RETIRED_GUARD_ANCHOR_PORT: ProveGuardAnchorPort = {
+  kind: 'unavailable',
+  reason: 'static_guard_verifier_retired',
+}
+
 export type SeamFsSentinelBinding =
   | { readonly kind: 'mounted_lab'; readonly port: ProveFsSentinelPort }
   | { readonly kind: 'host_local_tmp'; readonly reason: string }
@@ -311,7 +320,7 @@ export function createSeamKernelPort(
     getRoleDenialWitnesses: createRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),
-    guardAnchors: camGuardAnchorPortOf(st.seam.v9RepoDir ?? null, c => st.bump(c)),
+    guardAnchors: RETIRED_GUARD_ANCHOR_PORT,
     sourceRepo: st.seam.v9RepoDir
       ? { kind: 'mounted', repoRoot: st.seam.v9RepoDir }
       : { kind: 'unavailable', reason: 'seam_black_box_no_repo' },

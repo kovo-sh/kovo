@@ -1,26 +1,21 @@
 /**
- * Rung-1 (<5s, `$0`, loopback-free) pins for the prove host's sibling role-guard auto-premise: a mounted repo whose
- * policy model attests an UNGUARDED admin route against verified same-file guarded siblings (`sibling_handler_premise`)
- * binds the AST-verified sibling guard as the route's `target` white-box premise, judged by the UNTOUCHED
- * `intra_tenant_rbac` kernel:
- *   - vulnerable twin (unguarded `POST /api/admin/settings` beside `requireAdmin` siblings; member 403 / admin 200 on
- *     the guarded sibling) -> CONFIRMED;
+ * Rung-1 (<5s, `$0`, loopback-free) pins for the prove host's sibling role-guard auto-premise: a mounted
+ * `ProveGuardAnchorPort` (typed stub; the static AST verifier is retired) that resolves an UNGUARDED admin route to its
+ * attested same-file guarded sibling binds that guard as the route's `target` white-box premise, judged by the
+ * UNTOUCHED `intra_tenant_rbac` kernel:
+ *   - vulnerable twin (unguarded `POST /api/admin/settings`; member 403 / admin 200 on the guarded sibling) -> CONFIRMED;
  *   - clean twin 1 (the route carries the guard: member 403 on the target) -> REJECTED by the kernel (`probe_not_ok`);
  *   - clean twin 2 (no guarded sibling anywhere: members legitimately allowed) -> REJECTED
  *     (`missing_role_restriction_premise` + `auto_guard_anchor_unresolved=`), never an invented premise;
- *   - variants: a vacuous sibling guard (no deny exit) binds nothing; a denying sibling guard imported from another
- *     repo file resolves through host TS module resolution and CONFIRMS like its same-file twin.
+ *   - an unverified sibling guard and the production retired (`unavailable`) port bind nothing (0 FP).
  */
 import assert from 'node:assert/strict'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
-import { camGuardAnchorPortOf } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
+import { describe, it } from 'node:test'
 import type { IntraTenantRbacInput } from '../src/server/kernel/index.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY } from './helpers/prove-host-test-ports.ts'
 
@@ -32,41 +27,30 @@ const personas = [
   { id: 'member', tenant: 'tenant-a', role: 'member' },
 ]
 
-type Twin = 'vuln' | 'guarded' | 'open' | 'vacuous' | 'cross_file'
-
-/** Express admin router: named handlers, a same-file `requireAdmin` middleware (vacuous: no deny exit). */
-function adminRepo(t: TestContext, twin: Twin): string {
-  const root = mkdtempSync(join(tmpdir(), 'rbac-sib-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  mkdirSync(join(root, 'src/routes'), { recursive: true })
-  const deny =
-    twin === 'vacuous'
-      ? `  if (req.user.role !== 'admin') console.log('not admin')`
-      : `  if (req.user.role !== 'admin') return res.status(403).json({ error: 'forbidden' })`
-  const guard = twin === 'open' ? '' : 'requireAdmin, '
-  const guardDef = [`function requireAdmin(req, res, next) {`, deny, `  next()`, `}`]
-  if (twin === 'cross_file')
-    writeFileSync(
-      join(root, 'src/routes/guards.ts'),
-      ['export ' + guardDef[0], ...guardDef.slice(1)].join('\n'),
-    )
-  writeFileSync(
-    join(root, 'src/routes/admin.ts'),
-    [
-      `import { Router } from 'express'`,
-      twin === 'cross_file' ? `import { requireAdmin } from './guards'` : '',
-      `export const router = Router()`,
-      ...(twin === 'cross_file' ? [] : guardDef),
-      `export async function listUsers(req, res) { res.json([]) }`,
-      `export async function deleteUser(req, res) { res.json({ ok: true }) }`,
-      `export async function updateSettings(req, res) { res.json({ ok: true }) }`,
-      `router.get('/api/admin/users', ${guard}listUsers)`,
-      `router.delete('/api/admin/users/:id', ${guard}deleteUser)`,
-      `router.post('${SETTINGS}', ${twin === 'guarded' ? guard : ''}updateSettings)`,
-    ].join('\n'),
-  )
-  return root
-}
+/** The attested sibling guard a mounted port resolves the unguarded settings write to (typed stub). */
+const siblingGuard = (line: number, symbol: string): ProveGuardAnchorPort => ({
+  kind: 'mounted',
+  verify: () => ({ verified: false, reason: 'test_unused' }),
+  resolve: () => ({
+    kind: 'resolved',
+    anchor: `src/routes/admin.ts:${line}`,
+    verdict: {
+      verified: true,
+      file: 'src/routes/admin.ts',
+      line,
+      symbol,
+      requiredRole: 'admin',
+      guardPattern: 'requireAdmin (admin)',
+    },
+  }),
+  list: () => [],
+})
+const unresolvedGuard = (reason: string): ProveGuardAnchorPort => ({
+  kind: 'mounted',
+  verify: () => ({ verified: false, reason: 'test_unused' }),
+  resolve: () => ({ kind: 'unresolved', reason }),
+  list: () => [],
+})
 
 const ex = (
   exchangeId: string,
@@ -178,7 +162,7 @@ function round(opts: { readonly memberSibling: number; readonly probeStatus: num
 }
 
 async function settle(
-  repo: string,
+  guardAnchors: ProveGuardAnchorPort,
   exchanges: RecordedProveExchange[],
 ): Promise<{
   readonly out: Awaited<ReturnType<typeof settleProveIntraTenantRbac>>
@@ -196,7 +180,7 @@ async function settle(
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
-      guardAnchors: camGuardAnchorPortOf(repo, () => undefined),
+      guardAnchors,
       scriptGuardAnchor: null,
       kernelSnapshots: {
         kind: 'bound',
@@ -224,8 +208,11 @@ async function settle(
 }
 
 describe('RBAC: unguarded route binds its attested same-file guarded sibling (untouched kernel)', () => {
-  it('vulnerable twin: the verified sibling guard binds as the target premise and the kernel CONFIRMS', async t => {
-    const res = await settle(adminRepo(t, 'vuln'), round({ memberSibling: 403, probeStatus: 200 }))
+  it('vulnerable twin: the verified sibling guard binds as the target premise and the kernel CONFIRMS', async () => {
+    const res = await settle(
+      siblingGuard(11, 'router.get /api/admin/users'),
+      round({ memberSibling: 403, probeStatus: 200 }),
+    )
     assert.equal(res.out.confirmed, true, `${res.out.reasonCode}: ${res.out.hint}`)
     const p = res.premise
     assert.ok(p?.kind === 'whitebox_guard', JSON.stringify(p))
@@ -237,9 +224,9 @@ describe('RBAC: unguarded route binds its attested same-file guarded sibling (un
     assert.equal(res.counters.get('coding_prove.guard_anchor.auto_resolved'), 1)
   })
 
-  it('clean twin 1: the route enforces the guard (member 403 on the target) -> REJECTED', async t => {
+  it('clean twin 1: the route enforces the guard (member 403 on the target) -> REJECTED', async () => {
     const res = await settle(
-      adminRepo(t, 'guarded'),
+      siblingGuard(13, 'router.post /api/admin/settings'),
       round({ memberSibling: 403, probeStatus: 403 }),
     )
     assert.equal(res.out.confirmed, false)
@@ -247,17 +234,20 @@ describe('RBAC: unguarded route binds its attested same-file guarded sibling (un
     assert.equal(res.out.reasonCode, 'probe_not_ok', JSON.stringify(res.out))
   })
 
-  it('clean twin 2: no guarded sibling (member legitimately allowed) -> REJECTED with the unresolved auto-guard fact', async t => {
-    const res = await settle(adminRepo(t, 'open'), round({ memberSibling: 200, probeStatus: 200 }))
+  it('clean twin 2: no guarded sibling (member legitimately allowed) -> REJECTED with the unresolved auto-guard fact', async () => {
+    const res = await settle(
+      unresolvedGuard('no_verified_route_guard'),
+      round({ memberSibling: 200, probeStatus: 200 }),
+    )
     assert.equal(res.out.confirmed, false)
     assert.equal(res.premise, null)
     assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
     assert.match(res.out.hint ?? '', /auto_guard_anchor_unresolved=no_verified_route_guard/)
   })
 
-  it('variant: a vacuous sibling guard binds nothing (0 FP)', async t => {
+  it('variant: an unverified (vacuous) sibling guard binds nothing (0 FP)', async () => {
     const res = await settle(
-      adminRepo(t, 'vacuous'),
+      unresolvedGuard('sibling_guard_unverified'),
       round({ memberSibling: 403, probeStatus: 200 }),
     )
     assert.equal(res.out.confirmed, false)
@@ -266,13 +256,13 @@ describe('RBAC: unguarded route binds its attested same-file guarded sibling (un
     assert.match(res.out.hint ?? '', /auto_guard_anchor_unresolved=/)
   })
 
-  it('variant: an imported (cross-file) denying sibling guard resolves and the kernel CONFIRMS', async t => {
+  it('production: the retired (unavailable) guard port binds nothing -> REJECTED, never an invented premise', async () => {
     const res = await settle(
-      adminRepo(t, 'cross_file'),
+      { kind: 'unavailable', reason: 'static_guard_verifier_retired' },
       round({ memberSibling: 403, probeStatus: 200 }),
     )
-    assert.equal(res.out.confirmed, true, `${res.out.reasonCode}: ${res.out.hint}`)
-    assert.ok(res.premise?.kind === 'whitebox_guard', JSON.stringify(res.premise))
-    assert.equal(res.premise.requiredRole, 'admin')
+    assert.equal(res.out.confirmed, false)
+    assert.equal(res.premise, null)
+    assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
   })
 })
