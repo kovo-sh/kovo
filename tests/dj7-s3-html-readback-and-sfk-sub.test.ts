@@ -4,10 +4,11 @@
  * (`tests/parity/corpus/r305-dj7-s3-*.json`) and their 1-change confirming twins (`dj7S3Twin`):
  *
  *  1. SV05 embedded-JSON markup readback (`support/rbac-markup-readback.ts` `markerReading` / `markerReadbackOutcome`):
- *     an isolated reader's `text/html` page binds the probe marker through its unique-key embedded JSON (`storeJsonOf`)
- *     only when the record overwrote the field in place and the page spells the marker exactly once (raw and
- *     character-reference decoded). An echo beside an unchanged record, a second (flash) spelling, or an unbacked flash
- *     key never confirms, and markup never refutes (`markup_readback_unbound` / `missing_readback_field`, inconclusive).
+ *     an isolated reader's `text/html` page's embedded JSON (`storeJsonOf`) only locates the readback field. R3-05
+ *     (`kernel-r305-dj7-s3-html-json-0690627f2884-p0-cc9f7c284c`): it never binds the marker, because no wire fact shows
+ *     an embedded document is the page's record rather than a last-submission notice beside it (corpus pin
+ *     `r305-dj7-s3-embedded-json-notice-707488780999-fp`). Even the in-place overwrite twins stay inconclusive, and
+ *     markup never refutes (`markup_readback_unbound` / `missing_readback_field`).
  *  2. Small-int FK substring dedup (`oracles/tenancy-secondary-fk-readback.ts`): leg (d) (`perTenantCollision`) owns
  *     principal_a's pre-probe sightings of an admitted small-int FK on the int-key plane, so a raw substring of the id
  *     (`task_b0_6e1a93`, `#333`, `2023`, `13`) never vetoes, while a whole-token sighting or a lossy body still rejects
@@ -67,6 +68,15 @@ const corpus = (id: string): CorpusCase =>
 const ECHO = corpus('r305-dj7-s3-embedded-json-echo-fp')
 const DOUBLE = corpus('r305-dj7-s3-embedded-json-double-hit-fp')
 const LOSSY = corpus('r305-dj7-s3-sfk-lossy-baseline-fp')
+const NOTICE = JSON.parse(
+  readFileSync(
+    new URL(
+      './parity/corpus/r305-dj7-s3-embedded-json-notice-707488780999-fp.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+) as Omit<CorpusCase, 'dj7S3Twin'>
 
 type Patch = Readonly<Record<string, Partial<CorpusExchange>>>
 const patched = (c: CorpusCase, patch: Patch): readonly CorpusExchange[] =>
@@ -212,27 +222,32 @@ const assertInconclusive = (
 }
 
 describe('DJ7-S3: SV05 embedded-JSON markup readback for intra-tenant RBAC write markers', () => {
-  test('the corpus pins are rejecting FP cases with a confirming 1-change twin', () => {
-    for (const c of [ECHO, DOUBLE]) {
+  test('the corpus pins are rejecting FP cases', () => {
+    for (const c of [ECHO, DOUBLE, NOTICE]) {
       assert.equal(c.side, 'fp')
       assert.equal(c.expected.confirmed, false)
-      assert.ok(c.dj7S3Twin['after'])
     }
+    assert.ok(ECHO.dj7S3Twin['after'] && DOUBLE.dj7S3Twin['after'])
   })
 
-  test('TP1: <script type="application/json"> record overwritten in place confirms (clean twin of both FP pins)', () => {
+  test('R3-05: a last-submission notice that is the sole embedded document never binds the marker', () => {
+    // The after page spells the marker once, only in the notice's data attribute; the record renders the control value.
+    const after = NOTICE.exchanges.find(e => e.id === 'after')!.body!
+    assert.equal(after.split(MARKER).length, 2)
+    assert.ok(after.includes(`Feed: ${CTRL}`))
+    assertInconclusive(rbacVerdict({ ...NOTICE, dj7S3Twin: {} }), 'markup_readback_unbound')
+  })
+
+  test('an embedded record overwritten in place stays unbound (<script> or data attribute: never shown to be the record)', () => {
     for (const c of [ECHO, DOUBLE]) {
       const v = rbacVerdict(c, { after: { body: c.dj7S3Twin['after']! } })
-      assert.equal(v.confirmed, true, `${c.id}: ${v.rejectedBy ?? ''} ${v.reason}`)
+      assertInconclusive(v, 'markup_readback_unbound')
     }
-  })
-
-  test('TP2: data-record attribute JSON overwritten in place confirms', () => {
     const v = rbacVerdict(ECHO, {
       before: { body: attrPage(rec(CTRL)) },
       after: { body: attrPage(rec(MARKER)) },
     })
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+    assertInconclusive(v, 'markup_readback_unbound')
   })
 
   test('FP1: refused-write echo beside an unchanged embedded record is unbound (clean twin, never refuted)', () => {
@@ -273,12 +288,12 @@ describe('DJ7-S3: SV05 embedded-JSON markup readback for intra-tenant RBAC write
     assertInconclusive(txt, 'markup_readback_unbound')
   })
 
-  test('FP: the embedded twin read in the prober session never credits (reader isolation unchanged)', () => {
+  test('FP: the embedded twin read in the prober session never credits', () => {
     const v = rbacVerdict(ECHO, {
       before: { persona: 'org_member' },
       after: { persona: 'org_member', body: ECHO.dj7S3Twin['after']! },
     })
-    assertInconclusive(v, 'readback_prober_session_unbound')
+    assertInconclusive(v, 'markup_readback_unbound')
   })
 })
 

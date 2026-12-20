@@ -3,8 +3,8 @@
  *
  * A JSON readback binds the probe's host marker to a decoded response key. A readback with no decoded JSON on either
  * side (a server-rendered page) binds the marker to nothing, so it is never observed, and it is never refuted either
- * (`markup_unbound`, an inconclusive reject: pmr-59b3c9f2a1b5). DJ7-S3: a page's unique-key embedded JSON
- * (`storeJsonOf`) binds the marker like a JSON body, but only when the page spells it once (`markerReadbackOutcome`). R3-05
+ * (`markup_unbound`, an inconclusive reject: pmr-59b3c9f2a1b5). DJ7-S3: a page's embedded JSON (`storeJsonOf`) only
+ * locates the readback field: it is never shown to be the page's record, so it never binds the marker either. R3-05
  * (`kernel-r305-fix-p0-kernel-r3-4c043473bbdf-p0-9468a8d24d`, `-b14a997312`, `-f4745ad722`): a refused write (no
  * durable state change) renders wire-identically to a committed one as a last-attempt notice that showed the
  * control's value before (in place), an activity log listing the control's write beside the refused attempt (sibling
@@ -12,7 +12,6 @@
  * A page read in the prober's own session can also echo the refused submission (flash, sticky form) with no durable
  * write: the same unbound outcome.
  */
-import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
 import type { FactCustodyView } from '../evidence-view/custody-view.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { storeJsonOf } from './html-store-readback.ts'
@@ -72,24 +71,24 @@ export function readerIsolatedFromProber(
  * The closed outcome of a marker readback pair (`before`, `after`). `observed`: the decoded JSON `field` carries the
  * marker after and not before. `json_marker_absent`: a native decoded JSON readback pair that does not show it, which is
  * counter-evidence the write committed (a refutation). `markup_unbound`: either read did not decode as native JSON on
- * both sides (a server-rendered or binary page, a body that only failed to decode, a mixed codec pair), or an embedded
- * page reading did not bind the marker to one record slot. That is ambiguity, never a refutation: the kernel did not
- * judge the write, whichever session read the page (pmr-59b3c9f2a1b5). R305-ITR-MARKER-ONE-BINDING: a decoded
- * before-read never turns an undecoded after-read into counter-evidence.
+ * both sides (a server-rendered or binary page, a body that only failed to decode, a mixed codec pair, or an embedded
+ * page reading). That is ambiguity, never a refutation: the kernel did not judge the write, whichever session read the
+ * page (pmr-59b3c9f2a1b5). R305-ITR-MARKER-ONE-BINDING: a decoded before-read never turns an undecoded after-read into
+ * counter-evidence.
  */
 export type MarkerReadbackOutcome = 'observed' | 'json_marker_absent' | 'markup_unbound'
 
 /**
- * SV05 (DJ7-S3): how a sealed readback shows its record. `native`: the fact's own decoded JSON body. `embedded`: a
+ * SV05 (DJ7-S3): how a sealed readback shows its JSON. `native`: the fact's own decoded JSON body. `embedded`: a
  * complete `text/html` page whose unique-key embedded JSON documents (`storeJsonOf`: `<script>` bodies outside
- * `<template>` and decoded attribute values, keyed `#<n>`; a sole document unwrapped) decode, with the page's complete
- * sealed text (`rawText`).
+ * `<template>` and decoded attribute values, keyed `#<n>`; a sole document unwrapped) decode. An embedded reading only
+ * locates the readback field; it never binds the marker to the probed record (`markerReadbackOutcome`).
  * `unbound`: anything else (no embedded document, an ambiguous or over-ceiling document, a non-HTML, cut, lossy or
  * unsealed body), which binds no record.
  */
 export type MarkerReading =
   | { readonly kind: 'native'; readonly json: unknown }
-  | { readonly kind: 'embedded'; readonly json: unknown; readonly rawText: string }
+  | { readonly kind: 'embedded'; readonly json: unknown }
   | { readonly kind: 'unbound' }
 
 const UNBOUND: MarkerReading = Object.freeze({ kind: 'unbound' })
@@ -103,23 +102,16 @@ export function markerReading(cv: FactCustodyView, f: FactExchange): MarkerReadi
   if (store.kind !== 'json') return UNBOUND
   // A page embedding ONE document reads as that document (a JSON body would), never behind the `#0` envelope.
   const docs = Object.entries(store.json as Record<string, unknown>)
-  const json = docs.length === 1 ? docs[0]![1] : store.json
-  return { kind: 'embedded', json, rawText }
-}
-
-/** Non-overlapping occurrences of the non-empty `needle` in `text`. */
-function occurrences(text: string, needle: string): number {
-  let n = 0
-  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) n++
-  return n
+  return { kind: 'embedded', json: docs.length === 1 ? docs[0]![1] : store.json }
 }
 
 /**
- * Classify the marker readback of `field` / `marker` over the `before` / `after` readings (see above). A native pair
- * keeps its JSON outcome. An embedded pair is `observed` only when `field` carries the marker in the after-page's
- * embedded JSON and not the before-page's, the before-page text never spells it, and the after-page spells it exactly
- * once both raw and character-reference decoded (an echo beside the record, a flash or sticky form, is a second
- * occurrence); every other embedded case, a mixed codec pair or an unbound side is `markup_unbound`, never a refutation.
+ * Classify the marker readback of `field` / `marker` over the `before` / `after` readings (see above). Only a native
+ * pair is judged. R3-05 (`kernel-r305-dj7-s3-html-json-0690627f2884-p0-cc9f7c284c`): an embedded pair is
+ * `markup_unbound` whatever its JSON shows. Nothing on the wire proves an embedded document is the page's resource
+ * rather than a component beside it: a last-submission notice whose data attribute holds the target id and the
+ * refused value is shaped like the record and can be the page's sole document, spelling the marker once, while the
+ * record renders the committed value in markup. A mixed codec pair or an unbound side is `markup_unbound` too.
  */
 export function markerReadbackOutcome(
   before: MarkerReading,
@@ -127,18 +119,9 @@ export function markerReadbackOutcome(
   field: string,
   marker: string,
 ): MarkerReadbackOutcome {
-  if (before.kind === 'native' && after.kind === 'native')
-    return hasFieldWithMarker(after.json, field, marker) &&
-      !hasFieldWithMarker(before.json, field, marker)
-      ? 'observed'
-      : 'json_marker_absent'
-  if (before.kind !== 'embedded' || after.kind !== 'embedded' || !marker) return 'markup_unbound'
+  if (before.kind !== 'native' || after.kind !== 'native') return 'markup_unbound'
   return hasFieldWithMarker(after.json, field, marker) &&
-    !hasFieldWithMarker(before.json, field, marker) &&
-    !decodeHtmlWireCharRefs(before.rawText).includes(marker) &&
-    !before.rawText.includes(marker) &&
-    occurrences(after.rawText, marker) === 1 &&
-    occurrences(decodeHtmlWireCharRefs(after.rawText), marker) === 1
+    !hasFieldWithMarker(before.json, field, marker)
     ? 'observed'
-    : 'markup_unbound'
+    : 'json_marker_absent'
 }

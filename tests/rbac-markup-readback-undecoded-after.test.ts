@@ -3,8 +3,8 @@
  * while the before-read decoded is `markup_unbound` (inconclusive), never `json_marker_absent` (a refutation). The
  * kernel never read the after state, so it cannot count it as counter-evidence that the write did not commit.
  * DJ7-S3 (`MarkerReading`): the outcome is judged only over one codec on both sides, so an unbound before-read beside a
- * native after-read is `markup_unbound` too (never observed, never refuted), and a mixed native / embedded pair binds
- * nothing.
+ * native after-read is `markup_unbound` too (never observed, never refuted), and a mixed native / embedded or embedded
+ * pair binds nothing.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -39,11 +39,10 @@ test('an undecoded before-read beside a decoded after-read is markup_unbound (on
   )
 })
 
-test('a mixed native / embedded pair binds nothing, whichever side carries the marker', () => {
+test('a mixed native / embedded or an embedded pair binds nothing, whichever side carries the marker', () => {
   const page = (json: unknown): MarkerReading => ({
     kind: 'embedded',
     json: { '#0': json },
-    rawText: `<script type="application/json">${JSON.stringify(json)}</script>`,
   })
   assert.equal(
     markerReadbackOutcome(native({ title: 'old' }), page({ title: MARKER }), 'title', MARKER),
@@ -57,8 +56,10 @@ test('a mixed native / embedded pair binds nothing, whichever side carries the m
     markerReadbackOutcome(page({ title: 'old' }), page({ title: 'old' }), 'title', MARKER),
     'markup_unbound',
   )
+  // R3-05 (kernel-r305-dj7-s3-html-json-0690627f2884-p0-cc9f7c284c): an embedded document is never shown to be the
+  // page's record (a last-submission notice is shaped like one), so even an in-place overwrite binds nothing.
   assert.equal(
     markerReadbackOutcome(page({ title: 'old' }), page({ title: MARKER }), 'title', MARKER),
-    'observed',
+    'markup_unbound',
   )
 })
