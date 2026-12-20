@@ -167,8 +167,13 @@ function bind(r: Round, carrier: KeyAddressCarrier): SlotBinding {
   const s = sealRound(r)
   const [create, probe] = [s.arms[0]!, s.arms[PROBE]!]
   const entity = handleOf(r.bHandle)
-  return bindsBodyKeyedHandleAtSlot(s.p, create, probe, entity, s.control(carrier), arm =>
-    bindsServerMintedHandleAtSlot(s.p, create, arm, entity).ok,
+  return bindsBodyKeyedHandleAtSlot(
+    s.p,
+    create,
+    probe,
+    entity,
+    s.control(carrier),
+    arm => bindsServerMintedHandleAtSlot(s.p, create, arm, entity).ok,
   )
 }
 
@@ -414,7 +419,10 @@ describe('bindsBodyKeyedHandleAtSlot: sealed differential key control', () => {
   })
 
   test('negative control: principal_b reads of another record never witness isolation (body_address_control_unwitnessed)', () => {
-    rejects(bind({ ...JSON_ROUND, ownerReadsOther: true }, JSON_ITEMS), 'body_address_control_unwitnessed')
+    rejects(
+      bind({ ...JSON_ROUND, ownerReadsOther: true }, JSON_ITEMS),
+      'body_address_control_unwitnessed',
+    )
   })
 
   test('negative controls: a control that swaps more than the one key or claims another carrier fails closed', () => {
