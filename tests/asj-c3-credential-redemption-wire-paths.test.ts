@@ -56,9 +56,9 @@ function recorded(over: Partial<RecordedProveExchange>): RecordedProveExchange {
 }
 
 const leakOf = (items: readonly Record<string, string>[]) =>
-  recorded({ exchangeId: 'leak', path: '/clients', responseJson: { items } })
+  recorded({ exchangeId: 'leak', path: '/clients', responseBody: JSON.stringify({ items }) })
 const redeemOf = (form: string, minted: unknown = { access_token: MINTED }) =>
-  recorded({ exchangeId: 'redeem', requestBody: form, responseJson: minted })
+  recorded({ exchangeId: 'redeem', requestBody: form, responseBody: JSON.stringify(minted) })
 const probeArm = (bearer: string): ProtocolReadArm =>
   ({
     exchangeId: 'probe',
@@ -97,7 +97,10 @@ function invariant(
   minted?: unknown,
 ) {
   const expected = JSON.stringify(derive(items, form, declared, minted))
-  for (const reordered of [[...items].reverse(), items.map(i => Object.fromEntries(Object.entries(i).reverse()))])
+  for (const reordered of [
+    [...items].reverse(),
+    items.map(i => Object.fromEntries(Object.entries(i).reverse())),
+  ])
     assert.equal(JSON.stringify(derive(reordered, form, declared, minted)), expected)
   return derive(items, form, declared, minted)
 }
@@ -124,11 +127,23 @@ describe('ASJ-C3 credential_redemption wire-derived leaf paths (pure)', () => {
 
   it('pin cr_secret_leaf_unleaked: a redemption naming no leaked value refuses (no_wire_candidate)', () => {
     const r = invariant(ITEMS, 'client_id=app%3Aowner&client_secret=guessed-value-000000')
-    assert.equal(r.kind === 'refused' && `${r.param}:${r.refusal}`, 'secretLeafPath:no_wire_candidate')
+    assert.equal(
+      r.kind === 'refused' && `${r.param}:${r.refusal}`,
+      'secretLeafPath:no_wire_candidate',
+    )
   })
 
   it('pin cr_secret_leaf_repeated_key: a form with a repeated key has no single reading (no candidate)', () => {
     const r = invariant(ITEMS, `client_secret=${LEAKED}&client_secret=${OWN}`)
+    assert.equal(
+      r.kind === 'refused' && `${r.param}:${r.refusal}`,
+      'secretLeafPath:no_wire_candidate',
+    )
+  })
+
+  it('pin cr_secret_leaf_repeated_json_key: a JSON redemption with a repeated key yields no candidate', () => {
+    const body = `{"client_secret":"${LEAKED}","client_secret":"${OWN}"}`
+    const r = invariant(ITEMS, body)
     assert.equal(r.kind === 'refused' && `${r.param}:${r.refusal}`, 'secretLeafPath:no_wire_candidate')
   })
 
@@ -141,8 +156,16 @@ describe('ASJ-C3 credential_redemption wire-derived leaf paths (pure)', () => {
   })
 
   it('pin cr_credential_leaf_unpresented: a probe presenting no minted value refuses (no_wire_candidate)', () => {
-    const r = invariant(ITEMS, `client_secret=${LEAKED}`, {}, { access_token: 'at-other-00000000000' })
-    assert.equal(r.kind === 'refused' && `${r.param}:${r.refusal}`, 'credentialPath:no_wire_candidate')
+    const r = invariant(
+      ITEMS,
+      `client_secret=${LEAKED}`,
+      {},
+      { access_token: 'at-other-00000000000' },
+    )
+    assert.equal(
+      r.kind === 'refused' && `${r.param}:${r.refusal}`,
+      'credentialPath:no_wire_candidate',
+    )
   })
 
   it('a declared leaf path passes through unchanged (the kernel re-reads and judges it)', () => {

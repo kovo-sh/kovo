@@ -10,10 +10,13 @@
  * Only string leaves of at least the kernel's `MIN_REDEEMED_SECRET_CHARS` take part (a shorter value is no secret the
  * kernel would accept). A declared param (`kovo.bind({ params })` / `--args`) names the leaf itself and is passed
  * through unchanged (the script's ID resolution; the kernel re-reads it and judges); an absent one is derived. Zero or
- * several candidate leaves refuse with the candidates named (fail closed, never "the first match wins"); a request
- * plane with a repeated key has no single reading and yields no candidate. The kernel still judges every leaf.
+ * several candidate leaves refuse with the candidates named (fail closed, never "the first match wins"). Leaves are
+ * read off the raw wire bodies: a JSON or form body with a repeated key has no single reading and yields no candidate.
+ * The kernel still judges every leaf.
  */
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
+import { hasDuplicateJsonKey } from '../../core/ports/recorded-exchange.ts'
+import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { requestCarries } from '../../kernel/oracles/protocol-state-helpers.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
 import { MIN_REDEEMED_SECRET_CHARS } from '../../kernel/oracles/protocol-state-reauth.ts'
@@ -69,11 +72,17 @@ function stringLeaves(root: unknown): Leaf[] {
   return out
 }
 
-/** The redeem request's decoded plane: its JSON body, else its unique form body (a repeated key has no reading). */
+/** The string leaves of a raw JSON wire body; a repeated key has no single reading and yields none. */
+function jsonBodyLeaves(raw: string): Leaf[] {
+  if (hasDuplicateJsonKey(raw)) return []
+  return stringLeaves(safeJsonParse<unknown>(raw, undefined))
+}
+
+/** The redeem request's raw wire body: its JSON reading, else its unique form reading (a repeated key has none). */
 function requestLeaves(ex: RecordedProveExchange): Leaf[] {
-  if (ex.requestJson !== undefined) return stringLeaves(ex.requestJson)
   const body = ex.requestBody ?? ''
   if (body.trim() === '') return []
+  if (safeJsonParse<unknown>(body, undefined) !== undefined) return jsonBodyLeaves(body)
   const plane = parseDecodedFormUrlEncodedPlane(body)
   if (plane.kind !== 'unique') return []
   return [...plane.values].map(([k, v]) => ({ path: [k], value: v }))
@@ -93,9 +102,9 @@ function distinctPaths(leaves: readonly Leaf[]): (readonly string[])[] {
 function redemptionPathCandidates(
   arms: Pick<RedemptionPathArms, 'leakWrite' | 'redeem' | 'probe'>,
 ): Readonly<Record<RedemptionPathParam, readonly (readonly string[])[]>> {
-  const leaked = new Set(stringLeaves(arms.leakWrite.responseJson).map(l => l.value))
+  const leaked = new Set(jsonBodyLeaves(arms.leakWrite.responseBody).map(l => l.value))
   const secrets = requestLeaves(arms.redeem).filter(l => secretSized(l) && leaked.has(l.value))
-  const minted = stringLeaves(arms.redeem.responseJson).filter(
+  const minted = jsonBodyLeaves(arms.redeem.responseBody).filter(
     l => secretSized(l) && requestCarries(arms.probe, l.value),
   )
   return { secretLeafPath: distinctPaths(secrets), credentialPath: distinctPaths(minted) }
@@ -103,39 +112,38 @@ function redemptionPathCandidates(
 
 /** Resolve both leaf paths (module doc): a declared param as-is, else the ONE wire candidate. */
 export function redemptionLeafPathsOf(arms: RedemptionPathArms): RedemptionLeafPaths {
-  const declared: Readonly<Record<RedemptionPathParam, readonly string[]>> = {
-    secretLeafPath: arms.declaredSecretLeafPath,
-    credentialPath: arms.declaredCredentialPath,
-  }
   const candidates = redemptionPathCandidates(arms)
-  const resolved: Partial<Record<RedemptionPathParam, readonly string[]>> = {}
-  for (const param of ['secretLeafPath', 'credentialPath'] as const) {
-    if (declared[param].length > 0) {
-      resolved[param] = declared[param]
-      continue
-    }
-    const found = candidates[param]
-    if (found.length !== 1) {
-      const refusal = found.length === 0 ? 'no_wire_candidate' : 'ambiguous_wire_candidates'
-      return { kind: 'refused', param, refusal, candidates: found }
-    }
-    resolved[param] = found[0]!
-  }
-  return {
-    kind: 'resolved',
-    secretLeafPath: resolved.secretLeafPath!,
-    credentialPath: resolved.credentialPath!,
-  }
+  const secret = resolvePath('secretLeafPath', arms.declaredSecretLeafPath, candidates.secretLeafPath)
+  if (secret.kind === 'refused') return secret
+  const credential = resolvePath(
+    'credentialPath',
+    arms.declaredCredentialPath,
+    candidates.credentialPath,
+  )
+  if (credential.kind === 'refused') return credential
+  return { kind: 'resolved', secretLeafPath: secret.path, credentialPath: credential.path }
+}
+
+/** One param: declared as-is, else its ONE wire candidate, else refused with the candidates named. */
+function resolvePath(
+  param: RedemptionPathParam,
+  declared: readonly string[],
+  found: readonly (readonly string[])[],
+):
+  | { readonly kind: 'path'; readonly path: readonly string[] }
+  | Extract<RedemptionLeafPaths, { kind: 'refused' }> {
+  if (declared.length > 0) return { kind: 'path', path: declared }
+  if (found.length === 1) return { kind: 'path', path: found[0]! }
+  const refusal = found.length === 0 ? 'no_wire_candidate' : 'ambiguous_wire_candidates'
+  return { kind: 'refused', param, refusal, candidates: found }
 }
 
 /** The settlement hint of a refused derivation (leaf paths only, never values). */
-export function redemptionPathGap(
-  r: Extract<RedemptionLeafPaths, { kind: 'refused' }>,
-): string {
+export function redemptionPathGap(r: Extract<RedemptionLeafPaths, { kind: 'refused' }>): string {
   const source =
     r.param === 'secretLeafPath'
       ? 'redeem request leaf whose value the leakWrite response served'
-      : "redeem response leaf whose value the probe request presents"
+      : 'redeem response leaf whose value the probe request presents'
   const listed = r.candidates.map(p => `/${p.join('/')}`).join(', ')
   return r.refusal === 'no_wire_candidate'
     ? `credential_redemption ${r.param}: no ${source} (>= ${MIN_REDEEMED_SECRET_CHARS} chars) is on the wire; ` +

@@ -161,12 +161,7 @@ export function shapeSessionLifecycle(
         const gap = redemptionPathGap(paths)
         return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
       }
-      const leaf = sealRedeemedTokenLeafPath(
-        round.custody,
-        leakWrite,
-        chain,
-        paths.secretLeafPath,
-      )
+      const leaf = sealRedeemedTokenLeafPath(round.custody, leakWrite, chain, paths.secretLeafPath)
       if (leaf.kind === 'unsealed') {
         const gap = unsealedRedemptionGap(leaf)
         return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
