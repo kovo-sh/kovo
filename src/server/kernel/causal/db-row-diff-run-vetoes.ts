@@ -25,7 +25,11 @@ import {
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { BROKER_OWNED_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
-import { bodyText, isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
+import {
+  bodyText,
+  isCleanClientRejection,
+  poisons,
+} from './adapters/authz-causal-bridge-helpers.ts'
 import { exchangeValuePlanes, type WirePlaneValue } from './wire-value-planes.ts'
 
 export const norm = (s: string): string => s.trim().toLowerCase()

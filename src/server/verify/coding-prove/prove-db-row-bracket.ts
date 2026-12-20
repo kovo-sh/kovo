@@ -450,7 +450,12 @@ export async function armDbRowDiffRequest(
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return { kind: 'unarmed', reason: `tenancy_${tenancy.reason}` }
   const roundLedger = roundFactExchanges(core, state)
-  const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger, priorRunPersonasOf(core))
+  const run = proveCausalRunLedger(
+    core.evidence,
+    state.exchanges,
+    roundLedger,
+    priorRunPersonasOf(core),
+  )
   if (run.kind === 'round_unstamped')
     return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
   // The round's own hops on its host ticks (the one counter the bracket's snapshot spans share), stamped with their

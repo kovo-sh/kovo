@@ -382,15 +382,17 @@ describe('prior-run projection carries the broker custody plane (unfiltered)', (
       { kind: 'recorded', factLog, recordedIds: new Set(['round']) },
       [roundEx],
       [{ exchangeId: 'round', seq: round.seq, method: 'GET' }],
+      { personaInfoOf: p => ({ tenant: `tenant_${p}`, role: 'member' }), onCounter: () => undefined },
     )
     assert.equal(run.kind, 'run_window')
     if (run.kind !== 'run_window') return
+    // c60-f2d4b85f59: each prior input carries the host-resolved tenant / role of the persona it rode (none when anon).
     assert.deepEqual(
-      run.priorRunExchanges.map(x => [x.exchangeId, x.wireAuthCustody?.kind]),
+      run.priorRunExchanges.map(x => [x.exchangeId, x.wireAuthCustody?.kind, x.tenant, x.role]),
       [
-        ['a1', 'projected'],
-        ['b1', 'projected'],
-        ['anon', 'projected'],
+        ['a1', 'projected', 'tenant_alice', 'member'],
+        ['b1', 'projected', 'tenant_bob', 'member'],
+        ['anon', 'projected', null, null],
       ],
     )
     assert.deepEqual(run.priorRunExchanges[0]?.attestedAuthHeaders, ['authorization'])

@@ -1190,7 +1190,10 @@ describe('DJ-DBDIFF S6-r2: byte-exact re-probe and the tenantless prior-run hop'
   })
 
   test('clean twin: a byte-equal body with a differing shaping request header is no re-probe', () => {
-    const smuggled = settle({ ...flipped, prior: [withHeaders(probe, { 'x-join-group': 'member' })] })
+    const smuggled = settle({
+      ...flipped,
+      prior: [withHeaders(probe, { 'x-join-group': 'member' })],
+    })
     priorWriteVeto(smuggled)
     const negotiated = settle({ ...flipped, prior: [withHeaders(probe, { accept: 'text/csv' })] })
     priorWriteVeto(negotiated)
@@ -1203,7 +1206,10 @@ describe('DJ-DBDIFF S6-r2: byte-exact re-probe and the tenantless prior-run hop'
 
   test('clean twin: a credentialed prior-run hop with no attested tenant fails closed', () => {
     const stranger: Who = { persona: 'stranger', tenant: 'tenant-x' }
-    const write: Raw = { ...wire(stranger, 'POST', '/api/relations/join', 200, { kind: 'member' }), tenant: null }
+    const write: Raw = {
+      ...wire(stranger, 'POST', '/api/relations/join', 200, { kind: 'member' }),
+      tenant: null,
+    }
     const wrote = settle({ ...flipped, prior: [write] })
     assert.equal(wrote.confirmed, false)
     assert.equal(miss(wrote).reason, 'db_row_diff_victim_wire_write')
@@ -1214,7 +1220,10 @@ describe('DJ-DBDIFF S6-r2: byte-exact re-probe and the tenantless prior-run hop'
     // A credential-free hop (no actor, no tenant) stays skipped; an attested third tenant's own read is no reach.
     const anon = settle({ ...flipped, prior: [wire(null, 'POST', '/api/relations/join', 200, {})] })
     assert.equal(anon.confirmed, true)
-    assert.equal(settle({ ...flipped, prior: [wire(stranger, 'GET', TARGET, 200)] }).confirmed, true)
+    assert.equal(
+      settle({ ...flipped, prior: [wire(stranger, 'GET', TARGET, 200)] }).confirmed,
+      true,
+    )
   })
 })
 

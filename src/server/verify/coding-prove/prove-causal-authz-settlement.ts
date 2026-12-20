@@ -466,7 +466,12 @@ export async function armCausalTenancyDelta(
   if (controls.kind === 'unarmed') return unarmed(controls.reason)
   const { anon, outsider, refused } = controls
   const roundLedger = roundFactExchanges(core, state)
-  const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger, priorRunPersonasOf(core))
+  const run = proveCausalRunLedger(
+    core.evidence,
+    state.exchanges,
+    roundLedger,
+    priorRunPersonasOf(core),
+  )
   if (run.kind === 'round_unstamped') return unarmed('run_ledger_round_unstamped')
   const ledger = run.kind === 'run_window' ? run.ledger : roundLedger
   const actorTenant = personaInfoOf(core, actor).tenant
