@@ -106,6 +106,7 @@ import {
   namesProbe,
   leafNamesProbe,
   ROUND_REQUEST,
+  addressedProbe,
   originEntityCustody,
   roleWithheldMiss,
   anonMutationMiss,
@@ -464,7 +465,9 @@ function typedStateStage(
         : evaluateObligationTree(ROUND_WRITE_IS_PROBE, p.view, actorArms)
     if (!actor.ok) return fail('causal_effect_unwitnessed', actor)
   }
-  const addressed = effect.rounds.flatMap(r => [r.write, r.baseline, r.readback])
+  const write = (arm: CustodyArm) =>
+    arm.fact.exchangeId === probeId ? addressedProbe(arm, effect.bodyKeyControl) : arm
+  const addressed = effect.rounds.flatMap(r => [write(r.write), r.baseline, r.readback])
   const custody = originEntityCustody(
     p,
     effect.create,

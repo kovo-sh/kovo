@@ -6,8 +6,8 @@
  *  - `body_key`: the key is a map KEY of the body (`products[<pk>][col]`, `{"products":{"<pk>":{...}}}`), never a body
  *    value leaf (a value is a link: `{"product_id":"<pk>"}` addresses nothing). The key is the request's one
  *    high-entropy key (no second high-entropy key slot or incidental key, a batch), it appears nowhere else in the
- *    request target or body (under the fold), and every other high-entropy value leaf is a value the addressed key's
- *    own direct child cells carry (`products[<pk>][<col>]`, `/products/<pk>/<col>`): the write names one object.
+ *    request target or body (under the fold), and every other high-entropy query / body value leaf is a value the
+ *    addressed key's own direct child cells carry (a high-entropy path segment is the parent route; F1) (`products[<pk>][<col>]`, `/products/<pk>/<col>`): the write names one object.
  * Small decimal keys never address (`isValidBaselineObjectId`).
  */
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
@@ -149,10 +149,12 @@ export function probeAddressSlot(values: ProbeRequestValues, pk: string): ProbeA
   const others = [...keys.slots.filter(s => s !== match.slot).map(s => s.exact), ...keys.incidental]
   if (others.some(k => isValidBaselineObjectId(k) || foldedId(k).includes(folded))) return null
   const cells = new Set(childKeys.flatMap(c => [...keyedCellValues(values, carrier, pk, c)]))
-  for (const v of [...values.target, ...values.carried]) {
+  for (const v of [...values.target, ...values.carried])
     if (foldedId(v).includes(folded)) return null
-    if (isValidBaselineObjectId(v) && !cells.has(v)) return null
-  }
+  // DJ-BHW F1: a high-entropy PATH segment is the parent route the keyed body writes under (`/containers/<id>`), so
+  // single-object uniqueness spans the query and body planes only; the stage still vetoes a path naming another
+  // target-table row (`targetAmbiguous`).
+  for (const v of values.carried) if (isValidBaselineObjectId(v) && !cells.has(v)) return null
   return Object.freeze({ kind: 'body_key', carrier, childKeys })
 }
 

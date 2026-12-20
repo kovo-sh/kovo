@@ -213,8 +213,11 @@ export function bodySwapCapability(
   if (!line || !wholeBody(p, probe, 'request') || !wholeBody(p, self, 'request')) return false
   const [probeRaw, selfRaw] = [rawBody(p, probe, 'request'), rawBody(p, self, 'request')]
   if (probeRaw === null || selfRaw === null || probeRaw === '' || selfRaw === '') return false
-  if (!probeRaw.includes(targetPk) || selfRaw !== probeRaw.replaceAll(targetPk, peerPk))
-    return false
+  // Exact occurrence parity: every raw spelling of `targetPk` swapped one-for-one (no escaped or partial spelling of
+  // either id rides beside it, and the probe never already spells `peerPk`).
+  const spellings = probeRaw.split(targetPk).length
+  if (spellings < 2 || selfRaw.split(peerPk).length !== spellings) return false
+  if (selfRaw !== probeRaw.replaceAll(targetPk, peerPk)) return false
   const tokens = presented(p, self)
   return (
     selfRaw !== probeRaw &&

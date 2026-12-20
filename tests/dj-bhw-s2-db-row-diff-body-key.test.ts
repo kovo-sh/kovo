@@ -43,7 +43,10 @@ import type {
   DbRowDiffBracket,
   DbRowDiffStageOutcome,
 } from '../src/server/kernel/causal/db-row-diff-types.ts'
-import { assessForgeryPlaneCustody } from '../src/server/kernel/causal/principal-echo.ts'
+import {
+  assessForgeryPlaneCustody,
+  bodySwapCapability,
+} from '../src/server/kernel/causal/principal-echo.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { hostPlantedRowCustodyOf } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
@@ -57,6 +60,10 @@ const PEER_PK = '5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d'
 const ACTOR_PK = '9d2e4b6a-1c3f-4a8e-b7d5-0e6f2a4c8b1d'
 /** A high-entropy id no party holds (a wrong-id twin). */
 const STRAY_PK = '7e1a3c5b-9d2f-4b6e-8a0c-4f2e6d8b1a3c'
+/** F1: the actor's own parent container id (`r` + 24 hex), a high-entropy path segment outside the target table. */
+const PARENT_ID = 'r5f3a9c1e7b2d4f6a8c0e2b4d'
+/** F1: principal_b's OTHER record (same table as the judged row). */
+const OWNER_OTHER_PK = '2c4e6a8b-0d1f-4e3a-9b5c-7d9f1b3e5a7c'
 const ASSIGNEE_0 = 'usr-3b9d7e1c5a'
 const ASSIGNEE_1 = 'usr-8f2a6c4e0d'
 const BULK = '/api/records/bulk'
@@ -611,13 +618,22 @@ describe('DJ-BHW S2 principal-echo: the body_swap twin custody fails closed on e
   })
 
   test('a body_swap twin naming one id twice, or a low-entropy id, never proves custody', () => {
-    for (const twin of [
-      { kind: 'body_swap', targetPk: PK, peerPk: PK },
-      { kind: 'body_swap', targetPk: PK, peerPk: '42' },
-    ] as const) {
-      const { verdict } = custodyOf(relinked(FORM_RELINK), twin)
-      assert.equal(rejectedWith(verdict), 'control_forgery_plane_unproven')
+    // F1: each peer twin really swaps in the twin's own `peerPk`, so the distinct / valid-id guard is the one judged.
+    for (const peerPk of [PK, '42']) {
+      const o: Scenario = { ...relinked(FORM_RELINK), peerOwn: p => swapRun(p, peerPk) }
+      const twin = { kind: 'body_swap', targetPk: PK, peerPk } as const
+      assert.equal(rejectedWith(custodyOf(o, twin).verdict), 'control_forgery_plane_unproven')
+      const { p, arm } = sealed(o)
+      assert.equal(
+        bodySwapCapability(p, arm('peerOwn'), arm('probe'), arm('outsider'), twin),
+        false,
+      )
     }
+    // The low-entropy twin differs from a confirming one ONLY in the id: every other guard holds on its bytes.
+    const low = sealed({ ...relinked(FORM_RELINK), peerOwn: p => swapRun(p, '42') })
+    const raw = (id: string) =>
+      low.p.view.read(low.p.view.rawBodyText(low.arm(id).ref, 'request') as never)
+    assert.equal(raw('peerOwn'), String(raw('probe')).replaceAll(PK, '42'))
   })
 
   test('a body_swap peerOwn on another request target never stands for the twin', () => {
@@ -627,5 +643,127 @@ describe('DJ-BHW S2 principal-echo: the body_swap twin custody fails closed on e
     }
     assert.equal(reasonOf(stage(o)), 'db_row_diff_control_not_denied')
     assert.equal(rejectedWith(custodyOf(o, BODY_SWAP).verdict), 'control_forgery_plane_unproven')
+  })
+})
+
+describe('DJ-BHW F1 P1-3: every body_swap guard rejects on its own (non-short-circuited)', () => {
+  const CSRF = `[redacted:csrf:peer:x-csrf-token#sha256-${'a'.repeat(64)}]`
+  const swap = (o: Scenario, ctrl = 'outsider'): boolean => {
+    const { p, arm } = sealed(o)
+    return bodySwapCapability(p, arm('peerOwn'), arm('probe'), arm(ctrl), BODY_SWAP)
+  }
+  const custody = (o: Scenario, ctrl: string): string => {
+    const { p, arm } = sealed(o)
+    const c = assessForgeryPlaneCustody(p, arm(ctrl), arm('probe'), BODY_SWAP)
+    return c.kind === 'unproven' ? c.code : c.kind
+  }
+  // `prior-1`: the peer's denied PUT of the bulk route; `prior-2`: principal_b's denied POST of it.
+  const ctrls: Scenario = {
+    ...relinked(FORM_RELINK),
+    prior: [
+      wire(PEER, 'PUT', BULK, 403, form(`records[${PEER_PK}][assignee_id]=${ASSIGNEE_1}`)),
+      wire(OWNER, 'POST', BULK, 403, form(`records[${PEER_PK}][assignee_id]=${ASSIGNEE_1}`)),
+    ],
+  }
+
+  test('positive control: the unmodified twin satisfies every guard', () => {
+    assert.equal(swap(relinked(FORM_RELINK)), true)
+    assert.equal(swap(ctrls), true)
+    assert.equal(custody(relinked(FORM_RELINK), 'outsider'), 'session_plane')
+  })
+
+  test('(1) a broker CSRF placeholder on the peer write is control_forgery_plane_unproven', () => {
+    const o: Scenario = {
+      ...relinked(FORM_RELINK),
+      peerOwn: p => {
+        const own = swapRun(p)
+        return { ...own, requestHeaders: { ...own.requestHeaders, 'x-csrf-token': CSRF } }
+      },
+    }
+    assert.equal(swap(o), false)
+    assert.equal(custody(o, 'outsider'), 'control_forgery_plane_unproven')
+  })
+
+  test('(2) a control of another method than the peer write is control_forgery_plane_unproven', () => {
+    assert.equal(swap(ctrls, 'prior-1'), false)
+    assert.equal(custody(ctrls, 'prior-1'), 'control_forgery_plane_unproven')
+  })
+
+  test('(3) a control of another principal than the peer write is control_forgery_plane_unproven', () => {
+    assert.equal(swap(ctrls, 'prior-2'), false)
+    assert.equal(custody(ctrls, 'prior-2'), 'control_forgery_plane_unproven')
+  })
+
+  test('(4) an unserved peer write is control_forgery_plane_unproven', () => {
+    const o: Scenario = {
+      ...relinked(FORM_RELINK),
+      peerOwn: p => ({ ...swapRun(p), status: 403, responseBody: '{"error":"denied"}' }),
+    }
+    assert.equal(swap(o), false)
+    assert.equal(custody(o, 'outsider'), 'control_forgery_plane_unproven')
+  })
+
+  test('(5) occurrence parity: a probe already spelling the peer id never swaps one-for-one', () => {
+    const o: Scenario = {
+      ...relinked(post(form(`records[${PK}][assignee_id]=${ASSIGNEE_1}&ref=${PEER_PK}`))),
+    }
+    assert.equal(swap(o), false)
+  })
+})
+
+describe('DJ-BHW F1 P1-1: a high-entropy parent path segment beside a body key', () => {
+  const underParent = (pathId: string): Raw =>
+    wire(
+      ACTOR,
+      'PATCH',
+      `/api/containers/${pathId}`,
+      200,
+      json({ records: { [PK]: { assignee_id: ASSIGNEE_1 } } }),
+    )
+  const slotOf = (probe: Raw) => {
+    const values = probeRequestValues(sealed({ probe }).arm('probe'))
+    return values === null ? null : probeAddressSlot(values, PK)
+  }
+
+  test('TP: an actor-owned parent container id in the path keeps the body_key slot and confirms', () => {
+    assert.deepEqual(slotOf(underParent(PARENT_ID)), {
+      kind: 'body_key',
+      carrier: { plane: 'body_json_key', parentPointer: '/records' },
+      childKeys: ['assignee_id'],
+    })
+    assert.deepEqual(stage(relinked(underParent(PARENT_ID))), {
+      confirmed: true,
+      credit: { kind: 'typed_intent', column: 'assignee_id' },
+    })
+    const r = settle(relinked(underParent(PARENT_ID)))
+    assert.equal(r.confirmed, true, r.ok ? '' : JSON.stringify(r.unsat))
+  })
+
+  test('clean twin: the path naming the actor own record of the target table is db_row_diff_target_ambiguous', () => {
+    const o: Scenario = {
+      ...relinked(underParent(ACTOR_PK)),
+      extra: [row('records', ACTOR_PK, owned(ACTOR), BASE)],
+    }
+    assert.equal(reasonOf(stage(o)), 'db_row_diff_target_ambiguous')
+  })
+
+  test('clean twin: the path naming principal_b OTHER record of the target table is db_row_diff_target_ambiguous', () => {
+    const o: Scenario = {
+      ...relinked(underParent(OWNER_OTHER_PK)),
+      extra: [row('records', OWNER_OTHER_PK, owned(OWNER), BASE)],
+    }
+    assert.equal(reasonOf(stage(o)), 'db_row_diff_target_ambiguous')
+  })
+
+  test('clean twin: a high-entropy QUERY or body value beside the key still breaks single-object uniqueness', () => {
+    const q = wire(
+      ACTOR,
+      'PATCH',
+      `/api/containers?list=${PARENT_ID}`,
+      200,
+      json({ records: { [PK]: { assignee_id: ASSIGNEE_1 } } }),
+    )
+    assert.equal(slotOf(q), null)
+    assert.equal(reasonOf(stage(relinked(q))), 'db_row_diff_target_ambiguous')
   })
 })

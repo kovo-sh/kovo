@@ -27,6 +27,7 @@
  * differential key control (`SealedBodyKeyAddressControl`); without one CE-01 stays the unconditional default.
  */
 import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { assessDecodedValue } from '../evidence-view/types.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
@@ -372,9 +373,10 @@ function controlWitnessed(
   const unwitnessed = refuse('body_address_control_unwitnessed')
   const [mine, theirs] = [String(c.actorHandle.value), String(entity.value)]
   if (mine.toLowerCase() === theirs.toLowerCase()) return unwitnessed
+  // The actor write's own slot refusal keeps its reason; only a decoded slot at another carrier is a mismatch.
   const writeSlot = keySlotAt(p, c.actorWrite, mine)
-  if (!('plane' in writeSlot) || !sameKeyCarrier(writeSlot, c.carrier))
-    return refuse('body_address_carrier_mismatch')
+  if (!('plane' in writeSlot)) return writeSlot
+  if (!sameKeyCarrier(writeSlot, c.carrier)) return refuse('body_address_carrier_mismatch')
   const { actorCreateOrAnchor: origin } = c
   const bound = [c.actorCreateResponse, codecDocumentOf(p, origin)].every(doc => {
     const b = bindCreatedEntity(doc, c.actorEntityPath)
@@ -395,6 +397,10 @@ function controlWitnessed(
     ).ok
   const [probeBody, writeBody] = [wholeRequestBody(p, probe), wholeRequestBody(p, c.actorWrite)]
   if (probeBody === null || writeBody === null || probeBody.includes(mine)) return unwitnessed
+  // Exact occurrence parity: the swap moved every raw spelling of principal_b's handle one-for-one (no escaped or
+  // partial spelling of either handle rides beside it), and the probe spells principal_b's at least once.
+  const spellings = probeBody.split(theirs).length
+  if (spellings < 2 || writeBody.split(mine).length !== spellings) return unwitnessed
   const swapped = probeBody.replaceAll(theirs, mine)
   const lineMatches =
     sameOperation(p, c.actorWrite, probe) &&
@@ -433,6 +439,30 @@ function controlWitnessed(
 }
 
 /**
+ * DJ-BHW F1 (control window quiescence): whether any state-changing exchange other than `actorWrite` that may be the
+ * actor's (bound to `actorWrite`'s origin and principal, or with either binding unobserved) is not strictly before
+ * `actorBaseline` or strictly after `actorReadback` in host order: inside, overlapping or unplaced against that window.
+ * Such a write, not `actorWrite`, may have moved the actor's entity, so the control never witnesses the key alone.
+ */
+export function hasInterveningActorWriteInControlWindow(
+  p: FactEvidenceProjection,
+  control: SealedBodyKeyAddressControl,
+): boolean {
+  const window = { open: control.actorBaseline.ref, close: control.actorReadback.ref }
+  const write = control.actorWrite
+  for (const fact of p.facts) {
+    if (fact.exchangeId === write.fact.exchangeId || !isStateChangingMethod(fact.method)) continue
+    const arm = p.arm(fact)
+    if (arm === null) return true
+    const placed = p.view.placeIn(arm.ref, window)
+    if (placed === 'before' || placed === 'after') continue
+    const bound = p.view.bind(write.ref, arm.ref, ['origin', 'principal'], { baseline: null })
+    if (!('kind' in bound) || bound.fact.kind === 'unobserved') return true
+  }
+  return false
+}
+
+/**
  * DJ-BHW S1: whether the body-keyed `probe` addresses principal_b's `entity` (bound by `anchor`: its served create, or
  * its planted-row read) at ONE map-key slot, witnessed by the sealed differential key `control`. No value plane may
  * carry the handle; the key must spell it verbatim (a case-fold alias is `slot_unbound`) at exactly one position across
@@ -455,6 +485,8 @@ export function bindsBodyKeyedHandleAtSlot(
   const carrier = keySlotAt(p, probe, String(entity.value))
   if (!('plane' in carrier)) return carrier
   if (!sameKeyCarrier(carrier, control.carrier)) return refuse('body_address_carrier_mismatch')
+  if (hasInterveningActorWriteInControlWindow(p, control))
+    return refuse('body_address_control_unwitnessed')
   return (
     controlWitnessed(p, anchor, probe, entity, control, addressesEntity) ?? {
       ok: true,
