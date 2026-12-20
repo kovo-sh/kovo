@@ -13,12 +13,19 @@
  * Fail closed to a full-repo scan (no check is skipped) when the changed set cannot be listed, or when it touches any
  * script (`scripts/**`, which holds every check, baseline and ledger), any `.json` (baselines, tsconfig, lockfiles),
  * any `path-moves*` ledger, or any `tsconfig*`. The merged-tree gate never uses this mode: it stays full-repo.
+ *
+ * Declared input scope ({@link scopedSkipVerdict}, gate + pre-enqueue + worker runs): a check that spawns whole-engine
+ * children (`check-test-signal`) declares its module roots plus the data prefixes its import closure cannot see. When
+ * no changed path since the merge-base falls in that closure or under those prefixes, main's gated verdict stands and
+ * the check exits 0 without running. Any doubt (unlistable or empty changed set, a closure walk error) runs it.
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { basename, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { foldInfraVerdict, verdictExitsReading } from './merge-infra-verdict.mts'
+import { moduleClosure } from './static-check-file-cache.mts'
 
 /** Hard wall clock for each `git` call that lists the changed set (a hung git fails closed to full-repo). */
 const GIT_LIST_TIMEOUT_MS = 30_000
@@ -192,4 +199,57 @@ export function describeChangedScopePlan(plan: ChangedScopePlan, skipped: number
     ? `run-static-checks: --changed-only fell back to full-repo scan (${plan.reason})\n`
     : `run-static-checks: --changed-only narrowed: ${plan.changedSources.length} changed source file(s), ` +
         `${skipped} file-local check(s) skipped (global checks stay full-repo)\n`
+}
+
+/**
+ * A check's declared input scope: repo-relative module roots, walked to their local import closure (the code its
+ * verdict runs, child-process entry points included; a package import adds `package.json` + `package-lock.json`),
+ * plus repo-relative prefixes for the data that closure reads without importing (fixtures, ledgers). The planner itself only decides whether the check runs, so it is never part
+ * of a closure.
+ */
+export interface DeclaredInputScope {
+  readonly roots: readonly string[]
+  readonly prefixes: readonly string[]
+}
+
+export type ScopedSkipVerdict =
+  | { kind: 'skip'; changed: number; closure: number }
+  | { kind: 'run'; reason: string }
+
+/** This planner's repo-relative path (`scripts/lib/...`): stopped at inside whichever tree a scope is walked in. */
+const PLANNER_MODULE = relative(
+  resolve(fileURLToPath(import.meta.url), '../../..'),
+  fileURLToPath(import.meta.url),
+)
+const PACKAGE_PINS = ['package.json', 'package-lock.json'] as const
+
+/**
+ * `skip` only when a non-empty changed set since the merge-base of `baseRef` lies entirely outside `scope`. An empty
+ * set (HEAD is the base: no distinct gated verdict to reuse), an unlistable set or a closure walk error runs the check.
+ */
+export function scopedSkipVerdict(
+  rootDir: string,
+  baseRef: string,
+  scope: DeclaredInputScope,
+): ScopedSkipVerdict {
+  const listed = listChangedFiles(rootDir, baseRef)
+  if (!listed.ok) return { kind: 'run', reason: `changed set unavailable: ${listed.error}` }
+  if (listed.files.length === 0)
+    return { kind: 'run', reason: `no change since the merge-base of ${baseRef}` }
+  let closure: Set<string>
+  try {
+    const roots = scope.roots.map(r => resolve(rootDir, r))
+    let packages = false
+    const texts = moduleClosure(roots, new Set([resolve(rootDir, PLANNER_MODULE)]), () => {
+      packages = true
+    })
+    closure = new Set([...texts.keys()].map(a => relative(rootDir, a)))
+    // node_modules is outside the walk: the manifest and lockfile that pin it stand in for every package import.
+    if (packages) for (const f of PACKAGE_PINS) closure.add(f)
+  } catch (err) {
+    return { kind: 'run', reason: `input scope unresolved: ${(err as Error).message}` }
+  }
+  const hit = listed.files.find(f => closure.has(f) || scope.prefixes.some(p => f.startsWith(p)))
+  if (hit !== undefined) return { kind: 'run', reason: `in-scope change: ${hit}` }
+  return { kind: 'skip', changed: listed.files.length, closure: closure.size }
 }

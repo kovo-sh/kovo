@@ -78,16 +78,24 @@ function resolveLocal(fromAbs: string, spec: string): string {
   throw new Error(`static-check-file-cache: cannot resolve '${spec}' imported by ${fromAbs}`)
 }
 
-/** Local specifiers of one module; a non-literal dynamic import or a third-party package import throws. */
-function localSpecifiers(abs: string, text: string): string[] {
+/** A runtime (non-type-only) third-party package import met by the closure walk: `(spec, importer)`. */
+export type OnPackageImport = (spec: string, importerAbs: string) => void
+
+/** The rule digest's policy: `typescript-v6` is pinned by the runtime key; any other package throws. */
+const digestPackagePolicy: OnPackageImport = (spec, abs) => {
+  if (spec !== 'typescript-v6')
+    throw new Error(
+      `static-check-file-cache: ${abs} imports package '${spec}', which the rule digest cannot pin`,
+    )
+}
+
+/** Local specifiers of one module; a non-literal dynamic import throws, a package import goes to `onPackage`. */
+function localSpecifiers(abs: string, text: string, onPackage: OnPackageImport): string[] {
   const sf = ts.createSourceFile(abs, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
   const out: string[] = []
   const take = (spec: string, typeOnly: boolean): void => {
     if (spec.startsWith('.')) out.push(spec)
-    else if (!typeOnly && !spec.startsWith('node:') && spec !== 'typescript-v6')
-      throw new Error(
-        `static-check-file-cache: ${abs} imports package '${spec}', which the rule digest cannot pin`,
-      )
+    else if (!typeOnly && !spec.startsWith('node:')) onPackage(spec, abs)
   }
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
@@ -111,17 +119,32 @@ function localSpecifiers(abs: string, text: string): string[] {
   return out
 }
 
-/** sha256 over the rule module's transitive local import closure (paths relative to the entry module). */
-export function ruleModuleDigest(entryAbs: string): string {
+/**
+ * Absolute path -> text of every module in the transitive local import closure of `entriesAbs` (static imports,
+ * re-exports and string-literal dynamic imports). A module in `stopAt` is neither read nor followed. Throws on a
+ * non-literal dynamic import or an unresolvable specifier (fail closed); each runtime package import goes to
+ * `onPackage` (the digest's policy by default).
+ */
+export function moduleClosure(
+  entriesAbs: readonly string[],
+  stopAt: ReadonlySet<string> = new Set(),
+  onPackage: OnPackageImport = digestPackagePolicy,
+): Map<string, string> {
   const texts = new Map<string, string>()
-  const stack = [resolve(entryAbs)]
+  const stack = entriesAbs.map(e => resolve(e))
   while (stack.length > 0) {
     const abs = stack.pop()!
-    if (texts.has(abs)) continue
+    if (texts.has(abs) || stopAt.has(abs)) continue
     const text = readFileSync(abs, 'utf8')
     texts.set(abs, text)
-    for (const spec of localSpecifiers(abs, text)) stack.push(resolveLocal(abs, spec))
+    for (const spec of localSpecifiers(abs, text, onPackage)) stack.push(resolveLocal(abs, spec))
   }
+  return texts
+}
+
+/** sha256 over the rule module's transitive local import closure (paths relative to the entry module). */
+export function ruleModuleDigest(entryAbs: string): string {
+  const texts = moduleClosure([entryAbs])
   const h = createHash('sha256')
   const root = dirname(resolve(entryAbs))
   for (const abs of [...texts.keys()].sort())

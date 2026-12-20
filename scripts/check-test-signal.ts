@@ -12,12 +12,15 @@
  *
  * Usage:
  *   node scripts/check-test-signal.ts                 # structured JSON summary; exit 0 only when caught == total
+ *   node scripts/check-test-signal.ts --skip-unchanged-since <ref>
+ *       # exit 0 without running when nothing in TEST_SIGNAL_INPUT_SCOPE changed since the merge-base of <ref>
+ *       # (main's gated verdict stands); any doubt runs it (scripts/lib/changed-file-static-scope.mts)
  *
  * $0 LLM, loopback-only, `<15s`. Output is structured metrics only (exhibit ids, row ids, counts) — never raw bodies.
  */
 import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export interface BugMuseumFault {
@@ -99,6 +102,21 @@ export const BUG_MUSEUM_FAULTS: readonly BugMuseumFault[] = [
   },
 ]
 
+/**
+ * Every input of the canary's verdict: this module, both ledger-child entry points and each exhibit's target (walked
+ * to their import closure), plus `tests/scenarios/` for the fixtures and ledger data the closure reads without
+ * importing. Structurally a `DeclaredInputScope` (no type import: the planner stays out of this module's closure).
+ */
+export const TEST_SIGNAL_INPUT_SCOPE: { readonly roots: readonly string[]; readonly prefixes: readonly string[] } = {
+  roots: [
+    relative(REPO_ROOT, fileURLToPath(import.meta.url)),
+    relative(REPO_ROOT, RUNNER),
+    relative(REPO_ROOT, HOOK),
+    ...new Set(BUG_MUSEUM_FAULTS.map(f => f.file)),
+  ],
+  prefixes: ['tests/scenarios/'],
+}
+
 /** Run the ledger in a fresh child process (optionally with one in-memory fault) and parse its JSON line. */
 function runLedgerChild(fault: BugMuseumFault | null): Promise<LedgerChildOutput> {
   return new Promise((resolveRun, rejectRun) => {
@@ -176,14 +194,36 @@ export async function runTestSignalCanary(opts: { readonly faults?: readonly Bug
   }
 }
 
-function assertKnownArgs(argv: readonly string[]): void {
-  for (const arg of argv) {
-    if (arg !== '--json') throw new Error(`check-test-signal: unknown argument '${arg}'`)
+const SKIP_FLAG = '--skip-unchanged-since'
+
+function parseArgs(argv: readonly string[]): { skipUnchangedSince: string | null } {
+  let skipUnchangedSince: string | null = null
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!
+    if (arg === '--json') continue
+    if (arg !== SKIP_FLAG) throw new Error(`check-test-signal: unknown argument '${arg}'`)
+    const ref = argv[i + 1]?.trim()
+    if (!ref) throw new Error(`check-test-signal: ${SKIP_FLAG} requires a base ref`)
+    skipUnchangedSince = ref
+    i += 1
   }
+  return { skipUnchangedSince }
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
-  assertKnownArgs(argv)
+  const { skipUnchangedSince } = parseArgs(argv)
+  if (skipUnchangedSince !== null) {
+    const { scopedSkipVerdict } = await import('./lib/changed-file-static-scope.mts')
+    const v = scopedSkipVerdict(REPO_ROOT, skipUnchangedSince, TEST_SIGNAL_INPUT_SCOPE)
+    if (v.kind === 'skip') {
+      console.log(
+        `check-test-signal: SKIP — none of ${v.changed} changed path(s) since the merge-base of ${skipUnchangedSince} ` +
+          `touch its ${v.closure}-module closure or ${TEST_SIGNAL_INPUT_SCOPE.prefixes.join(', ')} (main's gated verdict stands)`,
+      )
+      return 0
+    }
+    console.error(`check-test-signal: RUN — ${v.reason}`)
+  }
   const summary = await runTestSignalCanary()
   console.log(JSON.stringify(summary, null, 2))
   if (!summary.ok) {
