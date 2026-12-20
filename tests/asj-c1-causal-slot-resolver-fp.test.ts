@@ -230,13 +230,15 @@ function compile(files: Record<string, string>): string[] {
     .map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
 }
 
-describe('kovo.d.ts: KovoJar.fetch, kovo.user(id), nullable form / body', () => {
+describe('kovo.d.ts: KovoJar.fetch, kovo.user(id), nullable form / form fields / body', () => {
   it('type-checks the tag-free multi-step surface under --strict', () => {
     const script = `
       export async function proof(): Promise<void> {
         const owner: KovoUser = kovo.user(kovo.personas[0]!.id)
         const jar: KovoJar = await owner.loginAs(owner)
         const sent = await jar.fetch('/x', { method: 'POST', form: null, body: null })
+        const token: string | null = kovo.args['token'] === undefined ? null : 'tok'
+        await jar.fetch('/x', { method: 'POST', form: { 'user[_token]': token, skipped: undefined } })
         const { control, probe } = await kovo.diff({
           control: () => owner.fetch('/items/1', { method: 'PATCH', json: {} }),
           probe: () => jar.fetch('/items/1', { method: 'PATCH', json: {} }),

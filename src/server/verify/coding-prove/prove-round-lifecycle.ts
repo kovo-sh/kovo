@@ -11,6 +11,7 @@
  * post-`await` script loop is terminated at the deadline, never freezing the host) and is paused while the
  * round queues behind a foreign origin quiesce hold.
  */
+import { roundProbeAnchorOf } from './prove-round-probe.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { type Context, Script } from 'node:vm'
 import { type ProveRoundClock, settleFromRealm } from './prove-realm-microtasks.ts'
@@ -280,6 +281,7 @@ export async function runAfterEachCleanup(
 
 /** The host-recorded exchange fields {@link postProbeMutationOf} reads. */
 interface ProbeOrderedExchange {
+  readonly exchangeId: string
   readonly seq: number
   readonly origin: string
   readonly method: string
@@ -290,32 +292,50 @@ interface ProbeOrderedExchange {
 
 /**
  * T2/T3 `finally`-laundering ban: the first UNTAGGED, credentialed mutating request (POST / PUT / PATCH / DELETE) the
- * script sent after its explicit `role: 'probe'` exchange AND after its last tagged evidence exchange, to the probe's
+ * script sent after its probe anchor (`roundProbeAnchorOf`: its `probe` slot, a `kovo.diff` probe included, else a
+ * tag-free settlement's adjudicated probe) AND after its last tagged or adjudicated evidence exchange, to the probe's
  * own origin and route template (the probed object or a sibling of it). Such a trailing write lands between the
  * script's recorded readback and host settlement, so settlement would read the restored state instead of the probe's
  * effect; the round fails closed (`post_probe_mutation_before_settlement`) and the restore belongs in `afterEach(fn)`,
  * which runs after settlement. Never judged (left to the paths that already own them): tagged exchanges (declared
  * evidence roles); an untagged write still inside the tagged readback window (the kernel's window-mutation veto,
  * `intervening_mutation`); and an unauthenticated-persona request (no custody to restore with: the host's anonymous
- * control / body-parity surface). A round with no explicit probe tag has no probe order to judge (`null`).
+ * control / body-parity surface). A round with no probe anchor has no probe order to judge (`null`): the host
+ * re-judges a tag-free round once its settlement adjudicated one (`adjudicatedProbeMutationRejectOf`).
  */
 export function postProbeMutationOf<E extends ProbeOrderedExchange>(
   exchanges: readonly E[],
 ): E | null {
-  const probe = exchanges.find(e => e.roleTag === 'probe')
-  if (probe === undefined) return null
+  const anchor = roundProbeAnchorOf(exchanges)
+  if (anchor.kind === 'none') return null
+  const probe = anchor.exchange
+  // An adjudicated slot is declared evidence exactly like a tagged one (the settlement bound it).
+  const evidence = (e: E): boolean =>
+    e.roleTag !== undefined || (anchor.kind === 'adjudicated' && anchor.slots.has(e.exchangeId))
   const route = normalizePathTemplate(probe.path)
   const lastTaggedSeq = exchanges.reduce(
-    (m, e) => (e.roleTag === undefined ? m : Math.max(m, e.seq)),
+    (m, e) => (evidence(e) ? Math.max(m, e.seq) : m),
     probe.seq,
   )
   for (const e of exchanges) {
-    if (e.seq <= lastTaggedSeq || e.roleTag !== undefined || !isCrudMutationMethod(e.method))
-      continue
+    if (e.seq <= lastTaggedSeq || evidence(e) || !isCrudMutationMethod(e.method)) continue
     if (isUnauthenticatedPersonaId(e.actorPersona)) continue
     if (e.origin === probe.origin && normalizePathTemplate(e.path) === route) return e
   }
   return null
+}
+
+/**
+ * The post-settlement re-judgement of {@link postProbeMutationOf} for a round whose probe only its settlement
+ * adjudicated (a tag-free round has no probe order before settlement): its trailing write, else `null` (a tagged round
+ * was already judged before settlement).
+ */
+export function adjudicatedProbeMutationOf<E extends ProbeOrderedExchange>(
+  exchanges: readonly E[],
+): E | null {
+  return roundProbeAnchorOf(exchanges).kind === 'adjudicated'
+    ? postProbeMutationOf(exchanges)
+    : null
 }
 
 const POST_PROBE_MUTATION_USAGE =

@@ -15,6 +15,8 @@
  *  - `origin`: on the origin the leaf was served from (the `leakWrite` arm's origin).
  * Anything else is a typed `unsealed` breach the settlement names as a custody gap (fail closed, never a kernel miss).
  */
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isRevocationKind, type RevocationKind } from '../../kernel/oracles/temporal-revocation.ts'
 import { assertNever } from '../../run-status.ts'
 import type { OracleModeSpec } from './oracle-spec-compile.ts'
@@ -70,8 +72,33 @@ export function roundSessionLifecycleOf(
 }
 
 /**
+ * The recorded arm that CAUSES a session-ending round's end, tag-free when the round binds no cause role: its
+ * registry-tagged cause role, else its `probe` slot's state-changing request (a `kovo.diff` `probe` phase binds it as
+ * soon as the probe resolves), else, for a temporal revocation, the round's first authenticated state-changing
+ * request sent after its first authenticated read (the tag-free revocation: a baseline read, then the write). The
+ * tag-free reading never re-enables re-auth: it only ends masking earlier, and the kernel still judges every binding.
+ */
+function sessionEndCauseOf(
+  lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>,
+  exchanges: readonly RecordedProveExchange[],
+): RecordedProveExchange | undefined {
+  const tagged = firstRoleArm(exchanges, lifecycle.contracts, causeRoleOf(lifecycle.endingRole))
+  if (tagged !== undefined) return tagged
+  const write = (e: RecordedProveExchange) =>
+    !isUnauthenticatedPersonaId(e.actorPersona) && !isReplaySafeReadMethod(e.method)
+  const probe = exchanges.find(e => e.roleTag === 'probe' && write(e))
+  if (probe !== undefined || lifecycle.endingRole !== 'revocationEvent') return probe
+  const untagged = exchanges.filter(e => e.roleTag === undefined || e.roleTag === 'beforeRead')
+  const firstRead = untagged.find(
+    r => !isUnauthenticatedPersonaId(r.actorPersona) && isReplaySafeReadMethod(r.method),
+  )
+  return firstRead === undefined ? undefined : untagged.find(w => w.seq > firstRead.seq && write(w))
+}
+
+/**
  * Auto re-auth of a session-ending round's next hop: `disabled` once the round recorded the arm that CAUSES the
- * session end (`revocationEvent`, or the `forced_session_invalidation` actor's `probe`). Every later hop is a
+ * session end ({@link sessionEndCauseOf}: `revocationEvent`, or the `forced_session_invalidation` actor's `probe`,
+ * tagged or tag-free). Every later hop is a
  * post-end verification arm (`effectAfter`, `postRevokeReplay`, `victimAfter`, ...) whose expired-session response
  * IS the evidence, so the transport must return it as-is instead of transparently re-logging the persona in and
  * retrying (a re-minted session would mask the end). Earlier arms keep normal broker re-auth, so a stale pre-round
@@ -81,8 +108,7 @@ export function sessionEndingAutoReauth(
   lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>,
   exchanges: readonly RecordedProveExchange[],
 ): { readonly kind: 'broker' } | { readonly kind: 'disabled'; readonly counter: string } {
-  const cause = firstRoleArm(exchanges, lifecycle.contracts, causeRoleOf(lifecycle.endingRole))
-  if (cause === undefined) return { kind: 'broker' }
+  if (sessionEndCauseOf(lifecycle, exchanges) === undefined) return { kind: 'broker' }
   switch (lifecycle.endingRole) {
     case 'revocationEvent':
       return { kind: 'disabled', counter: 'coding_prove.temporal_revocation.auto_reauth_disabled' }

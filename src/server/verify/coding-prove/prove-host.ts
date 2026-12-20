@@ -12,6 +12,7 @@
  * `prove-host-settlement.ts`, `prove-host-sandbox.ts` and `prove-round-runner.ts` (one isolated round + its quiet-window
  * replay).
  */
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import {
   PROVE_DRY_RUN_STAGE,
   type ProofCleanupWarning,
@@ -101,6 +102,7 @@ import { isProveSandboxMisuseCode, type ProveSandboxMisuseCode } from '../leads/
 import {
   isProveTimeoutError,
   postProbeMutationError,
+  adjudicatedProbeMutationOf,
   postProbeMutationOf,
   ProveRoundCancelledError,
   runRoundScriptWithTimeout,
@@ -199,6 +201,25 @@ function readRoundFailureInRealm(
  * a refused quiet window), else null. The failure reason is script-controlled (getters, `toString`, Proxy traps), so it is classified only by
  * {@link readRoundFailureInRealm}, after the halt: never on the host stack, and a getter it reaches cannot send.
  */
+/**
+ * T2/T3 for a tag-free round: once its settlement adjudicated the probe (`prove-round-probe.ts`), a script write to the
+ * probed route after every adjudicated slot fails the round closed exactly like the tagged pre-settlement guard.
+ */
+function adjudicatedLaunderingReject(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+  settled: RoundExecutionResult,
+): RoundExecutionResult {
+  const laundered = adjudicatedProbeMutationOf(state.exchanges)
+  if (laundered === null) return settled
+  core.onCounter?.(`coding_prove.round${state.round}.post_probe_mutation_before_settlement`)
+  const err = postProbeMutationError(laundered)
+  const path = inferPathTemplate(input, state.exchanges)
+  const rejection = rejectedSettlement(path, err.reasonCode, `${err.reasonCode}: ${err.message}`)
+  return { ...rejection, failedStage: 'sandbox_api_misuse', errorClass: 'script_error' }
+}
+
 async function runRoundScriptPhase(
   core: ProveHostCore,
   round: 1 | 2,
@@ -356,7 +377,13 @@ export class CodingProveHost {
       autoRefusedThenDoneFiled: this.autoRefusedThenDoneFiled,
       scriptPhase: runRoundScriptPhase,
       // Every proof round settles through the shared settlement core (sys-contract-canary 5d pin).
-      settle: (core, state, input, used) => settleRound(core, state, input, used),
+      settle: async (core, state, input, used) =>
+        adjudicatedLaunderingReject(
+          core,
+          state,
+          input,
+          await settleRound(core, state, input, used),
+        ),
     }
     this.defaultRoundTimeoutMs = Math.max(
       DEFAULT_PROVE_ROUND_TIMEOUT_MS,

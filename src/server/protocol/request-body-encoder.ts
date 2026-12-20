@@ -115,11 +115,12 @@ export function queryPairsOf(
   return out
 }
 
-/** `form` record pairs: scalars or scalar arrays only (a nested form value has no portable wire form). */
+/** `form` record pairs: scalars or scalar arrays only (a nested form value has no portable wire form); `null` is
+ *  absent, like `query` (an unrendered `p.input(name)` field is simply not submitted). */
 function formPairsOf(record: Readonly<Record<string, unknown>>): Array<readonly [string, string]> {
   const out: Array<readonly [string, string]> = []
   for (const [k, v] of Object.entries(record)) {
-    if (v === undefined) continue
+    if (v === undefined || v === null) continue
     const items = Array.isArray(v) ? v : [v]
     for (const item of items) {
       if (!isPrimitive(item))
