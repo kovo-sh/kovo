@@ -114,3 +114,4 @@ function declaredRouteServes(hint: string, opKey: string): boolean {
       PARAM_SEG_RE.test(seg) ? true : !PARAM_SEG_RE.test(ks[i]!) && seg === ks[i],
     )
   )
+}
