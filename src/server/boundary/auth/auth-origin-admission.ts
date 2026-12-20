@@ -13,7 +13,7 @@ import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { canonicalCookieDomain, cookieDomainMatchesHost } from '../../core/http/cookie-scope.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 
-function assertAllowedBrowserHost(hostname: string, allowLocalLab: boolean, label: string): void {
+export function assertAllowedBrowserHost(hostname: string, allowLocalLab: boolean, label: string): void {
   const host = normalizeHostname(hostname)
   if (!host) {
     throw new Error(`${label} must include a valid hostname.`)

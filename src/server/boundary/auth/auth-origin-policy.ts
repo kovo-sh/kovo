@@ -32,6 +32,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import {
   admitBrowserHttpUrl,
+  assertAllowedBrowserHost,
   cookieMatchesAllowedOrigins,
   defaultPortOf,
   filterStorageStateBy,
@@ -107,7 +108,6 @@ export interface ResolveAuthOriginPolicyParams {
   readonly scopePolicy: ScopePolicy | undefined
   readonly custodyManifest: ObservedCustodyManifest | undefined
 }
-
 
 function denylistVerdict(
   scopePolicy: ScopePolicy | undefined,
