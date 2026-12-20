@@ -122,14 +122,12 @@ export function harness(t: TestContext, platform = 'linux') {
         services: [{ name: 'web', healthy: true }],
       }
     },
-    mintPairingLink: async (_ctx: unknown, conn: { token: string }) => {
-      assert.equal(conn.token, sessionToken)
-      return { url: pairing }
+    // Setup ends in the chat: it never opens a browser or spends a one-time sign-in link.
+    openBrowser: async (_ctx: unknown, url: string) => {
+      assert.fail(`Unexpected browser open ${url}`)
     },
-    presentDashboard: async (_ctx: unknown, _home: string, url: string, choice: string) => {
-      assert.equal(url, pairing)
-      calls.push(choice === 'later' ? 'toast' : 'open')
-      return true
+    mintPairingLink: async (): Promise<{ url: string }> => {
+      assert.fail('Unexpected one-time sign-in link')
     },
     bootId: async () => 'before',
     ask: async (_question: string): Promise<string> => {
@@ -144,10 +142,6 @@ export function harness(t: TestContext, platform = 'linux') {
       win.push(`toast:${title}:${url ?? ''}`)
       toasts.push({ title, body, url })
       return { kind: 'toast' }
-    },
-    openDashboard: async () => {
-      win.push('open_dashboard')
-      return { kind: 'opened' }
     },
     unregisterResumeTask: async () => {
       win.push('unregister_task')
@@ -196,7 +190,7 @@ export function harness(t: TestContext, platform = 'linux') {
     if (!offered) assert.ok(!stdout.includes(pairing))
     assert.ok(!stderr.includes(pairing))
     assert.ok(!stdout.includes(sessionToken) && !stderr.includes(sessionToken))
-    return { code, envelope, stderr, data: envelope?.data as Record<string, any> }
+    return { code, envelope, stdout, stderr, data: envelope?.data as Record<string, any> }
   }
   return {
     calls,

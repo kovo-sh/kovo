@@ -1,6 +1,7 @@
-// The final `kovo setup` "ready" envelope: when the browser did not open, it carries a fresh one-time sign-in link
-// itself (no second call). Over SSH setup ends in the chat: the message points at the first scan, and the exact
-// `ssh -N -L ...` command waits in `data.forwardCommand` for when the user asks for the dashboard (no link is spent).
+// The final `kovo setup` "ready" envelope. Setup ends in the chat and never pushes the dashboard: no browser opens and
+// no one-time sign-in link is spent. The dashboard is offered once, as optional; when the user asks for it the agent
+// runs `kovo login --json` for a fresh link. Over SSH the exact `ssh -N -L ...` command also waits in
+// `data.forwardCommand`.
 import { userInfo } from 'node:os'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { remediation } from './setup-recovery.mjs'
@@ -55,13 +56,15 @@ export function remoteDashboardSteps(env, dashboardUrl, user = userInfo().userna
 
 /**
  * @param {{ env: Record<string, string | undefined> }} ctx
- * @param {{ dashboardUrl: string, delivered: boolean }} ready the recorded `ready` step details
- * @param {() => Promise<{ url: string, expiresAt?: string | null }>} mintLink mints a one-time dashboard sign-in link
+ * @param {{ dashboardUrl: string }} ready the recorded `ready` step details
+ * @param {import('./setup-windows.mjs').SetupSurface['kind']} surface who reads the message: an agent, or a person
+ *   (their terminal, or the "Kovo setup" window after a Windows restart)
  * @param {string} [user] the login user (defaults to the OS user)
- * @returns {Promise<{ message: string, data: { remote: boolean, signInUrl: string | null,
- *   signInExpiresAt: string | null, forwardCommand: string | null }, fixes: { text: string, command: string | null }[] }>}
+ * @returns {{ message: string, data: { remote: boolean, signInUrl: null, signInExpiresAt: null,
+ *   forwardCommand: string | null }, fixes: { text: string, command: string | null }[] }}
  */
-export async function readyReport(ctx, ready, mintLink, user) {
+export function readyReport(ctx, ready, surface, user) {
+  const firstScan = [remediation('Next: set up the test accounts, then run the first scan', FIRST_SCAN)]
   if (isRemoteSession(ctx.env)) {
     const steps = remoteDashboardSteps(ctx.env, ready.dashboardUrl, user)
     return {
@@ -71,22 +74,24 @@ export async function readyReport(ctx, ready, mintLink, user) {
         'on this server. Only if the user asks for the dashboard, give them the port-forward command in ' +
         `data.forwardCommand to run on their own computer, then a fresh \`${LOGIN}\` link.`,
       data: { remote: true, signInUrl: null, signInExpiresAt: null, forwardCommand: steps.command },
-      fixes: [remediation('Next: set up the test accounts, then run the first scan', FIRST_SCAN)],
+      fixes: firstScan,
     }
   }
-  if (ready.delivered)
+  const data = { remote: false, signInUrl: null, signInExpiresAt: null, forwardCommand: null }
+  if (surface !== 'agent')
     return {
-      message: `Kovo is ready. Dashboard ${ready.dashboardUrl}`,
-      data: { remote: false, signInUrl: null, signInExpiresAt: null, forwardCommand: null },
+      message:
+        'Kovo is ready. Go back to your coding agent: it sets up the test accounts and runs the first scan. ' +
+        'To open the dashboard, run `kovo login` and open its one-time sign-in link.',
+      data,
       fixes: [],
     }
-  const link = await mintLink()
   return {
     message:
-      'Kovo is ready, but the browser did not open, so the dashboard is not open. ' +
-      `Open this one-time sign-in link (it expires in a few minutes): ${link.url} ` +
-      `If it expired, run \`${LOGIN}\` and open its link.`,
-    data: { remote: false, signInUrl: link.url, signInExpiresAt: link.expiresAt ?? null, forwardCommand: null },
-    fixes: [remediation('Get a fresh one-time sign-in link', LOGIN)],
+      'Kovo is ready. Next, set up the test accounts and run the first scan in this chat ' +
+      `(start with \`${FIRST_SCAN}\`). No browser opened: the dashboard (${ready.dashboardUrl}) is optional. Only if ` +
+      `the user asks for it, run \`${LOGIN}\` and give them its one-time sign-in link.`,
+    data,
+    fixes: firstScan,
   }
 }

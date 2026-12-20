@@ -4,15 +4,17 @@
 #   KOVO_UAC_APPROVED            the user clicked "Yes": the elevated helper runs (also written to -ApprovedFile at
 #                                once, so setup stops saying "waiting for you" while dism + the MSI still run)
 #   KOVO_ELEVATED_EXIT=<code>    the elevated helper exited with <code> (0, 3010 = restart required, ...)
+# -BusyFile is passed on: the elevated helper writes it while the WSL MSI waits behind Windows Installer / Update.
 param(
   [Parameter(Mandatory = $true)][string]$Script,
   [Parameter(Mandatory = $true)][string]$ApprovedFile,
+  [Parameter(Mandatory = $true)][string]$BusyFile,
   [string]$MsiPath = '',
   [string]$MsiSha256 = '',
   [switch]$EnableFeatures
 )
 $ErrorActionPreference = 'Stop'
-$argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$Script`"")
+$argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$Script`"", '-BusyFile', "`"$BusyFile`"")
 if ($EnableFeatures) { $argList += '-EnableFeatures' }
 if ($MsiPath -ne '') { $argList += @('-MsiPath', "`"$MsiPath`"", '-MsiSha256', $MsiSha256) }
 try {

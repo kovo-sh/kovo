@@ -4,23 +4,34 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { harness } from './helpers/cli-setup-harness.ts'
 
-test('setup says plainly when the browser did not open and points at a fresh kovo login link', async t => {
+test('setup ends in the chat: no browser opens, and the dashboard waits for kovo login --json on request', async t => {
   const { cli, setup } = harness(t)
-  setup.presentDashboard = async () => false
+  setup.openBrowser = async () => assert.fail('the ready step never opens a browser')
+  setup.mintPairingLink = async () => assert.fail('the ready step never spends a sign-in link')
   const result = await cli(['setup', '--json', '--app-current'])
   assert.equal(result.code, 0, result.stderr)
-  assert.equal(result.data.delivered, false)
-  assert.match(result.data.message, /the browser did not open, so the dashboard is not open/)
-  assert.match(result.data.message, /run `kovo login --json`/)
-  assert.ok(result.envelope?.remediation.some(item => item.command === 'kovo login --json'))
+  assert.equal(result.data.delivered, undefined)
+  assert.equal(result.data.dashboardUrl, 'http://127.0.0.1:8000')
+  assert.match(
+    result.data.message,
+    /^Kovo is ready\. Next, set up the test accounts and run the first scan/,
+  )
+  assert.match(result.data.message, /Only if the user asks for it, run `kovo login --json`/)
+  assert.equal(result.envelope?.remediation[0]?.command, 'kovo persona list --json')
 })
 
-test('setup keeps the short ready message when the dashboard opened', async t => {
+test('a person at a terminal reads a plain ready line pointing at their agent and kovo login', async t => {
   const { cli } = harness(t)
-  const result = await cli(['setup', '--json', '--app-current'])
-  assert.equal(result.data.delivered, true)
-  assert.match(result.data.message, /^Kovo is ready\. Dashboard http:\/\/127\.0\.0\.1:8000$/)
-  assert.ok(!result.envelope?.remediation.some(item => item.command === 'kovo login --json'))
+  const result = await cli(['setup', '--skip-model-key', '--app-current'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.match(
+    result.stdout,
+    /^Kovo is ready\. Go back to your coding agent: it sets up the test accounts/,
+  )
+  assert.match(result.stdout, /To open the dashboard, run `kovo login`/)
+  assert.doesNotMatch(result.stdout, /kovo persona list --json|kovo login --json/)
+  assert.match(result.stderr, /\[kovo\] Finishing setup/)
+  assert.doesNotMatch(result.stderr, /Preparing the dashboard/)
 })
 
 test('a rejected piped key offers the still-waiting browser sign-in link in data.signInUrl', async t => {
@@ -61,10 +72,11 @@ test('a rejected piped key without a waiting listener reports no sign-in link', 
   assert.equal(result.data.signInUrl, null)
 })
 
-test('install guide step 5 branches on data.delivered and never claims an unopened dashboard', () => {
+test('install guide step 5 offers the dashboard through kovo login --json and never relies on data.delivered', () => {
   const guide = readFileSync(join(import.meta.dirname, '..', 'docs', 'llms-install.md'), 'utf8')
   const step5 = guide.slice(guide.indexOf('## Step 5: done'))
-  assert.match(step5, /check `data\.delivered`/)
-  assert.match(step5, /`false`: the browser did not open\. Never say the dashboard is open/)
+  assert.doesNotMatch(guide, /data\.delivered/)
+  assert.match(step5, /Setup never opens the dashboard/)
+  assert.match(step5, /Never say the dashboard is open/)
   assert.match(step5, /run `kovo login --json`/)
 })

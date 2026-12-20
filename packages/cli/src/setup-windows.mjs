@@ -1,12 +1,14 @@
 // Windows-only parts of `kovo setup`: the restart hand-off (key + app front-loaded without blocking, images prefetched
-// in the background, then always the "Restart now / Later" choice), the visible "Kovo setup" resume window surface,
-// dashboard delivery after the restart, and copying the lab repo into the kovo distro.
+// in the background, then always the "Restart now / Later" choice), the visible "Kovo setup" resume window surface
+// (its toasts), and copying the lab repo into the kovo distro.
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { onKovoVm } from './lab-vm.mjs'
 import { isPidAlive, pendingKeyFile, readSignInState, waitingResult } from './openrouter-signin.mjs'
-import { normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
+import { emitKeySaved, emitTypedKeyIssue } from './setup-key-prompt.mjs'
+import { liveSignInUrl, normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
+import { recordSignInFailure } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
 
 export const restartChoices = [
@@ -88,28 +90,20 @@ export function toastText(message) {
   return first && first.length <= TOAST_MAX ? first : 'The Kovo setup window shows what went wrong.'
 }
 
+/** The ready toast after a restart: setup ends in the chat, so it sends the user back there (no dashboard opens). */
+const READY_TOAST = Object.freeze({ title: 'Kovo is ready', body: 'Go back to your coding agent to continue.' })
+
 /**
- * The resume window's final word whenever setup stopped without finishing (needs_human, error, env_missing,
- * lab_boot_failed, ...): a toast (attributed to "Kovo") whose click opens the sign-in page when one is waiting. The
- * window prints the same message.
+ * The resume window's final word: once setup is complete, a toast that sends the user back to their coding agent;
+ * whenever setup stopped without finishing (needs_human, error, env_missing, lab_boot_failed, ...), a toast
+ * (attributed to "Kovo") whose click opens the sign-in page when one is waiting. The window prints the same message.
  */
 export async function notifyStopped(ctx, deps, stop) {
-  if (stop.status === 'ok') return { kind: 'none' }
+  if (stop.status === 'ok')
+    return stop.data?.complete === true ? deps.notify(ctx, READY_TOAST.title, READY_TOAST.body) : { kind: 'none' }
   const title = stop.status === 'needs_human' ? 'Kovo setup needs you' : 'Kovo setup stopped'
   const url = typeof stop.data?.signInUrl === 'string' ? stop.data.signInUrl : undefined
   return deps.notify(ctx, title, toastText(stop.message), url)
-}
-
-/**
- * Deliver the dashboard after a Windows restart. "Later": the user is elsewhere, so a toast whose click signs in.
- * "Now": open the dashboard (a Do-Not-Disturb toast only lands in the notification center) and toast that it is
- * open; the single-use sign-in link goes to the browser only.
- */
-export async function presentWindowsDashboard(ctx, deps, url, restartChoice) {
-  if (restartChoice === 'later') return (await deps.notify(ctx, 'Kovo is ready', 'Open your dashboard.', url)).kind === 'toast'
-  const opened = (await deps.openDashboard(ctx, url)).kind === 'opened'
-  await deps.notify(ctx, 'Kovo is ready', opened ? 'Your dashboard is open in the browser.' : 'Run kovo login to sign in.')
-  return opened
 }
 
 /**
@@ -134,8 +128,11 @@ export async function labSource(ctx, deps, runtime, repo) {
 }
 
 /**
- * Model key without blocking the restart prompt: a staged key, a piped key, or a background browser sign-in that
- * stages the DPAPI key itself. Anything unfinished becomes a warning; the model_key step settles it after restart.
+ * Model key without blocking the restart prompt: a staged key, a piped (or typed) key, or a background browser
+ * sign-in that stages the DPAPI key itself. Anything unfinished is `pending` with its model_key outcome; the model_key
+ * step settles it after restart. A key OpenRouter refused carries the sign-in failure (`failure`) to record.
+ * @returns {Promise<{ kind: 'staged' } | { kind: 'pending', outcome: ReturnType<typeof modelOutcome>,
+ *   failure: { stage: string, reason: string } | null }>}
  */
 async function frontLoadModelKey(ctx, flags, deps, home) {
   const openUrl = url => deps.openBrowser(ctx, url)
@@ -150,8 +147,10 @@ async function frontLoadModelKey(ctx, flags, deps, home) {
     return { kind: 'staged' }
   }
   if (prepared.kind === 'staged') return { kind: 'staged' }
-  const outcome = modelOutcome(prepared)
-  return { kind: 'pending', reason: outcome.reason, signInUrl: outcome.data?.signInUrl ?? null }
+  const failure = prepared.kind === 'needs_human' || prepared.kind === 'blocked'
+    ? { stage: prepared.stage, reason: prepared.reason }
+    : null
+  return { kind: 'pending', outcome: modelOutcome(prepared, liveSignInUrl(ctx, home, flags)), failure }
 }
 
 /** Pull (engine already usable, e.g. Docker Desktop) or prefetch in the background (engine arrives after restart). */
@@ -168,8 +167,11 @@ async function prepareImages(ctx, deps, runtime, home) {
 /**
  * The runtime returned restart_required. Front-load the model key and the app pick (both non-blocking), start the
  * image download, then always reach "Restart now / Later". The normal step order resumes after the restart.
+ * A key typed at `--key-prompt` is settled first: a refused key is recorded and stops here, and with an agent driving
+ * setup a kept key stops here too (the agent asks the app and restart questions); with no agent, setup goes on.
+ * @param {import('./setup-key-prompt.mjs').KeyPromptMode} keyPrompt
  */
-export async function handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit) {
+export async function handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit, keyPrompt) {
   const warnings = []
   const data = {}
   /** What the agent relays from `message` before the restart: the live sign-in link, then the app question. */
@@ -179,11 +181,17 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
     const key = await frontLoadModelKey(ctx, flags, deps, home)
     // The sign-in records (or supersedes) its failure in the state file: later saves must not write it back.
     state = loadSetupState(home, ctx.now())
+    if (key.kind === 'pending' && keyPrompt.kind !== 'none') {
+      // `kovo status --json` reports the refused typed key (data.signInFailure, the model_key step) until it is fixed.
+      if (key.failure) state = recordSignInFailure(home, { ...key.failure, at: new Date(ctx.now()).toISOString() }, ctx.now())
+      return emitTypedKeyIssue(ctx, emit, flags, state, key.outcome)
+    }
     if (key.kind === 'pending') {
-      asks.push(redactText(key.reason))
-      data.signInUrl = key.signInUrl
+      asks.push(redactText(key.outcome.reason))
+      data.signInUrl = key.outcome.data?.signInUrl ?? null
     }
   }
+  if (keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, state)
   if (!state.app) {
     show('app', true)
     const pick = await deps.pickApp({ ...ctx, env: { ...ctx.env, KOVO_HOME: home } }, flags, deps, interactive)
@@ -221,7 +229,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   }
   const restart =
     choice === 'later'
-      ? 'Restart Windows when you are ready. Kovo setup opens again when you sign in and shows a notification when the dashboard is ready.'
+      ? 'Restart Windows when you are ready. Kovo setup opens again when you sign in and shows a notification when Kovo is ready.'
       : 'Windows needs to restart to finish Kovo. Choose Restart now or Later.'
   return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state), ...data }, restartChoices, warnings)
 }

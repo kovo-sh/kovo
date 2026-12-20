@@ -28,7 +28,7 @@ test('setup --key-prompt after an agent call saves the key, prints one plain lin
   })
   assert.equal(result.code, 0, result.stderr)
   assert.ok(calls.includes('model_key_direct'))
-  assert.ok(!calls.includes('app') && !calls.includes('lab_boot') && !calls.includes('open'))
+  assert.ok(!calls.includes('app') && !calls.includes('lab_boot'))
   assert.ok(calls.indexOf('model_key_direct') === calls.length - 1, calls.join(','))
   assert.ok(!result.stderr.includes(KEY))
 })
@@ -55,7 +55,7 @@ test('setup --key-prompt after a skipped key saves it and stops before the remai
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.envelope?.status, 'ok')
   assert.ok(calls.includes('model_key_direct'))
-  assert.ok(!calls.includes('open') && !calls.includes('lab_boot'))
+  assert.ok(!calls.includes('lab_boot'))
 })
 
 /** A scripted `ask` that records each question and replays the answers. */

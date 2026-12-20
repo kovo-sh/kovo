@@ -133,14 +133,7 @@ async function executeTask(ctx, home, task, deps, onProgress) {
     case 'runtime': {
       onProgress({ label: 'preparing the sandbox', step: 1, total: RUNTIME_STEPS })
       // The UAC notice becomes job progress: `setup --json`, `status --json` and the window all read it from there.
-      const onRuntimeNotice = event =>
-        onProgress(
-          event.kind === 'progress'
-            ? { label: event.label, step: event.step, total: event.total }
-            : event.kind === 'uac_waiting'
-              ? { label: event.message, step: 1, total: RUNTIME_STEPS }
-              : { label: 'finishing the sandbox', step: 2, total: RUNTIME_STEPS },
-        )
+      const onRuntimeNotice = event => onProgress(runtimeProgress(event))
       const result = await deps.runtime({ ...ctx, onRuntimeNotice }, false).install()
       return result.kind === 'ready' ? { kind: 'ready', engine: result.engine } : result
     }
@@ -172,6 +165,27 @@ async function executeTask(ctx, home, task, deps, onProgress) {
     }
     default:
       throw new Error(`unexpected job task ${JSON.stringify(task)}`)
+  }
+}
+
+/**
+ * A runtime notice as the runtime job's progress. A WSL install waiting behind Windows Installer / Windows Update says
+ * so in plain words (`windows.WINDOWS_BUSY`), never only "finishing the sandbox".
+ * @param {import('./runtime/windows.mjs').RuntimeNotice | { kind: 'progress', label: string, step: number, total: number }} event
+ * @returns {JobProgress}
+ */
+function runtimeProgress(event) {
+  switch (event.kind) {
+    case 'progress':
+      return { label: event.label, step: event.step, total: event.total }
+    case 'uac_waiting':
+      return { label: event.message, step: 1, total: RUNTIME_STEPS }
+    case 'uac_settled':
+      return { label: 'finishing the sandbox', step: 2, total: RUNTIME_STEPS }
+    case 'windows_busy':
+      return { label: windows.WINDOWS_BUSY, step: 2, total: RUNTIME_STEPS }
+    default:
+      throw new Error(`unexpected runtime notice ${JSON.stringify(event)}`)
   }
 }
 

@@ -90,7 +90,12 @@ test('setup --key-prompt without a TTY returns needs_human telling the user to r
   assert.equal(result.envelope?.status, 'needs_human')
   assert.match(
     result.data.message,
-    /the user must run it in their own terminal: ~\/\.kovo\/bin\/kovo setup --key-prompt/,
+    /the user must run it in their own terminal\. Agents: relay the line below/,
+  )
+  // The command is the last thing in the message: no sentence runs on after it.
+  assert.ok(
+    result.data.message.endsWith('The line: ~/.kovo/bin/kovo setup --key-prompt'),
+    result.data.message,
   )
   assert.match(
     result.data.message,

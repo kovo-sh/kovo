@@ -1,8 +1,7 @@
-// Host ports used by `kovo setup`: terminal prompts, the default browser and the Windows boot id.
+// Host ports used by `kovo setup`: terminal prompts, the default browser (the OpenRouter sign-in) and the Windows boot id.
 import { createInterface } from 'node:readline/promises'
 import { runWindowsPowerShell, runtimeCommandContext } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
-import { presentWindowsDashboard } from './setup-windows.mjs'
 import { CliError } from './util.mjs'
 
 export async function ask(question) {
@@ -29,17 +28,6 @@ export async function openBrowser(ctx, url) {
     env: ctx.env,
   })
   if (result.code !== 0) throw new Error('Could not open the default browser.')
-}
-
-export async function presentDashboard(ctx, home, url, restartChoice, deps) {
-  if (ctx.platform === 'win32') return presentWindowsDashboard(ctx, deps, url, restartChoice)
-  // A direct OS launcher open is a user-typed navigation (`Sec-Fetch-Site: none`), which every server image accepts.
-  // Accepted trade-off: the single-use URL sits on the launcher argv for about a second; it is never printed.
-  const link = new URL(url)
-  if (link.protocol !== 'http:' && link.protocol !== 'https:')
-    throw new CliError('Invalid dashboard sign-in link.')
-  await openBrowser(ctx, link.href)
-  return true
 }
 
 /**

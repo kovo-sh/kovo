@@ -1,0 +1,86 @@
+// `kovo setup --key-prompt`: the person at the keyboard types the OpenRouter key into a hidden prompt. What happens
+// next is decided before any other setup work (also before a pending Windows restart is handled): with an agent
+// driving setup the key is saved and setup stops; with no agent, setup continues in this terminal. Messages printed
+// in the terminal speak to that person, never in the agent's `kovo setup --json` hints.
+import { keyPromptCommand } from './openrouter-auth.mjs'
+import { remediation } from './setup-recovery.mjs'
+import { agentDriven, statusData } from './setup-state.mjs'
+import { CliError } from './util.mjs'
+
+const STEP_COMMAND_RESUME = 'kovo setup --json'
+
+/**
+ * @typedef {{ kind: 'none' } | { kind: 'save_and_stop' } | { kind: 'continue' }} KeyPromptMode
+ *   `none`: no `--key-prompt`; `save_and_stop`: an agent drives setup (or no terminal shows the later steps), so the
+ *   prompt only takes the key; `continue`: no agent, so setup goes on in this terminal like plain `kovo setup`
+ */
+
+/**
+ * @param {{ 'key-prompt'?: unknown }} flags @param {import('./setup-state.mjs').SetupState} state
+ * @param {boolean} interactive @returns {KeyPromptMode}
+ */
+export function keyPromptMode(flags, state, interactive) {
+  if (!flags['key-prompt']) return { kind: 'none' }
+  return agentDriven(state) || !interactive ? { kind: 'save_and_stop' } : { kind: 'continue' }
+}
+
+/** `--key-prompt` gave no key: no TTY (an agent ran it), the user cancelled, or the input was not a key. */
+export function emitKeyPromptIssue(ctx, emit, got) {
+  const command = keyPromptCommand(ctx)
+  const relay = remediation('The user (not the agent) runs this in their own terminal', command)
+  switch (got.kind) {
+    case 'no_tty':
+      return emit(
+        'needs_human',
+        '--key-prompt reads the OpenRouter key from the keyboard, so the user must run it in their own terminal. '
+          + 'Agents: relay the line below to the user in full and wait for them; never run it yourself, ask for the '
+          + `key in chat, or pipe a pasted key. The line: ${command}`,
+        {},
+        [relay],
+      )
+    case 'cancelled':
+      return emit('needs_human', 'Cancelled: no OpenRouter key was entered.', {}, [relay])
+    case 'invalid':
+      return emit(
+        'needs_human',
+        'That is not an OpenRouter key (expected 8-512 printable characters, no spaces). Copy the key again and retry.',
+        {},
+        [relay],
+      )
+    default:
+      throw new CliError(`Unexpected key prompt result: ${String(got?.kind)}`)
+  }
+}
+
+/**
+ * The OpenRouter key is saved (or, before a Windows restart, kept until Kovo runs): stop and hand the user back to
+ * their coding agent, which resumes setup. The user's terminal gets one plain line; the `--json` envelope names the
+ * agent's next command.
+ */
+export function emitKeySaved(emit, flags, state) {
+  return emit(
+    'ok',
+    "OpenRouter key saved. Go back to your coding agent and tell it you're done.",
+    statusData(state),
+    flags.json ? [remediation('The agent continues setup', STEP_COMMAND_RESUME)] : [],
+  )
+}
+
+/**
+ * The key typed at `--key-prompt` was not saved: OpenRouter rejected it (`needs_human`) or the check failed (`failed`).
+ * The person at the keyboard reads: run this line again (with a valid key), or go back to the agent that drives
+ * setup; never the agent's `kovo setup --json` hints or a browser link. A `--json` caller is an agent and keeps the
+ * agent-facing `outcome`.
+ * @param {{ kind: 'needs_human' | 'failed', reason: string, fixes?: object[], remediation?: object[], data?: object }}
+ *   outcome the model_key outcome
+ */
+export function emitTypedKeyIssue(ctx, emit, flags, state, outcome) {
+  const status = outcome.kind === 'needs_human' ? 'needs_human' : 'error'
+  const data = { ...statusData(state), ...outcome.data }
+  if (flags.json) return emit(status, outcome.reason, data, outcome.fixes ?? outcome.remediation ?? [])
+  const again = outcome.kind === 'needs_human'
+    ? 'OpenRouter did not accept that key. Run this line again with a valid key:'
+    : `${outcome.reason} Run this line again:`
+  const back = agentDriven(state) ? ' Or go back to your coding agent and tell it the key did not work.' : ''
+  return emit(status, `${again} ${keyPromptCommand(ctx)}${back}`, { ...data, signInUrl: null }, [])
+}

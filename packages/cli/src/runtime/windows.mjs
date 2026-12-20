@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
  *   interactive: boolean, arch: 'x64' | 'arm64', notice: (event: RuntimeNotice) => void,
  *   sleep: (ms: number) => Promise<void>,
  * }} RuntimeCtx
- * @typedef {{ kind: 'uac_waiting', message: string } | { kind: 'uac_settled' }} RuntimeNotice
+ * @typedef {{ kind: 'uac_waiting', message: string } | { kind: 'uac_settled' } | { kind: 'windows_busy' }} RuntimeNotice
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ kind: 'ready', engine: 'docker-desktop' | 'wsl-kovo',
  *   composeArgv: (args: string[]) => string[], dockerArgv: (args: string[]) => string[] }} Ready
@@ -49,6 +49,11 @@ const UAC_DECLINED = 'The Windows permission prompt was declined or timed out (W
 export const UAC_WAITING = 'Waiting for you to approve the Windows permission prompt within about 2 minutes'
 /** How often the elevated step checks whether the user approved the dialog (elevate.ps1 writes the marker). */
 const UAC_POLL_MS = 1000
+/**
+ * What setup shows while the WSL installer waits behind Windows Installer / Windows Update (enable-wsl.ps1 writes the
+ * busy marker). Plain words for the person at the computer: nothing is stuck, Windows goes first.
+ */
+export const WINDOWS_BUSY = 'Windows is installing updates first; this can take a while'
 /** The launcher inside the distro; also the wsl.conf boot command (provision.sh). */
 const DOCKERD_UP = '/usr/local/bin/kovo-dockerd-up'
 /** Atomically (re)install the launcher from stdin, then run it: existing distros pick up a fixed script. */
@@ -288,8 +293,8 @@ export async function unregisterResumeTask(ctx) {
   return r.code === 0 ? { kind: 'removed' } : { kind: 'absent' }
 }
 
-/** Poll for elevate.ps1's approval marker until it appears (true) or the elevated step ends (false). */
-async function approvalSeen(ctx, file, ended) {
+/** Poll for a marker the elevated scripts write until it appears (true) or the elevated step ends (false). */
+async function markerSeen(ctx, file, ended) {
   while (!ended()) {
     if (await exists(ctx, file)) return true
     await ctx.sleep(UAC_POLL_MS)
@@ -299,13 +304,18 @@ async function approvalSeen(ctx, file, ended) {
 
 /**
  * The single UAC step: enable features and/or install the pinned WSL MSI. The dialog is "settled" as soon as the user
- * approves it (elevate.ps1 writes the marker before dism + the MSI run for minutes), else when the step ends.
+ * approves it (elevate.ps1 writes the marker before dism + the MSI run for minutes), else when the step ends. After
+ * that, enable-wsl.ps1's busy marker (the MSI waits behind Windows Installer / Windows Update) becomes a
+ * `windows_busy` notice, so setup says why the step takes long instead of a bare "finishing the sandbox".
  */
 async function elevate(ctx, { enableFeatures, msi }) {
   const approved = join(kovoDir(ctx), 'run', 'uac-approved')
+  const busy = join(kovoDir(ctx), 'run', 'windows-busy')
   await ctx.fs.rm(approved, { recursive: true, force: true })
+  await ctx.fs.rm(busy, { recursive: true, force: true })
   await ctx.fs.mkdir(dirname(approved), { recursive: true })
-  const args = [...PS, '-File', join(ASSETS, 'elevate.ps1'), '-Script', join(ASSETS, 'enable-wsl.ps1'), '-ApprovedFile', approved]
+  const args = [...PS, '-File', join(ASSETS, 'elevate.ps1'), '-Script', join(ASSETS, 'enable-wsl.ps1'), '-ApprovedFile', approved,
+    '-BusyFile', busy]
   if (enableFeatures) args.push('-EnableFeatures')
   if (msi) args.push('-MsiPath', msi.path, '-MsiSha256', msi.sha256)
   ctx.notice({ kind: 'uac_waiting', message: UAC_WAITING })
@@ -320,12 +330,17 @@ async function elevate(ctx, { enableFeatures, msi }) {
     const step = run(ctx, 'powershell', args).finally(() => {
       ended = true
     })
-    const watch = approvalSeen(ctx, approved, () => ended).then(seen => seen && settle())
+    const watch = markerSeen(ctx, approved, () => ended).then(async seen => {
+      if (!seen) return
+      settle()
+      if (await markerSeen(ctx, busy, () => ended)) ctx.notice({ kind: 'windows_busy' })
+    })
     r = await step
     await watch
   } finally {
     settle()
     await ctx.fs.rm(approved, { recursive: true, force: true })
+    await ctx.fs.rm(busy, { recursive: true, force: true })
   }
   if (r.stdout.includes('KOVO_UAC_DECLINED')) return { kind: 'declined' }
   const m = /KOVO_ELEVATED_EXIT=(-?\d+)/.exec(r.stdout)
