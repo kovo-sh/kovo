@@ -13,8 +13,9 @@
  * oversubscription) for every job kind.
  *
  * Admission is never changed: the unpenalized selection decides place vs wait, and the penalty only re-ranks the
- * nodes that fit unpenalized (a headless decision only among headless nodes). If no node fits after the penalty, the unpenalized decision stands. The returned
- * decision reports the chosen node's real (unpenalized) headroom.
+ * nodes that fit unpenalized (a headless decision only among headless nodes): it is subtracted from each fitting
+ * node's real headroom ratio, so it can never turn an admitted placement into a wait. The returned decision reports
+ * the chosen node's real (unpenalized) headroom.
  *
  * Benchmark census: `countBenchmarkProcesses` (local `ps` text) and REMOTE_BENCH_PROC_AWK (remote probe) are kept in
  * parity. Both classify by the program operand after launchers (node/npx/tsx/env/shells). Inline payloads (`sh -c`,
@@ -36,7 +37,7 @@ export type PoolNode = {
  * built without the lease ledger (pool-scheduler `inflightLoad`) carry none.
  */
 export type Inflight = { cores: number; ramGb: number; jobs: number; readonly gates?: number }
-type Headroom = { usableCores: number; usableRamGb: number; effectiveFreeRatio: number }
+type Headroom = { effectiveFreeRatio: number }
 type Decision = {
   action: 'place' | 'wait'
   node?: string
@@ -44,6 +45,7 @@ type Decision = {
   [field: string]: unknown
 }
 type HeadroomLib = {
+  NEAR_TIE_RATIO: number
   computeHeadroom: (node: PoolNode, inflight?: Inflight) => Headroom
   selectNodeForProfile: (
     nodes: PoolNode[],
@@ -57,7 +59,7 @@ const HEADROOM_LIB = new URL('./pool-headroom.mjs', import.meta.url).href
 // pool-disk-quota.mjs (untyped, already in pool-headroom's import graph): the registered container ceiling per node.
 // One await for both: an extra top-level await step reorders the pool-scheduler <-> kovo-dispatch import cycle.
 const DISK_QUOTA_LIB = new URL('./pool-disk-quota.mjs', import.meta.url).href
-const [{ computeHeadroom, selectNodeForProfile }, { maxActiveContainersFor }] = (await Promise.all([
+const [{ NEAR_TIE_RATIO, computeHeadroom, selectNodeForProfile }, { maxActiveContainersFor }] = (await Promise.all([
   import(HEADROOM_LIB),
   import(DISK_QUOTA_LIB),
 ])) as [HeadroomLib, { maxActiveContainersFor: (node: PoolNode) => number }]
@@ -192,24 +194,24 @@ export function placementRankPenalty(
   )
 }
 
-/** In-flight fold that lowers both CPU and RAM headroom ratios of `node` by `ratio` (rank pass only). */
-function penalizedInflight(
-  node: PoolNode,
-  inflight: Inflight | undefined,
-  ratio: number,
-): Inflight {
-  const h = computeHeadroom(node, inflight)
-  return {
-    ...inflight, // keeps the live gate-core reservation fold (pool-gate-core-reserve) in the rank pass
-    cores: (inflight?.cores ?? 0) + ratio * Math.max(0, h.usableCores),
-    ramGb: (inflight?.ramGb ?? 0) + ratio * Math.max(0, h.usableRamGb),
-    jobs: inflight?.jobs ?? 0,
-  }
+/** One node that fits unpenalized, scored for the rank pass (`score` = its real headroom less its rank penalty). */
+type Scored = {
+  node: PoolNode
+  order: number
+  score: number
+  activeSlots: number
+  inflightCores: number
+  placedAt: number
 }
+
+const finiteOr0 = (v: unknown) => finiteNum(v) ?? 0
 
 /**
  * selectNodeForProfile plus the rank-only spread: admission (place vs wait, eligibility) is the unpenalized decision;
- * among the nodes that fit unpenalized, the one with the best penalized headroom wins.
+ * among the nodes that fit unpenalized, the highest `effectiveFreeRatio - placementRankPenalty` wins (scores within
+ * NEAR_TIE_RATIO of the best tie-break like selectNodeForProfile: fewer active slots, least recently placed, fewer
+ * in-flight cores, list order). The penalty only ranks, so it never turns an admitted placement into a wait and never
+ * falls back to the unpenalized pick.
  */
 export function selectWithPlacementSpread(
   nodes: PoolNode[],
@@ -229,24 +231,41 @@ export function selectWithPlacementSpread(
   if (![...penalty.values()].some(p => p > 0)) return base
   // Rank-only: a headless decision never spreads onto an interactive node (the coordinator desktop stays free).
   const headless = nodes.find(n => n.name === base.node)?.interactive !== true
-  const fit = nodes.filter(
-    n =>
-      !(headless && n.interactive === true) &&
-      selectNodeForProfile([n], prof, inflightByNode, opts).action === 'place',
-  )
-  const ranked = Object.fromEntries(
-    fit.map(n => [
-      n.name,
-      penalizedInflight(n, inflightByNode?.[n.name], penalty.get(n.name) ?? 0),
-    ]),
-  )
-  const spread = selectNodeForProfile(fit, prof, ranked, { ...opts, minHeadroom: 0 })
-  if (spread.action !== 'place' || spread.node === base.node) return base
-  const chosen = fit.find(n => n.name === spread.node)
-  if (!chosen) return base
+  const lastPlacedAt = (opts.lastPlacedAt ?? {}) as Record<string, unknown>
+  const scored: Scored[] = []
+  nodes.forEach((n, order) => {
+    if (headless && n.interactive === true) return
+    // The single-node decision is the real (gate-core-reserve folded) headroom selectNodeForProfile ranks by.
+    const single = selectNodeForProfile([n], prof, inflightByNode, opts)
+    if (single.action !== 'place') return
+    const h = (single.headroom ?? {}) as Record<string, unknown>
+    scored.push({
+      node: n,
+      order,
+      score: finiteOr0(single.effectiveFreeRatio) - (penalty.get(n.name) ?? 0),
+      activeSlots: finiteOr0(h.activeSlots),
+      inflightCores: finiteOr0(h.inflightCores),
+      placedAt: finiteOr0(lastPlacedAt[n.name]),
+    })
+  })
+  if (scored.length === 0) return base
+  const top = Math.max(...scored.map(s => s.score))
+  const chosen = scored
+    .filter(s => top - s.score <= NEAR_TIE_RATIO + 1e-9)
+    .sort(
+      (a, b) =>
+        a.activeSlots - b.activeSlots ||
+        a.placedAt - b.placedAt ||
+        a.inflightCores - b.inflightCores ||
+        a.order - b.order,
+    )[0].node
+  if (chosen.name === base.node) return base
   const headroom = computeHeadroom(chosen, inflightByNode?.[chosen.name])
   return {
-    ...spread,
+    action: 'place',
+    node: chosen.name,
+    local: !!chosen.local,
+    ...(chosen.host ? { host: chosen.host } : {}),
     effectiveFreeRatio: headroom.effectiveFreeRatio,
     headroom,
     rejected: base.rejected,
