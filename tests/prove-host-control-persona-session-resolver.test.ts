@@ -40,7 +40,17 @@ function harness(oracle: 'temporal_revocation' | undefined) {
     args: { revocationKind: 'account_disable' },
     ...(oracle === undefined ? {} : { oracle, mode: 'same_surface_reuse' }),
   }
-  const { state } = openRoundSandbox(core, 1, 1, input, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+  const { state } = openRoundSandbox(
+    core,
+    1,
+    1,
+    input,
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
   return { core, state, sessions }
 }
 

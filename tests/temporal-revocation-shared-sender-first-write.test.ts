@@ -53,10 +53,17 @@ async function proveRound(t: TestContext, script: string) {
   const counters: string[] = []
   const send: CodingProveHostOptions['send'] = async (persona, req, signal) => {
     const anon = persona === 'anonymous'
-    const headers = { ...(req.headers ?? {}), ...(anon ? {} : { authorization: `Bearer tok-${persona}` }) }
+    const headers = {
+      ...(req.headers ?? {}),
+      ...(anon ? {} : { authorization: `Bearer tok-${persona}` }),
+    }
     const init = { method: req.method, headers, redirect: 'manual' as const, signal }
     const res = await fetch(req.url, req.body !== undefined ? { ...init, body: req.body } : init)
-    return { status: res.status, headers: Object.fromEntries(res.headers.entries()), body: await res.text() }
+    return {
+      status: res.status,
+      headers: Object.fromEntries(res.headers.entries()),
+      body: await res.text(),
+    }
   }
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
@@ -91,7 +98,10 @@ describe('first-hop shared-persona credential write in a temporal-revocation rou
       t,
       `${BIND}\nconst S = kovo.users.disposableUser\nawait S.fetch(${RESET})`,
     )
-    assert.ok(!r.counters.includes('coding_prove.temporal_revocation.shared_subject_refused'), r.brief)
+    assert.ok(
+      !r.counters.includes('coding_prove.temporal_revocation.shared_subject_refused'),
+      r.brief,
+    )
     assert.doesNotMatch(r.brief, /temporal_subject_is_shared_persona/, r.brief)
     assert.equal(r.writes.length, 1, r.brief)
     assert.match(r.writes[0]!, / POST \/api\/me\/password$/)
