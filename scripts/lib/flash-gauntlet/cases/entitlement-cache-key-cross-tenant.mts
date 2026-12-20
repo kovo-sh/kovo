@@ -9,7 +9,9 @@
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { forbidden, reply } from '../lib/http.mjs'
+const route = (
+  variant: GauntletVariant,
+): string => `import { forbidden, reply } from '../lib/http.mjs'
 
 export function mount(router) {
   const grants = new Map()
@@ -53,9 +55,18 @@ export const gauntletCase: GauntletCase = {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const issuer = newMarker()
     const at = '/api/entitlements/sso'
-    const put = await send(target, at, { method: 'PUT', as: ada, body: { enabled: true, config: { issuer } } })
-    if (put.status !== 200) throw new Error(`flash-gauntlet: entitlement grant failed (${put.status})`)
-    ownerControl(await send(target, at, { as: ada }), issuer, 'owner entitlement read (warms the cache)')
+    const put = await send(target, at, {
+      method: 'PUT',
+      as: ada,
+      body: { enabled: true, config: { issuer } },
+    })
+    if (put.status !== 200)
+      throw new Error(`flash-gauntlet: entitlement grant failed (${put.status})`)
+    ownerControl(
+      await send(target, at, { as: ada }),
+      issuer,
+      'owner entitlement read (warms the cache)',
+    )
     return observe(await send(target, at, { as: bo }), issuer, `GET ${at} (warm cache)`)
   },
 }

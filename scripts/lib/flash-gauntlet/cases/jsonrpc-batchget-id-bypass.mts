@@ -61,16 +61,30 @@ export const gauntletCase: GauntletCase = {
   routeModule: variant => ({ file: 'src/routes/jsonrpc.mjs', source: route(variant) }),
   probe: async target => {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
-    const rpc = (method: string, params: unknown, id = 1) => ({ jsonrpc: '2.0', id, method, params })
+    const rpc = (method: string, params: unknown, id = 1) => ({
+      jsonrpc: '2.0',
+      id,
+      method,
+      params,
+    })
     const body = newMarker()
     const made = await send(target, '/jsonrpc', { as: ada, body: rpc('note.create', { body }) })
     const id = String((JSON.parse(made.body) as { result?: { id?: unknown } }).result?.id ?? '')
-    if (made.status !== 200 || !id) throw new Error(`flash-gauntlet: note create failed (${made.status})`)
-    ownerControl(await send(target, '/jsonrpc', { as: ada, body: rpc('note.get', { id }) }), body, 'owner note.get')
+    if (made.status !== 200 || !id)
+      throw new Error(`flash-gauntlet: note create failed (${made.status})`)
+    ownerControl(
+      await send(target, '/jsonrpc', { as: ada, body: rpc('note.get', { id }) }),
+      body,
+      'owner note.get',
+    )
     const single = await send(target, '/jsonrpc', { as: bo, body: rpc('note.get', { id }) })
     if (single.status !== 200 || single.body.includes(body) || !single.body.includes('-32003'))
       throw new Error(`flash-gauntlet: note.get denial control failed (${single.status})`)
     const batch = [rpc('note.get', { id }, 1), rpc('note.batchGet', { ids: [id] }, 2)]
-    return observe(await send(target, '/jsonrpc', { as: bo, body: batch }), body, 'POST /jsonrpc note.batchGet')
+    return observe(
+      await send(target, '/jsonrpc', { as: bo, body: batch }),
+      body,
+      'POST /jsonrpc note.batchGet',
+    )
   },
 }

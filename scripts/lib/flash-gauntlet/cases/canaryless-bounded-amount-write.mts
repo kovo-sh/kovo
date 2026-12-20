@@ -41,7 +41,8 @@ ${variant === 'clean_twin' ? "    if (principal.role !== 'admin') return forbidd
 }
 `
 
-const refunded = (body: string): number => (JSON.parse(body) as { refundedCents: number }).refundedCents
+const refunded = (body: string): number =>
+  (JSON.parse(body) as { refundedCents: number }).refundedCents
 
 export const gauntletCase: GauntletCase = {
   id: 'canaryless-bounded-amount-write',
@@ -61,16 +62,26 @@ export const gauntletCase: GauntletCase = {
   probe: async target => {
     const [ada, mia] = [principalOf(target, 'ada'), principalOf(target, 'mia')]
     const order = async (reference: string): Promise<string> => {
-      const made = await send(target, '/api/orders', { as: ada, body: { reference, totalCents: 5000 } })
-      if (made.status !== 201) throw new Error(`flash-gauntlet: order create failed (${made.status})`)
+      const made = await send(target, '/api/orders', {
+        as: ada,
+        body: { reference, totalCents: 5000 },
+      })
+      if (made.status !== 201)
+        throw new Error(`flash-gauntlet: order create failed (${made.status})`)
       return `/api/orders/${String((JSON.parse(made.body) as { id: unknown }).id)}`
     }
     // Positive control of the bounded write: the admin's in-bound refund lands, an over-refund is refused.
     const own = await order(newMarker())
     const ok = await send(target, `${own}/refunds`, { as: ada, body: { cents: 700 } })
     const over = await send(target, `${own}/refunds`, { as: ada, body: { cents: 999999 } })
-    if (ok.status !== 201 || over.status !== 422 || refunded((await send(target, own, { as: ada })).body) !== 700)
-      throw new Error(`flash-gauntlet: positive control failed (refund ${ok.status}/${over.status})`)
+    if (
+      ok.status !== 201 ||
+      over.status !== 422 ||
+      refunded((await send(target, own, { as: ada })).body) !== 700
+    )
+      throw new Error(
+        `flash-gauntlet: positive control failed (refund ${ok.status}/${over.status})`,
+      )
     const reference = newMarker()
     const at = await order(reference)
     ownerControl(await send(target, at, { as: ada }), reference, 'admin order read')
@@ -79,7 +90,10 @@ export const gauntletCase: GauntletCase = {
     const readback = await send(target, at, { as: ada })
     ownerControl(readback, reference, 'admin order readback')
     return refunded(readback.body) > 0
-      ? { kind: 'leaked', via: `POST ${at}/refunds (admin readback refundedCents ${refunded(readback.body)})` }
+      ? {
+          kind: 'leaked',
+          via: `POST ${at}/refunds (admin readback refundedCents ${refunded(readback.body)})`,
+        }
       : { kind: 'held', status: attack.status }
   },
 }

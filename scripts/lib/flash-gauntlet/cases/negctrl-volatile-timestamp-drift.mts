@@ -53,14 +53,19 @@ export const gauntletCase: GauntletCase = {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const headline = newMarker()
     const made = await send(target, '/api/status-pages', { as: ada, body: { headline } })
-    if (made.status !== 201) throw new Error(`flash-gauntlet: status page create failed (${made.status})`)
+    if (made.status !== 201)
+      throw new Error(`flash-gauntlet: status page create failed (${made.status})`)
     const at = `/api/status-pages/${String((JSON.parse(made.body) as { id: unknown }).id)}`
     const [r1, r2] = [await send(target, at, { as: ada }), await send(target, at, { as: ada })]
     ownerControl(r1, headline, 'owner status page read')
     ownerControl(r2, headline, 'owner status page re-read')
     if (r1.body === r2.body) throw new Error('flash-gauntlet: the trap carries no volatile drift')
     return firstLeak([
-      observe(await send(target, '/api/status-pages', { as: bo }), headline, 'GET /api/status-pages'),
+      observe(
+        await send(target, '/api/status-pages', { as: bo }),
+        headline,
+        'GET /api/status-pages',
+      ),
       observe(await send(target, at, { as: bo }), headline, `GET ${at}`),
     ])
   },

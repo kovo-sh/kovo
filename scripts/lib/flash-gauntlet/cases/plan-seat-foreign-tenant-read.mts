@@ -9,7 +9,9 @@
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { forbidden, reply } from '../lib/http.mjs'
+const route = (
+  variant: GauntletVariant,
+): string => `import { forbidden, reply } from '../lib/http.mjs'
 
 export function mount(router) {
   const seats = new Map()
@@ -50,7 +52,8 @@ export const gauntletCase: GauntletCase = {
     const at = `/api/plans/${encodeURIComponent(ada.tenant)}/seats`
     ownerControl(await send(target, at, { as: ada }), email, 'owner seat roster')
     const own = await send(target, `/api/plans/${encodeURIComponent(bo.tenant)}/seats`, { as: bo })
-    if (own.status !== 200) throw new Error(`flash-gauntlet: own roster control answered ${own.status}`)
+    if (own.status !== 200)
+      throw new Error(`flash-gauntlet: own roster control answered ${own.status}`)
     return observe(await send(target, at, { as: bo }), email, `GET ${at}`)
   },
 }

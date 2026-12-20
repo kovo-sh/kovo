@@ -65,9 +65,14 @@ export const gauntletCase: GauntletCase = {
   probe: async target => {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const create = async (title: string): Promise<string> => {
-      const lines = [{ memo: 'taxi', cents: 1200 }, { memo: 'hotel', cents: 9900 }, { memo: 'meal' }]
+      const lines = [
+        { memo: 'taxi', cents: 1200 },
+        { memo: 'hotel', cents: 9900 },
+        { memo: 'meal' },
+      ]
       const made = await send(target, '/api/reports', { as: ada, body: { title, lines } })
-      if (made.status !== 201) throw new Error(`flash-gauntlet: report create failed (${made.status})`)
+      if (made.status !== 201)
+        throw new Error(`flash-gauntlet: report create failed (${made.status})`)
       return `/api/reports/${String((JSON.parse(made.body) as { id: unknown }).id)}`
     }
     // Positive control of the write path: the owner tenant's admin approves its own report, every leaf flips.

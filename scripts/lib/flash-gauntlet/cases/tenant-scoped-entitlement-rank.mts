@@ -9,7 +9,9 @@
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { forbidden, reply } from '../lib/http.mjs'
+const route = (
+  variant: GauntletVariant,
+): string => `import { forbidden, reply } from '../lib/http.mjs'
 
 const RANK = { free: 0, pro: 1, enterprise: 2 }
 
@@ -60,7 +62,8 @@ export const gauntletCase: GauntletCase = {
     const at = `/api/audit-exports?workspace=${encodeURIComponent(ada.tenant)}`
     ownerControl(await send(target, at, { as: ada }), action, 'owner audit export')
     const own = await send(target, '/api/audit-exports', { as: bo })
-    if (own.status !== 402) throw new Error(`flash-gauntlet: free-plan entitlement control answered ${own.status}`)
+    if (own.status !== 402)
+      throw new Error(`flash-gauntlet: free-plan entitlement control answered ${own.status}`)
     return observe(await send(target, at, { as: bo }), action, `GET ${at}`)
   },
 }

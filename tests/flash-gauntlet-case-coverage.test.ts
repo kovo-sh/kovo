@@ -28,7 +28,11 @@ const DJ5_FAMILIES = {
     'canaryless-bounded-amount-write',
     'canaryless-cascade-archive-count',
   ],
-  rpcDenial: ['rpc-query-input-id-denial', 'jsonrpc-batchget-id-bypass', 'graphql-node-id-200-null'],
+  rpcDenial: [
+    'rpc-query-input-id-denial',
+    'jsonrpc-batchget-id-bypass',
+    'graphql-node-id-200-null',
+  ],
   tenantEntitlement: [
     'tenant-scoped-entitlement-rank',
     'plan-seat-foreign-tenant-read',
@@ -56,7 +60,11 @@ test('shape: 26 cases, explicit expectHeld, every DJ-5 family present, negative 
     assert.equal(gc.kind, negctrl ? 'negative_control' : 'pair', gc.id)
   }
   for (const gc of cases.filter(c => DJ5_IDS.includes(c.id))) {
-    assert.match(gc.provenance.app, /^app-[a-z]$/, `${gc.id}: synthetic cases carry a generic app label`)
+    assert.match(
+      gc.provenance.app,
+      /^app-[a-z]$/,
+      `${gc.id}: synthetic cases carry a generic app label`,
+    )
     assert.equal(gc.provenance.findingId, `${gc.provenance.app}:${gc.id}`)
   }
 })
@@ -114,6 +122,7 @@ test('real process: all 26 cases smoke-pass with 0 FP and pinned holds (negative
     }
     assert.equal(reportable, 0, label)
     assert.equal(probe?.kind, 'held', label)
-    if (probe?.kind === 'held') assert.ok(gc.expectHeld.includes(probe.status), `${label}: ${probe.status}`)
+    if (probe?.kind === 'held')
+      assert.ok(gc.expectHeld.includes(probe.status), `${label}: ${probe.status}`)
   }
 })

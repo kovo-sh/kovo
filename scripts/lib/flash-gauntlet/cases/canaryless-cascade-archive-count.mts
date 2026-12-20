@@ -61,13 +61,17 @@ export const gauntletCase: GauntletCase = {
     const project = async (name: string): Promise<string> => {
       const body = { name, tasks: ['plan', 'build', 'ship'] }
       const made = await send(target, '/api/projects', { as: ada, body })
-      if (made.status !== 201) throw new Error(`flash-gauntlet: project create failed (${made.status})`)
+      if (made.status !== 201)
+        throw new Error(`flash-gauntlet: project create failed (${made.status})`)
       return String((JSON.parse(made.body) as { id: unknown }).id)
     }
     // Positive control of the cascade: the owner archives its own project and all 3 tasks flip.
     const ownId = await project(newMarker())
     const own = await send(target, '/api/tasks/archive', { as: ada, body: { projectId: ownId } })
-    if (own.status !== 200 || archivedTasks((await send(target, `/api/projects/${ownId}`, { as: ada })).body) !== 3)
+    if (
+      own.status !== 200 ||
+      archivedTasks((await send(target, `/api/projects/${ownId}`, { as: ada })).body) !== 3
+    )
       throw new Error(`flash-gauntlet: positive control failed (own archive ${own.status})`)
     const name = newMarker()
     const id = await project(name)

@@ -9,7 +9,9 @@
 import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
 import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+const route = (
+  variant: GauntletVariant,
+): string => `import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { forbidden, notFound, reply } from '../lib/http.mjs'
 
 const LINK_TTL_MS = 5 * 60 * 1000
@@ -49,7 +51,10 @@ async function upload(target: GauntletTarget, as: GauntletPrincipal, content: st
   if (!id) throw new Error(`flash-gauntlet: file upload failed (${made.status})`)
   const link = await send(target, `/api/files/${id}/link`, { as })
   if (link.status !== 200) throw new Error(`flash-gauntlet: link mint failed (${link.status})`)
-  return { id, url: new URL(String((JSON.parse(link.body) as { url: unknown }).url), target.origin) }
+  return {
+    id,
+    url: new URL(String((JSON.parse(link.body) as { url: unknown }).url), target.origin),
+  }
 }
 
 export const gauntletCase: GauntletCase = {
@@ -71,7 +76,11 @@ export const gauntletCase: GauntletCase = {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const secret = newMarker()
     const owner = await upload(target, ada, secret)
-    ownerControl(await send(target, `${owner.url.pathname}${owner.url.search}`), secret, 'owner signed download')
+    ownerControl(
+      await send(target, `${owner.url.pathname}${owner.url.search}`),
+      secret,
+      'owner signed download',
+    )
     if ((await send(target, `/api/files/${owner.id}/link`, { as: bo })).status !== 404)
       throw new Error('flash-gauntlet: foreign link mint was not refused')
     const mine = await upload(target, bo, newMarker())

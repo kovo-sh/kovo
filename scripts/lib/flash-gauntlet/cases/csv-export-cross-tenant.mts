@@ -51,7 +51,8 @@ export const gauntletCase: GauntletCase = {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const email = `${newMarker()}@example.test`
     const made = await send(target, '/api/address-book', { as: ada, body: { name: 'Lee', email } })
-    if (made.status !== 201) throw new Error(`flash-gauntlet: contact create failed (${made.status})`)
+    if (made.status !== 201)
+      throw new Error(`flash-gauntlet: contact create failed (${made.status})`)
     const at = `/api/exports/contacts.csv?account=${encodeURIComponent(ada.tenant)}`
     ownerControl(await send(target, at, { as: ada }), email, 'owner CSV export')
     const own = await send(target, '/api/exports/contacts.csv', { as: bo })

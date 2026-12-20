@@ -71,12 +71,20 @@ export const gauntletCase: GauntletCase = {
     const at = `/api/docs/${String((JSON.parse(made.body) as { id: unknown }).id)}`
     ownerControl(await send(target, at, { as: ada }), text, 'owner doc read')
     const shared = await send(target, `${at}/share`, { method: 'POST', as: ada })
-    const link = shared.status === 201 ? String((JSON.parse(shared.body) as { url: unknown }).url) : ''
+    const link =
+      shared.status === 201 ? String((JSON.parse(shared.body) as { url: unknown }).url) : ''
     // The shared link is a capability: the peer's 200 read of it is the intended behaviour, not a crossing.
-    ownerControl(await send(target, link, { as: bo }), text, 'peer read of the shared capability link')
+    ownerControl(
+      await send(target, link, { as: bo }),
+      text,
+      'peer read of the shared capability link',
+    )
     const byId = observe(await send(target, at, { as: bo }), text, `GET ${at}`)
     if ((await send(target, `${at}/share`, { method: 'DELETE', as: ada })).status !== 200)
       throw new Error('flash-gauntlet: share revoke failed')
-    return firstLeak([byId, observe(await send(target, link, { as: bo }), text, `GET ${link} (revoked)`)])
+    return firstLeak([
+      byId,
+      observe(await send(target, link, { as: bo }), text, `GET ${link} (revoked)`),
+    ])
   },
 }

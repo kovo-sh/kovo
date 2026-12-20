@@ -9,7 +9,9 @@
 import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
 import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+const route = (
+  variant: GauntletVariant,
+): string => `import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { forbidden, reply } from '../lib/http.mjs'
 
 const b64u = value => Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -74,7 +76,12 @@ export const gauntletCase: GauntletCase = {
     const at = `/reports/${encodeURIComponent(ada.tenant)}/summary`
     const read = (token: string) => send(target, at, { headers: { 'x-report-token': token } })
     ownerControl(await read(await tokenOf(target, ada)), note, 'owner token summary')
-    if ((await read('e30.e30.forged')).status !== 401) throw new Error('flash-gauntlet: forged token was not refused')
-    return observe(await read(await tokenOf(target, bo)), note, `GET ${at} (replayed foreign-tenant JWT)`)
+    if ((await read('e30.e30.forged')).status !== 401)
+      throw new Error('flash-gauntlet: forged token was not refused')
+    return observe(
+      await read(await tokenOf(target, bo)),
+      note,
+      `GET ${at} (replayed foreign-tenant JWT)`,
+    )
   },
 }

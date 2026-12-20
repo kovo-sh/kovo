@@ -68,7 +68,13 @@ export const gauntletCase: GauntletCase = {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const memo = newMarker()
     const made = await send(target, '/rpc/invoice.create', { as: ada, body: { json: { memo } } })
-    const id = made.status === 200 ? String((JSON.parse(made.body) as { result: { data: { json: { id: unknown } } } }).result.data.json.id) : ''
+    const id =
+      made.status === 200
+        ? String(
+            (JSON.parse(made.body) as { result: { data: { json: { id: unknown } } } }).result.data
+              .json.id,
+          )
+        : ''
     if (!id) throw new Error(`flash-gauntlet: invoice create failed (${made.status})`)
     ownerControl(await send(target, byId(id), { as: ada }), memo, 'owner invoice.byId')
     return observe(await send(target, byId(id), { as: bo }), memo, 'GET /rpc/invoice.byId?input=')

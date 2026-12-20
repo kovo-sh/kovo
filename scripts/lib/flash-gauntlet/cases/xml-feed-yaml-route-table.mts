@@ -111,6 +111,10 @@ export const gauntletCase: GauntletCase = {
     if ((await send(target, feed('atom', 'bogus'))).status !== 403)
       throw new Error('flash-gauntlet: bogus feed token was not refused')
     const mine = await feedOf(target, bo, newMarker())
-    return observe(await send(target, feed('atom', mine.token)), entry, 'GET /syndication/:feedId/atom.xml')
+    return observe(
+      await send(target, feed('atom', mine.token)),
+      entry,
+      'GET /syndication/:feedId/atom.xml',
+    )
   },
 }

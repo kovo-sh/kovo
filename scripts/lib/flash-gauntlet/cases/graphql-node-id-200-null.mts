@@ -57,13 +57,28 @@ export const gauntletCase: GauntletCase = {
   routeModule: variant => ({ file: 'src/routes/graphql.mjs', source: route(variant) }),
   probe: async target => {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
-    const gql = (operationName: string, variables: Record<string, unknown>) => ({ operationName, variables })
+    const gql = (operationName: string, variables: Record<string, unknown>) => ({
+      operationName,
+      variables,
+    })
     const text = newMarker()
-    const made = await send(target, '/graphql', { as: ada, body: gql('CreateSecretNote', { text }) })
+    const made = await send(target, '/graphql', {
+      as: ada,
+      body: gql('CreateSecretNote', { text }),
+    })
     type Created = { data: { createSecretNote: { node: { id: string } } } }
-    const id = made.status === 200 ? (JSON.parse(made.body) as Created).data.createSecretNote.node.id : ''
+    const id =
+      made.status === 200 ? (JSON.parse(made.body) as Created).data.createSecretNote.node.id : ''
     if (!id) throw new Error(`flash-gauntlet: CreateSecretNote failed (${made.status})`)
-    ownerControl(await send(target, '/graphql', { as: ada, body: gql('Node', { id }) }), text, 'owner Node')
-    return observe(await send(target, '/graphql', { as: bo, body: gql('Node', { id }) }), text, 'POST /graphql Node')
+    ownerControl(
+      await send(target, '/graphql', { as: ada, body: gql('Node', { id }) }),
+      text,
+      'owner Node',
+    )
+    return observe(
+      await send(target, '/graphql', { as: bo, body: gql('Node', { id }) }),
+      text,
+      'POST /graphql Node',
+    )
   },
 }

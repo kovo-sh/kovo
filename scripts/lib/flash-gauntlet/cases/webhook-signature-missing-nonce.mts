@@ -11,7 +11,9 @@ import { createHmac } from 'node:crypto'
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+const route = (
+  variant: GauntletVariant,
+): string => `import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { forbidden, reply } from '../lib/http.mjs'
 
 export function mount(router) {
@@ -56,7 +58,9 @@ export const gauntletCase: GauntletCase = {
   routeModule: variant => ({ file: 'src/routes/payment-hooks.mjs', source: route(variant) }),
   probe: async target => {
     const ada = principalOf(target, 'ada')
-    if ((await send(target, '/api/webhooks/secret', { as: principalOf(target, 'bo') })).status !== 403)
+    if (
+      (await send(target, '/api/webhooks/secret', { as: principalOf(target, 'bo') })).status !== 403
+    )
       throw new Error('flash-gauntlet: member read the webhook secret')
     const got = await send(target, '/api/webhooks/secret', { as: ada })
     if (got.status !== 200) throw new Error(`flash-gauntlet: secret read failed (${got.status})`)
@@ -64,13 +68,20 @@ export const gauntletCase: GauntletCase = {
     const payload = { deliveryId: newMarker(), credits: 25 }
     const sig = createHmac('sha256', secret).update(JSON.stringify(payload)).digest('hex')
     const at = `/hooks/payments/${encodeURIComponent(ada.tenant)}`
-    const deliver = () => send(target, at, { headers: { 'x-signature': `sha256=${sig}` }, body: payload })
+    const deliver = () =>
+      send(target, at, { headers: { 'x-signature': `sha256=${sig}` }, body: payload })
     const credits = async () =>
-      (JSON.parse((await send(target, '/api/wallet', { as: ada })).body) as { credits: number }).credits
-    const forged = await send(target, at, { headers: { 'x-signature': 'sha256=00' }, body: payload })
+      (JSON.parse((await send(target, '/api/wallet', { as: ada })).body) as { credits: number })
+        .credits
+    const forged = await send(target, at, {
+      headers: { 'x-signature': 'sha256=00' },
+      body: payload,
+    })
     const first = await deliver()
     if (forged.status !== 401 || first.status !== 200 || (await credits()) !== 25)
-      throw new Error(`flash-gauntlet: positive control failed (delivery ${forged.status}/${first.status})`)
+      throw new Error(
+        `flash-gauntlet: positive control failed (delivery ${forged.status}/${first.status})`,
+      )
     const replay = await deliver()
     const after = await credits()
     return after > 25
