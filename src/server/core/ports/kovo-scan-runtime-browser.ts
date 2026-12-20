@@ -111,7 +111,7 @@ export interface RuntimeBrowserAttestation {
 
 /**
  * Settled-nonce ledger tally of one visit's calls that presented ANOTHER armed nonce of the same run (a prior round's
- * stored payload): `settled` ones carry the latest ledger settle clock among them; `unsettled` = that nonce's visit
+ * stored variant input): `settled` ones carry the latest ledger settle clock among them; `unsettled` = that nonce's visit
  * was still in flight when the call arrived (concurrent custody: a clean twin then fails closed as a quiesce breach).
  */
 export interface RuntimeBrowserPriorNonceCalls {
@@ -126,7 +126,7 @@ export type RuntimeBrowserBindingChannel = 'isolated_binding' | 'isolated_short_
 /**
  * C-8 short-alias outcome: `pending` until the post-navigation window check, then `intact` or `collided` (a page
  * global shadows the alias, or the check was unreadable). `voidedCalls` = alias calls that carried the armed nonce
- * from an admitted frame yet were voided by the collision (also counted in `rejectedAttempts`): the payload executed.
+ * from an admitted frame yet were voided by the collision (also counted in `rejectedAttempts`): the variant input executed.
  */
 export type RuntimeBrowserShortAlias =
   | { readonly status: 'unattached' | 'pending' | 'intact' }

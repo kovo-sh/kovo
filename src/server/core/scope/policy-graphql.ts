@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { ABSOLUTE_URL_RE, canonicalPathAndQuery, normalizeScopeOrigin } from './policy-origins.ts'
 import { parseGraphqlExecutableDocument } from '../graphql/lexer.ts'
 
-// kovo-cap: physical:GRAPHQL_BODY_PARSE_DOS_GUARD — attacker-controlled GraphQL body length tokenized per request.
+// kovo-cap: physical:GRAPHQL_BODY_PARSE_DOS_GUARD — caller-controlled GraphQL body length tokenized per request.
 export const MAX_GRAPHQL_READONLY_BODY_CHARS = 64 * 1024
 export const graphqlEnvelopeKeys = new Set(['query', 'operationName', 'variables', 'extensions'])
 

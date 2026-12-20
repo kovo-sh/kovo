@@ -44,7 +44,7 @@ const QUERY_CANARY_TARGETS: ReadonlySet<string> = new Set([
   'query_json',
   'query_graphql_inline_arg',
 ])
-// @syntactic-regex: wire-grammar — React Flight row prefix (`<hex id>:`) on every non-empty line of an RSC payload.
+// @syntactic-regex: wire-grammar — React Flight row prefix (`<hex id>:`) on every non-empty line of an RSC wire body.
 const FLIGHT_ROW_RE = /^[0-9a-f]{1,8}:/i
 const FLIGHT_MEDIA = Object.freeze({ 'content-type': FLIGHT_ACCEPT })
 const MAX_PARSE_BYTES = ENTITY_FACTORY_PARSE_BUDGETS.maxParseBodyBytes
@@ -257,7 +257,7 @@ export function rankMintedResponseIds<T extends { readonly pointer: string }>(
 
 /**
  * A captured Next-Action frame that cannot seed a create: no free-text canary slot (`rankCanaryLeaves` empty, closed-set
- * leaves admitted only when `echoed` by the response), or a Flight LIST payload (array result) echoing none of the request's leaves (a listing / lookup action, not a create).
+ * leaves admitted only when `echoed` by the response), or a Flight LIST wire body (array result) echoing none of the request's leaves (a listing / lookup action, not a create).
  */
 export function isReadOnlyActionFrame(
   f: CapturedWireFrame,

@@ -131,7 +131,7 @@ export function resolveProviderTimeouts(
 
 /**
  * Test/embedder transport seams, passed as a separate trailing argument to `provider()` / `providerPool()` /
- * `testProvider()` so production `ProviderOptions` can never bypass `EgressGateway.egressFetchStream`.
+ * `testProvider()` so production `ProviderOptions` can never circumvent `EgressGateway.egressFetchStream`.
  */
 export interface ProviderTestSeams {
   /** Replaces the egress gateway transport entirely (tests / in-process embedders only). */

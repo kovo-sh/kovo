@@ -2,7 +2,7 @@
  * Host-attested probe actor tier (`layer: core`, pure). The declared privilege of the persona that sent a probe, as a
  * discriminated union: only a `privileged` actor carries a lower-tier replay outcome, and that outcome is required
  * (reading `lowerReplay` off `anon` / `low` / `undeclared` and building `privileged` without one are compile errors).
- * Generic over the replay payload so core stays free of kernel types; `actorTierBoundary` adapts a tier to the
+ * Generic over the replay wire body so core stays free of kernel types; `actorTierBoundary` adapts a tier to the
  * kernel's `{ actorPrivilege, lowerReplay }` actor-boundary shape.
  */
 import { assertNever } from '../run-status.ts'

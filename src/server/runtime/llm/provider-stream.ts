@@ -174,7 +174,7 @@ export function verifyInboundProviderFrameIntegrity(
 }
 
 /**
- * Structural content-only sanitizer for provider stream frames & recorded payloads (R4-H-17).
+ * Structural content-only sanitizer for provider stream frames & recorded bodies (R4-H-17).
  *
  * Shares the same structural content-leaf walker as `scrubOutboundProviderRequest`:
  *  - NEVER rewrites JSON object keys (null-prototype safe).
@@ -182,7 +182,7 @@ export function verifyInboundProviderFrameIntegrity(
  *    `role`, `model`, `name`, `stop_reason`, `finish_reason`, `call_id`, `tool_use_id`,
  *    `usage`, `tools`, `tool_choice`, `encrypted_content`, etc.).
  *  - Scrubs ONLY content/text/argument leaves (and non-tool-call credential headers on
- *    recorded payloads).
+ *    recorded bodies).
  */
 export function sanitizeProviderValue(
   value: unknown,
@@ -227,7 +227,7 @@ export function sanitizeProviderValue(
       continue
     }
 
-    // Non-tool-call credential headers/fields on recorded payloads.
+    // Non-tool-call credential headers/fields on recorded bodies.
     if (isSensitiveCredentialKey(name)) {
       if (item !== replacement) patches.set(name, replacement)
       continue

@@ -3,9 +3,9 @@
  *
  * The inline verifier (`verify/inline/exec-verify.ts`) posts every deterministic replay-spec verdict to the
  * run's coordination board, which lives in the orchestration layer (`orchestration/frontier/exec-board.ts`).
- * Verify may not import orchestration (not even type-only), so the verifier declares the verdict payload it
+ * Verify may not import orchestration (not even type-only), so the verifier declares the verdict body it
  * emits here and the composition root (`execution.ts`) injects the board's `postVerificationVerdict` through
- * `ExecVerifyHost`. The board method accepts a structural superset of this payload, so the injected callback
+ * `ExecVerifyHost`. The board method accepts a structural superset of this body, so the injected callback
  * type-checks without either side importing the other.
  *
  * Types only: no runtime state, no registration, no kernel verdict logic.

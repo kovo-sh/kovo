@@ -1,5 +1,5 @@
 /**
- * Zero-`docker exec` worker IPC (spilled NDJSON payloads).
+ * Zero-`docker exec` worker IPC (spilled NDJSON bodies).
  *
  * A worker response above the bridge's 48 KiB spill threshold is written to `KOVO_IPC_DIR` and the
  * host receives a `{ path, bytes, sha256 }` pointer. Every worker container (one-shot, cold and warm
@@ -21,7 +21,7 @@ import { z } from 'zod'
 
 /** Container mount point of the per-container host IPC directory. */
 export const WORKER_IPC_CONTAINER_DIR = '/kovo-ipc'
-/** Cap for a spilled (file-pointer) worker payload; larger refs are rejected as hostile. */
+/** Cap for a spilled (file-pointer) worker body; larger refs are rejected as hostile. */
 const MAX_WORKER_REF_BYTES = 8 * 1024 * 1024
 
 const refFields = {
@@ -41,7 +41,7 @@ function parseRefPayload(file: Buffer, ref: { bytes: number; sha256: string }): 
   return parsed as Record<string, unknown>
 }
 
-/** Read, validate and unlink a spilled payload from the host directory mounted at `/kovo-ipc`. */
+/** Read, validate and unlink a spilled body from the host directory mounted at `/kovo-ipc`. */
 export function readMountedIpcRef(ipcDir: string, rawRef: unknown): Record<string, unknown> {
   const ref = mountedRefSchema.parse(rawRef)
   const path = join(ipcDir, basename(ref.path))

@@ -627,13 +627,13 @@ export function loadResumeRunOpenFrontier(
   return summary ? (summary.openFrontierSnapshot ?? []) : null
 }
 
-/** Saved payload JSON text back to a value; a redaction-dropped (`null`) or corrupt payload hydrates as `null`. */
+/** Saved body JSON text back to a value; a redaction-dropped (`null`) or corrupt body hydrates as `null`. */
 function parseSavedPayload(payloadJson: string | null): unknown {
   if (payloadJson === null) return null
   try {
     return JSON.parse(payloadJson) as unknown
   } catch {
-    return null // fail closed: the obligation row still resumes; its engine re-derives the payload
+    return null // fail closed: the obligation row still resumes; its engine re-derives the body
   }
 }
 

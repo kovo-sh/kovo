@@ -11,7 +11,7 @@
  *    `model_id` is sent only for public-provider IDs in a known public vendor/model-family allowlist
  *    (fine-tunes, tuned models, and private org slugs normalize to `custom`).
  *  - `distinct_id` is a random UUID (never derived from host/user/project data), resettable, and the
- *    payload pins `$ip: null` + `$geoip_disable: true`.
+ *    body pins `$ip: null` + `$geoip_disable: true`.
  *  - Zero third-party SDKs; one bounded POST through the canonical `egressFetch` gateway (public HTTPS
  *    only, no redirects, 3s abort); failures are swallowed so telemetry can never break or slow a user flow.
  */

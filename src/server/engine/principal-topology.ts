@@ -1,17 +1,17 @@
 /**
  * C8-S6 Principal Topology Graph: the single authoritative N-tenant x M-role actor resolver for the matrix sweep.
  *
- * Replaces the hardcoded 4-persona / 2-tenant singleton resolvers (an `org-a` victim-tenant literal preference in
+ * Replaces the hardcoded 4-persona / 2-tenant singleton resolvers (an `org-a` owner-tenant literal preference in
  * both `matrix-sweep.ts` and `matrix-sweep-confirm.ts`). The graph is built over typed principal nodes only:
  *   - tenants are opaque labels (never parsed from handles; callers supply authoritative tenant ids);
  *   - roles are opaque labels ordered ONLY by the caller-injected `rankRole` (negative rank = unordered/opaque);
- *   - parent/child tenant hierarchies are first-class: a tenant's ancestors are never cross-tenant attackers
+ *   - parent/child tenant hierarchies are first-class: a tenant's ancestors are never cross-tenant acting principals
  *     against it (legitimate delegated access would be a false positive), while descendants and siblings are;
  *   - ordering is deterministic and invariant under input permutation; label order is consulted only as the final
  *     tie-break between structurally identical tenants/principals, so tenant relabeling yields an isomorphic graph.
  *
- * Every non-public tenant gets a `VictimFrame` (victim owner, intra-tenant lower-privilege actor, every eligible
- * cross-tenant attacker); `primary` is the structurally richest frame (cross-tenant capable, then intra-tenant
+ * Every non-public tenant gets a `VictimFrame` (owning principal, intra-tenant lower-privilege actor, every eligible
+ * cross-tenant acting principal); `primary` is the structurally richest frame (cross-tenant capable, then intra-tenant
  * capable, then role diversity), which reproduces the legacy 2-tenant pair without any label preference.
  */
 
@@ -64,15 +64,15 @@ export interface TenantNode<P> {
 
 export interface VictimFrame<P> {
   readonly victimTenant: string
-  /** Highest-ranked principal of the victim tenant (owns the victim objects). */
+  /** Highest-ranked principal of the owning tenant (owns the resource owner's objects). */
   readonly victimOwner: P | null
-  /** Highest ordered-rank principal strictly below the victim owner (intra-tenant BFLA actor); null when roles are unordered. */
+  /** Highest ordered-rank principal strictly below the owning principal (intra-tenant BFLA actor); null when roles are unordered. */
   readonly intraActor: P | null
-  /** One attacker (highest-ranked principal) per eligible foreign tenant; ancestors of the victim are excluded. */
+  /** One acting principal (highest-ranked principal) per eligible foreign tenant; ancestors of the owning tenant are excluded. */
   readonly crossAttackers: readonly P[]
   /** `crossAttackers[0]` — the strongest foreign principal. */
   readonly crossAttacker: P | null
-  /** Foreign tenants excluded as attackers because they are ancestors of the victim (legitimate access). */
+  /** Foreign tenants excluded as acting principals because they are ancestors of the owning tenant (legitimate access). */
   readonly excludedAncestorTenants: readonly string[]
 }
 
@@ -90,7 +90,7 @@ export interface PrincipalTopologyGraph<P> {
   readonly frames: readonly VictimFrame<P>[]
   readonly primary: VictimFrame<P> | null
   frameFor(tenant: string): VictimFrame<P> | undefined
-  /** Every (victim tenant, attacker tenant) cross-tenant pair, in frame order. */
+  /** Every (owning tenant, caller tenant) cross-tenant pair, in frame order. */
   pairs(): readonly PrincipalTopologyPair<P>[]
 }
 
@@ -327,7 +327,7 @@ export function buildMatrixSweepTopology<P extends MatrixSweepPersona>(
   })
 }
 
-/** Resolve victim owner, intra-tenant actor, cross-tenant attackers, and anon from `PrincipalTopologyGraph`. */
+/** Resolve owning principal, intra-tenant actor, cross-tenant acting principals, and anon from `PrincipalTopologyGraph`. */
 export function resolveMatrixSweepActors(principals: readonly GridPrincipal[]): {
   readonly byId: Map<string, SweepActorProfile>
   readonly victimOwner: SweepActorProfile | null

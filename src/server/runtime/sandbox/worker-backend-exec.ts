@@ -630,7 +630,7 @@ export abstract class WorkerBackendCore {
     const name = 'kovo-' + randomUUID()
     const timeoutMs = (job.timeoutMs ?? 60_000) + 10_000
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-    // Spilled payloads are read from the host dir mounted at /kovo-ipc (never `docker exec`).
+    // Spilled bodies are read from the host dir mounted at /kovo-ipc (never `docker exec`).
     const scratchSessionId = `run-${randomUUID()}`
     let cleanupDir: string | undefined
     let repoAcquisition: { mountDir: string; release: () => void } | null = null

@@ -10,7 +10,7 @@ const AUTHZ_PRIVESC_CWE_SET = new Set([
   'CWE-863',
 ])
 const ECONOMIC_LOGIC_CWE_SET = new Set(['CWE-362', 'CWE-840', 'CWE-841'])
-/** Data-authenticity / signature-verification failures (forged webhooks, settlements, signed payloads). */
+/** Data-authenticity / signature-verification failures (forged webhooks, settlements, signed wire bodies). */
 const INTEGRITY_FORGERY_CWE_SET = new Set(['CWE-345', 'CWE-347'])
 
 /** The persisted finding CWE is the only class input the store chokepoint carries. */

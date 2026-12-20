@@ -528,7 +528,7 @@ function recordV9Exchange(
   }
   const callerHeaders = asRawCallerHeaders(sent.headers ?? {})
   const sentBody = recordedRequestBody(req)
-  // The fact keeps a binary payload as a digest only: attest its carried canaries while the sent bytes are in hand.
+  // The fact keeps a binary wire body as a digest only: attest its carried canaries while the sent bytes are in hand.
   const binaryUploadCanariesCarried = attestBinaryUpload(
     requestBinaryPayloads(req),
     req.roundMints ?? [],

@@ -76,7 +76,7 @@ export function resolvePageOffset(value: number | undefined): number {
   return Math.round(value)
 }
 
-/** Safe JSON parse helper that returns `fallback` on malformed payloads. */
+/** Safe JSON parse helper that returns `fallback` on malformed bodies. */
 export function safeJsonParse<T>(raw: string, fallback: T): T {
   try {
     return JSON.parse(raw) as T

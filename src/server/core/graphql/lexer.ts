@@ -15,7 +15,7 @@
  */
 
 /**
- * Physical CPU/stack bounds on one attacker-controlled document (registered via `core/budgets/run-safety-budgets-transport.ts`).
+ * Physical CPU/stack bounds on one caller-controlled document (registered via `core/budgets/run-safety-budgets-transport.ts`).
  * `maxDocumentChars` bounds the source scanned (parity with the per-request GraphQL body DoS guard), `maxTokens` the
  * significant tokens lexed, `maxNestingDepth` the recursive-descent depth (selection sets, input values, list types), and
  * `maxFragmentExpansions` the root-selection visits while resolving fragment spreads. Never silent: hitting any bound

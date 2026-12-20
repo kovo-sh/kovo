@@ -36,7 +36,7 @@ interface TrackedToolCallSlot {
 
 function sanitizeJsonParseErrorMessage(rawMessage: string): string {
   // Strip any quoted token echo from V8 SyntaxError messages (e.g. `"..." is not valid JSON`)
-  // so truncated tool-call payloads containing secrets are never echoed into diagnostics.
+  // so truncated tool-call bodies containing secrets are never echoed into diagnostics.
   const withoutQuotedSnippets = rawMessage
     .replace(/"[^"]*"/g, '"<snippet>"')
     .replace(/'[^']*'/g, "'<snippet>'")

@@ -123,7 +123,7 @@ export function buildRunCoverageSummary(input: RunCoverageSummaryInput): RunCove
   }
 }
 
-/** Open obligation row with its payload secret-redacted; an un-round-trippable payload is dropped to `null`. */
+/** Open obligation row with its body secret-redacted; an un-round-trippable body is dropped to `null`. */
 function snapshotObligation(
   item: FrontierItem,
   secrets: readonly NamedSecret[],
@@ -149,7 +149,7 @@ function redactedPayloadJson(payload: unknown, secrets: readonly NamedSecret[]):
     JSON.parse(redacted)
     return redacted
   } catch {
-    return null // fail closed: a redaction that broke the JSON never persists the raw payload
+    return null // fail closed: a redaction that broke the JSON never persists the raw body
   }
 }
 

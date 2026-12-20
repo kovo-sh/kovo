@@ -123,9 +123,9 @@ type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>
 /**
  * Closed table of host-minted rejection codes with a settled meaning. `enforced_control` rows are the host's
  * negative-edge settle reasons (`NegativeEdgeReason`) plus the confirmation kernel's decisive-probe denials, which
- * the kernel only reaches AFTER its control stage passed (tenancy: victim anchor / setup verified; RBAC: host-verified
+ * the kernel only reaches AFTER its control stage passed (tenancy: owner anchor / setup verified; RBAC: host-verified
  * role premise) — so the host itself observed the target refusing this exact actor / operation. `not_applicable`
- * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor shares the victim's
+ * rows are structural kernel verdicts that the oracle cannot apply to this signature (actor shares the owning principal's
  * tenant, actor already holds the required role, no role restriction exists on the operation). `missing_host_*`
  * choreography omissions, `sandbox_api_misuse`, and script errors are deliberately absent — the worker can fix its
  * script, so the obligation stays `open`. The table is exhaustive over `RejectReasonCode`: host settle / fallback codes

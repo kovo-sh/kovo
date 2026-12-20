@@ -1,5 +1,5 @@
 /**
- * External kill-switch snapshots: decode the 0600 JSON file payload and the SQLite rows into
+ * External kill-switch snapshots: decode the 0600 JSON file body and the SQLite rows into
  * `ExternalKillSwitchSnapshot`s, and merge snapshots monotonically by generation (`H-2`).
  */
 import type { DatabaseSync } from 'node:sqlite'
@@ -99,9 +99,9 @@ export function mergeExternalSnapshots(
 }
 
 /**
- * Validate and decode a parsed JSON backing-file payload in one pass. Every payload `persistExternal` writes
+ * Validate and decode a parsed JSON backing-file body in one pass. Every body `persistExternal` writes
  * decodes; anything else is `'unreadable'` and callers must fail closed (SL-KS-04). `currentGeneration` is the
- * in-memory generation, used (+1) when the payload carries no generation.
+ * in-memory generation, used (+1) when the body carries no generation.
  */
 export function decodeFileSnapshotPayload(
   raw: unknown,

@@ -239,7 +239,7 @@ export function parseLabExternalSidecarRecord(raw: unknown): LabExternalSidecarR
 
 /**
  * Bind the sidecar's OOB relay pipe to a host listener path: clears a dead leftover `oob.sock`, refuses
- * (never steals) a live holder, and returns the canary listener relay fields: the broker binds
+ * (never takes custody from) a live holder, and returns the canary listener relay fields: the broker binds
  * `relaySocketPath` itself and advertises `publicBaseUrl` (`oob-relay.internal` on the lab network).
  */
 export async function bindExternalOobRelaySocket(

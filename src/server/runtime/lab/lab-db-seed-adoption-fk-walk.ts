@@ -18,7 +18,7 @@
  *     link proves ownership only when EVERY far row of L for that row is one of the owner's tenant roots (never the
  *     owner's identity row: a bookmark / favorite / like row is no tenant ownership), else it proves nothing;
  *   - the row is `owned` only when the walk reaches an owner anchor and NO foreign anchor (a row both tenants reach is
- *     shared, never one owner's victim object); a foreign anchor anywhere refuses `owner_fk_foreign`, no anchor at all
+ *     shared, never one owner's private object); a foreign anchor anywhere refuses `owner_fk_foreign`, no anchor at all
  *     `owner_fk_unproven` (`U6`);
  *   - while an outsider persona is unresolved (`OutsiderGuard` `unresolved`), a reached non-owner row of a principal
  *     table ends its branch as `owner_fk_unproven` (`U4`: it may be that outsider's identity / tenant-root row), and only
