@@ -193,7 +193,11 @@ function rootOf(routes: RouteCoverageFacts) {
     now: () => NOW,
   })
   const call = (name: string, args: object) =>
-    root.dispatch({ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } })
+    root.dispatch({
+      id: name,
+      type: 'function',
+      function: { name, arguments: JSON.stringify(args) },
+    })
   return { root, counters, idle, call }
 }
 
