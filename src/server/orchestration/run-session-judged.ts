@@ -67,6 +67,7 @@ import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
 import {
+  alternateWitnessIdsOf,
   runTier2JudgedPass,
   type AttorneyBrief,
   type AttorneyInvocation,
@@ -193,7 +194,11 @@ function leadSnapshotSource(
 ): LeadSnapshotSource {
   const { storage } = session.graph
   const runId = session.run.id
-  const wanted = new Set(leads.flatMap(l => (l.kisSnapshotId === null ? [] : [l.kisSnapshotId])))
+  const wanted = new Set(
+    leads.flatMap(l =>
+      l.kisSnapshotId === null ? [] : [l.kisSnapshotId, ...alternateWitnessIdsOf(l)],
+    ),
+  )
   let json: Map<string, string> | null = null
   let reader: KisExchangeReader | null = null
   return {

@@ -70,6 +70,10 @@ export const HARD_MAX_SEAL_ATTEMPTS = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealAtt
 export const TIER2_JUDGED_BUDGET_DEFAULTS = { maxCalls: 16, perWorkload: 2 } as const
 export const TIER2_JUDGED_BUDGET_HARD_CEILINGS = { maxCalls: 128 } as const
 export const TIER2_JUDGED_BUDGET_ENV_KEYS = { maxCalls: 'KOVO_TIER2_JUDGED_MAX_CALLS' } as const
+// Per lead, at most `maxAlternateWitnesses` further distinct-object rejected capsules (same operation, another probed
+// object) ride the lead; the Judged pass argues one only after its predecessor abstained `label_intentionally_open`
+// (each a further attorney call). The overflow drops as `alternate_witness_budget_exhausted` (counted, never silent).
+export const TIER2_JUDGED_ALTERNATE_WITNESSES = { maxAlternateWitnesses: 3 } as const
 export interface Tier2JudgedBudget { readonly maxCalls: number }
 export function resolveTier2JudgedBudget(input: { readonly explicit?: number; readonly runWorkload?: number } = {},
   env?: Readonly<Record<string, string | undefined>>): Tier2JudgedBudget {

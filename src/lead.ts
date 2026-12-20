@@ -56,6 +56,11 @@ export interface KernelRejectLead extends VerificationLeadCore {
   readonly reasonCode: string
   /** Persisted `kernel_input_snapshots` row id of the rejected attempt the lead was selected from. */
   readonly kisSnapshotId: string
+  /**
+   * Further admissible rejected attempts on the SAME operation that probed a distinct `(persona, path)` object (attempt
+   * order, bounded by `TIER2_JUDGED_ALTERNATE_WITNESSES`): the Judged pass's alternate witnesses.
+   */
+  readonly alternateKisSnapshotIds: readonly string[]
   /** Kernel-named missing fact of the rejected attempt (`null` = none named). */
   readonly missingFact: string | null
 }

@@ -95,5 +95,7 @@ test('selectWireLeads dedups 8 literal-ID hits of one parameterized route into 1
   const { leads, drops } = selectWireLeads({ rows, confirmed: [], maxLeads: 16 })
   assert.equal(leads.length, 1)
   assert.equal(leads[0]!.operationKey, 'GET /api/files/envelope/:id/envelopeItem/:id')
-  assert.deepEqual(Object.fromEntries(drops), { duplicate_operation: 7 })
+  // Distinct probed objects of the one operation ride the lead as bounded alternate witnesses (never new leads).
+  assert.deepEqual(leads[0]!.alternateKisSnapshotIds, ['kis-1', 'kis-2', 'kis-3'])
+  assert.deepEqual(Object.fromEntries(drops), { alternate_witness_budget_exhausted: 4 })
 })

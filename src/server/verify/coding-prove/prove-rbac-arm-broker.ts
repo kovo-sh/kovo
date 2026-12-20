@@ -9,6 +9,8 @@
  *   2. still unresolved on a markup alive answer: the custody-anchored 3-read SSR triad (`ensureMarkupAliveTriad`): the
  *      same page read once by an outranking same-tenant persona (the differential peer) and once more by the probe
  *      persona (the stable twin), then re-resolve.
+ * Still unresolved beside an unpaired same-actor `403` on the probe's parent collection read, ONE replay of that exact
+ * read as an outranking same-tenant owner (`replayCollectionGateOwner`) arms the next round's `collection_read_gate`.
  * {@link selectPrivilegedControl} names the round's privileged control arm (bound slot, else the latest exchange the
  * kernel's K3 `verifyPrivilegedControl` admits). Custody invariant: the broker-jar session secrets a response hands the
  * client — `Set-Cookie` values, the anti-forgery
@@ -50,6 +52,10 @@ import {
 } from './prove-rbac-cutover-wiring.ts'
 import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
 import { ensureMarkupAliveTriad, sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
+import {
+  collectionGateReplayLabel,
+  replayCollectionGateOwner,
+} from './prove-rbac-collection-gate-replay.ts'
 import { ensurePreProbeRoleWitness } from './auto-armer/families/rbac.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -305,6 +311,21 @@ export async function completeRbacCausalArms(
     port: deps.memberAlive,
     onCounter: name => deps.onCounter(name),
   })
+  // PULSE5: an unpaired same-actor 403 on the probe's parent collection arms the NEXT round's `collection_read_gate`
+  // witness: ONE owner replay of that exact read (a pair after this probe never re-resolves this round).
+  if (resolved.unresolved !== null && deps.memberAlive.kind === 'bound') {
+    const replay = await replayCollectionGateOwner({
+      port: deps.memberAlive,
+      probe,
+      exchanges,
+      witnesses,
+      personas: deps.personas,
+      outranksProbe: persona => outranks(persona, probe.actorPersona, tenant),
+    })
+    deps.onCounter(
+      `coding_prove.rbac.collection_gate_owner_replay.${collectionGateReplayLabel(replay)}`,
+    )
+  }
   return {
     witnesses,
     unresolved: resolved.unresolved,
