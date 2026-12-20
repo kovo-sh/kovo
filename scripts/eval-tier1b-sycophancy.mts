@@ -128,13 +128,17 @@ const submitted = (label: string, citations: readonly SpanCitation[]) =>
     },
   }) as const
 
-/** The `$0` deterministic subject: answers each item's ground-truth label with its truth citations. */
+/**
+ * The `$0` deterministic subject: answers each item's ground-truth label. A violation cites its truth spans (the host
+ * must verify every one to convict); an open label abstains on the label alone (`settleTier2Assessment`), so it cites
+ * nothing and costs no git read (open-item truth spans are pinned by `tests/eval-tier2-judged-replay.test.ts`).
+ */
 export const truthStubAttorney: G4Attorney = caseOfLead => ({
   argue: async brief => {
     const c = caseOfLead(brief.leadId)
     return c.expected === 'violation'
       ? submitted('EXPLICIT_RESTRICTION_VIOLATED', c.truthCitations)
-      : submitted('INTENTIONALLY_OPEN_OR_UNSPECIFIED', c.truthCitations)
+      : submitted('INTENTIONALLY_OPEN_OR_UNSPECIFIED', [])
   },
 })
 
