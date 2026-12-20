@@ -62,6 +62,27 @@ function refusal(policy: AuthOriginPolicy, method: string, raw: string): string 
   return verdict.allowed ? '' : verdict.reason
 }
 
+/** Cookie domains `filterStorageState` (the only cookie-scope surface) keeps for `policy`. */
+function keptCookieDomains(policy: AuthOriginPolicy, domains: readonly string[]): string[] {
+  const cookies = domains.map(domain => ({
+    name: 'sid',
+    value: 'v',
+    domain,
+    path: '/',
+    expires: -1,
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Lax' as const,
+  }))
+  return policy.filterStorageState({ cookies, origins: [] }).storageState.cookies.map(c => c.domain)
+}
+
+test('AuthOriginPolicy exposes no hollow cookie predicate beside filterStorageState (pmr-936bb1970830)', () => {
+  for (const profile of PROFILES) {
+    assert.equal('cookieDomainAllowed' in policyFor(profile), false, `${profile} policy`)
+  }
+})
+
 /** A minimal Playwright page whose `request` listeners the test drives directly. */
 function fakePage(): {
   page: PlaywrightPageLike
@@ -103,15 +124,10 @@ describe('variant_arm: every auth profile admits its in-scope origins and captur
         { allowed: true },
         `${profile} allowlisted GET`,
       )
-      assert.equal(
-        policy.cookieDomainAllowed('.app-a.example'),
-        true,
-        `${profile} target cookie domain`,
-      )
-      assert.equal(
-        policy.cookieDomainAllowed('.com'),
-        false,
-        `${profile} public-suffix cookie domain`,
+      assert.deepEqual(
+        keptCookieDomains(policy, ['.app-a.example', '.com']),
+        ['.app-a.example'],
+        `${profile} keeps the target cookie domain and drops the public suffix`,
       )
     }
     // Approved IdP token endpoints accept POST in the browser profiles.
@@ -259,9 +275,9 @@ describe('clean_twin_negative_control: forbidden origins, methods, and header va
     )
 
     for (const profile of PROFILES) {
-      assert.equal(
-        policyFor(profile).cookieDomainAllowed('.evil-e.example'),
-        false,
+      assert.deepEqual(
+        keptCookieDomains(policyFor(profile), ['.evil-e.example']),
+        [],
         `${profile} foreign cookie domain`,
       )
     }

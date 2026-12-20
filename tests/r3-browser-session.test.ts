@@ -409,8 +409,6 @@ test('R3-H-3: headless_refresh filterStorageState strips third-party cookies and
   assert.equal(filtered.droppedOriginsCount, 1)
 
   // Public suffix rejection check directly
-  assert.equal(policy.cookieDomainAllowed('.com'), false)
-  assert.equal(policy.cookieDomainAllowed('.northstar.example'), true)
   assert.equal(cookieMatchesAllowedOrigins('.com', allowedOrigins), false)
   assert.equal(cookieMatchesAllowedOrigins('.co.uk', new Set(['https://app.example.co.uk'])), false)
   assert.equal(cookieMatchesAllowedOrigins('.github.io', new Set(['https://tenant.github.io'])), false)
