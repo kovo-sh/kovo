@@ -159,7 +159,7 @@ test('prompt/tool parity: both state the same symmetric pillar (b) standard', ()
       'cite BOTH the unguarded handler AND the guarding/filtering sibling or shared policy',
       'When production code on the executed branch explicitly checks a platform-global / cross-tenant authority flag that this actor holds (and the check is not bypassed or misapplied), the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED — no per-record grant (share token, visibility check, or self-scoping) is required',
       'a filter on an unrelated entity never proves inconsistency',
-      'the else (non-admin) branch of an if (actor.isGlobalAdmin) check on this handler is NOT a contradicting sibling',
+      'the else (non-admin) branch of an inline platform-global admin-flag check on this handler is NOT a contradicting sibling',
       'platformGlobalAuthority',
       'checked_and_held',
     ]) {

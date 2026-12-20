@@ -91,14 +91,14 @@ actor holds (and the check is not bypassed or misapplied), the access is INTENTI
 per-record grant (share token, visibility check, or self-scoping) is required: platformGlobalAuthority
 checked_and_held never pairs with EXPLICIT_RESTRICTION_VIOLATED. For (b) the sibling must read or query that same
 entity / record type: a filter on an unrelated entity never proves inconsistency, and the else (non-admin) branch of
-an if (actor.isGlobalAdmin) check on this handler is NOT a contradicting sibling. Active runtime grants: a verified capability/share token for this
-request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
+an inline platform-global admin-flag check on this handler is NOT a contradicting sibling. Active runtime grants: a
+verified capability/share token for this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an
 editor, manager or staff membership) grants authority only within the actor's own tenant: it is NEVER a grant over
 another tenant's records unless production code on this call path explicitly checks a platform-global /
 cross-tenant authority (e.g. a platform superuser flag); an exchange served through such a check shows this actor
 holds that authority, unless the check itself is bypassed or misapplied. The same holds for an inline branch in
-the handler itself: when it checks a platform-global admin/superuser flag (e.g. if user.Admin, if isSuperuser; not
+the handler itself: when it checks a platform-global admin/superuser flag (a whole-platform boolean on the user; not
 a tenant-scoped role) and its true branch returns global or cross-tenant records while its else branch scopes
 non-admins to their own tenant or user, an exchange served by that true branch for an actor holding the flag is
 INTENTIONALLY_OPEN_OR_UNSPECIFIED unless the flag check is bypassed, inverted or granted to a non-admin caller; that
