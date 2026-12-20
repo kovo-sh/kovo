@@ -401,9 +401,6 @@ const STAGE_OF: Readonly<Record<DbRowDiffRejectCode, CausalRejectCode>> = Object
   db_row_diff_readback_unstable: 'causal_effect_unwitnessed',
   db_row_diff_no_creditable_change: 'causal_effect_unwitnessed',
   db_row_diff_unattributed_change: 'causal_effect_unwitnessed',
-  db_row_diff_marker_weak: 'causal_effect_unwitnessed',
-  db_row_diff_marker_preexisting: 'causal_effect_unwitnessed',
-  db_row_diff_marker_not_probe_only: 'causal_effect_unwitnessed',
   db_row_diff_calibration_unsound: 'causal_effect_unwitnessed',
   db_row_diff_actor_principal_value: 'causal_effect_unwitnessed',
 })

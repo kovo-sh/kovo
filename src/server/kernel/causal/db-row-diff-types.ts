@@ -96,9 +96,6 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_readback_unstable'
   | 'db_row_diff_no_creditable_change'
   | 'db_row_diff_unattributed_change'
-  | 'db_row_diff_marker_weak'
-  | 'db_row_diff_marker_preexisting'
-  | 'db_row_diff_marker_not_probe_only'
   | 'db_row_diff_calibration_unsound'
   | 'db_row_diff_actor_principal_value'
 

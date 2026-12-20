@@ -165,7 +165,7 @@ export function candidateDischarges(
     if (who === null || !deniedSameOperation(input, ctrl) || !rankFloor(ctrl, input.probe)) continue
     const d = peerOwnOf(input, ctrl, who)
     if (d === null) continue
-    const peer: Party = { role: 'peer', ...who }
+    const peer: Party = { role: 'peer', ...who, ownPk: d.peerOwnPk }
     const parties: readonly Party[] = [
       { role: 'owner', ...owner },
       { role: 'actor', ...actor },
@@ -173,7 +173,7 @@ export function candidateDischarges(
     ]
     const judged = new Set([input.probe.fact.exchangeId, d.peerOwn.fact.exchangeId])
     const ids = new Map<PartyRole, PartyIdentities>(
-      parties.map(p => [p.role, partyIdentitiesOf(input, p, parties, judged, d.peerOwnPk)]),
+      parties.map(p => [p.role, partyIdentitiesOf(input, p, parties, judged)]),
     )
     const own = ids.get('peer')!
     if (crossMentions(d.peerOwn, othersOf(ids, { kind: 'party', party: peer }), own)) continue
