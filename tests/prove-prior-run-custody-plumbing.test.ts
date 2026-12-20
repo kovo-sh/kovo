@@ -382,7 +382,10 @@ describe('prior-run projection carries the broker custody plane (unfiltered)', (
       { kind: 'recorded', factLog, recordedIds: new Set(['round']) },
       [roundEx],
       [{ exchangeId: 'round', seq: round.seq, method: 'GET' }],
-      { personaInfoOf: p => ({ tenant: `tenant_${p}`, role: 'member' }), onCounter: () => undefined },
+      {
+        personaInfoOf: p => ({ tenant: `tenant_${p}`, role: 'member' }),
+        onCounter: () => undefined,
+      },
     )
     assert.equal(run.kind, 'run_window')
     if (run.kind !== 'run_window') return
