@@ -196,22 +196,69 @@ function maskSpans(sql: string, unsorted: readonly Span[]): string {
 }
 
 /**
- * A stateful masker over the consecutive physical lines of one SQL log stream: a literal left open at the end of a
- * line (Postgres logs a multi-line statement as several lines) stays open into the next line, so its continuation
- * text is masked up to the closing quote / tag. Each backslash convention carries its own open literal. A clipped
- * line drops its unread rest, so the literal state after it is unknown: every later line masks to `?` (fail closed).
+ * One lexer hypothesis for the start of a physical line: the backslash convention plus the literal the line is entered
+ * inside (`null`: the line starts outside any literal).
+ */
+interface LineHypothesis {
+  readonly backslashEscapes: boolean
+  readonly entry: OpenLiteral | null
+}
+
+/**
+ * Literal state carried between the physical lines of one SQL log stream. A line never proves whether it continues the
+ * previous record (a multi-line literal) or starts a new one (the previous line held a stray quote), so `tracking`
+ * keeps EVERY literal a previous line may have left open; the fresh start is always added per line, never stored.
+ * `lost`: a clipped line dropped its unread rest, so no hypothesis set covers the truth any more.
+ */
+type LineLiteralState =
+  | { readonly kind: 'tracking'; readonly carried: readonly LineHypothesis[] }
+  | { readonly kind: 'lost' }
+
+const openLiteralKey = (open: OpenLiteral): string => {
+  switch (open.kind) {
+    case 'quoted':
+      return `q${open.backslashEscapes ? 1 : 0}`
+    case 'dollar':
+      return `d${open.tag}`
+    default:
+      return assertNever(open, 'Unhandled OpenLiteral')
+  }
+}
+
+/**
+ * A stateful masker over the consecutive physical lines of one SQL log stream. Each line is lexed under every
+ * hypothesis (both backslash conventions, starting fresh AND inside every literal an earlier line may have left open)
+ * and the union of all their spans is masked, so neither a literal continued across a line break nor a stray quote
+ * followed by a balanced literal can leak a value (fail closed: ambiguity over-masks, never guesses). A clipped line
+ * drops its unread rest, so the literal state after it is unknown: every later line masks to `?`.
  */
 function createSqlLiteralLineMasker(): (line: string, clipped: boolean) => string {
-  let state: { readonly std: OpenLiteral | null; readonly esc: OpenLiteral | null } | 'lost' = {
-    std: null,
-    esc: null,
-  }
+  let state: LineLiteralState = { kind: 'tracking', carried: [] }
   return (line, clipped) => {
-    if (state === 'lost') return '?'
-    const std = literalSpans(line, false, state.std)
-    const esc = literalSpans(line, true, state.esc)
-    state = clipped ? 'lost' : { std: std.open, esc: esc.open }
-    return maskSpans(line, [...std.spans, ...esc.spans])
+    switch (state.kind) {
+      case 'lost':
+        return '?'
+      case 'tracking': {
+        const hypotheses: LineHypothesis[] = [
+          { backslashEscapes: false, entry: null },
+          { backslashEscapes: true, entry: null },
+          ...state.carried,
+        ]
+        const spans: Span[] = []
+        const carried = new Map<string, LineHypothesis>()
+        for (const h of hypotheses) {
+          const lexed = literalSpans(line, h.backslashEscapes, h.entry)
+          spans.push(...lexed.spans)
+          if (lexed.open === null) continue
+          const next = { backslashEscapes: h.backslashEscapes, entry: lexed.open }
+          carried.set(`${h.backslashEscapes ? 1 : 0}:${openLiteralKey(lexed.open)}`, next)
+        }
+        state = clipped ? { kind: 'lost' } : { kind: 'tracking', carried: [...carried.values()] }
+        return maskSpans(line, spans)
+      }
+      default:
+        return assertNever(state, 'Unhandled LineLiteralState')
+    }
   }
 }
 
