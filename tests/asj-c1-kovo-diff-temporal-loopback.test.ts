@@ -151,7 +151,12 @@ function seamProveSend(runId: string, broker: RequestBroker, grant: Grant, factL
     visited: new Set<string>(),
     bump: () => {},
   }
-  const { proveSend } = createSeamSend(st as never, new Map([[PERSONA, null]]), () => {}, v9Transport)
+  const { proveSend } = createSeamSend(
+    st as never,
+    new Map([[PERSONA, null]]),
+    () => {},
+    v9Transport,
+  )
   return bindRecordedEvidence(factLog, proveSend as Send)
 }
 
