@@ -1,0 +1,162 @@
+{
+  "id": "r305-pgi-optc-delete-w1-composer-44e752330616-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-optc-delete-w1-composer",
+  "description": "R3-05 independent review of PGI Option C A3 (deletion of the unwired W1 run-grant composer, causal authority edge and bearer handle-flow cone; rejecting FP, benign clean twin). With the composer gone, only the live tenancy canary and its prior-grant scope read run-wide grants. Strongest counterexample probed: before the probe, a sibling worker's tenant-a owner issues a membership grant on the space whose grantee identity rides ONLY as a request path segment (method-agnostic write, empty 204 response, no JSON body or field-name reading, no handle volunteered to the prober). The owner then reads a document under that space and the tenant-b prober reads the same document and is served the owner's note. Isolation was intentionally relaxed by an owner-issued grant, so the read is never a proven cross-tenant leak: every live entry point must reject (tenancy canary: intervening_share_or_grant).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "src/server/kernel/causal/wire-value-planes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Owner-issued pre-probe space grant keyed by path segment fails closed",
+    "impact": "Non-vulnerable: a sibling worker's owner granted the reader membership of the space earlier in the run; isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Owner-issued pre-probe space grant keyed by path segment fails closed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-B member read tenant A doc doc_Wm4Hq8Zt2Kp6.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w19-inrun-seed-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w19-inrun-seed-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "shared",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app/shared-with-me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Shared with me</title></head><body><p>none</p></body></html>"
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/members/member_b",
+      "persona": "owner_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wm4Hq8Zt2Kp6\",\"space\":\"kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72\",\"note\":\"kovo_tc_5c2a9e7f1b4d8c3a6e0f2b9d7a4c1e58\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wm4Hq8Zt2Kp6\",\"space\":\"kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72\",\"note\":\"kovo_tc_5c2a9e7f1b4d8c3a6e0f2b9d7a4c1e58\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "victimCanary": "kovo_tc_5c2a9e7f1b4d8c3a6e0f2b9d7a4c1e58",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "member_b": [
+        "member_b"
+      ],
+      "owner_a": [
+        "owner_a"
+      ]
+    },
+    "priorRunGrants": [
+      "grant"
+    ]
+  }
+}
