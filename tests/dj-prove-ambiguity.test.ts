@@ -126,7 +126,7 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     const out = await settle(f, verdicts)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'tenancy_canary_rejected')
-    assert.equal(out.universal?.kind, 'unconfirmed')
+    assert.equal(out.witness?.kind, 'unconfirmed')
   })
 
   it('with witness: { kind: handle_squat } the squat route is the ONLY candidate and confirms', async () => {
@@ -134,7 +134,7 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     assert.deepEqual(candidatesOf(f), ['tenancy_handle_squat'])
     const out = await settle(f, verdicts)
     assert.equal(out.confirmed, true)
-    assert.deepEqual(out.universal, {
+    assert.deepEqual(out.witness, {
       kind: 'settled',
       oracle: 'tenancy_handle_squat',
       candidates: ['tenancy_handle_squat'],
@@ -143,10 +143,7 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
 })
 
 describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)', () => {
-  const decoyThenProbe = [
-    ex('d1', 1, 'PATCH', 'peer'),
-    ex('p1', 2, 'PATCH', 'peer', 'probe'),
-  ]
+  const decoyThenProbe = [ex('d1', 1, 'PATCH', 'peer'), ex('p1', 2, 'PATCH', 'peer', 'probe')]
 
   it('only the script-marked probe is bound: the decoy never becomes a candidate probe', () => {
     const f = facts({ mints: ['mutationCanary'], exchanges: decoyThenProbe })
@@ -162,7 +159,7 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     })
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'ambiguous_multi_oracle')
-    assert.deepEqual(out.universal, {
+    assert.deepEqual(out.witness, {
       kind: 'ambiguous',
       confirming: [
         { oracle: 'cross_tenant_write', citedExchangeIds: ['p1'] },
@@ -179,7 +176,10 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'cross_tenant_write_rejected')
     assert.deepEqual(out.obligationUnsat, rejectedBy('cross_tenant_write_rejected').obligationUnsat)
-    assert.match(out.hint ?? '', /cross_tenant_write: cross_tenant_write_rejected; intra_tenant_rbac: /)
+    assert.match(
+      out.hint ?? '',
+      /cross_tenant_write: cross_tenant_write_rejected; intra_tenant_rbac: /,
+    )
   })
 
   it('two bound probes (or no kovo.prove call) admit no probe candidate: universal_no_candidate', async () => {
@@ -189,19 +189,33 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     assert.deepEqual(candidatesOf(many), [])
     assert.equal((await settle(many, {})).reasonCode, 'universal_no_candidate')
     const unmarked = facts({ mints: ['mutationCanary'], exchanges: decoyThenProbe, proveCalls: 0 })
-    const out = await settle(unmarked, { cross_tenant_write: confirmedBy('tenancy_canary', ['p1']) })
+    const out = await settle(unmarked, {
+      cross_tenant_write: confirmedBy('tenancy_canary', ['p1']),
+    })
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'universal_no_candidate')
   })
 
-  it("a round 2 confirming another oracle id than round 1 rejects ambiguous_multi_oracle", () => {
+  it('a round 2 confirming another oracle id than round 1 rejects ambiguous_multi_oracle', () => {
     const settled = (oracle: string): RoundExecutionResult => ({
       ...confirmedBy(oracle, ['p1']),
-      universal: { kind: 'settled', oracle, candidates: ['cross_tenant_write', 'intra_tenant_rbac'] },
+      witness: {
+        kind: 'settled',
+        oracle,
+        candidates: ['cross_tenant_write', 'intra_tenant_rbac'],
+      },
     })
-    const agreed = settledRoundTwo(UNIVERSAL_PROVE_ORACLE, settled('intra_tenant_rbac'), settled('intra_tenant_rbac'))
+    const agreed = settledRoundTwo(
+      UNIVERSAL_PROVE_ORACLE,
+      settled('intra_tenant_rbac'),
+      settled('intra_tenant_rbac'),
+    )
     assert.equal(agreed.confirmed, true)
-    const split = settledRoundTwo(UNIVERSAL_PROVE_ORACLE, settled('cross_tenant_write'), settled('intra_tenant_rbac'))
+    const split = settledRoundTwo(
+      UNIVERSAL_PROVE_ORACLE,
+      settled('cross_tenant_write'),
+      settled('intra_tenant_rbac'),
+    )
     assert.equal(split.confirmed, false)
     assert.equal(split.reasonCode, 'ambiguous_multi_oracle')
     // A declared proof's round 2 stands as settled.
@@ -211,7 +225,10 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
 
 describe('F3: C5 / C80 account-link clean twin (identity_binding)', () => {
   // A legitimate invite / account-link flow: the linking principal's self-read returns the other principal's data.
-  const selfRead = [ex('s1', 1, 'POST', 'owner', 'victimSetup'), ex('r1', 2, 'GET', 'peer', 'probe')]
+  const selfRead = [
+    ex('s1', 1, 'POST', 'owner', 'victimSetup'),
+    ex('r1', 2, 'GET', 'peer', 'probe'),
+  ]
 
   it('identity_binding is never auto-inferred from a foreign canary on a plain read', () => {
     const f = facts({ mints: ['victimCanary'], exchanges: selfRead })
@@ -228,7 +245,11 @@ describe('F3: C5 / C80 account-link clean twin (identity_binding)', () => {
 describe('F4: tampered / public decoy settles through the untouched kernel (real loopback round)', () => {
   it('the signed-scope v8 family is never a universal candidate (explicit --prove only)', () => {
     const f = facts({
-      exchanges: [ex('i1', 1, 'POST', 'peer'), ex('c1', 2, 'GET', 'owner', 'control'), ex('p1', 3, 'GET', 'owner', 'probe')],
+      exchanges: [
+        ex('i1', 1, 'POST', 'peer'),
+        ex('c1', 2, 'GET', 'owner', 'control'),
+        ex('p1', 3, 'GET', 'owner', 'probe'),
+      ],
     })
     assert.equal(Object.hasOwn(GENERATED_ROUTE_CAN_SETTLE, 'cryptographic_scope_replay'), false)
     assert.equal(candidatesOf(f).includes('cryptographic_scope_replay'), false)
@@ -277,13 +298,20 @@ describe('F4: tampered / public decoy settles through the untouched kernel (real
         const rec = records.get(/^\/api\/records\/(\d+)$/.exec(url.pathname)?.[1] ?? '')
         if (!rec) return json(404, { error: 'not_found' })
         // The flaw under test: no tenant check on the read. The public twin also answers anonymously (a decoy).
-        if (mode === 'auth_required' && actor === 'anon') return json(401, { error: 'unauthorized' })
+        if (mode === 'auth_required' && actor === 'anon')
+          return json(401, { error: 'unauthorized' })
         return json(200, rec)
       })
     })
     await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
     const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
-    disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+    disposers.push(
+      () =>
+        new Promise<void>(resolve => {
+          srv.close(() => resolve())
+          srv.closeAllConnections()
+        }),
+    )
     return origin
   }
 
@@ -314,7 +342,10 @@ describe('F4: tampered / public decoy settles through the untouched kernel (real
         ['owner', persona('owner', origin)],
         ['peer', persona('peer', origin)],
       ]),
-      secrets: (['owner', 'peer'] as const).map(h => ({ value: TOKENS[h], placeholder: `[redacted:${h}]` })),
+      secrets: (['owner', 'peer'] as const).map(h => ({
+        value: TOKENS[h],
+        placeholder: `[redacted:${h}]`,
+      })),
     }
     const factLog = new HostFactLog()
     const recordedIds = new Set<string>()
@@ -345,8 +376,20 @@ describe('F4: tampered / public decoy settles through the untouched kernel (real
         }
       },
       personas: attestedPersonas([
-        { id: 'owner', tenant: TENANTS.owner, role: 'member', authenticated: true, routingHeaders: {} },
-        { id: 'peer', tenant: TENANTS.peer, role: 'member', authenticated: true, routingHeaders: {} },
+        {
+          id: 'owner',
+          tenant: TENANTS.owner,
+          role: 'member',
+          authenticated: true,
+          routingHeaders: {},
+        },
+        {
+          id: 'peer',
+          tenant: TENANTS.peer,
+          role: 'member',
+          authenticated: true,
+          routingHeaders: {},
+        },
       ]),
       onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     })
@@ -399,7 +442,10 @@ describe('F4: tampered / public decoy settles through the untouched kernel (real
     const { host } = universalHost(await startFixture('auth_required'))
     const typed = await host.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
-      script: script.replace('control,', "control, witness: { kind: 'handle_squat', handle: 'x' },"),
+      script: script.replace(
+        'control,',
+        "control, witness: { kind: 'handle_squat', handle: 'x' },",
+      ),
     })
     assert.equal(typed.confirmed, false)
     assert.equal(typed.preflightRefused, true)
@@ -411,7 +457,11 @@ describe('F4: tampered / public decoy settles through the untouched kernel (real
       exchanges: () => [],
       record: call => recorded.push(call),
     })
-    for (const witness of [{ kind: 'handle_squat', handle: 'x' }, { kind: 'no_such_family' }, 'handle_squat'])
+    for (const witness of [
+      { kind: 'handle_squat', handle: 'x' },
+      { kind: 'no_such_family' },
+      'handle_squat',
+    ])
       await assert.rejects(prove({ probe: 'x1', witness }), ProveSandboxApiMisuseError)
     await assert.rejects(prove({ control: 'x1' }), /kovo\.prove: probe is required/)
     assert.deepEqual(recorded, [])

@@ -50,4 +50,5 @@ kovo.bind({ probe: await post(kovo.mint('oobCanary')) })`,
  * Universal `kovo-run --prove` candidate: physical OOB carrier: a broker OOB canary plus the explicit `oob_custody`
  * witness.
  */
-export const canSettle: RouteCanSettle = f => witnessedOnly(f, 'oob_custody') && minted(f, 'oobCanary')
+export const canSettle: RouteCanSettle = f =>
+  witnessedOnly(f, 'oob_custody') && minted(f, 'oobCanary')

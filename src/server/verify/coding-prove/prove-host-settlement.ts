@@ -30,7 +30,10 @@ import {
 } from './route-settlement-dispatch.ts'
 
 // Fail closed at load: the universal id never names a route, alias, near-miss or kernel v8 family.
-if (resolveOracleRoute(UNIVERSAL_PROVE_ORACLE) !== null || v8FamilySpecOf(UNIVERSAL_PROVE_ORACLE) !== null)
+if (
+  resolveOracleRoute(UNIVERSAL_PROVE_ORACLE) !== null ||
+  v8FamilySpecOf(UNIVERSAL_PROVE_ORACLE) !== null
+)
   throw new Error(`prove-host-settlement: ${UNIVERSAL_PROVE_ORACLE} shadows a declared oracle`)
 
 export async function settleRound(
@@ -86,4 +89,4 @@ export function settledRoundTwo(
 
 /** The oracle a verdict reports: the one a universal round settled through, else the declared oracle. */
 export const verdictOracleOf = (oracle: string, r: RoundExecutionResult): string =>
-  r.universal?.kind === 'settled' ? r.universal.oracle : oracle
+  r.witness?.kind === 'settled' ? r.witness.oracle : oracle

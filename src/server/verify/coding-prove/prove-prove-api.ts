@@ -83,7 +83,8 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     const recorded = (key: string): RecordedProveExchange | null => {
       const v = opts[key]
       if (v === undefined) return null
-      if (typeof v === 'function') throw misuse(`${key} must be a recorded response, not a function`)
+      if (typeof v === 'function')
+        throw misuse(`${key} must be a recorded response, not a function`)
       const id = exchangeIdOf(v, `kovo.prove ${key}`, PROVE_USAGE)
       const all = deps.exchanges()
       return all[indexOfRecorded(all, id, `kovo.prove ${key}`, PROVE_USAGE)]!
@@ -91,7 +92,9 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     const arm = (key: 'probe' | 'control'): ProveArm | null => {
       const v = opts[key]
       if (v === undefined) return null
-      return typeof v === 'function' ? { kind: 'thunk', fn: v } : { kind: 'recorded', ex: recorded(key)! }
+      return typeof v === 'function'
+        ? { kind: 'thunk', fn: v }
+        : { kind: 'recorded', ex: recorded(key)! }
     }
     const probe = arm('probe')
     if (probe === null) throw misuse('probe is required')
@@ -105,8 +108,10 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     const victimSetup =
       setup !== null && setup.usedHandles.some(deps.diff.isOwnerCanary) ? setup.exchangeId : null
     if (probe.kind === 'recorded') {
-      if (control?.kind === 'thunk') throw misuse('a control thunk needs a probe thunk (control < probe)')
-      if (observe !== undefined) throw misuse('observe needs a probe thunk (the host brackets the probe)')
+      if (control?.kind === 'thunk')
+        throw misuse('a control thunk needs a probe thunk (control < probe)')
+      if (observe !== undefined)
+        throw misuse('observe needs a probe thunk (the host brackets the probe)')
       const seq = probe.ex.seq
       if (before !== null && before.seq >= seq) throw misuse('before was recorded after the probe')
       if (after !== null && after.seq <= seq) throw misuse('after was recorded before the probe')

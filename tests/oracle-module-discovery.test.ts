@@ -95,10 +95,15 @@ function stripRouteSettlements(root: string): void {
       .map(name => name.replace(/\.(?:settle|variant)\.ts$/, '')),
   )
   for (const name of readdirSync(dir))
-    if (flat(name) || companions.has(name)) rmSync(join(dir, name), { recursive: true, force: true })
+    if (flat(name) || companions.has(name))
+      rmSync(join(dir, name), { recursive: true, force: true })
 }
 
-const routeSpecFile = (canonical: string, rank: string, canSettle = 'export const canSettle = () => false'): string =>
+const routeSpecFile = (
+  canonical: string,
+  rank: string,
+  canSettle = 'export const canSettle = () => false',
+): string =>
   [
     "import type { RouteRow } from '../oracle-spec-row-helpers.ts'",
     '',
@@ -230,7 +235,10 @@ describe('oracle route index', () => {
     writeFileSync(join(oracles, 'rank_twin_b.route.ts'), routeSpecFile('rank_twin_b', '100001'))
     writeFileSync(join(oracles, 'rank_computed.route.ts'), routeSpecFile('rank_computed', 'RANK'))
     writeFileSync(join(oracles, 'Upper_route.route.ts'), routeSpecFile('Upper_route', '100002'))
-    writeFileSync(join(oracles, 'no_predicate.route.ts'), routeSpecFile('no_predicate', '100003', ''))
+    writeFileSync(
+      join(oracles, 'no_predicate.route.ts'),
+      routeSpecFile('no_predicate', '100003', ''),
+    )
     writeOracleFiles(root, {
       'module_dir/spec.ts': 'export const spec = {}\n',
       'no-const.settle.ts': 'export function settle() {}\n',

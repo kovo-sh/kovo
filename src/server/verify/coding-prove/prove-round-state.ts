@@ -260,7 +260,12 @@ export interface RoundState {
 /** Fresh, empty round-scoped browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
   RoundState,
-  'browserAttestations' | 'browserExecNonces' | 'deltaMints' | 'openWsSockets' | 'chain' | 'proveCalls'
+  | 'browserAttestations'
+  | 'browserExecNonces'
+  | 'deltaMints'
+  | 'openWsSockets'
+  | 'chain'
+  | 'proveCalls'
 > => ({
   browserAttestations: [],
   browserExecNonces: [],
@@ -322,8 +327,11 @@ export interface RoundExecutionResult {
   readonly autoMatrixSweep?: ProveAutoMatrixReading | undefined
   /** C93 M4: set only by `retargetPeerTenancy` on a rejected RBAC round (the driver launches a fresh tenancy proof). */
   readonly peerRetarget?: PeerTenancyRetarget | undefined
-  /** How a universal (`kovo-run --prove` without `<oracle>`) round settled; absent on a declared-oracle round. */
-  readonly universal?: UniversalSettlement | undefined
+  /**
+   * The universal (`kovo-run --prove` without `<oracle>`) set settlement's typed witness: the one settled oracle, the
+   * confirming `{ oracle, citedExchangeIds }` of an ambiguous round, or the rejected candidates; absent: declared oracle.
+   */
+  readonly witness?: UniversalSettlement | undefined
 }
 
 /** Structured reason of a typed host error raised inside a round (`undefined` for plain script errors). */

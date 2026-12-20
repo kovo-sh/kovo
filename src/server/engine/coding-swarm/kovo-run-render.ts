@@ -291,7 +291,7 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
   const parentReceiptIds = parentReceiptIdsOf(out['parent-receipt'])
   if (typeof parentReceiptIds === 'string') return parentReceiptIds
   if (out.prove === UNIVERSAL_PROVE_ORACLE && out.mode !== undefined)
-    return '--mode names one oracle\'s contract: pass it with --prove <oracle> --mode <mode>'
+    return "--mode names one oracle's contract: pass it with --prove <oracle> --mode <mode>"
   const routeWhy = out.prove === undefined ? undefined : proveRouteWhy(out.prove, out.mode)
   if (routeWhy !== undefined) return routeWhy
   const args: Partial<Record<KovoRunStringKey, string>> = {}

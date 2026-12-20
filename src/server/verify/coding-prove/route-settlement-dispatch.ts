@@ -66,7 +66,7 @@ function ambiguousResult(
       'does (re-run with --prove <oracle>, or narrow kovo.prove with a typed witness):',
       ...confirming.map(c => JSON.stringify(c)),
     ].join('\n'),
-    universal: { kind: 'ambiguous', confirming, candidates },
+    witness: { kind: 'ambiguous', confirming, candidates },
   }
 }
 
@@ -95,7 +95,7 @@ export async function settleUniversalSet(
       failedStage: UNIVERSAL_NO_CANDIDATE,
       reasonCode: UNIVERSAL_NO_CANDIDATE,
       hint: `${why}; mark it with kovo.prove({ probe, ... }) (a typed witness for physical / clean-twin families) or name --prove <oracle>`,
-      universal: { kind: 'no_candidate', facts },
+      witness: { kind: 'no_candidate', facts },
     }
   }
   const names = candidates.map(c => c.oracle)
@@ -115,7 +115,7 @@ export async function settleUniversalSet(
     onCounter(`coding_prove.universal.settled.${unique[0]}`)
     return {
       ...confirmed[0]!.result,
-      universal: { kind: 'settled', oracle: unique[0]!, candidates: names },
+      witness: { kind: 'settled', oracle: unique[0]!, candidates: names },
     }
   }
   onCounter('coding_prove.universal.unconfirmed')
@@ -123,8 +123,10 @@ export async function settleUniversalSet(
   const reasons = settled.map(s => `${s.oracle}: ${s.result.reasonCode}`).join('; ')
   return {
     ...first,
-    hint: [`universal candidates rejected (${reasons})`, ...(first.hint ? [first.hint] : [])].join('\n'),
-    universal: { kind: 'unconfirmed', candidates: names },
+    hint: [`universal candidates rejected (${reasons})`, ...(first.hint ? [first.hint] : [])].join(
+      '\n',
+    ),
+    witness: { kind: 'unconfirmed', candidates: names },
   }
 }
 
@@ -136,12 +138,12 @@ export function universalRoundTwo(
   r1: RoundExecutionResult,
   r2: RoundExecutionResult,
 ): RoundExecutionResult {
-  const a = r1.universal
-  const b = r2.universal
+  const a = r1.witness
+  const b = r2.witness
   if (a?.kind === 'settled' && b?.kind === 'settled' && a.oracle === b.oracle) return r2
   const confirming = [r1, r2].flatMap(r =>
-    r.universal?.kind === 'settled'
-      ? [{ oracle: r.universal.oracle, citedExchangeIds: citedExchangeIdsOf(r) }]
+    r.witness?.kind === 'settled'
+      ? [{ oracle: r.witness.oracle, citedExchangeIds: citedExchangeIdsOf(r) }]
       : [],
   )
   return ambiguousResult(confirming, b?.kind === 'settled' ? b.candidates : [])

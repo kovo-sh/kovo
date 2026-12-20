@@ -33,4 +33,5 @@ kovo.bind({ control: await kovo.http(a.id, '/fixture-b/go', { query: { next: '/h
 }
 
 /** Universal `kovo-run --prove` candidate (auto): a host-minted CORS canary origin / redirect canary. */
-export const canSettle: RouteCanSettle = f => unwitnessed(f) && minted(f, 'corsCanaryOrigin', 'redirectCanary')
+export const canSettle: RouteCanSettle = f =>
+  unwitnessed(f) && minted(f, 'corsCanaryOrigin', 'redirectCanary')

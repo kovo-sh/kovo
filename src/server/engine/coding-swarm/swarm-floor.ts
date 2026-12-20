@@ -10,8 +10,8 @@
  *   same-tenant authorized controls never promote). `runDepthZeroBrowserBootstrap` is its depth-0 landing-visit lane.
  * - `renderNewestWithinBytes`: bounded renderer for run-scoped logs replayed into fresh session opening turns.
  * - `CODING_SWARM_PROOF_API_PREAMBLE` (`SCRIPT_API_CORE`): the ONE engine-neutral script API contract every swarm
- *   system prompt embeds (<~500 tokens: the universal `kovo.prove` marker, member names from `SDK_SURFACE_SPEC` and
- *   witness kinds from `PROVE_WITNESS_KINDS`; the oracle catalog, signatures and recipes are read on demand from
+ *   system prompt embeds (<~500 tokens: the universal `kovo.prove` marker, member names and witness kinds from
+ *   `SDK_SURFACE_SPEC`; the oracle catalog, signatures and recipes are read on demand from
  *   `kovo-run --help` and the generated `kovo.d.ts`; never a copied table); `codingSwarmProofApiPreamble` appends the
  *   `kovo-run` verdict-channel section.
  * - `isSwarmNonAuthzOracle`: the single non-AuthZ tally classifier shared by every challenger's result totals.
@@ -43,7 +43,6 @@ import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
-import { PROVE_WITNESS_KINDS } from '../../verify/coding-prove/prove-sealed-round-facts.ts'
 import { SDK_SURFACE_SPEC } from '../../verify/coding-prove/sdk-surface-spec.ts'
 
 /** Host broker exchange-id response header (the fact-log id `rt.kernel.prove` accepts as an evidence ref). */
@@ -744,7 +743,7 @@ Proofs: mark the ONE probe once, no oracle name needed: await kovo.prove({ probe
   control?: () => owner.fetch(url, init), observe?: () => owner.fetch(readUrl) }) (or recorded responses: probe,
   before, after; setup: the owner-canary plant). The host settles it through the one oracle its sealed facts (host
   mints, probe persona, witness) admit and fails closed when several confirm (ambiguous_multi_oracle).
-  Add witness: { kind } only for: ${PROVE_WITNESS_KINDS.join(' ')}.
+  Add witness: { kind } only for: ${SDK_SURFACE_SPEC.prove.witnessKinds.join(' ')}.
   Families it never infers (cross-site pages, kernel v8 families) still name their oracle (catalog: --help).
 Each script runs TWICE with fresh mints: write ONE clean round. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`

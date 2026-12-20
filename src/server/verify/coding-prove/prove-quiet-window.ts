@@ -120,7 +120,10 @@ export type RoundIsolation =
 
 const ORIGIN_BOUND: IsolationClaim = Object.freeze({ kind: 'origin_bound' })
 /** A universal round may settle any window-reading candidate (tenancy), so it holds the strictest prove window. */
-const UNIVERSAL_CLAIM: IsolationClaim = Object.freeze({ kind: 'quiet_window', hold: 'exclusive_prove' })
+const UNIVERSAL_CLAIM: IsolationClaim = Object.freeze({
+  kind: 'quiet_window',
+  hold: 'exclusive_prove',
+})
 
 /**
  * C100 M3: what a round's DECLARED oracle (its claim) alone says about the origin isolation its verdict needs — the

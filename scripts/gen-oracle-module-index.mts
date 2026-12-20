@@ -328,7 +328,10 @@ export function renderSpecsIndex({ routes }: DiscoveredOracleIndex): string {
 }
 
 /** The generated settlement index source for a discovered route set (pure; byte-stable for the same set). */
-export function renderSettlementsIndex({ routes, routeSettlements }: DiscoveredOracleIndex): string {
+export function renderSettlementsIndex({
+  routes,
+  routeSettlements,
+}: DiscoveredOracleIndex): string {
   return [
     ...GENERATED_HEADER,
     '/**',
@@ -357,7 +360,7 @@ export function renderSettlementsIndex({ routes, routeSettlements }: DiscoveredO
       routes.flatMap(r => entryLines(r.id, `${r.id}_can_settle`)),
     ),
     '',
-    '/** Every route row\'s universal candidate predicate, keyed by canonical name in `menuRank` order. */',
+    "/** Every route row's universal candidate predicate, keyed by canonical name in `menuRank` order. */",
     'export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)',
     '',
   ].join('\n')
@@ -426,9 +429,7 @@ export function main(argv: readonly string[]): number {
     for (const r of rendered)
       if (drift.some(d => d.path === r.path))
         writeFileSync(join(args.rootDir, r.path), r.text, 'utf8')
-    process.stdout.write(
-      `oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} (${ids})\n`,
-    )
+    process.stdout.write(`oracle-module-index: WROTE ${SPECS_REL} + ${SETTLEMENTS_REL} (${ids})\n`)
     return 0
   }
   if (drift.length > 0) {

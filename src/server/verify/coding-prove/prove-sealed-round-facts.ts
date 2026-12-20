@@ -37,7 +37,9 @@ export const isProveWitnessKind = (v: unknown): v is ProveWitnessKind =>
 /** One completed `kovo.prove` call: its probe's recorded exchange id and its declared witness kind. */
 export interface ProveCallRecord {
   readonly probe: string
-  readonly witness: { readonly kind: 'none' } | { readonly kind: 'declared'; readonly of: ProveWitnessKind }
+  readonly witness:
+    | { readonly kind: 'none' }
+    | { readonly kind: 'declared'; readonly of: ProveWitnessKind }
 }
 
 /** The round's single bound probe (`roleTag === 'probe'`), as a candidate predicate reads it. */
@@ -77,7 +79,9 @@ export function sealedRoundFactsOf(
   const witnesses = new Set(
     state.proveCalls.flatMap(c => (c.witness.kind === 'declared' ? [c.witness.of] : [])),
   )
-  const boundSlots = new Set(state.exchanges.flatMap(e => (e.roleTag === undefined ? [] : [e.roleTag])))
+  const boundSlots = new Set(
+    state.exchanges.flatMap(e => (e.roleTag === undefined ? [] : [e.roleTag])),
+  )
   const probes = state.exchanges.filter(e => e.roleTag === 'probe')
   const probe: SealedProbe =
     probes.length === 0

@@ -19,7 +19,7 @@ import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
 import { ARRAY_SLOTS, SINGLE_SLOTS } from './prove-explicit-bindings.ts'
 import type { ProveOobCarrier } from './prove-host-ports.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
-import { PROVE_WITNESS_KINDS } from './prove-sealed-round-facts.ts'
+import { PROVE_WITNESS_KINDS, type ProveWitnessKind } from './prove-sealed-round-facts.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-boolean-operands-opts.ts'
@@ -56,6 +56,8 @@ export interface KovoSdkSurfaceSpec {
   readonly typedMints: Readonly<Record<TypedMintMethod, SdkTypedMintSpec>>
   readonly members: Readonly<Record<string, SdkMemberSpec>>
   readonly exchangeRoles: Readonly<Record<string, string>>
+  /** The universal `kovo.prove` marker's typed witness kinds (`KovoProveWitness`, the swarm preamble's witness list). */
+  readonly prove: { readonly witnessKinds: readonly ProveWitnessKind[] }
   /** Supporting `Kovo*` request / response / browser / ws types the members reference. */
   readonly supportDeclarations: string
 }
@@ -756,5 +758,6 @@ export const SDK_SURFACE_SPEC: KovoSdkSurfaceSpec = {
   typedMints: TYPED_MINT_SPECS,
   members: MEMBERS,
   exchangeRoles: EXCHANGE_ROLE_CATALOG,
+  prove: { witnessKinds: PROVE_WITNESS_KINDS },
   supportDeclarations: SUPPORT_DECLARATIONS,
 }

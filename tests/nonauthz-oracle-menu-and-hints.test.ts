@@ -85,7 +85,11 @@ describe('the explicit --prove oracle catalog is rendered on demand from the hos
   test('every routable name and dialect mode is advertised; route notes live in the generated oracles/<oracle>.md', () => {
     for (const r of describeOracles()) {
       assert.match(help, new RegExp(`^  ${r.canonical}\\b`, 'm'), r.canonical)
-      assert.equal(new RegExp(`^  ${r.canonical}\\b`, 'm').test(prompt), false, `${r.canonical} menu line`)
+      assert.equal(
+        new RegExp(`^  ${r.canonical}\\b`, 'm').test(prompt),
+        false,
+        `${r.canonical} menu line`,
+      )
       for (const alias of r.aliases)
         assert.ok(help.includes(alias), `${r.canonical} alias ${alias}`)
       const doc = KOVO_SDK_ORACLE_DOCS[`oracles/${r.canonical}.md`]!()

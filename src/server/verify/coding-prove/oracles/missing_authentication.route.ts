@@ -12,4 +12,5 @@ export const spec: RouteRow = {
 }
 
 /** Universal `kovo-run --prove` candidate (auto): an unauthenticated probe. */
-export const canSettle: RouteCanSettle = f => unwitnessed(f) && singleProbe(f)?.authenticated === false
+export const canSettle: RouteCanSettle = f =>
+  unwitnessed(f) && singleProbe(f)?.authenticated === false

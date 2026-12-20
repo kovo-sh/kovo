@@ -22,6 +22,7 @@
  * `browser.wiretap_ops_indexed`) and rides its exchange, so multiplexed RPC calls never collapse into `POST /page`.
  */
 import ts from 'typescript-v6'
+import { types } from 'node:util'
 import type {
   RuntimeBrowserAttestation,
   RuntimeBrowserDocumentLoad,
@@ -156,16 +157,20 @@ function misuse(problem: string, usage: string, reasonCode = 'sandbox_api_misuse
  */
 /**
  * `KovoPersonaRef`: a `KovoUser` (`kovo.user('alice')`) arrives as the membrane's host-owned copy and names its persona
- * by `id` (the `user.loginAs` rule); a persona handle passes as-is. Either is then validated as a round persona.
+ * by its own data property `id` (the `user.loginAs` rule), read trap-free: a Proxy or an accessor `id` passes on as-is
+ * and the snapshot refuses it. A persona handle passes as-is; either is then validated as a round persona.
  */
 function personaRefId(ref: unknown): unknown {
-  if (ref === null || typeof ref !== 'object' || Array.isArray(ref)) return ref
-  return (ref as { readonly id?: unknown }).id
+  if (ref === null || typeof ref !== 'object' || Array.isArray(ref) || types.isProxy(ref)) return ref
+  const id = Reflect.getOwnPropertyDescriptor(ref, 'id')
+  return id !== undefined && 'value' in id ? id.value : ref
 }
 
+/** `[persona, ...rest]` script arguments: the persona ref resolved to its id, then all of them snapshotted once. */
 function browserArgs(scriptArgs: readonly unknown[], usage: string): unknown[] {
   const fail = (problem: string): Error => new ProveSandboxApiMisuseError(problem, usage)
-  return snapshotRealmInput([...scriptArgs], 'args', NO_REALM_HANDLES, fail) as unknown[]
+  const [persona, ...rest] = scriptArgs
+  return snapshotRealmInput([personaRefId(persona), ...rest], 'args', NO_REALM_HANDLES, fail) as unknown[]
 }
 
 /**
@@ -715,10 +720,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
 
   return Object.freeze({
     async visit(scriptPersona: unknown, scriptUrl: string, scriptOpts?: ProveBrowserVisitOptions) {
-      const [persona, url, opts] = browserArgs(
-        [personaRefId(scriptPersona), scriptUrl, scriptOpts],
-        VISIT_USAGE,
-      )
+      const [persona, url, opts] = browserArgs([scriptPersona, scriptUrl, scriptOpts], VISIT_USAGE)
       const target = resolve(persona, url, VISIT_USAGE)
       const valid = visitOptionsOf(opts, VISIT_USAGE, resolveText)
       return navigate(target, 'visit', [], valid, o =>
@@ -732,7 +734,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
       scriptOpts?: ProveBrowserVisitOptions,
     ) {
       const [persona, url, steps, opts] = browserArgs(
-        [personaRefId(scriptPersona), scriptUrl, scriptSteps, scriptOpts],
+        [scriptPersona, scriptUrl, scriptSteps, scriptOpts],
         SESSION_USAGE,
       )
       const target = resolve(persona, url, SESSION_USAGE)
