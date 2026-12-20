@@ -5,15 +5,15 @@
  * distinct operations never dedupe into one gap. Exchanges earn an operation identity only from the shared protocol
  * decoder (`decodeProtocolRequest`) over the persisted request, never from the transport path alone.
  */
-import { routePatternForPath } from '../../core/scope/policy.ts'
-import type { brokerExchanges } from '../../storage/schema.ts'
-import type { Store } from '../../store.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { routePatternForPath } from '../../../core/scope/policy.ts'
+import type { brokerExchanges } from '../../../storage/schema.ts'
+import type { Store } from '../../../store.ts'
+import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import {
   protocolOpIdOf,
   splitOperationSuffix,
   withOperationSuffix,
-} from '../../protocol/operation-key.ts'
+} from '../../../protocol/operation-key.ts'
 
 /** Transport route pattern plus its protocol `#<opId>` suffix (`/graphql#gql:mutation:x`); REST routes stay bare. */
 export function operationRoutePattern(route: string): string {

@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { GraphqlSdlOperation } from '../src/server/discovery/audit/data-access-obligations.ts'
+import type { GraphqlSdlOperation } from '../src/server/discovery/route-ir/graphql-sdl.ts'
 import {
   bindServerActionsToPolicyLeads,
   type MissingRoleGuardLead,

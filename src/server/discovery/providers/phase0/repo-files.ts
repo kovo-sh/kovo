@@ -8,7 +8,9 @@ import {
   readdirSync,
   realpathSync,
 } from 'node:fs'
-import { extname, isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
+import { isSecretWorkspacePath } from '../../../core/fs/secret-workspace-path.ts'
+import { isTextFile } from '../../repo-topology.ts'
 import {
   listMountedRepos,
   type StaticWorkspaceSnapshot,
@@ -71,6 +73,19 @@ export function readRepoRegularFile(path: string, maxBytes = 256 * 1024): string
   }
 }
 
+/**
+ * Language-agnostic file admission: any non-secret text file (no NUL byte in the sniff window), whatever its stack. A
+ * file that vanishes or becomes unreadable between `lstat` and the sniff is skipped like any other unreadable entry.
+ */
+function isRepoTextFile(rootReal: string, full: string): boolean {
+  if (isSecretWorkspacePath(relative(rootReal, full).split(sep).join('/'))) return false
+  try {
+    return isTextFile(full)
+  } catch {
+    return false // unreadable entry: same skip as an unlistable dir / failed lstat above
+  }
+}
+
 // Wall-clock / OOM ceiling on the phase-0 repo walk (large TS monorepos exceed 20k files); never a recall cap.
 // kovo-cap: physical:PHASE0_REPO_WALK_OOM_GUARD
 const PHASE0_REPO_WALK_MAX_FILES = 100_000
@@ -106,27 +121,8 @@ export function walkRepoFiles(rootDir: string, maxFiles = PHASE0_REPO_WALK_MAX_F
       if (st.isSymbolicLink()) continue
       if (st.isDirectory()) {
         if (isRealPathUnder(rootReal, full)) stack.push(full)
-      } else if (st.isFile() && st.size <= 256 * 1024) {
-        const ext = extname(name).toLowerCase()
-        if (
-          [
-            '.ts',
-            '.tsx',
-            '.js',
-            '.jsx',
-            '.mjs',
-            '.cjs',
-            '.py',
-            '.java',
-            '.kt',
-            '.go',
-            '.rb',
-            '.graphql',
-            '.gql',
-          ].includes(ext)
-        ) {
-          out.push(full)
-        }
+      } else if (st.isFile() && st.size <= 256 * 1024 && isRepoTextFile(rootReal, full)) {
+        out.push(full)
       }
     }
   }

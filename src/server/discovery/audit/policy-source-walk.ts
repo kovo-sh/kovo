@@ -25,12 +25,7 @@ import {
 } from '../../run-safety-budgets.ts'
 import { resolveUnifiedPolicyWalkMaxFiles } from '../../core/budgets/run-safety-budgets-workload.ts'
 import { isSecretWorkspacePath } from '../../static-workspace-snapshot.ts'
-import {
-  orderRepoWalkEntries,
-  repoWalkPriority,
-  type RepoSourceFile,
-  type RepoSourceIndex,
-} from './data-access-obligations.ts'
+import { orderRepoWalkEntries, repoWalkPriority, type RepoSourceFile, type RepoSourceIndex } from '../repo-walk.ts'
 
 /** Source extensions indexed (same set as the shared repo walk). */
 const SOURCE_EXTS: ReadonlySet<string> = new Set([

@@ -4,9 +4,9 @@
  * scrub / route-normalization / gap-bucket primitives every `coverage-gaps.ts` classifier shares.
  */
 import { operationRoutePattern } from './coverage-gaps-operation.ts'
-import { redact, redactZdr } from '../../redact.ts'
-import type { NamedSecret } from '../../redact.ts'
-import type { RunCoverageTelemetry } from '../../storage/repos/run-telemetry-rows.ts'
+import { redact, redactZdr } from '../../../redact.ts'
+import type { NamedSecret } from '../../../redact.ts'
+import type { RunCoverageTelemetry } from '../../../storage/repos/run-telemetry-rows.ts'
 import type { CoverageGapEntry, CoverageGapKind } from './coverage-gaps.ts'
 
 export function scrub(text: string, secrets: readonly NamedSecret[], zdr: boolean): string {

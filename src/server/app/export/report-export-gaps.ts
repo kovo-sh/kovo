@@ -1,11 +1,11 @@
 import { eq } from 'drizzle-orm'
 import type { ReportBody } from '../../../domain.ts'
-import { coverageGapKinds } from '../../discovery/audit/coverage-gaps.ts'
+import { coverageGapKinds } from './coverage-gaps/coverage-gaps.ts'
 import type {
   CoverageGapEntry,
   CoverageGapKind,
   CoverageGapReport,
-} from '../../discovery/audit/coverage-gaps.ts'
+} from './coverage-gaps/coverage-gaps.ts'
 import { brokerExchanges, coverageEntries, endpoints, events } from '../../storage/schema.ts'
 import type { Store } from '../../store.ts'
 

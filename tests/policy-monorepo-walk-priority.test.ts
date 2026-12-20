@@ -8,11 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import {
-  buildRepoSourceIndex,
-  obligationWalkExts,
-  type RepoSourceIndex,
-} from '../src/server/discovery/audit/data-access-obligations.ts'
+import { obligationWalkExts } from '../src/server/discovery/audit/data-access-obligations.ts'
+import { buildRepoSourceIndex, type RepoSourceIndex } from '../src/server/discovery/repo-walk.ts'
 import { POLYGLOT_ORM_ADAPTERS } from '../src/server/discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { tsPrismaTypeormAdapter } from '../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
 import {

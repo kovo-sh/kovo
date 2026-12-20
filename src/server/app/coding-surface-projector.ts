@@ -34,10 +34,7 @@ import type {
   RuntimeSurfaceTemplateSource,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
-import {
-  buildRepoSourceIndex,
-  repoWalkPriority,
-} from '../discovery/audit/data-access-obligations.ts'
+import { buildRepoSourceIndex, repoWalkPriority } from '../discovery/repo-walk.ts'
 import type { RepoTopologyTelemetry } from '../discovery/repo-topology.ts'
 import {
   buildSurfaceTopology,

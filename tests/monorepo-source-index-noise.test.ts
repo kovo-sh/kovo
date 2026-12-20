@@ -7,10 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import {
-  buildRepoSourceIndex,
-  obligationWalkExts,
-} from '../src/server/discovery/audit/data-access-obligations.ts'
+import { obligationWalkExts } from '../src/server/discovery/audit/data-access-obligations.ts'
+import { buildRepoSourceIndex } from '../src/server/discovery/repo-walk.ts'
 import { tsPrismaTypeormAdapter } from '../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
 import { resolveDataAccessObligationScanBudgets } from '../src/server/run-safety-budgets.ts'
 

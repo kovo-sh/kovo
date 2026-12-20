@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { DEAD_CODE_LIVENESS } from '../src/server/discovery/audit/dead-code-liveness.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
 import { runProviderCircuit } from '../src/server/engine/run-provider-circuit.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
@@ -173,7 +173,7 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
       if (recorded.length === 1) setImmediate(() => wall.abort(new Error('wall')))
     },
     attorney,
-    liveness: DEAD_CODE_LIVENESS,
+    liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'seeded', seed: 1 },
     secrets: [],
     signal: wall.signal,

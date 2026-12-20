@@ -16,7 +16,7 @@ import type {
   HopSurface,
   ReplayMode,
 } from '../../composite-receipt.ts'
-import type { CoverageGapReport } from '../../discovery/audit/coverage-gaps.ts'
+import type { CoverageGapReport } from './coverage-gaps/coverage-gaps.ts'
 import type { CompositePatchRetestVerdict } from '../../remediation/patch-workflow.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import type { NamedSecret } from '../../redact.ts'

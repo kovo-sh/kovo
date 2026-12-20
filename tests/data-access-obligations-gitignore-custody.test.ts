@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { buildRepoSourceIndex } from '../src/server/discovery/audit/data-access-obligations.ts'
+import { buildRepoSourceIndex } from '../src/server/discovery/repo-walk.ts'
 import { resolveDataAccessObligationScanBudgets } from '../src/server/run-safety-budgets.ts'
 
 const roots: string[] = []
