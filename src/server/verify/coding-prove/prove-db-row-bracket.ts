@@ -45,7 +45,7 @@ import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
+import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import { isObjectNode, losslessJsonOf, type JsonNode } from './prove-lossless-wire-body.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -404,7 +404,7 @@ function originQuiesceOf(
 /**
  * Arm the round's DB row-diff claim on `probe` (module doc): reads `s2PostProbe` (when the probe's dispatch did not)
  * and `s3Persist`, cites every round exchange strictly inside `(s0, s1)` as a control, and seals the request on the
- * round's own host axis (the prior run rides `runWide`). `not_applicable`: no bracket around this probe.
+ * round's own host axis (the prior run rides `runWide`, unstamped on that axis, with its host-attested tenant). `not_applicable`: no bracket around this probe.
  */
 export async function armDbRowDiffRequest(
   core: ProveHostCore,
@@ -466,6 +466,19 @@ export async function armDbRowDiffRequest(
       role: ex?.actorRole ?? null,
     }
   })
+  // One host-order axis (the round's counter, shared with the snapshot spans): a prior-run exchange has no stamp on it,
+  // so it seals unstamped (never ordered after the probe or a snapshot) instead of on the run-wide axis. It carries its
+  // host-attested tenant / role (the incarnation it rode), so a co-tenant share or join is matched by tenant.
+  const custody = new Map(
+    priorRunGrantsOf(core, state.exchanges).priorRunGrants.map(g => [g.exchangeId, g] as const),
+  )
+  const priorRunExchanges = (run.kind === 'run_window' ? run.priorRunExchanges : []).map(raw => ({
+    ...raw,
+    sentOrder: null,
+    doneOrder: null,
+    tenant: custody.get(raw.exchangeId)?.actorTenant ?? null,
+    role: custody.get(raw.exchangeId)?.actorRole ?? null,
+  }))
   const first = Math.min(probe.seq, ...controls.map(e => e.seq))
   const judged = state.exchanges.filter(e => e.seq >= first)
   const bracket: DbRowDiffBracketArgs = {
@@ -491,7 +504,7 @@ export async function armDbRowDiffRequest(
     victimTenancy: tenancy.tenancy,
     anchor: { kind: 'owner_readback' },
     runWide: {
-      priorRunExchanges: run.kind === 'run_window' ? run.priorRunExchanges : [],
+      priorRunExchanges,
       freshTenant: FRESH_TENANTS_UNATTESTED,
     },
     canaryCustody: { kind: 'standalone' },

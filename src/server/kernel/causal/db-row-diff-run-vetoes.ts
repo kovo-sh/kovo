@@ -2,7 +2,7 @@
  * DJ-DBDIFF run-level vetoes of the DB row-diff stage (`layer: kernel`; pure, sync, zero-I/O, zero-LLM, zero route /
  * table / column vocabulary). Each scans the whole sealed run (`input.run`, prior rounds included) for wire custody the
  * bracket's four snapshots cannot see, and fails closed:
- *  - `victimWrote`: the row's owner (principal or tenant) wrote on the run's wire (a share or grant the actor could hold);
+ *  - `victimWrote`: the row's owner (principal or tenant; a credentialed arm of unattested tenant fails closed) wrote on the run's wire (a share or grant the actor could hold);
  *  - `actorPriorWrite`: the actor (principal or tenant) sent a served, unrefused write not strictly after the probe (a
  *    follow / join / self-enroll the bracket cannot see may have made the actor a legitimate holder of the row), other
  *    than the stage's sound own-row calibration of the probe's command;
@@ -126,21 +126,43 @@ function foldedId(s: string): string {
 
 // ---- the run-level vetoes ----
 
-/** The row's owner (its principal or tenant) wrote on the sealed run's wire (a share or grant the actor could hold). */
+/**
+ * `arm` may ride as `who`: its principal is `who`'s, its sealed tenant is `who`'s, or it is a credentialed exchange with
+ * no sealed tenant (an unattested tenant may be `who`'s: a co-tenant member's share or join, fail closed). A
+ * credential-free exchange (no actor, no credential) rides as no one.
+ */
+function ridesAs(arm: CustodyArm, who: Owner): boolean {
+  const { canonicalActor, tenant, isAnonymous } = arm.fact
+  if (canonicalActor !== null && norm(canonicalActor) === who.principal) return true
+  return tenant !== null ? norm(tenant) === who.tenant : !isAnonymous
+}
+
+/**
+ * The row's owner (its principal or tenant, or a credentialed arm of unattested tenant) wrote on the sealed run's wire
+ * (a share or grant the actor could hold).
+ */
 export function victimWrote(input: DbRowDiffStageInput, owner: Owner): boolean {
-  return input.run.some(
-    arm =>
-      ((arm.fact.canonicalActor !== null && norm(arm.fact.canonicalActor) === owner.principal) ||
-        (arm.fact.tenant !== null && norm(arm.fact.tenant) === owner.tenant)) &&
-      poisons(input.p, arm),
-  )
+  return input.run.some(arm => ridesAs(arm, owner) && poisons(input.p, arm))
+}
+
+/**
+ * `arm`'s sealed request reaches the row keyed `pk`: some request value leaf of any role (a path segment, query, header,
+ * body value, JSON member key, or the raw body text) carries the key under the fold, or the request is not whole.
+ */
+function requestReachesRow(arm: CustodyArm, pk: string): boolean {
+  const view = sealFactCustodyView([arm.fact])
+  if (view === null) return true
+  const side = exchangeValuePlanes(view, arm.fact).request
+  const needle = foldedId(pk)
+  return side.kind !== 'complete' || side.values.some(v => foldedId(v.value).includes(needle))
 }
 
 /**
  * The stage's sound own-row calibration exchange: the calibration the stage already proved sound (`calibrated`: the
  * same operation as the probe on a row the actor owns) whose request target carries the actor row's key as a decoded
- * path segment or query value and whose request carries the judged row's key nowhere (under the fold), so a write
- * cited in the calibration slot never smuggles a follow / join of the judged row past `actorPriorWrite`.
+ * path segment or query value and whose request carries the judged row's key nowhere (under the fold, on every value
+ * plane and role: a JSON member key such as `{children: {<pk>: ...}}` included), so a write cited in the calibration
+ * slot never smuggles a follow / join of the judged row past `actorPriorWrite`.
  */
 function soundCalibration(
   arm: CustodyArm,
@@ -150,8 +172,7 @@ function soundCalibration(
   if (calibrated === null || arm.fact.exchangeId !== calibrated.actorExchangeId) return false
   const values = probeRequestValues(arm)
   if (values === null || !values.target.has(calibrated.actorRowPk)) return false
-  const needle = foldedId(targetPk)
-  return ![...values.target, ...values.carried].some(v => foldedId(v).includes(needle))
+  return !requestReachesRow(arm, targetPk)
 }
 
 /**
@@ -171,13 +192,15 @@ function reProbe(arm: CustodyArm, probe: CustodyArm): boolean {
 }
 
 /**
- * DJ-DBDIFF P0 (actor follow / join / self-enroll): the actor (its principal or tenant) sent a write not strictly after
- * the probe in sealed host order (an earlier round, or an unordered arm) that the application did not cleanly refuse
+ * DJ-DBDIFF P0 (actor follow / join / self-enroll): the actor (its principal or tenant, or a credentialed arm of
+ * unattested tenant) sent a write not strictly after the probe in sealed host order (an earlier round, or an unordered
+ * arm) that the application did not cleanly refuse
  * and that is no sealed safe read (`poisons`). Such a write may have granted the actor the row (a join, follow or
  * self-enrollment the four snapshots cannot see), whatever its route or body names, so the bracket's credit never
  * stands. Only the run's own re-probe of the row (`reProbe`) and the stage's sound own-row calibration of the probe's
  * command (`calibrated`: `null` when none is cited or it is unsound) are exempt. A credential-free exchange (no actor,
- * no tenant) is no actor write.
+ * no credential) is no actor write. Only the round's own arms share the probe's host counter (the bracket's one axis):
+ * a prior-run arm's stamp, whatever its value, never orders it after the probe.
  */
 export function actorPriorWrite(
   input: DbRowDiffStageInput,
@@ -186,12 +209,12 @@ export function actorPriorWrite(
 ): boolean {
   const probe = input.probe
   const probeAt = armPlace(probe)
+  const round = new Set(input.round.map(arm => arm.fact.exchangeId))
   return input.run.some(
     arm =>
-      ((arm.fact.canonicalActor !== null && norm(arm.fact.canonicalActor) === actor.principal) ||
-        (arm.fact.tenant !== null && norm(arm.fact.tenant) === actor.tenant)) &&
+      ridesAs(arm, actor) &&
       arm.fact.exchangeId !== probe.fact.exchangeId &&
-      !before(probeAt, armPlace(arm)) &&
+      !(round.has(arm.fact.exchangeId) && before(probeAt, armPlace(arm))) &&
       poisons(input.p, arm) &&
       !isCleanClientRejection(input.p, arm) &&
       !reProbe(arm, probe) &&
