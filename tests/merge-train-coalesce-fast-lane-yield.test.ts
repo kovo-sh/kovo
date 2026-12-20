@@ -105,3 +105,47 @@ test('drainRollingTrain hands its coalesce step the fast-lane reader beside its 
   assert.deepEqual(seen, [null, 'agents/fast'])
   assert.equal(r.status, 'IDLE')
 })
+
+test('a fast_lane_wait coalesce decision yields the flock before any head claim (no runCycle)', async t => {
+  const dir = stateDir(t)
+  const redLock = join(dir, 'main-red.lock')
+  let cycles = 0
+  let held = false
+  const r = await drainRollingTrain({}, {
+    file: join(dir, 'queue.json'),
+    lockPath: join(dir, 'queue.lock'),
+    redLock,
+    stopped: () => false,
+    acquireLock: () => {
+      held = true
+      return { release: () => (held = false) }
+    },
+    codeFreshness: { check: () => ({ stale: false }) },
+    coalesce: (y: CoalesceYield) =>
+      coalesceSingleTicket({
+        file: join(dir, 'queue.json'),
+        claimable: () => [{ priority: 'normal' }],
+        targetBatchSize: () => 4,
+        log: () => {},
+        fastLaneWait: y.fastLaneWait,
+        windowMs: 60_000,
+        pollMs: 1000,
+        activeDrum: () => null,
+        feeders: () => 2,
+        gatesInFlight: () => 0,
+        now: () => 0,
+        sleep: async () => {
+          writeFastLaneWait(dir, { since: 'now', branches: ['agents/fast'], holderPid: null })
+        },
+      } as Parameters<typeof coalesceSingleTicket>[0]),
+    runCycle: async () => {
+      cycles++
+      return { code: 0, dequeued: 1 }
+    },
+    sweepOrphans: async () => {},
+  } as Parameters<typeof drainRollingTrain>[1])
+  assert.equal(r.status, 'YIELD_FAST_LANE')
+  assert.equal(cycles, 0, 'no normal batch is claimed or gated ahead of the waiting fast lane')
+  assert.equal(held, false, 'the flock is released for the fast lane')
+  assert.deepEqual(r.cycles, [])
+})

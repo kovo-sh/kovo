@@ -993,9 +993,16 @@ export async function drainRollingTrain(opts, deps) {
         deps.coalesce ??
         (y => coalesceSingleTicket({ file: deps.file, stopped: deps.stopped, ...y }))
       )({ fastLaneWait: () => fastLaneWaitBeside(deps.redLock) }) // the wait yields to a fast lane too
-      r = await deps.runCycle(opts)
+      // The wait ended for a fast lane: release the flock unclaimed (never gate a normal head batch first).
+      if (coalesce?.reason !== 'fast_lane_wait') r = await deps.runCycle(opts)
     } finally {
       lock.release()
+    }
+    if (!r) {
+      const fastLane = fastLaneWaitBeside(deps.redLock)
+      if (!fastLane) continue // the fast lane already gave up: re-run the cycle boundary checks
+      log(`YIELD_FAST_LANE pid=${fastLane.pid} branches=${fastLane.branches.join(',')}`)
+      return { status: 'YIELD_FAST_LANE', fastLane, cycles }
     }
     if (r.error) return { status: 'CYCLE_FAILED', error: r.error, cycles }
     if (!r.dequeued) return { status: cycles.length ? 'DRAINED' : 'IDLE', cycles }
