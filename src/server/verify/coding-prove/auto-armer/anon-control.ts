@@ -6,7 +6,9 @@
  *   probe's mutation canary stays byte-equal); a script's anon call of the same op with another body is no control.
  * - Isolation: the control rides the round's ephemeral `control` jar (credential-free; its anti-forgery pair warmed
  *   before the window by `acquireSurfaceCsrfPreWindow`, or right before the control by `acquireSurfaceCsrfForControl`
- *   when a `read` round's unsafe probe was bound outside `kovo.diff`), never the round's anonymous script jar.
+ *   when a `read` round's unsafe probe was bound outside `kovo.diff`), never the round's anonymous script jar. A
+ *   warm-up that armed no pair leaves that jar to its collected cookies: the control rides the round's untouched
+ *   `unarmed` jar instead (`anonControlJarOf`, resolved per send by the host dispatch).
  * - Credential-free redirect closure: a `3xx` control whose single attested `Location L` stays in scope is closed on a
  *   fresh `closure` jar: `GET L` (only the cookies `L` sets ride on), then the control request again. The kernel judges
  *   the recorded reprobe like any anonymous control: a substantive `2xx` is no denial (a consent / locale wall vetoes

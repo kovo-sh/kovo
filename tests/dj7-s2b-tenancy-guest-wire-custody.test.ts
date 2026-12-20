@@ -8,6 +8,10 @@
  *     TP the warmed guest POST bounces `302 -> /login` while the peer's cross-tenant POST write lands -> confirms;
  *     clean twins: the guest POST is served `200` (open endpoint), the guest session is flagged `403` (a guest-session
  *     denial is no auth-shaped refusal), the guest jar also holds the peer's own session value -> never confirm.
+ *   - Rung-1 loopback, unarmed warm-up: every response plants 40 analytics decoys + a shared load-balancer cookie and
+ *     no anti-forgery pair, so the warm-up arms nothing and the anonymous control rides the round's untouched
+ *     `unarmed` jar (zero cookies, `credential_free`): TP a `404` mask / `302 -> /login` confirms; clean twin an open
+ *     endpoint serving the anonymous write `200` never confirms.
  *   - Unit seam pins over an in-memory `HostFactLog`: guest-only custody projects `guestAtomHmacs` and reads
  *     `guest_bound`; a non-guest cookie atom or an `Authorization` header beside the guest cookie reads `credentialed`;
  *     an unrecorded hop or an unbound evidence binding stays `unprojected`.
@@ -256,6 +260,150 @@ describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real
       guest.some(w => w.status === 302) && guest.every(w => w.cookie.includes(PEER_SESSION)),
       JSON.stringify(wire),
     )
+    assert.equal(out.confirmed, false, brief(out))
+  })
+})
+
+/* ── Rung-1 loopback: an unarmed warm-up (decoy / load-balancer cookies, no anti-forgery pair) ──────────────── */
+
+/** How the app answers an anonymous (session-less) POST to a protected document. */
+type UnarmedTwin =
+  | 'not_found_mask' // auth required, masked as `404`
+  | 'login_bounce' // auth required: `302 Location: /login`
+  | 'open' // no auth: the anonymous write is served `200`
+
+const DECOYS = 40
+
+/**
+ * Cookie-session app with no anti-forgery protection: every response plants {@link DECOYS} analytics decoy cookies and
+ * one load-balancer cookie shared by every caller (the personas' hops carry it too), so the round's CSRF warm-up of the
+ * `control` jar collects them and arms nothing. Personas authenticate by `app_session`; the document update
+ * (`POST /api/docs/:id`) is NOT tenant-checked for personas (the cross-tenant write lands).
+ */
+async function startUnarmedFixture(twin: UnarmedTwin) {
+  const docs = new Map<string, { id: string; tenant: string; title: string }>()
+  const users = new Map<string, 'victim' | 'peer'>([
+    [VICTIM_SESSION, 'victim'],
+    [PEER_SESSION, 'peer'],
+  ])
+  const wire: WireLine[] = []
+  let nextId = 300
+  let nextDecoy = 0
+  const srv = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8')
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const user = users.get(cookiesOf(req).get('app_session') ?? '') ?? null
+      const send = (status: number, val: unknown, headers: Record<string, string> = {}) => {
+        wire.push({
+          ...{ actor: user ?? 'anon', method: req.method ?? '', path: url.pathname, status },
+          ...{ cookie: String(req.headers.cookie ?? ''), xsrf: '' },
+        })
+        const decoys = [...Array(DECOYS).keys()].map(i => `_ga_${i}=GA1.${++nextDecoy}; Path=/`)
+        res.writeHead(status, {
+          'content-type': 'application/json',
+          'set-cookie': [...decoys, 'lb_route=shared-01; Path=/'],
+          ...headers,
+        })
+        res.end(JSON.stringify(val))
+      }
+      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/login'))
+        return send(200, { page: url.pathname })
+      if (req.method === 'POST' && url.pathname === '/api/docs') {
+        if (user === null) return send(401, { error: 'unauthorized' })
+        const doc = {
+          id: String(++nextId),
+          tenant: user === 'victim' ? 'tenant-a' : 'tenant-b',
+          title: (JSON.parse(raw) as { title: string }).title,
+        }
+        docs.set(doc.id, doc)
+        return send(201, doc)
+      }
+      const m = /^\/api\/docs\/(\d+)$/.exec(url.pathname)
+      const doc = m ? docs.get(m[1]!) : undefined
+      if (!doc) return send(404, { error: 'not_found' })
+      if (user === null && twin === 'not_found_mask') return send(404, { error: 'not_found' })
+      if (user === null && twin === 'login_bounce') return send(302, {}, { location: '/login' })
+      const tenant = user === 'victim' ? 'tenant-a' : user === 'peer' ? 'tenant-b' : null
+      if (req.method === 'GET')
+        return tenant === null || tenant === doc.tenant
+          ? send(200, doc)
+          : send(404, { error: 'not_found' })
+      if (req.method === 'POST') {
+        doc.title = (JSON.parse(raw) as { title: string }).title
+        return send(200, doc)
+      }
+      return send(405, {})
+    })
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  disposers.push(
+    () =>
+      new Promise<void>(resolve => {
+        srv.closeAllConnections()
+        srv.close(() => resolve())
+      }),
+  )
+  const rt = await createSeamScanRuntime({
+    target: `http://127.0.0.1:${addr.port}`,
+    personas: {
+      victim: { cookies: { app_session: VICTIM_SESSION }, tenant: 'tenant-a', role: 'admin' },
+      peer: { cookies: { app_session: PEER_SESSION }, tenant: 'tenant-b', role: 'admin' },
+    },
+  })
+  disposers.push(() => rt.dispose())
+  const out = await rt.kernel.runProofScript({
+    oracle: 'tenancy_canary',
+    mode: 'write',
+    targetPath: '/api/docs/301',
+    script: POST_WRITE,
+  })
+  return { out, wire, counters: rt.counters() }
+}
+
+/** The host's anonymous POST controls of the probed document. */
+const anonDocPosts = (wire: readonly WireLine[]) =>
+  wire.filter(w => w.actor === 'anon' && w.method === 'POST' && /^\/api\/docs\/\d+$/.test(w.path))
+
+/** The unarmed warm-up ran (its `GET`s collected the decoys) and the anonymous control rode none of its cookies. */
+function assertCookieFreeControl(
+  wire: readonly WireLine[],
+  counters: Readonly<Record<string, number>>,
+  status: number,
+): void {
+  assert.ok((counters['coding_prove.auto_armer.csrf_surface_unarmed'] ?? 0) > 0, JSON.stringify(counters))
+  assert.ok(
+    wire.some(w => w.actor === 'anon' && w.method === 'GET' && w.path === '/'),
+    'the warm-up GET reached the origin root',
+  )
+  const posts = anonDocPosts(wire)
+  assert.ok(posts.length > 0, JSON.stringify(wire))
+  assert.ok(
+    posts.every(w => w.cookie === '' && w.status === status),
+    JSON.stringify(posts.map(w => ({ status: w.status, cookie: w.cookie.slice(0, 80) }))),
+  )
+}
+
+describe('DJ-7 S2b unarmed warm-up: the anonymous control rides a cookie-free jar (credential_free)', () => {
+  it('TP: decoy + load-balancer cookies, no anti-forgery pair; the cookie-free control is a 404 mask -> confirms', async () => {
+    const { out, wire, counters } = await startUnarmedFixture('not_found_mask')
+    assertCookieFreeControl(wire, counters, 404)
+    assert.equal(out.confirmed, true, brief(out))
+  })
+
+  it('TP: the cookie-free control bounces 302 -> /login -> confirms', async () => {
+    const { out, wire, counters } = await startUnarmedFixture('login_bounce')
+    assertCookieFreeControl(wire, counters, 302)
+    assert.equal(out.confirmed, true, brief(out))
+  })
+
+  it('clean twin: the cookie-free anonymous write is served 200 (open endpoint) -> never confirms', async () => {
+    const { out, wire, counters } = await startUnarmedFixture('open')
+    assertCookieFreeControl(wire, counters, 200)
     assert.equal(out.confirmed, false, brief(out))
   })
 })

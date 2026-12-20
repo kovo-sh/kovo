@@ -123,11 +123,13 @@ function roundJarIdOf(roundKey: string): string {
 
 /**
  * Class of a round's ephemeral anonymous jar: `control` (the anonymous control's anti-forgery surface, warmed before the
- * round's window opens) and `closure` (a credential-free redirect closure: only the cookies its `Location` hop sets).
+ * round's window opens), `unarmed` (the anonymous control's jar once its origin's warm-up armed no anti-forgery pair:
+ * no warm-up hop ever rode it, so none of the cookies that warm-up collected ride the control) and `closure` (a
+ * credential-free redirect closure: only the cookies its `Location` hop sets).
  */
-export type RoundEphemeralJarClass = 'control' | 'closure'
+export type RoundEphemeralJarClass = 'control' | 'unarmed' | 'closure'
 
-export const ROUND_EPHEMERAL_JAR_CLASSES: readonly RoundEphemeralJarClass[] = ['control', 'closure']
+export const ROUND_EPHEMERAL_JAR_CLASSES: readonly RoundEphemeralJarClass[] = ['control', 'unarmed', 'closure']
 
 /**
  * The round session key of `roundKey`'s ephemeral `jarClass` jar (distinct per class, derived only from the round). The
@@ -149,7 +151,7 @@ function ephemeralJarClassOfKey(sessionKey: string): RoundEphemeralJarClass | nu
 
 /**
  * DJ-7 S2: the broker handle of a round-ephemeral jar key, a `round_jar` scope whose jar id leads with its class
- * (`jar-control-<20 hex>` / `jar-closure-<20 hex>`, within `/^[a-z0-9_-]{1,32}$/`). A hashed round jar id is pure hex,
+ * (`jar-control-<20 hex>` / `jar-unarmed-<20 hex>` / `jar-closure-<20 hex>`, within `/^[a-z0-9_-]{1,32}$/`). A hashed round jar id is pure hex,
  * so the class prefix never collides with one: the broker reads a host-minted ephemeral jar off the handle alone.
  */
 function ephemeralJarBrokerHandle(sessionKey: string, jarClass: RoundEphemeralJarClass): string {
