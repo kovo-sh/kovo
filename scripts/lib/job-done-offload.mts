@@ -70,18 +70,20 @@ export type JobDoneHeavyCall = Omit<JobDoneHeavySpec, 'scheduler' | 'clock'>
 function placeJobDoneHeavy(s: JobDoneHeavySpec): OffloadOutcome {
   const { label, jobKind } = JOB_DONE_HEAVY[s.kind]
   const wait = { label, cwd: s.cwd, env: s.env, timeoutMs: s.timeoutMs, clock: s.clock, say: s.say }
-  return offloadWithCapacityWait(wait, () => runOffloadedPostJobCommand({
-    label,
-    jobKind,
-    cwd: s.cwd,
-    argv: s.argv,
-    writes: [],
-    timeoutMs: s.timeoutMs,
-    env: s.env,
-    runLocal: s.runLocal,
-    scheduler: s.scheduler,
-    say: s.say,
-  }))
+  return offloadWithCapacityWait(wait, () =>
+    runOffloadedPostJobCommand({
+      label,
+      jobKind,
+      cwd: s.cwd,
+      argv: s.argv,
+      writes: [],
+      timeoutMs: s.timeoutMs,
+      env: s.env,
+      runLocal: s.runLocal,
+      scheduler: s.scheduler,
+      say: s.say,
+    }),
+  )
 }
 
 /** An `unplaced` heavy child as the status-null RunResult it folds into (fail closed, never a pass). */
