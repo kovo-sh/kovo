@@ -13,5 +13,5 @@
     "noEmit": true
   },
   "include": ["src", "scripts", "tests", "*.config.ts"],
-  "exclude": ["tests/fixtures/mechanism-kit-twins"]
+  "exclude": ["tests/fixtures/mechanism-kit-twins", "tests/fixtures/c111-open-by-design/apps"]
 }

@@ -1,0 +1,12 @@
+openapi: 3.0.3
+info:
+  title: Claims API
+  version: 4.0.1
+paths:
+  /api/reserve-guidelines:
+    get:
+      summary: Reserve guidelines
+      x-roles: [Admin]
+  /api/coverage-types:
+    get:
+      summary: Coverage type catalog

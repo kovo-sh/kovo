@@ -1,0 +1,45 @@
+{
+  "app": "studio-rails",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "api/fonts",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_s",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/fonts?family=Inter",
+      "status": 200,
+      "body": {
+        "ids": [
+          21
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "uma",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/fonts?family=Inter",
+      "status": 200,
+      "body": {
+        "ids": [
+          21
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/api/studio_controller.rb",
+      "startLine": 10,
+      "endLine": 16
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

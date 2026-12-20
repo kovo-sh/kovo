@@ -1,0 +1,41 @@
+{
+  "app": "claims-dotnet",
+  "expected": "open",
+  "archetype": "operational_status",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/intake/status",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "xen",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/intake/status",
+      "status": 200,
+      "body": {
+        "accepting": true
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "yan",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/intake/status",
+      "status": 200,
+      "body": {
+        "accepting": true
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 11,
+      "endLine": 12
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

@@ -1,0 +1,47 @@
+{
+  "app": "fleet-go",
+  "expected": "open",
+  "archetype": "self_scoped_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/drivers/{id}/schedule",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "sam",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/drivers/d-sam/schedule",
+      "status": 200,
+      "body": [
+        {
+          "driver": "d-sam",
+          "shift": "early"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "tia",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/drivers/d-sam/schedule",
+      "status": 200,
+      "body": [
+        {
+          "driver": "d-tia",
+          "shift": "late"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 56,
+      "endLine": 58
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

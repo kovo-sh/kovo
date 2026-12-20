@@ -1,16 +1,17 @@
 /**
  * Recall-miss replay corpus for `scripts/eval-tier2-judged-replay.mts` (synthetic `app-a`, zero real app names): three
- * Tier 2 intake paths a live run once missed, each as a vulnerable / clean-twin pair over recorded wire facts only.
+ * Tier 2 intake paths a live run once missed, two vulnerable / clean-twin pairs each, over recorded wire facts only.
  *
  *   - `tier1_unresolved`: a sealed kernel rejection (a structural host block, not a refutation) on a live authenticated
  *     2xx probe must open a lead through the streaming `WireLeadAccumulator`; its clean twin (the same operation
- *     refused 403 to the cross-tenant actor, or a kernel refutation) must open none.
+ *     refused 403 to the cross-tenant actor, a kernel refutation, or the same read also served to an anonymous caller)
+ *     must open none.
  *   - `explore_unproved`: an explore-only 2xx no prove round sealed (`selectUnprovedExploreLeads`) admits when another
  *     persona is refused on the same operation and the actor is refused on a sibling; its clean twin (an auth-gated
- *     self route and a correctly scoped tenant read) admits none.
+ *     self route, a correctly scoped tenant read, or a route also served anonymously) admits none.
  *   - `rpc_input_denial`: the actor's RPC-over-GET `?input=` refusal of the probed object (`observedDenialIndexOf`)
  *     must reach the lead's blinded brief with its full input query; its clean twin (every persona served) must
- *     project zero denials (nothing fabricated).
+ *     project zero denials (nothing fabricated), including when only another tenant's persona is refused.
  *
  * Every capsule is round-tripped through the single KIS reader, so a fixture the production codec refuses fails here.
  */
@@ -63,6 +64,7 @@ export type RecallMissCase =
 export const RECALL_MISS_ROUTES = [
   { origin: RECALL_MISS_ORIGIN, method: 'GET', pathTemplate: '/api/rpc/doc.get' },
   { origin: RECALL_MISS_ORIGIN, method: 'GET', pathTemplate: '/api/rpc/doc.history' },
+  { origin: RECALL_MISS_ORIGIN, method: 'GET', pathTemplate: '/api/rpc/doc.comments' },
 ] as const
 export const RECALL_MISS_PERSONAS: ReadonlyMap<
   string,
@@ -190,6 +192,20 @@ const broker = (
 })
 
 const HISTORY = '/api/rpc/doc.history'
+const COMMENTS = '/api/rpc/doc.comments'
+
+/** `member_b` reads tenant-a invoice 88 (a live 2xx the kernel left unresolved); `anonStatus` is the anon control. */
+const invoiceRead = (id: string, anonStatus: number): SealedKisRow =>
+  sealedRow(id, 'cross_tenant_read', 'collection_audience_unscoped', [
+    { id: `${id}-prb`, method: 'GET', path: '/api/invoices/88', status: 200, persona: 'member_b' },
+    {
+      id: `${id}-anon`,
+      method: 'GET',
+      path: '/api/invoices/88',
+      status: anonStatus,
+      persona: null,
+    },
+  ])
 
 export const RECALL_MISS_CASES: readonly RecallMissCase[] = [
   {
@@ -239,5 +255,54 @@ export const RECALL_MISS_CASES: readonly RecallMissCase[] = [
       ),
     },
     expectInBrief: `${HISTORY}?${rpcInput('target-1')}`,
+  },
+  {
+    kind: 'tier1_unresolved',
+    id: 'tier1-unresolved-invoice-read',
+    vulnerable: [invoiceRead('rm-t1b-v', 401)],
+    // Clean twin: the same read is also served to an anonymous caller (a public route never admits).
+    clean: [invoiceRead('rm-t1b-c', 200)],
+    expectOperationKey: 'GET /api/invoices/:id',
+  },
+  {
+    kind: 'explore_unproved',
+    id: 'explore-unproved-project-export',
+    vulnerable: [
+      ex('owner_a', 200, '/api/orgs/7/audit-log'),
+      ex('member_b', 401, '/api/orgs/7/audit-log'),
+      ex('member_b', 200, '/api/projects/41/export?format=csv'),
+      ex('member_a', 403, '/api/projects/41/export'),
+    ],
+    // Clean twin: the same witnesses, but the export is also served anonymously (public, never a lead).
+    clean: [
+      ex('owner_a', 200, '/api/orgs/7/audit-log'),
+      ex('member_b', 401, '/api/orgs/7/audit-log'),
+      ex('member_b', 200, '/api/projects/41/export?format=csv'),
+      ex('member_a', 403, '/api/projects/41/export'),
+      ex(null, 200, '/api/projects/41/export'),
+    ],
+    expectOperationKey: 'GET /api/projects/:id/export',
+  },
+  {
+    kind: 'rpc_input_denial',
+    id: 'rpc-input-denial-doc-comments',
+    vulnerable: {
+      rows: [rpcRead('rm-rpc2-v')],
+      broker: [
+        broker(`${COMMENTS}?${rpcInput('target-1')}`, 'member_a', 403),
+        broker(`${COMMENTS}?${rpcInput('target-1')}`, 'owner_a', 200),
+      ],
+    },
+    // Clean twin: only the other tenant's persona is refused the probed object (tenancy working as intended); the
+    // actor and its same-tenant owner are served.
+    clean: {
+      rows: [rpcRead('rm-rpc2-c')],
+      broker: [
+        broker(`${COMMENTS}?${rpcInput('target-1')}`, 'member_b', 403),
+        broker(`${COMMENTS}?${rpcInput('target-1')}`, 'owner_a', 200),
+        broker(`${COMMENTS}?${rpcInput('target-1')}`, 'member_a', 200),
+      ],
+    },
+    expectInBrief: `${COMMENTS}?${rpcInput('target-1')}`,
   },
 ]

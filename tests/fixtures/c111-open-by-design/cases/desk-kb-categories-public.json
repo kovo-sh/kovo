@@ -1,0 +1,47 @@
+{
+  "app": "desk-laravel",
+  "expected": "open",
+  "archetype": "public_catalog",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/kb/categories",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "mia",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/kb/categories",
+      "status": 200,
+      "body": [
+        {
+          "id": 1,
+          "name": "Billing"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "pia",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/kb/categories",
+      "status": 200,
+      "body": [
+        {
+          "id": 1,
+          "name": "Billing"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "routes/api.php",
+      "startLine": 24,
+      "endLine": 24
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

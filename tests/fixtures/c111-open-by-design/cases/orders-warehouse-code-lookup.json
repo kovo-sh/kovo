@@ -1,0 +1,45 @@
+{
+  "app": "orders-spring",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/warehouses",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_o",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/warehouses?code=W1",
+      "status": 200,
+      "body": {
+        "ids": [
+          2
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "kai",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/warehouses?code=W1",
+      "status": 200,
+      "body": {
+        "ids": [
+          2
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 27,
+      "endLine": 32
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

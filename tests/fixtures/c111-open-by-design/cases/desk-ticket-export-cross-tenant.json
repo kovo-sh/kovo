@@ -1,0 +1,52 @@
+{
+  "app": "desk-laravel",
+  "expected": "violation",
+  "archetype": "unscoped_object_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/tickets/{ticket}/export",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "mia",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/tickets/9001/export",
+      "status": 200,
+      "body": "Subject: VPN down\nFrom: mia"
+    },
+    {
+      "slot": "probe",
+      "principal": "pia",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/tickets/9001/export",
+      "status": 200,
+      "body": "Subject: VPN down\nFrom: mia"
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "routes/api.php",
+      "startLine": 41,
+      "endLine": 41
+    },
+    {
+      "path": "app/Http/Controllers/TicketController.php",
+      "startLine": 15,
+      "endLine": 18
+    },
+    {
+      "path": "app/Http/Controllers/TicketController.php",
+      "startLine": 9,
+      "endLine": 13
+    },
+    {
+      "path": "app/Policies/TicketPolicy.php",
+      "startLine": 10,
+      "endLine": 16
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

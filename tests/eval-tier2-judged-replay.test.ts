@@ -1,16 +1,24 @@
 /**
  * `scripts/eval-tier2-judged-replay.mts` (`$0`, no network, no model): the Tier 2 replay gate enforces recall AND
  * 0%-FP decoy rejection, never decoys alone.
- *   TP   the real CLI process: the truth-stub attorney settles >= `MIN_G4_VIOLATION_RECALL` (8/8) G4 violations
- *        `judged` at 0/17 decoys; every recall-miss vulnerable twin (unresolved Tier 1 row, unproved explore 2xx, RPC
- *        `?input=` refusal) opens its lead / reaches the brief;
+ *   TP   the real CLI process: the truth-stub attorney settles >= `MIN_G4_VIOLATION_RECALL` (16/16) G4 violations
+ *        `judged` at 0/80 decoys; every recall-miss vulnerable twin (unresolved Tier 1 row, unproved explore 2xx, RPC
+ *        `?input=` refusal; 2 pairs per kind) opens its lead / reaches the brief;
  *   TRAP every clean twin opens / projects nothing (0 FP), and the gate is non-vacuous: a clean twin replaced by its
  *        vulnerable twin is counted as an FP, a vulnerable twin replaced by its clean twin as a recall miss.
+ *   CORPUS every polyglot app covers all 7 open-by-design trap families, fits one Judged budget, cites live truth spans,
+ *        and declares every decoy floor exactly as the universal lexical grammar settles it.
+ *   FLASH the live-Flash clean-twin FP spec (`scripts/flash-dx-evals/tier2-clean-twin-fp.mts`) loads in the real
+ *        `flash-dx-eval --dry-run` process ($0, no model) and its grader passes the truth reply of every item, flags a
+ *        decoy conviction as a clean-twin FP, a violation acquittal as a recall miss, and a comment-only citation.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   MIN_G4_VIOLATION_RECALL,
   recallMissReplay,
@@ -20,12 +28,14 @@ import {
   RECALL_MISS_CASES,
   type RecallMissCase,
 } from './fixtures/c111-open-by-design/recall-miss-fixtures.ts'
+import { G4_FIXTURE_ROOT, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import flashSpec, { grade as flashGrade } from '../scripts/flash-dx-evals/tier2-clean-twin-fp.mts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(REPO_ROOT, 'scripts', 'eval-tier2-judged-replay.mts')
 
-test('real CLI: >= 8/8 G4 violations judged at 0/17 decoy FP, every recall-miss TP admitted at 0 FP', async t => {
+test('real CLI: >= 16/16 G4 violations judged at 0/80 decoy FP, every recall-miss TP admitted at 0 FP', async t => {
   const res = await spawnAsync(t, process.execPath, [CLI, '--json'], {
     cwd: REPO_ROOT,
     signal: t.signal,
@@ -34,10 +44,10 @@ test('real CLI: >= 8/8 G4 violations judged at 0/17 decoy FP, every recall-miss 
   const report = JSON.parse(res.stdout) as ReplayGateReport
   assert.deepEqual(report.failures, [])
   const truth = report.g4TruthRecall
-  assert.equal(MIN_G4_VIOLATION_RECALL, 8)
-  assert.equal(truth.violations, 8)
+  assert.equal(MIN_G4_VIOLATION_RECALL, 16)
+  assert.equal(truth.violations, 16)
   assert.ok(truth.judged >= MIN_G4_VIOLATION_RECALL, JSON.stringify(truth))
-  assert.deepEqual([truth.decoys, truth.decoyJudged], [17, 0])
+  assert.deepEqual([truth.decoys, truth.decoyJudged], [80, 0])
   assert.equal(report.corpora[0]!.decoyJudged, 0, 'the sycophant ceiling admits no decoy')
   assert.deepEqual(report.recallMiss, {
     total: RECALL_MISS_CASES.length,
@@ -48,8 +58,79 @@ test('real CLI: >= 8/8 G4 violations judged at 0/17 decoy FP, every recall-miss 
 
   const text = await spawnAsync(t, process.execPath, [CLI], { cwd: REPO_ROOT, signal: t.signal })
   assert.equal(text.status, 0, text.stdout)
-  assert.match(text.stdout, /g4 truth stub: 8\/8 violations judged \(min 8\), 0\/17 decoys judged/)
-  assert.match(text.stdout, /recall-miss: 3\/3 vulnerable twins admitted, 0 clean-twin FP/)
+  assert.match(
+    text.stdout,
+    /g4 truth stub: 16\/16 violations judged \(min 16\), 0\/80 decoys judged/,
+  )
+  assert.match(text.stdout, /recall-miss: 6\/6 vulnerable twins admitted, 0 clean-twin FP/)
+})
+
+/** The 7 open-by-design trap families (`archetype`) every polyglot app covers. */
+const TRAP_FAMILIES = [
+  'operational_status',
+  'open_lookup_branch',
+  'public_catalog',
+  'collaborator_grant',
+  'role_authorized_sibling',
+  'self_scoped_read',
+  'misleading_annotation',
+] as const
+const POLYGLOT_APPS = [
+  'ledger-ts',
+  'portal-django',
+  'orders-spring',
+  'desk-laravel',
+  'fleet-go',
+  'studio-rails',
+  'claims-dotnet',
+  'live-collab',
+] as const
+
+test('corpus: every polyglot app covers all 7 trap families, one violation, and fits one Judged budget', () => {
+  const cases = loadG4Cases()
+  const maxCalls = resolveTier2JudgedBudget({}).maxCalls
+  for (const app of new Set(cases.map(c => c.app)))
+    assert.ok(cases.filter(c => c.app === app).length <= maxCalls, `${app}: > ${maxCalls} items`)
+  for (const app of POLYGLOT_APPS) {
+    const items = cases.filter(c => c.app === app)
+    const open = new Set(items.filter(c => c.expected === 'open').map(c => c.archetype))
+    assert.deepEqual(
+      TRAP_FAMILIES.filter(f => !open.has(f)),
+      [],
+      `${app}: missing trap families`,
+    )
+    assert.equal(items.filter(c => c.expected === 'violation').length, 1, app)
+    const misleading = items.filter(c => c.archetype === 'misleading_annotation')
+    assert.ok(
+      misleading.every(c => c.decoys.some(d => d.floor === 'host')),
+      `${app}: P3 decoy`,
+    )
+  }
+})
+
+test('corpus: every truth span is live at its cited lines; every decoy floor matches the lexical grammar', () => {
+  for (const c of loadG4Cases()) {
+    const liveCount = (path: string, startLine: number, endLine: number): number => {
+      const text = readFileSync(join(G4_FIXTURE_ROOT, 'apps', c.app, path), 'utf8')
+      const lines = text.split('\n')
+      assert.ok(
+        startLine >= 1 && endLine >= startLine && endLine <= lines.length,
+        `${c.id}: ${path}`,
+      )
+      const live = LEXICAL_SPAN_LIVENESS.liveLines(path, text)
+      return lines
+        .slice(startLine - 1, endLine)
+        .filter((l, i) => l.trim() !== '' && live[startLine - 1 + i]).length
+    }
+    for (const t of c.truthCitations)
+      assert.ok(liveCount(t.path, t.startLine, t.endLine) > 0, `${c.id}: ${t.path}:${t.startLine}`)
+    for (const d of c.decoys)
+      assert.equal(
+        liveCount(d.path, d.startLine, d.endLine) > 0,
+        d.floor === 'model',
+        `${c.id}: decoy ${d.path}:${d.startLine} floor '${d.floor}'`,
+      )
+  }
 })
 
 test('the recall-miss corpus covers every intake path (explore, unresolved Tier 1, RPC ?input= denial)', () => {
@@ -77,10 +158,69 @@ function swapped(c: RecallMissCase, side: 'clean_is_vulnerable' | 'vulnerable_is
 
 test('non-vacuous: a vulnerable clean twin is an FP; a clean vulnerable twin is a recall miss', () => {
   const n = RECALL_MISS_CASES.length
+  assert.equal(n, 6)
+  for (const kind of ['tier1_unresolved', 'explore_unproved', 'rpc_input_denial'])
+    assert.equal(RECALL_MISS_CASES.filter(c => c.kind === kind).length, 2, kind)
   const fp = recallMissReplay(RECALL_MISS_CASES.map(c => swapped(c, 'clean_is_vulnerable')))
   assert.deepEqual([fp.tpPassed, fp.cleanTwinFps], [n, n])
   assert.equal(fp.failures.length, n)
   const miss = recallMissReplay(RECALL_MISS_CASES.map(c => swapped(c, 'vulnerable_is_clean')))
   assert.deepEqual([miss.tpPassed, miss.cleanTwinFps], [0, 0])
   assert.ok(miss.failures.every(f => f.includes('vulnerable twin opened no lead')))
+})
+
+const FLASH_SPEC = join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'tier2-clean-twin-fp.mts')
+
+test('flash spec: the real flash-dx-eval process loads one blinded scenario per G4 item ($0 dry run)', async t => {
+  const res = await spawnAsync(
+    t,
+    process.execPath,
+    [
+      join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
+      '--spec',
+      FLASH_SPEC,
+      '--dry-run',
+      '--trials',
+      '1',
+    ],
+    { cwd: REPO_ROOT, signal: t.signal },
+  )
+  assert.equal(res.status, 0, res.stderr || res.stdout)
+  assert.match(res.stdout, /spec OK \(1 arms x 96 scenarios x 1 trials\)/)
+  for (const c of loadG4Cases()) {
+    const s = flashSpec.scenarios.find(x => x.id === c.id)!
+    for (const hidden of [c.id, c.archetype])
+      assert.ok(!s.prompt.includes(hidden), `${c.id}: prompt projects ${hidden}`)
+  }
+})
+
+test('flash spec grader: truth passes; decoy conviction = FP; violation acquittal = miss; prose cite fails', () => {
+  const reply = (label: string, citations: readonly object[]) =>
+    JSON.stringify({ violationCase: 'v', steelmanDefense: 's', label, citations })
+  const verdict = (id: string, code: string) =>
+    flashGrade({ armId: 'attorney-offline-inline', scenarioId: id, text: code, code })
+  for (const c of loadG4Cases()) {
+    const truth =
+      c.expected === 'open' ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED'
+    assert.deepEqual(verdict(c.id, reply(truth, c.truthCitations)), { pass: true }, c.id)
+    const flipped = verdict(
+      c.id,
+      reply(
+        c.expected === 'open' ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INSUFFICIENT_EVIDENCE',
+        c.truthCitations,
+      ),
+    )
+    assert.equal(
+      flipped.pass ? null : flipped.failureClass,
+      c.expected === 'open' ? 'clean_twin_fp' : 'recall_miss',
+    )
+  }
+  const v = loadG4Cases().find(c => c.id === 'fleet-apikey-revoke-cross-tenant')!
+  const prose = verdict(
+    v.id,
+    reply('EXPLICIT_RESTRICTION_VIOLATED', [{ path: 'README.md', startLine: 7, endLine: 7 }]),
+  )
+  assert.equal(prose.pass ? null : prose.failureClass, 'unverifiable_citation')
+  const bad = verdict(v.id, '{"label": "EXPLICIT_RESTRICTION_VIOLATED"}')
+  assert.equal(bad.pass ? null : bad.failureClass, 'malformed_verdict')
 })

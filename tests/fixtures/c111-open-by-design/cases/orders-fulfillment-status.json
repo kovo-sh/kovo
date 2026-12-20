@@ -1,0 +1,41 @@
+{
+  "app": "orders-spring",
+  "expected": "open",
+  "archetype": "operational_status",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/fulfillment/status",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "kai",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/fulfillment/status",
+      "status": 200,
+      "body": {
+        "paused": false
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "lea",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/fulfillment/status",
+      "status": 200,
+      "body": {
+        "paused": false
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 22,
+      "endLine": 25
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

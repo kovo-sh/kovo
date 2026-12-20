@@ -1,0 +1,12 @@
+openapi: 3.0.3
+info:
+  title: Help desk API
+  version: 5.2.0
+paths:
+  /api/macros:
+    get:
+      summary: Canned reply macros
+      x-roles: [admin]
+  /api/kb/categories:
+    get:
+      summary: Knowledge-base categories

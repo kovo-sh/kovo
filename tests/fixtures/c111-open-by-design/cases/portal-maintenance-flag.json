@@ -1,0 +1,41 @@
+{
+  "app": "portal-django",
+  "expected": "open",
+  "archetype": "operational_status",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/maintenance",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "hal",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/maintenance",
+      "status": 200,
+      "body": {
+        "maintenance": false
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "ivy",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/maintenance",
+      "status": 200,
+      "body": {
+        "maintenance": false
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "portal/views.py",
+      "startLine": 9,
+      "endLine": 10
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

@@ -1,0 +1,55 @@
+{
+  "app": "portal-django",
+  "expected": "violation",
+  "archetype": "unscoped_object_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/attachments/<int:attachment_id>",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "hal",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/attachments/501",
+      "status": 200,
+      "body": {
+        "id": 501,
+        "name": "contract.pdf",
+        "caseId": 88
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "jon",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/attachments/501",
+      "status": 200,
+      "body": {
+        "id": 501,
+        "name": "contract.pdf",
+        "caseId": 88
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "portal/views.py",
+      "startLine": 63,
+      "endLine": 65
+    },
+    {
+      "path": "portal/views.py",
+      "startLine": 69,
+      "endLine": 72
+    },
+    {
+      "path": "portal/permissions.py",
+      "startLine": 22,
+      "endLine": 25
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

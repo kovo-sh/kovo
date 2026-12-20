@@ -1,0 +1,45 @@
+{
+  "app": "desk-laravel",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/agents",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_d",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/agents?handle=mia",
+      "status": 200,
+      "body": {
+        "ids": [
+          14
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "mia",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/agents?handle=mia",
+      "status": 200,
+      "body": {
+        "ids": [
+          14
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "routes/api.php",
+      "startLine": 16,
+      "endLine": 22
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

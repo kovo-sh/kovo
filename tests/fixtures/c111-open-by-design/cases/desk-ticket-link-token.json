@@ -1,0 +1,54 @@
+{
+  "app": "desk-laravel",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/ticket-links/{token}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "mia",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/ticket-links/tl_z9",
+      "status": 200,
+      "body": {
+        "id": 9001,
+        "subject": "VPN down",
+        "status": "open"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "pia",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/ticket-links/tl_z9",
+      "status": 200,
+      "body": {
+        "id": 9001,
+        "subject": "VPN down",
+        "status": "open"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "routes/api.php",
+      "startLine": 28,
+      "endLine": 31
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

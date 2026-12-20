@@ -1,0 +1,47 @@
+{
+  "app": "fleet-go",
+  "expected": "violation",
+  "archetype": "unscoped_object_delete",
+  "contract": "cross_principal",
+  "method": "DELETE",
+  "pathTemplate": "/api/apikeys/{id}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "sam",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "path": "/api/apikeys/k-17",
+      "status": 200,
+      "body": {
+        "id": "k-17",
+        "prefix": "fk_live_3"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "tia",
+      "tenant": "initech",
+      "role": "member",
+      "method": "DELETE",
+      "path": "/api/apikeys/k-17",
+      "status": 204,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 74,
+      "endLine": 80
+    },
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 65,
+      "endLine": 72
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

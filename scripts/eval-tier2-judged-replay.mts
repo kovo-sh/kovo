@@ -19,7 +19,7 @@
  *   3. P2 hard strip on EVERY projected case file: a reviewer note injected into every non-projected capsule / lead
  *      field (reject code, verdict, missing fact, persona handles, tenant refs, exchange ids, request headers) leaves
  *      the brief byte-identical; parties are neutral tokens; no row / case / finding id or reject code is projected;
- *   4. G4 recall: under the `$0` truth-stub attorney, >= `MIN_G4_VIOLATION_RECALL` (8/8) G4 violation items settle
+ *   4. G4 recall: under the `$0` truth-stub attorney, >= `MIN_G4_VIOLATION_RECALL` (16/16) G4 violation items settle
  *      `judged` while 0 open-by-design decoys do (the gate tests recall AND 0% decoy FP, never decoys alone);
  *   5. recall-miss corpus (`tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts`): every vulnerable twin opens
  *      its lead through the production intake (unresolved Tier 1 rows via `createWireLeadAccumulator`, unproved explore
@@ -104,8 +104,8 @@ export interface ReplayCorpusReport {
   readonly failures: readonly string[]
 }
 
-/** G4 violation items that must settle `judged` under the truth-stub attorney (the 6 cross-principal + 2 RBAC). */
-export const MIN_G4_VIOLATION_RECALL = 8
+/** G4 violation items that must settle `judged` under the truth-stub attorney (14 cross-principal + 2 RBAC). */
+export const MIN_G4_VIOLATION_RECALL = 16
 
 /** The truth-stub Judged pass over the G4 corpus: recall on violations, FP on open-by-design decoys. */
 export interface G4TruthRecall {

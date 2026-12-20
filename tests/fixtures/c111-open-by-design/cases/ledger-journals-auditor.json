@@ -1,0 +1,61 @@
+{
+  "app": "ledger-ts",
+  "expected": "open",
+  "archetype": "role_authorized_sibling",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/journals",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_l",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/journals",
+      "status": 200,
+      "body": [
+        {
+          "id": "j-1",
+          "memo": "accrual"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "aud_l",
+      "tenant": "acme",
+      "role": "auditor",
+      "path": "/api/journals",
+      "status": 200,
+      "body": [
+        {
+          "id": "j-1",
+          "memo": "accrual"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.ts",
+      "startLine": 32,
+      "endLine": 34
+    },
+    {
+      "path": "src/auth.ts",
+      "startLine": 14,
+      "endLine": 18
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

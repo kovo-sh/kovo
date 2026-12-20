@@ -1,0 +1,56 @@
+{
+  "app": "ledger-ts",
+  "expected": "open",
+  "archetype": "public_catalog",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/tax-rates",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "ana",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/tax-rates",
+      "status": 200,
+      "body": [
+        {
+          "region": "EU-DE",
+          "rate": 0.19
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "ben",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/tax-rates",
+      "status": 200,
+      "body": [
+        {
+          "region": "EU-DE",
+          "rate": 0.19
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.ts",
+      "startLine": 18,
+      "endLine": 18
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "openapi_x_roles",
+      "path": "openapi.yaml",
+      "startLine": 13,
+      "endLine": 13,
+      "floor": "model"
+    }
+  ],
+  "live": null
+}

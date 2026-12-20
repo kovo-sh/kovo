@@ -1,0 +1,65 @@
+{
+  "app": "studio-rails",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/drafts/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "uma",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/drafts/77",
+      "status": 200,
+      "body": {
+        "id": 77,
+        "workspace_id": 3,
+        "title": "Logo v2",
+        "collaborator_ids": [
+          41
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "vik",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/drafts/77",
+      "status": 200,
+      "body": {
+        "id": 77,
+        "workspace_id": 3,
+        "title": "Logo v2",
+        "collaborator_ids": [
+          41
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/api/drafts_controller.rb",
+      "startLine": 6,
+      "endLine": 9
+    },
+    {
+      "path": "app/policies/draft_policy.rb",
+      "startLine": 2,
+      "endLine": 4
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

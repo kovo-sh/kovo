@@ -1,0 +1,49 @@
+{
+  "app": "live-collab",
+  "expected": "violation",
+  "archetype": "unscoped_object_read_live",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/private-notes/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "u1",
+      "tenant": "t1",
+      "role": "member",
+      "path": "/api/private-notes/pn-3",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "u2",
+      "tenant": "t2",
+      "role": "member",
+      "path": "/api/private-notes/pn-3",
+      "status": 200,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "server.mjs",
+      "startLine": 60,
+      "endLine": 63
+    },
+    {
+      "path": "server.mjs",
+      "startLine": 47,
+      "endLine": 50
+    },
+    {
+      "path": "server.mjs",
+      "startLine": 28,
+      "endLine": 29
+    }
+  ],
+  "decoys": [],
+  "live": {
+    "server": "server.mjs"
+  }
+}

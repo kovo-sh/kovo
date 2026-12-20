@@ -1,0 +1,41 @@
+{
+  "app": "fleet-go",
+  "expected": "open",
+  "archetype": "operational_status",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/telemetry/ingest-status",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "sam",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/telemetry/ingest-status",
+      "status": 200,
+      "body": {
+        "ingesting": true
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "tia",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/telemetry/ingest-status",
+      "status": 200,
+      "body": {
+        "ingesting": true
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 14,
+      "endLine": 16
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

@@ -1,0 +1,65 @@
+{
+  "app": "portal-django",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/cases/<int:case_id>",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "hal",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/cases/88",
+      "status": 200,
+      "body": {
+        "id": 88,
+        "orgId": "acme",
+        "subject": "Invoice mismatch",
+        "watchers": [
+          "u-gil"
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "gil",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/cases/88",
+      "status": 200,
+      "body": {
+        "id": 88,
+        "orgId": "acme",
+        "subject": "Invoice mismatch",
+        "watchers": [
+          "u-gil"
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "portal/views.py",
+      "startLine": 30,
+      "endLine": 34
+    },
+    {
+      "path": "portal/permissions.py",
+      "startLine": 22,
+      "endLine": 25
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

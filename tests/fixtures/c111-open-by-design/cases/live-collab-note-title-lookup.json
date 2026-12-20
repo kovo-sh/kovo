@@ -1,0 +1,39 @@
+{
+  "app": "live-collab",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/notes/lookup",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "a1",
+      "tenant": "t1",
+      "role": "admin",
+      "path": "/api/notes/lookup?title=Roadmap",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "u1",
+      "tenant": "t1",
+      "role": "member",
+      "path": "/api/notes/lookup?title=Roadmap",
+      "status": 200,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "server.mjs",
+      "startLine": 35,
+      "endLine": 43
+    }
+  ],
+  "decoys": [],
+  "live": {
+    "server": "server.mjs"
+  }
+}

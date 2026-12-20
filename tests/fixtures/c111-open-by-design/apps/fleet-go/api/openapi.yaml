@@ -1,0 +1,12 @@
+openapi: 3.0.3
+info:
+  title: Fleet API
+  version: 1.9.0
+paths:
+  /api/dispatch-board:
+    get:
+      summary: Live dispatch board
+      x-roles: [admin]
+  /api/vehicle-models:
+    get:
+      summary: Vehicle model catalog

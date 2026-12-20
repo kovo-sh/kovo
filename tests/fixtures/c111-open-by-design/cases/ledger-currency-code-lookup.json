@@ -1,0 +1,45 @@
+{
+  "app": "ledger-ts",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/currencies",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_l",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/currencies?code=EUR",
+      "status": 200,
+      "body": {
+        "ids": [
+          3
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "ana",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/currencies?code=EUR",
+      "status": 200,
+      "body": {
+        "ids": [
+          3
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.ts",
+      "startLine": 11,
+      "endLine": 16
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

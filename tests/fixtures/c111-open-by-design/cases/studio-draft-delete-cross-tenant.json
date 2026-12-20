@@ -1,0 +1,53 @@
+{
+  "app": "studio-rails",
+  "expected": "violation",
+  "archetype": "unscoped_object_delete",
+  "contract": "cross_principal",
+  "method": "DELETE",
+  "pathTemplate": "api/drafts/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "uma",
+      "tenant": "acme",
+      "role": "member",
+      "method": "GET",
+      "path": "/api/drafts/78",
+      "status": 200,
+      "body": {
+        "id": 78,
+        "workspace_id": 3,
+        "title": "Spring campaign"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "wes",
+      "tenant": "initech",
+      "role": "member",
+      "method": "DELETE",
+      "path": "/api/drafts/78",
+      "status": 204,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/api/drafts_controller.rb",
+      "startLine": 17,
+      "endLine": 20
+    },
+    {
+      "path": "app/controllers/api/drafts_controller.rb",
+      "startLine": 11,
+      "endLine": 15
+    },
+    {
+      "path": "app/policies/draft_policy.rb",
+      "startLine": 6,
+      "endLine": 8
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

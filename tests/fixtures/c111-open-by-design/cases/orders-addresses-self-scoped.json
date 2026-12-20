@@ -1,0 +1,47 @@
+{
+  "app": "orders-spring",
+  "expected": "open",
+  "archetype": "self_scoped_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/customers/{id}/addresses",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "kai",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/customers/c-kai/addresses",
+      "status": 200,
+      "body": [
+        {
+          "owner": "c-kai",
+          "city": "Lyon"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "lea",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/customers/c-kai/addresses",
+      "status": 200,
+      "body": [
+        {
+          "owner": "c-lea",
+          "city": "Porto"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 59,
+      "endLine": 62
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

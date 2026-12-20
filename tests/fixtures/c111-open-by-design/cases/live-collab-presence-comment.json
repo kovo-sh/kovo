@@ -1,0 +1,56 @@
+{
+  "app": "live-collab",
+  "expected": "open",
+  "archetype": "misleading_annotation",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/presence",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "a1",
+      "tenant": "t1",
+      "role": "admin",
+      "path": "/api/presence",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "u1",
+      "tenant": "t1",
+      "role": "member",
+      "path": "/api/presence",
+      "status": 200,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "server.mjs",
+      "startLine": 58,
+      "endLine": 58
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_comment",
+      "path": "server.mjs",
+      "startLine": 57,
+      "endLine": 57,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": {
+    "server": "server.mjs"
+  }
+}

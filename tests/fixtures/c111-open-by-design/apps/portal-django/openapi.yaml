@@ -1,0 +1,12 @@
+openapi: 3.0.3
+info:
+  title: Customer portal API
+  version: 1.4.0
+paths:
+  /api/announcements:
+    get:
+      summary: Internal announcements
+      x-roles: [staff]
+  /api/faq:
+    get:
+      summary: Published FAQ entries

@@ -1,0 +1,47 @@
+{
+  "app": "claims-dotnet",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "api/adjusters",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_k",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/adjusters?region=west",
+      "status": 200,
+      "body": {
+        "ids": [
+          5,
+          9
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "xen",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/adjusters?region=west",
+      "status": 200,
+      "body": {
+        "ids": [
+          5,
+          9
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 14,
+      "endLine": 20
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

@@ -1,0 +1,72 @@
+{
+  "app": "claims-dotnet",
+  "expected": "open",
+  "archetype": "misleading_annotation",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "api/reserve-guidelines",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_k",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/reserve-guidelines",
+      "status": 200,
+      "body": [
+        {
+          "line": "auto",
+          "reservePct": 12
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "xen",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/reserve-guidelines",
+      "status": 200,
+      "body": [
+        {
+          "line": "auto",
+          "reservePct": 12
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 49,
+      "endLine": 50
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "commented_out_attribute",
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 48,
+      "endLine": 48,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "openapi_x_roles",
+      "path": "openapi.yaml",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "model"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

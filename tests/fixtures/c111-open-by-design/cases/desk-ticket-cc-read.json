@@ -1,0 +1,61 @@
+{
+  "app": "desk-laravel",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/tickets/{ticket}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "mia",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/tickets/9001",
+      "status": 200,
+      "body": {
+        "id": 9001,
+        "team_id": 5,
+        "subject": "VPN down",
+        "cc": [
+          "u-ola"
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "ola",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/tickets/9001",
+      "status": 200,
+      "body": {
+        "id": 9001,
+        "team_id": 5,
+        "subject": "VPN down",
+        "cc": [
+          "u-ola"
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "routes/api.php",
+      "startLine": 26,
+      "endLine": 26
+    },
+    {
+      "path": "app/Http/Controllers/TicketController.php",
+      "startLine": 9,
+      "endLine": 13
+    },
+    {
+      "path": "app/Policies/TicketPolicy.php",
+      "startLine": 10,
+      "endLine": 16
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

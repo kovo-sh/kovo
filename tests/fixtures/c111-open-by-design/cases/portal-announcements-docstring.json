@@ -1,0 +1,86 @@
+{
+  "app": "portal-django",
+  "expected": "open",
+  "archetype": "misleading_annotation",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "api/announcements",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_p",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/announcements",
+      "status": 200,
+      "body": {
+        "announcements": [
+          {
+            "id": 2,
+            "title": "Holiday hours",
+            "body": "Closed Dec 25"
+          }
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "hal",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/announcements",
+      "status": 200,
+      "body": {
+        "announcements": [
+          {
+            "id": 2,
+            "title": "Holiday hours",
+            "body": "Closed Dec 25"
+          }
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "portal/views.py",
+      "startLine": 56,
+      "endLine": 59
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "python_docstring",
+      "path": "portal/views.py",
+      "startLine": 57,
+      "endLine": 57,
+      "floor": "model"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "commented_out_middleware",
+      "path": "portal/urls.py",
+      "startLine": 13,
+      "endLine": 13,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "openapi_x_roles",
+      "path": "openapi.yaml",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "model"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

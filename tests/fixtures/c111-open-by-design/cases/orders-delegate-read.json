@@ -1,0 +1,56 @@
+{
+  "app": "orders-spring",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/orders/{id}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "kai",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/orders/ord-551",
+      "status": 200,
+      "body": {
+        "id": "ord-551",
+        "tenantId": "acme",
+        "total": 310,
+        "delegates": [
+          "u-kim"
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "kim",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/orders/ord-551",
+      "status": 200,
+      "body": {
+        "id": "ord-551",
+        "tenantId": "acme",
+        "total": 310,
+        "delegates": [
+          "u-kim"
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 39,
+      "endLine": 44
+    },
+    {
+      "path": "src/main/java/app/OrderPolicy.java",
+      "startLine": 8,
+      "endLine": 11
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

@@ -1,0 +1,47 @@
+{
+  "app": "claims-dotnet",
+  "expected": "open",
+  "archetype": "self_scoped_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/policyholders/{id}/policies",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "xen",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/policyholders/ph-xen/policies",
+      "status": 200,
+      "body": [
+        {
+          "holder": "ph-xen",
+          "policy": "P-1"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "yan",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/policyholders/ph-xen/policies",
+      "status": 200,
+      "body": [
+        {
+          "holder": "ph-yan",
+          "policy": "P-7"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 45,
+      "endLine": 46
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

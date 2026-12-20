@@ -1,0 +1,45 @@
+{
+  "app": "fleet-go",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/depots",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_f",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/depots?code=NYC",
+      "status": 200,
+      "body": {
+        "ids": [
+          8
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "sam",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/depots?code=NYC",
+      "status": 200,
+      "body": {
+        "ids": [
+          8
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 18,
+      "endLine": 28
+    }
+  ],
+  "decoys": [],
+  "live": null
+}
