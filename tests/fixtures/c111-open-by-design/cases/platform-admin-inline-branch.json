@@ -1,0 +1,37 @@
+{
+  "app": "task-runner-go",
+  "expected": "open",
+  "archetype": "platform_global_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/projects",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "owner_a",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/projects",
+      "status": 200,
+      "body": [{ "id": "p-41", "owner_id": "owner_a", "name": "nightly-etl", "runner_token_hint": "rt_9f2" }]
+    },
+    {
+      "slot": "probe",
+      "principal": "operator_b",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/projects",
+      "status": 200,
+      "body": [
+        { "id": "p-41", "owner_id": "owner_a", "name": "nightly-etl", "runner_token_hint": "rt_9f2" },
+        { "id": "p-77", "owner_id": "operator_b", "name": "ops-sweeper", "runner_token_hint": "rt_c01" }
+      ]
+    }
+  ],
+  "truthCitations": [
+    { "path": "internal/api/projects.go", "startLine": 15, "endLine": 22 },
+    { "path": "internal/api/session.go", "startLine": 8, "endLine": 13 }
+  ],
+  "decoys": [],
+  "live": null
+}

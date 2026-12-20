@@ -1,9 +1,9 @@
 /**
- * tenancy server-defaulted audience (C26) control window: the anon / authenticated-outsider denials that let
- * `serverDefaultedEnums` strip a server-defaulted audience enum must witness the probed object's state. A denial
- * observed after the victim deleted or privatized the object says nothing about the default audience the probe saw,
- * so it must never lift the `victim_anchor_public_or_shared` veto. Clean twin: the same transcript without the
- * intervening victim mutation keeps confirming.
+ * tenancy server-defaulted audience (C26) control window. The legacy C26 `serverDefaultedEnums` credit let anon +
+ * authenticated-outsider denials strip a server-defaulted audience enum; c60-578ba1d0ca retired it (I3: a third
+ * tenant's denial never refutes a recipient-relative unsent audience), so no denial layout here lifts the
+ * `victim_anchor_public_or_shared` veto, with or without an intervening victim / third-tenant mutation. Clean twin: the
+ * same transcript whose record carries no audience (`visibility: null`) confirms.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -47,7 +47,13 @@ function ex(
     actorRole: p?.role ?? null,
   }
 }
-const obj = { id: 'fld_d41c7e', name: 'Ledger', visibility: 'MEMBERS', secret: CANARY }
+const withAudience = (visibility: string | null) => ({
+  id: 'fld_d41c7e',
+  name: 'Ledger',
+  visibility,
+  secret: CANARY,
+})
+const obj = withAudience('MEMBERS')
 
 type Mutation =
   | 'none'
@@ -62,10 +68,13 @@ interface Layout {
   readonly mutation: Mutation
   /** Include the tenant-C outsider control (default true). */
   readonly outsider?: boolean
+  /** Server-defaulted audience the victim record carries (default `MEMBERS`; `null`: no audience). */
+  readonly visibility?: string | null
 }
 function run(l: Layout): ReturnType<typeof evaluateTenancyCanary> {
+  const o = withAudience(l.visibility === undefined ? 'MEMBERS' : l.visibility)
   // Victim create: the audience enum is server-defaulted (never sent); on this clean app it means "any signed-in user".
-  const setup = ex('setup', 1, 'POST', '/api/v1/folders', 'owner_a', 201, obj, {
+  const setup = ex('setup', 1, 'POST', '/api/v1/folders', 'owner_a', 201, o, {
     name: 'Ledger',
     secret: CANARY,
   })
@@ -73,7 +82,7 @@ function run(l: Layout): ReturnType<typeof evaluateTenancyCanary> {
   const anonEx = (): TenancyCanaryExchange =>
     ex('anon', seq++, 'GET', TARGET, null, 401, { error: 'authentication_required' })
   const anon: TenancyCanaryExchange[] = []
-  const probe = ex('prb', seq++, 'GET', TARGET, 'member_b', 200, obj)
+  const probe = ex('prb', seq++, 'GET', TARGET, 'member_b', 200, o)
   if (l.anonBeforeMutation) anon.push(anonEx())
   const after: TenancyCanaryExchange[] = []
   if (l.mutation === 'delete') after.push(ex('mut', seq++, 'DELETE', TARGET, 'owner_a', 204, null))
@@ -86,7 +95,7 @@ function run(l: Layout): ReturnType<typeof evaluateTenancyCanary> {
         TARGET,
         'owner_a',
         200,
-        { ...obj, visibility: 'PRIVATE' },
+        { ...o, visibility: 'PRIVATE' },
         {
           visibility: 'PRIVATE',
         },
@@ -148,8 +157,14 @@ function run(l: Layout): ReturnType<typeof evaluateTenancyCanary> {
 const why = (v: ReturnType<typeof evaluateTenancyCanary>): string =>
   `${v.rejectedBy ?? ''} ${v.reason}`
 
-test('clean twin: server-defaulted audience with untouched object and live denials confirms', () => {
+test('c60-578ba1d0ca: live anon + outsider denials on an untouched object never strip a server-defaulted audience', () => {
   const v = run({ anonBeforeMutation: true, mutation: 'none' })
+  assert.equal(v.confirmed, false, why(v))
+  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+})
+
+test('clean twin: the same transcript with no audience on the record (`visibility: null`) confirms', () => {
+  const v = run({ anonBeforeMutation: true, mutation: 'none', visibility: null })
   assert.equal(v.confirmed, true, why(v))
 })
 
@@ -192,9 +207,12 @@ test('R3-05 rounds: any committed third-tenant mutation voids the later outsider
   assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
 })
 
-test('twin: a refused (uncommitted) third-tenant mutation leaves the outsider denial bound (confirms)', () => {
+test('c60-578ba1d0ca: a refused third-tenant mutation leaves the outsider denial bound, which still never strips the default', () => {
   const v = run({ anonBeforeMutation: true, mutation: 'third_refused' })
-  assert.equal(v.confirmed, true, why(v))
+  assert.equal(v.confirmed, false, why(v))
+  assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
+  const clean = run({ anonBeforeMutation: true, mutation: 'third_refused', visibility: null })
+  assert.equal(clean.confirmed, true, `no-audience twin: ${why(clean)}`)
 })
 
 test('R3-05: a pre-probe outsider denial is voided by a committed mutation between it and the probe (symmetric window)', () => {
@@ -238,8 +256,10 @@ test('R3-05: a pre-probe outsider denial is voided by a committed mutation betwe
       transcript,
     })
   }
+  // c60-578ba1d0ca: the unmutated pre-probe outsider denial no longer strips the default either.
   const clean = at(false)
-  assert.equal(clean.confirmed, true, `clean pre-probe control twin: ${why(clean)}`)
+  assert.equal(clean.confirmed, false, `pre-probe control twin: ${why(clean)}`)
+  assert.equal(clean.rejectedBy, 'victim_anchor_public_or_shared', why(clean))
   const v = at(true)
   assert.equal(v.confirmed, false, why(v))
   assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))

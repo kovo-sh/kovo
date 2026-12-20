@@ -72,6 +72,7 @@ import type { LayerMap } from './lib/layer-map.ts'
 import { checkFileGate, fileSccs } from './lib/file-scc.ts'
 import { checkScriptEngineImports } from './lib/check-script-engine-fence.ts'
 import { kernelOriginKindReferences } from './lib/kernel-origin-kind-fence.ts'
+import { checkProofKernelDagFence } from './lib/proof-kernel-dag-fence.ts'
 import type { FileGateViolationKind } from './lib/file-scc.ts'
 import { gateExits } from './lib/merge-infra-verdict.mts'
 import { applySplitExemptions, detectShims, followShims, liveSplitGroups, splitAllowances } from './layer-boundaries-shims.ts'
@@ -195,6 +196,7 @@ export type ViolationKind =
   | 'experiments-fence'
   | 'check-script-engine-import'
   | 'kernel-origin-kind-reference'
+  | 'proof-kernel-dag'
   | FileGateViolationKind
 
 export interface Violation {
@@ -472,6 +474,16 @@ export function checkLayerBoundaries(options: CheckLayerBoundariesOptions = {}):
   for (const v of checkScriptEngineImports(ctx.config)) violations.push({ kind: 'check-script-engine-import', ...v })
   // 11. EP-W1 M4c: the kernel never names the telemetry-only `ExchangeOriginKind` (`lib/kernel-origin-kind-fence.ts`).
   for (const v of kernelOriginKindReferences(files, textOf)) violations.push({ kind: 'kernel-origin-kind-reference', ...v })
+  // 12. DJ-BL4 S1: proof-kernel F2 import allowlist + F1 value acyclicity (`lib/proof-kernel-dag-fence.ts`; never baselined).
+  const localEdges = files.flatMap(from =>
+    importsOf(from).flatMap(({ isLocal, resolved: to, kind, line }) =>
+      isLocal && to && SOURCE_FILE_RE.test(to) ? [{ from, to, kind, line }] : [],
+    ),
+  )
+  for (const v of checkProofKernelDagFence({ edges: localEdges })) {
+    const line = v.code === 'PROOF_KERNEL_UPWARD_IMPORT' ? v.line : undefined
+    violations.push({ kind: 'proof-kernel-dag', file: v.file, line, detail: `${v.code}: ${v.detail}` })
+  }
 
   // 4. Flat-file cap.
   const flatServerFiles = files.filter(f => FLAT_SERVER_RE.test(f)).length

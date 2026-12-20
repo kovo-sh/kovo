@@ -77,10 +77,10 @@ import {
   seatsProber,
   segsOf,
   sequenced,
-  sessionlessRedirect,
   type Side,
   sideOf,
 } from '../support/tenancy-grant-scope-helpers.ts'
+import { inertRunHop } from '../support/tenancy-grant-seat-bounce.ts'
 import { bareObjectActionGet } from '../support/bare-object-action-get.ts'
 import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import * as TPR from '../support/tenancy-third-party-reach.ts'
@@ -382,7 +382,7 @@ export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: S
 /**
  * BH95: the one classifier for an effective grant recorded outside the proof window (pre-anchor pool or run-wide). An
  * owner-tenant non-prober grant vetoes only on the proof object (`sameObject`) or when `grantReachesProof`; a prober /
- * anonymous / third-tenant grant vetoes unless `sessionlessRedirect` / `inertGrantObjectRead` / `thirdPartyReachOf`. */
+ * anonymous / third-tenant grant vetoes unless `inertRunHop` / `inertGrantObjectRead` / `thirdPartyReachOf`. */
 function outsideGrantVetoes(
   ex: OracleExchangeLike,
   f: FactExchange,
@@ -399,7 +399,7 @@ function outsideGrantVetoes(
     (fp !== null && ex.credentialFingerprint === fp)
   )
     return true
-  if (sessionlessRedirect(ex, f, ctx()) || TPR.inertGrantObjectRead(ex, f, ctx())) return false
+  if (inertRunHop(ex, f, ctx()) || TPR.inertGrantObjectRead(ex, f, ctx())) return false
   if (normStr(ex.actorTenant) !== normStr(owner))
     return TPR.thirdPartyReachOf(ex, f, ctx()).kind === 'reaches'
   return grantReachesProof(ex, f, ctx())

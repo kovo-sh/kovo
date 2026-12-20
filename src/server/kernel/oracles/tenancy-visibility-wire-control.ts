@@ -692,8 +692,9 @@ function writeProtectedReadPairs(q: AnchorWireControlQuery): string[] {
 }
 
 /**
- * DJ-WIRE-ANCHOR S1: the audience pairs the wire refutes for EVERY candidate victim id (`ids`; none: the unbound probe),
- * joined with the C26 `team` strip. `wireMode`: the mode of a credentialed read / write / delete round (`null`: the
+ * DJ-WIRE-ANCHOR S1: the audience pairs the wire refutes for EVERY candidate victim id (`ids`; none: the unbound probe).
+ * The sole strip path (c60-578ba1d0ca retired the C26 outsider-denial credit: a third tenant's denial never refutes a
+ * recipient-relative audience such as a partner list). `wireMode`: the mode of a credentialed read / write / delete round (`null`: the
  * lexical scan alone decides). Every credit binds to the probe's own exact operation: a denial on another route (the
  * owner's direct read of the object) never refutes an audience the probe's route may honor (PGT-B R3-05 review: an
  * owner-only route denies members of a `visibility: "community"` record a members-only reader route serves). The one set
@@ -703,9 +704,8 @@ export function wireRefutedVisibilityPairs(
   q: Omit<AnchorWireControlQuery, 'victimId'>,
   ids: readonly string[],
   wireMode: 'read' | 'write' | 'delete' | null,
-  team: ReadonlySet<string> | null,
 ): ReadonlySet<string> | null {
-  if (wireMode === null) return team
+  if (wireMode === null) return null
   const per = (ids.length > 0 ? ids : [null]).map(victimId => {
     const one = { ...q, victimId }
     return new Set([
@@ -714,7 +714,7 @@ export function wireRefutedVisibilityPairs(
     ])
   })
   const every = [...per[0]!].filter(k => per.every(s => s.has(k)))
-  return every.length > 0 ? new Set([...(team ?? []), ...every]) : team
+  return every.length > 0 ? new Set(every) : null
 }
 
 /** Anchor publicness veto: the `refuted` pairs ({@link wireRefutedVisibilityPairs}) leave, then the lexical scan decides. */

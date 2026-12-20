@@ -241,7 +241,8 @@ export function verifyReceipt(
       rule,
       `Receipt cites browser trace ${missingTrace}, which is absent from the transcript.`,
     )
-  const skippedRound = uncitedBooleanPairRound(entries, receipt.exchangeIds) // C-7: every round of a cited host pair challenge must reproduce
+  // C-7: every round of a cited host pair challenge must reproduce
+  const skippedRound = uncitedBooleanPairRound(entries, receipt.exchangeIds, e => e.hostBooleanPair)
   if (skippedRound)
     return reject(
       receipt,

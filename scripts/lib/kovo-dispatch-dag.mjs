@@ -65,7 +65,6 @@ import {
   MERGE_LOCK_POLL_MS,
   MERGE_LOCK_TIMEOUT_MS,
   classifyMergeResult,
-  defaultGit,
   extractMergeErrorSummary,
   finalExitCode,
   formatSummary,
@@ -105,8 +104,6 @@ import { SOFT_DEPENDS_ON_KEY, nodeReadiness, parseOrderEdges } from './kovo-disp
 import { branchLandedOnMainline, retryStreamLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
 import { defaultTargetRequeueDeps, requeueTargetHeadsSafely } from './kovo-dispatch-dag-requeue.mts'
 import { onDagNodeFailed, settleNodeResult } from './dag-runner.mts'
-import { runHostDeliverableGate } from './host-deliverable-gate.mts'
-import { jobDoneHeavyRunner } from './job-done-offload.mts'
 import { HANDOFF_OVERRIDE_DETAIL } from './gate-override.mts'
 import { spawnGitRun } from './landed-on-main.mts'
 import {
@@ -1364,7 +1361,7 @@ export async function runDagDispatch(opts, host) {
       landedOnMainline: false,
       verdict: null,
       land: null,
-      recheckDeliverable: null,
+      resumeJobDone: null,
       ...early,
     }
     const failure = {
@@ -1516,17 +1513,10 @@ export async function runDagDispatch(opts, host) {
             return { exit: m.exit, detail: m.exit === 0 ? null : mergeFailureDetail(m) }
           })
       : null
-    // A deliverable-fault retry re-runs the brief's `## Deliverable Check` on the tip before it lands (dag-runner.mts);
-    // no brief path = no recheck (null), never the gate's vacuous `no brief` pass.
-    const promptFile = planJob?.promptFile ?? null
-    const recheckDeliverable = promptFile
-      ? () =>
-          runHostDeliverableGate(
-            { stream: row.stream, branch, promptFile },
-            { repoRoot, env, git: defaultGit, say, runHeavy: jobDoneHeavyRunner() },
-          )
-      : null
-    return { branch, baseSha, verdict, land, recheckDeliverable }
+    // A deliverable-fault retry resumes job-done at the deliverable step + its first-pass landing (an async child
+    // off this loop, deliverable-retry-resume.mts); a row executePlan did not arm has none (the retry fails closed).
+    const resumeJobDone = typeof row.resumeJobDone === 'function' ? row.resumeJobDone : null
+    return { branch, baseSha, verdict, land, resumeJobDone }
   }
   const dagStartedAt = new Date().toISOString()
   const retryLanded = node =>

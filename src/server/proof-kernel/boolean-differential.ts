@@ -27,7 +27,7 @@ import {
 } from '../kernel/support/decoded-request-plane.ts'
 import { sealLiveEvidenceView } from '../kernel/evidence-view/seal.ts'
 import { isHttp2xx } from '../kernel/fact-graph/predicates.ts'
-import { normalizedReadTarget } from '../kernel/invariants/impact-step-binding.ts'
+import { normalizedReadTarget } from '../kernel/support/impact-target.ts'
 import { sameEntryOperation } from '../kernel/support/observed-operation.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -39,16 +39,14 @@ import {
 import type {
   BooleanPairArm,
   BooleanPairStyle,
-  HostMintedBooleanPairChallenge,
-  HostMintedOracle,
+  HostBooleanPairVerifier,
+  HostMintedBooleanPairChallengeBase,
+  HostStampedBooleanPairBase,
   ReceiptTranscriptEntry,
-} from '../proof-receipt.ts'
+  SqlBooleanBreakout,
+} from '../kernel/ir/proof-receipt-types.ts'
 
-export interface SqlBooleanBreakout {
-  readonly closeParens?: string
-  readonly castType?: string
-  readonly commentTail?: string
-}
+export type { SqlBooleanBreakout }
 
 export interface NormalizedSqlBooleanBreakout {
   readonly closeParens: string
@@ -144,17 +142,23 @@ export interface HostMintedBooleanPairLike {
   readonly style?: BooleanPairStyle
   readonly sqlBreakout?: SqlBooleanBreakout
 }
-export interface StampedBooleanPairRoundInput {
-  baseline?: ReceiptTranscriptEntry
-  armA: ReceiptTranscriptEntry
-  armB: ReceiptTranscriptEntry
+export interface StampedBooleanPairRoundInput<
+  E extends ReceiptTranscriptEntry,
+  S extends HostStampedBooleanPairBase,
+  C extends HostMintedBooleanPairChallengeBase,
+> {
+  baseline?: E
+  armA: E
+  armB: E
   param: string
   requireBaseline: boolean
   requireArmATrue?: boolean
-  oracle: HostMintedOracle
+  oracle: HostBooleanPairVerifier<S, C>
+  /** R4-C-1: the host-minted per-exchange boolean-pair stamp recorded on `entry` (the receipt layer owns the field). */
+  stampOf: (entry: E) => S | undefined
   targetOrigin: string
   runId?: string
-  extractParam: (entry: ReceiptTranscriptEntry, param: string) => string | null
+  extractParam: (entry: E, param: string) => string | null
   normalizeOrigin: (origin: string) => string
   exactPathnameOf: (pathAndQuery: string) => string
 }
@@ -410,7 +414,7 @@ export function buildBooleanPairChallengeBase(
     param?: string | null
     deterministicKey?: string
   } = {},
-): Omit<HostMintedBooleanPairChallenge, 'nonceStamp'> {
+): HostMintedBooleanPairChallengeBase {
   if (typeof baseValue !== 'string' || baseValue.trim().length === 0) {
     throw new Error(
       'mintBooleanPair requires a non-empty baseValue (empty-base standalone predicates are forbidden).',
@@ -1386,9 +1390,13 @@ export function verifyBooleanTriangleBinding(input: {
   }
 }
 
-export function verifyStampedBooleanPairRound(
-  input: StampedBooleanPairRoundInput,
-): { ok: true; challenge: HostMintedBooleanPairChallenge } | { ok: false; reason: string } {
+export function verifyStampedBooleanPairRound<
+  E extends ReceiptTranscriptEntry,
+  S extends HostStampedBooleanPairBase,
+  C extends HostMintedBooleanPairChallengeBase,
+>(
+  input: StampedBooleanPairRoundInput<E, S, C>,
+): { ok: true; challenge: C } | { ok: false; reason: string } {
   const {
     baseline,
     armA,
@@ -1397,6 +1405,7 @@ export function verifyStampedBooleanPairRound(
     requireBaseline,
     requireArmATrue,
     oracle,
+    stampOf,
     targetOrigin,
     runId,
     extractParam,
@@ -1405,11 +1414,11 @@ export function verifyStampedBooleanPairRound(
   } = input
   const bad = (reason: string) => ({ ok: false as const, reason })
   if (!runId) return bad('hostBooleanPair requires a host runId.')
-  const sA = armA.hostBooleanPair,
-    sB = armB.hostBooleanPair
+  const sA = stampOf(armA),
+    sB = stampOf(armB)
   if (!sA || !sB) return bad('missing host-minted hostBooleanPair stamp.')
-  const ver = (e: ReceiptTranscriptEntry, armRole: BooleanPairArm) =>
-    oracle.verifyBooleanPair(e.hostBooleanPair!, {
+  const ver = (e: E, stamp: S, armRole: BooleanPairArm) =>
+    oracle.verifyBooleanPair(stamp, {
       runId,
       origin: e.origin ? normalizeOrigin(e.origin) : targetOrigin,
       method: e.step.method,
@@ -1418,8 +1427,8 @@ export function verifyStampedBooleanPairRound(
       armRole,
       exchangeId: e.exchangeId,
     })
-  const vA = ver(armA, sA.arm),
-    vB = ver(armB, sB.arm)
+  const vA = ver(armA, sA, sA.arm),
+    vB = ver(armB, sB, sB.arm)
   if (!vA || !vB) return bad('hostBooleanPair stamp failed verification.')
   if (vA.challengeId !== vB.challengeId || (vA.param && vA.param !== param))
     return bad('hostBooleanPair challengeId/param mismatch.')
@@ -1427,34 +1436,37 @@ export function verifyStampedBooleanPairRound(
     aF = sA.arm === 'false' && sB.arm === 'true'
   if (requireArmATrue ? !aT : !aT && !aF)
     return bad(`need opposing hostBooleanPair true/false stamps (${sA.arm}/${sB.arm}).`)
-  const arms = [armA, armB]
+  const arms: [E, S][] = [
+    [armA, sA],
+    [armB, sB],
+  ]
   if (requireBaseline || baseline) {
-    const sB0 = baseline?.hostBooleanPair
+    const sB0 = baseline ? stampOf(baseline) : undefined
     if (!baseline || !sB0) return bad('baseline missing hostBooleanPair stamp.')
-    const vB0 = ver(baseline, 'baseline')
+    const vB0 = ver(baseline, sB0, 'baseline')
     if (!vB0 || vB0.challengeId !== vA.challengeId || sB0.arm !== 'baseline')
       return bad('baseline hostBooleanPair stamp mismatch.')
-    arms.unshift(baseline)
+    arms.unshift([baseline, sB0])
   }
-  for (const e of arms)
-    if (extractParam(e, param) !== e.hostBooleanPair!.mintedValue)
+  for (const [e, stamp] of arms)
+    if (extractParam(e, param) !== stamp.mintedValue)
       return bad(`"${e.exchangeId}" != hostBooleanPair value.`)
   return { ok: true, challenge: vA }
 }
 
 /** C-7: a cited host pair challenge must cite EVERY host-recorded round (no cherry-picked subset); returns the first omitted id. */
-export function uncitedBooleanPairRound(
-  entries: readonly ReceiptTranscriptEntry[],
+export function uncitedBooleanPairRound<E extends ReceiptTranscriptEntry>(
+  entries: readonly E[],
   cited: readonly string[],
+  stampOf: (entry: E) => HostStampedBooleanPairBase | undefined,
 ): string | null {
   const ids = new Set(cited),
-    pairs = new Set(
-      entries.filter(e => ids.has(e.exchangeId)).map(e => e.hostBooleanPair?.challengeId),
-    )
+    pairs = new Set(entries.filter(e => ids.has(e.exchangeId)).map(e => stampOf(e)?.challengeId))
   return (
-    entries.find(
-      e => e.hostBooleanPair && pairs.has(e.hostBooleanPair.challengeId) && !ids.has(e.exchangeId),
-    )?.exchangeId ?? null
+    entries.find(e => {
+      const stamp = stampOf(e)
+      return stamp && pairs.has(stamp.challengeId) && !ids.has(e.exchangeId)
+    })?.exchangeId ?? null
   )
 }
 

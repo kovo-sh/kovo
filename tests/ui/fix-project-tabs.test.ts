@@ -405,7 +405,11 @@ describe('Project tab bar flex-collapse & Settings sticky-header regression guar
       await activePage.setViewportSize({ width: vp.width, height: vp.height })
       await activePage.goto(`${activeKovo.origin}/settings`, { waitUntil: 'domcontentloaded' })
       await activePage.getByRole('heading', { name: 'Settings', level: 1 }).waitFor({ state: 'visible', timeout: 10_000 })
-      await activePage.getByText('Pool Profile 15').waitFor({ state: 'attached', timeout: 10_000 })
+      // Scope to the model pool table: the Providers section also lists each provider's profile names.
+      await activePage
+        .getByRole('table', { name: 'Configured model profiles' })
+        .getByText('Pool Profile 15', { exact: true })
+        .waitFor({ state: 'attached', timeout: 10_000 })
 
       const beforeScroll: {
         docOverflowX: number

@@ -39,7 +39,7 @@ import {
 } from '../kernel/fact-graph/predicates.ts'
 import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
 import { stepRequestBody } from '../kernel/support/v8-family-evidence.ts'
-import { protocolOperationsAgree } from '../kernel/invariants/victim-setup-idor.ts'
+import { protocolOperationsAgree } from '../kernel/support/protocol-operation-agree.ts'
 import {
   deRedactIdentityValue,
   isContentValue,

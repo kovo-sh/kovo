@@ -24,16 +24,15 @@
  * tags it in telemetry. Every preflight VERDICT (`preflight-review-failed`, gate failed, unattested head) stays skip.
  *
  * A `deliverable-check-infra-fault` row (the host deliverable gate named no verdict: saturated pool, checker exit 75 / 2,
- * timeout) is the same `retry`, with one more fail-closed step: the merge train never runs the brief's
- * `## Deliverable Check`, so `recheckDeliverable()` re-runs it on the tip first and only a pass lands. A checker FAIL,
- * a second fault, or no recheck wired keeps the node failed (`DELIVERABLE_INFRA_SALVAGE_RETRY` tags it).
+ * timeout) is a `retry` of the WHOLE job-done chain, never a bare landing: every gate after the deliverable check
+ * (sniper, Proof-GT, pre-gate oxfmt, R3-05, pre-enqueue) was skipped by the fault, so `resumeJobDone()` re-runs
+ * job-done from the deliverable step (an async child, off the leader's event loop) and settles its row through the
+ * first-pass landing path. A checker FAIL, a gate failure, a second fault, or no resume wired keeps the node failed
+ * (`DELIVERABLE_INFRA_SALVAGE_RETRY` tags it).
  */
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  DELIVERABLE_CHECK_INFRA_FAULT_DETAIL,
-  type HostDeliverableVerdict,
-} from './host-deliverable-gate.mts'
+import { DELIVERABLE_CHECK_INFRA_FAULT_DETAIL } from './host-deliverable-gate.mts'
 import type { GitRun } from './landed-on-main.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import { pidAlive } from './pid-claim.mts'
@@ -78,8 +77,11 @@ export interface NodeFailure {
   readonly verdict: (() => MergeVerdict) | null
   /** ONE landing of the unchanged branch through the run's lease gate; null = nothing can land (cmd / no row). */
   readonly land: (() => Promise<{ exit: number; detail: string | null }>) | null
-  /** Re-run the brief's deliverable gate on the branch tip (before a deliverable-fault retry lands); null = unwired. */
-  readonly recheckDeliverable: (() => HostDeliverableVerdict) | null
+  /**
+   * A deliverable-fault retry: re-run job-done from the deliverable step (every later gate included) and land its
+   * row through the first-pass landing path; resolves the settled row. null = unwired (the retry fails closed).
+   */
+  readonly resumeJobDone: (() => Promise<{ exit: number; detail: string | null }>) | null
 }
 
 export type SalvageDecision =
@@ -328,23 +330,9 @@ export async function onDagNodeFailed(
   const ledgerErr = appendEarlyFailure(resolveKovoStateDir(env), rec)
   if (ledgerErr) say(`${PRE} DAG_EARLY_FAIL_LEDGER_FAILED id=${jobId} error=${ledgerErr}`)
   if (decision.kind === 'skip' || !f.land) return unchanged
-  if (decision.kind === 'retry' && f.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL) {
-    const tag = `${PRE} ${DELIVERABLE_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch}`
-    if (!f.recheckDeliverable) {
-      say(`${tag} skipped=recheck-unwired (fail closed: never land an unchecked deliverable)`)
-      return unchanged
-    }
-    const recheck = f.recheckDeliverable()
-    say(
-      `${tag} sha=${sha?.slice(0, 12) ?? '-'} commits_ahead=${commitsAhead} ` +
-        `recheck=${recheck.ok ? 'pass' : recheck.detail} (deliverable check re-run on the tip, no LLM session)`,
-    )
-    if (!recheck.ok) {
-      // A checker FAIL is the branch's verdict (exit 1); a second fault keeps the no-verdict infra exit.
-      const exit = recheck.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL ? f.exit : 1
-      return { exit, detail: recheck.detail, salvaged: false }
-    }
-  } else if (decision.kind === 'retry')
+  if (decision.kind === 'retry' && f.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL)
+    return resumeDeliverableRetry(jobId, f, { sha, commitsAhead }, say)
+  if (decision.kind === 'retry')
     say(
       `${PRE} ${PREFLIGHT_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch} sha=${sha?.slice(0, 12) ?? '-'} ` +
         `commits_ahead=${commitsAhead} (re-enqueue the pulled tip: preflight + merged-tree gate re-run, no LLM session)`,
@@ -360,4 +348,37 @@ export async function onDagNodeFailed(
   say(`${PRE} DAG_NODE_SALVAGE_DONE id=${jobId} exit=${landed.exit} detail=${landed.detail ?? '-'}`)
   if (landed.exit === 0) return { exit: 0, detail: null, salvaged: true }
   return unchanged
+}
+
+/**
+ * The deliverable infra-fault retry: job-done resumes at the deliverable step and its row settles through the
+ * first-pass landing path. Its `{ exit, detail }` is the node's verdict verbatim (a checker FAIL or a later gate's
+ * failure is the branch's verdict; a second fault keeps the no-verdict infra exit); exit 0 = landed.
+ */
+async function resumeDeliverableRetry(
+  jobId: string,
+  f: NodeFailure,
+  facts: { sha: string | null; commitsAhead: number | null },
+  say: (line: string) => void,
+): Promise<SalvageOutcome> {
+  const tag = `${PRE} ${DELIVERABLE_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch}`
+  if (!f.resumeJobDone) {
+    say(
+      `${tag} skipped=resume-unwired (fail closed: never land a tip whose job-done gates did not run)`,
+    )
+    return { exit: f.exit, detail: f.detail, salvaged: false }
+  }
+  say(
+    `${tag} sha=${facts.sha?.slice(0, 12) ?? '-'} commits_ahead=${facts.commitsAhead} ` +
+      `(job-done resumed at the deliverable check: every later gate + the landing re-run, no LLM session)`,
+  )
+  let r: { exit: number; detail: string | null }
+  try {
+    r = await f.resumeJobDone()
+  } catch (err) {
+    say(`${tag} error=${JSON.stringify(String((err as Error)?.message ?? err))}`)
+    return { exit: f.exit, detail: f.detail, salvaged: false }
+  }
+  say(`${tag} exit=${r.exit} detail=${r.detail ?? '-'}`)
+  return r.exit === 0 ? { exit: 0, detail: null, salvaged: true } : { ...r, salvaged: false }
 }

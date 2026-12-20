@@ -40,11 +40,17 @@ import {
 import { actorOfEntry as actorOf } from '../support/hydrate-1.ts'
 import { hasVaultScrubbedRequestPlane } from '../../host-fact-log.ts'
 import { codepointCmp, sha256Hex } from './crypto-forgery.ts'
+import {
+  KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL,
+  isSyntheticProbeSentinelHeader,
+} from '../support/request-credentials.ts'
+
+export {
+  KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL,
+  isSyntheticProbeSentinelHeader,
+} from '../support/request-credentials.ts'
 
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
-/** Fixed low-entropy anon header-presence-only guard differential sentinel (local to preserve kernel -> boundary DAG). */
-export const KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL = 'kovo-invalid-probe'
-const SYNTHETIC_INVALID_PROBE_BEARER_RE = /^[ \t]*Bearer[ \t]+kovo-invalid-probe[ \t]*$/i
 /** Unattested credential header-name floor (RFC 9110/6265 planes + custom key/token/session/id carriers); never narrowed. */
 const CREDENTIAL_HEADER_RE =
   /^(?:(?:proxy-)?authorization|cookie|(?:x-)?(?:api|auth|access|session|bearer|jwt|token|secret)[-_]?(?:key|token|id|secret)?)$/i
@@ -215,12 +221,6 @@ function hasUrlHighEntropyCredential(e: HostTranscriptEntry): boolean {
     )
   )
 }
-
-/** True ONLY when `headerName` is exact `Authorization` and `headerValue` is exact `Bearer kovo-invalid-probe`. */
-export const isSyntheticProbeSentinelHeader = (headerName: string, headerValue: unknown): boolean =>
-  headerName.trim().toLowerCase() === 'authorization' &&
-  typeof headerValue === 'string' &&
-  SYNTHETIC_INVALID_PROBE_BEARER_RE.test(headerValue)
 
 function hasSyntheticSentinelAuthorizationOnly(e: HostTranscriptEntry): boolean {
   let saw = false

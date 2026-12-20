@@ -11,7 +11,7 @@
  */
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { factPathSwap, swapSightKey } from './object-binding-path-swap.ts'
+import { factPathSwap } from './object-binding-path-swap.ts'
 import { sameSegments } from './object-binding-prg-arms.ts'
 import type { CompoundSwapPorts } from './planted-row-target.ts'
 import { runPool, type PrgRunInput } from './tenancy-sealed-run.ts'
@@ -55,7 +55,10 @@ const segmentsOf = (raw: string): string[] =>
  *     host-ordered before the probe, and names the pk as ONE whole path segment;
  *   - the probe reads the anchor's exact path, and `factPathSwap` over it is `equivalent` at the pk's index (its
  *     exact-target branch: the third-tenant refusal, the quiet window, the floors);
- *   - no named non-owner principal sighted the owner's exact object path before the probe ({@link swapSightKey}).
+ *   - no named non-owner principal sighted the bare pk before the probe (the swap's denial witnesses exempt). R3-05:
+ *     never the owner's path spelling, which a link to the same row under another route spelling (a flat alias, a
+ *     relative link, a query handle) never contains; the sealed custody names ONE row of a single-column pk, so any
+ *     foreign sighting of that pk may be that row.
  */
 export function plantedReadId(
   graph: EvidenceFactGraph,
@@ -115,9 +118,7 @@ export function plantedReadId(
   )
     return null
   const sw = factPathSwap(graph.exchanges, f, pf, pk, 'read', wire.swap(pk), mf)
-  return sw.kind === 'equivalent' &&
-    sw.idIdx === idx &&
-    !wire.sighted(mf, pf, swapSightKey(f, pf, pk), sw.witnesses)
+  return sw.kind === 'equivalent' && sw.idIdx === idx && !wire.sighted(mf, pf, pk, sw.witnesses)
     ? pk
     : null
 }

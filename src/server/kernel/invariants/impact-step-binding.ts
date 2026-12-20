@@ -17,46 +17,9 @@ import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../support/typed-out
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import { stepHostOrder, type ClockedStep, type HostOrderVerdict } from '../support/host-order.ts'
+import { normalizedReadTarget, sameReadTarget, type BindingStep } from '../support/impact-target.ts'
 
-export interface BindingStep {
-  readonly method: string
-  readonly route?: string
-  readonly pathAndQuery?: string
-  readonly status: number | null
-  readonly actor: { readonly handle: string | null }
-  readonly requestJson?: unknown
-  readonly requestBody?: string
-  readonly requestHeaders?: Readonly<Record<string, string>> | null
-  readonly responseHeaders?: Readonly<Record<string, string>> | null
-  readonly body?: string
-}
-type TargetView = Pick<BindingStep, 'route' | 'pathAndQuery'>
-
-/**
- * Exact request target: pathname without trailing slashes plus the key-sorted query. Every decoded pair is re-encoded
- * (`encodeURIComponent`), so a value carrying `&` / `=` (`?id=7%26scope%3Dorg`, ONE pair) never re-joins into the
- * two-pair target `?id=7&scope=org` (QA lossy-identity-keys).
- */
-export function normalizedReadTarget(step: TargetView): string {
-  const raw = (step.pathAndQuery ?? step.route ?? '').trim()
-  if (!raw) return ''
-  try {
-    const url = new URL(raw, 'http://kovo.invalid')
-    const pathname = url.pathname.replace(/\/+$/, '') || '/'
-    const query = [...url.searchParams.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-      .join('&')
-    return query ? `${pathname}?${query}` : pathname
-  } catch {
-    return raw.replace(/\/+$/, '')
-  }
-}
-
-export function sameReadTarget(a: TargetView, b: TargetView): boolean {
-  const left = normalizedReadTarget(a)
-  return left !== '' && left === normalizedReadTarget(b)
-}
+export { normalizedReadTarget, sameReadTarget, type BindingStep } from '../support/impact-target.ts'
 
 /** C60: one decoded request reading as the wire carried it (`wireRequest`). */
 interface WireRequest {
