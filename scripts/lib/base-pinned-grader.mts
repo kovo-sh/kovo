@@ -6,7 +6,7 @@
  *
  * `basePinnedGraderCmd` renders one bash program, run with cwd = a git checkout of the candidate (a local scratch /
  * merged worktree, or a pool node's checkout: both share the object store holding `base`):
- *  1. `git archive` the base's `scripts` / `src` / `package.json` (each path the base has) into a fresh temp dir
+ *  1. `git archive` the base's `scripts` / `src` / `tests/fixtures` / `package.json` (each path the base has) into a fresh temp dir
  *     OUTSIDE the checkout (`$KOVO_TMPDIR`, else `$TMPDIR`, else /tmp);
  *  2. copy each `subject` path from the candidate's working tree over it (the system under test, e.g. `src` for a
  *     replay of the candidate's kernel; none for a checker that reads the candidate through an argument);
@@ -30,8 +30,16 @@ type SpawnText = (
 
 /** The stderr tag of a materialization fault (exit INFRA_FAULT_EXIT, no verdict). */
 export const BASE_PINNED_GRADER_FAULT = 'BASE_PINNED_GRADER_FAULT'
-/** Base-tree paths a grader is materialized from: its scripts, the `src` modules they import, the module type. */
-const GRADER_TREE_PATHS: readonly string[] = Object.freeze(['scripts', 'src', 'package.json'])
+/**
+ * Base-tree paths a grader is materialized from: its scripts, the `src` modules they import, the oracle fixtures they
+ * read (`tests/fixtures`, so a candidate never rewrites its own grader's corpus), the module type.
+ */
+const GRADER_TREE_PATHS: readonly string[] = Object.freeze([
+  'scripts',
+  'src',
+  'tests/fixtures',
+  'package.json',
+])
 const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 const REL_PATH_RE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/
 
