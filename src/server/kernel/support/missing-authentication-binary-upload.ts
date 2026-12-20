@@ -12,8 +12,12 @@
  *     spoofed or malformed; an encrypted / unknown-method / corrupt member; a registered inflate or window ceiling). An
  *     opaque upload carries no canary and may have planted any canary (fail closed both ways).
  * The attestation is host data read from the transcript; any shape this module does not recognize reads as `opaque`.
+ * c60-a1: the credential-carrier scans of the `missing_authentication` anonymity rules read a request body as its
+ * observed text leaves ({@link carrierBodyOf}) and its digest-only file parts through the same attestation
+ * ({@link binaryUploadMayCarry}: may the bytes carry a session / credential value), never the stand-in's spelling.
  */
 import { createHash } from 'node:crypto'
+import { decodeRecordedBody, observedCustodyText } from '../../core/http/body-observation.ts'
 import { sealedBodyText } from './body-presence.ts'
 
 /** Random-body window a planted canary is matched on (the text-plane and the binary-upload plant checks share it). */
@@ -82,4 +86,70 @@ export function binaryUploadPlants(
   for (let i = 0; i + CANARY_WINDOW_CHARS <= canaryBody.length; i++)
     if (digests.has(canaryWindowDigest(canaryBody.slice(i, i + CANARY_WINDOW_CHARS)))) return true
   return false
+}
+
+/** `[a-z0-9_-]`: the lower-cased canary body alphabet the host window digests are taken over. */
+const inCanaryAlphabet = (ch: string): boolean =>
+  (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '-'
+
+/**
+ * c60-a1: the exchange's binary upload bytes may carry `value` (a session / credential value a carrier scan looks for).
+ * Fails closed (true) when the upload is not attested `scanned` (absent, `opaque`, unrecognized) or `value` holds no
+ * {@link CANARY_WINDOW_CHARS}-char canary-alphabet window. Otherwise the bytes carry `value` only if they carry every
+ * such window of it (each lies inside one canary-alphabet run of the lower-cased bytes, whose every window the host
+ * digested), so one window missing from the attested digests proves the bytes never carry it.
+ */
+export function binaryUploadMayCarry(attestation: unknown, value: string): boolean {
+  const scanned = scannedOf(attestation)
+  if (scanned === null) return true
+  const lower = value.toLowerCase(),
+    digests = new Set(scanned.windowDigests)
+  for (let i = 0, run = 0; i < lower.length; i++) {
+    run = inCanaryAlphabet(lower[i]!) ? run + 1 : 0
+    if (
+      run >= CANARY_WINDOW_CHARS &&
+      !digests.has(canaryWindowDigest(lower.slice(i + 1 - CANARY_WINDOW_CHARS, i + 1)))
+    )
+      return false
+  }
+  return true
+}
+
+/**
+ * c60-a1: a recorded request body as the credential-carrier scans read it. `observed`: custody text the host observed
+ * byte for byte (`observedCustodyText`: recorded bytes read verbatim). `hashed`: the observed text leaves beside
+ * digest stand-in file parts (stand-ins dropped, never read as sent text; the hashed bytes are read only through
+ * {@link binaryUploadMayCarry}). `unobserved`: no body custody, or a lossy leaf beside a stand-in (may carry anything).
+ */
+export type CarrierBody =
+  | { readonly kind: 'observed'; readonly text: string }
+  | { readonly kind: 'hashed'; readonly text: string }
+  | { readonly kind: 'unobserved' }
+
+const UNOBSERVED_CARRIER: CarrierBody = Object.freeze({ kind: 'unobserved' })
+
+/** The carrier reading of a body's custody text (`null`: lost). Text leaves join with nothing: quote parity holds. */
+export function carrierBodyOf(custody: string | null): CarrierBody {
+  if (custody === null) return UNOBSERVED_CARRIER
+  if (observedCustodyText(custody) !== null) return { kind: 'observed', text: custody }
+  const obs = decodeRecordedBody(custody)
+  let text = ''
+  for (const leaf of obs.kind === 'parts' ? obs.parts : [obs]) {
+    if (leaf.kind === 'text') text += leaf.text
+    else if (leaf.kind !== 'digest') return UNOBSERVED_CARRIER
+  }
+  return { kind: 'hashed', text }
+}
+
+/** `body` may carry `value`: its observed text holds it, a hashed file part may ({@link binaryUploadMayCarry}), or unobserved. */
+export function carrierBodyMayCarry(
+  body: CarrierBody,
+  attestation: unknown,
+  value: string,
+): boolean {
+  if (body.kind === 'unobserved') return true
+  return (
+    body.text.includes(value) ||
+    (body.kind === 'hashed' && binaryUploadMayCarry(attestation, value))
+  )
 }

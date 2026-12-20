@@ -87,6 +87,11 @@ import {
   type ProbeDeniedBy,
 } from '../support/missing-authentication-anon-carriers.ts'
 import { missingAuthLifecycle } from '../support/missing-authentication-lifecycle.ts'
+import {
+  binaryUploadMayCarry,
+  carrierBodyOf,
+  type CarrierBody,
+} from '../support/missing-authentication-binary-upload.ts'
 import { bindEvidence, entryOperationRequirement } from '../support/evidence-binding.ts'
 import {
   decodeResponse,
@@ -168,7 +173,6 @@ const {
   nonTransport,
   outOfBandCredential,
   requestBodyFields,
-  requestBodyText,
 } = missingAuthLifecycle({
   anonymousHandle: isAnonymousHandle,
   // ABN R8: a custody cookie atom (live seam, `Cookie` stripped) is credential-free only as a proven anonymous session.
@@ -178,6 +182,7 @@ const {
   bodyFields: stepBodyFields,
   bodyText: stepBodyText,
   bodyUnread: step => stepBodyJson(step) === UNREAD_BODY,
+  carrierBody: step => carrierBodyOf(stepBodyText(step)),
   issuanceSegments: isCredentialIssuanceSegments,
   publicRoute: route => PUBLIC_ROUTE_RE.test(route),
 })
@@ -230,11 +235,13 @@ function stepText(step: ImpactStep): string {
   ].join('\n')
 }
 
-function requestText(step: ImpactStep): string {
-  const req = stepBodyFields(step)
+/** c60-a1: the request plane over the body's observed text leaves (a hashed file part is read by the attestation). */
+function requestText(step: ImpactStep, body: CarrierBody): string {
+  const text = body.kind === 'unobserved' ? '' : body.text
+  const req = stepBodyFields({ ...step, requestBody: text })
   return [
     step.pathAndQuery ?? step.route ?? '',
-    requestBodyText(step),
+    text,
     req !== undefined ? JSON.stringify(req) : '',
   ].join('\n')
 }
@@ -326,12 +333,15 @@ function anonSealedBodies(entries: readonly AnonCarrierEntry[]): SealedBody[] {
     if (err instanceof TypeError) return entries.map(() => UNOBSERVED_BODY)
     throw err
   }
-  return entries.map((_, i): SealedBody => {
+  return entries.map((e, i): SealedBody => {
     const ref = view.ref(`${i}`)
     if ('kind' in ref) return UNOBSERVED_BODY
     const body = view.rawBodyText(ref, 'request')
     if (!('kind' in body)) return { kind: 'text', text: view.read(body) }
-    return body.suffix === 'envelope_absent' ? { kind: 'none' } : UNOBSERVED_BODY
+    if (body.suffix === 'envelope_absent') return { kind: 'none' }
+    // c60-a1: the seal reads a body with a digest stand-in as lossy; its observed text leaves still bind the carriers.
+    const carrier = body.suffix === 'pre_parsed_lossy' ? carrierBodyOf(stepBodyText(e.step)) : null
+    return carrier?.kind === 'hashed' ? carrier : UNOBSERVED_BODY
   })
 }
 
@@ -710,7 +720,8 @@ function mintedResourceKey(
 ): string | undefined {
   const probeIds = mintedIds(probe.step),
     controlIds = mintedIds(control.step)
-  const probeReq = requestText(probe.step),
+  const probeBody = carrierBodyOf(stepBodyText(probe.step))
+  const probeReq = requestText(probe.step, probeBody),
     controlText = stepText(control.step)
   const probeIndex = entries.indexOf(probe)
   const prior = entries
@@ -722,6 +733,10 @@ function mintedResourceKey(
       ctl !== undefined &&
       ctl !== value &&
       !containsToken(probeReq, value) &&
+      // c60-a1: a hashed (or unread) probe file part may echo the id: only an attested `scanned` upload rules it out.
+      (probeBody.kind === 'observed' ||
+        (probeBody.kind === 'hashed' &&
+          !binaryUploadMayCarry(probe.binaryUploadCanariesCarried, value))) &&
       !containsToken(controlText, value) &&
       !prior.some(text => containsToken(text, value))
     )

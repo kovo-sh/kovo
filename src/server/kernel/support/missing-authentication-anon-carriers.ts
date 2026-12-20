@@ -64,6 +64,10 @@ import type {
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
 import { isHostCsrfScrubDigest } from './host-csrf-placeholder.ts'
+import type {
+  BinaryUploadCanariesCarried,
+  CarrierBody,
+} from './missing-authentication-binary-upload.ts'
 import {
   cookieViewOf,
   hostMirrorHeader,
@@ -100,11 +104,17 @@ export interface AnonCarrierEntry {
   /** Host scrub fact over the whole request plane and the received text (re-derived by `bare` only, see there). */
   readonly requestPlaneVaultScrubbed?: boolean
   readonly carrierText?: string
+  /** c60-a1: host attestation of the request's hashed binary upload bytes (`binaryUploadMayCarry`). */
+  readonly binaryUploadCanariesCarried?: BinaryUploadCanariesCarried
 }
 type Entry = AnonCarrierEntry
-/** A request body read from sealed wire custody: its raw text, none sent, or unobserved (fail closed). */
+/**
+ * A request body read from sealed wire custody: its raw text, none sent, unobserved (fail closed), or (c60-a1) the
+ * observed text leaves beside digest stand-in file parts (`hashed`: never bodyless, never the same body as another).
+ */
 export type SealedBody =
   | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'hashed'; readonly text: string }
   | { readonly kind: 'none' }
   | { readonly kind: 'unobserved' }
 /** Rule-8 typed-outcome class: refused as unauthenticated, provably not committed (another denial), or neither. */
@@ -202,10 +212,10 @@ export function formBodyFields(body: string): BodyField[] {
 export const UNOBSERVED_BODY: SealedBody = Object.freeze({ kind: 'unobserved' })
 const isBodyless = (b: SealedBody): boolean =>
   b.kind === 'none' || (b.kind === 'text' && b.text === '')
-/** Both bodies observed and equal (none sent on both sides, or the same raw text). */
+/** Both bodies observed and equal (none sent on both sides, or the same raw text); a hashed body never reads equal. */
 const sameBody = (a: SealedBody, b: SealedBody): boolean =>
-  a.kind !== 'unobserved' &&
-  b.kind !== 'unobserved' &&
+  (a.kind === 'text' || a.kind === 'none') &&
+  (b.kind === 'text' || b.kind === 'none') &&
   isBodyless(a) === isBodyless(b) &&
   (a.kind === 'none' || b.kind === 'none' || a.text === b.text)
 
@@ -233,15 +243,20 @@ function decodedJsonStrings(text: string): string[] {
   return out
 }
 
-/** Target, header values and body text; `null` = the body is unobserved, so the plane may carry any value. */
-const requestPlane = (s: ImpactStep, body: SealedBody): string | null =>
-  body.kind === 'unobserved'
-    ? null
-    : [
-        s.pathAndQuery ?? s.route ?? '',
-        ...Object.values(s.requestHeaders ?? {}).map(String),
-        ...(body.kind === 'text' ? [body.text, ...decodedJsonStrings(body.text)] : ['']),
-      ].join('\n')
+const UNOBSERVED_PLANE: CarrierBody = Object.freeze({ kind: 'unobserved' })
+/**
+ * Target, header values and observed body text; `unobserved` = the plane may carry any value; `hashed` (c60-a1) = a
+ * digest-only file part rode beside the text, read only through the host attestation (`requestMayCarry`).
+ */
+const requestPlane = (s: ImpactStep, body: SealedBody): CarrierBody => {
+  if (body.kind === 'unobserved') return UNOBSERVED_PLANE
+  const text = [
+    s.pathAndQuery ?? s.route ?? '',
+    ...Object.values(s.requestHeaders ?? {}).map(String),
+    ...(body.kind === 'none' ? [''] : [body.text, ...decodedJsonStrings(body.text)]),
+  ].join('\n')
+  return { kind: body.kind === 'hashed' ? 'hashed' : 'observed', text }
+}
 
 interface Walk {
   readonly anon: ReadonlySet<Entry>
@@ -250,7 +265,7 @@ interface Walk {
 interface Ctx {
   readonly entries: readonly Entry[]
   readonly rules: AnonCarrierRules
-  readonly planes: readonly (string | null)[]
+  readonly planes: readonly CarrierBody[]
   /** Each entry's `Cookie` pairs on the one plane that reads them (`cookieViewOf`; null = unreadable). */
   readonly views: readonly (CookieView | null)[]
   /** Static rule-2 issuer shape (the walk still requires each issuer to be an anonymous-session exchange). */
@@ -275,7 +290,7 @@ function walk(c: Ctx, pool: ReadonlySet<Entry>): Walk {
       (x, j) =>
         j < end &&
         !(skipIssuers && c.issuer[j]) &&
-        requestMayCarry(x, c.planes[j] ?? null, plane, v),
+        requestMayCarry(x, c.planes[j] ?? UNOBSERVED_PLANE, plane, v),
     )
   const mintKey = (o: string, plane: CookiePlane, n: string, v: string): string =>
     pairKey(o, pairKey(plane, pairKey(n, v)))
@@ -483,7 +498,7 @@ export function anonymousCarriers(
     const tainted = ([plane, v]: readonly [CookiePlane, string]): boolean =>
       taintAt.some(
         i =>
-          requestMayCarry(entries[i]!, c.planes[i] ?? null, plane, v) ||
+          requestMayCarry(entries[i]!, c.planes[i] ?? UNOBSERVED_PLANE, plane, v) ||
           responseMayMint(entries[i]!, plane, v),
       )
     const carried = (e: Entry): Array<readonly [CookiePlane, string]> => {
@@ -522,7 +537,9 @@ export function anonymousCarriers(
       const anonNames = new Set(sent.flatMap(([n]) => (reset.has(n) ? [] : [n])))
       const values = [...sent.map(([, v]) => v), ...session.values()]
       const wAt = entries.findIndex(
-        (x, j) => j > at && values.some(v => requestMayCarry(x, c.planes[j] ?? null, view.kind, v)),
+        (x, j) =>
+          j > at &&
+          values.some(v => requestMayCarry(x, c.planes[j] ?? UNOBSERVED_PLANE, view.kind, v)),
       )
       const w = wAt < 0 ? undefined : entries[wAt]
       const wView = w ? c.views[wAt] : null
