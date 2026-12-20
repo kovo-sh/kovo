@@ -7,6 +7,7 @@
  *     settlement refuses to confirm (0 FP) while an `editor`-over-`member` vulnerable twin still confirms.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { describe, it } from 'node:test'
 import { personaPrivilegeSchema, personaPrivileges } from '../src/domain/persona.ts'
 import { resolvePrivilegeClass } from '../src/server/boundary/custody/principal.ts'
@@ -256,7 +257,7 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    MARK,
+    markerMintForTest(MARK),
   )
 }
 

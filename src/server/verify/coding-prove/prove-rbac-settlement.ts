@@ -26,6 +26,7 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import type {
   BoundKernel,
+  HostCanaryMintRecord,
   IntraTenantRbacExchange,
   IntraTenantRbacInput,
   IntraTenantRolePremise,
@@ -35,7 +36,8 @@ import { toRbacExchange } from './prove-exchange-views.ts'
 import { recordIntentReviewCell, type IntentReviewOutcome } from './prove-rbac-intent-sink.ts'
 import { afterPreRound, preRoundShift, type HostOrderFields } from './prove-host-order.ts'
 import { tenancyRouteForOperation } from './prove-oracle-routing.ts'
-import { decodedRequestOf } from './prove-request-targets.ts'
+import { formattedDrawOf } from './prove-mint-formats.ts'
+import { decodedRequestOf, isTenantAttributedActor } from './prove-request-targets.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import {
@@ -82,6 +84,7 @@ import {
   missingProbeTagHint,
   proveOperationKeyOf,
   selectSettlementProbe,
+  type ProveCanaryMint,
 } from './prove-tenant-choreography.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 
@@ -428,14 +431,40 @@ async function smallDomainK6Verdict(
   return causalMissRejection(pathTemplate, result)
 }
 
+/**
+ * CFVC R3 (RBAC Gap 3): the RBAC kernel's host mint ledger: the round's `mutationCanary` marker as an
+ * `attacker_mutation` owned by the authenticated named-tenant probe that sent it (a formatted mint stamped with its host
+ * draw, which the kernel's seed bar and pre-birth custody read). Empty when the probe never carried the mint.
+ */
+export function rbacMarkerLedgerOf(
+  marker: ProveCanaryMint | undefined,
+  probe: RecordedProveExchange,
+): HostCanaryMintRecord[] {
+  if (!marker || !probe.usedHandles.includes(marker.handle) || !isTenantAttributedActor(probe))
+    return []
+  const draw = formattedDrawOf(marker)
+  return [
+    {
+      canary: marker.plaintext,
+      purpose: 'attacker_mutation',
+      ownerPersona: probe.actorPersona,
+      ownerTenant: probe.actorTenant!,
+      mintedInExchangeId: probe.exchangeId,
+      mintedSeq: probe.seq,
+      ...(draw ? { draw } : {}),
+    },
+  ]
+}
+
 /** The tenant-wide RBAC verdict (`retargetPeerTenancy` closes it into the settlement outcome ADT). */
 export async function settleProveIntraTenantRbac(
   deps: ProveRbacSettlementDeps,
   exchanges: RecordedProveExchange[],
   input: ProofScriptInput,
   pathTemplate: string | undefined,
-  mutationMarker: string | undefined,
+  markerMint: ProveCanaryMint | undefined,
 ): Promise<ProveRbacSettlementResult> {
+  const mutationMarker = markerMint?.plaintext
   const order = settlementPersonaOrder(deps)
   const outranked = (e: RecordedProveExchange): boolean =>
     e.actorPersona !== 'anonymous' &&
@@ -557,6 +586,7 @@ export async function settleProveIntraTenantRbac(
     ...(tenant ? { targetTenant: tenant } : {}),
     ...(mutationMarker ? { readbackMarker: mutationMarker } : {}),
     ...(readbackField ? { readbackField } : {}),
+    hostMintLedger: rbacMarkerLedgerOf(markerMint, probe),
   }
   // C93 M4: read vs write by the shared decoder's decoded operation (a POST-carried read is a read), never the verb.
   const probeOp = { ...probe, isReadOperation: decodedRequestOf(probe).isReadOperation }

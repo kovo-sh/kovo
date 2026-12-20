@@ -76,7 +76,7 @@ export async function settleTenantWideRbac(
     smallDomainK6: (claim: CausalDeltaClaim) => settleRbacSmallDomainK6(core, state, claim),
   }
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const marker = state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext
+  const marker = state.canaries.find(c => c.kind === 'mutationCanary')
   const verdict = await settleProveIntraTenantRbac(
     deps,
     state.exchanges,

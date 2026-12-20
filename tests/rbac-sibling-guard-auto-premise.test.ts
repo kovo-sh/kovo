@@ -12,6 +12,7 @@
  *     repo file resolves through host TS module resolution and CONFIRMS like its same-file twin.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -217,7 +218,7 @@ async function settle(
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    MARK,
+    markerMintForTest(MARK),
   )
   return { out, premise, counters }
 }

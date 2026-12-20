@@ -12,6 +12,7 @@
  *     `prove-peer-isolation-wiring.test.ts`).
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -238,7 +239,7 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    MARK,
+    markerMintForTest(MARK),
   )
   return { out, counters }
 }

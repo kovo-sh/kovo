@@ -12,12 +12,7 @@ import {
   readerIsolatedFromProber,
   type MarkerReadbackOutcome,
 } from '../support/rbac-markup-readback.ts'
-import {
-  bindProbeReadbackMarker,
-  hasFieldWithMarker,
-  HOST_MARKER_RE,
-  valueAt,
-} from '../support/rbac-probe-marker.ts'
+import { bindProbeReadbackMarker, hasFieldWithMarker, valueAt } from '../support/rbac-probe-marker.ts'
 import { assessRowCreationSlotDelta } from '../support/rbac-slot-delta.ts'
 import { foldStatus, outcomeIsClientRejection } from '../support/typed-outcome.ts'
 import { samePathAndQuery, serializedState } from '../support/rbac-wire-premise-kit.ts'
@@ -25,6 +20,7 @@ import { markerReplacedPriorScalar } from '../support/rbac-wire-readback.ts'
 import { sealedRequestBody } from './tenancy-location-id.ts'
 import { oracleFactId, requestContainsLiteral, sameQueryReading } from './tenancy-visibility.ts'
 import {
+  admitsHostReadbackMarker,
   type Ex,
   type IntraTenantRbacInput,
   type IntraTenantRbacVerdict,
@@ -285,8 +281,7 @@ export function committed4xxWrite(
     sameQueryReading(bf.pathAndQuery, pf.pathAndQuery) &&
     samePathAndQuery(af, pf) &&
     sameQueryReading(af.pathAndQuery, pf.pathAndQuery) &&
-    // @syntactic-regex: host-minted readback marker grammar (shared HOST_MARKER_RE)
-    HOST_MARKER_RE.test(mark) &&
+    admitsHostReadbackMarker(input, mark) &&
     requestContainsLiteral(pf, mark) &&
     markerReplacedPriorScalar(
       bf.responseJson,
@@ -314,6 +309,8 @@ function restCreateSlotMarker(
   if (!b || !a || !body || repeatsJsonKey(body.text) || pf.transport !== 'rest') return null
   if (pf.method.toUpperCase() !== 'POST') return null
   const claim = { marker: input.readbackMarker ?? '', field: input.readbackField ?? '' }
+  // CFVC R3: the slot delta judges the landing of a marker this one gate already admitted as the host's.
+  if (!admitsHostReadbackMarker(input, claim.marker)) return null
   const slot = assessRowCreationSlotDelta(
     graph.exchanges,
     pf,
@@ -345,7 +342,7 @@ export function verifyTenantResourceAdminMarker(
     )
   }
   if (
-    !HOST_MARKER_RE.test(input.readbackMarker ?? '') ||
+    !admitsHostReadbackMarker(input, input.readbackMarker ?? '') ||
     unbound(input.beforeReadExchange) ||
     unbound(input.afterReadExchange)
   ) {
@@ -387,7 +384,7 @@ export function verifyWriteMarkerReadback(
     ) ?? restCreateSlotMarker(view, graph, input, probeFact)
   if (!mb) return fail('missing_readback_field', 'readbackField required', evRb)
   const { marker, field } = mb
-  if (!HOST_MARKER_RE.test(marker))
+  if (!admitsHostReadbackMarker(input, marker))
     return fail('readback_marker_missing_or_weak', 'readbackMarker required', evRb)
   if (!requestContainsLiteral(probeFact, marker))
     return fail('readback_marker_not_submitted', 'probe omitted marker', evRb)

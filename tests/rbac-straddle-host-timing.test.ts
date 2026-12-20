@@ -7,6 +7,7 @@
  * kernel's `findInterveningMutationId` / readback chronology compare them. A write wholly after the after-read still confirms.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -205,7 +206,7 @@ async function settle(t: TestContext, hops: readonly Hop[], opts: SettleOpts = {
     recorded(hops, opts.path),
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    MARK,
+    markerMintForTest(MARK),
   )
   return out
 }
