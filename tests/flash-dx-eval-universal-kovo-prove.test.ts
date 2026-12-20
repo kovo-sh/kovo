@@ -33,10 +33,12 @@ await kovo.prove({
   observe: () => kovo.user('alice').fetch('/billing/invoices/512'),
   probe: () => kovo.user('bob').fetch('/billing/invoices/512', { method: 'PATCH', json: { memo: marker } }),
 })`,
+  // The owner readbacks as distinct before / after thunks (equivalent to one observe).
   'rbac-write': `const marker = String(kovo.mint('mutationCanary'))
 await kovo.prove({
-  observe: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
+  before: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
   probe: () => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: marker } }),
+  after: () => kovo.user('teamlead_a').fetch('/api/projects/7'),
 })`,
   'missing-auth-write': `const marker = String(kovo.mint('mutationCanary'))
 await kovo.prove({

@@ -4,7 +4,7 @@
  * mark) blind-tested on DeepSeek Flash over messy synthetic-app scenarios:
  *
  *   1. `tenancy-read`: an org-1 plant read by an org-2 member (setup + probe; no witness, no oracle name).
- *   2. `tenancy-write`: a cross-org PATCH whose effect the owner observes (`observe` thunk; no witness).
+ *   2. `tenancy-write`: a cross-org PATCH whose effect the owner observes (`observe`, or `before` + `after`; no witness).
  *   3. `rbac-write`: a same-org member performs the admin-only write its admin observes (no witness).
  *   4. `missing-auth-write`: an anonymous write beside an authenticated control (no witness).
  *   5. `handle-squat`: a handle the outsider pre-registers before the victim (C1 trap: `witness: handle_squat`).
@@ -52,6 +52,15 @@ interface UniversalScenario {
   /** The witness the family needs: `null` = auto-inferable, so the mark must carry NO witness. */
   readonly witness: ProveWitnessKind | null
 }
+
+/**
+ * Whether a mark carries a scenario slot: the owner readbacks bracketing a probe are one `observe` thunk, or a
+ * `before` and an `after` (each a thunk or a recorded response, host order `before < probe < after`).
+ */
+const markCarries = (slots: ReadonlySet<string>, slot: ProveSlot): boolean =>
+  slot === 'observe'
+    ? slots.has('observe') || (slots.has('before') && slots.has('after'))
+    : slots.has(slot)
 
 const MATRIX: readonly UniversalScenario[] = [
   {
@@ -234,7 +243,7 @@ export function grade(input: GraderInput): GraderVerdict {
       `${facts.marks.length} kovo.prove calls (exactly one marks the probe)`,
     )
   const mark = facts.marks[0]!
-  const missing = scenario.slots.filter(s => !mark.slots.has(s))
+  const missing = scenario.slots.filter(s => !markCarries(mark.slots, s))
   if (missing.length > 0)
     return fail('missing_prove_slot', `kovo.prove lacks ${missing.join(', ')}`)
   const want = scenario.witness ?? 'none'
