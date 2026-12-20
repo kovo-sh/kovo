@@ -76,7 +76,13 @@ function appLogs() {
       kind: 'resolved',
       serverContainer: 'web',
       dbConnections: [
-        { engine: 'postgres', container: 'db', user: 'app', database: 'app', auth: { kind: 'container_local' } },
+        {
+          engine: 'postgres',
+          container: 'db',
+          user: 'app',
+          database: 'app',
+          auth: { kind: 'container_local' },
+        },
       ],
     }),
     engine: {
@@ -241,7 +247,10 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
   test('the 0-byte 422 and the bare 500 read their own redacted server lines; the hint renders once', async () => {
     logs.log('server', '[server] stale line from before the round', Date.now() - 60_000)
     const dir = scratch()
-    const out = await hostFor(originOf(server), { kind: 'bound', reader: logs.reader }).runExploreScript({
+    const out = await hostFor(originOf(server), {
+      kind: 'bound',
+      reader: logs.reader,
+    }).runExploreScript({
       script: `
         const share = await kovo.http('alice', 'POST /api/v2/notes/${NOTE_ID}/share', { json: { recipients: 'b@example.test' } })
         const shareLog = await kovo.targetLogs({ since: share })
@@ -280,12 +289,13 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
 
   test('negative controls: a clean round and an unbound port carry no hint', async () => {
     const dir = scratch()
-    const clean = await hostFor(originOf(server), { kind: 'bound', reader: logs.reader }).runExploreScript(
-      {
-        script: `await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')`,
-        archive: archiveOf(dir, 'r4'),
-      },
-    )
+    const clean = await hostFor(originOf(server), {
+      kind: 'bound',
+      reader: logs.reader,
+    }).runExploreScript({
+      script: `await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')`,
+      archive: archiveOf(dir, 'r4'),
+    })
     assert.equal(clean.ok, true, JSON.stringify(clean.error))
     assert.equal(countOf(rendered('r4', clean, dir), 'hint:'), 0)
 
@@ -305,7 +315,10 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
   })
 
   test('fail closed: a foreign cursor is read_error, an unknown option is sandbox_api_misuse', async () => {
-    const out = await hostFor(originOf(server), { kind: 'bound', reader: logs.reader }).runExploreScript({
+    const out = await hostFor(originOf(server), {
+      kind: 'bound',
+      reader: logs.reader,
+    }).runExploreScript({
       script: `
         const foreign = await kovo.targetLogs({ since: 'not-a-cursor-this-reader-minted' })
         let misuse = null
@@ -325,15 +338,16 @@ describe('(b) source: sql shows the unscoped query beside its clean twin, litera
     const logs = appLogs()
     const server = await startTarget(logs, variant)
     try {
-      const out = await hostFor(originOf(server), { kind: 'bound', reader: logs.reader }).runExploreScript(
-        {
-          script: `
+      const out = await hostFor(originOf(server), {
+        kind: 'bound',
+        reader: logs.reader,
+      }).runExploreScript({
+        script: `
           await kovo.targetLogs({ source: 'sql' })
           await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')
           console.log(JSON.stringify(await kovo.targetLogs({ source: 'sql' })))
         `,
-        },
-      )
+      })
       const read = printed<LogRead>(out)
       assert.equal(read.available, true, JSON.stringify(read))
       return read.lines!.map(textOf)
