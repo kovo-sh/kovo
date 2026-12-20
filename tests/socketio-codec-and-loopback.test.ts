@@ -250,8 +250,13 @@ describe('socket.io codec: fail-closed response classification', () => {
     )
     assert.equal(reply('42["x"]', '42["error",{"message":"Forbidden"}]').outcome, 'denied')
     assert.equal(reply('42["x"]', '42["connect_error",{"code":"x"}]').outcome, 'error')
+    // Prose message (not a whole table code): still never ok, but no denial is minted from it.
     assert.equal(
       reply('42["x"]', '42["exception",{"status":"error","message":"Forbidden resource"}]').outcome,
+      'error',
+    )
+    assert.equal(
+      reply('42["x"]', '42["exception",{"status":"error","message":"Forbidden"}]').outcome,
       'denied',
     )
     assert.equal(
