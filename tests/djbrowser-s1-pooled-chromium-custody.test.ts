@@ -122,8 +122,9 @@ describe('ScopedBrowser pooled custody', () => {
   test("releaseRun(runId) evicts only that run's subresource pins", () => {
     const scoped = new ScopedBrowser({} as RequestBroker, { launchBrowser: fakeLauncher().launch })
     // The pins the isolated visit reads are the instance store the host hands it.
-    const store = (scoped as unknown as { isolatedHost(): IsolatedBrowserHost }).isolatedHost().subresourcePins
-    const subresourcePinsFor = store.pinsFor.bind(store)
+    const store = (scoped as unknown as { isolatedHost(): IsolatedBrowserHost }).isolatedHost()
+      .subresourcePins
+    const subresourcePinsFor = store.valueFor.bind(store)
     const [a, b, runless] = [grantFor('djb-run-a'), grantFor('djb-run-b'), grantFor(null)]
     for (const grant of [a, b, runless])
       subresourcePinsFor(grant, undefined).entries.set('https://cdn/x.js', pin)

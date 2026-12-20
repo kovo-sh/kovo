@@ -30,9 +30,8 @@ import {
 } from './scoped-browser-attestor.ts'
 import { isBrowserConnectPortAllowed, launchChromium } from './scoped-browser-launch-guards.ts'
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
-import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
+import { createSubresourcePinStore, runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
 import { ContextSlotSemaphore, PooledChromium } from './scoped-browser-chromium-pool.ts'
-import { SubresourcePinStore } from './scoped-browser-subresource-pins.ts'
 import {
   openCrossSiteLiveOrigin,
   runCrossSiteRead,
@@ -192,7 +191,7 @@ export class ScopedBrowser {
   /** Global bound on contexts open at once across every visit kind this instance runs. */
   private readonly contextSlots = new ContextSlotSemaphore(resolveMaxPooledBrowserContexts(availableParallelism()))
   /** Run-scoped passive subresource pins of this instance's isolated visits (evicted by `releaseRun`). */
-  private readonly subresourcePins = new SubresourcePinStore()
+  private readonly subresourcePins = createSubresourcePinStore()
 
   constructor(broker: RequestBroker, options: ScopedBrowserOptions = {}) {
     this.broker = broker
