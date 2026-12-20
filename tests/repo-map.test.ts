@@ -21,7 +21,11 @@ import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { RuntimeSandboxExecOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { launchRepoMapRecon } from '../src/server/engine/coding-swarm/repo-map/repo-map-recon.ts'
-import type { RepoMapOutcome } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
+import type {
+  RepoMapHighValue,
+  RepoMapOutcome,
+  RepoMapRoute,
+} from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import { validateRepoMapArtifact } from '../src/server/engine/coding-swarm/repo-map/repo-map-validator.ts'
 import type { SwarmWorkspace } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import type {
@@ -276,8 +280,10 @@ describe('Turn-0 repo map: TP (polyglot recon)', () => {
     assert.equal(o.artifact.tenancy.model, 'multi_tenant')
     assert.equal(o.artifact.tenancy.tenantKey, 'orgId')
     for (const stack of TURN0_STACKS) {
-      const hv = o.artifact.highValue.find(x => x.at.file.startsWith(`${stack}/`))
-      const route = o.artifact.routes.find(
+      const hv: RepoMapHighValue | undefined = o.artifact.highValue.find(x =>
+        x.at.file.startsWith(`${stack}/`),
+      )
+      const route: RepoMapRoute | undefined = o.artifact.routes.find(
         r => r.stateChanging && r.guards.length === 0 && r.handler.file === hv?.at.file,
       )
       assert.ok(hv !== undefined && route !== undefined, stack)

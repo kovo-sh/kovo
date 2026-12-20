@@ -17,15 +17,24 @@ export interface RepoMapRef {
   readonly line: number
 }
 
-export const REPO_MAP_PRINCIPAL_SCOPES = [
-  'public',
-  'authenticated',
-  'role',
-  'tenant',
-  'owner',
-  'unknown',
-] as const
-export type RepoMapPrincipalScope = (typeof REPO_MAP_PRINCIPAL_SCOPES)[number]
+/** Who may reach a route, as the model read it (an advisory label the host never interprets). */
+export type RepoMapPrincipalScope =
+  | 'public'
+  | 'authenticated'
+  | 'role'
+  | 'tenant'
+  | 'owner'
+  | 'unknown'
+
+/** The closed `principalScope` set (a `Record` over the union, so `tsc` fails on a missing or extra member). */
+export const REPO_MAP_PRINCIPAL_SCOPE_SET: Readonly<Record<RepoMapPrincipalScope, true>> = {
+  public: true,
+  authenticated: true,
+  role: true,
+  tenant: true,
+  owner: true,
+  unknown: true,
+}
 
 export interface RepoMapRoute {
   readonly method: string
@@ -36,8 +45,14 @@ export interface RepoMapRoute {
   readonly principalScope: RepoMapPrincipalScope
 }
 
-export const REPO_MAP_TENANCY_MODELS = ['single_tenant', 'multi_tenant', 'unknown'] as const
-export type RepoMapTenancyModel = (typeof REPO_MAP_TENANCY_MODELS)[number]
+export type RepoMapTenancyModel = 'single_tenant' | 'multi_tenant' | 'unknown'
+
+/** The closed `tenancy.model` set (a `Record` over the union, so `tsc` fails on a missing or extra member). */
+export const REPO_MAP_TENANCY_MODEL_SET: Readonly<Record<RepoMapTenancyModel, true>> = {
+  single_tenant: true,
+  multi_tenant: true,
+  unknown: true,
+}
 
 export interface RepoMapTenancy {
   readonly model: RepoMapTenancyModel

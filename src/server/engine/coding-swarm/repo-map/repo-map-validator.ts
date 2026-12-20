@@ -15,9 +15,9 @@
 import { normalizeRouteShape } from '../../../core/coverage/obligation-priority.ts'
 import { isSecretWorkspacePath } from '../../../core/fs/secret-workspace-path.ts'
 import {
-  REPO_MAP_PRINCIPAL_SCOPES,
+  REPO_MAP_PRINCIPAL_SCOPE_SET,
   REPO_MAP_SCHEMA,
-  REPO_MAP_TENANCY_MODELS,
+  REPO_MAP_TENANCY_MODEL_SET,
   type RepoMapArtifact,
   type RepoMapAuthFile,
   type RepoMapCoverageGaps,
@@ -32,8 +32,9 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 const stringOr = (v: unknown, fallback: string): string => (typeof v === 'string' ? v : fallback)
 
-function oneOf<T extends string>(v: unknown, allowed: readonly T[], fallback: T): T {
-  return typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : fallback
+/** `v` when it is a member of the closed set, else `fallback` (never a guessed member). */
+function oneOf<T extends string>(v: unknown, allowed: Readonly<Record<T, true>>, fallback: T): T {
+  return typeof v === 'string' && Object.hasOwn(allowed, v) ? (v as T) : fallback
 }
 
 /** A repo-relative, non-secret path: never absolute (POSIX or drive-letter), never a `\` separator, never `..`. */
@@ -97,7 +98,7 @@ function routeOf(raw: unknown, c: RefChecker): RepoMapRoute | null {
     handler,
     guards: refsOf(raw.guards, c),
     stateChanging,
-    principalScope: oneOf(raw.principalScope, REPO_MAP_PRINCIPAL_SCOPES, 'unknown'),
+    principalScope: oneOf(raw.principalScope, REPO_MAP_PRINCIPAL_SCOPE_SET, 'unknown'),
   }
 }
 
@@ -116,7 +117,7 @@ function highValueOf(raw: unknown, c: RefChecker): RepoMapHighValue | null {
 function tenancyOf(raw: unknown, c: RefChecker): RepoMapTenancy {
   const t = isRecord(raw) ? raw : {}
   return {
-    model: oneOf(t.model, REPO_MAP_TENANCY_MODELS, 'unknown'),
+    model: oneOf(t.model, REPO_MAP_TENANCY_MODEL_SET, 'unknown'),
     tenantKey: typeof t.tenantKey === 'string' && t.tenantKey !== '' ? t.tenantKey : null,
     principalFrom: refsOf(t.principalFrom, c),
     roles: Array.isArray(t.roles) ? t.roles.filter((r): r is string => typeof r === 'string') : [],
