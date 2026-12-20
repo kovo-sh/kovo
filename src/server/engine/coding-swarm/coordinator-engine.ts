@@ -319,7 +319,11 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           })
           const { scratchDir, shared } = input.archive
           const exchangesDir = exploreExchangesHostDir(scratchDir)
-          routeLedger.foldServedSpecs({ exchanges: outcome.exchanges, exchangesDir, plane: shared.dir })
+          routeLedger.foldServedSpecs({
+            exchanges: outcome.exchanges,
+            exchangesDir,
+            plane: shared.dir,
+          })
         }
         orchestrator.spillRouteCoverage() // `/kovo-shared/route-coverage.json` after every round fold
         return folded

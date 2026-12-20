@@ -44,6 +44,7 @@ export function mountStrippedShapesOf(
   const mapPrefixes = new Set(mapPaths.flatMap(leadingPrefixesOf))
   const out = new Set<string>()
   for (const key of coveredShapes)
-    for (const suffix of mountSuffixesOf(key, mapPrefixes)) if (mapShapes.has(suffix)) out.add(suffix)
+    for (const suffix of mountSuffixesOf(key, mapPrefixes))
+      if (mapShapes.has(suffix)) out.add(suffix)
   return out
 }

@@ -330,7 +330,9 @@ export class SwarmRouteLedger {
       if (statusBucketOf(ex.status) !== '2xx' || !ex.preview.trimStart().startsWith('{')) continue
       if (this.servedSpecDigests.has(ex.bodyDigest)) continue
       if (ex.archive === undefined || ex.archive.bodyTruncated) {
-        this.counter(`route_ledger.served_json_${ex.archive === undefined ? 'unarchived' : 'truncated'}`)
+        this.counter(
+          `route_ledger.served_json_${ex.archive === undefined ? 'unarchived' : 'truncated'}`,
+        )
         continue
       }
       let body: string
@@ -350,7 +352,15 @@ export class SwarmRouteLedger {
         this.discovered.add(key)
         const { method, pathTemplate, guardChain, paramSlots } = op
         const sourceFile = ex.archive.artifact
-        rows.push({ opKey: `http:${key}`, method, pathTemplate, sourceFile, line: 1, guardChain, paramSlots })
+        rows.push({
+          opKey: `http:${key}`,
+          method,
+          pathTemplate,
+          sourceFile,
+          line: 1,
+          guardChain,
+          paramSlots,
+        })
       }
     }
     if (rows.length === 0) return

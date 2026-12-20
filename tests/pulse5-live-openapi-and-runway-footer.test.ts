@@ -38,7 +38,7 @@ function harness() {
   const ledger = new SwarmRouteLedger({
     target: TARGET,
     counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
-    personas: [{ id: 'owner', authenticated: true }],
+    personas: [{ id: 'owner', authenticated: true, tenant: 't1', role: 'r1' }],
     onAnomaly: () => assert.fail('a served spec route is raw telemetry, never a lead'),
   })
   let seq = 0
@@ -107,7 +107,11 @@ describe('live wire OpenAPI feedback', () => {
     ])
     const rows = readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n')
     assert.equal(rows.length, 3)
-    const del = JSON.parse(rows[1]!) as { method: string; pathTemplate: string; guardChain: string[] }
+    const del = JSON.parse(rows[1]!) as {
+      method: string
+      pathTemplate: string
+      guardChain: string[]
+    }
     assert.deepEqual(
       [del.method, del.pathTemplate, del.guardChain],
       ['DELETE', '/app-context/api/v1/items/{id}', ['bearer']],
@@ -117,7 +121,10 @@ describe('live wire OpenAPI feedback', () => {
     // The same document seen again is folded once; a probe of the mounted path clears it.
     h.fold([h.ex('/openapi.json', 200, OPENAPI3)])
     assert.equal(h.counts.get('route_ledger.served_spec_ops'), 3)
-    assert.equal(readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n').length, 3)
+    assert.equal(
+      readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n').length,
+      3,
+    )
   })
 
   it('a 2xx Swagger 2.x document seeds its basePath-mounted operations', () => {
@@ -164,6 +171,10 @@ describe('renderRootFooterDelta runway', () => {
     assert.equal(same.text, 'left=$4.56 (76%) / 890s', 'an unchanged runway still rides the delta')
     const moved = renderRootFooterDelta(footer('$3.10 (52%) / 600s', 2), same.state)
     assert.equal(moved.text, 'left=$3.10 (52%) / 600s active_children=2')
-    assert.equal(moved.state.prev.has('left'), false, 'left never enters the baseline, so never reads none')
+    assert.equal(
+      moved.state.prev.has('left'),
+      false,
+      'left never enters the baseline, so never reads none',
+    )
   })
 })
