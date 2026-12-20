@@ -37,6 +37,7 @@ const KERNEL = {
   db_row_diff_marker_preexisting: 'flash_suppliable',
   db_row_diff_marker_not_probe_only: 'flash_suppliable',
   db_row_diff_calibration_unsound: 'flash_suppliable',
+  db_row_diff_actor_principal_value: 'flash_suppliable',
 } as const satisfies Record<DbRowDiffRejectCode, NonRefutedRejectClass>
 
 export const DB_ROW_DIFF_REJECT_CODES: OracleRejectCodes = {
