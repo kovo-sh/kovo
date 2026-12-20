@@ -1,7 +1,8 @@
 /**
  * design-jam-brief-gates.mts — structural `/design-jam` gates for any brief whose heading cites a Design-Jam authority
  * (`` `DESIGN-JAM-<ID>: <opt>` ``, `designJamAuthority`). Wired into scripts/check-worker-brief.mjs (`lintWorkerBrief`
- * at dispatch time; the base-repo vacuity check runs only under the CLI's explicit `--repo-root`).
+ * at dispatch time; the base-repo vacuity check runs against `lintDispatchJobs`' `repoRoot` (default: this checkout)
+ * or the CLI's explicit `--repo-root`).
  *
  * The gates check markdown STRUCTURE of the brief (sections, fences, tables, artifact tokens), never the meaning of
  * the design. Each failure carries the exact text the author must add (`replacement`):
@@ -16,13 +17,29 @@
  *                                heading) without a line carrying both "stream" and "justification"
  *   DJ_FLASH_DX_RECEIPT_MISSING  an LLM-facing path token (`LLM_FACING_PATH_MARKERS`) without a `flash-dx-eval`
  *                                baseline/receipt line or a `--skip-flash-dx-eval <justification>` line
- *   DELIVERABLE_VACUOUS_ON_BASE  (`vacuousDeliverableFinding`) `must_not_exist` is empty and every `must_exist` rule
- *                                already holds on the base checkout: the manifest pins nothing the stream ships
+ *   DJ_PRODUCTION_CALLER_MISSING a Deliverable Check `must_exist` `export` / `member` rule on a `src/` file without a
+ *                                paired `production_caller` / `member_caller` rule or a "`<name>`: non-runtime — <why>"
+ *                                justification line (a new seam symbol can otherwise land with zero non-test callers)
+ *   DJ_FP_REDTEAM_MISSING        a lease row touching a `scripts/kernel-manifest.json` file without a
+ *                                `Pre-Code FP Red-Team` / `Adversarial FP Red-Team` heading carrying >= 2 concrete
+ *                                list/table items (clean-twin bypass / seal cases)
+ *   DELIVERABLE_VACUOUS_ON_BASE  (`vacuousDeliverableFinding`) every `must_exist` AND `must_not_exist` rule already
+ *                                holds on the base checkout: the manifest pins nothing the stream ships
+ *
+ * Every brief (jam or not; `leaseBaselineFindings`):
+ *
+ *   LEASE_REGENERATED_BASELINE   a lease row naming a merge-regenerated shared manifest
+ *                                (`MERGE_REGENERATED_SHARED_MANIFESTS`: the bl-heuristic / unwired baselines, the
+ *                                kernel manifest) outside a ratchet/baseline stream: the merge train regenerates them
  */
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { matchesGlob } from 'node:path'
 import {
   designJamAuthority,
-  evaluateDeliverableCheck,
   parseDeliverableCheck,
+  staticRulesHoldOn,
+  type DeliverableManifest,
 } from './cutover-manifest-check.mts'
 
 export const DESIGN_JAM_GATE_CODES = Object.freeze([
@@ -32,7 +49,10 @@ export const DESIGN_JAM_GATE_CODES = Object.freeze([
   'DJ_CALLER_FANOUT_MISSING',
   'DJ_STREAM_CAP_UNJUSTIFIED',
   'DJ_FLASH_DX_RECEIPT_MISSING',
+  'DJ_PRODUCTION_CALLER_MISSING',
+  'DJ_FP_REDTEAM_MISSING',
   'DELIVERABLE_VACUOUS_ON_BASE',
+  'LEASE_REGENERATED_BASELINE',
 ] as const)
 export type DesignJamGateCode = (typeof DESIGN_JAM_GATE_CODES)[number]
 
@@ -271,34 +291,206 @@ export function designJamGateFindings(brief: string): DesignJamGateFinding[] {
           '"--skip-flash-dx-eval: <why no LLM-visible surface changes>"',
       ),
     )
+  out.push(...productionCallerFindings(lines, brief))
+  const kernelLease = leaseTokens(lines).find(touchesKernel)
+  if (kernelLease !== undefined && !fpRedTeamPresent(lines))
+    out.push(
+      finding(
+        'DJ_FP_REDTEAM_MISSING',
+        1,
+        `kernel lease ${kernelLease} without a Pre-Code FP Red-Team section`,
+        'a "## Pre-Code FP Red-Team" (or "## Adversarial FP Red-Team") section listing >= 2 concrete clean-twin ' +
+          'bypass / seal cases (one list item or table row each)',
+      ),
+    )
   return out
 }
 
+/** A `src/` export / member a Deliverable Check `must_exist` declares, with the caller rule that pairs it. */
+type DeclaredSymbol = {
+  readonly label: string
+  readonly name: string
+  readonly paired: (m: DeliverableManifest) => boolean
+}
+
+function declaredSrcSymbols(m: DeliverableManifest): DeclaredSymbol[] {
+  return m.must_exist.flatMap((r): DeclaredSymbol[] => {
+    if (r.kind === 'export' && r.file.startsWith('src/'))
+      return [
+        {
+          label: `export ${r.name} in ${r.file}`,
+          name: r.name,
+          paired: o =>
+            o.must_exist.some(
+              c => c.kind === 'production_caller' && c.file === r.file && c.export === r.name,
+            ),
+        },
+      ]
+    if (r.kind === 'member' && r.file.startsWith('src/'))
+      return [
+        {
+          label: `member ${r.container}.${r.name} in ${r.file}`,
+          name: r.name,
+          paired: o =>
+            o.must_exist.some(
+              c =>
+                c.kind === 'member_caller' &&
+                c.file === r.file &&
+                c.container === r.container &&
+                c.name === r.name,
+            ),
+        },
+      ]
+    return []
+  })
+}
+
+/** A prose line naming `name` (whole token) and carrying "non-runtime" followed by a written reason. */
+function nonRuntimeJustified(lines: readonly BriefLine[], name: string): boolean {
+  return lines.some(
+    l =>
+      !l.fenced &&
+      /\bnon-runtime\b\W+[A-Za-z]{3,}/i.test(l.text) &&
+      l.text.split(/[^\w$]+/).includes(name),
+  )
+}
+
+function productionCallerFindings(
+  lines: readonly BriefLine[],
+  brief: string,
+): DesignJamGateFinding[] {
+  const parsed = parseDeliverableCheck(brief)
+  if (parsed.kind !== 'present') return []
+  return declaredSrcSymbols(parsed.manifest)
+    .filter(s => !s.paired(parsed.manifest) && !nonRuntimeJustified(lines, s.name))
+    .map(s =>
+      finding(
+        'DJ_PRODUCTION_CALLER_MISSING',
+        parsed.line,
+        `${s.label} has no paired production_caller / member_caller rule`,
+        `a must_exist {"kind":"production_caller",...} (export) or {"kind":"member_caller",...} (member) rule for ` +
+          `${s.name}, or a line "\`${s.name}\`: non-runtime — <why no production caller>"`,
+      ),
+    )
+}
+
+const LIST_ITEM = /^\s*(?:[-*+]\s|\d+[.)]\s)/
+const LEASE_TOKEN = /[\w.@~$*/-]+/g
+
+/** Path tokens of the list items / table rows under every `Lease` heading (prose lines never count). */
+function leaseTokens(lines: readonly BriefLine[]): string[] {
+  return lines.flatMap((l, i) =>
+    headingLevel(l) > 0 && /\blease\b/i.test(l.text)
+      ? sectionAfter(lines, i)
+          .filter(r => !r.fenced && LIST_OR_TABLE_ROW.test(r.text))
+          .flatMap(r => (r.text.match(LEASE_TOKEN) ?? []).filter(t => t.includes('/')))
+          .map(t => t.replace(/^\.\//, '').replace(/[.]+$/, ''))
+      : [],
+  )
+}
+
+let kernelFiles: readonly string[] | null = null
+
+/** `scripts/kernel-manifest.json` `files` (generated kernel lane registry), read once; a missing file throws. */
+function kernelManifestFiles(): readonly string[] {
+  kernelFiles ??= (
+    JSON.parse(readFileSync(new URL('../kernel-manifest.json', import.meta.url), 'utf8')) as {
+      files: string[]
+    }
+  ).files
+  return kernelFiles
+}
+
+/** A lease path / directory / glob covering >= 1 kernel-manifest file. */
+function touchesKernel(token: string): boolean {
+  const dir = `${token.replace(/\/+$/, '')}/`
+  return kernelManifestFiles().some(
+    f => f === token || f.startsWith(dir) || (token.includes('*') && matchesGlob(f, token)),
+  )
+}
+
+/** A `Pre-Code FP Red-Team` / `Adversarial FP Red-Team` heading followed by >= 2 concrete list items / table rows. */
+function fpRedTeamPresent(lines: readonly BriefLine[]): boolean {
+  return lines.some((l, i) => {
+    if (headingLevel(l) === 0 || !/\b(?:pre-code|adversarial)\s+FP\s+red[\s-]?team\b/i.test(l.text))
+      return false
+    const section = sectionAfter(lines, i).filter(r => !r.fenced)
+    const tableRows = section.filter(r => r.text.trim().startsWith('|'))
+    const items = [
+      ...section.filter(r => LIST_ITEM.test(r.text)),
+      // A table's first row is its header and the separator row is markup.
+      ...tableRows.slice(1).filter(r => !TABLE_SEPARATOR.test(r.text)),
+    ]
+    return items.filter(r => isConcreteItem(r.text)).length >= 2
+  })
+}
+
+/** A list item / table row carrying words beyond its markup, not a bare placeholder (`TBD`, `TODO`, `N/A`). */
+function isConcreteItem(text: string): boolean {
+  const body = text.replace(LIST_ITEM, '').replace(/[|`*_]/g, ' ').trim()
+  return /[A-Za-z]{3,}/.test(body) && !/^(?:TBD|TODO|N\/?A|None)\b/i.test(body)
+}
+
+const RATCHET_STREAM = /(?:^|-)(?:ratchet|baseline)(?:-|$)/i
+const RATCHET_MARKER = /^\s*(?:ratchet|baseline)\s+stream\s*:\s*\S/i
+
+let regeneratedManifest: ((path: string) => boolean) | null = null
+
+/** `isMergeRegeneratedManifest` (dispatch-lease-rules.mts, the one registry), loaded only when a lease names JSON. */
+function isRegeneratedManifest(path: string): boolean {
+  regeneratedManifest ??= (
+    createRequire(import.meta.url)(
+      './dispatch-lease-rules.mts',
+    ) as typeof import('./dispatch-lease-rules.mts')
+  ).isMergeRegeneratedManifest
+  return regeneratedManifest(path)
+}
+
 /**
- * `DELIVERABLE_VACUOUS_ON_BASE`: a Design-Jam brief whose `## Deliverable Check` has an empty `must_not_exist` and
- * whose every `must_exist` rule already holds on `repoRoot` (the base checkout) pins nothing the stream ships.
- * Null when the brief is not a jam brief or its manifest is absent/invalid (the schema findings own those).
+ * `LEASE_REGENERATED_BASELINE`: lease rows naming a merge-regenerated shared manifest. Exempt: a ratchet/baseline
+ * stream (`stream` slug segment `ratchet` / `baseline`, or a "Ratchet stream: <why>" / "Baseline stream: <why>" line).
  */
-export async function vacuousDeliverableFinding(
+export function leaseBaselineFindings(brief: string, stream: string): DesignJamGateFinding[] {
+  const lines = scanLines(brief)
+  if (RATCHET_STREAM.test(stream) || lines.some(l => !l.fenced && RATCHET_MARKER.test(l.text)))
+    return []
+  const named = leaseTokens(lines).filter(t => t.endsWith('.json') && isRegeneratedManifest(t))
+  return [...new Set(named)].map(path => ({
+    id: 'LEASE_REGENERATED_BASELINE',
+    line: 1,
+    matched: `lease names ${path}`,
+    replacement:
+      `drop ${path} from the lease (the merge train regenerates it on the composed tip), or mark a dedicated ` +
+      'ratchet stream ("Ratchet stream: <why>" / a `-ratchet-` / `-baseline-` stream slug)',
+    rationale:
+      'Merge-regenerated baselines are reconciled by the merge train; a worker lease on one serializes unrelated ' +
+      'lanes and its hand edit is overwritten on landing.',
+  }))
+}
+
+/**
+ * `DELIVERABLE_VACUOUS_ON_BASE`: a Design-Jam brief whose `## Deliverable Check` already passes on `repoRoot` (the
+ * base checkout) as a whole: every `must_exist` AND `must_not_exist` rule holds there, so the manifest pins nothing
+ * the stream ships. Synchronous (the dispatch lint is). `exit_commands` are never run at lint time: a manifest that
+ * carries any is left to them (a behavioral pin the static rules cannot see). Null when the brief is not a jam brief
+ * or its manifest is absent/invalid (the schema findings own those).
+ */
+export function vacuousDeliverableFinding(
   brief: string,
   repoRoot: string,
-): Promise<DesignJamGateFinding | null> {
+): DesignJamGateFinding | null {
   if (designJamAuthority(brief) === null) return null
   const parsed = parseDeliverableCheck(brief)
-  if (parsed.kind !== 'present' || parsed.manifest.must_not_exist.length > 0) return null
-  const staticRules = {
-    must_exist: parsed.manifest.must_exist,
-    must_not_exist: [],
-    exit_commands: [],
-  }
-  const failures = await evaluateDeliverableCheck(staticRules, repoRoot)
-  if (failures.length > 0) return null
+  if (parsed.kind !== 'present' || parsed.manifest.exit_commands.length > 0) return null
+  if (!staticRulesHoldOn(parsed.manifest, repoRoot)) return null
+  const { must_exist, must_not_exist } = parsed.manifest
   return {
     ...finding(
       'DELIVERABLE_VACUOUS_ON_BASE',
       parsed.line,
-      `all ${parsed.manifest.must_exist.length} must_exist rule(s) already pass on ${repoRoot} and must_not_exist is empty`,
-      'a must_exist rule for a file/export/production_caller this stream adds (fails on base), or a must_not_exist rule',
+      `all ${must_exist.length} must_exist and ${must_not_exist.length} must_not_exist rule(s) already pass on ${repoRoot}`,
+      'a must_exist rule for a file/export/production_caller this stream adds, or a must_not_exist rule for a ' +
+        'symbol/file this stream deletes (fails on base)',
     ),
     rationale:
       'A Deliverable Check that already passes on the base checkout cannot tell a finished stream from an empty one.',

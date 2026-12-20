@@ -5,7 +5,8 @@
  *
  *   { "must_exist":     [{ "kind": "file", "path": "..." }, { "kind": "export", "file": "...", "name": "..." },
  *                        { "kind": "member", "file": "...", "container": "SandboxUser", "name": "WebSocket" },
- *                        { "kind": "production_caller", "file": "...", "export": "x", "callerGlob": "src/**\/*.ts" }],
+ *                        { "kind": "production_caller", "file": "...", "export": "x", "callerGlob": "src/**\/*.ts" },
+ *                        { "kind": "member_caller", "file": "...", "container": "Port", "name": "m", "callerGlob": "..." }],
  *     "must_not_exist": [{ "kind": "file", "path": "..." }, { "kind": "member", ... },
  *                        { "kind": "call_signature", "file": "...", "container": "KovoMint" },
  *                        { "kind": "call_pattern", "glob": "src/**\/*.ts", "callee": "kovo.mint" }] }
@@ -14,14 +15,21 @@
  * reads the repo and checks every rule on the TypeScript AST (comments and string literals never match).
  * `production_caller` (brief manifests only, never DAG `requires`): `file` exports `export` AND >= 1 non-test file
  * matching `callerGlob` (default `src/**\/*.ts`) imports it and references it (scripts/lib/deliverable-production-caller.mts).
+ * `member_caller` (brief manifests only): `container` in `file` declares `name` AND >= 1 non-test `callerGlob` file reads
+ * the member through an AST property access (`x.name`, `x?.name`, `x['name']`, `{ name } = x`).
  * Fail closed: a `member` / `call_signature` rule whose anchor (file + container) is gone, or a `call_pattern` glob that
  * matches zero source files, fails as DELIVERABLE_ANCHOR_MISSING — assert a whole-file deletion with `kind: "file"`.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { basename, isAbsolute, join, normalize, sep } from 'node:path'
 import type ts from 'typescript-v6'
-import { findProductionCallers } from './deliverable-production-caller.mts'
+import {
+  exportedNames,
+  findContainer,
+  findProductionCallers,
+} from './deliverable-production-caller.mts'
 import { liveLlmEvalWhy } from './live-llm-eval-fence.mts'
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './pre-enqueue-remote-budget.mts'
 import { assertNever } from './merge-infra-verdict.mts'
@@ -61,12 +69,22 @@ export type ProductionCallerRule = {
   readonly export: string
   readonly callerGlob: string
 }
+/** `callerGlob` is optional in the brief JSON (default `DEFAULT_PRODUCTION_CALLER_GLOB`). */
+export type MemberCallerRule = {
+  readonly kind: 'member_caller'
+  readonly file: string
+  readonly container: string
+  readonly name: string
+  readonly callerGlob: string
+}
 const DEFAULT_PRODUCTION_CALLER_GLOB = 'src/**/*.ts'
 
 /** `must_exist` shapes shared with DAG `requires` (snapshot-evaluable: no repo-wide glob). */
 export type MustExistRule = FileRule | ExportRule | MemberRule
+/** Caller-search `must_exist` shapes (repo-wide `callerGlob` scan: working tree only). */
+export type CallerRule = ProductionCallerRule | MemberCallerRule
 /** `must_exist` shapes a brief's `## Deliverable Check` manifest accepts (working-tree evaluation). */
-export type ManifestMustExistRule = MustExistRule | ProductionCallerRule
+export type ManifestMustExistRule = MustExistRule | CallerRule
 export type MustNotExistRule = FileRule | MemberRule | CallSignatureRule | CallPatternRule
 
 /** What an `exit_commands` rule asserts about the command's stdout (exhaustive: `assertNever`). */
@@ -114,14 +132,20 @@ const RULE_KEYS = {
   call_signature: ['file', 'container'],
   call_pattern: ['glob', 'callee'],
   production_caller: ['file', 'export'],
+  member_caller: ['file', 'container', 'name'],
 } as const
 /** Optional rule keys per kind (absent = no optional keys). */
 const OPTIONAL_RULE_KEYS: Partial<Record<RuleKind, readonly string[]>> = {
   production_caller: ['callerGlob'],
+  member_caller: ['callerGlob'],
 }
 type RuleKind = keyof typeof RULE_KEYS
 const MUST_EXIST_KINDS: readonly RuleKind[] = ['file', 'export', 'member']
-const MANIFEST_MUST_EXIST_KINDS: readonly RuleKind[] = [...MUST_EXIST_KINDS, 'production_caller']
+const MANIFEST_MUST_EXIST_KINDS: readonly RuleKind[] = [
+  ...MUST_EXIST_KINDS,
+  'production_caller',
+  'member_caller',
+]
 const MUST_NOT_EXIST_KINDS: readonly RuleKind[] = [
   'file',
   'member',
@@ -301,22 +325,23 @@ export function parseDeliverableCheck(text: string): DeliverableParse {
   return manifestFromValue(value, line)
 }
 
+/** A caller rule as the brief JSON carries it (`callerGlob` optional; distributes over the union). */
+type WireCallerRule<R> = R extends CallerRule ? Omit<R, 'callerGlob'> & { callerGlob?: string } : never
+
 /** Validate + normalize a parsed manifest JSON value (`line` = the brief line it came from; 0 for --manifest-b64). */
 export function manifestFromValue(value: unknown, line: number): DeliverableParse {
   const errors = validateDeliverableManifest(value)
   if (errors.length) return { kind: 'invalid', line, errors }
   const v = value as {
-    must_exist?: (
-      | MustExistRule
-      | (Omit<ProductionCallerRule, 'callerGlob'> & { callerGlob?: string })
-    )[]
+    must_exist?: (MustExistRule | WireCallerRule<CallerRule>)[]
     must_not_exist?: MustNotExistRule[]
     exit_commands?: Record<string, unknown>[]
   }
-  const mustExist = (v.must_exist ?? []).map((r): ManifestMustExistRule =>
-    r.kind === 'production_caller'
-      ? { ...r, callerGlob: r.callerGlob ?? DEFAULT_PRODUCTION_CALLER_GLOB }
-      : r,
+  const mustExist = (v.must_exist ?? []).map(
+    (r): ManifestMustExistRule =>
+      r.kind === 'production_caller' || r.kind === 'member_caller'
+        ? { ...r, callerGlob: r.callerGlob ?? DEFAULT_PRODUCTION_CALLER_GLOB }
+        : r,
   )
   return {
     kind: 'present',
@@ -632,6 +657,8 @@ export function describeDeliverableRule(rule: ManifestMustExistRule | MustNotExi
       return `call ${rule.callee}(...) in ${rule.glob}`
     case 'production_caller':
       return `production_caller of ${rule.export} (${rule.file}) in ${rule.callerGlob}`
+    case 'member_caller':
+      return `member_caller of ${rule.container}.${rule.name} (${rule.file}) in ${rule.callerGlob}`
   }
 }
 
@@ -650,117 +677,18 @@ function loadAnchor(api: TsApi, snapshot: SourceSnapshot, file: string): Anchor 
     : { kind: 'ok', sf: api.createSourceFile(file, text, api.ScriptTarget.Latest, true) }
 }
 
-function propName(api: TsApi, name: ts.PropertyName | ts.BindingName | undefined): string | null {
-  if (!name) return null
-  if (api.isIdentifier(name) || api.isPrivateIdentifier(name)) return name.text
-  if (
-    api.isStringLiteral(name) ||
-    api.isNumericLiteral(name) ||
-    api.isNoSubstitutionTemplateLiteral(name)
-  )
-    return name.text
-  return null
-}
-
 /** The shared wrapper peel (`scripts/lib/ts-unwrap-expression.mts`), loaded lazily together with `typescript-v6`. */
 type Unwrap = (e: ts.Expression) => ts.Expression
+let tsContext: { readonly api: TsApi; readonly unwrap: Unwrap } | null = null
 
-/** Type-literal members reachable from a type node (literal, intersection, parenthesized). */
-function typeMembers(api: TsApi, t: ts.TypeNode): ts.TypeElement[] {
-  if (api.isTypeLiteralNode(t)) return [...t.members]
-  if (api.isIntersectionTypeNode(t)) return t.types.flatMap(x => typeMembers(api, x))
-  if (api.isParenthesizedTypeNode(t)) return typeMembers(api, t.type)
-  return []
-}
-
-type ContainerMembers = { readonly names: Set<string>; readonly callSignatures: number }
-
-/** Every top-level interface / type alias / class / object-literal const named `container` (merged). */
-function findContainer(
-  api: TsApi,
-  unwrap: Unwrap,
-  sf: ts.SourceFile,
-  container: string,
-): ContainerMembers | null {
-  let found = false
-  const names = new Set<string>()
-  let callSignatures = 0
-  const addTypeElements = (els: readonly ts.TypeElement[]): void => {
-    for (const el of els) {
-      if (api.isCallSignatureDeclaration(el)) callSignatures += 1
-      const n = propName(api, el.name)
-      if (n !== null) names.add(n)
-    }
+/** `typescript-v6` + the wrapper peel, loaded once on first use and synchronously (`lintDispatchJobs` is sync). */
+function loadTs(): { readonly api: TsApi; readonly unwrap: Unwrap } {
+  if (tsContext === null) {
+    const require = createRequire(import.meta.url)
+    const peel = require('./ts-unwrap-expression.mts') as typeof import('./ts-unwrap-expression.mts')
+    tsContext = { api: require('typescript-v6') as TsApi, unwrap: peel.unwrapExpression }
   }
-  const visit = (node: ts.Node): void => {
-    if (api.isInterfaceDeclaration(node) && node.name.text === container) {
-      found = true
-      addTypeElements(node.members)
-    } else if (api.isTypeAliasDeclaration(node) && node.name.text === container) {
-      found = true
-      addTypeElements(typeMembers(api, node.type))
-    } else if (api.isClassDeclaration(node) && node.name?.text === container) {
-      found = true
-      for (const m of node.members) {
-        const n = propName(api, m.name)
-        if (n !== null) names.add(n)
-      }
-    } else if (
-      api.isVariableDeclaration(node) &&
-      api.isIdentifier(node.name) &&
-      node.name.text === container
-    ) {
-      const init = node.initializer && unwrap(node.initializer)
-      if (init && api.isObjectLiteralExpression(init)) {
-        found = true
-        for (const p of init.properties) {
-          const n = propName(api, p.name)
-          if (n !== null) names.add(n)
-        }
-      }
-    }
-    api.forEachChild(node, visit)
-  }
-  visit(sf)
-  return found ? { names, callSignatures } : null
-}
-
-function hasModifier(api: TsApi, node: ts.Node, kind: ts.SyntaxKind): boolean {
-  return api.canHaveModifiers(node) && (api.getModifiers(node) ?? []).some(m => m.kind === kind)
-}
-
-function exportedNames(api: TsApi, sf: ts.SourceFile): Set<string> {
-  const out = new Set<string>()
-  for (const st of sf.statements) {
-    if (api.isExportDeclaration(st)) {
-      if (st.exportClause && api.isNamedExports(st.exportClause))
-        for (const el of st.exportClause.elements) out.add(el.name.text)
-      else if (st.exportClause && api.isNamespaceExport(st.exportClause))
-        out.add(st.exportClause.name.text)
-      continue
-    }
-    if (api.isExportAssignment(st)) {
-      out.add('default')
-      continue
-    }
-    if (!hasModifier(api, st, api.SyntaxKind.ExportKeyword)) continue
-    if (hasModifier(api, st, api.SyntaxKind.DefaultKeyword)) out.add('default')
-    if (api.isVariableStatement(st)) {
-      for (const d of st.declarationList.declarations)
-        if (api.isIdentifier(d.name)) out.add(d.name.text)
-    } else if (
-      api.isFunctionDeclaration(st) ||
-      api.isClassDeclaration(st) ||
-      api.isInterfaceDeclaration(st) ||
-      api.isTypeAliasDeclaration(st) ||
-      api.isEnumDeclaration(st) ||
-      api.isModuleDeclaration(st)
-    ) {
-      const n = st.name && propName(api, st.name)
-      if (n) out.add(n)
-    }
-  }
-  return out
+  return tsContext
 }
 
 /** Dotted callee path (`a.b.c`, `a?.b`, `a['b']`), or null for computed / non-path callees. */
@@ -819,8 +747,7 @@ export async function findCallPatternSites(
   rule: CallPatternRule,
   repo: string,
 ): Promise<readonly CallSite[] | null> {
-  const api = (await import('typescript-v6')).default
-  const { unwrapExpression: unwrap } = await import('./ts-unwrap-expression.mts')
+  const { api, unwrap } = loadTs()
   return callPatternSites(api, unwrap, repo, rule)
 }
 
@@ -846,23 +773,37 @@ function evalCallPattern(
     : null
 }
 
-/** `file` exports `export` and >= 1 non-test `callerGlob` file imports + references it; else DELIVERABLE_MISSING. */
-function evalProductionCaller(
+function isCallerRule(rule: ManifestMustExistRule): rule is CallerRule {
+  return rule.kind === 'production_caller' || rule.kind === 'member_caller'
+}
+
+/** Why a caller rule's declaration (`file` exports `export` / `container` declares `name`) is absent, or null. */
+function callerDeclarationProblem(
+  api: TsApi,
+  unwrap: Unwrap,
+  sf: ts.SourceFile,
+  rule: CallerRule,
+): string | null {
+  if (rule.kind === 'production_caller')
+    return exportedNames(api, sf).has(rule.export) ? null : `${rule.file} does not export ${rule.export}`
+  const c = findContainer(api, unwrap, sf, rule.container)
+  if (!c) return `container ${rule.container} not found in ${rule.file}`
+  return c.names.has(rule.name) ? null : `${rule.container}.${rule.name} not declared in ${rule.file}`
+}
+
+/** The rule's declaration holds and >= 1 non-test `callerGlob` file references it; else DELIVERABLE_MISSING. */
+function evalCallerRule(
   api: TsApi,
   unwrap: Unwrap,
   repo: string,
   snapshot: SourceSnapshot,
-  rule: ProductionCallerRule,
+  rule: CallerRule,
 ): DeliverableFailure | null {
-  const missing = (detail: string): DeliverableFailure => ({
-    code: 'DELIVERABLE_MISSING',
-    rule: describeDeliverableRule(rule),
-    detail,
-  })
+  const missing = (detail: string) => failure('DELIVERABLE_MISSING', rule, detail)
   const anchor = loadAnchor(api, snapshot, rule.file)
   if (anchor.kind === 'missing') return missing(anchor.why)
-  if (!exportedNames(api, anchor.sf).has(rule.export))
-    return missing(`${rule.file} does not export ${rule.export}`)
+  const undeclared = callerDeclarationProblem(api, unwrap, anchor.sf, rule)
+  if (undeclared !== null) return missing(undeclared)
   const found = findProductionCallers(api, unwrap, repo, rule)
   if (found.kind === 'no-files')
     return missing(`callerGlob ${rule.callerGlob} matched 0 non-test source files`)
@@ -870,18 +811,22 @@ function evalProductionCaller(
   const tests = found.testOnlyCallers.length
     ? `; only test callers: ${found.testOnlyCallers.join(', ')}`
     : ''
+  const what =
+    rule.kind === 'production_caller'
+      ? `import and reference ${rule.export} from ${rule.file}`
+      : `read member ${rule.container}.${rule.name} (${rule.file}) through a property access`
   return missing(
-    `no production caller: 0 of ${found.scanned} non-test ${rule.callerGlob} files import and reference ` +
-      `${rule.export} from ${rule.file}${tests} — wire a live caller in production code`,
+    `no production caller: 0 of ${found.scanned} non-test ${rule.callerGlob} files ${what}${tests} — ` +
+      'wire a live caller in production code',
   )
 }
 
-function failureSink(failures: DeliverableFailure[]) {
-  return (
-    code: DeliverableFailureCode,
-    rule: ManifestMustExistRule | MustNotExistRule,
-    detail: string,
-  ) => void failures.push({ code, rule: describeDeliverableRule(rule), detail })
+function failure(
+  code: DeliverableFailureCode,
+  rule: ManifestMustExistRule | MustNotExistRule,
+  detail: string,
+): DeliverableFailure {
+  return { code, rule: describeDeliverableRule(rule), detail }
 }
 
 /** `must_exist` failures (`DELIVERABLE_MISSING`) of `rules` read from `snapshot` (TypeScript AST). */
@@ -892,27 +837,79 @@ function mustExistFailures(
   snapshot: SourceSnapshot,
 ): DeliverableFailure[] {
   const failures: DeliverableFailure[] = []
-  const fail = failureSink(failures)
+  const fail = (rule: MustExistRule, detail: string) =>
+    void failures.push(failure('DELIVERABLE_MISSING', rule, detail))
   for (const rule of rules) {
     if (rule.kind === 'file') {
-      if (!snapshot.hasFile(rule.path)) fail('DELIVERABLE_MISSING', rule, 'file not found')
+      if (!snapshot.hasFile(rule.path)) fail(rule, 'file not found')
       continue
     }
     const anchor = loadAnchor(api, snapshot, rule.file)
     if (anchor.kind === 'missing') {
-      fail('DELIVERABLE_MISSING', rule, anchor.why)
+      fail(rule, anchor.why)
       continue
     }
     if (rule.kind === 'export') {
-      if (!exportedNames(api, anchor.sf).has(rule.name))
-        fail('DELIVERABLE_MISSING', rule, 'no such export')
+      if (!exportedNames(api, anchor.sf).has(rule.name)) fail(rule, 'no such export')
       continue
     }
     const c = findContainer(api, unwrap, anchor.sf, rule.container)
-    if (!c) fail('DELIVERABLE_MISSING', rule, `container ${rule.container} not found`)
-    else if (!c.names.has(rule.name)) fail('DELIVERABLE_MISSING', rule, 'member not declared')
+    if (!c) fail(rule, `container ${rule.container} not found`)
+    else if (!c.names.has(rule.name)) fail(rule, 'member not declared')
   }
   return failures
+}
+
+/** One `must_not_exist` rule's failure on the working tree `repo`, or null when the rule holds. */
+function mustNotExistFailure(
+  api: TsApi,
+  unwrap: Unwrap,
+  repo: string,
+  snapshot: SourceSnapshot,
+  rule: MustNotExistRule,
+): DeliverableFailure | null {
+  if (rule.kind === 'file')
+    return existsSync(join(repo, rule.path))
+      ? failure('DELIVERABLE_NOT_DELETED', rule, 'path still exists')
+      : null
+  if (rule.kind === 'call_pattern') return evalCallPattern(api, unwrap, repo, rule)
+  const anchor = loadAnchor(api, snapshot, rule.file)
+  if (anchor.kind === 'missing')
+    return failure(
+      'DELIVERABLE_ANCHOR_MISSING',
+      rule,
+      `${anchor.why} (assert whole-file deletion with kind "file")`,
+    )
+  const c = findContainer(api, unwrap, anchor.sf, rule.container)
+  if (!c) return failure('DELIVERABLE_ANCHOR_MISSING', rule, `container ${rule.container} not found`)
+  if (rule.kind === 'member' && c.names.has(rule.name))
+    return failure('DELIVERABLE_NOT_DELETED', rule, 'member declared')
+  if (rule.kind === 'call_signature' && c.callSignatures > 0)
+    return failure('DELIVERABLE_NOT_DELETED', rule, `${c.callSignatures} call signature(s) declared`)
+  return null
+}
+
+/**
+ * Every `must_exist` / `must_not_exist` failure on the working tree `repo`, lazily and cheapest first: snapshot rules,
+ * caller-search rules (repo-wide glob scans), then `must_not_exist` rules. `exit_commands` are never run here.
+ */
+function* staticRuleFailures(
+  api: TsApi,
+  unwrap: Unwrap,
+  manifest: DeliverableManifest,
+  repo: string,
+): Generator<DeliverableFailure> {
+  const snapshot = workingTreeSnapshot(repo)
+  for (const rule of manifest.must_exist)
+    if (!isCallerRule(rule)) yield* mustExistFailures(api, unwrap, [rule], snapshot)
+  for (const rule of manifest.must_exist) {
+    const f = isCallerRule(rule) ? evalCallerRule(api, unwrap, repo, snapshot, rule) : null
+    if (f) yield f
+  }
+  for (const rule of manifest.must_not_exist) {
+    const f = mustNotExistFailure(api, unwrap, repo, snapshot, rule)
+    if (f) yield f
+  }
 }
 
 /** Evaluate `must_exist`-shaped rules against any snapshot (e.g. a git commit); empty = every rule holds. */
@@ -920,9 +917,18 @@ export async function evaluateMustExist(
   rules: readonly MustExistRule[],
   snapshot: SourceSnapshot,
 ): Promise<DeliverableFailure[]> {
-  const api = (await import('typescript-v6')).default
-  const { unwrapExpression: unwrap } = await import('./ts-unwrap-expression.mts')
+  const { api, unwrap } = loadTs()
   return mustExistFailures(api, unwrap, rules, snapshot)
+}
+
+/**
+ * True when every `must_exist` / `must_not_exist` rule of `manifest` already holds on the checkout `repo`
+ * (synchronous; stops at the first failing rule; `exit_commands` are not run). The dispatch-time brief lint's
+ * `DELIVERABLE_VACUOUS_ON_BASE` check (scripts/lib/design-jam-brief-gates.mts).
+ */
+export function staticRulesHoldOn(manifest: DeliverableManifest, repo: string): boolean {
+  const { api, unwrap } = loadTs()
+  return staticRuleFailures(api, unwrap, manifest, repo).next().done === true
 }
 
 /** Evaluate every rule against `repo`; returns the failures (empty = deliverables met). */
@@ -931,50 +937,8 @@ export async function evaluateDeliverableCheck(
   repo: string,
   runCommand: ExitCommandRunner = localCommandRunner,
 ): Promise<DeliverableFailure[]> {
-  const api = (await import('typescript-v6')).default
-  const { unwrapExpression: unwrap } = await import('./ts-unwrap-expression.mts')
-  const snapshot = workingTreeSnapshot(repo)
-  const shared = manifest.must_exist.filter(
-    (r): r is MustExistRule => r.kind !== 'production_caller',
-  )
-  const failures = mustExistFailures(api, unwrap, shared, snapshot)
-  const fail = failureSink(failures)
-  for (const rule of manifest.must_exist) {
-    if (rule.kind !== 'production_caller') continue
-    const f = evalProductionCaller(api, unwrap, repo, snapshot, rule)
-    if (f) failures.push(f)
-  }
-
-  for (const rule of manifest.must_not_exist) {
-    if (rule.kind === 'file') {
-      if (existsSync(join(repo, rule.path)))
-        fail('DELIVERABLE_NOT_DELETED', rule, 'path still exists')
-      continue
-    }
-    if (rule.kind === 'call_pattern') {
-      const f = evalCallPattern(api, unwrap, repo, rule)
-      if (f) failures.push(f)
-      continue
-    }
-    const anchor = loadAnchor(api, snapshot, rule.file)
-    if (anchor.kind === 'missing') {
-      fail(
-        'DELIVERABLE_ANCHOR_MISSING',
-        rule,
-        `${anchor.why} (assert whole-file deletion with kind "file")`,
-      )
-      continue
-    }
-    const c = findContainer(api, unwrap, anchor.sf, rule.container)
-    if (!c) {
-      fail('DELIVERABLE_ANCHOR_MISSING', rule, `container ${rule.container} not found`)
-      continue
-    }
-    if (rule.kind === 'member' && c.names.has(rule.name))
-      fail('DELIVERABLE_NOT_DELETED', rule, 'member declared')
-    if (rule.kind === 'call_signature' && c.callSignatures > 0)
-      fail('DELIVERABLE_NOT_DELETED', rule, `${c.callSignatures} call signature(s) declared`)
-  }
+  const { api, unwrap } = loadTs()
+  const failures = [...staticRuleFailures(api, unwrap, manifest, repo)]
   for (const rule of manifest.exit_commands) {
     const f = runCommand(rule, repo)
     if (f) failures.push(f)

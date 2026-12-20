@@ -3,24 +3,32 @@
  * carries the full `/design-jam` packet (scripts/lib/design-jam-brief-gates.mts, wired into
  * scripts/check-worker-brief.mjs). Each incomplete brief fails with exactly its own code; the compliant brief passes,
  * and the real CLI applies DELIVERABLE_VACUOUS_ON_BASE against an explicit `--repo-root` checkout.
+ * DJ-PROCESS-V2 S1 pins: the `member_caller` rule, DJ_PRODUCTION_CALLER_MISSING, the whole-manifest vacuity check
+ * inside `lintDispatchJobs` (non-empty `must_not_exist`), DJ_FP_REDTEAM_MISSING on kernel leases, and
+ * LEASE_REGENERATED_BASELINE on worker leases naming a merge-regenerated baseline.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import {
+  evaluateDeliverableCheck,
+  parseDeliverableCheck,
+} from '../scripts/lib/cutover-manifest-check.mts'
+
 type Finding = { id: string }
 const { lintDispatchJobs, lintWorkerBrief } = (await import(
   new URL('../scripts/check-worker-brief.mjs', import.meta.url).href
 )) as {
-  lintWorkerBrief(text: string): { ok: boolean; findings: Finding[] }
+  lintWorkerBrief(text: string, o?: { stream?: string }): { ok: boolean; findings: Finding[] }
   lintDispatchJobs(
     jobs: Array<{ stream: string; promptFile: string }>,
-    o: { allowAll: boolean; readFile: (p: string) => string },
-  ): { ok: boolean; jobs: Array<{ status: string }> }
+    o: { allowAll?: boolean; readFile: (p: string) => string; repoRoot?: string },
+  ): { ok: boolean; jobs: Array<{ status: string; findings?: Finding[] }> }
 }
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -47,16 +55,14 @@ const FANOUT = [
   '| --- | --- | --- |',
   '| run | `src/app/run.ts` | s1 |',
 ].join('\n')
-const DELIVERABLE = [
-  '## Deliverable Check',
-  '',
-  '```json',
-  JSON.stringify({ must_exist: [{ kind: 'file', path: 'src/widget-new.ts' }] }),
-  '```',
-].join('\n')
+const deliverable = (manifest: unknown) =>
+  ['## Deliverable Check', '', '```json', JSON.stringify(manifest), '```'].join('\n')
+const DELIVERABLE = deliverable({ must_exist: [{ kind: 'file', path: 'src/widget-new.ts' }] })
 
 type Part = 'gate0' | 'iface' | 'fanout'
-function brief(o: { drop?: Part; gate0?: string; extra?: string } = {}): string {
+function brief(
+  o: { drop?: Part; gate0?: string; extra?: string; manifest?: unknown } = {},
+): string {
   const parts = [
     '# Stream: feat-widget (`DESIGN-JAM-WIDGET: a`)',
     '## Goal\nship the widget',
@@ -64,7 +70,7 @@ function brief(o: { drop?: Part; gate0?: string; extra?: string } = {}): string 
     o.drop === 'iface' ? '' : IFACE,
     o.drop === 'fanout' ? '' : FANOUT,
     o.extra ?? '',
-    DELIVERABLE,
+    o.manifest === undefined ? DELIVERABLE : deliverable(o.manifest),
   ]
   return `${parts.filter(Boolean).join('\n\n')}\n`
 }
@@ -171,5 +177,187 @@ describe('check-worker-brief CLI (real process): DELIVERABLE_VACUOUS_ON_BASE', (
     const r = cli(brief(), base)
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stdout, /OK /)
+  })
+})
+
+function writeTree(files: Record<string, string>): string {
+  const dir = tmp()
+  for (const [rel, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true })
+    writeFileSync(join(dir, rel), body)
+  }
+  return dir
+}
+
+describe('Deliverable Check member_caller rule (TypeScript AST member access)', () => {
+  const tree = () =>
+    writeTree({
+      'src/port.ts':
+        'export interface Port {\n  mint(): number\n  other(): void\n  zap: number\n}\n' +
+        'export const selfUse = (p: Port) => p.other()\n',
+      'src/use.ts':
+        "import type { Port } from './port.ts'\nexport const run = (p: Port) => p.mint()\n" +
+        'export const write = (p: Port) => {\n  p.zap = 1\n}\n',
+      'tests/port.test.ts': "import type { Port } from '../src/port.ts'\nexport const t = (p: Port) => p.other()\n",
+    })
+  const rule = (name: string, extra: Record<string, unknown> = {}) => ({
+    kind: 'member_caller',
+    file: 'src/port.ts',
+    container: 'Port',
+    name,
+    ...extra,
+  })
+  async function evalRules(dir: string, rules: unknown[]) {
+    const parsed = parseDeliverableCheck(deliverable({ must_exist: rules }))
+    assert.equal(parsed.kind, 'present', JSON.stringify(parsed))
+    if (parsed.kind !== 'present') throw new Error('unreachable')
+    return evaluateDeliverableCheck(parsed.manifest, dir)
+  }
+
+  it('passes a declared member read from a non-test file (default callerGlob src/**/*.ts)', async () => {
+    assert.deepEqual(await evalRules(tree(), [rule('mint')]), [])
+  })
+
+  it('fails a member read only by tests / the declaring file, written only, or undeclared', async () => {
+    const dir = tree()
+    const [other] = await evalRules(dir, [rule('other')])
+    assert.equal(other?.code, 'DELIVERABLE_MISSING')
+    assert.match(other!.detail, /no production caller: 0 of 1 non-test src\/\*\*\/\*\.ts files read member Port\.other/)
+    const failures = await evalRules(dir, [rule('zap'), rule('gone')])
+    assert.match(failures[0]!.detail, /no production caller/, 'an assignment target is a write, not a caller')
+    assert.match(failures[1]!.detail, /Port\.gone not declared in src\/port\.ts/)
+    const wide = await evalRules(dir, [rule('other', { callerGlob: '{src,tests}/**/*.ts' })])
+    assert.match(wide[0]!.detail, /only test callers: tests\/port\.test\.ts:2/, 'a widened glob never admits tests')
+  })
+
+  it('validates the schema: exact keys, identifier names, callerGlob optional', () => {
+    const bad = parseDeliverableCheck(deliverable({ must_exist: [rule('mint', { export: 'x' })] }))
+    assert.equal(bad.kind, 'invalid')
+    const badName = parseDeliverableCheck(deliverable({ must_exist: [rule('a-b')] }))
+    assert.equal(badName.kind, 'invalid')
+    const ok = parseDeliverableCheck(deliverable({ must_exist: [rule('mint')] }))
+    assert.equal(ok.kind === 'present' && ok.manifest.must_exist[0]?.kind, 'member_caller')
+    assert.deepEqual(ok.kind === 'present' && ok.manifest.must_exist[0], {
+      ...rule('mint'),
+      callerGlob: 'src/**/*.ts',
+    })
+  })
+})
+
+describe('DJ_PRODUCTION_CALLER_MISSING', () => {
+  const exp = { kind: 'export', file: 'src/widget.ts', name: 'mintWidget' }
+  const mem = { kind: 'member', file: 'src/port.ts', container: 'Port', name: 'mint' }
+  const jam = (rules: unknown[], extra = '') => codes(brief({ manifest: { must_exist: rules }, extra }))
+
+  it('rejects a src/ export or member without a paired caller rule', () => {
+    assert.deepEqual(jam([exp]), ['DJ_PRODUCTION_CALLER_MISSING'])
+    assert.deepEqual(jam([mem]), ['DJ_PRODUCTION_CALLER_MISSING'])
+    const wrongPair = { kind: 'member_caller', file: 'src/port.ts', container: 'Port', name: 'other' }
+    assert.deepEqual(jam([mem, wrongPair]), ['DJ_PRODUCTION_CALLER_MISSING'])
+  })
+
+  it('accepts a paired production_caller / member_caller rule or a non-runtime justification', () => {
+    assert.deepEqual(jam([exp, { kind: 'production_caller', file: exp.file, export: exp.name }]), [])
+    assert.deepEqual(jam([mem, { ...mem, kind: 'member_caller' }]), [])
+    assert.deepEqual(jam([exp], '`mintWidget`: non-runtime — type-only export read by declaration emit'), [])
+    assert.deepEqual(jam([exp], '`otherSymbol`: non-runtime — unrelated'), ['DJ_PRODUCTION_CALLER_MISSING'])
+    assert.deepEqual(jam([exp], '`mintWidget`: non-runtime'), ['DJ_PRODUCTION_CALLER_MISSING'])
+    assert.deepEqual(jam([{ ...exp, file: 'scripts/lib/widget.mts' }]), [], 'non-src exports are out of scope')
+  })
+})
+
+describe('DELIVERABLE_VACUOUS_ON_BASE inside lintDispatchJobs (whole manifest)', () => {
+  const base = writeTree({ 'src/widget-old.ts': 'export const x = 1\n' })
+  const dispatch = (manifest: unknown, repoRoot?: string) => {
+    const r = lintDispatchJobs([{ stream: 'feat-widget', promptFile: 'b.md' }], {
+      readFile: () => brief({ manifest }),
+      ...(repoRoot === undefined ? {} : { repoRoot }),
+    })
+    return { ok: r.ok, ids: (r.jobs[0]?.findings ?? []).map(f => f.id) }
+  }
+  const old = { kind: 'file', path: 'src/widget-old.ts' }
+
+  it('fails a manifest whose must_exist AND non-empty must_not_exist already hold on base', () => {
+    const r = dispatch({ must_exist: [old], must_not_exist: [{ kind: 'file', path: 'src/gone.ts' }] }, base)
+    assert.deepEqual(r, { ok: false, ids: ['DELIVERABLE_VACUOUS_ON_BASE'] })
+  })
+
+  it('passes when any rule fails on base, or exit_commands carry the pin', () => {
+    const del = dispatch({ must_exist: [old], must_not_exist: [old] }, base)
+    assert.deepEqual(del, { ok: true, ids: [] }, 'deleting a base file is a real pin')
+    const add = dispatch({ must_exist: [{ kind: 'file', path: 'src/widget-new.ts' }] }, base)
+    assert.deepEqual(add, { ok: true, ids: [] })
+    const cmd = { id: 'pin', cmd: ['node', '--test', 'tests/widget.test.ts'] }
+    assert.deepEqual(dispatch({ must_exist: [old], exit_commands: [cmd] }, base), { ok: true, ids: [] })
+  })
+
+  it('defaults repoRoot to this checkout', () => {
+    const vacuous = { must_exist: [{ kind: 'file', path: 'scripts/check-worker-brief.mjs' }] }
+    assert.deepEqual(dispatch(vacuous).ids, ['DELIVERABLE_VACUOUS_ON_BASE'])
+    assert.deepEqual(dispatch(undefined), { ok: true, ids: [] })
+  })
+})
+
+describe('DJ_FP_REDTEAM_MISSING on kernel-manifest leases', () => {
+  const kernel = (
+    JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8')) as { files: string[] }
+  ).files[0]!
+  const lease = (path: string) => `## File Lease\n- \`${path}\`\n- \`tests/widget.test.ts\``
+  const redTeam = (...items: string[]) => `## Pre-Code FP Red-Team\n${items.map(i => `- ${i}`).join('\n')}`
+  const TWO = [
+    'clean twin with an owner-scoped filter on the same route seals the verdict: expect no finding',
+    'principal_b canary echoed only in an error body must not bypass the identity seal',
+  ]
+
+  it('rejects a kernel lease (path or glob) without a red-team section of >= 2 concrete items', () => {
+    assert.deepEqual(codes(brief({ extra: lease(kernel) })), ['DJ_FP_REDTEAM_MISSING'])
+    const glob = `${kernel.split('/').slice(0, -1).join('/')}/**`
+    assert.deepEqual(codes(brief({ extra: lease(glob) })), ['DJ_FP_REDTEAM_MISSING'])
+    const one = `${lease(kernel)}\n\n${redTeam(TWO[0]!)}`
+    assert.deepEqual(codes(brief({ extra: one })), ['DJ_FP_REDTEAM_MISSING'])
+    const placeholders = `${lease(kernel)}\n\n${redTeam('TBD', 'TODO')}`
+    assert.deepEqual(codes(brief({ extra: placeholders })), ['DJ_FP_REDTEAM_MISSING'])
+  })
+
+  it('accepts >= 2 concrete items (list or table); non-kernel leases and prose mentions need none', () => {
+    assert.deepEqual(codes(brief({ extra: `${lease(kernel)}\n\n${redTeam(...TWO)}` })), [])
+    const table = [
+      '## Adversarial FP Red-Team',
+      '| case | expected |',
+      '| --- | --- |',
+      `| ${TWO[0]} | no finding |`,
+      `| ${TWO[1]} | no finding |`,
+    ].join('\n')
+    assert.deepEqual(codes(brief({ extra: `${lease(kernel)}\n\n${table}` })), [])
+    assert.deepEqual(codes(brief({ extra: lease('scripts/lib/widget.mts') })), [])
+    assert.deepEqual(codes(brief({ extra: `## Context\nreads \`${kernel}\` only` })), [])
+  })
+})
+
+describe('LEASE_REGENERATED_BASELINE on worker leases', () => {
+  const plain = (lease: string, extra = '') =>
+    `# Stream: bl-burndown\n\n## Goal\nshrink it\n\n## File Lease\n- \`src/app/a.ts\`\n- \`${lease}\`\n${extra}`
+  const ids = (text: string, stream = '') => lintWorkerBrief(text, { stream }).findings.map(f => f.id)
+
+  it('rejects either merge-regenerated baseline in a lease, unwaivably at dispatch', () => {
+    assert.deepEqual(ids(plain('scripts/unwired-baseline.json')), ['LEASE_REGENERATED_BASELINE'])
+    assert.deepEqual(ids(plain('scripts/bl-heuristic-baseline.json')), ['LEASE_REGENERATED_BASELINE'])
+    const r = lintDispatchJobs([{ stream: 'bl-burndown', promptFile: 'b.md' }], {
+      allowAll: true,
+      readFile: () => plain('./scripts/unwired-baseline.json'),
+    })
+    assert.equal(r.jobs[0]?.status, 'fail')
+  })
+
+  it('admits an explicit ratchet/baseline stream and prose mentions outside the lease', () => {
+    assert.deepEqual(ids(plain('scripts/unwired-baseline.json'), 'unwired-baseline-ratchet'), [])
+    const marked = plain('scripts/unwired-baseline.json', '\nRatchet stream: daily shrink of the unwired baseline\n')
+    assert.deepEqual(ids(marked), [])
+    const r = lintDispatchJobs([{ stream: 'bl-baseline-regen', promptFile: 'b.md' }], {
+      readFile: () => plain('scripts/bl-heuristic-baseline.json'),
+    })
+    assert.equal(r.jobs[0]?.status, 'pass')
+    const prose = plain('src/app/b.ts', '\n## Notes\nDo NOT edit `scripts/bl-heuristic-baseline.json`.\n')
+    assert.deepEqual(ids(prose), [])
   })
 })
