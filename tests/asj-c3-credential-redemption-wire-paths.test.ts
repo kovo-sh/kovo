@@ -144,7 +144,10 @@ describe('ASJ-C3 credential_redemption wire-derived leaf paths (pure)', () => {
   it('pin cr_secret_leaf_repeated_json_key: a JSON redemption with a repeated key yields no candidate', () => {
     const body = `{"client_secret":"${LEAKED}","client_secret":"${OWN}"}`
     const r = invariant(ITEMS, body)
-    assert.equal(r.kind === 'refused' && `${r.param}:${r.refusal}`, 'secretLeafPath:no_wire_candidate')
+    assert.equal(
+      r.kind === 'refused' && `${r.param}:${r.refusal}`,
+      'secretLeafPath:no_wire_candidate',
+    )
   })
 
   it('pin cr_credential_leaf_ambiguous: two minted leaves the probe presents refuse (never the first)', () => {

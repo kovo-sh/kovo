@@ -113,7 +113,11 @@ function redemptionPathCandidates(
 /** Resolve both leaf paths (module doc): a declared param as-is, else the ONE wire candidate. */
 export function redemptionLeafPathsOf(arms: RedemptionPathArms): RedemptionLeafPaths {
   const candidates = redemptionPathCandidates(arms)
-  const secret = resolvePath('secretLeafPath', arms.declaredSecretLeafPath, candidates.secretLeafPath)
+  const secret = resolvePath(
+    'secretLeafPath',
+    arms.declaredSecretLeafPath,
+    candidates.secretLeafPath,
+  )
   if (secret.kind === 'refused') return secret
   const credential = resolvePath(
     'credentialPath',
