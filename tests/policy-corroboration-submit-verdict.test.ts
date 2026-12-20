@@ -6,7 +6,10 @@
  * an unknown value and the self-contradicting `EXPLICIT_RESTRICTION_VIOLATED` + `checked_and_held` pair reject the call.
  */
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   decodeSubmitVerdict,
@@ -159,7 +162,7 @@ test('prompt/tool parity: both state the same symmetric pillar (b) standard', ()
       'cite BOTH the unguarded handler AND the guarding/filtering sibling or shared policy',
       'When production code on the executed branch explicitly checks a platform-global / cross-tenant authority flag that this actor holds (and the check is not bypassed or misapplied), the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED — no per-record grant (share token, visibility check, or self-scoping) is required',
       'a filter on an unrelated entity never proves inconsistency',
-      'the else (non-admin) branch of an if (actor.isGlobalAdmin) check on this handler is NOT a contradicting sibling',
+      "the else (non-admin) branch of this handler's own platform-global admin flag check is NOT a contradicting sibling",
       'platformGlobalAuthority',
       'checked_and_held',
     ]) {
@@ -169,5 +172,32 @@ test('prompt/tool parity: both state the same symmetric pillar (b) standard', ()
           : phrase
       assert.ok(text.includes(p), `${name} must state: ${p}`)
     }
+  }
+})
+
+test('R4: neither verdict-standard text quotes an identifier or member expression from a fixture app', () => {
+  // Production prompts state the rule generically; a fixture's receiver, field or flag name in them tunes every
+  // attorney call to that benchmark app (post-merge finding pmr-19afee804231).
+  const root = fileURLToPath(new URL('./fixtures/c111-open-by-design/apps/', import.meta.url))
+  const compound = /\b[A-Za-z][a-z0-9]+(?:[A-Z][a-z0-9]*)+\b/g
+  const member = /\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\b/g
+  const fixtureCompound = new Set<string>()
+  const fixtureMember = new Set<string>()
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || entry.name.endsWith('.md')) continue
+    const src = readFileSync(join(entry.parentPath, entry.name), 'utf8')
+    for (const [m] of src.matchAll(compound)) fixtureCompound.add(m.toLowerCase())
+    for (const [m] of src.matchAll(member)) fixtureMember.add(m)
+  }
+  assert.ok(fixtureCompound.size > 0 && fixtureMember.size > 0, 'fixture apps must be readable')
+  for (const [name, text] of [
+    ['system prompt', defenseAttorneySystemPromptOf({ kind: 'offline' })],
+    ['tool description', submitVerdictTool(OFFERED).description],
+  ] as const) {
+    const leakedCompound = [...text.matchAll(compound)]
+      .map(([m]) => m)
+      .filter(m => fixtureCompound.has(m.toLowerCase()))
+    const leakedMember = [...text.matchAll(member)].map(([m]) => m).filter(m => fixtureMember.has(m))
+    assert.deepEqual([...leakedCompound, ...leakedMember], [], `${name} quotes fixture-app identifiers`)
   }
 })

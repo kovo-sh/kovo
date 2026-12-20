@@ -98,8 +98,8 @@ tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires p
       policy/scope/middleware governing that resource, denies (401/403/404) OR filters/scopes out those records for
       this actor class, AND this handler exposes or mutates them without an active runtime grant matching this
       recorded exchange. The sibling must read or query that same entity / record type: a filter on an unrelated
-      entity never proves inconsistency, and the else (non-admin) branch of an if (actor.isGlobalAdmin) check on
-      this handler is NOT a contradicting sibling.
+      entity never proves inconsistency, and the else (non-admin) branch of this handler's own platform-global
+      admin flag check is NOT a contradicting sibling.
 Both (a) and (b) also require impact on the branch this exchange actually executed (the branch its method, path,
 query and body select): that branch changes state, or its response exposes records or fields the restriction
 withholds that are tenant-private or restricted (another principal's data, PII, secrets, restricted attributes). A
@@ -118,7 +118,7 @@ editor, manager or staff membership) grants authority only within the actor's ow
 another tenant's records unless production code on this call path explicitly checks a platform-global /
 cross-tenant authority (e.g. a platform superuser flag); an exchange served through such a check shows this actor
 holds that authority, unless the check itself is bypassed or misapplied. The same holds for an inline branch in
-the handler itself: when it checks a platform-global admin/superuser flag (e.g. if user.Admin, if isSuperuser; not
+the handler itself: when it checks a platform-global admin/superuser flag (a boolean on the user or session record; not
 a tenant-scoped role) and its true branch returns global or cross-tenant records while its else branch scopes
 non-admins to their own tenant or user, an exchange served by that true branch for an actor holding the flag is
 INTENTIONALLY_OPEN_OR_UNSPECIFIED unless the flag check is bypassed, inverted or granted to a non-admin caller; that
