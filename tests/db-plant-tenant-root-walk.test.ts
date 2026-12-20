@@ -307,18 +307,21 @@ describe('child table under an exclusive tenant root is no tenant boundary of it
       [3, 31],
       [4, 41],
     ] as const
-    assert.deepEqual(await walked(childTableDb(CHILD_MEMBERS, CHILD_PROJECTS, tasks), CHILD_PERSONAS), [
-      [{ table: 'mandanten', pk: '1' }],
-      [{ table: 'mandanten', pk: '2' }],
+    assert.deepEqual(
+      await walked(childTableDb(CHILD_MEMBERS, CHILD_PROJECTS, tasks), CHILD_PERSONAS),
       [
-        { table: 'mandanten', pk: '3' },
-        { table: 'projekte', pk: '31' },
+        [{ table: 'mandanten', pk: '1' }],
+        [{ table: 'mandanten', pk: '2' }],
+        [
+          { table: 'mandanten', pk: '3' },
+          { table: 'projekte', pk: '31' },
+        ],
+        [
+          { table: 'mandanten', pk: '4' },
+          { table: 'projekte', pk: '41' },
+        ],
       ],
-      [
-        { table: 'mandanten', pk: '4' },
-        { table: 'projekte', pk: '41' },
-      ],
-    ])
+    )
   })
 
   test('FP pin: a consultant holding two exclusive roots stays shared', async () => {
