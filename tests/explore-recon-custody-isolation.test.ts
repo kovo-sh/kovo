@@ -157,7 +157,12 @@ async function interactiveExplore(grant: readonly ResolvedPersona[]) {
     targetOrigin: origin,
     personas: provePersonasOf(grant),
     send: async (persona: string | null, req: { url: string; method?: string }) => {
-      const ex = await hop(`explore_${sent.length}`, persona, req.method ?? 'GET', new URL(req.url).pathname)
+      const ex = await hop(
+        `explore_${sent.length}`,
+        persona,
+        req.method ?? 'GET',
+        new URL(req.url).pathname,
+      )
       sent.push(ex)
       return {
         status: ex.status,

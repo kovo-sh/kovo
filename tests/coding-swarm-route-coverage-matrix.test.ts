@@ -281,7 +281,10 @@ describe('Root route-coverage spill and footer', () => {
     root.bindSharedPlane({ hostDir: tmp(), mountedAt: '/kovo-shared' })
     root.spillRouteCoverage()
     const footer = root.hostFacts()
-    assert.doesNotMatch(footer, /unproved_2xx_ops|untested_strata_ops|no_write_sibling|route_coverage/)
+    assert.doesNotMatch(
+      footer,
+      /unproved_2xx_ops|untested_strata_ops|no_write_sibling|route_coverage/,
+    )
   })
 
   it('finish_scan spills route-coverage.json and is never held by its facts', async () => {
@@ -313,7 +316,10 @@ describe('Root route-coverage spill and footer', () => {
     const hostDir = tmp()
     root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })
     root.spillRouteCoverage()
-    assert.match(root.hostFacts(), / no_write_sibling=2 route_coverage=\/kovo-shared\/route-coverage\.json$/)
+    assert.match(
+      root.hostFacts(),
+      / no_write_sibling=2 route_coverage=\/kovo-shared\/route-coverage\.json$/,
+    )
     const out = await root.dispatch({
       id: 'c-finish-nws',
       type: 'function',

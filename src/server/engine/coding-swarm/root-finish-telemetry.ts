@@ -189,8 +189,7 @@ const routeCoverageOpen = (f: RootFooterFacts): boolean =>
     f.unprobedRoutes +
     f.notFoundOnlyRoutes +
     f.noWriteSiblingOps >
-    0 ||
-  f.topThrash !== null
+    0 || f.topThrash !== null
 
 /** One rendered footer segment: its key and its exact text (`key=value`, `key(...)` or the runway). */
 interface RootFooterSegment {
