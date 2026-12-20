@@ -21,7 +21,10 @@ import { after, before, describe, test } from 'node:test'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { TargetLogReaderPort } from '../src/server/core/ports/kovo-scan-runtime-logs.ts'
 import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
-import { seamLogsPort, sessionTargetLogs } from '../src/server/engine/coding-swarm/seam-logs-port.ts'
+import {
+  seamLogsPort,
+  sessionTargetLogs,
+} from '../src/server/engine/coding-swarm/seam-logs-port.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { getSharedLabRunner, peekSharedLabRunner } from '../src/server/lab-runner.ts'
 import { createTargetLogSanitizer } from '../src/server/runtime/lab/log-sanitizer.ts'
@@ -599,7 +602,10 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
   test('LabRunner mode: the CLI boot lab adopted by the scan run is read directly (its own server container)', async t => {
     const runner = getSharedLabRunner()
     const containerNames = ['web-1-lab', 'db-pg', 'db-my']
-    const state = { handle: { containerName: 'web-1-lab', containerNames }, containerIds: containerNames }
+    const state = {
+      handle: { containerName: 'web-1-lab', containerNames },
+      containerIds: containerNames,
+    }
     t.mock.method(runner.supervisor, 'getActiveRun', (id: string) =>
       id === 'boot-1' ? state : undefined,
     )

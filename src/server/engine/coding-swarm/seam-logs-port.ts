@@ -7,8 +7,9 @@
  */
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { peekSharedLabRunner } from '../../lab-runner.ts'
-import { bindTargetLogReader } from '../../runtime/lab/target-log-discovery.ts'
+import { resolveLiveLabLogContext } from '../../runtime/lab/target-log-discovery.ts'
 import {
+  createTargetLogReader,
   isAttachableOrigin,
   labTargetLogEngine,
   type RunLogSecretSources,
@@ -25,7 +26,10 @@ declare module '../index.ts' {
   }
 }
 
-type TargetLogsSession = Pick<LiveRunSession, 'graph' | 'run' | 'secrets' | 'personas' | 'primaryOrigin'>
+type TargetLogsSession = Pick<
+  LiveRunSession,
+  'graph' | 'run' | 'secrets' | 'personas' | 'primaryOrigin'
+>
 
 /** The session secrets every target log line is redacted of: persona / custody, broker and planted-canary values. */
 function sessionLogSecrets(session: TargetLogsSession): RunLogSecretSources {
@@ -58,9 +62,9 @@ export function sessionTargetLogs(session: TargetLogsSession): ProveLogsPort {
     labRunner !== undefined
       ? labRunner.targetLogReaderFor(session.run.id, { secrets, attachOrigin: origin })
       : isAttachableOrigin(origin)
-        ? bindTargetLogReader({
+        ? createTargetLogReader({
             secrets,
-            target: { kind: 'attach', origin },
+            facts: (exec, signal) => resolveLiveLabLogContext(exec, { kind: 'attach', origin }, signal),
             engine: labTargetLogEngine(runtimeConfigEnv()),
           })
         : null

@@ -6,17 +6,13 @@
  *   - plus, for a lab this runner booted (no compose project), the server-engine logins its own containers declare
  *     through the official-image env contract (`serverConnection`), so its SQL channel arms and its DB passwords
  *     (including `_FILE` secrets) are redaction needles too.
- * Both `LabRunner.targetLogReaderFor` and a run with no LabRunner in its process (a warm-farm arena target attached by
- * its loopback origin) bind through `bindTargetLogReader`.
+ * It is the `facts` of every live reader: `LabRunner.targetLogReaderFor` and, with no LabRunner in the process (a
+ * warm-farm arena target attached by its loopback origin), `sessionTargetLogs`.
  */
-import type { TargetLogReaderPort } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { inspectContainerMeta, serverConnection, type ContainerMeta } from './lab-db-anchor.ts'
 import {
-  createTargetLogReader,
   discoverTargetLogFacts,
-  type RunLogSecretSources,
-  type TargetLogEngine,
   type TargetLogFacts,
   type TargetLogTarget,
 } from './target-log-reader.ts'
@@ -25,7 +21,13 @@ import {
 function imageEngine(meta: ContainerMeta): 'postgres' | 'mysql' | 'mariadb' | null {
   const keys = [...meta.env.keys()]
   const has = (prefix: string): boolean => keys.some(k => k.startsWith(prefix))
-  return has('POSTGRES_') ? 'postgres' : has('MARIADB_') ? 'mariadb' : has('MYSQL_') ? 'mysql' : null
+  return has('POSTGRES_')
+    ? 'postgres'
+    : has('MARIADB_')
+      ? 'mariadb'
+      : has('MYSQL_')
+        ? 'mysql'
+        : null
 }
 
 /** The server-engine logins a booted lab's own containers declare (a `_FILE` refusal or no login names no DB). */
@@ -58,18 +60,4 @@ export async function resolveLiveLabLogContext(
   if (target.kind !== 'lab') return facts
   const labLogins = await labContainerDbConnections(exec, target.containers, signal)
   return { ...facts, dbConnections: [...facts.dbConnections, ...labLogins] }
-}
-
-/** The run's sanitized target log reader of `target`, its facts resolved live before the first read. */
-export function bindTargetLogReader(input: {
-  readonly secrets: RunLogSecretSources | undefined
-  readonly target: TargetLogTarget
-  readonly engine: TargetLogEngine
-}): TargetLogReaderPort {
-  const { secrets, target, engine } = input
-  return createTargetLogReader({
-    secrets,
-    facts: (exec, signal) => resolveLiveLabLogContext(exec, target, signal),
-    engine,
-  })
 }
