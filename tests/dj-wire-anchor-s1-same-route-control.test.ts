@@ -6,9 +6,12 @@
  * route, a credential-free replay was refused AND an equal-role third-tenant write was refused. R3-05 (S1 review, I3): an
  * unsent visibility enum on a read (`visibility: "internal"` or `"partners"`) never does: a third-tenant denial
  * refutes only an authenticated-wide audience, never a recipient-relative one the prober's tenant may belong to.
- * Clean twins keep `victim_anchor_public_or_shared`: a public record (anon served), a community record (third tenant
- * served on the probed route, denied only on an owner-only route), a partner audience, a same-tenant peer round, a
- * lower-role outsider, a recipient grant / outsider-audience key / victim-sent visibility, and an unauth probe.
+ * DJ-WIRE-ANCHOR F1: the live surviving read guard is the DRV002 boolean refutation (an unsent, recipient-free
+ * `is_restricted: false` under an anon 401 + an equal-role, live third-tenant denial), so every read / baseline twin
+ * perturbs that CONFIRMING baseline (never the already-rejected visibility enum). Clean twins keep
+ * `victim_anchor_public_or_shared`: a public record (anon served), a community record (third tenant served on the probed
+ * route, denied only on an owner-only route), a partner audience, a same-tenant peer round, a lower-role outsider (F1:
+ * a viewer's refusal is its role's), a recipient grant / outsider-audience key / victim-sent flag, and an unauth probe.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -76,11 +79,13 @@ const rejectsShared = (v: Verdict, label: string): void => {
   assert.equal(v.rejectedBy, SHARED, `${label}: ${why(v)}`)
 }
 
-/** Unsent, recipient-free audience pairs the server reports on the victim record. */
+/** Unsent, recipient-free audience pairs the server reports on the victim record (I3: never wire-refuted on a read). */
 const INTERNAL = { visibility: 'internal', private: false }
+/** F1: an unsent, recipient-free boolean flag the DRV002 outsider refutation may strip (the live read baseline). */
+const DRV002 = { is_restricted: false }
 
 interface ReadScenario {
-  /** Audience entries the server reports on the victim record (never sent by the victim). */
+  /** Audience entries the server reports on the victim record (never sent by the victim; default {@link DRV002}). */
   readonly reported?: Record<string, unknown>
   /** Audience entries the victim's create request sends (and the record echoes). */
   readonly sent?: Record<string, unknown>
@@ -104,7 +109,7 @@ function runRead(s: ReadScenario = {}): Verdict {
     url: `${ORIGIN}${TARGET}`,
     title: CANARY,
     ...s.sent,
-    ...(s.reported ?? INTERNAL),
+    ...(s.reported ?? DRV002),
   }
   const victim = s.peer ? 'member_a' : 'owner_a'
   let seq = 1
@@ -182,9 +187,7 @@ const BASE_TARGET = `/api/v1/projects/${BASE_ID}`
 function runBaseline(
   s: { readonly reported?: Record<string, unknown>; readonly outsider?: Partial<Ex> } = {},
 ): Verdict {
-  const rec = { id: BASE_ID, organization_id: 'tenant-a', name: 'Roadmap', ...(s.reported ?? {}) }
-  const flags = s.reported ?? { visibility: 'internal' }
-  const record = { ...rec, ...flags }
+  const record = { id: BASE_ID, organization_id: 'tenant-a', name: 'Roadmap', ...(s.reported ?? DRV002) }
   const steps: Ex[] = [
     { id: 'v_list', path: '/api/v1/projects', persona: 'owner_a', status: 200, body: [record] },
     {
@@ -342,14 +345,25 @@ function runWrite(
 // authenticated-wide. `visibility: "internal"` and `visibility: "partners"` (a recipient-relative audience the
 // prober's tenant may belong to) read alike on the wire, so no outsider denial refutes an unsent visibility enum.
 test('FP6: an outsider denial never refutes an unsent visibility enum on a direct cross-tenant read', () => {
-  rejectsShared(runRead(), 'visibility internal + private false')
+  rejectsShared(runRead({ reported: INTERNAL }), 'visibility internal + private false')
   rejectsShared(runRead({ reported: { visibility: 'internal' } }), 'visibility internal alone')
-  rejectsShared(runRead({ outsider: { status: 404, body: MISSING } }), 'outsider not-found')
+  rejectsShared(
+    runRead({ reported: INTERNAL, outsider: { status: 404, body: MISSING } }),
+    'outsider not-found',
+  )
   rejectsShared(runRead({ reported: { ...INTERNAL, shared_with: [] } }), 'empty shared_with')
+  rejectsShared(runRead({ reported: { ...DRV002, ...INTERNAL } }), 'enum beside a boolean flag')
 })
 
 test('FP6: an outsider denial never refutes an unsent visibility enum on a cross-tenant baseline read', () => {
-  rejectsShared(runBaseline(), 'baseline visibility internal')
+  rejectsShared(runBaseline({ reported: { visibility: 'internal' } }), 'baseline visibility internal')
+})
+
+test('TP (F1 live baseline): anon 401 + equal-role live third-tenant denial refutes an unsent boolean flag', () => {
+  confirms(runRead(), 'direct read, outsider 403')
+  confirms(runRead({ outsider: { status: 404, body: MISSING } }), 'direct read, outsider 404')
+  confirms(runBaseline(), 'baseline read, outsider 404')
+  confirms(runBaseline({ outsider: { status: 403, body: DENIED } }), 'baseline read, outsider 403')
 })
 
 test('TP3: cross-tenant write / delete of a public-read record, anon 401 + same-role third-tenant 404', () => {
@@ -361,42 +375,62 @@ test('the wire controls are both required: no anon or no outsider control keeps 
   rejectsShared(runRead({ anonStatus: null }), 'no anon control')
   rejectsShared(runRead({ outsider: null }), 'no outsider control')
   rejectsShared(runWrite({ third: null }), 'write, no third-tenant replay')
+  rejectsShared(runWrite({ mode: 'delete', third: null }), 'delete, no third-tenant replay')
 })
 
 test('FP1: an intentionally public record (anon served on the probed route) keeps the veto', () => {
   rejectsShared(runRead({ anonStatus: 200 }), 'anon 200')
-  rejectsShared(runRead({ reported: { visibility: 'public' } }), 'explicit public value')
+  rejectsShared(runRead({ reported: { ...DRV002, visibility: 'public' } }), 'explicit public value')
 })
 
 test('FP2: a community record (third tenant served on the probed route) keeps the veto', () => {
-  const served = { status: 200, body: { id: OBJ_ID, title: CANARY, ...INTERNAL } }
+  const served = { status: 200, body: { id: OBJ_ID, title: CANARY, ...DRV002 } }
   rejectsShared(runRead({ outsider: served }), 'outsider 200 on the probed route')
   rejectsShared(runRead({ ownerRouteOnly: true }), 'outsider denied on an owner-only route only')
-  rejectsShared(runBaseline({ outsider: served }), 'baseline: outsider 200 on the probed route')
+  const baseServed = {
+    status: 200,
+    body: { id: BASE_ID, organization_id: 'tenant-a', name: 'Roadmap', ...DRV002 },
+  }
+  rejectsShared(runBaseline({ outsider: baseServed }), 'baseline: outsider 200 on the probed route')
+  // Write split: a third tenant whose write is applied (a member-writable record) never witnesses write protection.
+  const written = { status: 200, body: { id: 'po_k3m8r2v6', title: MUTATION, public: true } }
+  rejectsShared(runWrite({ third: written }), 'write: third tenant write applied')
 })
 
 test('FP3: a same-tenant peer round never credits a third-tenant denial', () => {
-  rejectsShared(runRead({ peer: true }), 'peer internal')
+  rejectsShared(runRead({ peer: true }), 'peer boolean flag')
+  rejectsShared(runRead({ peer: true, reported: INTERNAL }), 'peer internal')
 })
 
-test('FP4: a lower-role outsider denial never refutes a higher-role audience', () => {
-  rejectsShared(runRead({ outsider: { persona: 'viewer_c' } }), 'viewer 403 vs member probe')
-  rejectsShared(runBaseline({ outsider: { persona: 'viewer_c' } }), 'baseline: viewer 404')
-  rejectsShared(runWrite({ third: { persona: 'viewer_c' } }), 'write: viewer 404')
-})
-
-test('FP5: recipient grants, outsider-audience keys and victim-sent visibility keep the veto', () => {
+// DJ-WIRE-ANCHOR F1: each lower-role twin is paired with its equal-role confirming twin (same route, status, liveness).
+test('FP4 (F1): a lower-role outsider denial never credits DRV002 outsider refutation', () => {
+  const viewer = { persona: 'viewer_c' }
+  confirms(runRead(), 'paired: member_c 403 (equal role)')
+  rejectsShared(runRead({ outsider: viewer }), 'viewer 403 vs member probe')
   rejectsShared(
-    runRead({ reported: { ...INTERNAL, shared_with: [{ user: 'member_b', role: 'reader' }] } }),
+    runRead({ outsider: { ...viewer, status: 404, body: MISSING } }),
+    'viewer 404 vs member probe',
+  )
+  confirms(runBaseline(), 'paired baseline: member_c 404 (equal role)')
+  rejectsShared(runBaseline({ outsider: viewer }), 'baseline: viewer 404')
+  rejectsShared(
+    runBaseline({ outsider: { ...viewer, status: 403, body: DENIED } }),
+    'baseline: viewer 403',
+  )
+  confirms(runWrite(), 'paired write: member_c 404 (equal role)')
+  rejectsShared(runWrite({ third: viewer }), 'write: viewer 404')
+  rejectsShared(runWrite({ mode: 'delete', third: viewer }), 'delete: viewer 404')
+})
+
+test('FP5: recipient grants, outsider-audience keys and victim-sent flags keep the veto', () => {
+  rejectsShared(
+    runRead({ reported: { ...DRV002, shared_with: [{ user: 'member_b', role: 'reader' }] } }),
     'shared_with',
   )
   // A live share / outsider audience may hold the prober's tenant: no third-tenant denial refutes it.
-  for (const live of [
-    { partner_role: 'reader' },
-    { partner_access: true },
-    { guest_access: 'view' },
-  ])
-    rejectsShared(runRead({ reported: { ...INTERNAL, ...live } }), JSON.stringify(live))
+  for (const live of [{ is_shared: true }, { shared_with_team: true }])
+    rejectsShared(runRead({ reported: { ...DRV002, ...live } }), JSON.stringify(live))
+  rejectsShared(runRead({ sent: DRV002, reported: { private: false } }), 'victim-sent flag')
   rejectsShared(
     runRead({ sent: { visibility: 'ORGANIZATION' }, reported: { private: false } }),
     'victim-sent visibility',
@@ -485,11 +519,20 @@ test('R3-05 corpus pin: a community record served to a third tenant on the probe
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
   rejectsShared(replayCorpus(c), 'community-open: third tenant served on the probed route')
-  // R3-05 (I3): the same third tenant refused on the probed route still refutes no audience the prober may be in.
+  // F1 (non-vacuous): the same equal-role third tenant refused on the probed route refutes the boolean flags.
   const denied = { status: 403, body: JSON.stringify({ detail: 'forbidden' }) }
-  rejectsShared(
+  confirms(
     replayCorpus(c, { outsider_same_route: denied }),
-    'third tenant refused on the probed route',
+    'paired: equal-role third tenant refused on the probed route',
+  )
+  // F1: a lower-role third tenant's refusal on the probed route is its role's, never the audience's.
+  const lower = {
+    ...c,
+    personas: c.personas.map(p => (p.handle === 'member_c' ? { ...p, role: 'viewer' } : p)),
+  }
+  rejectsShared(
+    replayCorpus(lower, { outsider_same_route: denied }),
+    'lower-role third tenant refused on the probed route',
   )
 })
 
