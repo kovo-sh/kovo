@@ -28,6 +28,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { basicAuthorizationUserId, bearerOf, decodeJwtClaims } from './auth-credential-codec.ts'
 import { staticPersonaFrame } from '../custody/persona-extra-headers.ts'
+import { parseCookieHeaderPairs } from '../transport/broker-jar-cookies.ts'
 import type { MintedPersonaSession } from '../custody/vault-bundle.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 
@@ -118,13 +119,34 @@ function vaultAuthorizationValues(p: ResolvedPersona): readonly string[] {
 }
 
 /**
- * C50: vault custody identifiers of a run persona: its login identifier, the JWT `sub` of its session / secret, and
- * the RFC 7617 `Basic` user-id of each `Authorization` value its vault sends ({@link vaultAuthorizationValues}; decoded
- * on the host, the password half never leaves the codec). An opaque API key / token attests no identity.
+ * The cookie values the persona vault itself puts on the wire: each pair of a static persona's `Cookie` frame
+ * (`staticPersonaFrame`, e.g. an imported / pre-warmed cookie-jar persona with no login config), or of a login
+ * persona's minted cookie session (flat `Cookie` value plus its bundle jar). A model-/script-supplied cookie is never read.
+ */
+function vaultCookieValues(p: ResolvedPersona): readonly string[] {
+  const pairs = (header: string) => [...parseCookieHeaderPairs(header).values()]
+  if (p.authKind === 'login')
+    return p.session?.headerType === 'cookie'
+      ? [...pairs(p.session.value), ...(p.session.bundle?.cookies ?? []).map(c => c.value)]
+      : []
+  return Object.entries(staticPersonaFrame(p, p.secret).headers).flatMap(([name, value]) =>
+    name.toLowerCase() === 'cookie' ? pairs(value) : [],
+  )
+}
+
+/**
+ * C50: vault custody identifiers of a run persona: its login identifier, the JWT `sub` of its session / secret and of
+ * each cookie its vault sends ({@link vaultCookieValues}), and the RFC 7617 `Basic` user-id of each `Authorization`
+ * value its vault sends ({@link vaultAuthorizationValues}; decoded on the host, the password half never leaves the
+ * codec). An opaque API key / token / session cookie attests no identity.
  */
 export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): readonly string[] {
   if (!p) return []
-  const ids = credentialCustodyIdentifiers(p.loginConfig?.email, [p.session?.value, p.secret])
+  const ids = credentialCustodyIdentifiers(p.loginConfig?.email, [
+    p.session?.value,
+    p.secret,
+    ...vaultCookieValues(p),
+  ])
   const basic = vaultAuthorizationValues(p).flatMap(v => basicAuthorizationUserId(v)?.trim() || [])
   return basic.length === 0 ? ids : Object.freeze([...new Set([...ids, ...basic])].sort())
 }

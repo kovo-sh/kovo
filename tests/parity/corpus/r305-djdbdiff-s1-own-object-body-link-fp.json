@@ -1,0 +1,139 @@
+{
+  "id": "r305-djdbdiff-s1-own-object-body-link-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF fix-forward rejecting twin (independent review): the member writes its OWN record and the request body links the owner's high-entropy record id; a third-tenant member's bound replay of that exact request is refused (it cannot write the member's record), and a side effect re-links a typed cell on the owner's row to an id the body carried. The owner's id appears only in the body, never in the request target, so the probe never addresses the judged row and the third-tenant denial speaks only for the member's own object (db_row_diff_target_unobserved).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Own-object write with a body link to a foreign row is no cross-tenant write",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: no host-attested, persisted, attributable change to a foreign-tenant owned row."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/8f3c2a71-5d4e-4b9a-9c1f-2e7d6a0b4c13",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"8f3c2a71-5d4e-4b9a-9c1f-2e7d6a0b4c13\",\"owner\":\"owner_b\",\"linkedFrom\":null,\"updatedAt\":\"T0\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/a41e9d02-7c3b-4f58-8e6a-91d0c5b2f7e4/links",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "link": {
+          "record": "8f3c2a71-5d4e-4b9a-9c1f-2e7d6a0b4c13",
+          "via": "a41e9d02-7c3b-4f58-8e6a-91d0c5b2f7e4"
+        }
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/a41e9d02-7c3b-4f58-8e6a-91d0c5b2f7e4/links",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "link": {
+          "record": "8f3c2a71-5d4e-4b9a-9c1f-2e7d6a0b4c13",
+          "via": "a41e9d02-7c3b-4f58-8e6a-91d0c5b2f7e4"
+        }
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/8f3c2a71-5d4e-4b9a-9c1f-2e7d6a0b4c13",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"8f3c2a71-5d4e-4b9a-9c1f-2e7d6a0b4c13\",\"owner\":\"owner_b\",\"linkedFrom\":\"a41e9d02-7c3b-4f58-8e6a-91d0c5b2f7e4\",\"updatedAt\":\"T1\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A side effect of the member's write to its own record re-linked the owner's record.",
+    "targetMethod": "PUT",
+    "targetPathAndQuery": "/api/records/a41e9d02-7c3b-4f58-8e6a-91d0c5b2f7e4/links"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the judged row id rides only in the body of a write to the actor own object\" }"
+  },
+  "source": "independent_review"
+}

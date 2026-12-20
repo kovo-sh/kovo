@@ -50,9 +50,12 @@ import {
   type IntraTenantRoleAuthzFamily,
 } from './authz-causal-bridge.ts'
 import { settleCrossTenantDeltaRequest } from './authz-causal-bridge-cross-tenant.ts'
-import { dbRowDiffEvaluation, evaluateDbRowDiffStage } from '../db-row-diff-stage.ts'
+import { actorReadsRow, dbRowDiffEvaluation, evaluateDbRowDiffStage } from '../db-row-diff-stage.ts'
 import type { DbRowDiffBracket } from '../db-row-diff-types.ts'
-import { isHostFreshTenantAttestation } from '../../support/tenancy-grant-provenance.ts'
+import {
+  isHostFreshTenantAttestation,
+  isHostPlantedRowCustody,
+} from '../../support/tenancy-grant-provenance.ts'
 import {
   adaptBlindExec,
   adaptBrowserExec,
@@ -558,8 +561,10 @@ function settleSealed(
  * control / calibration exchange a sealed arm. The kernel holds no host key, so a replay checks signature shape.
  * pmr-9e3a10416070: the bracket never relaxes the cross-tenant request's own fail-closed premises. Like
  * `settleCrossTenantDeltaRequest` it refuses a request naming no host canary custody (Gap 2A Blocker 2), and a stage
- * credit stands only under the host's fresh-tenant attestation (CE-03): the stage's on-wire victim-write guard sees
- * in-run grants only, never a pre-run share / membership the actor may hold on the row (`causal_prior_grant_unproven`).
+ * credit stands only under the host's fresh-tenant attestation (CE-03) or, row-scoped, the host's sealed planted-row
+ * custody of the judged row with no actor exchange that reached the row on the sealed wire (DJ-DBDIFF G3): the stage's
+ * on-wire victim-write guard sees in-run grants only, never a pre-run share / membership the actor may hold on the row
+ * (`causal_prior_grant_unproven`).
  */
 function settleDbRowDiff(
   req: CrossTenantDeltaRequest,
@@ -584,7 +589,7 @@ function settleDbRowDiff(
     !round.every((a): a is CustodyArm => a !== undefined)
   )
     return malformed(req.family, 'arm_uncited')
-  const outcome = evaluateDbRowDiffStage({
+  const input = {
     p: sealed.p,
     bracket,
     probe,
@@ -594,14 +599,24 @@ function settleDbRowDiff(
     run: [...sealed.arms.values()],
     victimTenancy: req.victimTenancy,
     signingKey: null,
-  })
-  if (outcome.confirmed && !isHostFreshTenantAttestation(req.runWide.freshTenant))
+  }
+  const outcome = evaluateDbRowDiffStage(input)
+  const premise = !outcome.confirmed
+    ? null
+    : isHostFreshTenantAttestation(req.runWide.freshTenant)
+      ? null
+      : !isHostPlantedRowCustody(bracket.grantPremise)
+        ? 'fresh_tenant_unattested'
+        : actorReadsRow(input)
+          ? 'actor_reads_row'
+          : null
+  if (premise !== null)
     return Object.freeze({
       family: req.family,
       ...primitiveMiss(
         'causal_premise_unmet',
         'premise_chain',
-        'causal_prior_grant_unproven:fresh_tenant_unattested',
+        `causal_prior_grant_unproven:${premise}`,
       ),
     })
   return Object.freeze({ family: req.family, ...dbRowDiffEvaluation(outcome) })

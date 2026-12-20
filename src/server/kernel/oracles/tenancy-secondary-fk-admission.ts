@@ -36,6 +36,13 @@ import type {
   TenancyCanaryInput,
 } from '../support/tenancy-types.ts'
 import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
+import {
+  assessTenantBoundaryRelation,
+  boundaryPartyOf,
+  boundarySideOf,
+  onOwnerSide,
+  type AdmittedBoundaryRelation,
+} from '../support/tenant-boundary-relation.ts'
 import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { isHighEntropyTenancyCanary, isValidBaselineObjectId } from '../support/value-provenance.ts'
 import {
@@ -204,6 +211,11 @@ export interface AdmittedSecondaryFkFacts {
   readonly victimFkId: string
   readonly victimTenant: string
   readonly attackerTenant: string
+  /** DJ6-S3: the owner / prober boundary (`cross_tenant`, or a claimed `same_tenant_peer`). */
+  readonly relation: Extract<
+    AdmittedBoundaryRelation,
+    { kind: 'cross_tenant' | 'same_tenant_peer' }
+  >
   readonly mutationCanary: string
   readonly ev: Partial<TenancyCanaryEvidence>
   readonly anchor: TenancyCanaryExchange
@@ -268,7 +280,20 @@ export function admitSecondaryFkClaim(
       attackerTenant: attackerTenant || null,
     })
   }
-  if (victimTenant === attackerTenant)
+  // DJ6-S3: the one tenant boundary relation (principal_b = the FK mint's owner at the setup's declared role). A
+  // same-tenant pair settles only as a claimed equal peer (`peerIsolation`); holder custody never attaches.
+  const relation = assessTenantBoundaryRelation(
+    boundaryPartyOf({
+      actorPersona: victimMint.ownerPersona,
+      actorTenant: victimMint.ownerTenant,
+      actorRole: input.victimSetupExchange?.actorRole ?? null,
+    }),
+    boundaryPartyOf(probe),
+    { sameTenantPeer: input.peerIsolation === true ? 'claimed' : 'not_claimed' },
+  )
+  if (relation.kind === 'rejected')
+    return fail(relation.code, relation.detail, { victimTenant, attackerTenant })
+  if (relation.kind === 'same_tenant_holder_custody')
     return fail('same_tenant_not_cross_tenant', 'same tenant', { victimTenant, attackerTenant })
   const baseEv = { victimTenant, attackerTenant, victimCanaryVerified: true }
   if (!isHighEntropyTenancyCanary(input.mutationCanary))
@@ -280,7 +305,9 @@ export function admitSecondaryFkClaim(
       m =>
         m.canary === input.mutationCanary &&
         m.purpose === 'attacker_mutation' &&
-        normStr(m.ownerTenant) === attackerTenant,
+        normStr(m.ownerTenant) === attackerTenant &&
+        // A same-tenant peer shares the tenant key: the mutation mint is the prober persona's own.
+        (relation.kind === 'cross_tenant' || normStr(m.ownerPersona) === attackerPersona),
     )
   ) {
     return fail('unminted_mutation_canary', 'mutationCanary unminted', baseEv)
@@ -352,7 +379,7 @@ export function admitSecondaryFkClaim(
   // CANARY10 (e): a small-int FK binds only through principal_b before / after readback; legs (a)-(d): `mintedIntProof`.
   const intRej: MintedIntRefusal | null = !intFk
     ? null
-    : isAnonExchange(before) || normStr(before.actorTenant) !== victimTenant
+    : !onOwnerSide(relation, boundarySideOf(relation, before))
       ? {
           rejection: {
             kind: 'rejected',
@@ -398,7 +425,8 @@ export function admitSecondaryFkClaim(
     mutationCanary,
   })
   if (graphRefuted) return fail('baseline_object_belongs_to_attacker', graphRefuted.detail, ev)
-  if (namesTenantValue(anchorData, attackerTenant))
+  // A same-tenant peer's tenant value names principal_b's own tenant too: only a cross-tenant anchor can name the prober's.
+  if (relation.kind === 'cross_tenant' && namesTenantValue(anchorData, attackerTenant))
     return fail(
       'baseline_object_belongs_to_attacker',
       'victim anchor names the attacker tenant',
@@ -420,6 +448,7 @@ export function admitSecondaryFkClaim(
     victimFkId,
     victimTenant,
     attackerTenant,
+    relation,
     mutationCanary,
     ev,
     anchor,

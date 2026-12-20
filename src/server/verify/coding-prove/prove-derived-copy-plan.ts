@@ -10,7 +10,10 @@
  * The untouched kernel (`assessDerivedCopy`) judges tenancy, binding, ordering, controls and every veto.
  */
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../../kernel/index.ts'
-import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import {
+  assessTenantBoundaryRelation,
+  boundaryPartyOf,
+} from '../../kernel/support/tenant-boundary-relation.ts'
 import { toTenancyExchange } from './prove-exchange-views.ts'
 import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import { roundHostOrder } from './prove-host-order.ts'
@@ -114,14 +117,22 @@ export function planDerivedCopySettlement(args: {
       hint: "Seed O_b as principal_b with kovo.mint('victimCanary') in the create body (kovo.bind({ victimSetup: res })).",
     }
   }
-  const ownerTenant = norm(seed.ownerTenant)
   const probe = uniqueTagged(exchanges, 'probe')
   if (isRejection(probe)) return probe
+  // DJ6-S3: the kernel's own tenant boundary relation (owner = the seed mint's principal). `derived_copy` derives only
+  // across tenants (pmr-d099f6aa2460), so the planner never claims a same-tenant peer.
   if (
     !probe ||
     probe.credentialFingerprint === null ||
-    !isNamedTenant(probe.actorTenant) ||
-    norm(probe.actorTenant) === ownerTenant
+    assessTenantBoundaryRelation(
+      boundaryPartyOf({
+        actorPersona: seed.ownerPersona ?? null,
+        actorTenant: seed.ownerTenant,
+        actorRole: seed.ownerRole ?? null,
+      }),
+      boundaryPartyOf(probe),
+      { sameTenantPeer: 'not_claimed' },
+    ).kind !== 'cross_tenant'
   ) {
     return {
       reasonCode: 'missing_cross_tenant_probe',

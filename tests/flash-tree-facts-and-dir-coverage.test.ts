@@ -1,18 +1,23 @@
 /**
  * Flash discovery scaling wave 1 (`$0`, hermetic, < 5s):
  *   - `repo-tree.md` folds single-child directory chains into one path line with raw whole-subtree file counts (no
- *     framework / language knowledge);
+ *     framework / language knowledge); the plane tree and the Root card carry the walk's own bytes (the Turn-0 repo
+ *     map is the run's ONE route map: no second entrypoint producer re-renders the tree);
  *   - the byte budget admits the shallowest rows first, so a late top-level subtree is never hidden behind one deep one;
  *   - `source_modules` telemetry counts directories at bind and each first directory touch as raw run counters;
  *   - the Root brief keeps the audit-worker host mechanics out of the optional class-balance cue.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { REPO_TOPOLOGY_TREE_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
-import { renderRepoTree, REPO_TREE_DOC } from '../src/server/discovery/repo-topology.ts'
+import {
+  renderRepoTree,
+  REPO_FILES_DOC,
+  REPO_TREE_DOC,
+} from '../src/server/discovery/repo-topology.ts'
 import { createSourceModulesTelemetry } from '../src/server/engine/coding-swarm/coordinator-coverage-facts.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
@@ -46,7 +51,7 @@ describe('folded repo-tree.md', () => {
       assert.equal(tree.includes(folded), false, folded)
     assert.match(tree, /files: 5 · truncated: 2/)
     assert.match(tree, /directories: 5 · full path list: repo-files\.txt/)
-    assert.equal(tree.includes('entrypoints'), false, 'no static entrypoint overlay')
+    assert.equal(tree.includes('entrypoints'), false)
   })
 
   test('the byte budget keeps every shallow row before any deep one and counts the omissions', () => {
@@ -63,13 +68,17 @@ describe('folded repo-tree.md', () => {
     assert.match(tree, new RegExp(`_${4003 - shown} deeper directory row\\(s\\) omitted`))
   })
 
-  test('the plane tree and the Root card carry the walk digest verbatim', () => {
+  test('the plane tree and the Root card carry the walk digest even beside a legacy entrypoint index doc', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-flash-tree-'))
     try {
       const walkTree = renderRepoTree(FILES, TELEMETRY)
       const plane = { hostDir: dir, mountedAt: '/kovo-shared' }
+      writeFileSync(join(dir, REPO_FILES_DOC), FILES.map(f => `${f}\n`).join(''))
+      const row = `${JSON.stringify({ kind: 'entrypoint', at: `${DEEP}api/LoanController.java:4` })}\n`
+      writeFileSync(join(dir, 'entrypoint-sink-index.jsonl'), row)
       publishRepoTree(plane, walkTree)
-      assert.equal(readFileSync(join(dir, REPO_TREE_DOC), 'utf8'), walkTree)
+      const published = readFileSync(join(dir, REPO_TREE_DOC), 'utf8')
+      assert.equal(published, walkTree, 'no entrypoint re-render from a second route producer')
       const card = buildRootOrientationCard({
         repoTree: walkTree,
         planeHostDir: dir,
@@ -79,6 +88,7 @@ describe('folded repo-tree.md', () => {
         maxBytes: 64 * 1024,
       })
       assert.ok(card.text.includes(`- \`${DEEP}\` files=3`), card.text)
+      assert.equal(card.text.includes('entrypoints='), false, card.text)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -69,22 +69,73 @@ function isStreamOrRetry(branch: string, base: string): boolean {
   return n !== '' && [...n].every(c => c >= '0' && c <= '9')
 }
 
+const REVERT_MARK = 'This reverts commit '
+const HEX = new Set('0123456789abcdef')
+
+/** The sha a `git revert` commit body names (`This reverts commit <sha>`), else null. Wire fact, not the subject. */
+function revertedShaOf(body: string): string | null {
+  for (const line of body.split('\n')) {
+    if (!line.startsWith(REVERT_MARK)) continue
+    const sha = line.slice(REVERT_MARK.length, REVERT_MARK.length + 40)
+    if (sha.length === 40 && [...sha].every(c => HEX.has(c))) return sha
+  }
+  return null
+}
+
+interface MainlineCommit {
+  readonly sha: string
+  readonly parents: readonly string[]
+  readonly body: string
+}
+
+/**
+ * Commits whose effect a later commit on the same history undid. Walks newest-first: a revert that was itself
+ * reverted (a reapply) no longer undoes its target.
+ */
+function undoneShas(newestFirst: readonly MainlineCommit[]): Set<string> {
+  const undone = new Set<string>()
+  for (const c of newestFirst) {
+    if (undone.has(c.sha)) continue
+    const target = revertedShaOf(c.body)
+    if (target) undone.add(target)
+  }
+  return undone
+}
+
 /**
  * The branch (`agents/<stream>` or a retry `agents/<stream>-r<N>`) whose merge-train merge commit
- * (`Merge <branch>[ ...]`) reached a trusted mainline ref since `since`, else null. Reads local refs only (the merge
- * train's push updates `refs/remotes/origin/main`); a git failure on a ref is no landing (fail closed: dependents
- * stay skipped).
+ * (`Merge <branch>[ ...]`) reached a trusted mainline ref since `since` and was not reverted by a later commit on
+ * any trusted ref (`This reverts commit <merge-sha>` body line), else null. The landed tip is the merge's second parent, an
+ * ancestor of the ref by construction. Reads local refs only (the merge train's push updates
+ * `refs/remotes/origin/main`); a git failure on a ref is no landing (fail closed: dependents stay skipped).
  */
 export function retryStreamLandedOnMainline(
   { repoRoot, stream, since }: RetryLandingWhere,
   spawn: GitSpawn = nodeSpawnSync,
 ): string | null {
   const base = `${STREAM_BRANCH_PREFIX}${streamKeyOf(stream)}`
+  const histories: MainlineCommit[][] = []
   for (const ref of TRUSTED_MAINLINE_REFS) {
-    const args = ['-C', repoRoot, 'log', '--merges', `--since=${since}`, '--format=%s', ref, '--']
-    const r = spawn('git', args, { encoding: 'utf8' })
+    const fmt = '--format=%H%x1f%P%x1f%B%x1e'
+    const r = spawn('git', ['-C', repoRoot, 'log', `--since=${since}`, fmt, ref, '--'], {
+      encoding: 'utf8',
+    })
     if (r.status !== 0) continue
-    for (const subject of String(r.stdout ?? '').split('\n')) {
+    const commits: MainlineCommit[] = []
+    for (const rec of String(r.stdout ?? '').split('\x1e')) {
+      const [sha = '', parents = '', body = ''] = (rec.startsWith('\n') ? rec.slice(1) : rec).split(
+        '\x1f',
+      )
+      if (sha) commits.push({ sha, parents: parents.split(' ').filter(Boolean), body })
+    }
+    histories.push(commits)
+  }
+  // A revert seen on ANY trusted ref vetoes the merge (a stale local `main` must not outvote a pushed revert).
+  const undone = new Set(histories.flatMap(h => [...undoneShas(h)]))
+  for (const commits of histories) {
+    for (const c of commits) {
+      if (c.parents.length < 2 || undone.has(c.sha)) continue
+      const subject = c.body.split('\n')[0] ?? ''
       if (!subject.startsWith('Merge ')) continue
       const branch = subject.slice('Merge '.length).split(' ')[0] ?? ''
       if (isStreamOrRetry(branch, base)) return branch

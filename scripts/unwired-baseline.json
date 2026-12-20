@@ -39,19 +39,15 @@
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
-    "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
-    "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
-    "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
-    "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/core/text/unicode-tokens.ts::hunkTokens",
     "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
-    "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
     "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
     "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
     "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
+    "src/server/kernel/receipts/composite-host.ts::normalizeMethodToken",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
     "src/server/kernel/support/planted-row-target.ts::plantedRowSlot",
@@ -79,11 +75,9 @@
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
     "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
-    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
     "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
     "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
-    "src/server/verify/inline/role-premise-projection.ts::routeHintParts",
-    "src/server/verify/leads/reject-lattice.ts::retryDispositionOf"
+    "src/server/verify/inline/role-premise-projection.ts::routeHintParts"
   ],
   "ticketedAdditions": [
     {
@@ -135,36 +129,6 @@
       "expires": "2027-01-08"
     },
     {
-      "key": "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
-      "owner": "djbl-s4-delete-audit-syntax",
-      "ticket": "djbl-s5-retire-static-role-premise-projection",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
-      "owner": "bl-w5-2-dead-verify-worker-bridge",
-      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
-      "owner": "bl-w5-2-dead-verify-worker-bridge",
-      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
-      "owner": "bl-w5-2-dead-verify-worker-bridge",
-      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/text/response-similarity.ts::responseSimilarity",
-      "owner": "bl-del-k4-trim-composite-host-structural-diff",
-      "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/core/text/unicode-tokens.ts::hunkTokens",
       "owner": "fix-p0-pmr-fcf6a4f13f31",
       "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
@@ -175,12 +139,6 @@
       "owner": "fix-p0-pmr-fcf6a4f13f31",
       "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
       "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
-      "owner": "coding-swarm",
-      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
-      "expires": "2027-01-15"
     },
     {
       "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
@@ -216,6 +174,12 @@
       "key": "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/receipts/composite-host.ts::normalizeMethodToken",
+      "owner": "dj-bl6-s2-nonkernel-orphans",
+      "ticket": "DJ-BL6-S3-KERNEL-ORPHANS",
       "expires": "2027-01-31"
     },
     {
@@ -315,10 +279,10 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
-      "expires": "2027-01-10"
+      "key": "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
+      "owner": "djbl-s4-delete-audit-syntax",
+      "ticket": "djbl-s5-retire-static-role-premise-projection",
+      "expires": "2027-01-17"
     },
     {
       "key": "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
@@ -337,12 +301,6 @@
       "owner": "djbl-s4-delete-audit-syntax",
       "ticket": "djbl-s5-retire-static-role-premise-projection",
       "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/verify/leads/reject-lattice.ts::retryDispositionOf",
-      "owner": "c85-w3-del-b-delete-legacy-coaching",
-      "ticket": "C85-W3-DEL-C-COACHING-RESIDUE",
-      "expires": "2027-01-31"
     }
   ]
 }

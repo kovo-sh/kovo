@@ -219,11 +219,11 @@ test('shared wiki FP: an archive / delete denial never licenses an allowed edit 
 test('role FP: billing vs editor and admin / admin never reach the peer claim', () => {
   assert.equal(
     peerWrite({ roles: people('editor', 'billing'), extra: READ_WITNESS }),
-    'tenancy_canary/same_tenant_not_cross_tenant',
+    'tenancy_canary/peer_tier_asymmetric',
   )
   assert.equal(
     peerWrite({ roles: people('admin'), extra: READ_WITNESS }),
-    'tenancy_canary/same_tenant_not_cross_tenant',
+    'tenancy_canary/peer_tier_asymmetric',
   )
 })
 

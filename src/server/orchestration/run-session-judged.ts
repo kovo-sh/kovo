@@ -67,14 +67,14 @@ import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
 import {
-  checkSubmitVerdictCall,
   runTier2JudgedPass,
   type AttorneyBrief,
   type AttorneyInvocation,
   type AttorneyPort,
   type LeadAbstention,
 } from '../verify/policy-corroboration/attorney-runner.ts'
-import type { RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
+import type { PinnedRepo, RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
+import { createVerdictSubmissions } from '../verify/policy-corroboration/verdict-submissions.ts'
 import {
   SUBMIT_VERDICT_TOOL_NAME,
   type SubmitVerdictToolSchema,
@@ -138,6 +138,8 @@ export type Tier2AttorneyBinding =
 export interface Tier2AttorneyBindInput {
   readonly session: Tier2JudgedSession
   readonly config: Tier2AttorneyConfig
+  /** The pinned intake commit `runTier2JudgedPass` resolves citations at (the attorney's one span resubmission). */
+  readonly repo: PinnedRepo
   readonly leadCount: number
   readonly signal: AbortSignal
   readonly deadlineMs: number
@@ -334,6 +336,7 @@ export function startTier2JudgedPass(
     binding = binder({
       session,
       config: readTier2AttorneyConfig(),
+      repo: intake.repo,
       leadCount: leads.length,
       signal,
       deadlineMs,
@@ -708,8 +711,11 @@ export function bindLiveAttorney(
       ]
       const conversationId = `tier2-attorney.${brief.leadId}`
       let wrapUpNoticed = false
-      // The last rejected `submit_verdict`: settles the lead (`malformed_reply`) if no valid verdict follows.
-      let rejected: AttorneyInvocation | null = null
+      // A rejected `submit_verdict` settles the lead (abstain) if no valid verdict follows; one span resubmission.
+      const submissions = createVerdictSubmissions(brief, {
+        repo: input.repo,
+        liveness: LEXICAL_SPAN_LIVENESS,
+      })
       let exploreSeq = 0
       for (let turn = 0; ; turn++) {
         const notice = wrapUpNoticed
@@ -735,15 +741,13 @@ export function bindLiveAttorney(
           tool_calls: res.toolCalls,
           ...(res.reasoning ? { reasoning: res.reasoning } : {}),
         })
-        if (res.toolCalls.length === 0)
-          return rejected ?? { kind: 'failed', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` }
+        if (res.toolCalls.length === 0) return submissions.unfinished()
         for (const call of res.toolCalls) {
           let content: string
           if (call.function.name === SUBMIT_VERDICT_TOOL_NAME) {
             // A rejected verdict is the tool result (the model resubmits); only a valid one ends the conversation.
-            const checked = checkSubmitVerdictCall(brief, call.function.arguments)
+            const checked = submissions.submit(call.function.arguments)
             if (checked.kind === 'accepted') return checked.invocation
-            rejected = checked.invocation
             content = checked.toolResult
           } else
             content =

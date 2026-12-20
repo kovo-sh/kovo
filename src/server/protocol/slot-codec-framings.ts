@@ -11,6 +11,7 @@ import { decodeMultipartEnvelope, type MultipartPart } from './codecs/rest.ts'
 import { trpcProceduresOf } from './codecs/trpc.ts'
 import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import { HOP_BY_HOP_HEADERS } from '../core/http/hop-by-hop.ts'
+import { PROTOCOL_FRAMING_HEADERS } from './operation-ir.ts'
 
 /** Percent-decode one URI/form component; malformed escapes keep the raw text (never throws). */
 export function decodeComponentSafe(raw: string, plusAsSpace = false): string {
@@ -28,13 +29,13 @@ const GQL_CONTROL_KEYS: ReadonlySet<string> = new Set(['query', 'operationName',
 /**
  * Headers that are always immutable protocol controls: the authoritative `CREDENTIAL_HEADERS` vocabulary (a credential
  * is never an entity slot, even when the caller passes no `credentialHeaders`), the canonical transport-managed
- * `HOP_BY_HOP_HEADERS`, plus exact RFC / HTTP / Next.js framing.
+ * `HOP_BY_HOP_HEADERS`, the Operation IR's `PROTOCOL_FRAMING_HEADERS`, plus exact RFC / HTTP framing.
  */
 const RFC_IMMUTABLE_HEADERS: ReadonlySet<string> = new Set([
   ...CREDENTIAL_HEADERS, ...HOP_BY_HOP_HEADERS, 'set-cookie', 'www-authenticate',
   'content-type', 'origin', 'referer',
   'accept', 'accept-language', 'user-agent', 'cache-control', 'pragma',
-  'next-action', 'next-router-state-tree', 'rsc',
+  ...PROTOCOL_FRAMING_HEADERS,
 ])
 export const MAX_JSON_DEPTH = 16
 /** Physical byte bound on any body / JSON text decoded into a `SlotTree` (larger bodies stay opaque, unpatchable). */

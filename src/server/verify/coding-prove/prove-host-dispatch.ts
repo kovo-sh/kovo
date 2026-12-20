@@ -361,7 +361,9 @@ async function prepareHop(
       control,
     })
   }
-  await bracketDbRowPreWindow(core, state, pre, signal, arms, control)
+  // DJ-DBDIFF G1: the bracket's own anonymous replay rides the control jar, its third-tenant peer replay the round's.
+  const bracketArms = hostPreProbeArmDispatch(core, state, 'round')
+  await bracketDbRowPreWindow(core, state, pre, signal, arms, bracketArms)
   // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.
   await captureRenderSweepTwinsBeforeWrite(state, { ...pre, usedHandles }, () =>
     roundRenderSweepOf(core, state),

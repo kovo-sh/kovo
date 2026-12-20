@@ -1,17 +1,25 @@
 /**
  * V10-P1 REST codec (fallback transport) + the shared, pure classification primitives every other
- * protocol codec builds on: case-insensitive header reads, bounded JSON parsing, error-code / error-text
- * semantic mapping, substantive-data detection, and worst-outcome batch aggregation.
+ * protocol codec builds on: case-insensitive header reads, bounded JSON parsing, structured error-code
+ * mapping, substantive-data detection, and worst-outcome batch aggregation.
  *
  * Defensive QA framing: a decoded outcome is an investigator-facing triage label for a control vs.
  * variant differential, never a verdict. Fail-closed: a 2xx denial-shaped JSON envelope is `denied`
- * (or `invalid` / `not_found` / `error`), never `ok`. Pure, synchronous, zero I/O, zero dependencies,
- * static regex literals only (WS-20).
+ * (or `invalid` / `not_found` / `error`), never `ok`. Message text classifies only when the whole
+ * message is a table code: prose is never searched for denial words. Pure, synchronous, zero I/O.
  */
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import {
   AUTH_DENIAL_CODE_KINDS,
   type AuthDenialKind,
+  wireCodeOf,
+} from '../../core/http/auth-denial-codes.ts'
+import {
+  GENERIC_FAILURE_TOKEN_RE,
+  isGenericFailureToken,
+} from '../../core/http/wire-failure-token.ts'
+import { decodeMultipartEnvelope } from './multipart-envelope.ts'
+import {
   classifyNextActionResponse,
   decodeNextFlightPayload,
   httpAuthDenialKind,
@@ -68,20 +76,14 @@ const INVALID_CODES: ReadonlySet<string> = new Set([
   'UNPROCESSABLE_ENTITY',
   'PERSISTED_QUERY_NOT_FOUND',
 ])
-const DENIAL_TEXT_RE =
-  /\b(?:unauthori[sz]ed|forbidden|unauthenticated|not\s+(?:authori[sz]ed|authenticated|allowed|permitted)|access\s+denied|permission\s+denied|insufficient\s+(?:permissions?|privileges?|scopes?)|(?:authentication|login|sign[\s-]?in)\s+required|must\s+be\s+(?:logged|signed)\s+in|session\s+(?:expired|invalid))\b/i
-/**
- * Generic (non-auth) failure token, whole or as the trailing `._:-` segment (`error`, `subscribe_failed`, `req:denied`):
- * the one failure-word grammar the REST envelope `status` and WS frame `type` share; auth denials read the code table.
- */
-export const GENERIC_FAILURE_TOKEN_RE =
-  /(?:^|[._:-])(?:error|err|fail(?:ed|ure)?|denied|reject(?:ed)?)$/i
-const isGenericFailureToken = (s: string): boolean => GENERIC_FAILURE_TOKEN_RE.test(s)
-const NOT_FOUND_TEXT_RE =
-  /\b(?:not\s+found|does\s+not\s+exist|no\s+such\s+(?:record|resource|user|item))\b/i
-const INVALID_TEXT_RE =
-  /\b(?:validation|invalid\s+(?:input|argument|request|params?|payload)|bad\s+request|required\s+field|malformed|cannot\s+parse|syntax\s+error)\b/i
+export { GENERIC_FAILURE_TOKEN_RE }
 export { hasMediaType, headerCI }
+export {
+  decodeMultipartEnvelope,
+  multipartBoundaryOf,
+  type MultipartEnvelope,
+  type MultipartPart,
+} from './multipart-envelope.ts'
 
 /** Bounded JSON parse (scalars too): `undefined` for blank, oversized, or malformed text (never throws). */
 export function parseJsonLoose(text: string | undefined): unknown {
@@ -163,14 +165,8 @@ export function classifyErrorCode(code: unknown): SemanticOutcome | null {
   return null
 }
 
-/** Canonical code spelling: camelCase split, upper-cased, whitespace / `.` / `-` runs read as `_`. */
-function normalizeErrorCode(code: string): string {
-  return code
-    .trim()
-    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
-    .toUpperCase()
-    .replace(/[\s.-]+/g, '_')
-}
+/** Canonical code spelling ({@link wireCodeOf}): camelCase split, upper-cased, whitespace / `.` / `-` runs read as `_`. */
+const normalizeErrorCode = wireCodeOf
 
 /** Codec denial reasons carrying an HTTP status (`http_401`, `status_403`, `code_401`). */
 const STATUS_DENIAL_REASON_RE = /^(?:http|status|code)_(\d{3})$/
@@ -288,25 +284,25 @@ export function denialKindOfReason(reason: string | null | undefined): AuthDenia
     : 'forbidden'
 }
 
-/** Map an error message onto an outcome by explicit denial / not-found / validation phrasing; `null` if unknown. */
+/**
+ * Map an error message onto an outcome only when the whole message is a table code (`"Forbidden"`, `"Not found"`,
+ * `"Validation failed"`, {@link classifyErrorCode}); `null` for prose (`"You must be logged in to continue"`).
+ */
 export function classifyErrorText(text: unknown): SemanticOutcome | null {
-  if (typeof text !== 'string' || text.length === 0) return null
-  const t = text.slice(0, 512)
-  if (DENIAL_TEXT_RE.test(t)) return 'denied'
-  if (NOT_FOUND_TEXT_RE.test(t)) return 'not_found'
-  if (INVALID_TEXT_RE.test(t)) return 'invalid'
-  return null
+  return typeof text === 'string' && text.length > 0 ? classifyErrorCode(text) : null
 }
 
 /** C70-W1A: outcome basis ({@link EnvelopeOutcomeBasis}): a structured code / status slot or message phrasing. */
 type ErrorHit = { outcome: SemanticOutcome; reason: string; basis: EnvelopeOutcomeBasis }
 
-/** Message-phrased hit: a denial whose words spell a table key carries `message:<KEY>` (structural 401 vs. 403 kind). */
+/** Message-coded hit: a denial message spelling a table key carries `message:<KEY>` (structural 401 vs. 403 kind). */
 function messageHit(text: unknown): ErrorHit | null {
   const outcome = classifyErrorText(text)
   if (outcome === null || typeof text !== 'string') return null
-  const key = outcome === 'denied' ? denialCodeOfSegments(text.slice(0, 512)) : null
-  const reason = key !== null ? `${MESSAGE_CODE_REASON_PREFIX}${key}` : MESSAGE_REASON
+  const reason =
+    outcome === 'denied'
+      ? `${MESSAGE_CODE_REASON_PREFIX}${normalizeErrorCode(text)}`
+      : MESSAGE_REASON
   return { outcome, reason, basis: 'text' }
 }
 
@@ -382,172 +378,6 @@ export function classifyErrorObject(input: unknown): ErrorHit | null {
     messageHit(err.detail) ??
     messageHit(err.reason)
   )
-}
-
-/** One RFC 2046 body part: raw framing (byte-exact re-encode) plus its RFC 7578 `Content-Disposition` / `Content-Type`. */
-export interface MultipartPart {
-  readonly rawHeaders: string
-  readonly headerSeparator: string
-  readonly rawBody: string
-  /** `null` when the part declares no `name` (never a form field). */
-  readonly name: string | null
-  readonly filename?: string
-  readonly partContentType?: string
-}
-
-/** Decoded `multipart/*` envelope; `boundarySource` is wire provenance (`body` = inferred from a header-less capture). */
-export interface MultipartEnvelope {
-  readonly boundary: string
-  readonly boundarySource: 'header' | 'body'
-  readonly eol: '\r\n' | '\n'
-  readonly preamble: string
-  readonly epilogue: string
-  readonly parts: readonly MultipartPart[]
-}
-
-/** Declared `boundary=` parameter, else the first `--<token>` line of a header-less body. */
-export function multipartBoundaryOf(
-  contentType: string | undefined,
-  body: string | undefined,
-): string | null {
-  return resolveBoundary(contentType, body)?.boundary ?? null
-}
-
-/**
- * RFC 2045 `;` parameters after a header's first value (keys lower-cased, quoted-string aware). `null` when ambiguous across
- * server parsers: an unterminated quote, junk after a quoted value, whitespace / `"` in a token, or a repeated key.
- */
-function headerParams(v: string): Map<string, string> | null {
-  const out = new Map<string, string>()
-  for (let i = v.indexOf(';'); i >= 0 && i < v.length;) {
-    let j = i + 1,
-      val = ''
-    while (j < v.length && v[j] !== '=' && v[j] !== ';') j += 1
-    const key = v
-      .slice(i + 1, j)
-      .trim()
-      .toLowerCase()
-    if (v[j] === '=') {
-      j += 1
-      while (v[j] === ' ' || v[j] === '\t') j += 1
-      if (v[j] === '"') {
-        for (j += 1; v[j] !== '"'; j += 1) {
-          if (v[j] === '\\') j += 1
-          if (j >= v.length) return null
-          val += v[j]
-        }
-        j += 1
-        while (v[j] === ' ' || v[j] === '\t') j += 1
-        if (j < v.length && v[j] !== ';') return null
-      } else {
-        const end = v.indexOf(';', j) < 0 ? v.length : v.indexOf(';', j)
-        val = v.slice(j, end).trim()
-        if ([' ', '\t', '"'].some(c => val.includes(c))) return null
-        j = end
-      }
-    }
-    if (key && out.has(key)) return null
-    if (key) out.set(key, val)
-    i = j
-  }
-  return out
-}
-
-function resolveBoundary(
-  contentType: string | undefined,
-  body: string | undefined,
-): Pick<MultipartEnvelope, 'boundary' | 'boundarySource'> | null {
-  const declared = headerParams(contentType ?? '')?.get('boundary')
-  if (declared && declared.length <= 200) return { boundary: declared, boundarySource: 'header' }
-  const dash = body ? body.indexOf('--') : -1,
-    nl = dash >= 0 ? body!.indexOf('\n', dash) : -1
-  const line =
-    nl > dash + 2
-      ? body!
-          .slice(dash + 2, nl)
-          .replace(/\r$/, '')
-          .trimEnd()
-      : ''
-  return line && !line.endsWith('--') ? { boundary: line, boundarySource: 'body' } : null
-}
-
-/** After a boundary marker: `'close'` (`--`), the part start past RFC 2046 LWSP + EOL, or `-1` (not a delimiter). */
-function delimiterTail(raw: string, pos: number, eol: string): number | 'close' {
-  if (raw.startsWith('--', pos)) return 'close'
-  let p = pos
-  while (raw[p] === ' ' || raw[p] === '\t') p += 1
-  return raw.startsWith(eol, p) ? p + eol.length : raw.startsWith('\n', p) ? p + 1 : -1
-}
-
-function decodePart(chunk: string, eol: string): MultipartPart | null {
-  const crlf = chunk.indexOf('\r\n\r\n'),
-    lf = chunk.indexOf('\n\n')
-  const useLf = lf >= 0 && (crlf < 0 || (eol === '\n' && lf < crlf))
-  const at = useLf ? lf : crlf,
-    headerSeparator = useLf ? '\n\n' : '\r\n\r\n'
-  if (at < 0) return null
-  const rawHeaders = chunk.slice(0, at)
-  let cd: Map<string, string> | null | undefined, partContentType: string | undefined
-  for (const line of rawHeaders.split(/\r?\n/)) {
-    const colon = line.indexOf(':'),
-      h = line.slice(0, Math.max(colon, 0)).trim().toLowerCase(),
-      v = line.slice(colon + 1).trim()
-    if (h === 'content-type') partContentType = v
-    if (h !== 'content-disposition') continue
-    // A repeated disposition (parsers disagree on first- vs last-wins) or an unparseable one makes the part ambiguous.
-    if (cd !== undefined || (cd = headerParams(v)) === null) return null
-  }
-  // RFC 5987 `name*` is decoded by some server parsers and ignored by others: the field name is ambiguous.
-  if (cd && [...cd.keys()].some(k => k.startsWith('name*'))) return null
-  const name = cd?.get('name') ?? null,
-    filename = cd?.get('filename') ?? cd?.get('filename*')
-  return {
-    rawHeaders,
-    headerSeparator,
-    rawBody: chunk.slice(at + headerSeparator.length),
-    name,
-    ...(filename !== undefined ? { filename } : {}),
-    ...(partContentType !== undefined ? { partContentType } : {}),
-  }
-}
-
-/**
- * THE RFC 2046 `multipart/*` envelope decoder shared by the Operation IR and the bidirectional slot codec. Only a marker
- * followed by `--` or LWSP* EOL delimits; a longer `--boundaryX` line is body text, parts after the close delimiter are
- * epilogue, and a missing close delimiter or part header block makes the whole envelope `null` (never a partial field set).
- */
-export function decodeMultipartEnvelope(
-  contentType: string | undefined,
-  body: string | undefined,
-): MultipartEnvelope | null {
-  const b = typeof body === 'string' ? resolveBoundary(contentType, body) : null
-  if (!b || typeof body !== 'string') return null
-  const marker = `--${b.boundary}`,
-    first = body.indexOf(marker)
-  if (first < 0) return null
-  let pos = first + marker.length,
-    p0 = pos,
-    epilogue = ''
-  while (body[p0] === ' ' || body[p0] === '\t') p0 += 1
-  const eol: MultipartEnvelope['eol'] = body.startsWith('\r\n', p0) ? '\r\n' : '\n',
-    next = `${eol}${marker}`
-  const parts: MultipartPart[] = []
-  for (;;) {
-    const tail = delimiterTail(body, pos, eol)
-    if (tail === 'close') {
-      epilogue = body.slice(pos + 2)
-      break
-    }
-    if (tail < 0) return null
-    let at = body.indexOf(next, tail)
-    while (at >= 0 && delimiterTail(body, at + next.length, eol) === -1)
-      at = body.indexOf(next, at + 1)
-    const part = at < 0 ? null : decodePart(body.slice(tail, at), eol)
-    if (!part) return null
-    parts.push(part)
-    pos = at + next.length
-  }
-  return { ...b, eol, preamble: body.slice(0, first), epilogue, parts }
 }
 
 /**

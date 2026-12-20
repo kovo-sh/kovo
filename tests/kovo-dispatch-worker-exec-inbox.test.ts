@@ -187,13 +187,10 @@ test('a codex implement job never renames a test the brief Deliverable Check pin
   })
   const out = `${r.stdout}\n${r.stderr}`
   assert.ok(r.stdout.includes(`${DONE} status=clean`), out)
-  const pinned = 'reason="pinned by the brief\'s Deliverable Check"'
   for (const name of ['must', 'argv']) {
     const from = `tests/zq9-${name}-map.test.ts`
-    assert.ok(
-      out.includes(`action=test_rename_needed from=${from} to=tests/${name}-map.test.ts ${pinned}`),
-      out,
-    )
+    assert.ok(!out.includes(`from=${from}`), `a pinned test yields no action:\n${out}`)
+    assert.ok(!out.includes(`Rename ${from}`), `a pinned test yields no repair line:\n${out}`)
     assert.ok(existsSync(join(wt, from)), `${from} stays in place`)
   }
   assert.ok(

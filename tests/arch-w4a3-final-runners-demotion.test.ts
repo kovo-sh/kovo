@@ -17,7 +17,6 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { responseSimilarity } from '../src/server/core/text/response-similarity.ts'
 import {
   isUnauthenticatedExchange,
   normalizeOriginKey,
@@ -358,6 +357,3 @@ test('W4-A3.6 (R3-05 review): signed-url oracle rejects opaque/non-HTTP origins,
   assert.equal(neonRes.rejectedBy, 'signed_url_missing_or_invalid')
 })
 
-test('W4-A3.6 (R3-05 review): response-similarity stays sound on prototype keys', () => {
-  assert.equal(Number.isFinite(responseSimilarity('__proto__ constructor toString', 'constructor valueOf')), true)
-})

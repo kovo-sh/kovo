@@ -1,8 +1,7 @@
 /**
  * C62 H1 (R3-05 `tenancy_canary`, pure / sync / fail-closed): mid-tier same-tenant peer isolation.
- *   - {@link peerTierOf}: equal ranked roles below admin; the plain tiers (<= member) are `base`, and a mid-tier pair
- *     (rank above member, below admin) must carry the EXACT same role name (`editor` / `editor`, never `billing` /
- *     `editor`). Admin / owner and unranked roles are never peers.
+ *   - `peerTierOf` (DJ6-S3: moved to `support/tenant-boundary-relation.ts`, re-exported here): equal ranked roles below
+ *     admin; a mid-tier pair must carry the EXACT same role name. Admin / owner and unranked roles are never peers.
  *   - {@link assessMidTierPeerWitness}: the monotone same-object denial witness every mid-tier peer (and every non-JSON
  *     peer baseline) needs: a pre-probe wire 403 of the prober on the probe's EXACT object (never a parent, sibling or
  *     sub-path) at a strictly weaker effect (read denial licenses write / delete; write denial licenses delete), same
@@ -16,7 +15,6 @@ import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type { HeaderPlane } from '../support/request-credentials.ts'
-import { rankRole } from '../../core/auth/declared-role-rank.ts'
 import { foldOutcome, foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import { creditsBetweenSeq, isBetweenSeq, targetsExactObject } from './tenancy-secondary-fk.ts'
@@ -25,25 +23,10 @@ import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 
 type Ex = TenancyCanaryExchange
-type PeerTier = 'base' | 'mid_tier'
 const MISSING_PEER_WITNESS = 'missing_peer_isolation_denial_witness'
 
-/**
- * Same-tenant peer tier of a principal_b / principal_a role pair, or `null` (elevated, unranked, unequal or role-name drift).
- * WRU-K4c: the kernel's own role-name ladder is retired; this tenancy peer-eligibility gate reads the host's one declared
- * order (`core/auth/persona-rank.ts`) until it moves onto the wire `equal_tier_peer` witness
- * (`causal/role-order-witness.ts`): without role names an editor / editor peer write and an admin / admin moderation
- * write carry identical wire evidence, so a rank-free gate here would either confirm the admin FP or drop the peer TP.
- */
-export function peerTierOf(
-  victimRole: string | null | undefined,
-  attackerRole: string | null | undefined,
-): PeerTier | null {
-  const rank = rankRole(attackerRole)
-  if (rank < 0 || rank >= rankRole('admin') || rank !== rankRole(victimRole)) return null
-  if (rank <= rankRole('member')) return 'base'
-  return normStr(attackerRole) === normStr(victimRole) ? 'mid_tier' : null
-}
+/** DJ6-S3: the peer tier gate lives in the one tenant boundary relation module (re-exported for zero caller churn). */
+export { peerTierOf } from '../support/tenant-boundary-relation.ts'
 
 /** HTTP method effect rank (read < write < delete); any other method is unranked (`-1`, never a witness). */
 const EFFECT_RANK: Readonly<Record<string, number>> = {

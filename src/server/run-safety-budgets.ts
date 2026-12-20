@@ -231,8 +231,6 @@ export type { LlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-ll
 
 // ---- Council 12 Wave 1A: finite branch turns & proof-compiler ceilings ----
 
-/** C11 Proof Compiler: request/response exchanges one compiled proof plan (and one receipt) may carry. */
-export const MAX_PLAN_EXCHANGES = 64
 /**
  * C20 non-AuthZ verify: JSON nesting depth walked when projecting request/readback scalar leaves into kernel custody.
  * A body nested deeper fails closed (`payload_leaf_depth_exceeded`) instead of silently dropping the deeper fields.

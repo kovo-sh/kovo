@@ -26,6 +26,13 @@ import {
 import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import {
+  assessTenantBoundaryRelation,
+  boundaryPartyOf,
+  boundarySideOf,
+  onOwnerSide,
+  type TenantBoundaryRelation,
+} from '../../kernel/support/tenant-boundary-relation.ts'
+import {
   ineligibleBaselineIdFacts,
   isNamedTenant,
   KERNEL_BASELINE_ID_SHAPE,
@@ -61,6 +68,7 @@ export interface SecondaryFkBindingRejection {
   readonly reasonCode:
     | 'missing_fk_leaf_path'
     | 'missing_cross_tenant_probe'
+    | 'same_tenant_non_peer_probe'
     | 'fk_leaf_scan_truncated'
     | 'fk_leaf_path_unresolved'
     | 'missing_victim_setup_exchange'
@@ -161,12 +169,26 @@ function responseCarriesScalar(root: unknown, value: string): boolean | null {
   return hit ? true : truncated ? null : false
 }
 
-const isOwnerExchange = (ex: RecordedProveExchange, callerTenant: string): boolean =>
-  ex.credentialFingerprint !== null &&
-  isNamedTenant(ex.actorTenant) &&
-  norm(ex.actorTenant) !== callerTenant &&
-  ex.status >= 200 &&
-  ex.status < 300
+/**
+ * DJ6-S3: the kernel's own tenant boundary relation of an owner candidate `ex` and the probe: another tenant, or (a
+ * claim the kernel re-judges with its peer witness) an equal non-elevated same-tenant peer persona.
+ */
+const ownerRelationOf = (
+  ex: RecordedProveExchange,
+  probe: RecordedProveExchange,
+): TenantBoundaryRelation =>
+  assessTenantBoundaryRelation(boundaryPartyOf(ex), boundaryPartyOf(probe), {
+    sameTenantPeer: 'claimed',
+  })
+const isOwnerExchange = (ex: RecordedProveExchange, probe: RecordedProveExchange): boolean => {
+  const rel = ownerRelationOf(ex, probe).kind
+  return (
+    ex.credentialFingerprint !== null &&
+    (rel === 'cross_tenant' || rel === 'same_tenant_peer') &&
+    ex.status >= 200 &&
+    ex.status < 300
+  )
+}
 
 const isReadMethod = (ex: RecordedProveExchange): boolean =>
   ex.method.toUpperCase() === 'GET' || ex.method.toUpperCase() === 'HEAD'
@@ -182,13 +204,13 @@ const samePrincipal = (a: RecordedProveExchange, b: RecordedProveExchange): bool
  */
 function victimAnchorOf(
   tagged: readonly RecordedProveExchange[],
-  callerTenant: string,
+  probe: RecordedProveExchange,
 ): {
   readonly anchor: RecordedProveExchange | undefined
   readonly create: RecordedProveExchange | undefined
 } {
   for (const read of tagged) {
-    if (!isReadMethod(read) || !isOwnerExchange(read, callerTenant)) continue
+    if (!isReadMethod(read) || !isOwnerExchange(read, probe)) continue
     const create = tagged.find(c => !isReadMethod(c) && c.seq < read.seq && samePrincipal(c, read))
     if (create) return { anchor: read, create }
   }
@@ -235,13 +257,15 @@ function beforeReadOf(
   probe: RecordedProveExchange,
 ): RecordedProveExchange | undefined {
   const tagged = exchanges.filter(e => e.roleTag === 'beforeRead')
+  // DJ6-S3: the owner side of the kernel's boundary relation (tenant-wide cross-tenant, the owner persona for a peer).
+  const rel = ownerRelationOf(anchor, probe)
   const victimRead = (e: RecordedProveExchange): boolean =>
     isReadMethod(e) &&
     e.credentialFingerprint !== null &&
     e.status >= 200 &&
     e.status < 300 &&
-    isNamedTenant(e.actorTenant) &&
-    norm(e.actorTenant) === norm(anchor.actorTenant)
+    rel.kind !== 'rejected' &&
+    onOwnerSide(rel, boundarySideOf(rel, e))
   const servedTwin = exchanges.find(
     e =>
       e.exchangeId !== anchor.exchangeId &&
@@ -309,7 +333,6 @@ export function planSecondaryFkSettlement(args: {
       hint: 'Bind the authenticated attacker-tenant write as the probe: kovo.bind({ probe: res }).',
     }
   }
-  const callerTenant = norm(probe.actorTenant)
   const body = probeBodyRootOf(probe)
   const scan = body.truncated
     ? { values: [], truncated: true }
@@ -338,9 +361,24 @@ export function planSecondaryFkSettlement(args: {
         (tagged.length === 0 || tagged.some(t => t.exchangeId === a.exchangeId)) &&
         exchanges.some(e => e.exchangeId === a.exchangeId),
     )
-  const bound = prgAnchorOf(exchanges, victimAnchorOf(tagged, callerTenant), adoptedHit, probe)
+  const bound = prgAnchorOf(exchanges, victimAnchorOf(tagged, probe), adoptedHit, probe)
   const anchor = bound.anchor ?? exchanges.find(e => e.exchangeId === adoptedHit?.exchangeId)
-  if (!anchor || !isOwnerExchange(anchor, callerTenant)) {
+  const relation = anchor ? ownerRelationOf(anchor, probe) : null
+  if (
+    anchor &&
+    anchor.credentialFingerprint !== null &&
+    relation?.kind !== 'cross_tenant' &&
+    relation?.kind !== 'same_tenant_peer' &&
+    norm(anchor.actorTenant) === norm(probe.actorTenant)
+  ) {
+    return {
+      reasonCode: 'same_tenant_non_peer_probe',
+      hint:
+        "The victimSetup principal shares the probe's tenant but is no equal non-elevated peer persona: bind " +
+        "another tenant's (or an equal-rank teammate's) authenticated 2xx exchange that returned the id.",
+    }
+  }
+  if (!anchor || !isOwnerExchange(anchor, probe)) {
     return {
       reasonCode: 'missing_victim_setup_exchange',
       hint: "Bind the other tenant's authenticated 2xx exchange that returned the id: kovo.bind({ victimSetup: res }).",
@@ -413,6 +451,8 @@ export function planSecondaryFkSettlement(args: {
       transcript: proof.map(toTenancyExchange),
       priorRunGrants,
       ...originQuiesceInputOf(quiesce),
+      // DJ6-S3: an equal-rank same-tenant owner is a peer claim the kernel settles owner-side only.
+      ...(relation?.kind === 'same_tenant_peer' ? { peerIsolation: true } : {}),
     }
   }
   return {

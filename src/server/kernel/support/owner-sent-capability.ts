@@ -1,0 +1,112 @@
+/**
+ * DJ6-S3 (R3-05 P0 cad31cdcf42c / 04b780a33b66, pure / sync / fail-closed): the owner-sent capability veto, extracted
+ * verbatim out of `oracles/tenancy-derived-copy.ts` and shared with `secondary_fk_write`. An owner-SENT value (any
+ * request plane of a principal_b hop, round or run-wide, never needing a response to serve it) that the prober's
+ * probe or readback presents is a capability principal_b chose (clone key, invite code, share token). No keyless
+ * prober control exists, so a server enforcing it by design looks like a boundary break: veto (0 FP). An unsealed
+ * principal_b request may have sent any value (fail closed). Client framing headers ({@link OwnerSentValue}) are never a
+ * capability plane. Exempt: the caller's bound ids / sources / host mints and every principal_b route (path) value.
+ */
+import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { selectorValues } from '../fact-graph/builder.ts'
+import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import { isVolatileTransportHeader } from './request-credentials.ts'
+import { requestContainsLiteral, sealedRequestOf } from './tenancy-visibility-helpers.ts'
+
+/** Handle-shaped wire tokens (`>= 6` chars with a digit or a lower->upper step), the legacy handle-veto floor. */
+const capToks = (s: string): string[] =>
+  s.split(/[^A-Za-z0-9_-]+/).filter(t => t.length >= 6 && (/\d/.test(t) || /[a-z][A-Z]/.test(t)))
+/**
+ * R3-05 P0 04b780a33b66: one principal_b request value the owner-sent capability veto reads, attributed by plane. A decoded
+ * argument and any application header (a credential, a custom `X-*` key) may carry a capability principal_b chose. An RFC
+ * 9110 transport / product header (`isTransportHeaderKey`: `User-Agent`, `Accept*`, `Host`, ...), a host-added volatile
+ * trace header (`isVolatileTransportHeader`) or a UA-set Client Hints / Fetch Metadata header (`Sec-CH-*`, `Sec-Fetch-*`) is the
+ * client's own framing that every principal sends the same way (one operator profile `User-Agent`, one Chromium build): it
+ * never carries a capability, and its arm holds no value, so it can never feed the veto. Header-name semantics, never a
+ * cross-tenant sender count: `keepsAnchorContext` obliges the prober's direct-read twin to repeat every non-credential
+ * anchor header, so a header-carried owner key would always look shared.
+ */
+export type OwnerSentValue =
+  | { readonly kind: 'argument'; readonly value: string }
+  | { readonly kind: 'application_header'; readonly value: string }
+  | { readonly kind: 'client_framing_header'; readonly name: string }
+const isClientFramingHeader = (name: string): boolean => {
+  const n = name.trim().toLowerCase()
+  // Only the UA-set Client Hints / Fetch Metadata families: an app-defined `Sec-*` key or the page-chosen
+  // `Sec-WebSocket-Protocol` (a common token carrier) stays an application header and may veto.
+  return (
+    isTransportHeaderKey(n) ||
+    isVolatileTransportHeader(n) ||
+    n.startsWith('sec-ch-') ||
+    n.startsWith('sec-fetch-')
+  )
+}
+/** The attributed request values of a sealed principal_b hop `f` (decoded args, else its raw query and body planes whole). */
+function ownerSentValues(
+  f: FactExchange,
+  req: NonNullable<ReturnType<typeof sealedRequestOf>>,
+): OwnerSentValue[] {
+  // Codec envelopes such as a GraphQL document are schema, not values.
+  const query = f.pathAndQuery.split('#', 1)[0]!.split('?').slice(1).join('?')
+  const args = selectorValues(f) ?? [
+    query,
+    req.text ?? '',
+    req.json === undefined ? '' : safeSerialize(req.json),
+  ]
+  return [
+    ...args.map((value): OwnerSentValue => ({ kind: 'argument', value })),
+    ...Object.entries(f.requestHeaders).map(([name, value]): OwnerSentValue =>
+      isClientFramingHeader(name)
+        ? { kind: 'client_framing_header', name }
+        : { kind: 'application_header', value },
+    ),
+  ]
+}
+function ownerCapabilityTokens(v: OwnerSentValue): string[] {
+  switch (v.kind) {
+    case 'argument':
+    case 'application_header':
+      return capToks(v.value)
+    case 'client_framing_header':
+      return []
+    default:
+      return assertNeverOwnerSent(v)
+  }
+}
+function assertNeverOwnerSent(v: never): never {
+  throw new Error(`owner-sent capability: unhandled owner-sent value ${JSON.stringify(v)}`)
+}
+
+/** One principal_b hop the veto reads: its exchange id and its sealed fact (`undefined`: unsealed, fail closed). */
+export type OwnerHop = readonly [{ readonly exchangeId: string }, FactExchange | undefined]
+/** The veto's hit: an unsealed principal_b request, or the principal_b hop whose sent capability the prober presented. */
+export type OwnerSentCapabilityHit =
+  | { readonly kind: 'unsealed'; readonly exchangeId: string }
+  | { readonly kind: 'presented'; readonly exchangeId: string }
+
+/**
+ * The first principal_b hop whose sent capability token (outside `exemptValues` and every principal_b route path) any
+ * `presented` prober request carries, or an unsealed principal_b hop; `null` when no owner-sent capability reached them.
+ */
+export function findOwnerSentCapability(
+  ownerHops: readonly OwnerHop[],
+  exemptValues: readonly string[],
+  presented: readonly FactExchange[],
+): OwnerSentCapabilityHit | null {
+  const exempt = new Set(
+    exemptValues
+      .concat(ownerHops.map(([, f]) => f?.pathAndQuery.split(/[?#]/, 1)[0] ?? ''))
+      .flatMap(capToks),
+  )
+  for (const [x, f] of ownerHops) {
+    const req = f ? sealedRequestOf(f) : null
+    if (!f || !req) return { kind: 'unsealed', exchangeId: x.exchangeId }
+    const sent = ownerSentValues(f, req)
+      .flatMap(ownerCapabilityTokens)
+      .filter(t => !exempt.has(t))
+    if (sent.some(t => presented.some(p => requestContainsLiteral(p, t))))
+      return { kind: 'presented', exchangeId: x.exchangeId }
+  }
+  return null
+}

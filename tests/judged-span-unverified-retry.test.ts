@@ -1,0 +1,222 @@
+/**
+ * Rung-1 (<5s, no network): the live attorney conversation's ONE structured `span_unverified` resubmission, end to end
+ * through `startTier2JudgedPass` against the REAL `Store`, the pinned intake commit and the unchanged host gate.
+ *
+ * - TP recovery: a violation verdict citing one valid span plus one span past EOF gets the exact `path:start-end`
+ *   and the committed file's line count back, drops the bad span on its single resubmission, and settles `judged`.
+ * - Clean-twin fail-closed: a fabricated span that still fails on the resubmission settles `abstain.span_unverified`
+ *   (0 FP, nothing persisted), and the resubmission ends the conversation (never a second span retry).
+ */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
+import {
+  startTier2JudgedPass,
+  type Tier2AttorneyBinder,
+  type Tier2JudgedSession,
+} from '../src/server/orchestration/run-session-judged.ts'
+import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
+import { Store } from '../src/server/store.ts'
+import { createConfirmedOperationLedger } from '../src/server/verify/leads/lead-admission.ts'
+import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import {
+  pinRepoIntake,
+  type SpanCitation,
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
+import { saveKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+import { withEnv } from './helpers/with-env.ts'
+import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+const KEYS_JS = [
+  'export function rotateKeys(req, res) {',
+  "  if (req.user.role !== 'owner') return res.status(403).end()",
+  '  return res.json(rotate(req.params.org))',
+  '}',
+  '',
+].join('\n')
+
+async function fixture(t: TestContext) {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-judged-span-retry-'))
+  const repo = join(dir, 'repo')
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  writeFileSync(join(repo, 'src/keys.js'), KEYS_JS)
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', repo, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      {
+        stdio: 'ignore',
+      },
+    )
+  git('init', '-q')
+  git('add', '.')
+  git('commit', '-qm', 'fixture')
+  const storage = new Store(join(dir, 'store'))
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+    env[Symbol.dispose]()
+  })
+  const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
+  assert.ok(
+    saveKernelInputSnapshot(storage, JSON.parse(strippedSnapshotRow().snapshotJson), {
+      runId: run.id,
+    }).saved,
+  )
+  settleRunSessionLeads(
+    { storage, trace: createSeamTrace() },
+    { id: run.id },
+    createConfirmedOperationLedger(),
+    0,
+  )
+  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
+  const recording = new Proxy(storage, {
+    get(target, prop) {
+      if (prop === 'event')
+        return (id: string, kind: string, message: string, detail?: Record<string, unknown>) => {
+          events.push({ kind, detail: detail ?? {} })
+          return target.event(id, kind, message, detail)
+        }
+      const value: unknown = Reflect.get(target, prop, target)
+      return typeof value === 'function'
+        ? (value as (...a: unknown[]) => unknown).bind(target)
+        : value
+    },
+  })
+  const session: Tier2JudgedSession = {
+    run: storage.run(run.id),
+    assignment: { id: 'w-span-retry' } as Tier2JudgedSession['assignment'],
+    repoDir: repo,
+    repoIntake: pinRepoIntake(repo, join(dir, 'intake-pins')),
+    secrets: [],
+    turnSource: 'llm',
+    routes: [],
+    personas: new Map(),
+    maxDurationMs: 60_000,
+    graph: {
+      storage: recording,
+      signal: new AbortController().signal,
+      backend: null,
+      profiles: [],
+    },
+  }
+  return { storage, runId: run.id, session, events }
+}
+
+const verdict = (citations: readonly SpanCitation[], label = 'EXPLICIT_RESTRICTION_VIOLATED') =>
+  JSON.stringify({
+    violationCase: 'Rotation is owner-only.',
+    steelmanDefense: 'Members may be allowed to rotate.',
+    label,
+    citations,
+  })
+
+/**
+ * The live loop's `submit_verdict` handling over scripted calls (each rejection's tool result is recorded, the next
+ * scripted call is the resubmission); `consumed` counts the calls the conversation actually made.
+ */
+const scripted = (
+  script: readonly string[],
+  log: { toolResults: string[]; consumed: number },
+): Tier2AttorneyBinder => {
+  return input => {
+    const port: AttorneyPort = {
+      argue: async brief => {
+        const submissions = createVerdictSubmissions(brief, {
+          repo: input.repo,
+          liveness: LEXICAL_SPAN_LIVENESS,
+        })
+        for (const raw of script) {
+          log.consumed += 1
+          const checked = submissions.submit(raw)
+          if (checked.kind === 'accepted') return checked.invocation
+          log.toolResults.push(checked.toolResult)
+        }
+        return submissions.unfinished()
+      },
+    }
+    return {
+      kind: 'bound',
+      network: { kind: 'offline' },
+      port,
+      close: async () => undefined,
+      spendUsd: () => 0,
+    }
+  }
+}
+
+const GUARD = { path: 'src/keys.js', startLine: 2, endLine: 2 }
+const PAST_EOF = { path: 'src/keys.js', startLine: 40, endLine: 42 }
+
+const outcomesOf = (events: Array<{ kind: string; detail: Record<string, unknown> }>) =>
+  events.find(e => e.kind === 'policy.tier2_judged.settled')!.detail.outcomes
+
+test('TP recovery: one out-of-EOF span gets the file line count and the corrected resubmission judges', async t => {
+  const { storage, runId, session, events } = await fixture(t)
+  const log = { toolResults: [] as string[], consumed: 0 }
+  await startTier2JudgedPass(session, scripted([verdict([GUARD, PAST_EOF]), verdict([GUARD])], log))
+  assert.equal(log.consumed, 2)
+  assert.equal(log.toolResults.length, 1)
+  const [feedback] = log.toolResults
+  assert.match(feedback!, /^submit_verdict rejected \(span_unverified\): 1 of 2 cited spans/)
+  assert.ok(
+    feedback!.includes(
+      'src/keys.js:40-42: line_range (src/keys.js has 4 lines at the intake commit)',
+    ),
+    feedback,
+  )
+  assert.ok(!feedback!.includes('src/keys.js:2-2'), 'a verified span is never named')
+  assert.deepEqual(outcomesOf(events), { judged: 1 })
+  const [persisted] = storage.listPolicyCorroboratedAssessmentsForRun(runId)
+  assert.ok(persisted)
+})
+
+test('clean-twin: a fabricated span that still fails on the one resubmission abstains (0 FP, one retry)', async t => {
+  const { storage, runId, session, events } = await fixture(t)
+  const log = { toolResults: [] as string[], consumed: 0 }
+  const fabricated = { path: 'src/admin-guard.js', startLine: 1, endLine: 3 }
+  const script = [
+    verdict([fabricated]),
+    verdict([{ path: 'src/keys.js', startLine: 9, endLine: 9 }]),
+    verdict([GUARD]), // never reached: the resubmission ended the conversation
+  ]
+  await startTier2JudgedPass(session, scripted(script, log))
+  assert.equal(log.consumed, 2)
+  assert.equal(log.toolResults.length, 1)
+  assert.ok(
+    log.toolResults[0]!.includes('src/admin-guard.js:1-3: not_a_committed_file'),
+    log.toolResults[0],
+  )
+  assert.deepEqual(outcomesOf(events), { 'abstain.span_unverified': 1 })
+  const abstained = events.find(e => e.kind === 'policy.tier2_judged.lead_abstained')!
+  assert.match(JSON.stringify(abstained.detail), /src\/keys\.js:9-9: line_range/)
+  assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
+})
+
+test('no span retry when the host gate abstains for another reason, nor when the conversation ends early', async t => {
+  {
+    const { session, events } = await fixture(t)
+    const log = { toolResults: [] as string[], consumed: 0 }
+    const script = [verdict([PAST_EOF], 'INSUFFICIENT_EVIDENCE'), verdict([GUARD])]
+    await startTier2JudgedPass(session, scripted(script, log))
+    assert.deepEqual([log.consumed, log.toolResults.length], [1, 0])
+    assert.deepEqual(outcomesOf(events), { 'abstain.label_insufficient_evidence': 1 })
+  }
+  {
+    // The model stops after the span feedback: the conversation settles with the rejected verdict (fail closed).
+    const { storage, runId, session, events } = await fixture(t)
+    const log = { toolResults: [] as string[], consumed: 0 }
+    await startTier2JudgedPass(session, scripted([verdict([GUARD, PAST_EOF])], log))
+    assert.equal(log.toolResults.length, 1)
+    assert.deepEqual(outcomesOf(events), { 'abstain.span_unverified': 1 })
+    assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
+  }
+})

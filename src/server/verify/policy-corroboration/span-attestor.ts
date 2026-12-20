@@ -82,7 +82,14 @@ export type SpanVerification =
   | {
       readonly kind: 'rejected'
       readonly citation: SpanCitation
-      readonly reason: SpanRejectReason
+      readonly reason: Exclude<SpanRejectReason, 'line_range'>
+    }
+  | {
+      readonly kind: 'rejected'
+      readonly citation: SpanCitation
+      readonly reason: 'line_range'
+      /** The committed file's line count (`wc -l` semantics: a trailing newline ends the last line). */
+      readonly fileLineCount: number
     }
 
 const sha256Hex = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
@@ -199,7 +206,7 @@ function jailedPath(path: string): string | null {
 
 type BlobRead =
   | { readonly kind: 'read'; readonly bytes: Buffer }
-  | { readonly kind: 'rejected'; readonly reason: SpanRejectReason }
+  | { readonly kind: 'rejected'; readonly reason: 'not_a_committed_file' | 'blob_over_ceiling' }
 
 /** The committed regular-file blob at `<intakeHeadSha>:<path>` (never the working tree). */
 function readCommittedBlob(repo: PinnedRepo, path: string): BlobRead {
@@ -230,7 +237,7 @@ function verifyOne(
   cite: SpanCitation,
   index: number,
 ): SpanVerification {
-  const reject = (reason: SpanRejectReason): SpanVerification => ({
+  const reject = (reason: Exclude<SpanRejectReason, 'line_range'>): SpanVerification => ({
     kind: 'rejected',
     citation: cite,
     reason,
@@ -248,7 +255,13 @@ function verifyOne(
     startLine >= 1 &&
     endLine >= startLine &&
     endLine <= lines.length
-  if (!inRange) return reject('line_range')
+  if (!inRange)
+    return {
+      kind: 'rejected',
+      citation: cite,
+      reason: 'line_range',
+      fileLineCount: text.endsWith('\n') ? lines.length - 1 : lines.length,
+    }
   const live = liveness.liveLines(path, text)
   let executable = 0
   for (let i = startLine - 1; i < endLine; i++) {

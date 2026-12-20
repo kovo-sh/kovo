@@ -260,6 +260,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     {
       session,
       config: { kind: 'run_pool' },
+      repo,
       leadCount: 2,
       signal: new AbortController().signal,
       deadlineMs: Date.now() + 1_000,

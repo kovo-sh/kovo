@@ -17,6 +17,7 @@ const KERNEL = {
   db_row_diff_order_violation: 'integrity',
   db_row_diff_probe_is_read: 'integrity',
   db_row_diff_target_unobserved: 'integrity',
+  db_row_diff_target_ambiguous: 'flash_suppliable',
   db_row_diff_origin_not_quiesced: 'flash_suppliable',
   db_row_diff_window_intruded: 'flash_suppliable',
   db_row_diff_probe_not_served: 'flash_suppliable',

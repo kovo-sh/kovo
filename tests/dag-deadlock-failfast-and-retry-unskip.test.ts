@@ -4,7 +4,8 @@
  *      fast (DEADLOCK_MISSING_AFTER_BRANCH) after the grace window; any presence (a live merge-train ticket, a ref on
  *      `origin`) or an unexpired grace keeps the normal wait;
  *   2. a failed `dependsOn` upstream whose stream or numbered retry (`<stream>-r<N>`) merged on main since the DAG
- *      started satisfies its dependents (DAG_PREREQ_SATISFIED_BY_RETRY): the skipped dependents run.
+ *      started satisfies its dependents (DAG_PREREQ_SATISFIED_BY_RETRY): the skipped dependents run;
+ *   3. a reverted landing (`This reverts commit <merge-sha>` on any trusted mainline ref) never satisfies them.
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -259,5 +260,68 @@ describe('retry landing satisfies a failed dependsOn upstream', () => {
       retryPollMs: 5,
     })) as Map<string, { status: string }>
     assert.equal(results.get('bar')?.status, DAG_SKIPPED)
+  })
+})
+
+/** A one-commit `main` repo for the revert-aware landing cases. */
+function revertRepo(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-dag-landed-revert-')))
+  roots.push(dir)
+  git(dir, 'init', '-q', '-b', 'main')
+  writeFileSync(join(dir, 'a.txt'), 'a\n')
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-q', '-m', 'init')
+  return dir
+}
+
+/** `mergeOnMain` returning the merge sha. */
+function mergeShaOnMain(dir: string, branch: string): string {
+  mergeOnMain(dir, branch)
+  return git(dir, 'rev-parse', 'HEAD')
+}
+
+const revert = (dir: string, sha: string) => {
+  git(dir, 'revert', '--no-edit', '-m', '1', sha)
+  return git(dir, 'rev-parse', 'HEAD')
+}
+
+describe('retryStreamLandedOnMainline is revert-aware', () => {
+  const since = new Date(Date.now() - 60_000).toISOString()
+
+  it('merged -> landed; reverted -> not landed; an -r2 merge after the revert -> landed', () => {
+    const dir = revertRepo()
+    const m = mergeShaOnMain(dir, 'agents/foo')
+    assert.equal(retryStreamLandedOnMainline({ repoRoot: dir, stream: 'foo', since }), 'agents/foo')
+    revert(dir, m)
+    assert.equal(retryStreamLandedOnMainline({ repoRoot: dir, stream: 'foo', since }), null)
+    mergeOnMain(dir, 'agents/foo-r2')
+    assert.equal(
+      retryStreamLandedOnMainline({ repoRoot: dir, stream: 'foo', since }),
+      'agents/foo-r2',
+    )
+  })
+
+  it('a revert subject alone never counts; a reverted revert (reapply) restores the landing', () => {
+    const dir = revertRepo()
+    const m = mergeShaOnMain(dir, 'agents/bar')
+    git(dir, 'commit', '-q', '--allow-empty', '-m', `Revert "Merge agents/bar (merge batch)"`)
+    assert.equal(retryStreamLandedOnMainline({ repoRoot: dir, stream: 'bar', since }), 'agents/bar')
+    const r = revert(dir, m)
+    assert.equal(retryStreamLandedOnMainline({ repoRoot: dir, stream: 'bar', since }), null)
+    revert(dir, r)
+    assert.equal(retryStreamLandedOnMainline({ repoRoot: dir, stream: 'bar', since }), 'agents/bar')
+  })
+})
+
+describe('a revert on any trusted mainline ref vetoes the landing', () => {
+  it('a stale local main never outvotes a revert already on origin/main', () => {
+    const dir = revertRepo()
+    const m = mergeShaOnMain(dir, 'agents/baz')
+    const stale = git(dir, 'rev-parse', 'HEAD')
+    revert(dir, m)
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git(dir, 'reset', '-q', '--hard', stale)
+    const since = new Date(Date.now() - 60_000).toISOString()
+    assert.equal(retryStreamLandedOnMainline({ repoRoot: dir, stream: 'baz', since }), null)
   })
 })

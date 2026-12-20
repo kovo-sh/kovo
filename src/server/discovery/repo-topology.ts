@@ -187,7 +187,8 @@ interface TreeRow {
 
 /**
  * Directory rows in path order with single-child chains folded (a directory with no direct file and exactly one child
- * directory renders as its descendant's one path line, like GitHub's tree view): `files` = whole subtree, `·` histogram = files directly inside.
+ * directory renders as its descendant's one path line, like GitHub's tree view): `files` = whole subtree, `·`
+ * histogram = files directly inside.
  */
 function treeRows(dirs: ReadonlyMap<string, DirNode>): TreeRow[] {
   const rows: TreeRow[] = []

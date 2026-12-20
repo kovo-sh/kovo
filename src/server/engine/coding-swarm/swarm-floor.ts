@@ -110,7 +110,7 @@ export type SwarmFloorPersonas =
 
 /**
  * Classify a runtime persona summary list (absent or empty = `anonymous_only`), custody-scoped for the boot
- * (`bootPersonasOf`: a declared recon lane keeps prove-lane / pool accounts out, the two-account floor kept).
+ * (`bootPersonasOf`: the recon lane boots, prove-lane / pool accounts stay out, the two-account floor kept).
  */
 export function swarmFloorPersonasOf(
   personas: readonly SwarmFloorPersona[] | undefined,
@@ -222,11 +222,6 @@ export interface SwarmFloorResult {
   readonly proveCalls: number
   readonly confirmations: readonly SwarmFloorConfirmation[]
   readonly completion: SwarmFloorCompletion
-  /**
-   * @deprecated Projection of `completion` (`null` = `completed`) kept only until the W0-S4b floor tests migrate to
-   * `completion`; never read in production.
-   */
-  readonly stoppedBy: SwarmFloorStopReason | null
   /** Single-request transport/route-cooldown throws that were counted and skipped (never a run crash). */
   readonly transportErrors: number
   /** Ops where every authenticated persona sent was answered HTTP 401 (raw fact: seeded sessions may be dead). */
@@ -262,7 +257,6 @@ type FloorThrow =
 type ErrorLink = {
   name?: unknown
   code?: unknown
-  message?: unknown
   scope?: unknown
   cause?: unknown
 }
@@ -295,8 +289,7 @@ function classifyFloorThrow(err: unknown, stopRequested: boolean): FloorThrow | 
       refusal === null ? readBrokerRefusalCode(cur) : null
     if (refusalCode === 'BROKER_CIRCUIT_OPEN') refusal = { kind: 'stop', reason: 'circuit_open' }
     else if (refusalCode) refusal = { kind: 'skip', code: `refused.${refusalCode}` }
-    const message = typeof cur.message === 'string' ? cur.message : ''
-    const denial = WIRE_STOP_REASONS.find(r => cur!.code === r || message.endsWith(`: ${r}`))
+    const denial = WIRE_STOP_REASONS.find(r => cur!.code === r)
     if (denial) return { kind: 'stop', reason: denial }
     if (cur.name === 'BrokerCircuitOpen')
       return cur.scope === 'route'
@@ -505,28 +498,14 @@ export async function runSwarmDeterministicFloor(
   counter('prove_calls', proveCalls)
   counter('transport_errors', transportErrors)
   counter('all_authed_401_ops', allAuthed401Ops)
-  const stoppedBy = completionStopReason(completion)
   return {
     opsProbed,
     proveCalls,
     confirmations,
     completion,
-    stoppedBy,
     transportErrors,
     allAuthed401Ops,
     vaultConcreteOpsProbed,
-  }
-}
-
-/** The early-stop reason of `completion`; `null` when the floor covered every op. */
-function completionStopReason(completion: SwarmFloorCompletion): SwarmFloorStopReason | null {
-  switch (completion.kind) {
-    case 'completed':
-      return null
-    case 'stopped':
-      return completion.reason
-    default:
-      return assertNever(completion, 'SwarmFloorCompletion')
   }
 }
 

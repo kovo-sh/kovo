@@ -114,7 +114,7 @@ export function publishObservedSurface(
   return planePath(plane, OBSERVED_SURFACE_FILE)
 }
 
-/** Publish the plane's repo topology digest when absent or stale; returns its shown path. */
+/** Publish the walk's repo topology digest onto the plane when absent or stale; returns its shown path. */
 export function publishRepoTree(plane: RunSharedPlane, repoTree: string): string {
   const host = join(plane.hostDir, REPO_TREE_DOC)
   if (!existsSync(host) || readFileSync(host, 'utf8') !== repoTree) {
@@ -274,15 +274,8 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
         `declared_routes=${renderRows(planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route'))}`
   const leads = i.repoTree === null ? '' : renderRepoMapCardSection(i.repoMap)
   const treeTitle = `Repository topology (${REPO_TREE_DOC} head):`
-  // The plane's published digest (`publishRepoTree`, entrypoint counts once indexed) is the doc workers read; before
-  // publication the walk's own digest is the same tree without entrypoint counts.
-  const published = join(i.planeHostDir, REPO_TREE_DOC)
-  const repoTree =
-    i.repoTree === null
-      ? null
-      : existsSync(published)
-        ? readFileSync(published, 'utf8')
-        : i.repoTree
+  // The walk's digest: the same bytes `publishRepoTree` puts on the plane for workers to read.
+  const repoTree = i.repoTree
   const treeLines = repoTree === null ? [] : repoTree.split('\n').filter(l => l.trim() !== '')
   const fixedBytes =
     Buffer.byteLength([title, floor, counts, leads].filter(Boolean).join('\n'), 'utf8') + 1
