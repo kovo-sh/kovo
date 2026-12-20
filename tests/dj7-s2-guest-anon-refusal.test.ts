@@ -115,8 +115,12 @@ async function startFixture(opts: FixtureOpts) {
         const guestSid = `sess-guest-${++nextGuest}-5e6f7a8b9c0d1e`
         const xsrf = `xsrf-guest-${nextGuest}-a1b2c3d4e5f607`
         sessions.set(guestSid, { user: null, xsrf })
-        const setCookie = [`app_session=${guestSid}; Path=/; HttpOnly`, `XSRF-TOKEN=${xsrf}; Path=/`]
-        if (url.pathname === '/') return send(302, {}, { location: '/login', 'set-cookie': setCookie })
+        const setCookie = [
+          `app_session=${guestSid}; Path=/; HttpOnly`,
+          `XSRF-TOKEN=${xsrf}; Path=/`,
+        ]
+        if (url.pathname === '/')
+          return send(302, {}, { location: '/login', 'set-cookie': setCookie })
         return send(200, { page: 'login' }, { 'set-cookie': setCookie })
       }
       if (req.method !== 'GET') {
@@ -143,7 +147,11 @@ async function startFixture(opts: FixtureOpts) {
         if (guestDenied()) return
         const parsed = JSON.parse(raw) as { title: string }
         const id = String(++nextId)
-        const doc = { id, tenant: actor === 'victim' ? 'tenant-a' : 'tenant-b', title: parsed.title }
+        const doc = {
+          id,
+          tenant: actor === 'victim' ? 'tenant-a' : 'tenant-b',
+          title: parsed.title,
+        }
         docs.set(id, doc)
         return send(201, doc)
       }
@@ -262,7 +270,10 @@ describe('DJ-7 S2 tenancy parity: the warmed guest control on tenancy rounds', (
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak', JSON.stringify(out))
     const anon = guestRides(wire, 'POST', '/api/search')
-    assert.ok(anon.some(w => w.status === 200), JSON.stringify(anon))
+    assert.ok(
+      anon.some(w => w.status === 200),
+      JSON.stringify(anon),
+    )
   })
 })
 
@@ -324,7 +335,8 @@ async function startRbacFixture(twin: RbacTwin) {
         const setCookie = [`sid=${guestSid}; Path=/; HttpOnly`, `XSRF-TOKEN=${xsrf}; Path=/`]
         if (twin === 'persona_echo') setCookie.push(`remember=${MEMBER_SID}; Path=/; HttpOnly`)
         const page = `<html><head><meta name="csrf-token" content="${xsrf}"></head><body>login</body></html>`
-        if (url.pathname === '/') return html(302, '', { location: '/login', 'set-cookie': setCookie })
+        if (url.pathname === '/')
+          return html(302, '', { location: '/login', 'set-cookie': setCookie })
         return html(200, page, { 'set-cookie': setCookie })
       }
       if (req.method === 'GET' && url.pathname === '/api/admin/audit')
@@ -343,7 +355,8 @@ async function startRbacFixture(twin: RbacTwin) {
         const publicForm = twin === 'guest_flagged_403' && cookieless
         if (!publicForm && user === null) {
           const header = String(req.headers['x-xsrf-token'] ?? '')
-          if (!session?.xsrf || header !== session.xsrf) return json(419, { message: 'CSRF token mismatch.' })
+          if (!session?.xsrf || header !== session.xsrf)
+            return json(419, { message: 'CSRF token mismatch.' })
           if (twin === 'guest_flagged_403') return json(403, { message: 'guest flagged' })
           return html(302, '', { location: '/login' })
         }
@@ -412,8 +425,14 @@ describe('DJ-7 S2 intra-tenant RBAC: the warmed guest control is the load-bearin
   it('TP1 vulnerable: the guest-session control bounces to /login and the BFLA confirms', async () => {
     const { out, wire } = await startRbacFixture('vulnerable')
     const guest = guestEdits(wire)
-    assert.ok(guest.length > 0, `the control rode the warmed guest session: ${JSON.stringify(wire)}`)
-    assert.ok(guest.some(w => w.status === 302), JSON.stringify(guest))
+    assert.ok(
+      guest.length > 0,
+      `the control rode the warmed guest session: ${JSON.stringify(wire)}`,
+    )
+    assert.ok(
+      guest.some(w => w.status === 302),
+      JSON.stringify(guest),
+    )
     assert.equal(out.confirmed, true, brief(out))
   })
 
@@ -470,21 +489,39 @@ describe('DJ-7 S2 settlement disjointness filter', () => {
         pathAndQuery: '/',
         status: 200,
         actor,
-        wireAuthCustody: hostWireAuthCustodyOf(projectWireAuthCustody(custody, undefined, RUN, input), null),
+        wireAuthCustody: hostWireAuthCustodyOf(
+          projectWireAuthCustody(custody, undefined, RUN, input),
+          null,
+        ),
       })
     // Guest-only warm-up mints two values; the anonymous control carries both back (both guest-stamped).
     record('warm', null, hop({ rawResponseHeaders: { 'set-cookie': ['s=guest-a', 'x=guest-b'] } }))
     const anon = record('anon', null, hop({ outboundHeaders: { cookie: 's=guest-a; x=guest-b' } }))
     assert.equal(anon.wireAuthCustody?.guestAtomHmacs?.length, 2)
     // LATER, a persona hop presents the first value (promoted to a principal session after minting).
-    record('persona', 'alice', hop({ jar: { kind: 'other' }, outboundHeaders: { cookie: 's=guest-a' } }))
+    record(
+      'persona',
+      'alice',
+      hop({ jar: { kind: 'other' }, outboundHeaders: { cookie: 's=guest-a' } }),
+    )
     const counters: Record<string, number> = {}
-    const plane = wireAuthCustodyPlane(factLog, anon, (n, d = 1) => (counters[n] = (counters[n] ?? 0) + d))
+    const plane = wireAuthCustodyPlane(
+      factLog,
+      anon,
+      (n, d = 1) => (counters[n] = (counters[n] ?? 0) + d),
+    )
     assert.equal(plane.kind, 'projected')
     const kept = plane.kind === 'projected' ? (plane.custody.guestAtomHmacs ?? []) : []
     assert.equal(kept.length, 1)
-    assert.ok(anon.wireAuthCustody?.wireCredentialAtoms.some(a => a.name === 'x' && a.valueHmac === kept[0]))
+    assert.ok(
+      anon.wireAuthCustody?.wireCredentialAtoms.some(
+        a => a.name === 'x' && a.valueHmac === kept[0],
+      ),
+    )
     assert.equal(counters[GUEST_ATOMS_STRIPPED_COUNTER], 1)
-    assert.deepEqual(wireAuthCustodyPlane(undefined, anon), { kind: 'unprojected', reason: 'fact_log_unbound' })
+    assert.deepEqual(wireAuthCustodyPlane(undefined, anon), {
+      kind: 'unprojected',
+      reason: 'fact_log_unbound',
+    })
   })
 })

@@ -181,7 +181,13 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
       assert.equal(isRoundEphemeralJarSessionKey(roundSessionBrokerHandle(key)), true)
       assert.equal(sessionScopeOf(roundSessionBrokerHandle(key))?.kind, 'round_jar')
     }
-    for (const other of ['r1:7', roundSessionBrokerHandle('r1:7'), readback, 'jar-control-xyz', undefined])
+    for (const other of [
+      'r1:7',
+      roundSessionBrokerHandle('r1:7'),
+      readback,
+      'jar-control-xyz',
+      undefined,
+    ])
       assert.equal(isRoundEphemeralJarSessionKey(other), false, String(other))
     const armed = csrfSurfaceStatus({
       headers: { 'Set-Cookie': 'csrftoken=abc; Path=/' },

@@ -103,7 +103,11 @@ describe('DJ-K1 anonReplayRefusal', () => {
 describe('DJ-7 S2 guest-bound anonymous arm: asymmetric refusal', () => {
   const G1 = 'a'.repeat(64),
     G2 = 'b'.repeat(64)
-  const cookie = (valueHmac: string, name = 'app_session') => ({ carrier: 'cookie', name, valueHmac })
+  const cookie = (valueHmac: string, name = 'app_session') => ({
+    carrier: 'cookie',
+    name,
+    valueHmac,
+  })
   const guestCustody = (
     atoms: readonly unknown[],
     guestAtomHmacs: readonly string[] | undefined,
@@ -152,7 +156,10 @@ describe('DJ-7 S2 guest-bound anonymous arm: asymmetric refusal', () => {
     }
     // A non-login 3xx is no auth-shaped refusal either.
     const other = guestFact(302, { responseHeaders: { location: '/dashboard' } })
-    assert.equal(anonReplayRefusal(arm(other), { kind: 'denied_or_not_found' }, false).kind, 'not_refused')
+    assert.equal(
+      anonReplayRefusal(arm(other), { kind: 'denied_or_not_found' }, false).kind,
+      'not_refused',
+    )
   })
 
   it('header / query carriers, unlisted cookies, a persona binding or missing guest set stay credentialed', () => {
@@ -162,7 +169,11 @@ describe('DJ-7 S2 guest-bound anonymous arm: asymmetric refusal', () => {
       guestCustody([cookie(G1), cookie(G2, 'other')], [G1]),
       guestCustody([cookie(G1)], undefined),
       guestCustody([cookie(G1)], []),
-      guestCustody([cookie(G1)], [G1], { kind: 'persona', personaHandle: 'alice', atomHmacs: [G1] }),
+      guestCustody([cookie(G1)], [G1], {
+        kind: 'persona',
+        personaHandle: 'alice',
+        atomHmacs: [G1],
+      }),
     ]
     for (const c of cases) {
       const a = arm(fact({ wireAuthCustody: c }))
@@ -188,16 +199,21 @@ describe('DJ-7 S2 guest-bound anonymous arm: asymmetric refusal', () => {
     assert.deepEqual(sealed(guestCustody([cookie(G1), header], [G1, G2])), [G1])
     assert.deepEqual(sealed(guestCustody([cookie(G1)], [G1, 'c'.repeat(64)])), [G1])
     assert.deepEqual(
-      sealed(guestCustody([cookie(G1), cookie(G2, 'x')], [G1, G2], {
-        kind: 'persona',
-        personaHandle: 'alice',
-        atomHmacs: [G2],
-      })),
+      sealed(
+        guestCustody([cookie(G1), cookie(G2, 'x')], [G1, G2], {
+          kind: 'persona',
+          personaHandle: 'alice',
+          atomHmacs: [G2],
+        }),
+      ),
       [G1],
     )
     for (const bad of [undefined, null, 'x', [G1, ''], [G1, 7], {}])
       assert.deepEqual(sealed(guestCustody([cookie(G1)], bad as never)), [], JSON.stringify(bad))
     // A guest-free custody seals byte-identically to its pre-DJ-7 record (no field written).
-    assert.equal('guestAtomHmacs' in (sealWireAuthCustody(plane(custody([cookie(G1)]))) ?? {}), false)
+    assert.equal(
+      'guestAtomHmacs' in (sealWireAuthCustody(plane(custody([cookie(G1)]))) ?? {}),
+      false,
+    )
   })
 })

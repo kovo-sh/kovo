@@ -159,7 +159,10 @@ describe('DJ-7 S2 guest cookie provenance (jar ledger, never a cookie name)', ()
       .guestAtomHmacs ?? []
 
   test('ephemeral jar classifier: host-minted control / closure keys and their broker handles only', () => {
-    assert.equal(isRoundEphemeralJarSessionKey(roundEphemeralJarSessionKey('r1:7', 'control')), true)
+    assert.equal(
+      isRoundEphemeralJarSessionKey(roundEphemeralJarSessionKey('r1:7', 'control')),
+      true,
+    )
     assert.equal(isRoundEphemeralJarSessionKey(CONTROL), true)
     assert.equal(isRoundEphemeralJarSessionKey(CLOSURE), true)
     assert.notEqual(CONTROL, CLOSURE)
@@ -197,7 +200,10 @@ describe('DJ-7 S2 guest cookie provenance (jar ledger, never a cookie name)', ()
     assert.equal(events.at(-1)?.detail?.guestAtoms, 2)
     // The same value on another jar (or the closure jar) is never a guest stamp.
     assert.deepEqual(
-      guestOf(custody, { jar: { kind: 'other' }, outboundHeaders: { cookie: 'app_session=guest-1' } }),
+      guestOf(custody, {
+        jar: { kind: 'other' },
+        outboundHeaders: { cookie: 'app_session=guest-1' },
+      }),
       [],
     )
     const other = new BrokerWireAuthCustody()
@@ -257,7 +263,10 @@ describe('DJ-7 S2 guest cookie provenance (jar ledger, never a cookie name)', ()
       hop({ jar: { kind: 'other' }, outboundHeaders: { cookie: 'app_session=alice-sess' } }),
     )
     projectWireAuthCustody(custody, undefined, RUN, hop(mint('app_session=alice-sess')))
-    assert.deepEqual(guestOf(custody, { outboundHeaders: { cookie: 'app_session=alice-sess' } }), [])
+    assert.deepEqual(
+      guestOf(custody, { outboundHeaders: { cookie: 'app_session=alice-sess' } }),
+      [],
+    )
   })
 
   test('disposeRun releases the guest and principal ledgers with the run key', () => {
