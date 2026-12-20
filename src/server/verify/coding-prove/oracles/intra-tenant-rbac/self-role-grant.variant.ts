@@ -241,7 +241,8 @@ function selfGrantSlotsOf(state: RoundState, lineage: (persona: string) => strin
     const ex = state.exchanges.find(e => e.roleTag === role)
     if (ex) slot.set(role, ex)
   }
-  if (!SELF_GRANT_TAG_ONLY.some(r => slot.has(r))) return causalSelfGrantSlots(state.exchanges, lineage)
+  if (!SELF_GRANT_TAG_ONLY.some(r => slot.has(r)))
+    return causalSelfGrantSlots(state.exchanges, lineage)
   // The twin's skeleton write (`twinControl`) is a schema-premise slot only (`selfGrantPremiseOf`).
   const missing = SELF_GRANT_ROLES.filter(r => r !== 'twinControl' && !slot.has(r))
   return {

@@ -72,9 +72,16 @@ async function serveApp(t: TestContext, binds: boolean, roles: Record<string, st
     req.on('data', c => (raw += String(c)))
     req.on('end', () => {
       const auth = req.headers.authorization ?? ''
-      const who = auth.startsWith('Bearer tok-') ? userOfToken(auth.slice('Bearer tok-'.length)) : null
+      const who = auth.startsWith('Bearer tok-')
+        ? userOfToken(auth.slice('Bearer tok-'.length))
+        : null
       const url = new URL(req.url ?? '/', 'http://x')
-      const [status, out] = route(who, req.method ?? 'GET', url.pathname, raw ? JSON.parse(raw) : null)
+      const [status, out] = route(
+        who,
+        req.method ?? 'GET',
+        url.pathname,
+        raw ? JSON.parse(raw) : null,
+      )
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(out))
     })
@@ -158,7 +165,10 @@ async function proveBridge(
   const send: CodingProveHostOptions['send'] = async (persona, req, signal) => {
     const anon = persona === 'anonymous'
     const token = (req.session !== undefined && minted.get(req.session)) || `tok-${persona}`
-    const headers = { ...(req.headers ?? {}), ...(anon ? {} : { authorization: `Bearer ${token}` }) }
+    const headers = {
+      ...(req.headers ?? {}),
+      ...(anon ? {} : { authorization: `Bearer ${token}` }),
+    }
     const init = { method: req.method, headers, redirect: 'manual' as const, signal }
     const res = await fetch(req.url, req.body !== undefined ? { ...init, body: req.body } : init)
     const body = await res.text()
@@ -194,7 +204,8 @@ async function proveBridge(
     loginPersona: async (persona, sessionKey, _caller, liveness) => {
       const own = `tok-${persona}~${++mints}`
       // `foreign`: a second persona's login is handed alice's live credential (a cross-persona vault mix-up).
-      const token = vaultMode === 'foreign' && persona !== 'alice' && lastAliceToken ? lastAliceToken : own
+      const token =
+        vaultMode === 'foreign' && persona !== 'alice' && lastAliceToken ? lastAliceToken : own
       if (persona === 'alice') lastAliceToken = token
       minted.set(sessionKey, token)
       const headers = { authorization: `Bearer ${token}` }
@@ -314,7 +325,9 @@ describe('selfGrantSessionBridgeOf: rotation from host login-generation custody'
       const { bridge, counters } = fixture(opts)
       assert.deepEqual(bridge.observation, { hopExchangeIds: ['br5'], rotation: null })
       assert.deepEqual(bridge.factOf(fact('g7', 'alice#g0')), fact('g7', 'alice#g0'))
-      assert.deepEqual(counters, ['coding_prove.self_grant.login_generation_unbound.foreign_session'])
+      assert.deepEqual(counters, [
+        'coding_prove.self_grant.login_generation_unbound.foreign_session',
+      ])
     })
   }
 })
