@@ -288,6 +288,7 @@ async function recon(i: RepoMapReconInput, b: ReconBinding): Promise<RepoMapOutc
     await ws.release()
   }
   i.counter('repo_map.spend_micro_usd', Math.round(spend.usd * 1e6))
+  i.counter('repo_map.wall_ms', i.now() - startedMs)
   if (settled.kind !== 'valid') return settled
   await i.floorSettled
   const gaps = computeRepoMapCoverageGaps(
@@ -300,8 +301,6 @@ async function recon(i: RepoMapReconInput, b: ReconBinding): Promise<RepoMapOutc
     artifact: settled.artifact,
     gaps,
     turns: settled.turns,
-    spendUsd: spend.usd,
-    wallMs: i.now() - startedMs,
     refsDropped: settled.refsDropped,
   }
 }

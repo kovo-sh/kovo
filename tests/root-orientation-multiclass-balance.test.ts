@@ -68,8 +68,6 @@ const published: RepoMapOutcome = {
   },
   gaps: { sourceOnly: 2, specOnly: 0, unobserved: 1 },
   turns: 7,
-  spendUsd: 0.001,
-  wallMs: 1000,
   refsDropped: 1,
 }
 

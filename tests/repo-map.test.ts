@@ -291,7 +291,10 @@ describe('Turn-0 repo map: TP (polyglot recon)', () => {
     }
     // 10 distinct route keys; the declared DELETE invoice route is the only spec overlap; 1 observed template matches.
     assert.deepEqual(o.gaps, { sourceOnly: 9, specOnly: 1, unobserved: 9 })
-    assert.ok(o.spendUsd > 0 && o.wallMs >= 0)
+    // Spend and wall are run telemetry (counters), never dead outcome fields.
+    assert.ok((h.counts.get('repo_map.spend_micro_usd') ?? 0) > 0)
+    assert.ok(h.counts.has('repo_map.wall_ms') && (h.counts.get('repo_map.wall_ms') ?? -1) >= 0)
+    assert.ok(!('spendUsd' in o) && !('wallMs' in o))
     const doc = JSON.parse(readFileSync(join(h.plane, 'repo-map.json'), 'utf8')) as unknown
     assert.deepEqual(doc, JSON.parse(JSON.stringify(o.artifact)))
     assert.equal(h.opened, 1)
