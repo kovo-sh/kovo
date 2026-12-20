@@ -16,6 +16,7 @@ import {
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import {
   deriveEntityPath,
+  isPositional,
   prgCreateLocationRead,
   toCodecDocument,
   type SealedCodecResponse,
@@ -77,16 +78,72 @@ export function readingAt(
   return handleReadings(segment).find(h => h.kind === leaf.kind && h.value === leaf.value) ?? null
 }
 
-/** The UNIQUE (probe path segment, create position) the owner entity binds at, held by every owner read. */
+/** DJ-3 S4: the reads that may disambiguate a small-ID handle: `target` is the owner's read of the entity. */
+export interface SiblingScope {
+  readonly target: RecordedProveExchange
+  readonly exchanges: readonly RecordedProveExchange[]
+}
+
+/** A sibling entity read: the request-path segment it holds in place of the handle, and its sealed document. */
+export interface SiblingEntityRead {
+  readonly segment: string
+  readonly doc: CodecDocument
+}
+
+const queryOf = (ex: RecordedProveExchange): string => {
+  const at = ex.pathAndQuery.indexOf('?')
+  return at < 0 ? '' : ex.pathAndQuery.slice(at)
+}
+
+/**
+ * DJ-3 S4: every 2xx bodiless read of the same origin, method and query as `target` whose request path differs from
+ * the target's at exactly the ONE position holding `segment`, and there by a distinct segment, with a positional sealed
+ * document. A segment the target path holds at zero or several positions names no handle position: no siblings.
+ */
+export function siblingEntityReadsOf(
+  target: RecordedProveExchange,
+  segment: string,
+  exchanges: readonly RecordedProveExchange[],
+): readonly SiblingEntityRead[] {
+  const method = target.method.toUpperCase()
+  if (!isBodilessReadMethod(method)) return []
+  const segments = target.path.split('/')
+  const at = segments.flatMap((s, i) => (s === segment ? [i] : []))
+  const [index] = at
+  if (index === undefined || at.length > 1) return []
+  return exchanges.flatMap((ex): SiblingEntityRead[] => {
+    if (ex.origin !== target.origin || ex.method.toUpperCase() !== method) return []
+    if (queryOf(ex) !== queryOf(target) || !isHttp2xx(ex.status) || ex.evidenceInvalid) return []
+    const other = ex.path.split('/')
+    const differsAtHandleOnly =
+      other.length === segments.length &&
+      other.every((s, i) => (i === index ? s !== segment : s === segments[i]))
+    if (!differsAtHandleOnly) return []
+    const doc = docOf(ex)
+    return isPositional(doc) ? [{ segment: other[index]!, doc }] : []
+  })
+}
+
+/**
+ * The UNIQUE (probe path segment, create position) the owner entity binds at, held by every owner read. DJ-3 S4: the
+ * round's sibling reads of the scope target (`siblingEntityReadsOf`) narrow each segment's typed handle readings.
+ */
 export function entityPathOf(
   probe: RecordedProveExchange,
   createDoc: CodecDocument,
   reads: readonly CodecDocument[],
+  scope: SiblingScope,
 ): CodecPath | string {
   const bound = probe.path
     .split('/')
-    .flatMap(handleReadings)
-    .map(handle => deriveEntityPath(createDoc, handle, reads))
+    .flatMap(segment => {
+      const siblings = siblingEntityReadsOf(scope.target, segment, scope.exchanges).flatMap(s =>
+        handleReadings(s.segment).map(handle => ({ handle, doc: s.doc })),
+      )
+      return handleReadings(segment).map(handle =>
+        deriveEntityPath(createDoc, handle, reads, siblings),
+      )
+    })
     .filter(r => r.ok)
   const [only] = bound
   if (only === undefined) return 'entity_path_unbound'
@@ -117,18 +174,20 @@ export function seededCreateOf(
   claim: {
     readonly probe: RecordedProveExchange
     readonly owner: string
-    readonly reads: readonly RecordedProveExchange[]
+    /** The owner's reads of the entity; the first is the sibling-read target (`siblingEntityReadsOf`). */
+    readonly reads: readonly [RecordedProveExchange, ...RecordedProveExchange[]]
   },
 ): SeededCreate {
   const run = proveCausalRunLedger(core.evidence, state.exchanges, roundFactExchanges(core, state))
   if (run.kind !== 'run_window') return { kind: 'unattested' }
   const reads = claim.reads.map(docOf)
+  const scope = { target: claim.reads[0], exchanges: state.exchanges }
   const hits = run.priorRunExchanges.flatMap((x): CreateAnchor[] => {
     if (x.actorPersona !== claim.owner || isBodilessReadMethod(x.method.toUpperCase())) return []
     const sealed = sealedRawOf(x)
     if (sealed === null || !isHttp2xx(sealed.status)) return []
     const doc = toCodecDocument(sealed)
-    const entityPath = entityPathOf(claim.probe, doc, reads)
+    const entityPath = entityPathOf(claim.probe, doc, reads, scope)
     if (typeof entityPath === 'string') return []
     const leaf = readCodecPath(doc, entityPath)
     const segments = (x.pathAndQuery ?? '').split('?')[0]!.split('/')

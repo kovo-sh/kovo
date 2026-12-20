@@ -147,6 +147,8 @@ function victimAnchorOf(
 /**
  * PGT-E1: the entity's own tenant custody: the UNIQUE create-response position holding a typed reading of the owner's
  * tenant id that both owner reads also hold. Unbound (absent / ambiguous) keeps principal tenancy custody only.
+ * No sibling-read narrowing here: a sibling proves which position tracks the URL's HANDLE segment, so a tenant id that
+ * equals the entity id would bind the tenant to the entity's own key.
  */
 function entityTenantOf(
   claim: CausalDeltaClaim,
@@ -175,16 +177,22 @@ export function typedDeltaPathsOf(
   claim: CausalDeltaClaim,
   mint: HostDeltaMint,
 ): DeltaPaths | string {
-  return deltaPathsAt(claim, mint, docOf(claim.create))
+  // The temporal producer's round binds on its owner reads alone (no sibling scope is threaded there yet).
+  return deltaPathsAt(claim, mint, docOf(claim.create), [])
 }
 
-/** The typed-delta paths with the entity bound at `createDoc` (the cited create: the claim's own or its seed's). */
+/**
+ * The typed-delta paths with the entity bound at `createDoc` (the cited create: the claim's own or its seed's). DJ-3
+ * S4: the round's sibling reads of the owner baseline's target (`exchanges`) disambiguate a small-ID handle.
+ */
 function deltaPathsAt(
   claim: CausalDeltaClaim,
   mint: HostDeltaMint,
   createDoc: CodecDocument,
+  exchanges: readonly RecordedRoundExchange[],
 ): DeltaPaths | string {
-  const entityPath = entityPathOf(claim.probe, createDoc, ownerReadDocs(claim))
+  const scope = { target: claim.baseline, exchanges }
+  const entityPath = entityPathOf(claim.probe, createDoc, ownerReadDocs(claim), scope)
   if (typeof entityPath === 'string') return entityPath
   const field = deriveDeltaFieldPath(docOf(claim.baseline), docOf(claim.readback), mint)
   return field.ok ? { entityPath, fieldPath: field.fieldPath } : `field_${field.reason}`
@@ -244,7 +252,8 @@ async function armSmallDomainTransition(
   const { plan } = planned
   const cross = plan.custody.kind === 'cross_tenant'
   const create = createAnchorOf(core, state, claim, cross)
-  const entityPath = entityPathOf(claim.probe, create.doc, Object.values(docs))
+  const scope = { target: claim.baseline, exchanges: state.exchanges }
+  const entityPath = entityPathOf(claim.probe, create.doc, Object.values(docs), scope)
   if (typeof entityPath === 'string') return unarmed(entityPath)
   // No seed create: a cross-tenant read anchor may still stand for a row the host DB-planted for the owner.
   const planted =
@@ -446,7 +455,7 @@ export async function armCausalTenancyDelta(
   if (ownerTenantId === null) return unarmed('victim_missing_tenant')
   // DJ-3 S2: an adopted (seeded) entity's owner read is no create; the host seed's own create is the cited one.
   const create = createAnchorOf(core, state, claim, victimTenancy.tenancy === 'cross_tenant')
-  const paths = deltaPathsAt(claim, mint, create.doc)
+  const paths = deltaPathsAt(claim, mint, create.doc, state.exchanges)
   if (typeof paths === 'string') return unarmed(paths)
   const { entityPath, fieldPath } = paths
   const owner = personaInfoOf(core, claim.create.actorPersona)
