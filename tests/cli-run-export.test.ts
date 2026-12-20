@@ -420,6 +420,8 @@ test('a URL app or an unlinked project is skipped with a note; nothing is writte
     '--environment',
     'staging',
     '--owner-confirmed',
+    '--approvals',
+    'review',
   ]
   assert.equal((await cli([...confirm, '--dir', home], repo)).code, 0)
   const scan = await cli(
