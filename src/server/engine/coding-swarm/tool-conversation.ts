@@ -1,14 +1,15 @@
 /**
  * ONE shared bash tool conversation over the existing `SwarmLlmPort` + `SwarmSandboxPort` (no second runtime): a
  * system prompt, one opening user message, then append-only turns until the caller's `settle` accepts a text-only
- * turn, the signal aborts, or the provider fails.
+ * turn, the signal aborts, the provider fails, or the sandbox faults.
  *
  *   - KV prefix (Harness Law 1): every request replays the whole history verbatim (assistant reasoning included);
  *     nothing is compacted, rewritten or reordered. Host notices are appended as new user messages only.
  *   - Raw host facts, no cages (Law 3): no turn cap; the caller's `signal` (wall / run stop) is the only bound, and
  *     `wrapUpNotice` may append ONE soft `[host notice]` before a later turn.
- *   - Tools: each `bash` call runs in the caller's sandbox in call order (a sandbox fault is the tool result, never a
- *     throw); a call naming a tool outside `tools` gets a usage result.
+ *   - Tools: each `bash` call runs in the caller's sandbox in call order; a command's non-zero exit is its tool result, a
+ *     call naming a tool outside `tools` gets a usage result. A sandbox that throws (the shell itself is unavailable)
+ *     ends the conversation `sandbox_error` on its first fault: no further turn could run a command.
  *   - Settlement: a turn with no tool call is offered to `settle`: `done` ends the conversation with its value, `retry`
  *     appends its text as the next user message, `null` declines (`ended: refused`).
  */
@@ -49,11 +50,13 @@ export interface ToolConversationSpec<T> {
   readonly signal: AbortSignal
 }
 
+type ToolConversationEndReason = 'aborted' | 'refused' | 'provider_error' | 'sandbox_error'
+
 export type ToolConversationResult<T> =
   | { readonly kind: 'settled'; readonly value: T; readonly turns: number }
   | {
       readonly kind: 'ended'
-      readonly reason: 'aborted' | 'refused' | 'provider_error'
+      readonly reason: ToolConversationEndReason
       readonly detail: string
       readonly turns: number
     }
@@ -76,27 +79,32 @@ function bashCommandOf(rawArguments: string): { readonly command: string } | str
   return { command }
 }
 
+/** A tool call's result text, or the sandbox fault that ends the conversation. */
+type ToolOutcome = { readonly kind: 'result'; readonly text: string } | { readonly kind: 'sandbox_fault'; readonly detail: string }
+
+const result = (text: string): ToolOutcome => ({ kind: 'result', text })
+
 async function runBash(
   sandbox: Pick<SwarmSandboxPort, 'execBash'>,
   rawArguments: string,
-): Promise<string> {
+): Promise<ToolOutcome> {
   const parsed = bashCommandOf(rawArguments)
-  if (typeof parsed === 'string') return parsed
+  if (typeof parsed === 'string') return result(parsed)
   let res: RuntimeSandboxExecOutcome
   try {
     const timeoutMs = shellTimeoutMsOf('default', undefined, Date.now())
     res = await sandbox.execBash({ command: parsed.command, timeoutMs })
   } catch (err) {
-    return `bash: sandbox error: ${errText(err)}`
+    return { kind: 'sandbox_fault', detail: `bash: sandbox error: ${errText(err)}` }
   }
   const out = renderSandboxResult(res)
-  return res.exitCode === 0 ? out : `${out}\n[exit ${res.exitCode}]`.trimStart()
+  return result(res.exitCode === 0 ? out : `${out}\n[exit ${res.exitCode}]`.trimStart())
 }
 
-async function toolResultOf<T>(s: ToolConversationSpec<T>, call: SwarmLlmToolCall) {
+async function toolOutcomeOf<T>(s: ToolConversationSpec<T>, call: SwarmLlmToolCall) {
   const offered = s.tools.some(t => t.function.name === call.function.name)
   if (!offered || call.function.name !== 'bash')
-    return `unknown tool '${call.function.name}'; the only tool is bash`
+    return result(`unknown tool '${call.function.name}'; the only tool is bash`)
   return runBash(s.sandbox, call.function.arguments)
 }
 
@@ -109,7 +117,7 @@ export async function runToolConversation<T>(
     { role: 'user', content: s.opening },
   ]
   let wrapUpNoticed = false
-  const ended = (reason: 'aborted' | 'refused' | 'provider_error', detail: string, turns: number) =>
+  const ended = (reason: ToolConversationEndReason, detail: string, turns: number) =>
     ({ kind: 'ended', reason, detail, turns }) as const
   for (let turn = 0; ; turn++) {
     if (s.signal.aborted) return ended('aborted', errText(s.signal.reason), turn)
@@ -147,7 +155,13 @@ export async function runToolConversation<T>(
       messages.push({ role: 'user', content: decision.toolResult })
       continue
     }
-    for (const call of res.toolCalls)
-      messages.push({ role: 'tool', tool_call_id: call.id, content: await toolResultOf(s, call) })
+    for (const call of res.toolCalls) {
+      const out = await toolOutcomeOf(s, call)
+      if (out.kind === 'sandbox_fault') {
+        if (s.signal.aborted) return ended('aborted', errText(s.signal.reason), turn + 1)
+        return ended('sandbox_error', out.detail, turn + 1)
+      }
+      messages.push({ role: 'tool', tool_call_id: call.id, content: out.text })
+    }
   }
 }

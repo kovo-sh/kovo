@@ -7,6 +7,7 @@
  *     `--focus-report`, black-box (no repo), a runtime without workspaces, or a run already stopped.
  *   - Wall: `resolveRepoMapWallMs` (a registered proportional share of the run's remaining wall) is the only bound: no
  *     turn limit, one soft `[host notice]` near the wall (`repoMapWrapUpNotice`). The run's stop signal aborts it too.
+ *   - A sandbox fault (the workspace shell itself is unavailable) ends the recon at once: `failed: workspace_error`.
  *   - Settlement: on every reply without a tool call the host reads `/kovo-scratch/repo-map.json` and validates it
  *     (`validateRepoMapArtifact` against `/kovo-shared/repo-files.txt` + host line counts); a missing / malformed file
  *     is answered with the raw reason (after the wrap-up notice the recon ends instead). A valid file written before
@@ -242,6 +243,7 @@ async function converse(
   i.counter('repo_map.turns', conv.turns)
   if (conv.kind === 'settled') return { ...conv.value, turns: conv.turns }
   if (conv.reason === 'provider_error') return failed('provider_error', conv.detail)
+  if (conv.reason === 'sandbox_error') return failed('workspace_error', conv.detail)
   // Aborted at the wall / run stop, or ended without a valid file: a valid file already on disk still publishes.
   const last = await checkRepoMapFile(hostFile, repo)
   if (last.kind === 'valid') {

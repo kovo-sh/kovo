@@ -598,4 +598,42 @@ describe('runToolConversation', () => {
     assert.match(String(tools[2]), /stdin" is served to host builtins only/)
     assert.equal(tools[3], '[exit 3]')
   })
+
+  test('a sandbox fault ends the conversation (no further turn); the recon reports workspace_error', async () => {
+    const h = harness()
+    const llm = scriptedLlm(h, fromList([bashTurn('ls /repos'), textTurn('never asked')]))
+    const faulty = { execBash: () => Promise.reject(new Error('Worker session cannot shell_exec.')) }
+    const r = await runToolConversation<never>({
+      llm,
+      conversationId: 'c',
+      modelRole: 'default',
+      system: 's',
+      opening: 'o',
+      tools: CODING_SWARM_TOOLS,
+      sandbox: faulty,
+      settle: async () => null,
+      wrapUpNotice: () => null,
+      signal: new AbortController().signal,
+    })
+    assert.deepEqual(r, {
+      kind: 'ended',
+      reason: 'sandbox_error',
+      detail: 'bash: sandbox error: Worker session cannot shell_exec.',
+      turns: 1,
+    })
+    assert.equal(h.requests.length, 1)
+    const h2 = harness()
+    const ws = await h2.rt.openWorkspace!('probe', new AbortController().signal)
+    const rt = { ...h2.rt, openWorkspace: async () => ({ ...ws, sandbox: { ...ws.sandbox, ...faulty } }) }
+    const o = await launch(h2, scriptedLlm(h2, fromList([bashTurn('ls /repos')])), {
+      rt: rt as unknown as MinimalSwarmRuntime,
+    })
+    assert.deepEqual(o, {
+      kind: 'failed',
+      reason: 'workspace_error',
+      detail: 'bash: sandbox error: Worker session cannot shell_exec.',
+    })
+    assert.equal(h2.requests.length, 1)
+    assert.equal(h2.counts.get('repo_map.outcome.failed.workspace_error'), 1)
+  })
 })
