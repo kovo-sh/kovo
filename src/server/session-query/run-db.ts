@@ -14,7 +14,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../verify/replay/kernel-input-snapshot.ts'
 import { sqliteKisExchangeResolvers } from '../verify/replay/kis-v3-store-codec.ts'
-import { openReadOnlySqlite } from './session-db.ts'
+import { openReadOnlySqlite } from '../storage/sqlite-read-only.ts'
 import type {
   ExchangeRecord,
   JsonColumn,

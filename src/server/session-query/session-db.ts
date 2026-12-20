@@ -7,10 +7,10 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { pathToFileURL } from 'node:url'
+import type { DatabaseSync } from 'node:sqlite'
 import type { SessionId } from '../../shared/brands.ts'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
+import { openReadOnlySqlite } from '../storage/sqlite-read-only.ts'
 import type {
   SessionRead,
   SessionToolCall,
@@ -18,22 +18,6 @@ import type {
   SessionTurn,
   SessionUsage,
 } from './types.ts'
-
-/**
- * Open a SQLite file strictly read-only, without creating `-wal` / `-shm` sidecars or touching its mtime.
- *
- * A plain read-only open of a WAL-mode file creates and leaves both sidecars behind. When neither exists, no writer
- * holds the file and no un-checkpointed frame exists, so it opens `immutable=1` (no locks, no sidecars). When a
- * sidecar exists a writer may be live: it opens a normal read-only connection over the existing WAL.
- */
-export function openReadOnlySqlite(path: string): DatabaseSync {
-  if (existsSync(`${path}-wal`) || existsSync(`${path}-shm`))
-    return new DatabaseSync(path, { readOnly: true })
-  const url = pathToFileURL(path)
-  url.searchParams.set('mode', 'ro')
-  url.searchParams.set('immutable', '1')
-  return new DatabaseSync(url, { readOnly: true })
-}
 
 /** The session DB failed mid-read (locked / corrupt). Carries the cause and the turns read before it failed. */
 export class SessionDbUnreadableError extends Error {
