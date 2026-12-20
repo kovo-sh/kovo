@@ -344,9 +344,14 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
   const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
   /** The shard suites the merge-gate graph lane selects for `changed` (FULL fails: it must stay scoped). */
   const selectedShards = (changed: readonly string[]): readonly string[] => {
-    const sel = selectGraphTests(REPO_ROOT, changed, () => ({ kind: 'scoped', newKernelTests: [] }), {
-      kind: 'unknown',
-    })
+    const sel = selectGraphTests(
+      REPO_ROOT,
+      changed,
+      () => ({ kind: 'scoped', newKernelTests: [] }),
+      {
+        kind: 'unknown',
+      },
+    )
     assert.equal(sel.kind, 'graph', `expected a graph-scoped selection, got FULL: ${sel.reason}`)
     return sel.kind === 'graph' ? sel.selectedTests.filter(t => SHARD.test(t)).sort() : []
   }
@@ -357,7 +362,10 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
   }
 
   test('an unrelated scripts + test-file change selects no shard', () => {
-    const unrelated = ['scripts/lib/arena-scoring.ts', 'tests/test-impact-precision-routing.test.ts']
+    const unrelated = [
+      'scripts/lib/arena-scoring.ts',
+      'tests/test-impact-precision-routing.test.ts',
+    ]
     assert.deepEqual(selectedShards(unrelated), [])
   })
 
