@@ -277,14 +277,22 @@ export function responseShowsKey(view: BindingView, x: BindingExchange, key: str
   return shown ? 'present' : 'absent'
 }
 
-type CollisionQuery = [view: BindingView, ledger: readonly BindingExchange[], probe: BindingExchange, key: string]
+type CollisionQuery = [
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  probe: BindingExchange,
+  key: string,
+]
 
 /** (d): the prober's tenant never received a 2xx response showing the integer (its own same-id object). */
 export const perTenantCollision = (...q: CollisionQuery) => servedInteger(null, ...q)
 
 /** (d) beside a known owner: a same-tenant peer pair exempts only the owner's own reads (the prober and teammates count). */
-export const ownerAwareCollision = (owner: PrincipalCustodyKey, ownerTenant: TenantHandle, ...q: CollisionQuery) =>
-  servedInteger(sameAttestedTenant(ownerTenant, q[2].tenant) === 'same' ? owner : null, ...q)
+export const ownerAwareCollision = (
+  owner: PrincipalCustodyKey,
+  ownerTenant: TenantHandle,
+  ...q: CollisionQuery
+) => servedInteger(sameAttestedTenant(ownerTenant, q[2].tenant) === 'same' ? owner : null, ...q)
 
 function servedInteger(
   exempt: PrincipalCustodyKey | null,
