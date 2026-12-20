@@ -70,7 +70,7 @@ import {
   reviewerCounterexample,
   reviewerRejection,
 } from './kovo-dispatch-repair-brief.mts'
-import { OPUS_CYBER_MODEL } from './dispatch-cyber-env.mts'
+import { OPUS_CYBER_MODEL, workerModelPinArgv } from './dispatch-cyber-env.mts'
 import { reviewerCyberHop } from './kernel-review-cyber-hop.mts'
 import {
   KERNEL_REVIEW_MODEL,
@@ -313,8 +313,7 @@ export function buildReviewerArgv({
     const at = ['--worktree', worktree, '--prompt-file', promptFile]
     return ['scripts/lib/dispatch-agy.mts', 'review', ...pinNeon, ...at]
   }
-  const cyber = model === OPUS_CYBER_MODEL ? ['--model', model] : []
-  const pin = [...cyber, '--expected-model', KERNEL_REVIEW_MODEL]
+  const pin = workerModelPinArgv(KERNEL_REVIEW_MODEL, model === OPUS_CYBER_MODEL ? model : null)
   return [
     'scripts/dispatch-worker.mjs',
     '--tier',

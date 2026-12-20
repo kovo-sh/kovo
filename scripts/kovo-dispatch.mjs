@@ -62,7 +62,8 @@ import { claudeWorkerLoadsHooks } from './dispatch-worker.mjs'
 import { openWorkerInbox, publishDispatchedStream, settleDispatchedStream } from './lib/worker-inbox.mts'
 import { createLogSink, registerWorkerExit, registerWorkerStart, resolveWorkerLogPath, runDispatch } from './dispatch-worker.mjs'
 import { installCompactDispatchOutput } from './lib/kovo-dispatch-compact-output.mts'
-import { CYBER_ENV_MISSING_REASON, FABLE_CYBER_MODEL, OPUS_CYBER_MODEL, cyberEnvPresent } from './dispatch-worker.mjs'
+import { FABLE_CYBER_MODEL, OPUS_CYBER_MODEL, cyberEnvPresent } from './dispatch-worker.mjs'
+import { CYBER_REFUSAL_REASONS, workerModelPinArgv } from './lib/dispatch-cyber-env.mts'
 import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { analyzeDagCriticalPath, dagDefaultEffort, formatCriticalPathSummary } from './lib/dag-parallelism-lint.mts'
 import { ALLOW_DEEP_DAG_FLAG, DAG_PARALLELISM_VIOLATION, dagParallelismGate } from './lib/dag-parallelism-lint.mts'
@@ -885,7 +886,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, eff
   return [
     ...(workerTierArgs ?? ['--tier', 'standard', '--fallback', 'handoff', '--auto-fallback', 'none']),
     '--mode', mode,
-    ...(workerModel ? ['--model', workerModel] : ['--expected-model', expectedModel]),
+    ...workerModelPinArgv(expectedModel, workerModel), // cyber tiers keep the pin (proxy-model-mismatch refusal)
     '--worktree', worktree,
     '--prompt-file', promptFile,
     ...(effort ? ['--effort', effort] : []),
@@ -1585,8 +1586,8 @@ export async function runWorkerExec(argv, deps = {}) {
   return transportExit
 }
 
-/** Typed DONE `reason=` the escalation walker reads (only the cyber-tier custody miss today). */
-const doneReason = (res) => (res.reason === CYBER_ENV_MISSING_REASON ? ` reason=${CYBER_ENV_MISSING_REASON}` : '')
+/** Typed DONE `reason=` the escalation walker reads (the cyber-tier custody miss / proxy model mismatch). */
+const doneReason = (res) => (CYBER_REFUSAL_REASONS.includes(res.reason) ? ` reason=${res.reason}` : '')
 
 // ---------------------------------------------------------------------------------------------
 // Dispatcher main
