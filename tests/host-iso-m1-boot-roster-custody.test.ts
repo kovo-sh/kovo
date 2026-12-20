@@ -1,6 +1,6 @@
 /**
  * Host-isolation M1 boot/floor consumers: `kovo.personas` (`sandboxPersonaViews`) renders the ONE shared
- * `rosterPersonasOf` order and never lists a round's vault pool user, and the boot roster (`swarmFloorPersonasOf`
+ * `rosterPersonasOf` membership in configured order and never lists a round's vault pool user, and the boot roster (`swarmFloorPersonasOf`
  * over `resolvePersonas` summaries) keeps `prove_lane` / `round_disposable_pool` accounts out of the floor once a
  * `recon_only` lane exists, while never dropping below the two-account differential floor.
  */
@@ -60,7 +60,7 @@ function bootIdsOf(grant: readonly ResolvedPersona[]): string[] {
 }
 
 describe('kovo.personas roster view', () => {
-  it('hides the round disposableUser and renders the shared roster order, anonymous last', () => {
+  it('hides the round disposableUser and keeps configured order, anonymous last', () => {
     const views = sandboxPersonaViews([
       info('zed'),
       info('pool-1', { lifecycle: 'round_owned_disposable' }),
@@ -69,8 +69,8 @@ describe('kovo.personas roster view', () => {
     assert.deepEqual(
       views.map(v => [v.id, v.authenticated]),
       [
-        ['alice', true],
         ['zed', true],
+        ['alice', true],
         ['anonymous', false],
       ],
     )
@@ -80,7 +80,7 @@ describe('kovo.personas roster view', () => {
     const views = sandboxPersonaViews([info('anonymous', { authenticated: false }), info('bob')])
     assert.deepEqual(
       views.map(v => v.id),
-      ['bob', 'anonymous'],
+      ['anonymous', 'bob'],
     )
   })
 })
