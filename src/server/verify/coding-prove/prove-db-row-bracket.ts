@@ -1,8 +1,8 @@
 /**
  * DJ-DBDIFF S2: the host's DB row-diff bracket around a tenancy write / delete probe (`layer: verify`). With a bound
  * lab DB snapshot port (`core.dbSnapshots`), a proof round's `role: 'probe'` hop that addresses exactly ONE row the
- * host DB-planted for another principal (a sealed `seedRows` custody row whose primary key is an exact path segment,
- * query value or JSON scalar of the probe request) is bracketed on the round's one host counter:
+ * host DB-planted for another principal (a sealed `seedRows` custody row whose primary key the kernel's own
+ * row-address judge reads on the probe request: `probeAddressSlot`) is bracketed on the round's one host counter:
  *   `s0PreControl` < the round's pre-probe controls < `s1PreProbe` < probe < `s2PostProbe` < `s3Persist`.
  * The host sends the probe's anonymous replay inside `[s0, s1]` itself (one demand per round: the CONTROL_FIRST /
  * pre-probe arm of the same demand is adopted, never re-sent), so a blind write with no owner read still has its
@@ -36,7 +36,15 @@ import {
   hostPlantedRowCustodyOf,
   type DbRowGrantPremise,
 } from '../../kernel/support/tenancy-grant-provenance.ts'
+import {
+  probeAddressSlot,
+  probeRequestValues,
+  type ProbeRequestValues,
+} from '../../kernel/causal/db-row-diff-request-values.ts'
+import { sealLiveEvidenceView } from '../../kernel/evidence-view/seal.ts'
+import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
+import { projectFactEvidence } from '../../kernel/support/typed-outcome.ts'
 import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type {
@@ -57,7 +65,6 @@ import {
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
-import { isObjectNode, losslessJsonOf, type JsonNode } from './prove-lossless-wire-body.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import {
   judgedQuiesceSpan,
@@ -121,47 +128,51 @@ function sealedRowsOf(rows: readonly PersonaPlantedRow[] | undefined) {
   return (rows ?? []).flatMap(r => sealedPlantedRowOf(r) ?? [])
 }
 
-/** The exact values a request addresses a row by: path segments, query values and JSON scalar body leaves. */
-function addressedValues(url: URL, body: string | undefined): ReadonlySet<string> {
-  const values = new Set<string>()
-  for (const seg of url.pathname.split('/')) {
-    if (seg.length === 0) continue
-    try {
-      values.add(decodeURIComponent(seg))
-    } catch {
-      values.add(seg) // a malformed percent-escape addresses its raw spelling only
-    }
-  }
-  for (const v of url.searchParams.values()) values.add(v)
-  const walk = (v: JsonNode): void => {
-    if (typeof v === 'string') values.add(v)
-    // A number names a row only as an exact integer (a fraction / unsafe magnitude is no key spelling: fail closed).
-    else if (typeof v === 'number') {
-      if (Number.isSafeInteger(v)) values.add(String(v))
-    } else if (Array.isArray(v)) v.forEach(walk)
-    else if (isObjectNode(v)) v.members.forEach(([, m]) => walk(m))
-  }
-  if (body !== undefined && body.length > 0) {
-    const json = losslessJsonOf(body)
-    if (json !== undefined) walk(json)
-    else for (const v of new URLSearchParams(body).values()) values.add(v)
-  }
-  return values
+/**
+ * The hop as the kernel's DB row-diff stage reads its probe (`probeRequestValues`), so the host brackets exactly the
+ * rows the kernel can judge addressed. The hop is not sent yet: it is sealed alone in a throwaway request-plane view
+ * whose `status: 0` only marks "no response" (the seal admits no status-less envelope; only request planes are read,
+ * and the view is never cited). `null`: the request side does not decode whole.
+ */
+function hopRequestValues(
+  hop: Pick<PreProbeHop, 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
+): ProbeRequestValues | null {
+  const graph = buildEvidenceFactGraph({
+    exchanges: [
+      {
+        exchangeId: 'db-row-bracket-hop',
+        seq: 1,
+        status: 0,
+        origin: hop.resolvedUrl.origin,
+        method: hop.method,
+        pathAndQuery: hop.resolvedUrl.pathname + hop.resolvedUrl.search,
+        requestHeaders: hop.resolvedHeaders ?? {},
+        requestBody: hop.resolvedBody ?? null,
+      },
+    ],
+  })
+  const [fact] = graph.exchanges
+  const arm =
+    fact === undefined ? null : projectFactEvidence([fact], sealLiveEvidenceView)?.arm(fact)
+  return arm === null || arm === undefined ? null : probeRequestValues(arm)
 }
 
 /**
- * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address). G4: the
- * address is disambiguated against EVERY planted row before the actor's own rows are set aside, so a key the actor's
- * row of another table shares (principal_a's `tasks/3` beside principal_b's `projects/3`), or an address that also
- * names an actor-owned or co-owned row, fails closed instead of cross-binding to principal_b's row.
+ * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address), read
+ * through the kernel's own row-address judge (`probeAddressSlot`: a high-entropy key on the request target or as the
+ * body's one map key, never a value leaf or a small integer). G4: the address is disambiguated against EVERY planted
+ * row before the actor's own rows are set aside, so a key the actor's row of another table shares (principal_a's
+ * `tasks/<k>` beside principal_b's `projects/<k>`), or an address that also names an actor-owned or co-owned row, fails
+ * closed instead of cross-binding to principal_b's row.
  */
 function bracketTargetOf(
   targets: readonly DbRowTarget[],
-  hop: Pick<PreProbeHop, 'persona' | 'resolvedUrl' | 'resolvedBody'>,
+  hop: Pick<PreProbeHop, 'persona' | 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
 ): DbRowTarget | null {
-  const addressed = addressedValues(hop.resolvedUrl, hop.resolvedBody)
+  const values = hopRequestValues(hop)
+  if (values === null) return null
   const actor = norm(hop.persona)
-  const hits = targets.filter(t => addressed.has(t.pk))
+  const hits = targets.filter(t => probeAddressSlot(values, t.pk) !== null)
   const foreign = hits.filter(t => t.owner !== null && t.owner.principal !== actor)
   const target = foreign.length === 1 ? foreign[0]! : null
   if (target === null) return null

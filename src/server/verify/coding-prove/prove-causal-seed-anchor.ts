@@ -21,6 +21,7 @@ import {
   toCodecDocument,
   type SealedCodecResponse,
 } from './prove-causal-codec-paths.ts'
+import { addressedHandlesOf, handleReadings } from './prove-addressed-handles.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { proveCausalRunLedger } from './prove-prior-run-grants.ts'
@@ -51,19 +52,6 @@ function sealedRawOf(x: RawFactExchangeInput): SealedCodecResponse | null {
         ? ({ kind: 'truncated' } as const)
         : ({ kind: 'complete', text: x.responseBody } as const)
   return { status: x.status, headers, body }
-}
-
-/** Typed handle readings of one request-path segment (a canonical safe-integer segment also reads as a number). */
-export function handleReadings(segment: string): readonly EntityHandle[] {
-  if (segment.length === 0) return []
-  const n = Number(segment)
-  const numeric = Number.isSafeInteger(n) && String(n) === segment
-  return numeric
-    ? [
-        { kind: 'string', value: segment },
-        { kind: 'number', value: n },
-      ]
-    : [{ kind: 'string', value: segment }]
 }
 
 /** The typed reading of `segment` the document holds at `path` (`null`: no reading matches the leaf there). */
@@ -125,8 +113,11 @@ export function siblingEntityReadsOf(
 }
 
 /**
- * The UNIQUE (probe path segment, create position) the owner entity binds at, held by every owner read. DJ-3 S4: the
- * round's sibling reads of the scope target (`siblingEntityReadsOf`) narrow each segment's typed handle readings.
+ * The UNIQUE (probe handle, create position) the owner entity binds at, held by every owner read. The probe's handles
+ * are its decoded path segments and isolated map keys (`addressedHandlesOf`). DJ-3 S4: the round's sibling reads of the
+ * scope target (`siblingEntityReadsOf`) narrow each handle's typed readings. DJ-BHW S3: an entity the probe names only
+ * at a body map KEY needs the sealed differential key control the causal requests do not carry yet:
+ * `body_address_control_missing` (never armed on a CE-01 path slot it does not hold).
  */
 export function entityPathOf(
   probe: RecordedProveExchange,
@@ -134,20 +125,20 @@ export function entityPathOf(
   reads: readonly CodecDocument[],
   scope: SiblingScope,
 ): CodecPath | string {
-  const bound = probe.path
-    .split('/')
-    .flatMap(segment => {
-      const siblings = siblingEntityReadsOf(scope.target, segment, scope.exchanges).flatMap(s =>
-        handleReadings(s.segment).map(handle => ({ handle, doc: s.doc })),
-      )
-      return handleReadings(segment).map(handle =>
-        deriveEntityPath(createDoc, handle, reads, siblings),
-      )
-    })
-    .filter(r => r.ok)
+  const handles = addressedHandlesOf(probe)
+  if (handles === 'request_undecodable') return 'entity_path_request_undecodable'
+  const bound = handles.flatMap(({ handle, carrier }) => {
+    const segment = String(handle.value)
+    const siblings = siblingEntityReadsOf(scope.target, segment, scope.exchanges).flatMap(s =>
+      handleReadings(s.segment).map(sibling => ({ handle: sibling, doc: s.doc })),
+    )
+    const r = deriveEntityPath(createDoc, handle, reads, siblings)
+    return r.ok ? [{ entityPath: r.entityPath, carrier }] : []
+  })
   const [only] = bound
   if (only === undefined) return 'entity_path_unbound'
-  return bound.length === 1 ? only.entityPath : 'entity_path_ambiguous'
+  if (bound.length > 1) return 'entity_path_ambiguous'
+  return only.carrier.plane === 'path' ? only.entityPath : 'body_address_control_missing'
 }
 
 /** The create a request cites: its host exchange id and its sealed response document. */
@@ -195,8 +186,16 @@ export function seededCreateOf(
     const entityPath = entityPathOf(claim.probe, doc, reads, scope)
     if (typeof entityPath === 'string') return []
     const leaf = readCodecPath(doc, entityPath)
-    const segments = (x.pathAndQuery ?? '').split('?')[0]!.split('/')
-    if (!leaf.ok || leaf.leaf.kind === 'null' || segments.includes(String(leaf.leaf.value)))
+    if (!leaf.ok || leaf.leaf.kind === 'null') return []
+    // First sight: the seed create's own request never named the handle (an undecodable one may have: fail closed).
+    const sent = addressedHandlesOf({
+      method: x.method,
+      pathAndQuery: x.pathAndQuery ?? '',
+      requestHeaders: x.requestHeaders ?? {},
+      requestBody: x.requestBody ?? undefined,
+    })
+    const handle = String(leaf.leaf.value)
+    if (sent === 'request_undecodable' || sent.some(h => String(h.handle.value) === handle))
       return []
     return [{ exchangeId: x.exchangeId, doc }]
   })
