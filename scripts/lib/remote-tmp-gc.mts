@@ -10,7 +10,13 @@
  *     job's `cmd.pid`, when recorded) that no longer exists; a dir without a record (written before records existed)
  *     only when it was last modified before the current boot started (`/proc/stat` btime), AND
  *   - no live process has its cwd inside it, AND
- *   - it holds no `out.bundle` (a finished result awaiting pull-back: remote-stranded-bundles.mts collects it).
+ *   - its result state is `none`. `resultState` types what a finished job left behind:
+ *       `bundle`: `out.bundle` (a finished result awaiting pull-back: remote-stranded-bundles.mts collects it);
+ *       `kept`: `REMOTE_OUT_KEPT_FILE` (KEEP_OUT=1, REMOTE_JOB_KEPT: the bundle step failed, so the worktree and its
+ *         `kovo-job-<runId>` branch are the only copy of the finished commits; the marker names that branch and
+ *         `prune_stale_job_refs` keeps it too, pool-stale-job-refs.mts);
+ *       `none`: no unconsumed result (never had one, or the host consumed it and removed the dir / marker).
+ *     Only `none` is ever collected.
  * A record of this boot with no owner pid (`-`: preflight allocated it, the coordinator still holds it) is kept.
  *
  * Removal takes the per-repo worktree flock that every pool worktree add / remove / prune holds
@@ -36,6 +42,12 @@ export const REMOTE_TMP_GC_MIN_AGE_MS = 2 * 60 * 60 * 1000
 export const REMOTE_TMP_GC_LOG = '.kovo-remote-gc.log'
 const REMOTE_TMP_GC_ERR = '.kovo-remote-gc.err'
 const REMOTE_TMP_GC_LOCK = '.kovo-remote-gc.lock'
+
+/**
+ * KEEP_OUT=1 marker inside a `kovo-remote-*` dir (pool-scheduler `buildRemoteJobScript`): holds the job branch's full
+ * ref (`refs/heads/kovo-job-<runId>`) while the finished commits exist only there; removed once out.bundle carries them.
+ */
+export const REMOTE_OUT_KEPT_FILE = 'out.kept'
 
 /**
  * The GC itself (`node -e <this> -- <tmpRoot> <minAgeMs> <reportPath|->`), CommonJS so it runs on a bare remote node.
@@ -66,11 +78,23 @@ for (const entry of fs.readdirSync('/proc')) {
   if (cwd) cwds.push(cwd.replace(/ \(deleted\)$/, ''));
 }
 const lines = [];
-const counts = { scanned: 0, removed: 0, young: 0, live: 0, stranded: 0, failed: 0 };
+const counts = { scanned: 0, removed: 0, young: 0, live: 0, kept: 0, stranded: 0, failed: 0 };
 const commons = new Set();
+// 'bundle' | 'kept' | 'none': the unconsumed result a finished job left in dir (see the module doc).
+function resultState(dir) {
+  if (read(() => fs.lstatSync(path.join(dir, 'out.bundle')))) return 'bundle';
+  if (read(() => fs.lstatSync(path.join(dir, ${JSON.stringify(REMOTE_OUT_KEPT_FILE)})))) return 'kept';
+  return 'none';
+}
 function verdict(dir, st) {
   if (Date.now() - st.mtimeMs < minAgeMs) return ['young'];
-  if (read(() => fs.statSync(path.join(dir, 'out.bundle')))) return ['stranded'];
+  const state = resultState(dir);
+  switch (state) {
+    case 'bundle': return ['stranded'];
+    case 'kept': return ['kept'];
+    case 'none': break;
+    default: throw new Error('unknown result state ' + state);
+  }
   const real = read(() => fs.realpathSync(dir)) || dir;
   if (cwds.some((c) => c === real || c.startsWith(real + '/'))) return ['live'];
   const rec = read(() => fs.readFileSync(path.join(dir, ${JSON.stringify(REMOTE_OWNER_FILE)}), 'utf8'));
