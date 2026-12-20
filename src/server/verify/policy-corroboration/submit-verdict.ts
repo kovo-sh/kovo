@@ -50,10 +50,7 @@ INTENTIONALLY_OPEN_OR_UNSPECIFIED fits when no read/query of that entity restric
 including public resources and a consistent read-open / write-restricted split where all reads are unrestricted
 and only mutations are guarded. Cite the production source lines the label relies on: each citation is a
 repo-relative path (relative to /repos) and a 1-based inclusive line range at the committed revision. Tests,
-comments, docs, OpenAPI text and blank lines never count as evidence.`.replaceAll(
-  '\n',
-  ' ',
-)
+comments, docs, OpenAPI text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
 /** The per-call `submit_verdict` schema: `label` offered exactly in `labels` order. */
 export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSchema {
@@ -70,7 +67,8 @@ export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSc
         },
         steelmanDefense: {
           type: 'string',
-          description: 'The strongest good-faith defense of the observed access, answering violationCase.',
+          description:
+            'The strongest good-faith defense of the observed access, answering violationCase.',
         },
         label: { type: 'string', enum: [...labels] },
         citations: {
@@ -134,7 +132,10 @@ export function decodeSubmitVerdict(
       return { kind: 'malformed', reason: 'citation_malformed', detail: `citations[${i}]` }
     parsed.push(cite)
   }
-  return { kind: 'parsed', reply: { violationCase, steelmanDefense, label: chosen, citations: parsed } }
+  return {
+    kind: 'parsed',
+    reply: { violationCase, steelmanDefense, label: chosen, citations: parsed },
+  }
 }
 
 /**

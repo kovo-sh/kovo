@@ -547,7 +547,10 @@ test('7. the two-pillar standard names its clean-twin acquittals in the prompt a
     ])
       assert.ok(surface.includes(acquittal), `acquits ${acquittal}`)
     assert.match(surface, /\(a\)[^]*bypassed or misapplied[^]*\(b\)[^]*same entity/)
-    assert.match(surface, /BOTH the unguarded handler AND the guarding\/filtering sibling or shared policy/)
+    assert.match(
+      surface,
+      /BOTH the unguarded handler AND the guarding\/filtering sibling or shared policy/,
+    )
     assert.match(surface, /violationCase[^]*steelmanDefense/)
   }
   assert.match(DEFENSE_ATTORNEY_SYSTEM_PROMPT, /never\s+tests, comments, docs, or OpenAPI text/)

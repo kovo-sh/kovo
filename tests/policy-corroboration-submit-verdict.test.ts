@@ -98,13 +98,16 @@ test('prompt/tool parity: both state the same symmetric pillar (b) standard', ()
       'denies (401/403/404) OR filters/scopes out',
       'same underlying record type returned in this response',
       'active runtime grant matching this recorded exchange',
-      'self-scoping to the caller\'s own records',
+      "self-scoping to the caller's own records",
       'test allowlist',
       'is NOT a grant',
       'consistent read-open / write-restricted split where all reads are unrestricted',
       'cite BOTH the unguarded handler AND the guarding/filtering sibling or shared policy',
     ]) {
-      const p = name === 'tool description' ? phrase.replace('same underlying record type', 'same record type') : phrase
+      const p =
+        name === 'tool description'
+          ? phrase.replace('same underlying record type', 'same record type')
+          : phrase
       assert.ok(text.includes(p), `${name} must state: ${p}`)
     }
   }

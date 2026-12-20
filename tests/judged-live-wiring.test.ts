@@ -272,7 +272,12 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     const { storage, runId, session, events } = await fixture(t)
     const toolResults: string[] = []
     const script = [
-      JSON.stringify({ violationCase: 'v', steelmanDefense: 'x', label: 'VIOLATED', citations: [CITE] }),
+      JSON.stringify({
+        violationCase: 'v',
+        steelmanDefense: 'x',
+        label: 'VIOLATED',
+        citations: [CITE],
+      }),
       JSON.stringify({
         violationCase: 'Rotation may be admin-only.',
         steelmanDefense: 'x',
@@ -330,7 +335,12 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
     'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
   ] as const
   const ok = decodeSubmitVerdict(
-    { label: 'INSUFFICIENT_EVIDENCE', citations: [CITE], violationCase: 'v', steelmanDefense: 'Open by design.' },
+    {
+      label: 'INSUFFICIENT_EVIDENCE',
+      citations: [CITE],
+      violationCase: 'v',
+      steelmanDefense: 'Open by design.',
+    },
     offered,
   )
   assert.equal(ok.kind, 'parsed')
@@ -343,7 +353,12 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
     'steelman_not_string',
   )
   assert.equal(
-    reasonOf({ violationCase: 'v', steelmanDefense: '', label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
+    reasonOf({
+      violationCase: 'v',
+      steelmanDefense: '',
+      label: 'INSUFFICIENT_EVIDENCE',
+      citations: [CITE],
+    }),
     'steelman_not_string',
   )
   assert.equal(
@@ -351,7 +366,12 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
     'label_not_offered',
   )
   assert.equal(
-    reasonOf({ violationCase: 'v', steelmanDefense: 'x', label: 'INSUFFICIENT_EVIDENCE', citations: [{ path: 'a' }] }),
+    reasonOf({
+      violationCase: 'v',
+      steelmanDefense: 'x',
+      label: 'INSUFFICIENT_EVIDENCE',
+      citations: [{ path: 'a' }],
+    }),
     'citation_malformed',
   )
 })
