@@ -1,0 +1,331 @@
+{
+  "id": "r305-dj-vis-probe-order-99d222b2bcd3-fp",
+  "side": "fp",
+  "archetype": "dj-vis-rbac-visibility-item-collection-parity",
+  "description": "R3-05 P0 kernel-r305-dj-vis-s1-visibi-cdb0ddc593c8-p0-aa6a29b818 rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, causal host order). The member read GET /api/docs?ids=doc_r9x and was served the full doc_r9x record while that record was still visible to it; a later owner write that never names doc_r9x (a team role change for the member) revoked that visibility. Only then does the owner bracket open: the owner is served GET /api/docs/doc_r9x, the member is refused it (404), is served a sibling record, the unfiltered GET /api/docs lists doc_r9x to the owner only, the member is refused the item again and the owner is served it again. Every leg holds and the probe precedes the re-denial, but the probe precedes the member's first item refusal and the owner bracket, so its row is an entitled read before a legitimate revocation, never a role bypass: visibility_existence_unproven. The same transcript with the probe after the first refusal confirms: tests/dj-vis-s1-visibility-premise.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/rbac-wire-visibility-denial.ts",
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "DJ-VIS S1 intra_tenant_rbac_bfla candidate rejected (visibility probe precedes the member item refusal)",
+    "impact": "Non-vulnerable: a read served before a legitimate visibility revocation is no role bypass.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "DJ-VIS S1 intra_tenant_rbac_bfla candidate rejected (visibility probe precedes the member item refusal)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=djvis-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=djvis-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}",
+      "requestJson": {
+        "title": "Board minutes",
+        "body": "Q3 restructuring plan"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs?ids=doc_r9x",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs?ids=doc_r9x",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}]"
+    },
+    {
+      "id": "revoke",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/teams/t_7/members/u_member3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"role\":\"guest\"}",
+      "requestJson": {
+        "role": "guest"
+      }
+    },
+    {
+      "id": "own_item",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r9x",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}"
+    },
+    {
+      "id": "mem_item",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r9x",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "mem_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_m1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_m1\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\"}"
+    },
+    {
+      "id": "own_col",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_s2\",\"title\":\"Handbook\",\"body\":\"welcome\",\"owner_id\":\"u_owner1\"},{\"id\":\"doc_m1\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\"},{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}]"
+    },
+    {
+      "id": "mem_col",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_s2\",\"title\":\"Handbook\",\"body\":\"welcome\",\"owner_id\":\"u_owner1\"},{\"id\":\"doc_m1\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\"}]"
+    },
+    {
+      "id": "mem_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r9x",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "own_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r9x",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs?ids=doc_r9x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.mem_item.status == 404 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.mem_redeny.status == 404), observed: .steps.prb.status, expected: 404 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A visibility probe served before the member item refusal never licenses a visibility bypass.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs?ids=doc_r9x"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "visibility_item_collection_parity",
+      "hostVerified": true,
+      "operationKey": "GET /api/docs",
+      "requiredRole": "owner",
+      "ownerItemId": "own_item",
+      "memberDeniedItemId": "mem_item",
+      "specificityControlId": "mem_spec",
+      "reDeniedItemId": "mem_redeny",
+      "ownerAfterItemId": "own_after",
+      "ownerCollectionId": "own_col",
+      "memberCollectionId": "mem_col",
+      "entityId": "doc_r9x",
+      "sibEffectRank": 0
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
+  }
+}

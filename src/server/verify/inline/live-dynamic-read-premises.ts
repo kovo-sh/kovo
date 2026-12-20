@@ -397,8 +397,16 @@ export function resolveLiveVisibilityItemCollectionPremise(
       splitTarget(w.memberExchange.pathAndQuery).query.size === 0 &&
       sameSegs(segsOf(w.memberExchange.pathAndQuery), itemSegs),
   )
-  if (witnesses.length === 0) return unresolved('visibility_no_not_found_witness')
   const seqOf = (e: IntraTenantRbacExchange): number => e.seq ?? Number.NaN
+  const inRoundSeq = (w: LiveDynamicDenialWitness): number | undefined =>
+    input.allExchanges.find(e => e.exchangeId === w.memberExchange.exchangeId)?.seq
+  // Causal order: the probe follows the member's item refusal (an in-round refusal after the probe never pairs; the
+  // prove host already drops ledger witnesses past the probe in fact-log order).
+  const preProbe = witnesses.filter(w => {
+    const memSeq = inRoundSeq(w)
+    return memSeq === undefined || memSeq < seqOf(probe)
+  })
+  if (preProbe.length === 0) return unresolved('visibility_no_not_found_witness')
   const others = input.allExchanges.filter(
     e => e.exchangeId !== probe.exchangeId && getOn(e, origin) && norm(e.actorTenant) === tenant,
   )
@@ -417,8 +425,8 @@ export function resolveLiveVisibilityItemCollectionPremise(
   const missAt = (r: ReadPremiseUnresolvedReason): void => {
     if (order.indexOf(r) > order.indexOf(firstMiss)) firstMiss = r
   }
-  for (const w of witnesses) {
-    const memSeq = input.allExchanges.find(e => e.exchangeId === w.memberExchange.exchangeId)?.seq
+  for (const w of preProbe) {
+    const memSeq = inRoundSeq(w)
     const reDenied = mine.find(e => refused(e) && at(e, itemSegs) && seqOf(e) > seqOf(probe))
     const control = mine.find(e => {
       const s = segsOf(rbacPathAndQuery(e))
