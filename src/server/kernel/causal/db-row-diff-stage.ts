@@ -295,7 +295,9 @@ function actorLinked(s0: IndexedSnapshot, pre: readonly IndexedRow[], actor: Own
   const keys = new Set([actor.principal, actor.tenant].filter(v => isValidBaselineObjectId(v)))
   for (const { row } of s0.rows.values()) {
     const o = row.owner
-    const actors = o.kind === 'owned' && (norm(o.principal) === actor.principal || norm(o.tenant) === actor.tenant)
+    const actors =
+      o.kind === 'owned' &&
+      (norm(o.principal) === actor.principal || norm(o.tenant) === actor.tenant)
     if (actors && isValidBaselineObjectId(row.pk)) keys.add(row.pk)
   }
   const folded = new Set([...keys].map(foldedId).filter(k => k.length > 0))
@@ -309,7 +311,8 @@ function ambientDrift(br: Bracketed, targetKey: string, owner: Owner): boolean |
   for (const [key, r0] of br.s0.rows) {
     const o = r0.row.owner
     const owners =
-      o.kind === 'owned' && (norm(o.principal) === owner.principal || norm(o.tenant) === owner.tenant)
+      o.kind === 'owned' &&
+      (norm(o.principal) === owner.principal || norm(o.tenant) === owner.tenant)
     if (key === targetKey || !owners) continue
     const r1 = br.s1.rows.get(key)
     if (r1 === undefined) continue
@@ -363,7 +366,11 @@ function markerCredit(
   for (const s of [br.s0, br.s1])
     for (const [key, { row }] of s.rows)
       for (const cell of row.cells)
-        if (cell.value.kind === 'text' && cell.value.spelling.includes(marker) && !peerRows.has(key))
+        if (
+          cell.value.kind === 'text' &&
+          cell.value.spelling.includes(marker) &&
+          !peerRows.has(key)
+        )
           return 'db_row_diff_marker_preexisting'
   if (requestCarries(input.p, input.probe, marker) !== true)
     return 'db_row_diff_marker_not_probe_only'

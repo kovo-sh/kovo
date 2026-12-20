@@ -76,12 +76,19 @@ function thirdTenant(arm: CustodyArm, owner: Owner, actor: Owner): Owner | null 
   const { canonicalActor, tenant, isAnonymous } = arm.fact
   if (isAnonymous || canonicalActor === null || tenant === null) return null
   const who = { principal: norm(canonicalActor), tenant: norm(tenant) }
-  const disjoint = [owner, actor].every(o => o.principal !== who.principal && o.tenant !== who.tenant)
+  const disjoint = [owner, actor].every(
+    o => o.principal !== who.principal && o.tenant !== who.tenant,
+  )
   return disjoint ? who : null
 }
 
 /** The high-entropy keys of the judged table's rows `who` owns (principal and tenant) present in `s0`. */
-function ownedKeys(s0: HostDbRowSnapshotFact, table: string, targetPk: string, who: Owner): string[] {
+function ownedKeys(
+  s0: HostDbRowSnapshotFact,
+  table: string,
+  targetPk: string,
+  who: Owner,
+): string[] {
   if (s0.capture.kind !== 'complete') return []
   const owns = (r: DbRowObservation): boolean =>
     r.owner.kind === 'owned' &&
@@ -94,8 +101,9 @@ function ownedKeys(s0: HostDbRowSnapshotFact, table: string, targetPk: string, w
 }
 
 /**
- * `own` carries the probe's exact request with `targetPk` swapped for `pk` alone: the request target and the whole raw
- * request body byte-equal under the swap (a lossy body is never parity), addressing `pk`, on `ctrl`'s header plane.
+ * `own` carries the probe's exact request with `targetPk` swapped for `pk` alone: the bound operation (the one
+ * evidence-binding layer) and, beside it, the request target and the whole raw request body byte-equal under the swap
+ * (a lossy body is never parity), addressing `pk`, on `ctrl`'s header plane.
  */
 function requestParity(
   p: FactEvidenceProjection,
@@ -105,7 +113,10 @@ function requestParity(
   targetPk: string,
   pk: string,
 ): boolean {
-  if (probe.fact.pathAndQuery.replaceAll(targetPk, pk) !== own.fact.pathAndQuery) return false
+  const sameTarget =
+    sameOperation(own, probe) &&
+    probe.fact.pathAndQuery.replaceAll(targetPk, pk) === own.fact.pathAndQuery
+  if (!sameTarget) return false
   const [ownBody, probeBody] = [bodyText(p, own, 'request'), bodyText(p, probe, 'request')]
   if (ownBody === null || probeBody === null || probeBody.replaceAll(targetPk, pk) !== ownBody)
     return false
@@ -124,7 +135,6 @@ function peerOwnOf(input: DbRowDiffStageInput, ctrl: CustodyArm, who: Owner): Pe
     if (f.canonicalActor === null || f.tenant === null || f.isAnonymous) continue
     if (norm(f.canonicalActor) !== who.principal || norm(f.tenant) !== who.tenant) continue
     if (!before(armPlace(own), s0) || !isServed(p, own) || !isDecodedWrite(p, own)) continue
-    if (!sameOperation(own, probe)) continue
     const pk = keys.find(k => requestParity(p, own, probe, ctrl, b.targetPk, k))
     if (pk !== undefined) return { ctrl, peerOwn: own, peerOwnPk: pk }
   }
@@ -147,7 +157,12 @@ export function peerDischarges(
     if (who === null || !deniedSameOperation(input, ctrl) || !rankFloor(ctrl, input.probe)) continue
     const d = peerOwnOf(input, ctrl, who)
     if (d === null) continue
-    const control = { kind: 'canonical_op_denied', ctrl, peerOwn: d.peerOwn, tenancy: 'cross_tenant' } as const
+    const control = {
+      kind: 'canonical_op_denied',
+      ctrl,
+      peerOwn: d.peerOwn,
+      tenancy: 'cross_tenant',
+    } as const
     const verdict = classifyCrossTenantControl(input.p, control, input.probe, SERVED_2XX_ONLY)
     if (verdict.kind === 'discharged') out.push(d)
   }

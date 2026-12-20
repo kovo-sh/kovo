@@ -192,15 +192,27 @@ function plantedRowPremiseOf(core: ProveHostCore, target: DbRowTarget): DbRowGra
 
 /** The persona's host-custodied role as the one privilege comparator's identity (no attested tier). */
 const rankOf = (role: string | null) =>
-  ({ handle: null, role: normalizeRole(role), tenant: null, auth: 'unknown', sameSite: null }) as const
+  ({
+    handle: null,
+    role: normalizeRole(role),
+    tenant: null,
+    auth: 'unknown',
+    sameSite: null,
+  }) as const
 
 /**
  * DJ-DBDIFF S7: a persona whose denial can discharge the kernel's `canonical_op_denied` control: ranked at least as the
  * actor (`comparePrivilege`: a lower or unknown rank's denial may be a role gate) and holding a sealed planted row of
  * the target's table other than the target (the own row its served run of the probe's request is judged on, `s0`).
  */
-function peerEligible(core: ProveHostCore, target: DbRowTarget, actor: string, id: string): boolean {
-  const custody = (p: string) => core.personaMap.get(p) ?? core.personaMap.get(canonicalPersonaId(p))
+function peerEligible(
+  core: ProveHostCore,
+  target: DbRowTarget,
+  actor: string,
+  id: string,
+): boolean {
+  const custody = (p: string) =>
+    core.personaMap.get(p) ?? core.personaMap.get(canonicalPersonaId(p))
   const [peer, prober] = [custody(id), custody(actor)]
   if (peer === undefined || prober === undefined || peer.id === prober.id) return false
   const order = comparePrivilege(rankOf(peer.role), rankOf(prober.role))
@@ -223,7 +235,8 @@ function bracketPeerOf(core: ProveHostCore, target: DbRowTarget, actor: string):
   const actorTenant = liveTenantOf(core.personaMap, actor)
   const peers = new Map(
     [...core.personaMap].filter(
-      ([id]) => id === actor || id === canonicalPersonaId(actor) || peerEligible(core, target, actor, id),
+      ([id]) =>
+        id === actor || id === canonicalPersonaId(actor) || peerEligible(core, target, actor, id),
     ),
   )
   return ownerTenant === null || actorTenant === null

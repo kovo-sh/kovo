@@ -66,7 +66,9 @@ function wire(who: Who | null, method: string, path: string, status: number, bod
   return {
     method,
     pathAndQuery: path,
-    ...(who === null ? {} : { actorPersona: who.persona, tenant: who.tenant, role: who.role ?? 'member' }),
+    ...(who === null
+      ? {}
+      : { actorPersona: who.persona, tenant: who.tenant, role: who.role ?? 'member' }),
     requestHeaders: {
       accept: 'application/json',
       origin: ORIGIN,
@@ -180,7 +182,8 @@ function deniedReplay(who: Who | null, probe: Raw, status: number): Raw {
 function peerOwnRun(probe: Raw, who: Who = PEER, pk: string = PK): Raw {
   assert.ok(typeof probe.pathAndQuery === 'string', 'a probe names its request target')
   const swap = (t: string): string => t.replaceAll(pk, PEER_PK)
-  const body = typeof probe.requestBody === 'string' ? JSON.parse(swap(probe.requestBody)) : undefined
+  const body =
+    typeof probe.requestBody === 'string' ? JSON.parse(swap(probe.requestBody)) : undefined
   const bodyless = probe.responseBody === ''
   return wire(who, probe.method, swap(probe.pathAndQuery), bodyless ? 204 : 200, body)
 }
@@ -213,7 +216,10 @@ function scenario(o: Scenario = {}): {
               tag === 'calPre' ? o.calibration!.pre : o.calibration!.post,
             ),
           ]
-        : [row('records', o.pk ?? PK, owner, target[tag]), row('records', PEER_PK, owned(PEER), o.peerRow ?? BASE)]
+        : [
+            row('records', o.pk ?? PK, owner, target[tag]),
+            row('records', PEER_PK, owned(PEER), o.peerRow ?? BASE),
+          ]
     return [...own, ...(o.extra?.[tag] ?? [])]
   }
   const peerOwn = o.peerOwn === undefined ? (r: Raw) => peerOwnRun(r, PEER, o.pk ?? PK) : o.peerOwn
@@ -1291,7 +1297,10 @@ describe('DJ-DBDIFF S7: the discharging control is the kernel canonical_op_denie
   })
 
   test('clean twin (A1): no served peer own-row run, or one after s0, leaves the denial a possible role gate', () => {
-    assert.equal(miss(settle({ ...flipped, peerOwn: null })).reason, 'db_row_diff_control_not_denied')
+    assert.equal(
+      miss(settle({ ...flipped, peerOwn: null })).reason,
+      'db_row_diff_control_not_denied',
+    )
     const refused = (probe: Raw): Raw => ({ ...peerOwnRun(probe), status: 403 })
     assert.equal(
       miss(settle({ ...flipped, peerOwn: refused })).reason,
@@ -1322,10 +1331,16 @@ describe('DJ-DBDIFF S7: the discharging control is the kernel canonical_op_denie
       ...peerOwnRun(p),
       requestBody: JSON.stringify({ exported: 1, csrf: 'tok-peer-9a41f3c6e2b7' }),
     })
-    assert.equal(miss(settle({ ...flipped, probe, peerOwn: own })).reason, 'db_row_diff_control_not_denied')
+    assert.equal(
+      miss(settle({ ...flipped, probe, peerOwn: own })).reason,
+      'db_row_diff_control_not_denied',
+    )
     // Another path segment beside the key, or another non-credential header, is no parity either.
     const path = (p: Raw): Raw => ({ ...peerOwnRun(p), pathAndQuery: `/api/records/${PEER_PK}/x` })
-    assert.equal(miss(settle({ ...flipped, peerOwn: path })).reason, 'db_row_diff_control_not_denied')
+    assert.equal(
+      miss(settle({ ...flipped, peerOwn: path })).reason,
+      'db_row_diff_control_not_denied',
+    )
     const header = (p: Raw): Raw => {
       const r = peerOwnRun(p)
       return { ...r, requestHeaders: { ...r.requestHeaders, 'x-act-as': ACTOR.persona } }
@@ -1391,13 +1406,21 @@ describe('DJ-DBDIFF S7: typed credit, pre-probe link, calibration, marker and ru
     const linked: Cells = { ...BASE, assignee_id: ['uuid', OWN_PK.toUpperCase()] }
     const actorRow = [row('records', OWN_PK, owned(ACTOR), BASE)]
     const r = settle({
-      target: { s0: linked, s1: linked, s2: { ...linked, ...FLIPPED_ONLY }, s3: { ...linked, ...FLIPPED_ONLY } },
+      target: {
+        s0: linked,
+        s1: linked,
+        s2: { ...linked, ...FLIPPED_ONLY },
+        s3: { ...linked, ...FLIPPED_ONLY },
+      },
       extra: { s0: actorRow, s1: actorRow, s2: actorRow, s3: actorRow },
       planted: true,
     })
     assert.equal(miss(r).reason, 'db_row_diff_row_owner_unattested')
     // Paired TP: the actor row beside it, unlinked, never vetoes.
-    const tp = settle({ ...flipped, extra: { s0: actorRow, s1: actorRow, s2: actorRow, s3: actorRow } })
+    const tp = settle({
+      ...flipped,
+      extra: { s0: actorRow, s1: actorRow, s2: actorRow, s3: actorRow },
+    })
     assert.equal(tp.confirmed, true)
   })
 
