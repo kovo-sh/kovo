@@ -29,6 +29,15 @@ const TEST_FILE = 'tests/x.test.ts'
 test('attemptRedRevert: a merge-batch spawn fault is an INFRA_RETRY, and the retry lands the revert', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'red-revert-spawn-fault-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
+  // The revert's own git calls (commit-tree) read process.env: give them the identity, never the host's git config.
+  const saved = Object.fromEntries(Object.keys(IDENTITY).map(k => [k, process.env[k]]))
+  Object.assign(process.env, IDENTITY)
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
   const repo = join(root, 'repo')
   mkdirSync(join(repo, 'tests'), { recursive: true })
   const git = (...args: string[]) =>
