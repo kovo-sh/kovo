@@ -40,7 +40,7 @@ export const settle: RouteSettle = async ({ core, state, input }) => {
   const write = committedNonceWriteOf(state)
   const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
   const plan = planStoredSinkArm({
-    outcome: rejected,
+    rejectCode: rejected.confirmed ? null : rejected.reasonCode,
     write,
     personas:
       write === null ? [] : storedSinkPersonasOf(roundPersonasOf(core, state), write, credentialOf),

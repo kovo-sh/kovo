@@ -108,7 +108,8 @@ after(
 /**
  * The run's armed-nonce ledger, as the scoped browser attestor keeps it: a call presenting ANOTHER armed nonce of the
  * run is tallied in `priorNonceCalls` (settled once that nonce's visits ended), never as a rejected attempt. Loopback
- * simplification (labeled): a nonce settles at its last visit's start, so a later visit never races the same ms.
+ * simplification (labeled): a nonce settles 1ms before its last visit's start, so it settles strictly before any
+ * later visit starts (a real lease ends well before the next visit; same-ms ties would read as a quiesce breach).
  */
 const settledAtByNonce = new Map<string, number>()
 
@@ -125,7 +126,7 @@ const loopbackRuntime: ScopedBrowserRuntime = {
       const settledAt = m[1] === nonce ? undefined : settledAtByNonce.get(m[1] ?? '')
       return settledAt === undefined ? [] : [settledAt]
     })
-    if (nonce !== null) settledAtByNonce.set(nonce, startedAt)
+    if (nonce !== null) settledAtByNonce.set(nonce, startedAt - 1)
     const at = Math.max(Date.now(), startedAt)
     const callbacks = Array.from({ length: count }, () => ({
       frameUrl: url,
@@ -186,7 +187,8 @@ function recorded(
   write?: { readonly rawBody: string; readonly body: string; readonly handle: string },
 ): RecordedProveExchange {
   const path = method === 'GET' ? '/feed' : '/comments'
-  const headers = write === undefined ? {} : { 'content-type': 'application/json' }
+  const headers: Record<string, string> =
+    write === undefined ? {} : { 'content-type': 'application/json' }
   const ex: RecordedProveExchange = {
     ...{ exchangeId: `ex-${state.exchanges.length + 1}`, seq: ++state.seq, origin, method, path },
     ...{
@@ -213,7 +215,7 @@ function recorded(
 
 const PERSONAS = ['alice', 'bob', 'carol'] as const
 const credentialOf = (p: string) => `fp-${p}`
-const sweep: BrowserExecRenderSweep = {
+const sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }> = {
   kind: 'bound',
   port: scopedRenderSweepPort(loopbackRuntime, new AbortController().signal, () => undefined),
   personas: PERSONAS,
@@ -305,12 +307,12 @@ const PERSONA_INFOS = [
 async function armRound(
   state: RoundState,
   write: RecordedProveExchange,
-  privilege: typeof ALL_LOW,
+  privilege: (writer: string) => BrowserWriterPrivilege,
 ) {
   const settle = settleWith(privilege)
   const rejected = await settle(state)
   const plan = planStoredSinkArm({
-    outcome: rejected,
+    rejectCode: rejected.confirmed ? null : rejected.reasonCode,
     write,
     personas: storedSinkPersonasOf(PERSONA_INFOS, write, credentialOf),
     surface: {
@@ -390,7 +392,7 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
       'xss_stored_privileged_writer',
       'the original rejection is relayed verbatim',
     )
-    assert.ok(counters.includes(`${STORED_SINK}.rejected.xss_no_sink_witness`))
+    assert.ok(counters.includes(`${STORED_SINK}.rejected.xss_no_sink_witness`), counters.join())
   })
 })
 
@@ -436,9 +438,12 @@ function oobExchange(
   }
 }
 const NO_SENTINEL: InternalSentinelPort = {
-  kind: 'unavailable',
-  reason: 'test',
-} as InternalSentinelPort
+  kind: 'bound',
+  address: '127.0.0.1',
+  addressClass: 'loopback',
+  tls: false,
+  source: 'dedicated_private',
+}
 
 function oobPort(verdicts: ProveOobRoundAttestation[]) {
   const live: ProveOobMint = { token: 'tok0', carrier: 'live', value: mintValue('live', 0) }
@@ -535,7 +540,7 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
     const rejected = await settleWith(ADMIN_ALICE)(state)
     assert.equal(rejected.reasonCode, 'xss_stored_privileged_writer')
     const plan = planStoredSinkArm({
-      outcome: rejected,
+      rejectCode: rejected.confirmed ? null : rejected.reasonCode,
       write,
       personas: storedSinkPersonasOf(PERSONA_INFOS, write, credentialOf),
       surface: { kind: 'browser', manualProbe: false },

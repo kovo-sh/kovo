@@ -283,7 +283,7 @@ async function retriggerAsPrincipalB(
   const c = probeCarriage(port)
   const write = c.kind === 'stored_flow' && isHttp2xx(c.exchange.status) ? c.exchange : null
   const plan = planStoredSinkArm({
-    outcome: { confirmed: false, reasonCode: rejected.reasonCode },
+    rejectCode: rejected.reasonCode,
     write,
     personas: write === null ? [] : port.sinkPersonasOf(write),
     surface: { kind: 'oob' },

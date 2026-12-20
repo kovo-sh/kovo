@@ -73,7 +73,8 @@ export type StoredSinkSurface =
   | { readonly kind: 'oob' }
 
 export interface StoredSinkPlanInput {
-  readonly outcome: { readonly confirmed: boolean; readonly reasonCode: string }
+  /** The settled round's reject code (verbatim); `null` = the round confirmed. */
+  readonly rejectCode: string | null
   /** The round's committed (2xx / PRG) write that carried a host-minted handle; `null` = none. */
   readonly write: RecordedProveExchange | null
   readonly personas: readonly StoredSinkPersona[]
@@ -138,7 +139,8 @@ function replantPlan(
 
 /** Plan the host re-arm of an unconfirmed stored round (pure). */
 export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
-  if (input.outcome.confirmed) return declined('round_confirmed')
+  const code = input.rejectCode
+  if (code === null) return declined('round_confirmed')
   const write = input.write
   if (write === null) return declined('no_host_minted_committed_write')
   const principalB = input.personas.find(
@@ -148,7 +150,6 @@ export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
     principalB === undefined
       ? declined('no_distinct_principal')
       : { kind: 'steps', steps: [{ kind, persona: principalB }] }
-  const code = input.outcome.reasonCode
   const surface = input.surface
   switch (surface.kind) {
     case 'browser':
