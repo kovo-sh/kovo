@@ -17,21 +17,31 @@
  *    stamp, not a handed-over handle, so it issues nothing (its year never ties a probe's `2026`). Any other value of
  *    those fields (`Expires: tok_...`, `Retry-After: 86400`) and every other header stay issued; first sight, earlier
  *    sightings and naive controls keep reading the full `all` hay.
+ *  - W1.11 Fix D: a `Content-Type` response header that is only RFC 9110 framing ({@link isFramingContentType}: an exact
+ *    codec-named media type with optional `charset` parameters, the request-side R8 rule) issues nothing either, so its
+ *    `application` / `json` words never tie a probe value. Vendor / `+json` types, `boundary`, quoted or listed values
+ *    stay issued; `all` / `served` are unchanged.
+ *  - W1.11 Fix A′ (`issuedOpaque`): a presented field name that is not handle-shaped matches only an issuer's opaque
+ *    (unparsed, `key === ''`) body text, never a structured response value (a JSON / form / table value or a header).
+ *  - W1.11 Fix C ({@link isCalendarDatePhrase}): an exact `D[D] Month YYYY` phrase naming a real Gregorian day is a date,
+ *    not a handle, so the cone never matches it against an issuer's own request `args`.
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { planesWitnessAbsence } from '../support/plane-decode.ts'
 import { occursHandle } from './handle-flow-cone.ts'
-import type { WirePlaneValue, WireSidePlanes } from './wire-value-planes.ts'
+import { codecNamedMediaType, type WirePlaneValue, type WireSidePlanes } from './wire-value-planes.ts'
 
 /** Issuer haystacks: every decoded value and key (R4) with its W1.7 percent readings (`all`: sightings only); the same
- * minus W1.10 HTTP-date stamps as issued hay (`issuedValues`: decoded values only, matched by field names and plain
- * words; `issuedAll`: values and keys); `served` (verbatim, no percent readings: the R7 haystack, so decoding only
- * ever adds a veto), and `args` (W1.9: the issuer's own request body values, empty for a clean denial). */
+ * minus W1.10 HTTP-date and W1.11 framing `Content-Type` stamps as issued hay (`issuedValues`: decoded values only,
+ * matched by handle-shaped field names; `issuedOpaque`: the opaque body values among them, matched by any field name;
+ * `issuedAll`: values and keys); `served` (verbatim, no percent readings: the R7 haystack, so decoding only ever adds
+ * a veto), and `args` (W1.9: the issuer's own request body values, empty for a clean denial). */
 export interface IssuerHay {
   readonly blind: boolean
   readonly issuedValues: string
+  readonly issuedOpaque: string
   readonly issuedAll: string
   readonly all: string
   readonly served: string
@@ -100,6 +110,21 @@ const MONTHS: readonly string[] = [
   'Nov',
   'Dec',
 ]
+/** Gregorian month names in full (W1.11 Fix C; `MONTHS` holds the 3-letter forms). */
+const MONTHS_L: readonly string[] = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
 /** RFC 9110 fields whose value is an HTTP-date (`Retry-After` also allows delay-seconds, which stays issued). */
 const HTTP_DATE_FIELDS: readonly string[] = ['date', 'expires', 'last-modified', 'retry-after']
 
@@ -117,11 +142,16 @@ function isTimeOfDay(s: string | undefined): boolean {
   return h !== null && m !== null && sec !== null && h <= 23 && m <= 59 && sec <= 60
 }
 
-/** A real Gregorian calendar day (`month` 0-based) falling on `weekday` (0 = Sunday; Sakamoto's method). */
-function isCalendarDay(year: number, month: number, day: number, weekday: number): boolean {
+/** `day` of `month` (0-based) is a real Gregorian calendar day of `year` (month lengths and leap years). */
+function isGregorianDay(year: number, month: number, day: number): boolean {
   const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month]
-  if (days === undefined || day < 1 || day > days) return false
+  return days !== undefined && day >= 1 && day <= days
+}
+
+/** A real Gregorian calendar day (`month` 0-based) falling on `weekday` (0 = Sunday; Sakamoto's method). */
+function isCalendarDay(year: number, month: number, day: number, weekday: number): boolean {
+  if (!isGregorianDay(year, month, day)) return false
   const y = month < 2 ? year - 1 : year
   const offset = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][month]!
   return (
@@ -173,18 +203,56 @@ function isHttpDate(value: string): boolean {
   )
 }
 
+/**
+ * W1.11 Fix C: `v` is exactly `D[D] SP month SP YYYY` (a 3-letter or full Gregorian month name, case-sensitive) naming
+ * a real Gregorian calendar day (`19 December 2026`, `29 Feb 2028`). No trimming, case folding or other spacing: a
+ * grouped code (`4821 9930`), an impossible day (`31 Feb 2026`) or any other phrase is not a date.
+ */
+export function isCalendarDatePhrase(v: string): boolean {
+  const p = v.split(' ')
+  if (p.length !== 3) return false
+  const day = digits(p[0], p[0]!.length === 1 ? 1 : 2)
+  const month = Math.max(MONTHS.indexOf(p[1]!), MONTHS_L.indexOf(p[1]!))
+  const year = digits(p[2], 4)
+  return day !== null && year !== null && month >= 0 && isGregorianDay(year, month, day)
+}
+
+/**
+ * W1.11 Fix D: a `Content-Type` value that is only framing: no quote or list comma, an exact codec-named media type
+ * (`codecNamedMediaType`), and `charset=<value>` parameters only. A vendor or `+json` type, `boundary`, or any other
+ * parameter is not framing and stays issued.
+ */
+function isFramingContentType(value: string): boolean {
+  if (value.includes('"') || value.includes(',')) return false
+  const [head, ...params] = value.split(';')
+  return (
+    codecNamedMediaType(head!) &&
+    params.every(raw => {
+      const eq = raw.indexOf('=')
+      return eq > 0 && raw.slice(0, eq).trim().toLowerCase() === 'charset' && raw.slice(eq + 1).trim() !== ''
+    })
+  )
+}
+
+/** A raw response header whose whole value is a host stamp (W1.10 HTTP-date, W1.11 framing `Content-Type`). */
+const isStamp = (v: WirePlaneValue): boolean =>
+  v.plane === 'response_header' &&
+  v.role === 'raw' &&
+  ((HTTP_DATE_FIELDS.includes(v.key.toLowerCase()) && isHttpDate(v.value)) ||
+    (v.key.toLowerCase() === 'content-type' && isFramingContentType(v.value)))
+
 /** The issuer haystacks of one exchange's `response` side and its issued request `args` ({@link issuedArgText}). */
 export function issuerHay(response: WireSidePlanes, args: readonly string[]): IssuerHay {
   const decoded = response.values.filter(v => v.role !== 'raw')
-  // W1.10: a date field's every decoded reading leaves the issued hay iff its whole raw value is an HTTP-date.
-  const stamps = response.values
-    .filter(v => v.plane === 'response_header' && v.role === 'raw')
-    .filter(v => HTTP_DATE_FIELDS.includes(v.key.toLowerCase()) && isHttpDate(v.value))
-    .map(v => v.key)
+  // W1.10 / W1.11: a stamp field's every decoded reading leaves the issued hay iff its whole raw value is a stamp.
+  const stamps = response.values.filter(isStamp).map(v => v.key)
   const issued = decoded.filter(v => v.plane !== 'response_header' || !stamps.includes(v.key))
+  const valuesOf = (vs: readonly WirePlaneValue[]): string =>
+    vs.flatMap(v => (v.role === 'value' ? readings(v.value) : [])).join(SEP)
   return {
     blind: response.kind === 'blind',
-    issuedValues: issued.flatMap(v => (v.role === 'value' ? readings(v.value) : [])).join(SEP),
+    issuedValues: valuesOf(issued),
+    issuedOpaque: valuesOf(issued.filter(v => v.plane === 'response_body' && v.key === '')),
     issuedAll: issued.flatMap(v => readings(v.value)).join(SEP),
     all: decoded.flatMap(v => readings(v.value)).join(SEP),
     served: decoded.map(v => v.value).join(SEP),

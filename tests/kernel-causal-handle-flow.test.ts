@@ -712,8 +712,13 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
     // Twins: a content-length the sealed body does not frame, a quoted (never split) parameter, a vendor type.
     const long = flow([served, probe(framed, '{"note":"hi!"}')])
     assert.equal(tokenOf(long), 'request_header:content-length')
+    // W1.11 Fix D: the issuer's framing `Content-Type` issues nothing, so the quoted twin needs a quoted (issued) one.
     const quoted = { ...framed, 'content-type': 'application/json; charset="utf-8"' }
-    assert.equal(tokenOf(flow([served, probe(quoted)])), 'request_header:content-type')
+    assert.equal(vetoKind(flow([served, probe(quoted)])), 'clear')
+    const quotedServed = issuer('served', 1, '{"ok":true}', {
+      responseHeaders: { 'content-type': 'application/json; charset="utf-8"' },
+    })
+    assert.equal(tokenOf(flow([quotedServed, probe(quoted)])), 'request_header:content-type')
     const vendor = issuer('served', 1, '{"ok":true}', {
       responseHeaders: { 'content-type': 'application/vnd.app-a+json' },
     })

@@ -97,6 +97,8 @@ export interface PriorRoundSlotReads {
   readonly planes: (f: FactExchange) => ExchangeValuePlanes
   /** `v` is `mint`'s first sight: no other issuer not provably after `mint` served (or may have served) it. */
   readonly firstSight: (v: string, mint: FactExchange) => boolean
+  /** `e` served `v` (case-folded or in a decoded view) or, blind, may have served it. */
+  readonly servedBy: (e: FactExchange, v: string) => boolean
 }
 
 /** The one decoded value a request path segment holds (`null`: several readings, e.g. a percent-escaped segment). */
@@ -123,19 +125,41 @@ const names = (side: WireSidePlanes, needles: readonly string[]): boolean =>
     'every',
   )
 
+/** The request body keys of `side` (decoded values only). */
+const requestKeysOf = (side: WireSidePlanes): string =>
+  [...new Set(side.values.flatMap(v => (v.plane === 'request_body' && v.role === 'value' ? [v.key] : [])))]
+    .sort()
+    .join('\u0000')
+
+/** The response body keys of `side` (decoded values only). */
+const responseKeysOf = (side: WireSidePlanes): string =>
+  [...new Set(side.values.flatMap(v => (v.plane === 'response_body' && v.role === 'value' ? [v.key] : [])))]
+    .sort()
+    .join('\u0000')
+
 /**
  * W1.9 prior-round id slot (the pure port of `tenancy-prior-round-id-slot.ts`): the path keys `k` of the prober's
  * principal `hop` (never the probe) that leave its presented values. One key at most, and only when every wire fact holds:
- *  - `hop` is a same-origin, same-method safe read whose raw request target differs from the probe's ONLY at path
- *    segment `k` (same segment count, same query), the probe's segment `vid` is a bound anchor id, and the hop's is
- *    `x` (each one unescaped reading; neither contains the other);
- *  - the anchor's complete body serves `vid` under exactly one key `K`;
- *  - an owner twin (the anchor's persona, at the anchor's exact origin, method and request target; a complete, non-refused
- *    `ok` outcome) served `x` under exactly `K` and nowhere else in its body, on first sight; its whole request never named `x`
- *    and its response never named an anchor id (case-folded, every decoded view; a decode ceiling names them);
- *  - B1: the twin completed before the hop was sent, and the hop completed before the anchor was sent.
+ *  - `hop` is a same-origin, same-method request whose raw request target differs from the probe's ONLY at path
+ *    segment `k` (same segment count, same query), where the probe's segment is `vid` and the hop's is `x` (each one
+ *    unescaped reading; neither contains the other), and the hop completed before the anchor was sent (B1);
+ *  - Branch A (W1.9, a create anchor): `hop` is a safe read, `vid` is a bound anchor id, the anchor's complete body
+ *    serves `vid` under exactly one key `K`, and an owner twin (the anchor's persona, at the anchor's exact origin,
+ *    method and request target; a complete, non-refused `ok` outcome) served `x` under exactly `K` and nowhere else in
+ *    its body, on first sight; its whole request never named `x` and its response never named an anchor id (case-folded,
+ *    every decoded view; a decode ceiling names them); the twin completed before the hop was sent;
+ *  - Branch B (W1.11 Fix E, a native create-then-read slot): the anchor is a safe read of the probe's exact target
+ *    whose complete body serves `vid` (the probe's LEAF segment, a probed object id) under exactly one key `K`; the hop
+ *    names no anchor or probed id on any plane of a complete request and response (a hop that touched the current object
+ *    is a grant path: `tenancy-prior-round-uuid-earlier-object-names-vid-fp`); and an anchor-persona `POST` twin at the
+ *    probe's collection route (its path minus the leaf, no query) served `x` exactly as in Branch A, with `x` its SOLE
+ *    sight: no other issuer, in any order, served (or, blind, may have served) it. A hop that is no safe read also needs
+ *    `vid`'s own anchor-persona `POST` mint at that route serving `vid` under exactly `K`, with the twin's request and
+ *    response body keys (`tenancy-sibling-write-slot-round1-same-op-tp`).
  * An earlier round's probe of an object the owner's same create minted addresses an object of `vid`'s role, so it redeems
- * nothing. Any doubt (unordered, blind, ambiguous key, escaped segment) keeps every value presented.
+ * nothing. Any doubt (unordered, blind, ambiguous key, escaped segment) keeps every value presented. Known soundness TP
+ * gaps kept fail closed: a short `vid` a sibling body names (`tenancy-prior-round-sibling-child-read-tp`) and the
+ * trailing-slash `Location` sibling create (`wave2c`, P0 92ec8036d1).
  */
 export function priorRoundSlotKeys(
   reads: PriorRoundSlotReads,
@@ -143,12 +167,13 @@ export function priorRoundSlotKeys(
   probe: FactExchange,
   anchor: FactExchange,
   anchorIds: ReadonlySet<string>,
+  probedObjectIds: ReadonlySet<string>,
   issuers: readonly FactExchange[],
 ): ReadonlySet<string> {
   const none = new Set<string>()
   const same =
     hop.origin === probe.origin && hop.method.toUpperCase() === probe.method.toUpperCase()
-  if (hop === probe || !same || queryOf(hop) !== queryOf(probe) || !reads.safeRead(hop)) return none
+  if (hop === probe || !same || queryOf(hop) !== queryOf(probe)) return none
   if (!reads.follows(hop, anchor)) return none
   const [h, p] = [rawPathSegments(hop), rawPathSegments(probe)]
   const diff = h.length === p.length ? [...h.keys()].filter(i => h[i] !== p[i]) : []
@@ -156,31 +181,74 @@ export function priorRoundSlotKeys(
   const k = `${diff[0]}`
   const vid = soleSegment(reads.planes(probe).request, k)
   const x = soleSegment(reads.planes(hop).request, k)
-  if (vid === null || x === null || !anchorIds.has(vid) || x.includes(vid) || vid.includes(x))
-    return none
+  if (vid === null || x === null || x.includes(vid) || vid.includes(x)) return none
   const keys = bodyKeysOf(reads.planes(anchor).response, vid)
   if (keys.size !== 1) return none
-  const ids = [...anchorIds]
-  const twin = (t: FactExchange): boolean => {
+  const ids = [...new Set([...anchorIds, ...probedObjectIds])]
+  /** `t` is an anchor-persona, complete, non-refused `ok` exchange serving `v` under exactly `K` and nowhere else. */
+  const servesUnderK = (t: FactExchange, v: string): boolean => {
     const { request, response } = reads.planes(t)
-    const served = bodyKeysOf(response, x)
+    const served = bodyKeysOf(response, v)
     return (
       t !== anchor &&
       t.actorPersona !== null &&
       t.actorPersona === anchor.actorPersona &&
       t.origin === anchor.origin &&
-      t.method === anchor.method &&
-      t.pathAndQuery === anchor.pathAndQuery &&
       outcomeIsOk(foldOutcome(t)) &&
       !reads.refused(t) &&
       served.size === 1 &&
       [...keys].every(key => served.has(key)) &&
-      request.kind === 'complete' &&
+      request.kind === 'complete'
+    )
+  }
+  /** The twin minted `x` before the hop, never named it in its request, and never named one of `named`. */
+  const mintedX = (t: FactExchange, named: readonly string[]): boolean => {
+    const { request, response } = reads.planes(t)
+    return (
+      servesUnderK(t, x) &&
       reads.follows(t, hop) &&
       reads.firstSight(x, t) &&
       !names(request, [x]) &&
-      !names(response, ids)
+      !names(response, named)
     )
   }
-  return issuers.some(twin) ? new Set([k]) : none
+  // Branch A (W1.9): an owner twin at the anchor's own create target.
+  const branchA = (): boolean =>
+    reads.safeRead(hop) &&
+    anchorIds.has(vid) &&
+    issuers.some(
+      t =>
+        mintedX(t, [...anchorIds]) &&
+        t.method === anchor.method &&
+        t.pathAndQuery === anchor.pathAndQuery,
+    )
+  // Branch B (W1.11 Fix E): the anchor is the owner's read of the probe's exact target; the twin is a collection create.
+  const nativeSlot = (): boolean => {
+    const hopSide = reads.planes(hop)
+    if (diff[0] !== p.length - 1 || !probedObjectIds.has(vid)) return false
+    if (!reads.safeRead(anchor) || anchor.origin !== probe.origin) return false
+    if (anchor.pathAndQuery !== probe.pathAndQuery) return false
+    if (hopSide.request.kind !== 'complete' || hopSide.response.kind !== 'complete') return false
+    if (names(hopSide.request, ids) || names(hopSide.response, ids)) return false
+    const route = p.slice(0, -1).join('/')
+    const create = (t: FactExchange): boolean =>
+      t.method.toUpperCase() === 'POST' &&
+      queryOf(t) === null &&
+      rawPathSegments(t).join('/') === route
+    const soleSight = (t: FactExchange): boolean =>
+      !issuers.some(e => e !== t && reads.servedBy(e, x))
+    const twins = issuers.filter(t => create(t) && mintedX(t, ids) && soleSight(t))
+    if (reads.safeRead(hop)) return twins.length > 0
+    const sameShape = (a: FactExchange, b: FactExchange): boolean => {
+      const [sa, sb] = [reads.planes(a), reads.planes(b)]
+      return (
+        requestKeysOf(sa.request) === requestKeysOf(sb.request) &&
+        responseKeysOf(sa.response) === responseKeysOf(sb.response)
+      )
+    }
+    return twins.some(t =>
+      issuers.some(m => m !== t && create(m) && servesUnderK(m, vid) && sameShape(t, m)),
+    )
+  }
+  return branchA() || nativeSlot() ? new Set([k]) : none
 }

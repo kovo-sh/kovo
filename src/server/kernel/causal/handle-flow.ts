@@ -90,6 +90,7 @@ import {
 } from './handle-flow-cone.ts'
 import {
   decodedSighting,
+  isCalendarDatePhrase,
   issuedArgText,
   issuerHay,
   percentDecodedOnce,
@@ -638,13 +639,14 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
     ...reads,
     planes: run.planes,
     firstSight: (v: string, mint: FactExchange) => !sightedElsewhere(v, mint),
+    servedBy,
   }
   const dropOf = (hop: FactExchange): SubjectDrop => {
     if (anchor === null) return (_v, token) => hostExact(token)
     const prefix = anchorPathPrefix(hop, anchor)
     // W1.9 prior-round id slot: the prober's earlier same-operation read of the owner's earlier create.
     const slot = principal(hop)
-      ? priorRoundSlotKeys(slotReads, hop, probe, anchor, anchorIds, issuers)
+      ? priorRoundSlotKeys(slotReads, hop, probe, anchor, anchorIds, subject.probedObjectIds, issuers)
       : new Set<string>()
     // R2 b' and the bound ids address the claimed object on the probe only: any other cone hop is a relay, so an
     // anchor-path value it presents (a keyed parent's join code redeemed at `/join/<code>`) stays presented. W1.8: a
@@ -754,12 +756,17 @@ function hopVeto(
     const ids = { issuer: issuer.exchangeId, hop: hop.exchangeId }
     if (tokens === null) return { kind: 'blind_hop', ...ids }
     const hay = run.hay(issuer)
-    // W1.9: the issuer's own request arguments issue handle-shaped values only (never a field name). R4: a presented
-    // value ties issuer values AND keys whatever its lexical shape (a code an issuer serves only as a JSON object key
-    // may have been handed over); only a presented field name (`asKey`) matches issuer values alone.
+    // W1.9: the issuer's own request arguments issue handle-shaped values only (never a field name or, W1.11 Fix C, a
+    // calendar date phrase). R4: a presented value ties issuer values AND keys whatever its lexical shape (a code an
+    // issuer serves only as a JSON object key may have been handed over); a presented field name (`asKey`) matches
+    // issuer values alone, and (W1.11 Fix A′) a plain-word one only an opaque body's text.
     const issues = (t: Presented): boolean =>
-      occursHandle(t.token, t.asKey ? hay.issuedValues : hay.issuedAll) ||
-      (!t.asKey && isHandleShaped(t.token) && occursHandle(t.token, hay.args))
+      t.asKey
+        ? occursHandle(t.token, isHandleShaped(t.token) ? hay.issuedValues : hay.issuedOpaque)
+        : occursHandle(t.token, hay.issuedAll) ||
+          (isHandleShaped(t.token) &&
+            !isCalendarDatePhrase(t.token) &&
+            occursHandle(t.token, hay.args))
     const matched = (hay.blind ? tokens : tokens.filter(issues)).filter(
       t => (!denial || isHandleShaped(t.token)) && !discharged(t, issuer),
     )
