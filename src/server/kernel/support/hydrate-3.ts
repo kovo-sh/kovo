@@ -7,7 +7,6 @@ import { responseDigestText } from './transcript-host-view.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   sha256Hex,
-  hasBracketingBaselineDelta,
   isBoundReadbackDelta,
   isReadbackBoundToTarget,
   isReadbackOfNewlyCreatedEntity,
@@ -905,7 +904,7 @@ export function hydrateCryptoScope(h: HCtx): void {
             !isMaskedReadPayload(rb.step.json, rb.step.body) &&
             isReadbackBoundToTarget(rb, rE) &&
             (!replayThin ||
-              hasBracketingBaselineDelta(rb, rE, idx.entriesById) ||
+              isBoundReadbackDelta(rb, rE, idx.entriesById) ||
               isReadbackOfNewlyCreatedEntity(rb, rE, idx.entriesById)),
           ),
         )
