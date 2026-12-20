@@ -68,11 +68,11 @@ test('a canary-free side page between the arms fails closed', async () => {
   }
 })
 
-test('a side page before the variant fails closed and the settlement stays unpaired', async () => {
+test('a side page before the variant fails closed under its typed pairing gap', async () => {
   const state = await roundOf(['/settings', variantPath, '/login?next=%2Fhome'])
   const out = settleOpenRedirectScriptPages(core, state, CANARY, () => {
     throw new Error('never sealed')
   })
-  assert.equal(out.kind, 'unpaired')
-  assert.match(out.kind === 'unpaired' ? out.hint : '', /redirect_live_script_side_page/)
+  assert.equal(out.kind, 'gap')
+  assert.equal(out.kind === 'gap' ? out.code : null, 'redirect_live_script_side_page')
 })

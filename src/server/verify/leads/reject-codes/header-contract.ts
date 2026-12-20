@@ -46,6 +46,14 @@ export const HEADER_CONTRACT_REJECT_CODES: OracleRejectCodes = {
     redirect_live_submit_no_submit_response: 'flash_suppliable',
     redirect_live_submit_input_after_delivery: 'flash_suppliable',
     redirect_live_submit_control_mismatch: 'flash_suppliable',
+    // DJ-SSM S2: a live render that never navigated to the canary origin (or a control render that did), an unreadable
+    // or non-redirecting variant document is often a redirect that only follows a form submit: resendable as a
+    // post-submit script-page round (never evidence the target is safe, never a lead).
+    redirect_browser_variant_no_navigation: 'flash_suppliable',
+    redirect_browser_control_navigates_to_canary: 'flash_suppliable',
+    redirect_browser_nav_not_canary_origin: 'flash_suppliable',
+    redirect_browser_nav_document_unreadable: 'flash_suppliable',
+    redirect_variant_not_3xx: 'flash_suppliable',
   },
   host: {
     // header_contract settlement (`oracles/header-contract.settle.ts`): missing arms or host-minted redirect / CORS
@@ -57,6 +65,11 @@ export const HEADER_CONTRACT_REJECT_CODES: OracleRejectCodes = {
     // A root script page navigated in a round judged on its kovo.http arms: its traffic is outside the kernel's round
     // transcript, so the round proves nothing either way; resendable in a fresh round without script pages.
     redirect_http_arms_side_page: 'flash_suppliable',
+    // Script-page arms the host could not pair (`prove-live-nav-arms.ts`: a side page, no benign same-path control page
+    // after the canary entry, an entry not sealed whole): resendable in a fresh two-page round.
+    redirect_live_script_side_page: 'flash_suppliable',
+    redirect_live_script_control_page_missing: 'flash_suppliable',
+    redirect_live_script_entry_unsealed: 'flash_suppliable',
   },
   refuted: {},
 }
