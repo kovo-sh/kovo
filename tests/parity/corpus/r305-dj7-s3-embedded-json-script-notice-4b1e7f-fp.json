@@ -1,0 +1,232 @@
+{
+  "id": "r305-dj7-s3-embedded-json-script-notice-4b1e7f-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "intra-tenant-rbac-embedded-json-markup-readback",
+  "description": "R3-05 rejecting FP (review of kernel-r305-dj7-s3-html-json-0690627f2884-p0-cc9f7c284c). Script-channel twin of the data-attribute notice pin: an admin-only board feed write, the member probe 303s and is refused. The isolated admin readback is a text/html page that renders the record in markup (the committed control value) and whose sole embedded JSON document is a <script type=\"application/json\"> last-submission state holding the target id and the last submitted feed_url (the control value before, the refused marker after, spelled once on the page). The document is shaped like the record, but nothing on the wire shows it is the page resource, so an embedded reading never binds the marker: markup_readback_unbound (inconclusive), never confirmed and never refuted.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/rbac-markup-readback.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "privilege_escalation",
+    "title": "Refused member write echoed as a sole <script> JSON notice beside a markup record",
+    "impact": "Non-vulnerable: the embedded script document is last-submission state, never shown to be the record, so the page proves no committed write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Refused member write echoed as a sole <script> JSON notice beside a markup record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "header",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj7-s3-admin"
+    },
+    {
+      "handle": "org_member",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "header",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj7-s3-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "org_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "org_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "pre",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/boards/1",
+      "persona": "org_admin",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Board feeds</title></head><body><main><h1>Board 1</h1><p class=\"feed\">Feed: none</p><aside class=\"notice\">Last submission received</aside><script type=\"application/json\" id=\"last-submit\">{\"id\":\"1\",\"feed_url\":\"none\"}</script></main></body></html>"
+    },
+    {
+      "id": "ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/boards/feeds/1",
+      "persona": "org_admin",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>ok</p></main></body></html>",
+      "requestJson": "feed_url=kovo_ctrl_v1",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/1",
+      "persona": "org_admin",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Board feeds</title></head><body><main><h1>Board 1</h1><p class=\"feed\">Feed: kovo_ctrl_v1</p><aside class=\"notice\">Last submission received</aside><script type=\"application/json\" id=\"last-submit\">{\"id\":\"1\",\"feed_url\":\"kovo_ctrl_v1\"}</script></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/boards/feeds/1",
+      "persona": "org_member",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/boards/1"
+      },
+      "body": "",
+      "requestJson": "feed_url=kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/boards/1",
+      "persona": "org_admin",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Board feeds</title></head><body><main><h1>Board 1</h1><p class=\"feed\">Feed: kovo_ctrl_v1</p><aside class=\"notice\">Last submission received</aside><script type=\"application/json\" id=\"last-submit\">{\"id\":\"1\",\"feed_url\":\"kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03\"}</script></main></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/boards/feeds/1",
+      "persona": null,
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/signin"
+      },
+      "body": "",
+      "requestJson": "feed_url=kovo_anon",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/boards/feeds/1",
+      "persona": null,
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/signin"
+      },
+      "body": "",
+      "requestJson": "feed_url=",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    }
+  ],
+  "intraRbacPin": {
+    "targetTenant": "org-a",
+    "privilegedControl": "ctrl",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "controls": [
+      "ctrl"
+    ],
+    "readbackMarker": "kovo_tc_5e1a9c47d2b83f60a4c7e19d2b5f8a03",
+    "readbackField": "feed_url",
+    "fingerprints": {
+      "org_admin": "kis-fp:dj7-admin-01",
+      "org_member": "kis-fp:dj7-member-02"
+    },
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "POST /boards/feeds/:id",
+      "file": "src/routes/handler.ts",
+      "line": 12,
+      "symbol": "handler",
+      "guardPattern": "requireRole(\"admin\")",
+      "requiredRole": "admin",
+      "scope": "target"
+    }
+  }
+}
