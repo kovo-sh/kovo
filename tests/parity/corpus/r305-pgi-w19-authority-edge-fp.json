@@ -1,0 +1,187 @@
+{
+  "id": "r305-pgi-w19-authority-edge-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w19-authority-edge",
+  "description": "PGI W1.9 R3-05 rejecting FP (tenancy_canary; the unified GrantShape read clearance). In an earlier round (kernel `priorRunGrants`, host-stamped before the settling anchor) a tenant-a admin reads `GET /api/v1/roles/4/permissions` (200, complete JSON, short decimal id) whose response hands over an opaque reference value (`ref`). In the settling round the tenant-a owner reads its document (host canary), the tenant-b prober reads the same document presenting that reference value (`x-ref`) and is served the canary, and the anonymous read is refused 401. W1.9 lets an attested `inertGrantObjectRead` (or a prior-run `unreaching_third_party` read) clear the pre-anchor residual filter exactly as it clears an in-window `inert_safe_read`, but the wire still vetoes: the probe redeems a value the nested read first issued (`authority_minted_value_redeemed`). It must reject (intervening_share_or_grant on the tenancy oracle). Clean twin (unit test, `tests/pgi-w19-authority-edge.test.ts`): the same pre-anchor nested read that hands over nothing clears as `residual_heuristic_debt`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/authority-edge-links.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A pre-anchor nested grant-object read that hands over a value the prober presents is no cleared read",
+    "impact": "Clearing a pre-anchor nested permissions read whose opaque value the prober then carries would confirm a read that value itself may have authorized.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A pre-anchor nested grant-object read that hands over a value the prober presents is no cleared read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-b"
+    },
+    {
+      "handle": "org_a_admin",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-admin-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "admin_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/roles/4/permissions",
+      "persona": "org_a_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"role\": \"auditor\", \"permissions\": [\"read\"], \"ref\": \"rf8Wq3Lm6Tz2Kp9V\"}"
+    },
+    {
+      "id": "b_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 7, \"name\": \"bee\"}"
+    },
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}",
+      "requestHeaders": {
+        "x-ref": "rf8Wq3Lm6Tz2Kp9V"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "admin_read",
+      "b_me"
+    ],
+    "seq": {
+      "admin_read": 1,
+      "b_me": 2,
+      "entitled": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "hostOrder": {
+      "admin_read": [
+        1,
+        2
+      ],
+      "b_me": [
+        3,
+        4
+      ],
+      "entitled": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "denied": [
+        9,
+        10
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}

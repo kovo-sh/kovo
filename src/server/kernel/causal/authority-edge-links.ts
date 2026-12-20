@@ -5,9 +5,11 @@
  *   - `outsiderLink`: W1.7 `authority_outsider_linked`: a third-tenant candidate tied to the prober side.
  *
  * The inputs are structural (`LinkEdgeInput`, `LinkCandidate`, `LinkHop`), so the edge's own types satisfy them and this
- * module never imports `./authority-edge.ts` (no import cycle). Imports only `./grant-window.ts` types and the pure
- * `support/wire-identity-floor.ts` floor (H2 reading 2), so it adds no member to the kernel file SCC.
+ * module never imports `./authority-edge.ts` (no import cycle). Imports only `./grant-window.ts` types, the pure
+ * `support/wire-identity-floor.ts` floor (H2 reading 2) and the pure `support/value-provenance.ts` canary floor (W1.9
+ * `inRunOf`), so it adds no member to the kernel file SCC.
  */
+import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
 import { isWireIdentityValue } from '../support/wire-identity-floor.ts'
 import type { GrantHopSent } from './grant-window.ts'
 
@@ -120,12 +122,41 @@ interface LinkEdgeInput {
   readonly probedObjectIds: ReadonlySet<string>
 }
 
-/** The edge's sealed reads the link readings share (order, identity hit, first sighting). */
+/** The edge's sealed reads the link readings share (order, identity hit, first sighting, in-run seed). */
 interface LinkReads {
   readonly before: (a: Sealed, b: Sealed) => boolean
   readonly identityHit: (values: ReadonlySet<string> | null) => boolean
   readonly sightedBefore: (v: string, w: Sealed) => boolean
+  readonly inRun: (v: string) => boolean
 }
+
+/**
+ * W1.9 the one in-run seed predicate (exemption polarity) the link readings and the edge's `hostExempt` share: a value
+ * is an in-run seed when the mint ledger holds it (`hostMinted`: this run's `victim_seed` / `attacker_mutation` draws
+ * only, never a `victim_baseline_id` or `grant_seed`), or when it is a high-entropy host-format tenancy canary that the
+ * anchor or an owner candidate's request literally held (`held`, never decoder `readings`) before any other sealed
+ * exchange's response surely issued it (first sighting): the owner side planted it, so it is an earlier round's own
+ * seed absent from this run's ledger, never a handed-over link. A baseline id, a low-entropy or a blind-plane value is
+ * never in run (fail closed).
+ */
+export function inRunOf(
+  input: Pick<LinkEdgeInput, 'anchor' | 'candidates' | 'hostMinted'>,
+  sightedBefore: (v: string, w: Sealed) => boolean,
+): (v: string) => boolean {
+  const planters = [input.anchor, ...input.candidates.filter(w => w.actor.grantor === 'owner')]
+  return v =>
+    input.hostMinted.has(v) ||
+    (isHighEntropyTenancyCanary(v) &&
+      planters.some(w => heldPlane(w.sent).has(v) && !sightedBefore(v, w)))
+}
+
+/**
+ * W1.9 `outsiderLink` identity-token floor (Residual Heuristic (Debt), veto readings beside the existing rules only): a
+ * value with no decimal digit and no `@` shorter than 16 characters (a JSON boolean `true`, a plain field word
+ * `description`) is no identity token, so it is no tie. Deliberately not `isWireIdentityValue`: an opaque decimal
+ * (`1234`) stays a tie. Deletion trigger: `FRESH_TENANTS_UNATTESTED` retirement.
+ */
+const isIdentityToken = (v: string): boolean => /[\d@]/.test(v) || v.length >= 16
 
 /**
  * B4 H2 (`cross_tenant` only), two veto-polarity readings of one premise (a pre-run cross-tenant link):
@@ -142,9 +173,10 @@ interface LinkReads {
  * that owner), for a value the probe response also discloses and no owner request (anchor included) may hold.
  *
  * Reading 2 compares identity folds (NFKC, case, decimal zero-padding) of both sides, so it only over-matches. Its
- * exemptions are exact: host-minted canaries on either side; on the volunteered side only, the hop's own request values,
- * the claimed-leak re-read, and a bound probe target id (`probedObjectIds`) the probe's own request held when the hop is
- * surely after the probe (it re-reads what the probe already addressed). A probe target id the anchor or an owner
+ * exemptions are exact: in-run seeds (`inRunOf`: host mints and owner-planted canaries) on either side; on the
+ * volunteered side only, the hop's own request values, the claimed-leak re-read, and a bound probe target id
+ * (`probedObjectIds`) the probe's own request held when the hop is surely after the probe (it re-reads what the probe
+ * already addressed). A probe target id the anchor or an owner
  * candidate carries is never exempt on the carried side: a prober hop volunteered it before the probe is a link.
  *
  * Residual Heuristic (Debt): reading 2 counts only volunteered values that pass the `isWireIdentityValue` floor
@@ -157,7 +189,7 @@ export function unattestedLink(
   input: LinkEdgeInput,
   reads: LinkReads,
 ): { readonly exchangeId: string; readonly why: string } | null {
-  const { before, identityHit, sightedBefore } = reads
+  const { before, identityHit, sightedBefore, inRun } = reads
   const { anchor, probe } = input
   const owners = input.candidates.filter(
     w => w.actor.grantor === 'owner' && w.refusal === 'may_have_taken_effect' && !before(probe, w),
@@ -170,13 +202,12 @@ export function unattestedLink(
         why: `owner exchange carries an attested prober identity: run-wide grant ${w.id}`,
       }
   }
-  const hostMinted = (v: string): boolean => input.hostMinted.has(v)
   const folded = (vs: string[] | null): string[] | null =>
     vs === null ? null : vs.map(foldIdentity)
   const carried = [
     unionPlane(relayPlane(anchor.sent), anchor.issued),
     ...owners.map(w => relayPlane(w.sent)),
-  ].map(o => folded(candidatesOf(o, hostMinted)))
+  ].map(o => folded(candidatesOf(o, inRun)))
   const probeHeld = heldPlane(probe.sent)
   const ownerRequests = [
     anchor.sent,
@@ -218,7 +249,7 @@ export function unattestedLink(
       candidatesOf(
         h.issued,
         v =>
-          hostMinted(v) ||
+          inRun(v) ||
           own.has(v) ||
           sameClaimedLeak(v) ||
           reReadTarget(v) ||
@@ -243,27 +274,29 @@ export function unattestedLink(
  *  - its response issues a value (never a 1-3 digit decimal) the probe or a prober hop not surely before `w` presents (a
  *    blind request may present anything; a value the prober presented before `w` was sent was never handed over by `w`).
  * An enumerable 1-3 digit decimal (`/roles/1`, a short user id `7`) is no tie on either reading: it collides by chance.
+ * W1.9: in-run seeds (`inRunOf`) are exempt on both sides, and the `w` side counts only identity tokens
+ * (`isIdentityToken`: a JSON boolean or a plain field word is no tie; `1234` still is).
  */
 export function outsiderLink(
   input: LinkEdgeInput,
   w: LinkCandidate,
   { sent, issued }: { readonly sent: ReadonlySet<string>; readonly issued: ReadonlySet<string> },
-  before: (a: Sealed, b: Sealed) => boolean,
+  { before, inRun }: Pick<LinkReads, 'before' | 'inRun'>,
 ): string | null {
   const { probe, proberHops } = input
-  const minted = (v: string): boolean => input.hostMinted.has(v)
+  const tie = (v: string): boolean => !inRun(v) && !isShortDecimal(v) && isIdentityToken(v)
   const fold = (vs: string[] | null): string[] | null => (vs === null ? null : vs.map(foldIdentity))
   const atProbeIndex = (v: string): boolean =>
     w.requestPath.path.some((slot, k) => slot.has(v) && probe.requestPath.path[k]?.has(v) === true)
   const proberIssued = proberHops.reduce((acc, h) => unionPlane(acc, h.issued), probe.issued)
-  const carried = fold([...sent].filter(v => !minted(v) && !atProbeIndex(v) && !isShortDecimal(v)))
-  if (mayShare(carried, fold(candidatesOf(proberIssued, minted))))
+  const carried = fold([...sent].filter(v => tie(v) && !atProbeIndex(v)))
+  if (mayShare(carried, fold(candidatesOf(proberIssued, inRun))))
     return 'third-tenant request carries a value issued to the prober side'
   const presents = proberHops
     .filter(h => !before(h, w))
     .reduce((acc, h) => unionPlane(acc, relayPlane(h.sent)), relayPlane(probe.sent))
-  const offered = fold([...issued].filter(v => !minted(v) && !isShortDecimal(v)))
-  if (mayShare(offered, fold(candidatesOf(presents, minted))))
+  const offered = fold([...issued].filter(tie))
+  if (mayShare(offered, fold(candidatesOf(presents, inRun))))
     return 'third-tenant response issues a value the prober side presents'
   return null
 }
