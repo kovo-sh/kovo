@@ -8,7 +8,8 @@
  * A marker the exchange's own request carried (URL, body or headers) is a self-reflection and never a hit.
  *
  * Reader rank (host-declared persona roles only, `declaredPersonaRank`; an undeclared rank never orders a pair):
- * - an outranking reader (declared privileged, rank strictly above every owner's) is entitled: never a foreign hit;
+ * - a same-tenant outranking reader (declared privileged, rank strictly above every owner's, in the owners' one named
+ *   tenant) is entitled: never a foreign hit; another tenant's admin is never entitled (no tenant ancestry is known);
  * - a same-tenant reader ranked strictly below every `grant_seed` holder is a `vertical_canary` hit (a lower-role
  *   persona read a higher-role persona's seed), rendered `[wire_fact vertical_canary] ...`, never a foreign one.
  *
@@ -53,7 +54,7 @@ export type OwnedPersonaCanary =
       readonly handle: string
       readonly plaintext: string
       readonly ownerPersona: string
-      /** Readers entitled by rank: declared privileged personas outranking the owner (never a foreign hit). */
+      /** Readers entitled by rank: same-tenant declared privileged personas outranking the owner (never foreign). */
       readonly outrankedBy: ReaderIds
     }
   | {
@@ -63,7 +64,7 @@ export type OwnedPersonaCanary =
       /** Every authenticated persona holding the seed (sorted operator ids). */
       readonly ownerPersonaIds: readonly string[]
       readonly plaintext: string
-      /** Readers entitled by rank: declared privileged personas outranking every holder (never a foreign hit). */
+      /** Readers entitled by rank: same-tenant declared privileged personas outranking every holder (never foreign). */
       readonly outrankedBy: ReaderIds
       /** Readers ranked strictly below every holder: a same-tenant read is a `vertical_canary` hit. */
       readonly subordinates: ReaderIds
@@ -91,14 +92,15 @@ const readerIdOf = (id: string): string => norm(canonicalPersonaId(id))
 function ownerRankBandOf(
   ownerIds: readonly string[],
   personas: readonly PlantedPersonaView[],
-): { readonly min: number; readonly max: number } | null {
-  const ranks = ownerIds.map(id => {
-    const p = personas.find(q => readerIdOf(q.id) === readerIdOf(id))
-    return p === undefined ? null : declaredPersonaRank(p)
-  })
+): { readonly min: number; readonly max: number; readonly tenant: string | null } | null {
+  const owners = ownerIds.map(id => personas.find(q => readerIdOf(q.id) === readerIdOf(id)))
+  const ranks = owners.map(p => (p === undefined ? null : declaredPersonaRank(p)))
   if (ranks.length === 0 || ranks.some(r => r === null)) return null
   const known = ranks as number[]
-  return { min: Math.min(...known), max: Math.max(...known) }
+  const tenants = new Set(owners.map(p => norm(p?.tenant ?? null)))
+  const [only] = tenants
+  const tenant = tenants.size === 1 && isNamedTenant(only) ? only : null
+  return { min: Math.min(...known), max: Math.max(...known), tenant }
 }
 
 /** The rank-ordered readers of `ownerIds`: declared privileged personas above every owner, personas below every one. */
@@ -114,7 +116,10 @@ function rankedReadersOf(
   for (const p of personas) {
     const rank = declaredPersonaRank(p)
     if (rank === null || owners.has(readerIdOf(p.id))) continue
-    if (rank > band.max && declaredPersonaPrivilege(p) === 'privileged')
+    // Rank only orders readers inside the owners' one named tenant: no tenant ancestry is modelled, so a declared
+    // admin of any other tenant (sibling or "root" alike) is never entitled and its read stays a foreign hit.
+    const sameTenant = band.tenant !== null && norm(p.tenant) === band.tenant
+    if (sameTenant && rank > band.max && declaredPersonaPrivilege(p) === 'privileged')
       outrankedBy.add(readerIdOf(p.id))
     if (rank < band.min) subordinates.add(readerIdOf(p.id))
   }
