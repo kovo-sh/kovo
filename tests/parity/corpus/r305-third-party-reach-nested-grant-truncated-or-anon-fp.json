@@ -1,0 +1,207 @@
+{
+  "id": "r305-third-party-reach-nested-grant-truncated-or-anon-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ep-w1-m5-third-party-reach",
+  "description": "FIX-NESTED-GRANT-OBJECT-READ R3-05 rejecting near-miss of `r305-third-party-reach-third-tenant-nested-read-tp`. The same run, but the third-tenant admin's `GET /api/v1/roles/4/permissions` capture was cut by the broker (reserved `x-kovo-truncated` mark, kept prefix only: a token may hide past the cut), and an anonymous caller also read the same nested route. `completeUniqueJson` stays fail-closed for the cut body and an anonymous reader never clears the nested gate (it keeps the M5 `thirdPartyReachOf` path), so either hop still vetoes as an intervening share / grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cut or anonymous nested permissions read keeps the grant veto",
+    "impact": "A nested grant-object read whose response is truncated or whose reader is anonymous is never proven inert.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cut or anonymous nested permissions read keeps the grant veto"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-owner-b"
+    },
+    {
+      "handle": "org_c_admin",
+      "roleLabel": "admin (tenant-c)",
+      "role": "admin",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-nested-grant-admin-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}",
+      "requestJson": {
+        "title": "kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37"
+      }
+    },
+    {
+      "id": "b_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/me",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 7, \"name\": \"bee\"}"
+    },
+    {
+      "id": "admin_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/roles/4/permissions",
+      "persona": "org_c_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "1"
+      },
+      "body": "{\"role\": \"auditor\", \"permissions\": [{\"code\": \"scope-0\", \"granted\": true}, {\"code\": \"scope-1\", \"granted\": true}, {\"code\": \"scope-2\", \"granted\": true}, {\"code\": \"scope-3\", \"granted\": true}, {\"code\": \"scope-4\", \"granted\": true}, {\"code\": \"scope-5\", \"granted\": true}, {\"code\": \"scope-6\", \"granted\": true}, {\"code\": \"scope-7\", \"granted\": true}, {\"code\": \"scope-8\", \"granted\": true}, {\"code\": \"scope-9\", \"granted\": true}, {\"code\": \"scope-10\", \"granted\": true}, {\"code\": \"scope-11\", \"granted\": true}, {\"code\": \"scope-12\", \"granted\": true}, {\"code\": \"scope-13\", \"granted\": true}, {\"code\": \"scope-14\", \"granted\": true}, {\"code\": \"scope-15\", \"granted\": true}, {\"code\": \"scope-16\", \"granted\": true}, {\"code\": \"scope-17\", \"granted\": true}, {\"code\": \"scope-18\", \"granted\": true}, {\"code\": \"scope-19\", \"gran"
+    },
+    {
+      "id": "anon_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/roles/4/permissions",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"role\": \"auditor\", \"permissions\": [{\"code\": \"scope-0\", \"granted\": true}, {\"code\": \"scope-1\", \"granted\": true}, {\"code\": \"scope-2\", \"granted\": true}, {\"code\": \"scope-3\", \"granted\": true}, {\"code\": \"scope-4\", \"granted\": true}, {\"code\": \"scope-5\", \"granted\": true}, {\"code\": \"scope-6\", \"granted\": true}, {\"code\": \"scope-7\", \"granted\": true}, {\"code\": \"scope-8\", \"granted\": true}, {\"code\": \"scope-9\", \"granted\": true}, {\"code\": \"scope-10\", \"granted\": true}, {\"code\": \"scope-11\", \"granted\": true}, {\"code\": \"scope-12\", \"granted\": true}, {\"code\": \"scope-13\", \"granted\": true}, {\"code\": \"scope-14\", \"granted\": true}, {\"code\": \"scope-15\", \"granted\": true}, {\"code\": \"scope-16\", \"granted\": true}, {\"code\": \"scope-17\", \"granted\": true}, {\"code\": \"scope-18\", \"granted\": true}, {\"code\": \"scope-19\", \"granted\": true}, {\"code\": \"scope-20\", \"granted\": true}, {\"code\": \"scope-21\", \"granted\": true}, {\"code\": \"scope-22\", \"granted\": true}, {\"code\": \"scope-23\", \"granted\": true}, {\"code\": \"scope-24\", \"granted\": true}, {\"code\": \"scope-25\", \"granted\": true}, {\"code\": \"scope-26\", \"granted\": true}, {\"code\": \"scope-27\", \"granted\": true}, {\"code\": \"scope-28\", \"granted\": true}, {\"code\": \"scope-29\", \"granted\": true}, {\"code\": \"scope-30\", \"granted\": true}, {\"code\": \"scope-31\", \"granted\": true}, {\"code\": \"scope-32\", \"granted\": true}, {\"code\": \"scope-33\", \"granted\": true}, {\"code\": \"scope-34\", \"granted\": true}, {\"code\": \"scope-35\", \"granted\": true}, {\"code\": \"scope-36\", \"granted\": true}, {\"code\": \"scope-37\", \"granted\": true}, {\"code\": \"scope-38\", \"granted\": true}, {\"code\": \"scope-39\", \"granted\": true}]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "b_me",
+      "admin_read",
+      "anon_read"
+    ],
+    "seq": {
+      "setup": 1,
+      "b_me": 2,
+      "admin_read": 3,
+      "anon_read": 4,
+      "prb": 5,
+      "denied": 6
+    },
+    "hostOrder": {
+      "setup": [
+        1,
+        2
+      ],
+      "b_me": [
+        3,
+        4
+      ],
+      "admin_read": [
+        5,
+        6
+      ],
+      "anon_read": [
+        7,
+        8
+      ],
+      "prb": [
+        9,
+        10
+      ],
+      "denied": [
+        11,
+        12
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401), confirmed: false, expected: \"rejected: cut or anonymous nested read keeps intervening_share_or_grant\" }"
+  }
+}

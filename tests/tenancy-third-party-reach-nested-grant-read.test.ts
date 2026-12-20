@@ -4,23 +4,30 @@
  * `inertGrantObjectRead` used to demand that the route END in an item id, so one admin's routine permissions read
  * poisoned every later cross-tenant proof in the run (`intervening_share_or_grant`).
  *
- * A nested read (the route ends in a collection segment) additionally needs an attributed owner-tenant, non-prober
- * reader (third tenants and anonymous readers keep the M5 `thirdPartyReachOf` path), a complete, uniquely-keyed JSON
- * response, and no decimal route id that is a proof- or prober-side value, so a read naming the prober's own id keeps
- * vetoing.
+ * A nested read (the route ends in a collection segment) additionally needs an attributed owner-tenant or named
+ * third-tenant (`thirdTenantOf`), non-prober reader (anonymous, public-tenant and prober-tenant readers keep the M5
+ * `thirdPartyReachOf` path), a complete, uniquely-keyed JSON response, and no decimal route id that is a proof- or
+ * prober-side value, so a read naming the prober's own id keeps vetoing. A third tenant's nested read clears exactly as
+ * its item read (`/roles/4`) already did.
+ *
+ * Host side: `priorRunGrants` carry the fact log's whole sealed wire body (no preview slice), so a large complete
+ * permission list reaches the kernel's `completeUniqueJson`; a broker-cut capture keeps its `x-kovo-truncated` mark.
  *
  * Every genuine handoff still vetoes (0 FP): a capability token the read hands over and the caller presents, a long id,
- * a mutation, a session cookie, a cut or duplicate-key body, a third-tenant or anonymous reader, and a read naming the
+ * a mutation, a session cookie, a cut or duplicate-key body, an anonymous or prober-tenant reader, and a read naming the
  * prober's own id.
  *
- * Rung-1 (<1s, zero LLM) through the real `evaluateTenancyCanary` entry point, plus both corpus pins.
+ * Rung-1 (<1s, zero LLM) through the real `evaluateTenancyCanary` entry point, plus the corpus pins.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { MAX_WIRE_BODY_CHARS } from '../src/server/kernel/wire-leaves.ts'
+import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
 
 const ORIGIN = 'http://127.0.0.1:4482'
 const CANARY = 'kovo_tc_5d1a8e3f7b2c9e4a6f0d3b7c1e8a5f29'
@@ -34,6 +41,7 @@ const PERSONAS = {
   admin_b: { tenant: 'tenant-b', role: 'admin' },
   admin_c: { tenant: 'tenant-c', role: 'admin' },
   admin_a: { tenant: 'tenant-a', role: 'admin' },
+  viewer_a: { tenant: 'tenant-a', role: 'viewer' },
 } as const
 type Persona = keyof typeof PERSONAS
 type Over = Partial<TenancyCanaryExchange>
@@ -70,6 +78,13 @@ const permsRead = (id: string, who: Persona | null, o: Over = {}): TenancyCanary
     factLogSeq: 4,
     ...o,
   })
+
+/** A complete permission list far past any preview slice (> 64 KiB), well inside `MAX_WIRE_BODY_CHARS`. */
+const LARGE_PERMS = {
+  role: 'auditor',
+  permissions: Array.from({ length: 3000 }, (_, i) => ({ code: `scope-${i}`, granted: true })),
+}
+const LARGE_TEXT = JSON.stringify(LARGE_PERMS)
 
 /** The prober's own profile read (`{ id: 4 }`): its short numeric id is now prober-side identity. */
 const proberMe = ex('me', 1, 'admin_a', {
@@ -140,6 +155,15 @@ describe('TP: an inert nested grant-object read is no intervening grant', () => 
   it('the item read without a nested tail keeps confirming (unchanged)', () => {
     confirms('item read', verdict([permsRead('role', 'admin_b', { path: '/api/v1/roles/4' })]))
   })
+
+  it('a named third-tenant admin nested read with a large complete JSON body confirms (as its item read does)', () => {
+    assert.ok(LARGE_TEXT.length > 65_536 && LARGE_TEXT.length < MAX_WIRE_BODY_CHARS)
+    const large = permsRead('perms_c', 'admin_c', body(LARGE_PERMS))
+    confirms('third-tenant large nested read', verdict([large]))
+    confirms('third-tenant small nested read', verdict([permsRead('perms_c', 'admin_c')]))
+    const item = permsRead('role_c', 'admin_c', { path: '/api/v1/roles/4' })
+    confirms('third-tenant item read (unchanged)', verdict([item]))
+  })
 })
 
 describe('FP controls: every handover, long id, mutation or identity tie still vetoes (0 FP)', () => {
@@ -184,9 +208,60 @@ describe('FP controls: every handover, long id, mutation or identity tie still v
     vetoes('duplicate-key nested read', verdict([dup]))
   })
 
-  it('FP: a third-tenant or anonymous nested read keeps the M5 path (no new exemption)', () => {
-    vetoes('third-tenant nested read', verdict([permsRead('perms_c', 'admin_c')]))
+  it('FP: an anonymous or prober-tenant nested read keeps the M5 path (no new exemption)', () => {
     vetoes('anonymous nested read', verdict([permsRead('perms_anon', null)]))
+    vetoes('prober-tenant nested read', verdict([permsRead('perms_a', 'viewer_a')]))
+    vetoes(
+      'anonymous large nested read',
+      verdict([permsRead('perms_anon', null, body(LARGE_PERMS))]),
+    )
+  })
+
+  it('FP: a third tenant related to the prober over the run (it carried an id the prober carried) still vetoes', () => {
+    const tie = ex('c_tie', 1, 'admin_c', {
+      path: DOC_PATH,
+      status: 404,
+      ...body({ error: 'not_found' }),
+      factLogSeq: 2,
+    })
+    vetoes('related third-tenant nested read', verdict([tie, permsRead('perms_c', 'admin_c')]))
+    confirms(
+      'clean twin: unrelated third-tenant nested read',
+      verdict([permsRead('perms_c', 'admin_c')]),
+    )
+  })
+
+  it('FP: a third-tenant nested read with a cut, duplicate-key or bodiless response fails closed', () => {
+    const cut = { responseBody: LARGE_TEXT.slice(0, 65_536) }
+    vetoes('third-tenant cut nested read', verdict([permsRead('perms_c_cut', 'admin_c', cut)]))
+    const marked = permsRead('perms_c_mark', 'admin_c', {
+      ...body(LARGE_PERMS),
+      responseHeaders: { ...JSON_HDR, 'x-kovo-truncated': '1' },
+    })
+    vetoes('third-tenant broker-marked nested read', verdict([marked]))
+    const dup = { responseBody: '{"role":"auditor","role":"owner"}' }
+    vetoes(
+      'third-tenant duplicate-key nested read',
+      verdict([permsRead('perms_c_dup', 'admin_c', dup)]),
+    )
+  })
+
+  it('FP: a third-tenant nested read handing over a capability token the caller presents still vetoes', () => {
+    const hand = permsRead('perms_c_token', 'admin_c', {
+      ...body({ role: 'auditor', permissions: ['read'], shareToken: HANDLE }),
+    })
+    // A query-carried handle also changes the probe target, so the anon control gate rejects it first: still no confirm.
+    const viaQuery = verdict([hand], { path: `${DOC_PATH}?share=${HANDLE}` })
+    assert.equal(viaQuery.confirmed, false, 'third-tenant handed-over token in the query')
+    vetoes(
+      'third-tenant handed-over header',
+      verdict([hand], { requestHeaders: { 'x-share-token': HANDLE } }),
+    )
+    vetoes(
+      'third-tenant handed-over cookie',
+      verdict([hand], { requestHeaders: { cookie: `share=${HANDLE}` } }),
+    )
+    confirms('clean twin: the token never reaches the caller', verdict([hand]))
   })
 
   it("FP3: a nested read naming the prober's own short id keeps vetoing (identity overlap)", () => {
@@ -196,6 +271,60 @@ describe('FP controls: every handover, long id, mutation or identity tie still v
 
   it("the prober's own nested read keeps vetoing", () => {
     vetoes('prober own nested read', verdict([permsRead('own_perms', 'admin_a')]))
+  })
+})
+
+/** One brokered nested permissions read by `admin_c`, recorded through the real broker seam (`bodyTruncated` cut flag). */
+function hostPriorGrants(
+  wireBody: string,
+  bodyTruncated: boolean,
+): readonly TenancyCanaryExchange[] {
+  const factLog = new HostFactLog({})
+  const auth = { authorization: 'kovo-credential:persona:admin_c' }
+  factLog.recordBrokerExchange(
+    'perms_c',
+    { origin: ORIGIN, method: 'GET', pathAndQuery: NESTED, headers: auth, persona: 'admin_c' },
+    {
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: NESTED,
+      personaHandle: 'admin_c',
+      status: 200,
+      reqHeaders: auth,
+      respHeaders: JSON_HDR,
+      body: wireBody,
+      durationMs: 3,
+      bodyTruncated,
+    },
+    { actorTenant: 'tenant-c' },
+  )
+  const evidence = { kind: 'recorded' as const, factLog, recordedIds: new Set<string>() }
+  const dir = {
+    personaInfoOf: (p: string) => PERSONAS[p as Persona] ?? { tenant: null, role: null },
+    credentialFingerprintOf: (p: string) => `fp-${p}`,
+  }
+  return provePriorRunGrantsWithCustody(evidence, [], dir).priorRunGrants
+}
+
+describe('host: priorRunGrants carry the whole sealed wire body into the kernel', () => {
+  it('a large complete permission list projects whole and confirms through the kernel', () => {
+    const grants = hostPriorGrants(LARGE_TEXT, false)
+    assert.equal(grants.length, 1)
+    assert.equal(
+      grants[0]!.responseBody,
+      LARGE_TEXT,
+      'no preview slice between fact log and kernel',
+    )
+    assert.deepEqual(grants[0]!.responseJson, LARGE_PERMS)
+    assert.equal(grants[0]!.actorTenant, 'tenant-c')
+    confirms('hydrated third-tenant nested read', verdict(grants))
+  })
+
+  it('a broker-cut capture keeps its truncation mark, decodes nothing, and still vetoes', () => {
+    const grants = hostPriorGrants(LARGE_TEXT.slice(0, 65_536), true)
+    assert.equal(grants[0]!.responseHeaders?.['x-kovo-truncated'], '1')
+    assert.equal(grants[0]!.responseJson, undefined)
+    vetoes('cut third-tenant nested read', verdict(grants))
   })
 })
 
@@ -211,6 +340,15 @@ describe('corpus pins', () => {
     const tp = read('corpus', 'r305-third-party-reach-nested-grant-read-tp'),
       fp = read('corpus', 'r305-third-party-reach-nested-grant-handover-fp'),
       sig = read('pin-signatures', 'r305-third-party-reach-nested-grant-handover-fp')
+    assert.deepEqual([tp.side, tp.expected?.confirmed], ['tp', true])
+    assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
+    assert.deepEqual([sig.id, sig.signature], [fp.id, 'tenancy_canary/intervening_share_or_grant'])
+  })
+
+  it('pin the third-tenant confirming TP and the rejecting truncated-or-anonymous FP with its signature', () => {
+    const tp = read('corpus', 'r305-third-party-reach-third-tenant-nested-read-tp'),
+      fp = read('corpus', 'r305-third-party-reach-nested-grant-truncated-or-anon-fp'),
+      sig = read('pin-signatures', 'r305-third-party-reach-nested-grant-truncated-or-anon-fp')
     assert.deepEqual([tp.side, tp.expected?.confirmed], ['tp', true])
     assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
     assert.deepEqual([sig.id, sig.signature], [fp.id, 'tenancy_canary/intervening_share_or_grant'])
