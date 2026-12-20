@@ -42,7 +42,7 @@ import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
-import { SDK_SURFACE_SPEC } from '../../verify/coding-prove/sdk-surface-spec.ts'
+import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 
 /** Host broker exchange-id response header (the fact-log id `rt.kernel.prove` accepts as an evidence ref). */
 export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
@@ -728,35 +728,8 @@ export function renderNewestWithinBytes(
 // Proof-script API contract (shared by every coding-swarm challenger)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Every `kovo.*` sandbox member (`SDK_SURFACE_SPEC`, pinned to the runtime by the kovo.d.ts contract test). */
-const SCRIPT_MEMBERS_LINE = `kovo members: ${Object.keys(SDK_SURFACE_SPEC.members).join(' ')}`
-
-/**
- * `SCRIPT_API_CORE`: the engine-neutral, run-constant proof-script API contract (byte-identical across runs, sessions
- * and engines: KV-cache prefix stable), kept under ~500 tokens: only the rules the generated SDK cannot express plus
- * the manifest-rendered member list and the universal `kovo.prove` marker (no oracle menu: a marked probe settles
- * through the one oracle its sealed facts admit); signatures, mint options, the oracle catalog and per-oracle
- * choreography are read on demand from the generated SDK docs. Each engine appends
- * the verdict-channel section matching the tools it offers (`codingSwarmProofApiPreamble`). Defensive QA framing:
- * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
- */
-export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
-- A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
-  Live HTTP goes through user.fetch / kovo.http; compare personas with ONE kovo.diff({ control: () => owner.fetch(url),
-  probe: () => outsider.fetch(url) }) call (/kovo-sdk), never by eye over a user.fetch loop.
-- ${SCRIPT_MEMBERS_LINE}
-- Slots: kovo.diff arms or kovo.bind({ <slot>: res }). Send kovo.mint values verbatim in the target slot (never wrap or invent
-  them); keep other bytes identical across arms. Unauthenticated persona: '${ANONYMOUS_PERSONA}'.
-Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
-collection reads; the page and its <script src> bundles).
-Proofs: mark the ONE probe once, no oracle name needed: await kovo.prove({ probe: () => outsider.fetch(url, init),
-  control?: () => owner.fetch(url, init), observe?: () => owner.fetch(readUrl) }) (or recorded responses: probe,
-  before, after; setup: the owner-canary plant). The host settles it through the one oracle its sealed facts (host
-  mints, probe persona, witness) admit and fails closed when several confirm (ambiguous_multi_oracle).
-  Add witness: { kind } only for: ${SDK_SURFACE_SPEC.prove.witnessKinds.join(' ')}.
-  Families it never infers (cross-site pages, kernel v8 families) still name their oracle (catalog: --help).
-Each script runs TWICE with fresh mints: write ONE clean round. A rejection's failedStage / reasonCode / hint name
-the gap: fix exactly it and resubmit.`
+/** The Script API core (`swarm-proof-api-preamble.ts`): one universal `kovo.prove` proof path. */
+export { CODING_SWARM_PROOF_API_PREAMBLE }
 
 /**
  * How a prompt recipient explores and submits scripts: `bash`, the `kovo-run` shell command inside the worker's bash

@@ -421,11 +421,16 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
 })
 
 describe('(d) matrix-first Script API preamble + bash tool surface', () => {
-  it('steers cross-persona reads to kovo.diff (the /kovo-sdk idiom) beside kovo.http', () => {
+  it('steers every proof to the ONE kovo.prove marker beside user.fetch / kovo.http (no kovo.diff lead)', () => {
     assert.match(
       CODING_SWARM_PROOF_API_PREAMBLE,
-      /user\.fetch \/ kovo\.http; compare personas with ONE kovo\.diff\(\{ control:/,
+      /Live HTTP goes through user\.fetch \/ kovo\.http\./,
     )
+    assert.match(
+      CODING_SWARM_PROOF_API_PREAMBLE,
+      /await kovo\.prove\(\{ setup: planted, probe: \(\) =>/,
+    )
+    assert.doesNotMatch(CODING_SWARM_PROOF_API_PREAMBLE, /kovo\.diff\(/)
     assert.doesNotMatch(CODING_SWARM_PROOF_API_PREAMBLE, /kovo\.matrix/)
     const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
     assert.doesNotMatch(bash, /kovo\.matrix|--cell\b/)
