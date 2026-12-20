@@ -322,6 +322,13 @@ export function isPairedRole404(
   return !foreignMinted(mem)
 }
 
+/** {@link isPairedRole404} bound to one premise context (the evaluator supplies its credential and custody planes). */
+export type PairedRole404 = (
+  ownerBefore: FactExchange,
+  mem: FactExchange,
+  ownerAfter: FactExchange,
+) => boolean
+
 /** The probe principal's own exchange (same tenant, canonical actor and keyed credential; never anonymous). */
 const memberSide = (e: TxEntry, ctx: Ctx): boolean =>
   !isAnonExchange(e.ex) &&
@@ -336,13 +343,15 @@ const ownerSide = (e: TxEntry, ctx: Ctx): boolean =>
   distinctPrincipal(e, ctx.probe, ctx.pf)
 
 /**
- * Validate a `visibility_item_collection_parity` premise (module doc 1) against the kernel transcript. Every check reads
- * sealed wire facts; a cut, unsealed or lossy body fails closed. Calibration is never licensed: the record parity is
+ * Validate a `visibility_item_collection_parity` premise (module doc 1) against the kernel transcript; `pairedRole404` is
+ * {@link isPairedRole404} over the evaluator's context. Every check reads sealed wire facts; a cut, unsealed or lossy
+ * body fails closed. Calibration is never licensed: the record parity is
  * exact canonical JSON equality.
  */
 export function validateVisibilityItemCollectionParity(
   p: VisibilityItemCollectionPremise,
   ctx: Ctx,
+  pairedRole404: PairedRole404,
 ): DynamicCheckResult {
   const { pf, v } = ctx
   if (!pf.isReadOperation || pf.transport !== 'rest' || pf.method.toUpperCase() !== 'GET')
@@ -405,23 +414,9 @@ export function validateVisibilityItemCollectionParity(
       'visibility_existence_unproven',
       'one outranking owner must bracket the item denial',
     )
-  const ck = txCredKey(ctx),
-    memKey = credId(ctx.probe, pf)
   if (!lifecycleClosed(rid, own.fact, ctx.graph.exchanges, v, ctx.graph.interveningMutations))
     return fail('visibility_entity_mutated', 'a write other than its one create names R')
-  if (
-    !isPairedRole404(
-      own.fact,
-      mem.fact,
-      ownAfter.fact,
-      ctx.graph.exchanges,
-      v,
-      ctx.graph.interveningMutations,
-      memKey,
-      ck,
-      f => carriesForeignMintedMaterial(f, ctx, memKey),
-    )
-  )
+  if (!pairedRole404(own.fact, mem.fact, ownAfter.fact))
     return fail(
       'visibility_existence_unproven',
       'item 404 not bracketed by first-touch owner reads',

@@ -66,6 +66,7 @@ import { assessFactSoftDenial, softTemplateOf } from '../support/rbac-wire-soft-
 import {
   carriesForeignMintedMaterial,
   htmlFormAddressesProbe,
+  isPairedRole404,
   leafValues,
   pageAddressesProbe,
   txCredKey,
@@ -1329,8 +1330,16 @@ export function validateDynamicPremise(
   if (!ctx) return UNSEALED
   if (p.kind === 'server_page_gate') return validateServerPageGate(p, ctx)
   if (p.kind === 'dynamic_sibling_denial') return validateDynamicSiblingDenial(p, ctx)
-  if (p.kind === 'visibility_item_collection_parity')
-    return validateVisibilityItemCollectionParity(p, ctx)
+  if (p.kind === 'visibility_item_collection_parity') {
+    const memKey = credId(ctx.probe, ctx.pf),
+      ck = txCredKey(ctx),
+      { exchanges, interveningMutations: muts } = ctx.graph
+    return validateVisibilityItemCollectionParity(p, ctx, (o, m, a) =>
+      isPairedRole404(o, m, a, exchanges, ctx.v, muts, memKey, ck, f =>
+        carriesForeignMintedMaterial(f, ctx, memKey),
+      ),
+    )
+  }
   const memberSuccess = (m: (f: FactExchange) => boolean) => hasContradictingMemberSuccess(ctx, m)
   return validateSameHandlerReadFraming(p, ctx, memberSuccess)
 }
