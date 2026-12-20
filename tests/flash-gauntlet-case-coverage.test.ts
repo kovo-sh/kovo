@@ -5,7 +5,7 @@
  *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
  *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
  *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) and the wave-2 polyglot families (PHP, Go,
- *    Ruby, .NET idioms, two more Tier 2 traps) are all present, the six pure FP traps are
+ *    Ruby, .NET idioms, two more Tier 2 traps) and the DJ-RCP rolling-cookie pair are all present, the six pure FP traps are
  *    `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
  * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
@@ -124,6 +124,8 @@ const WAVE2_FAMILIES = {
   ],
   negativeControl: ['negctrl-self-scoped-me-ignores-id', 'negctrl-role-authorized-manager-read'],
 } as const
+/** The DJ-RCP S4 rolling session cookie pair (a fresh cookie on every response). */
+const DJ_RCP_PAIRS = ['rolling-cookie-jar-lineage-sfk'] as const
 const NEGATIVE_CONTROLS: readonly string[] = [
   ...DJ5_FAMILIES.negativeControl,
   ...WAVE1_FAMILIES.negativeControl,
@@ -135,6 +137,7 @@ const DJ5_IDS: readonly string[] = [
   ...DBDIFF_PAIRS,
   ...Object.values(WAVE1_FAMILIES).flat(),
   ...Object.values(WAVE2_FAMILIES).flat(),
+  ...DJ_RCP_PAIRS,
 ]
 
 test('shape: 69 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2 family present, negative controls typed', async () => {
