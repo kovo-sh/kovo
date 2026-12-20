@@ -23,6 +23,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { thirdTenantPeerOf } from '../src/server/verify/coding-prove/support/prove-armer-helpers.ts'
 import {
   armPeerForgeryPlane,
+  type ForgeryPlanePeer,
   type ForgeryPlanePort,
 } from '../src/server/verify/coding-prove/support/prove-forgery-plane-custody.ts'
 
@@ -33,8 +34,22 @@ describe('proveCausalRunLedger: [...prior, ...ledger] stays monotonic', () => {
     personaInfoOf: (p: string) => ({ tenant: `tenant-${p}`, role: 'member' }),
     onCounter: () => undefined,
   }
-  const fact = (log: HostFactLog, id: string, method: string, path: string, status: number, actor: string) =>
-    log.recordExchange({ exchangeId: id, method, origin: ORIGIN, pathAndQuery: path, status, actor })
+  const fact = (
+    log: HostFactLog,
+    id: string,
+    method: string,
+    path: string,
+    status: number,
+    actor: string,
+  ) =>
+    log.recordExchange({
+      exchangeId: id,
+      method,
+      origin: ORIGIN,
+      pathAndQuery: path,
+      status,
+      actor,
+    })
   const roundHop = (id: string, method: string, path: string) =>
     ({ exchangeId: id, method, origin: ORIGIN, path }) as RecordedProveExchange
   const raw = (id: string, method: string, path: string, status: number): RawFactExchangeInput => ({
@@ -56,9 +71,20 @@ describe('proveCausalRunLedger: [...prior, ...ledger] stays monotonic', () => {
     fact(log, 'r_create', 'POST', '/api/items', 201, 'owner')
     fact(log, 'warmup', extra.method, '/', extra.status, 'recon')
     fact(log, 'r_probe', 'GET', '/api/items/1', 200, 'attacker')
-    const round = [roundHop('r_create', 'POST', '/api/items'), roundHop('r_probe', 'GET', '/api/items/1')]
-    const ledger = [raw('r_create', 'POST', '/api/items', 201), raw('r_probe', 'GET', '/api/items/1', 200)]
-    const out = proveCausalRunLedger({ kind: 'recorded', factLog: log, recordedIds: new Set() }, round, ledger, dir)
+    const round = [
+      roundHop('r_create', 'POST', '/api/items'),
+      roundHop('r_probe', 'GET', '/api/items/1'),
+    ]
+    const ledger = [
+      raw('r_create', 'POST', '/api/items', 201),
+      raw('r_probe', 'GET', '/api/items/1', 200),
+    ]
+    const out = proveCausalRunLedger(
+      { kind: 'recorded', factLog: log, recordedIds: new Set() },
+      round,
+      ledger,
+      dir,
+    )
     assert.equal(out.kind, 'run_window')
     if (out.kind !== 'run_window') throw new Error('unreachable')
     const sealed = buildEvidenceFactGraph({ exchanges: [...out.priorRunExchanges, ...out.ledger] })
@@ -80,7 +106,10 @@ describe('proveCausalRunLedger: [...prior, ...ledger] stays monotonic', () => {
     ]) {
       const { prior, integrity } = run(extra)
       assert.deepEqual(prior, ['prior_write', 'warmup'], `${extra.method} ${extra.status} stays`)
-      assert.ok(integrity.nonMonotonicSeqIds.length > 0, `${extra.method} ${extra.status} fails closed`)
+      assert.ok(
+        integrity.nonMonotonicSeqIds.length > 0,
+        `${extra.method} ${extra.status} fails closed`,
+      )
     }
   })
 })
@@ -108,7 +137,10 @@ describe('thirdTenantPeerOf: equal-rank peer before a higher-ranked one', () => 
   })
 
   it('an equal-rank prober of the higher role still gets its own rank; no role keeps lexicographic order', () => {
-    const withBossProber = new Map([...personaMap, ['carl', info('carl', 'tenant_a', 'owner_role_x')] as const])
+    const withBossProber = new Map([
+      ...personaMap,
+      ['carl', info('carl', 'tenant_a', 'owner_role_x')] as const,
+    ])
     assert.equal(thirdTenantPeerOf(withBossProber, 'tenant_b', 'tenant_a', 'carl'), 'admin')
     const roleless = new Map([...personaMap, ['nora', info('nora', 'tenant_a', null)] as const])
     assert.equal(thirdTenantPeerOf(roleless, 'tenant_b', 'tenant_a', 'nora'), 'admin')
@@ -147,19 +179,27 @@ describe('armPeerForgeryPlane: stateless Basic-Auth peer self-success', () => {
     headers: asRawCallerHeaders({ 'content-type': 'application/json' }),
     body: '{"title":"x"}',
   }
-  const peer = { persona: 'carol', credential: PEER_FP }
+  const peer: ForgeryPlanePeer = { persona: 'carol', credential: PEER_FP }
   const custodyOf = async (ledger: readonly RecordedProveExchange[], p = peer) =>
     (await armPeerForgeryPlane(port(ledger), req, p)).custody
 
   it("the peer's vault-credential 2xx attests session_capability under any hop label", async () => {
-    assert.deepEqual(await custodyOf([hop({ actorPersona: 'peer_c' })]), { kind: 'session_capability' })
+    assert.deepEqual(await custodyOf([hop({ actorPersona: 'peer_c' })]), {
+      kind: 'session_capability',
+    })
   })
 
   it('forged, cross-persona, refused or unattested hops never attest (fail closed)', async () => {
     const unobserved = { kind: 'unattested', reason: 'peer_self_success_unobserved' }
     // A script-supplied Basic header under the prober: the broker attests the prober's own credential.
-    assert.deepEqual(await custodyOf([hop({ actorPersona: 'alice', credentialFingerprint: 'basic:alice' })]), unobserved)
-    assert.deepEqual(await custodyOf([hop({ actorPersona: 'dave', credentialFingerprint: 'basic:dave' })]), unobserved)
+    assert.deepEqual(
+      await custodyOf([hop({ actorPersona: 'alice', credentialFingerprint: 'basic:alice' })]),
+      unobserved,
+    )
+    assert.deepEqual(
+      await custodyOf([hop({ actorPersona: 'dave', credentialFingerprint: 'basic:dave' })]),
+      unobserved,
+    )
     assert.deepEqual(await custodyOf([hop({ status: 403 })]), unobserved)
     // No host-attested credential on either side: `null` never matches `null`.
     const nullHop = hop({ actorPersona: 'peer_c', credentialFingerprint: null })

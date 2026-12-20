@@ -45,7 +45,11 @@ import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
-import { credentialFingerprintOf, priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
+import {
+  credentialFingerprintOf,
+  priorRunPersonasOf,
+  type ProveHostCore,
+} from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import { isObjectNode, losslessJsonOf, type JsonNode } from './prove-lossless-wire-body.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'

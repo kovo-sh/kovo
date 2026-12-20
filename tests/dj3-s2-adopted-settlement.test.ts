@@ -346,6 +346,7 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
     const core = {
       personaMap: new Map(PERSONAS.map(p => [p.id, p])),
       hostPersonaSessions: new Map(),
+      attestedCredentials: new Map(),
       evidence: { kind: 'unbound', reason: 'test' },
       onCounter: (name: string) => counters.push(name),
     } as unknown as ProveHostCore

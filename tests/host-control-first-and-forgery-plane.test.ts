@@ -175,11 +175,7 @@ describe('ForgeryPlaneCustody: peer anti-forgery arming', () => {
       status: 403,
     })
     const miss = fakePort([denied], () => ({ kind: 'failed' }))
-    const unarmed = await armPeerForgeryPlane(
-      miss.port,
-      writeReq(json, '{"archived":true}'),
-      CAROL,
-    )
+    const unarmed = await armPeerForgeryPlane(miss.port, writeReq(json, '{"archived":true}'), CAROL)
     assert.deepEqual(unarmed.custody, {
       kind: 'unattested',
       reason: 'peer_self_success_unobserved',
