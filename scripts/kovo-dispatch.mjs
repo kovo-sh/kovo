@@ -2278,7 +2278,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     live.UsageError = KovoDispatchUsageError
     const signoffs = createDispatchSignoffs(opts.jobs, { env, say })
     host.openLiveRun = (p) => {
-      const run = openDagRun({ ...live, baseRef: p.baseSha })
+      const run = openDagRun({ ...live, baseRef: p.baseSha, signoffs })
       signoffs.launch({ runId: run?.runId ?? null, baseSha: p.baseSha }) // before any node spawns
       return run
     }
