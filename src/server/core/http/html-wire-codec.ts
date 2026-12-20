@@ -124,7 +124,8 @@ export function htmlFormScopes(html: string): HtmlFormScope[] {
 
 /**
  * One value an HTML document carries (PGI M4), raw (undecoded) with its source element:
- * - `attribute`: every attribute of every start tag / raw-text element (zero attribute-name allowlist);
+ * - `attribute`: every attribute of every start tag / raw-text element (zero attribute-name allowlist); `tag` is the
+ *   0-based ordinal of its start tag / raw-text element in document order, so attributes sharing a `tag` share an element;
  * - `text`: every data-state text run (a text node, character references undecoded);
  * - `rawText`: the raw body of a raw-text / RCDATA / script-data element (`<script>` JSON, `<textarea>` text);
  * - `markup`: source text the tokenizer projects to no value: a comment / doctype / processing instruction, or the
@@ -137,6 +138,7 @@ export type HtmlWireValue =
       readonly name: string
       readonly raw: string
       readonly inTemplate: boolean
+      readonly tag: number
     }
   | { readonly kind: 'text'; readonly raw: string; readonly inTemplate: boolean }
   | {
@@ -161,6 +163,7 @@ export interface HtmlWireValues {
 export function htmlWireValues(html: string): HtmlWireValues {
   const { tokens, truncated } = htmlDomTokens(html)
   const values: HtmlWireValue[] = []
+  let tags = 0
   for (const token of tokens) {
     const { inTemplate } = token
     switch (token.kind) {
@@ -175,8 +178,9 @@ export function htmlWireValues(html: string): HtmlWireValues {
       case 'rawText':
       case 'startTag': {
         const element = token.name
+        const tag = tags++
         for (const a of token.attributes)
-          values.push({ kind: 'attribute', element, name: a.name, raw: a.value, inTemplate })
+          values.push({ kind: 'attribute', element, name: a.name, raw: a.value, inTemplate, tag })
         if (token.kind === 'rawText')
           values.push({ kind: 'rawText', element, raw: token.text, inTemplate })
         else if (token.repeatedAttribute)

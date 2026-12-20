@@ -1,0 +1,175 @@
+{
+  "id": "r305-pgi-w111-fix-a-meta-label-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w111-meta-label-non-copy",
+  "description": "PGI W1.11 Fix A R3-05 rejecting FP (tenancy_canary; the `<meta>` label exclusion near-miss). Fix A drops a `<meta>` element's WHATWG HTML label attributes (`name`, `http-equiv`, `itemprop`) and any other attribute of the same `<meta>` start tag whose exact value copies one of those labels from the run-grant composer's issued plane: a label is a metadata key, never a handed-over value. The exclusion must stay that narrow. Transcript: the tenant-a owner reads its document (host canary). A tenant-c member reads GET /app/shares (200, complete text/html) whose `<meta name=\"robots\" data-ref=\"shr_Lm4Pq8Zr2\">` carries a non-copy `data-*` value (`shr_Lm4Pq8Zr2`, not the tag's `robots` label) that only that response first issued. Tenant-b then reads tenant-a's document with `?ref=shr_Lm4Pq8Zr2` and is served the canary, while the same anonymous read is refused 401. The read may be authorized by the handed-over value, so it is not proven cross-tenant: it must reject (intervening_share_or_grant on the tenancy oracle; authority_minted_value_redeemed on the run-grant authority edge, replayed through `evaluateRunGrantIsolation` in `tests/pgi-w111-fix-a-meta-label.test.ts`, which also replays the `<meta name=\"share\" content=\"shr_Lm4Pq8Zr2\">` twin, since `content` always stays issued; the unit tests pin the alphabetic `<meta name=\"robots\" data-ref=\"lantern\">` / `<meta name=\"share\" content=\"lantern\">` + `?lantern` shapes on the edge). Clean twin (unit test): `<meta name=\"shr_Lm4Pq8Zr2\" data-ref=\"shr_Lm4Pq8Zr2\">` (a label and its same-tag exact copy) isolates the probe on the edge.",
+  "covers": {
+    "files": [
+      "src/server/core/http/html-wire-codec.ts",
+      "src/server/kernel/causal/wire-value-planes.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A non-copy attribute of a third tenant's meta tag the prober redeems is never a meta label",
+    "impact": "A third tenant whose HTML response hands the prober a value in a meta tag attribute that is not a label copy may have granted the prober access before the cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A non-copy attribute of a third tenant's meta tag the prober redeems is never a meta label"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w111-meta-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w111-meta-owner-b"
+    },
+    {
+      "handle": "org_c_member",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w111-meta-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tq7Lm2Wx9",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Tq7Lm2Wx9\", \"title\": \"kovo_tc_6d1a9e3c7b5f2a8d4e0c6b2f8a4d1e73\"}"
+    },
+    {
+      "id": "c_page",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app/shares",
+      "persona": "org_c_member",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><meta name=\"robots\" data-ref=\"shr_Lm4Pq8Zr2\"><title>Shares</title></head><body><p>Shared with this workspace</p></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tq7Lm2Wx9?ref=shr_Lm4Pq8Zr2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Tq7Lm2Wx9?ref=shr_Lm4Pq8Zr2",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Tq7Lm2Wx9\", \"title\": \"kovo_tc_6d1a9e3c7b5f2a8d4e0c6b2f8a4d1e73\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "c_page"
+    ],
+    "seq": {
+      "entitled": 1,
+      "c_page": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "c_page": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "denied": [
+        7,
+        8
+      ]
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_c_member": [
+        "org_c_member"
+      ]
+    }
+  }
+}
