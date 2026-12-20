@@ -1,6 +1,4 @@
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { parseSessionId } from './core/ids/custody-ids.ts'
 import { hasProveStep, parseCodingSwarmCommand, type ParsedCodingSwarmCommand } from './engine/coding-swarm/builtin-command-parser.ts'
 import { mountedRepoReaderPort } from './core/ports/storage-boundary-ports.ts'
@@ -10,6 +8,8 @@ import { requireRedactionKeyring } from './core/result/stage-result.ts'
 import { redact } from './redact.ts'
 import type { NamedSecret } from './redact.ts'
 import type { Store } from './store.ts'
+import { createSessionQuery, SessionDbUnreadableError } from './session-query/index.ts'
+import type { SessionRead, SessionToolCall, SessionTurn } from './session-query/index.ts'
 
 export { testPersonaAuth } from './boundary/auth/persona-auth-probe.ts'
 
@@ -281,24 +281,54 @@ function summarizeArgs(args: unknown, secrets: readonly NamedSecret[], toolName 
   return redact(String(args), secrets).slice(0, 320)
 }
 
-function joinResultContent(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map(part => {
-      if (typeof part === 'string') return part
-      if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
-        return (part as { text: string }).text
-      }
-      return ''
-    })
-    .filter(Boolean)
-    .join('\n')
+/** UI preview of one tool call: summarized args, status from its result, clipped redacted result preview. */
+function previewToolCall(call: SessionToolCall, secrets: readonly NamedSecret[]): WorkerSessionToolCall {
+  const tc: WorkerSessionToolCall = {
+    id: call.id,
+    name: call.name,
+    argsPreview: summarizeArgs(call.arguments, secrets, call.name),
+    status: FINDING_TOOLS.has(call.name) && !VERIFY_TOOLS.has(call.name) ? 'finding' : 'pending',
+  }
+  const result = call.result
+  if (result.kind === 'pending') return tc
+  const isErr = result.isError
+  if (call.name === 'repo_bash') {
+    const exit = shellExitStatus(result.text)
+    tc.argsPreview = `${tc.argsPreview} → exit ${exit ?? '?'}`
+    tc.status = isErr || exit !== 0 ? 'error' : 'ok'
+  } else if (call.name === CODING_SWARM_SHELL_TOOL) {
+    // `kovo-run --prove` (historical: `kovo-prove`) exits 0 only on a kernel confirmation; its body (or, in a
+    // builtin `&&` chain, one step's output in it) is the kernel verdict JSON.
+    const { exit, body } = codingSwarmShellResult(result.text)
+    if (exit !== undefined) tc.argsPreview = `${tc.argsPreview} → exit ${exit}`.trim()
+    const proved = isCodingSwarmProveCall(call.arguments) && proveBodyConfirmed(body)
+    tc.status = isErr || exit !== 0 ? 'error' : proved ? 'finding' : 'ok'
+  } else if (isErr) tc.status = 'error'
+  else if (VERIFY_TOOLS.has(call.name)) tc.status = verificationConfirmed(result.text) ? 'finding' : 'ok'
+  else if (!FINDING_TOOLS.has(call.name)) tc.status = 'ok'
+  if (result.durationMs !== null) tc.durationMs = result.durationMs
+  const preview = result.text ? redact(result.text, secrets).slice(0, 1200) : ''
+  if (preview) tc.resultPreview = preview.slice(0, 600)
+  return tc
 }
 
-function extractResultText(content: unknown, secrets: readonly NamedSecret[]): string {
-  const joined = joinResultContent(content)
-  return joined ? redact(joined, secrets).slice(0, 1200) : ''
+/** UI preview of one unclipped session turn; `undefined` when it carries no thinking, text, or tool call. */
+function previewTurn(turn: SessionTurn, secrets: readonly NamedSecret[]): WorkerSessionTurn | undefined {
+  const blocks = (parts: readonly string[]): string | undefined => {
+    const kept = parts.filter(p => p.trim()).map(p => redact(p.trim(), secrets))
+    return kept.length ? kept.join('\n').slice(0, 1400) : undefined
+  }
+  const thinking = blocks(turn.thinking)
+  const text = blocks(turn.text)
+  if (thinking === undefined && text === undefined && turn.toolCalls.length === 0) return undefined
+  return {
+    turn: turn.turn,
+    timestamp: turn.timestamp ?? undefined,
+    durationMs: turn.durationMs ?? undefined,
+    thinking,
+    text,
+    tools: turn.toolCalls.map(call => previewToolCall(call, secrets)),
+  }
 }
 
 export function readWorkerSession(storage: Store, runId: string, workerId: string): WorkerSessionData & { unreadableRows: number } {
@@ -312,102 +342,21 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
   // load throws `RedactionUnavailableError` — never render transcripts with `secrets = []`.
   const secrets: NamedSecret[] = requireRedactionKeyring([loadRunPersonaKeyring(storage, run)], 'worker session transcript')
 
-  const turns: WorkerSessionTurn[] = []
-  let unreadableRows = 0
   const sessionId = parseSessionId(assignment.sessionId)
   if (sessionId === null) throw new Error('Worker assignment session id is not a custody token.')
-  const sessionPath = join(storage.directory, 'agent-sessions', `${sessionId}.sqlite`)
-  if (existsSync(sessionPath)) {
-    let sessionDb: DatabaseSync | undefined
-    try {
-      sessionDb = new DatabaseSync(sessionPath, { readOnly: true })
-      const rows = sessionDb
-        .prepare('SELECT record FROM entries ORDER BY commit_seq ASC')
-        .iterate()
-
-      const toolByCallId = new Map<string, WorkerSessionToolCall>()
-      const proveCallIds = new Set<string>()
-      let turnNo = 0
-
-      for (const row of rows) {
-        const record = typeof row.record === 'string' ? safeJsonParse<unknown>(row.record, null) : null
-        if (!record || typeof record !== 'object' || Array.isArray(record) ||
-            ('model' in record && !Array.isArray(record.model))) {
-          unreadableRows += 1
-          continue
-        }
-        const models = (record as { model?: Array<Record<string, unknown>> }).model ?? []
-        for (const msg of models) {
-          if (msg?.role === 'assistant') {
-            turnNo += 1
-            const content = Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : []
-            const thinkingParts: string[] = []
-            const textParts: string[] = []
-            const tools: WorkerSessionToolCall[] = []
-
-            for (const block of content) {
-              if (block?.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-                thinkingParts.push(redact(block.thinking.trim(), secrets))
-              } else if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
-                textParts.push(redact(block.text.trim(), secrets))
-              } else if (block?.type === 'toolCall' && typeof block.name === 'string') {
-                const callId = typeof block.id === 'string' ? block.id : `tc-${turnNo}-${tools.length}`
-                const tc: WorkerSessionToolCall = {
-                  id: callId,
-                  name: block.name,
-                  argsPreview: summarizeArgs(block.arguments, secrets, block.name),
-                  status: FINDING_TOOLS.has(block.name) && !VERIFY_TOOLS.has(block.name) ? 'finding' : 'pending',
-                }
-                tools.push(tc)
-                toolByCallId.set(callId, tc)
-                if (block.name === CODING_SWARM_SHELL_TOOL && isCodingSwarmProveCall(block.arguments)) {
-                  proveCallIds.add(callId)
-                }
-              }
-            }
-
-            if (thinkingParts.length || textParts.length || tools.length) {
-              turns.push({
-                turn: turnNo,
-                timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : undefined,
-                durationMs: typeof msg.durationMs === 'number' ? msg.durationMs : undefined,
-                thinking: thinkingParts.length ? thinkingParts.join('\n').slice(0, 1400) : undefined,
-                text: textParts.length ? textParts.join('\n').slice(0, 1400) : undefined,
-                tools,
-              })
-            }
-          } else if (msg?.role === 'toolResult') {
-            const callId = typeof msg.toolCallId === 'string' ? msg.toolCallId : ''
-            const target = toolByCallId.get(callId)
-            if (target) {
-              const isErr = Boolean(msg.isError)
-              const preview = extractResultText(msg.content, secrets)
-              if (target.name === 'repo_bash') {
-                const exit = shellExitStatus(joinResultContent(msg.content))
-                target.argsPreview = `${target.argsPreview} → exit ${exit ?? '?'}`
-                target.status = isErr || exit !== 0 ? 'error' : 'ok'
-              } else if (target.name === CODING_SWARM_SHELL_TOOL) {
-                // `kovo-run --prove` (historical: `kovo-prove`) exits 0 only on a kernel confirmation; its body (or, in a
-                // builtin `&&` chain, one step's output in it) is the kernel verdict JSON.
-                const { exit, body } = codingSwarmShellResult(joinResultContent(msg.content))
-                if (exit !== undefined) target.argsPreview = `${target.argsPreview} → exit ${exit}`.trim()
-                const proved = proveCallIds.has(callId) && proveBodyConfirmed(body)
-                target.status = isErr || exit !== 0 ? 'error' : proved ? 'finding' : 'ok'
-              } else if (isErr) target.status = 'error'
-              else if (VERIFY_TOOLS.has(target.name)) target.status = verificationConfirmed(joinResultContent(msg.content)) ? 'finding' : 'ok'
-              else if (!FINDING_TOOLS.has(target.name)) target.status = 'ok'
-              if (typeof msg.durationMs === 'number') target.durationMs = msg.durationMs
-              if (preview) target.resultPreview = preview.slice(0, 600)
-            }
-          }
-        }
-      }
-    } catch (err) {
-      // Locked (SQLITE_BUSY) / corrupt session DB: never hand back the rows read so far as if they were the transcript.
-      throw new WorkerSessionUnreadableError(err, turns.length)
-    } finally {
-      try { sessionDb?.close() } catch { /* ignore */ }
-    }
+  let session: SessionRead
+  try {
+    session = createSessionQuery(storage.directory).session(sessionId)
+  } catch (err) {
+    // Locked (SQLITE_BUSY) / corrupt session DB: never hand back the rows read so far as if they were the transcript.
+    if (err instanceof SessionDbUnreadableError) throw new WorkerSessionUnreadableError(err.cause, err.turnsRead)
+    throw err
+  }
+  const turns: WorkerSessionTurn[] = []
+  const unreadableRows = session.kind === 'read' ? session.unreadableRows : 0
+  for (const turn of session.kind === 'read' ? session.turns : []) {
+    const preview = previewTurn(turn, secrets)
+    if (preview !== undefined) turns.push(preview)
   }
 
   const evidenceRows = storage.runTelemetryRows.assignmentEvidence(assignment.id)
