@@ -80,7 +80,11 @@ interface FakeRequestSpec {
 }
 
 /** A custodied request view, produced by the live page's own `waitForRequest` projection over a Playwright double. */
-async function capturedRequest(spec: FakeRequestSpec, secrets = OWNER_SECRETS, roundId = 'round-a') {
+async function capturedRequest(
+  spec: FakeRequestSpec,
+  secrets = OWNER_SECRETS,
+  roundId = 'round-a',
+) {
   const body = spec.body ?? null
   const request = {
     url: () => spec.url ?? `${APP}/items/7`,
@@ -244,7 +248,12 @@ describe('CT-2: replay resolution fails closed before any wire hop', () => {
     const replay = resolvePageRequestReplay(captured, undefined, CTX)
     assert.deepEqual(replay.multipart, [
       { name: 'note', value: 'caf\u00e9 \u20ac' },
-      { name: 'file', base64: file.toString('base64'), filename: 'a.bin', contentType: 'application/octet-stream' },
+      {
+        name: 'file',
+        base64: file.toString('base64'),
+        filename: 'a.bin',
+        contentType: 'application/octet-stream',
+      },
       { name: 'text', value: 'a\u0000b', filename: 'a.txt', contentType: 'text/plain' },
     ])
     assert.equal(replay.body, undefined)
@@ -259,7 +268,14 @@ describe('CT-2: replay resolution fails closed before any wire hop', () => {
     const ct = { 'content-type': 'multipart/form-data; boundary=b0' }
     for (const parts of [
       [{ name: 'note', body: Buffer.from(`sid-owner-session-91`) }],
-      [{ name: 'file', filename: 'a.bin', type: 'text/plain', body: Buffer.from(`x${OWNER_CSRF}x`) }],
+      [
+        {
+          name: 'file',
+          filename: 'a.bin',
+          type: 'text/plain',
+          body: Buffer.from(`x${OWNER_CSRF}x`),
+        },
+      ],
       [{ name: 'tenant', body: Buffer.from('kovo_ph_body_1234') }],
     ]) {
       const req = await capturedRequest({ headers: ct, body: multipartBody('b0', parts) })
@@ -283,6 +299,16 @@ describe('CT-2: replay resolution fails closed before any wire hop', () => {
     assert.throws(
       () => resolvePageRequestReplay(unclosed, undefined, CTX),
       failsClosed(/does not decode/),
+    )
+    const encoded = await capturedRequest({
+      headers: ct,
+      body: Buffer.from(
+        '--b0\r\nContent-Disposition: form-data; name="a"\r\nContent-Transfer-Encoding: base64\r\n\r\neA==\r\n--b0--\r\n',
+      ),
+    })
+    assert.throws(
+      () => resolvePageRequestReplay(encoded, undefined, CTX),
+      failsClosed(/part header beyond/),
     )
   })
 
@@ -348,7 +374,11 @@ async function wireUsers(t: TestContext, roundId: string) {
     req.on('data', (c: Buffer) => chunks.push(c))
     req.on('end', () => {
       const body = Buffer.concat(chunks)
-      wire.push({ method: req.method ?? '', body, contentType: String(req.headers['content-type'] ?? '') })
+      wire.push({
+        method: req.method ?? '',
+        body,
+        contentType: String(req.headers['content-type'] ?? ''),
+      })
       res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
     })
   })
@@ -360,8 +390,9 @@ async function wireUsers(t: TestContext, roundId: string) {
       const built = r.multipart === undefined ? null : buildMultipartBody(r.multipart)
       const headers = { ...(r.headers as Record<string, string>) }
       if (built !== null) headers['content-type'] = built.contentType
-      const body = built?.bytes ?? (r.bodyBase64 ? Buffer.from(r.bodyBase64, 'base64') : r.body)
-      const res = await fetch(r.url, { method: r.method ?? 'GET', headers, body: body ?? null })
+      const bytes = built?.bytes ?? (r.bodyBase64 ? Buffer.from(r.bodyBase64, 'base64') : undefined)
+      const body = bytes === undefined ? (r.body ?? null) : new Uint8Array(bytes)
+      const res = await fetch(r.url, { method: r.method ?? 'GET', headers, body })
       return { status: res.status }
     },
     origin: app.origin,
@@ -385,12 +416,23 @@ describe('CT-2 on the wire: a refused replay sends 0 hops', () => {
     const ct = { 'content-type': 'multipart/form-data; boundary=b0' }
     const upload = multipartBody('b0', [
       { name: 'csrfmiddlewaretoken', body: Buffer.from(OWNER_CSRF) },
-      { name: 'file', filename: 'a.bin', type: 'application/octet-stream', body: Buffer.from([0, 0xff]) },
+      {
+        name: 'file',
+        filename: 'a.bin',
+        type: 'application/octet-stream',
+        body: Buffer.from([0, 0xff]),
+      },
     ])
     const url = `${origin}/items/7/attach`
     const refused = [
-      ['another round', await capturedRequest({ url, headers: ct, body: upload }, OWNER_SECRETS, 'round-b')],
-      ['outside the run', await capturedRequest({ url: 'http://127.0.0.1:9/items/7', headers: ct, body: upload })],
+      [
+        'another round',
+        await capturedRequest({ url, headers: ct, body: upload }, OWNER_SECRETS, 'round-b'),
+      ],
+      [
+        'outside the run',
+        await capturedRequest({ url: 'http://127.0.0.1:9/items/7', headers: ct, body: upload }),
+      ],
       ['no lossless body', await capturedRequest({ url, headers: ct, body: null })],
       ['no lossless body', await capturedRequest({ url, headers: ct, lossyText: 'csrf=a\uFFFDb' })],
     ] as const
@@ -404,7 +446,11 @@ describe('CT-2 on the wire: a refused replay sends 0 hops', () => {
     // The positive control on the same wire: the same upload, captured in this round, sends exactly one hop.
     await users.outsider!.fetch(await capturedRequest({ url, headers: ct, body: upload }))
     assert.equal(wire.length, 1)
-    assert.equal(wire[0]!.body.includes(Buffer.from(OWNER_CSRF)), false, "the owner's token never rides")
+    assert.equal(
+      wire[0]!.body.includes(Buffer.from(OWNER_CSRF)),
+      false,
+      "the owner's token never rides",
+    )
     assert.ok(wire[0]!.body.includes(Buffer.from([0, 0xff])), 'the file part bytes ride exact')
   })
 })
@@ -629,12 +675,18 @@ async function serveApp(t: TestContext, twin: Twin) {
         // TP-3: the multipart upload checks ONLY its form-part token (a header token never satisfies it).
         if (method === 'POST' && verb === 'attach') {
           const file = parts?.get('file')
-          if (file === undefined || !file.equals(Buffer.from(BLOB)) || parts?.get('caption') === undefined)
+          if (
+            file === undefined ||
+            !file.equals(Buffer.from(BLOB)) ||
+            parts?.get('caption') === undefined
+          )
             return json(400, { error: 'bad_upload' })
           if (who === null) return json(401, { error: 'login_required' })
-          if (session === null || partCsrf !== csrfTokenOf(session)) return json(403, { error: 'csrf' })
+          if (session === null || partCsrf !== csrfTokenOf(session))
+            return json(403, { error: 'csrf' })
           if (item === undefined) return json(404, { error: 'not_found' })
-          if (twin === 'owner_enforced' && item.owner !== who) return json(403, { error: 'forbidden' })
+          if (twin === 'owner_enforced' && item.owner !== who)
+            return json(403, { error: 'forbidden' })
           return json(200, { id, title: item.title, attached: 'probe.bin' })
         }
         if (method === 'POST' && verb === undefined) {
@@ -848,30 +900,48 @@ describe('DJ-BROWSER S2 loopback twins (real Chromium, real kernel)', () => {
 
   it("TP-3: a multipart upload replays with the outsider's own token part and exact file bytes; the vulnerable twin confirms", async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { out, hits } = await prove(t, 'vulnerable', { mode: 'read', script: MULTIPART_UPLOAD_READ })
+    const { out, hits } = await prove(t, 'vulnerable', {
+      mode: 'read',
+      script: MULTIPART_UPLOAD_READ,
+    })
     const uploads = hits.filter(h => h.method === 'POST' && h.path.endsWith('/attach'))
     assert.equal(out.confirmed, true, `${brief(out)} ${JSON.stringify(uploads)}`)
     const bob = uploads.filter(h => h.who === 'bob')
     assert.ok(bob.length >= 1, JSON.stringify(uploads))
     for (const h of bob) {
       assert.equal(h.status, 200, JSON.stringify(h))
-      assert.equal(h.partCsrf, csrfTokenOf('sid-bob-4f9a02'), "the outsider's own token part, never the owner's")
+      assert.equal(
+        h.partCsrf,
+        csrfTokenOf('sid-bob-4f9a02'),
+        "the outsider's own token part, never the owner's",
+      )
       assert.equal(h.blobExact, true, 'the file part rides byte for byte')
     }
     for (const h of uploads.filter(u => u.who === 'alice'))
-      assert.equal(h.partCsrf, csrfTokenOf('sid-alice-7c1e93'), "the owner's replay binds its own token part")
+      assert.equal(
+        h.partCsrf,
+        csrfTokenOf('sid-alice-7c1e93'),
+        "the owner's replay binds its own token part",
+      )
   })
 
   it('CT-3: the owner-enforced multipart upload twin rejects on authorization, never on anti-forgery (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { out, hits } = await prove(t, 'owner_enforced', { mode: 'read', script: MULTIPART_UPLOAD_READ })
+    const { out, hits } = await prove(t, 'owner_enforced', {
+      mode: 'read',
+      script: MULTIPART_UPLOAD_READ,
+    })
     assert.equal(out.confirmed, false, brief(out))
     assert.equal(out.receiptId, undefined)
     const bob = hits.filter(h => h.who === 'bob' && h.path.endsWith('/attach'))
     assert.ok(bob.length >= 1, JSON.stringify(hits))
     for (const h of bob) {
       assert.equal(h.status, 403, JSON.stringify(h))
-      assert.equal(h.partCsrf, csrfTokenOf('sid-bob-4f9a02'), 'the denial is the ownership check, past the token check')
+      assert.equal(
+        h.partCsrf,
+        csrfTokenOf('sid-bob-4f9a02'),
+        'the denial is the ownership check, past the token check',
+      )
       assert.equal(h.blobExact, true)
     }
   })

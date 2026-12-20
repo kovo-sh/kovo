@@ -53,6 +53,7 @@ const REPLAY_USAGE =
  * The capturing page's own navigation context: Fetch forbidden request-header names Chromium set for THAT page (its
  * document url and origin). The host derives the replaying persona's own, so the victim page's url never rides.
  */
+// @syntactic-regex: Fetch forbidden request-header names (wire syntax, no vocabulary)
 const CAPTURING_PAGE_CONTEXT_HEADERS: ReadonlySet<string> = new Set(['origin', 'referer'])
 
 /** `init` keys a replay takes: header overrides, the anti-forgery mode and the Fetch redirect mode. */
@@ -199,9 +200,6 @@ function reframedMultipart(contentType: string, bytes: Buffer) {
   }
 }
 
-/** The part header fields Chromium writes into a `multipart/form-data` part (any other one has no `multipart` part). */
-const FORM_DATA_PART_HEADERS: ReadonlySet<string> = new Set(['content-disposition', 'content-type'])
-
 /** A `latin1` wire-text view as UTF-8 (`null`: the bytes are not UTF-8, so no text field carries them losslessly). */
 function utf8Of(latin1: string): string | null {
   const bytes = Buffer.from(latin1, 'latin1')
@@ -230,20 +228,21 @@ function multipartReplayPartsOf(
     )
   const parts: ProveMultipartPart[] = []
   for (const part of env.parts) {
-    const headerNames = part.rawHeaders
-      .split('\n')
-      .filter(line => line.trim() !== '')
-      .map(line => line.slice(0, Math.max(line.indexOf(':'), 0)).trim().toLowerCase())
+    // The decoder read one `Content-Disposition` (and at most one `Content-Type`): any further header line (a repeated
+    // type, a transfer encoding) has no structured `multipart` part, so it cannot ride losslessly.
+    const headerLines = part.rawHeaders.split('\n').filter(line => line.trim() !== '').length
+    const lossless = headerLines === (part.partContentType === undefined ? 1 : 2)
     const name = part.name === null ? null : utf8Of(part.name)
     const filename = part.filename === undefined ? undefined : utf8Of(part.filename)
-    if (name === null || filename === null || headerNames.some(h => !FORM_DATA_PART_HEADERS.has(h)))
+    if (name === null || filename === null || !lossless)
       throw replayMisuse(
         'a captured multipart part has no UTF-8 name, a non-UTF-8 filename or a part header beyond ' +
           'Content-Disposition / Content-Type; rebuild it with user.fetch(url, { body: formData })',
       )
     const text = utf8Of(part.rawBody)
     if (filename === undefined && text !== null) {
-      if (secrets.csrf.has(text) || classifyAntiForgeryFormField(name, text) === 'canonical') continue
+      if (secrets.csrf.has(text) || classifyAntiForgeryFormField(name, text) === 'canonical')
+        continue
     }
     if (filename === '' && part.rawBody.length === 0) continue
     const view = text ?? Buffer.from(part.rawBody, 'latin1').toString('utf8')
@@ -304,7 +303,10 @@ function replayBodyOf(
     const framed = reframedMultipart(contentType, Buffer.from(wire.base64, 'base64'))
     return framed === null
       ? { carrier: { bodyBase64: wire.base64 } }
-      : { carrier: { bodyBase64: framed.bytes.toString('base64') }, contentType: framed.contentType }
+      : {
+          carrier: { bodyBase64: framed.bytes.toString('base64') },
+          contentType: framed.contentType,
+        }
   }
   const form = hasMediaType(custody.rawHeaders, 'application/x-www-form-urlencoded')
   const text = form ? stripFormCsrfFields(wire.text, secrets.csrf) : wire.text

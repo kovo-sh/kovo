@@ -288,7 +288,7 @@ const browserPlaywright = (): string =>
     '',
     'Fetch-style `user.fetch(request)` re-sends a request the page issued (`page.waitForRequest`, `route.request()`,',
     "`response.request()`) as that user: exact method, url, framework headers and body bytes; the host strips the page's",
-    "cookies, credential headers and anti-forgery token (header, url-encoded field or multipart part; file parts stay",
+    'cookies, credential headers and anti-forgery token (header, url-encoded field or multipart part; file parts stay',
     "byte-exact) and binds the user's own (`csrf: 'omit'` sends none). Abort the original so it never mutates. With",
     '`const { owner, outsider } = kovo.users` bound once:',
     '',
