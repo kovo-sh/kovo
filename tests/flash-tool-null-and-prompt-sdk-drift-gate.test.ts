@@ -117,6 +117,7 @@ function rootHarness() {
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
     unprobedRouteFamilies: () => [],
+    routeCoverage: () => ({ unprovedLive2xxOps: [], routeStrataGaps: [], untouchedDirs: [] }),
     spendUsd: () => 0,
     elapsedSec: () => 0,
     counter: () => {},

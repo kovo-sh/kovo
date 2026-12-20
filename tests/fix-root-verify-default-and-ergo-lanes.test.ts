@@ -82,6 +82,7 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
     unprobedRouteFamilies: () => [],
+    routeCoverage: () => ({ unprovedLive2xxOps: [], routeStrataGaps: [], untouchedDirs: [] }),
     spendUsd: () => clock.spend,
     elapsedSec: () => clock.sec,
     counter: name => void counters.push(name),

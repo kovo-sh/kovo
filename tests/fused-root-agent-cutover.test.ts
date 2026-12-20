@@ -235,10 +235,10 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.equal(counters.get('coding_swarm.root.direct_kovo_run'), 1)
     assert.ok((counters.get('coding_swarm.root.host_facts_injected') ?? 0) > 0)
     assert.ok(
-      appended(rootTurns, 1).endsWith(
+      appended(rootTurns, 1).includes(
         'active_children=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
           'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=0 source_modules=0/0 ' +
-          'unprobed_route_families=1',
+          'unprobed_route_families=1 untested_strata_ops=1 route_coverage=',
       ),
     )
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), 1)
@@ -385,9 +385,11 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     )
     const rootTurns = seen.filter(s => s.id === ROOT)
     const footer = (n: number) =>
-      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=2 source_modules=${n}/4 unprobed_route_families=1`
-    assert.ok(appended(rootTurns, 1).endsWith(footer(1)))
-    assert.ok(appended(rootTurns, 2).endsWith(footer(3)))
+      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=2 source_modules=${n}/4 unprobed_route_families=1` +
+      ' untested_strata_ops=1 route_coverage=' // alice-only GET /api/items/:id: bob's stratum and write siblings unsent
+    assert.ok(appended(rootTurns, 1).includes(footer(1)))
+    assert.ok(appended(rootTurns, 2).includes(footer(3)))
+    assert.ok(appended(rootTurns, 2).endsWith('/route-coverage.json'))
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), undefined)
     assertRootKvPrefix(seen)
   })
@@ -437,6 +439,7 @@ function orchestrator(f: {
       })),
     }),
     unprobedRouteFamilies: () => [],
+    routeCoverage: () => ({ unprovedLive2xxOps: [], routeStrataGaps: [], untouchedDirs: [] }),
     sourceModulesProgress: () =>
       f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
     spendUsd: () => f.spendUsd ?? 0.5,

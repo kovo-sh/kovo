@@ -24,6 +24,7 @@ import type { RunSharedPlane } from './run-artifacts.ts'
 import type { SourceModulesProgress } from './root-orchestration.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
+import type { RouteLedgerCoverage } from './swarm-route-ledger.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -163,6 +164,12 @@ export interface RootFooterFacts {
   readonly sourceModules: SourceModulesProgress
   /** Route families observed on the wire that no settled prove named (`SwarmRouteLedger.unprobedRouteFamilies`). */
   readonly unprobedRouteFamilies: number
+  /** `RouteCoverageFacts.unprovedLive2xxOps` rows (`unproved_2xx_ops`). */
+  readonly unproved2xxOps: number
+  /** Distinct operations with a `RouteCoverageFacts.routeStrataGaps` row (`untested_strata_ops`). */
+  readonly untestedStrataOps: number
+  /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
+  readonly routeCoverageFile: string | null
 }
 
 /** `left=$<usd> (<pct>%) / <sec>s` (`unbounded` budget, `none` deadline). */
@@ -174,8 +181,9 @@ function renderRunway(f: RootFooterFacts): string {
 }
 
 /**
- * Elided segments (`transport_error_unresolved`, `status_403`, `board_leads_unclaimed`, `unprobed_route_families`) are
- * lossless `0`s; `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
+ * Elided segments (`transport_error_unresolved`, `status_403`, `board_leads_unclaimed`, `unprobed_route_families`,
+ * `unproved_2xx_ops`, `untested_strata_ops`) are lossless `0`s (`route_coverage` is elided with both, or before the
+ * first spill); `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
  */
 export function renderRootFooter(f: RootFooterFacts): string {
   const { forbidden: s } = f
@@ -211,6 +219,13 @@ export function renderRootFooter(f: RootFooterFacts): string {
         ...(f.unprobedRouteFamilies === 0
           ? []
           : [{ key: 'unprobed_route_families', value: f.unprobedRouteFamilies }]),
+        ...(f.unproved2xxOps === 0 ? [] : [{ key: 'unproved_2xx_ops', value: f.unproved2xxOps }]),
+        ...(f.untestedStrataOps === 0
+          ? []
+          : [{ key: 'untested_strata_ops', value: f.untestedStrataOps }]),
+        ...((f.unproved2xxOps === 0 && f.untestedStrataOps === 0) || f.routeCoverageFile === null
+          ? []
+          : [{ key: 'route_coverage', value: f.routeCoverageFile }]),
       ],
       'assigned',
     ),
@@ -255,4 +270,24 @@ export function writeFinishFacts<Lead>(plane: RunSharedPlane, facts: FinishFacts
   const json = `${JSON.stringify(facts, null, 2)}\n`
   writeFileAtomic(join(plane.hostDir, FINISH_FACTS_FILE), json, SHARED_FILE_MODE)
   return join(plane.mountedAt, FINISH_FACTS_FILE)
+}
+
+/** The route-coverage spill on the run-shared plane (`/kovo-shared/route-coverage.json`, latest round fold / finish). */
+export const ROUTE_COVERAGE_FILE = 'route-coverage.json'
+
+/** The run's raw route-coverage matrix: the ledger's two queries plus the untouched source directories, unclipped. */
+export interface RouteCoverageFacts extends RouteLedgerCoverage {
+  readonly untouchedDirs: readonly string[]
+}
+
+/** Distinct operations carrying a strata gap (the footer's `untested_strata_ops`). */
+export const untestedStrataOpCount = (f: RouteLedgerCoverage): number =>
+  new Set(f.routeStrataGaps.map(g => g.op)).size
+
+/** Atomically (re)write `route-coverage.json`; returns the path commands read it at. */
+export function writeRouteCoverage(plane: RunSharedPlane, facts: RouteCoverageFacts): string {
+  mkdirShared(plane.hostDir)
+  const json = `${JSON.stringify(facts, null, 2)}\n`
+  writeFileAtomic(join(plane.hostDir, ROUTE_COVERAGE_FILE), json, SHARED_FILE_MODE)
+  return join(plane.mountedAt, ROUTE_COVERAGE_FILE)
 }

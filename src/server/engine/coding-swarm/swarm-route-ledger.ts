@@ -52,6 +52,45 @@ export interface RouteSighting {
 export interface LedgerPersona {
   readonly id: string
   readonly authenticated: boolean
+  /** Host-attested tenant / role of the persona's principal (`null`: anonymous or unresolved, never guessed). */
+  readonly tenant: string | null
+  readonly role: string | null
+}
+
+/** `METHOD /template` with a `2xx` for an anonymous persona or >= 2 distinct strata that no settled prove named. */
+export interface UnprovedLive2xxOp {
+  readonly op: string
+  /** The distinct strata (`stratumOf`) answered `2xx`, first-seen order. */
+  readonly strata2xx: readonly string[]
+  /** Every `2xx` sighting (`renderSighting`), first-seen order. */
+  readonly sightings: readonly string[]
+}
+
+/**
+ * One untested boundary on an observed operation: configured authenticated strata no sighting came from, or a `GET`
+ * collection (literal last segment) with no `POST` / `PUT` / `PATCH` / `DELETE` sent on it or its `/:id` item template.
+ */
+export type RouteStrataGap =
+  | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
+  | { readonly kind: 'no_write_sibling'; readonly op: string }
+
+/** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */
+export interface RouteLedgerCoverage {
+  readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
+  readonly routeStrataGaps: readonly RouteStrataGap[]
+}
+
+const WRITE_SIBLING_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const
+
+/**
+ * A persona's boundary stratum: `tenant=<t>,role=<r>` from the attested roster, `anonymous` for an unauthenticated
+ * persona, else `persona=<id>` (an unresolved principal is its own stratum, never guessed).
+ */
+function stratumOf(persona: LedgerPersona | undefined, id: string): string {
+  if (persona !== undefined && !persona.authenticated) return 'anonymous'
+  if (persona === undefined || (persona.tenant === null && persona.role === null))
+    return `persona=${id}`
+  return `tenant=${persona.tenant ?? '-'},role=${persona.role ?? '-'}`
 }
 
 export type WireAnomalyKind =
@@ -143,7 +182,10 @@ export class SwarmRouteLedger {
   private readonly surfaced = new Map<string, string>()
   /** Every anomaly handed to `onAnomaly`, keyed `kind METHOD template` (one entry per kind and route). */
   private readonly anomalies = new Map<string, AnomalyState>()
-  /** Run-wide method-exact settled operations (`METHOD /template`, from `proveDispositionOf` only). */
+  /**
+   * Run-wide method-exact settled (proved) operations (`METHOD /template`, from `proveDispositionOf` only): retire
+   * anomalies and clear `unprovedLive2xxOps` rows; distinct from the coarse family-keyed `probedFamilies`.
+   */
   private readonly settledOps = new Set<string>()
   /** Route families (`extractRouteFamily`, the one family key) any settled prove named, whatever its disposition (`unprobedRouteFamilies`). */
   private readonly probedFamilies = new Set<string>()
@@ -152,12 +194,14 @@ export class SwarmRouteLedger {
   private readonly target: string
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
+  private readonly roster: ReadonlyMap<string, LedgerPersona>
   private readonly onAnomaly: (anomaly: WireAnomaly) => void
 
   constructor(o: SwarmRouteLedgerOptions) {
     this.target = o.target
     this.counter = o.counter
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
+    this.roster = new Map(o.personas.map(p => [p.id, p]))
     this.onAnomaly = o.onAnomaly
   }
 
@@ -326,6 +370,53 @@ export class SwarmRouteLedger {
       [...this.routes.values()].map(r => extractRouteFamily(r.pathTemplate, undefined)),
     )
     return [...observed].filter(f => !this.probedFamilies.has(f)).sort()
+  }
+
+  /**
+   * Observed operations a non-owner / lower-privilege `2xx` (an anonymous persona, or >= 2 distinct attested strata)
+   * answered that no settled prove (`settledOps`, method-exact) named yet: the raw `unproved_2xx_ops` fact.
+   */
+  unprovedLive2xxOps(): UnprovedLive2xxOp[] {
+    const out: UnprovedLive2xxOp[] = []
+    for (const [op, entry] of this.routes) {
+      if (this.settledOps.has(op)) continue
+      const ok = [...entry.sightings.values()].filter(s => statusBucketOf(s.status) === '2xx')
+      const strata2xx = [...new Set(ok.map(s => stratumOf(this.roster.get(s.persona), s.persona)))]
+      if (strata2xx.includes('anonymous') || strata2xx.length >= 2)
+        out.push({ op, strata2xx, sightings: ok.map(renderSighting) })
+    }
+    return out
+  }
+
+  /** Observed operations with an untested configured stratum or an unsent write sibling (`RouteStrataGap`). */
+  routeStrataGaps(): RouteStrataGap[] {
+    const configured = [
+      ...new Set(
+        [...this.roster.values()].filter(p => p.authenticated).map(p => stratumOf(p, p.id)),
+      ),
+    ]
+    const out: RouteStrataGap[] = []
+    for (const [op, entry] of this.routes) {
+      const seen = new Set(
+        [...entry.sightings.values()].map(s => stratumOf(this.roster.get(s.persona), s.persona)),
+      )
+      const missing = configured.filter(s => !seen.has(s))
+      if (configured.length >= 2 && missing.length > 0)
+        out.push({ kind: 'missing_strata', op, missing })
+      if (entry.method !== 'GET' || entry.pathTemplate.split('/').pop()?.startsWith(':') !== false)
+        continue
+      const item = `${entry.pathTemplate === '/' ? '' : entry.pathTemplate}/:id`
+      const sent = WRITE_SIBLING_METHODS.some(
+        m => this.routes.has(`${m} ${entry.pathTemplate}`) || this.routes.has(`${m} ${item}`),
+      )
+      if (!sent) out.push({ kind: 'no_write_sibling', op })
+    }
+    return out
+  }
+
+  /** Both raw route-coverage queries in one read (the `route-coverage.json` spill and the footer counts). */
+  coverage(): RouteLedgerCoverage {
+    return { unprovedLive2xxOps: this.unprovedLive2xxOps(), routeStrataGaps: this.routeStrataGaps() }
   }
 
   foldExplore(fold: RouteLedgerFold): RouteLedgerDelta {

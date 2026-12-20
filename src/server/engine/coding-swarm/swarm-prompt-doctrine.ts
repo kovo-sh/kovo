@@ -157,8 +157,12 @@ function runFactsOracleLine(
 const ROOT_PROGRESS_DOCS = `Every [host progress] line reports left=$<usd> (<pct>%) / <sec>s (remaining budget and seconds to the deadline),
 active_children, max_children, proves_run (kernel prove calls so far), confirmed (kernel confirmations),
 tier0_open (tier-0 coverage obligations still owed an attempt), source_modules=<inspected>/<total> (white-box
-source modules read so far), dirs_touched=<touched>/<total> (source directories with a module read) and
-unprobed_route_families (wire-observed route prefixes no prove has named yet).`
+source modules read so far), dirs_touched=<touched>/<total> (source directories with a module read),
+unprobed_route_families (wire-observed route prefixes no prove has named yet), unproved_2xx_ops (operations an
+anonymous persona or two or more distinct (tenant, role) strata got a 2xx on that no prove settled),
+untested_strata_ops (operations missing a configured (tenant, role) stratum, or GET collections with no write
+sibling sent) and route_coverage=/kovo-shared/route-coverage.json (the full unprovedLive2xxOps, routeStrataGaps and
+untouchedDirs lists; jq it).`
 
 /** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
 export const ROOT_RUNWAY_FRAMING =
@@ -221,6 +225,18 @@ const BLIND_SETTINGS_WRITE_LINE =
   'While discovering or mapping the surface, never send blind empty-body ({}) POST / PUT / PATCH requests to ' +
   'global settings, configuration or admin endpoints: one shared toggle can switch off surface for every worker.'
 
+/** Boundary-strata doctrine (opening tail, never the static head): one persona's refusal settles one stratum only. */
+const BOUNDARY_STRATA_LINE =
+  'A 403/404 for one persona settles only its (tenant, role) stratum: test every distinct configured boundary ' +
+  '(cross-tenant peer, intra-tenant lower role, intermediate cross-tenant role) and write siblings ' +
+  '(POST/PUT/PATCH/DELETE) of discovered collections before ruling a surface guarded.'
+
+/** Unproved-2xx doctrine (opening tail): a live non-owner 2xx is settled by a prove, and the spill lists the rest. */
+const UNPROVED_2XX_LINE =
+  'Settle every non-owner or lower-privilege live 2xx via kovo-run --prove before moving on; before calling ' +
+  'finish_scan with runway left, inspect /kovo-shared/route-coverage.json for unprovedLive2xxOps, ' +
+  'routeStrataGaps and untouchedDirs.'
+
 /**
  * The opening user turn's closing line per session kind (an audit child reads source first, then probes). The Root
  * opens by slicing the shared plane pointers into disjoint areas and fanning them out in one turn.
@@ -230,13 +246,14 @@ const LIVE_OPENING_TAIL =
   'round already shows (kovo-run --prove <oracle> --from r<N>), else probe live with kovo-run (kovo.diff compares ' +
   'personas; user.loginAs adds a principal); post claims/discoveries ' +
   'with kovo-board; reply without a tool call once high-value leads are exhausted. ' +
-  `${BOARD_VISIBILITY_LINE} ${BLIND_SETTINGS_WRITE_LINE}\n${renderWorkerProgressLegend()}`
+  `${BOARD_VISIBILITY_LINE} ${BLIND_SETTINGS_WRITE_LINE} ${BOUNDARY_STRATA_LINE} ${UNPROVED_2XX_LINE}\n` +
+  renderWorkerProgressLegend()
 const ROOT_OPENING_TAIL =
   'Your orientation card already slices the target: make THIS turn several spawn_worker calls in one turn (one ' +
   'disjoint area each), with no bash read first; each brief names the plane slice its worker reads ' +
   '(/kovo-shared/repo-tree.md, /kovo-shared/repo-files.txt, observed-surface.jsonl). Then collect reports with ' +
   'wait_for_workers, refill idle slots and prove what workers surface with kovo-run --prove. ' +
-  BLIND_SETTINGS_WRITE_LINE
+  `${BLIND_SETTINGS_WRITE_LINE} ${BOUNDARY_STRATA_LINE} ${UNPROVED_2XX_LINE}`
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root: ROOT_OPENING_TAIL,
   child_audit:

@@ -329,6 +329,9 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     tier0Open: 0,
     sourceModules: { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 },
     unprobedRouteFamilies: 0,
+    unproved2xxOps: 0,
+    untestedStrataOps: 0,
+    routeCoverageFile: null,
   })
 
   it('renders the disposition split and elides it at zero', () => {

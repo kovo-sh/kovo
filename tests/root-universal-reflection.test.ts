@@ -62,6 +62,7 @@ function orchestrator(f: Facts) {
     }),
     sourceModulesProgress: () => ({ inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 }),
     unprobedRouteFamilies: () => [],
+    routeCoverage: () => ({ unprovedLive2xxOps: [], routeStrataGaps: [], untouchedDirs: [] }),
     spendUsd: () => f.spendUsd ?? 1.44,
     elapsedSec: () => 310,
     counter: name => void counters.push(name),

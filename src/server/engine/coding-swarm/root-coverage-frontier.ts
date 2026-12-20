@@ -27,6 +27,8 @@ export type CoverageFacts = Pick<
 > & {
   /** Unattempted `$0` sink-hypothesis obligations: a host-summary terminal fact only (never a Root fact). */
   unprobedSinkLeadCount(): number
+  /** Tracked source directories with no inspected module, sorted (the `route-coverage.json` `untouchedDirs`). */
+  untouchedDirs(): readonly string[]
 }
 
 /** A runtime without a coverage ledger: an empty frontier and `0/0` (the Root counts `root.coverage_facts_untracked`). */
@@ -34,6 +36,7 @@ export const UNTRACKED_COVERAGE_FACTS: CoverageFacts = {
   openFrontier: () => ({ tier0Open: [] }),
   sourceModulesProgress: () => ({ inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 }),
   unprobedSinkLeadCount: () => 0,
+  untouchedDirs: () => [],
 }
 
 /**
@@ -59,6 +62,7 @@ export function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null 
     openFrontier: () => ({ tier0Open: pending().filter(o => o.tier === 0) }),
     unprobedSinkLeadCount: () =>
       pending().filter(o => o.kind === 'sink_hypothesis' && o.attempts === 0).length,
+    untouchedDirs: () => full().sourceModules.untouchedDirs,
     sourceModulesProgress: () => {
       const { inspected, total, dirsTouched, dirsTotal } = full().sourceModules
       return { inspected, total, dirsTouched, dirsTotal }

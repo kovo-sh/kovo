@@ -100,6 +100,7 @@ function harness(tier0Open: readonly RootFrontierLead[], o: { confirmed?: number
     openFrontier: () => ({ tier0Open }),
     sourceModulesProgress: () => ({ inspected: 2, total: 9, dirsTouched: 0, dirsTotal: 0 }),
     unprobedRouteFamilies: () => [],
+    routeCoverage: () => ({ unprovedLive2xxOps: [], routeStrataGaps: [], untouchedDirs: [] }),
     spendUsd: () => 4,
     elapsedSec: () => 540,
     counter: name => void counters.push(name),

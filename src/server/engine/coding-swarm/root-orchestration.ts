@@ -58,7 +58,9 @@ import {
   isDisposition,
   renderRootFooter,
   splitTotal,
+  untestedStrataOpCount,
   writeFinishFacts,
+  writeRouteCoverage,
   type FinishFacts,
   type ForbiddenShare,
   type OpenBoardLead,
@@ -66,6 +68,7 @@ import {
   type RejectClassCount,
   type ProveRejectFacts,
   type RootFooterFacts,
+  type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
@@ -155,6 +158,8 @@ export interface RootOrchestrationHost {
   sourceModulesProgress(): SourceModulesProgress
   /** Route families explore rounds observed on the wire that no settled prove named (`SwarmRouteLedger`). */
   unprobedRouteFamilies(): readonly string[]
+  /** Unproved live 2xx ops, strata gaps and untouched source dirs, unclipped (`route-coverage.json`). */
+  routeCoverage(): RouteCoverageFacts
   spendUsd(): number
   elapsedSec(): number
   counter(name: string): void
@@ -327,6 +332,8 @@ export class RootOrchestrator {
   private turnDelivery: TurnDelivery = NO_TURN_DELIVERY
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
   private plane: RunSharedPlane | null = null
+  /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
+  private routeCoverageFile: string | null = null
 
   constructor(o: RootOrchestratorOptions) {
     this.o = o
@@ -363,6 +370,12 @@ export class RootOrchestrator {
   /** Bind the run-shared plane (known once the Root's workspace opens) every later `finish_scan` spills into. */
   bindSharedPlane(plane: RunSharedPlane): void {
     this.plane = plane
+  }
+
+  /** (Re)write `/kovo-shared/route-coverage.json` (each round fold and `finish_scan`); counted while unbound. */
+  spillRouteCoverage(): void {
+    if (this.plane === null) return this.o.host.counter('root.route_coverage.plane_unbound')
+    this.routeCoverageFile = writeRouteCoverage(this.plane, this.o.host.routeCoverage())
   }
 
   /**
@@ -437,6 +450,7 @@ export class RootOrchestrator {
 
   private footerFacts(events: readonly SwarmBoardEvent[]): RootFooterFacts {
     const { host, board } = this.o
+    const routes = host.routeCoverage()
     return {
       budgetUsd: this.o.cfg.budgetUsd,
       spendUsd: host.spendUsd(),
@@ -455,6 +469,9 @@ export class RootOrchestrator {
       tier0Open: host.openFrontier().tier0Open.length,
       sourceModules: host.sourceModulesProgress(),
       unprobedRouteFamilies: host.unprobedRouteFamilies().length,
+      unproved2xxOps: routes.unprovedLive2xxOps.length,
+      untestedStrataOps: untestedStrataOpCount(routes),
+      routeCoverageFile: this.routeCoverageFile,
     }
   }
 
@@ -633,6 +650,7 @@ export class RootOrchestrator {
       host.counter('root.finish.facts_plane_unbound')
       return null
     }
+    this.spillRouteCoverage()
     const events = board.readDeltaSince(0).events
     const footer = this.footerFacts(events)
     const path = writeFinishFacts(this.plane, {

@@ -309,6 +309,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
             autoMatrix,
             wireIndexFile,
           })
+        orchestrator.spillRouteCoverage() // `/kovo-shared/route-coverage.json` after every round fold
         return folded
       },
     }
@@ -336,6 +337,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       now: ctx.now,
     })
     pool = p
+    const coverage = ctx.coverageFacts ?? untrackedCoverageFacts(counter)
     const orchestrator = new RootOrchestrator({
       cfg,
       board: ctx.board,
@@ -359,8 +361,9 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         authenticatedPersonaSends: () =>
           authenticatedPersonaSends(ctx.ledger.sendsByPersona, srt.personas),
         personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
-        ...(ctx.coverageFacts ?? untrackedCoverageFacts(counter)),
+        ...coverage,
         unprobedRouteFamilies: () => routeLedger.unprobedRouteFamilies(),
+        routeCoverage: () => ({ ...routeLedger.coverage(), untouchedDirs: coverage.untouchedDirs() }),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
         counter,

@@ -82,6 +82,7 @@ function harness(o: { active: number; families: readonly string[] }) {
     openFrontier: () => ({ tier0Open: [lead('GET', '/api/items/:id')] }),
     sourceModulesProgress: () => ({ inspected: 3, total: 9, dirsTouched: 2, dirsTotal: 5 }),
     unprobedRouteFamilies: () => o.families,
+    routeCoverage: () => ({ unprovedLive2xxOps: [], routeStrataGaps: [], untouchedDirs: [] }),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
     counter: () => {},
@@ -172,6 +173,7 @@ describe('Root untouched-surface raw facts', () => {
     t.observeRead('/repos/app-a/src/a.ts')
     t.observeRead('src/b.ts')
     assert.deepEqual(t.progress(), { inspected: 2, total: 4, dirsTouched: 1, dirsTotal: 3 })
+    assert.deepEqual(t.untouchedDirs(), ['./', 'lib/'], 'sorted set diff of every dir minus touched')
     const snapshot = {
       version: 1,
       whiteBox: true,
@@ -189,10 +191,12 @@ describe('Root untouched-surface raw facts', () => {
     const ledger = summarizeCoverage(snapshot, { kind: 'continue' } as never, null)
     assert.equal(ledger.sourceModules.dirsTouched, 1)
     assert.equal(ledger.sourceModules.dirsTotal, 2)
+    assert.deepEqual(ledger.sourceModules.untouchedDirs, ['lib/'])
     assert.equal(withSourceModulesTelemetry(ledger, t), ledger, 'ledger-tracked counts win')
     const empty = { ...ledger, sourceModules: { ...ledger.sourceModules, total: 0 } }
     const overlaid = withSourceModulesTelemetry(empty, t).sourceModules
     assert.deepEqual([overlaid.dirsTouched, overlaid.dirsTotal], [1, 3])
+    assert.deepEqual(overlaid.untouchedDirs, ['./', 'lib/'])
     t.dispose()
   })
 })

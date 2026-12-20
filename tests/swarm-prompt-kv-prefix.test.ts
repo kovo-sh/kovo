@@ -18,6 +18,7 @@ import {
   buildWorkerSystemPrompt,
   POST_CONFIRM_ESCALATION_LINE,
   ROOT_RUNWAY_FRAMING,
+  SESSION_OPENING_TAIL,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
@@ -158,6 +159,21 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
     )
     assert.ok(head.includes(ROOT_RUNWAY_FRAMING), 'static runway framing sits in the Root head')
     assert.equal(staticHead(child).includes(ROOT_RUNWAY_FRAMING), false, 'children get no framing')
+    assert.match(head, /unproved_2xx_ops .*untested_strata_ops .*route_coverage=\/kovo-shared\/route-coverage\.json/s)
+  })
+
+  test('boundary-strata and unproved-2xx doctrine ride the opening tails, never the static heads', () => {
+    const strata = 'A 403/404 for one persona settles only its (tenant, role) stratum'
+    const unproved = 'Settle every non-owner or lower-privilege live 2xx via kovo-run --prove'
+    for (const kind of ['root', 'child_verify'] as const) {
+      assert.ok(SESSION_OPENING_TAIL[kind].includes(strata), kind)
+      assert.ok(SESSION_OPENING_TAIL[kind].includes(unproved), kind)
+      assert.ok(SESSION_OPENING_TAIL[kind].includes('/kovo-shared/route-coverage.json'), kind)
+    }
+    for (const prompt of [rootA, rootB, child]) {
+      assert.equal(staticHead(prompt).includes(strata), false, 'static head untouched')
+      assert.equal(staticHead(prompt).includes(unproved), false, 'static head untouched')
+    }
   })
 })
 

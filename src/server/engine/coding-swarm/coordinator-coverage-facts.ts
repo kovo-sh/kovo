@@ -13,11 +13,11 @@
  *
  * Telemetry only, never a gate: this module never seeds the coverage ledger (`seedSourceModules`), so the ledger's
  * `gatingModules()` / `remainderBlocked()` / `openWork()` stay exactly what they were. The overlay on the summary
- * replaces only the module and directory counts, and only when the ledger itself tracks no modules (a projected `/surface/` seed, the
+ * replaces only the module and directory counts (and the untouched directory list), and only when the ledger itself tracks no modules (a projected `/surface/` seed, the
  * `runCell` path, keeps its own ledger-attested counts and uninspected list).
  */
 import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
-import { normalizeRel, sourceDirOf } from '../../core/coverage/coverage-summary.ts'
+import { normalizeRel, sourceDirOf, untouchedDirsOf } from '../../core/coverage/coverage-summary.ts'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import { shellReadPaths, type SandboxPortOf } from '../runtime-coverage-binding.ts'
 import type { SourceModulesProgress } from './root-orchestration.ts'
@@ -30,6 +30,8 @@ export interface SourceModulesTelemetry {
     readonly sandbox?: SandboxPortOf<R>
   }): { readonly sandbox?: SandboxPortOf<R> }
   progress(): SourceModulesProgress
+  /** Every directory of an admitted file no worker read a direct file of, sorted (complete, unclipped). */
+  untouchedDirs(): string[]
   /** Run-scoped disposal of the per-run file, read and directory sets. */
   dispose(): void
 }
@@ -84,6 +86,7 @@ export function createSourceModulesTelemetry(
         },
       }
     },
+    untouchedDirs: () => untouchedDirsOf(files, touchedDirs),
     progress: () => ({
       inspected: inspected.size,
       total: files.size,
@@ -110,5 +113,6 @@ export function withSourceModulesTelemetry(
   if (summary.sourceModules.total > 0) return summary
   const progress = telemetry.progress()
   if (progress.total === 0) return summary
-  return { ...summary, sourceModules: { ...summary.sourceModules, ...progress } }
+  const untouchedDirs = telemetry.untouchedDirs()
+  return { ...summary, sourceModules: { ...summary.sourceModules, ...progress, untouchedDirs } }
 }

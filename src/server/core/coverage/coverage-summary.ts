@@ -86,6 +86,8 @@ export interface CoverageSummary extends RuntimeCoverageSummary {
     readonly dirsTouched: number
     /** Distinct directories holding the tracked modules. */
     readonly dirsTotal: number
+    /** Directories holding tracked modules none of which was inspected, sorted (complete, unclipped). */
+    readonly untouchedDirs: readonly string[]
   }
   readonly expansions: { readonly variantSweep: number }
   readonly blackBox: BlackBoxSaturationStats | null
@@ -336,6 +338,10 @@ export function summarizeCoverage(
         snapshot.sourceModules.filter(m => m.inspected).map(m => sourceDirOf(m.rel)),
       ).size,
       dirsTotal: new Set(snapshot.sourceModules.map(m => sourceDirOf(m.rel))).size,
+      untouchedDirs: untouchedDirsOf(
+        snapshot.sourceModules.map(m => m.rel),
+        snapshot.sourceModules.filter(m => m.inspected).map(m => sourceDirOf(m.rel)),
+      ),
     },
     expansions: { variantSweep },
     blackBox,
@@ -466,4 +472,10 @@ export function parseCoverageLedgerSnapshot(input: unknown): CoverageLedgerSnaps
         ? 0
         : count(input.staticAssetSeedsSkipped, 'staticAssetSeedsSkipped'),
   }
+}
+
+/** Sorted directories (`sourceDirOf`) of `files` absent from `touched`: the complete untouched-directory set diff. */
+export function untouchedDirsOf(files: Iterable<string>, touched: Iterable<string>): string[] {
+  const seen = new Set(touched)
+  return [...new Set([...files].map(sourceDirOf))].filter(d => !seen.has(d)).sort()
 }
