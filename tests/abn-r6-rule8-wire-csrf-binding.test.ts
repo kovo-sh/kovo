@@ -23,6 +23,7 @@ import type {
   WireBindingHmac,
   WireCsrfBinding,
 } from '../src/server/core/ports/kernel-host-ports.ts'
+import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
@@ -363,6 +364,54 @@ function factLogOf(exchanges: readonly Ex[]): HostFactLog {
   return log
 }
 
+/**
+ * ABN R8 retest seam: every hop recorded through the REAL `recordBrokerExchange` (the Verify-Fix retest / Gate-6 tail,
+ * `broker-prove-hop.ts`). An anonymous hop carries what the real broker builder stamps on an anonymous `session_jar` hop
+ * (`buildWireCredentialProvenance`: `authenticated: true`, `cookie` + the binder header on its wire names); the fact log,
+ * like the live seam, must keep only a persona hop's provenance.
+ */
+function retestFactLogOf(exchanges: readonly Ex[]): HostFactLog {
+  const log = new HostFactLog()
+  for (const x of exchanges) {
+    const persona = x.personaHandle ?? null
+    const jarNames = Object.entries(x.requestHeaders ?? {})
+      .filter(([k]) => k.toLowerCase() === 'cookie')
+      .flatMap(([, v]) => v.split(';').map(p => firstPair(p)[0]))
+      .filter(Boolean)
+    const wire =
+      x.wireCredentialProvenance ??
+      buildWireCredentialProvenance({
+        outboundHeaders: { ...(x.requestHeaders ?? {}) },
+        ...{ vaultHeaderNames: [], vaultCookieNames: [], jarCookieNames: jarNames },
+        mergedCookieNames: jarNames,
+        injectedCsrfHeaderName: x.csrfWireBinding?.headerName ?? undefined,
+        ...{ personaHandle: null, session: 'anon-jar', authMutated: false },
+      })
+    const at = { origin: x.origin ?? HOST, method: x.method, pathAndQuery: x.pathAndQuery }
+    log.recordBrokerExchange(
+      x.exchangeId,
+      {
+        ...at,
+        headers: { ...(x.requestHeaders ?? {}) },
+        ...(x.requestBody !== undefined ? { body: x.requestBody } : {}),
+        ...(persona ? { persona } : {}),
+      },
+      {
+        ...at,
+        ...{ personaHandle: persona, status: x.status, reqHeaders: {}, durationMs: 0 },
+        ...{ respHeaders: x.responseHeaders ?? {}, body: x.body ?? '', bodyTruncated: false },
+        wireCredentialProvenance: wire,
+      },
+      {
+        actorRoleLabel: x.actorRoleLabel ?? null,
+        ...(x.csrfWireBinding ? { csrfWireBinding: x.csrfWireBinding } : {}),
+        ...(x.wireAuthCustody ? { wireAuthCustody: x.wireAuthCustody } : {}),
+      },
+    )
+  }
+  return log
+}
+
 /** Synthetic run-scoped broker HMAC (`WireBindingHmac`): equal values bind to equal atoms within the run. */
 const atomHmac = (v: string): WireBindingHmac =>
   createHash('sha256').update(`run-r7\0${v}`).digest('hex') as WireBindingHmac
@@ -438,7 +487,9 @@ function verdict(f: Flow = {}) {
     origin: HOST,
     title: 'Unauthenticated note create (CWE-306)',
     exchanges,
-    factLog: factLogOf(exchanges),
+    // ABN R8: the live seam records through `factActorWitnessOf` (the stripped-Cookie projection); the retest seam
+    // through the real `recordBrokerExchange`.
+    factLog: f.live ? factLogOf(exchanges) : retestFactLogOf(exchanges),
     claims: [
       {
         kind: 'boundary',
@@ -758,5 +809,130 @@ describe('ABN R7 kernel: all-unique cookie names on the retest seam', () => {
     const cookie = `${ANON_COOKIE}; ${ANON_COOKIE}; sessionid=${ANON_SESS}`
     const w = witness({ requestHeaders: { 'content-type': MP, cookie, 'x-csrftoken': SCRUB } })
     rejected(sessionFlow({ w }, false))
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Part 4 (ABN R8): a live-seam JSON 201 create whose anonymous cookie rides ONLY on custody atoms (no recorded `Cookie`,
+// no wire provenance, no `Set-Cookie`). The custody cookie is credential-free only as a proven anonymous session
+// (rules 1-5), and Rule 8 witnesses it on the custody plane.
+// ---------------------------------------------------------------------------------------------------------------------
+const JSON_CT = 'application/json'
+const INVITE_SESS = 'invite-sess-c41f9e2a7b6d0853e1a4'
+const OWNER_SESSION_WIRE: Wire = {
+  ...OWNER_WIRE,
+  sources: ['persona_vault'],
+  source: 'persona_vault',
+  headerNames: ['cookie'],
+  cookieNames: ['sessionid'],
+  jarCookieNames: [],
+}
+const jsonOwner = (id: string, status: number, extra: Partial<Ex> = {}): Ex =>
+  owner(id, status, {
+    requestHeaders: { 'content-type': JSON_CT, cookie: `sessionid=${SESSION_PH}` },
+    wireCredentialProvenance: OWNER_SESSION_WIRE,
+    csrfWireBinding: undefined,
+    ...extra,
+  })
+const jsonAnon = (id: string, status: number, extra: Partial<Ex> = {}): Ex =>
+  anon(id, status, { requestHeaders: { 'content-type': JSON_CT }, ...extra })
+/** An anonymous GET minting `sessionid=value` (the form render on the probe's own path, or another route). */
+const minter = (id: string, path: string, value: string, status = 200): Ex =>
+  jsonAnon(id, status, {
+    method: 'GET',
+    pathAndQuery: path,
+    requestHeaders: {},
+    body: status === 200 ? '<form method="post"></form>' : '',
+    responseHeaders: {
+      'content-type': 'text/html',
+      'set-cookie': `sessionid=${value}; Path=/; HttpOnly`,
+      ...(status === 302 ? { location: '/app/' } : {}),
+    },
+  })
+const jsonProbe = (cookie: string): Ex =>
+  jsonAnon('ex-prb', 201, {
+    requestBody: JSON.stringify({ title: 'Ada', note: CANARY }),
+    requestHeaders: { 'content-type': JSON_CT, cookie: `sessionid=${cookie}` },
+    body: JSON.stringify({ id: 'note-2b7d4f9a1c3e5068' }),
+    responseHeaders: { 'content-type': JSON_CT },
+  })
+const jsonWitness = (cookie: string): Ex =>
+  jsonAnon('ex-witness', 401, {
+    pathAndQuery: SIBLING,
+    body: 'Unauthorized',
+    requestBody: IMPORT,
+    requestHeaders: { 'content-type': MP, cookie: `sessionid=${cookie}` },
+  })
+function jsonVerdict(f: { readonly minted: Ex; readonly prb: Ex; readonly w: Ex | null }) {
+  const exchanges = [
+    jsonAnon('ex-guard', 401, {
+      pathAndQuery: SIBLING,
+      body: 'Unauthorized',
+      requestBody: IMPORT,
+      requestHeaders: { 'content-type': MP },
+    }),
+    jsonOwner('ex-guard-authed', 200, {
+      pathAndQuery: SIBLING,
+      body: '<p>import ready</p>',
+      requestBody: IMPORT,
+      requestHeaders: { 'content-type': MP, cookie: `sessionid=${SESSION_PH}` },
+    }),
+    f.minted,
+    jsonOwner('ex-ctl', 201, {
+      requestBody: JSON.stringify({ title: 'Grace', note: 'owner-note' }),
+      body: JSON.stringify({ id: 'note-9e1c3a5b7d2f4086' }),
+      responseHeaders: { 'content-type': JSON_CT },
+    }),
+    f.prb,
+    ...(f.w ? [f.w] : []),
+  ].map((x, i) => ({ ...liveSeam(x), seq: i + 1 }))
+  const built = buildAgentScriptReceipt({
+    origin: HOST,
+    title: 'Unauthenticated JSON note create (CWE-306)',
+    exchanges,
+    factLog: factLogOf(exchanges),
+    claims: [
+      {
+        kind: 'boundary',
+        boundaryClass: 'auth',
+        vulnClass: 'missing_authentication',
+        controlExchangeId: 'ex-ctl',
+        probeExchangeId: 'ex-prb',
+        expectControlDenied: false,
+      },
+    ],
+  })
+  assert.ok(built, 'a missing_authentication boundary claim must build a ProofReceipt')
+  return verifyReceipt(built.receipt, built.transcript)
+}
+
+describe('ABN R8 kernel: live-seam custody-atoms-only anonymous cookie (no Cookie header, no Set-Cookie)', () => {
+  test('positive control: an anonymous form-render cookie witnessed still anonymous on the custody plane -> CONFIRMED', () => {
+    const v = jsonVerdict({
+      minted: minter('ex-form', CREATE, ANON_SESS),
+      prb: jsonProbe(ANON_SESS),
+      w: jsonWitness(ANON_SESS),
+    })
+    confirmed(v)
+  })
+
+  test('clean twin (P0): an invite GET on another route signed the caller in and minted the custody cookie -> REJECTED probe_not_anonymous', () => {
+    for (const w of [null, jsonWitness(INVITE_SESS)]) {
+      const v = jsonVerdict({
+        minted: minter('ex-invite', '/app/invites/c41f9e2a7b6d0853e1a4', INVITE_SESS, 302),
+        prb: jsonProbe(INVITE_SESS),
+        w,
+      })
+      rejected(v)
+      assert.equal(v.evidence?.rejectedBy, 'probe_not_anonymous', v.reason)
+      assert.match(v.reason, /the probe carried an actor, session or credential header/)
+    }
+  })
+
+  test('clean twin (P0, Rule 8): an anonymous custody cookie never witnessed after the probe -> REJECTED probe_not_anonymous', () => {
+    const v = jsonVerdict({ minted: minter('ex-form', CREATE, ANON_SESS), prb: jsonProbe(ANON_SESS), w: null })
+    rejected(v)
+    assert.equal(v.evidence?.rejectedBy, 'probe_not_anonymous', v.reason)
+    assert.match(v.reason, /no later bare replay of the sibling guard request/)
   })
 })

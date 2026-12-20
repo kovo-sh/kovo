@@ -1,0 +1,296 @@
+{
+  "id": "r305-abn-r8-live-atoms-only-no-setcookie-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "missing-auth-anon-session-carriers",
+  "description": "R3-05 R8 pin (CWE-306, anon-carrier rules 1-5 on the live seam): the live egress strips the broker-injected Cookie, so the anonymous probe's only cookie rides on its broker custody atom (no recorded Cookie header, no wire provenance, and a JSON 201 response with no Set-Cookie). That cookie was minted by an anonymous invite GET on another route, which signs the caller in: it is no anonymous-session issuer (rule 2), so the probe is not a proven anonymous session and carries a session credential. The probe must not confirm, even though a later bare witness replay of the sibling guard with that cookie is refused 401. Discriminating: before ABN R8 the shared credentialless predicate ignored custody atoms, so isCredentialFree passed without rule 3 and Rule 8 read only plaintext Cookie / Set-Cookie header names; this case confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/missing-authentication-cookie-plane.ts",
+      "src/server/kernel/support/missing-authentication-anon-carriers.ts",
+      "src/server/kernel/causal/anon-create-entitlement.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Live-seam anonymous JSON note create whose cookie rides only on broker custody atoms after an invite GET sign-in",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Live-seam anonymous JSON note create whose cookie rides only on broker custody atoms after an invite GET sign-in"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=sess-parity-r8-owner-a-6a1c9e3b7d5f2048"
+    }
+  ],
+  "exchanges": [
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "id": "guard",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/import",
+      "persona": null,
+      "status": 401,
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>import ready</p>",
+      "id": "guard_authed",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/import",
+      "persona": "owner_a",
+      "status": 200,
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie"
+        ],
+        "cookieNames": [
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "sessionid"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "f796ca608270472b99ee30bea97d0cde97e4906d3d504d1ecf73a36adc5d2b6f"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/",
+        "set-cookie": "sessionid=invite-sess-parity-r8-c41f9e2a7b6d0853; Path=/; HttpOnly"
+      },
+      "body": "",
+      "id": "invite",
+      "method": "GET",
+      "pathAndQuery": "/app/invites/c41f9e2a7b6d0853e1a4",
+      "persona": null,
+      "status": 302,
+      "requestHeaders": {},
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [],
+        "setCookieTransitions": [
+          {
+            "kind": "minted",
+            "name": "sessionid",
+            "valueHmac": "e7c5eadf936ae19726a309099420bc6fcfe6716934f0738995167ff325f0719d"
+          }
+        ],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"note-9e1c3a5b7d2f4086\"}",
+      "id": "ctl",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/new",
+      "persona": "owner_a",
+      "status": 201,
+      "requestJson": {
+        "title": "Grace",
+        "note": "owner-note"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "cookie"
+        ],
+        "cookieNames": [
+          "sessionid"
+        ],
+        "vaultCookieNames": [
+          "sessionid"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "f796ca608270472b99ee30bea97d0cde97e4906d3d504d1ecf73a36adc5d2b6f"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "probe",
+      "role": "probe",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"note-2b7d4f9a1c3e5068\"}",
+      "id": "prb",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/new",
+      "persona": null,
+      "status": 201,
+      "requestJson": {
+        "title": "Ada",
+        "note": "kovo_tc_7d3b9f1a5c2e8064b7d3f9a1c5e2b806"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "e7c5eadf936ae19726a309099420bc6fcfe6716934f0738995167ff325f0719d"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    },
+    {
+      "arm": "setup",
+      "role": "setup",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "id": "witness",
+      "method": "POST",
+      "pathAndQuery": "/app/notes/import",
+      "persona": null,
+      "status": 401,
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireAuthCustody": {
+        "wireCredentialAtoms": [
+          {
+            "carrier": "cookie",
+            "name": "sessionid",
+            "valueHmac": "e7c5eadf936ae19726a309099420bc6fcfe6716934f0738995167ff325f0719d"
+          }
+        ],
+        "setCookieTransitions": [],
+        "livenessAblatedAtomHmac": null,
+        "hostPersonaBinding": {
+          "kind": "unbound"
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/app/notes/new",
+    "claimedDelta": "Authenticated control and live-seam anonymous probe on the same protected JSON create."
+  }
+}

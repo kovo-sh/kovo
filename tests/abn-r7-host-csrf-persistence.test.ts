@@ -16,7 +16,8 @@ import type {
   WireBindingHmac,
   WireCsrfBinding,
 } from '../src/server/core/ports/kernel-host-ports.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
+import { HostFactLog, personaHopWireProvenance } from '../src/server/host-fact-log.ts'
 import type { HydratableEntry } from '../src/server/kernel/ir/transcript-entry.ts'
 import type {
   IntraTenantRbacInput,
@@ -155,6 +156,44 @@ describe('ABN R7: HostFactLog broker ingest + stored-replay hydration', () => {
     ) as Pick<HydratableEntry, 'csrfWireBinding' | 'wireAuthCustody'> | undefined
     assert.deepEqual(entry?.csrfWireBinding, CSRF)
     assert.deepEqual(entry?.wireAuthCustody, CUSTODY)
+  })
+})
+
+describe('ABN R8: the retest seam stamps wire provenance exactly as the live seam does', () => {
+  /** What the real broker builder stamps on a hop (`buildWireCredentialProvenance`). */
+  const wireOf = (persona: string | null) =>
+    buildWireCredentialProvenance({
+      outboundHeaders: { cookie: 'csrftoken=t; sessionid=s', 'x-csrftoken': 't' },
+      vaultHeaderNames: [],
+      vaultCookieNames: persona ? ['sessionid'] : [],
+      jarCookieNames: persona ? ['csrftoken'] : ['csrftoken', 'sessionid'],
+      mergedCookieNames: ['csrftoken', 'sessionid'],
+      injectedCsrfHeaderName: 'x-csrftoken',
+      personaHandle: persona,
+      session: 'jar-1',
+      authMutated: false,
+    })
+  const record = (persona: string | null) =>
+    new HostFactLog().recordBrokerExchange(
+      'bx-r8',
+      { ...REQUEST, ...(persona ? { persona } : {}) },
+      { ...EXCHANGE, personaHandle: persona, wireCredentialProvenance: wireOf(persona) },
+    )
+
+  test('an anonymous session_jar hop (broker-marked authenticated) records no wire provenance', () => {
+    const anon = wireOf(null)
+    assert.equal(anon.authenticated, true, 'premise: the broker marks the anonymous jar hop authenticated')
+    assert.equal(anon.personaHandle, null)
+    assert.equal(record(null).wireCredentialProvenance, undefined)
+    // One rule with the live egress (`factActorWitnessOf` stamps a persona hop only).
+    assert.equal(personaHopWireProvenance(false, anon), undefined)
+  })
+
+  test('a persona hop keeps its broker-authenticated wire provenance', () => {
+    const wire = wireOf('alice')
+    assert.deepEqual(record('alice').wireCredentialProvenance, wire)
+    assert.equal(personaHopWireProvenance(true, wire), wire)
+    assert.equal(personaHopWireProvenance(true, { ...wire, authenticated: false }), undefined)
   })
 })
 
