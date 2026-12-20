@@ -2,7 +2,7 @@
   "id": "r305-dj6-s2-prg-peer-unwitnessed-fp",
   "side": "fp",
   "archetype": "r305-tenancy-canary-dj6-s2-path-swap",
-  "description": "DJ6-S2 rejecting pin for the split PRG source (object-binding-prg-source.ts) and peer witness (object-binding-prg-peer.ts). Mutant of objbind-prg-short-int-query-pk-read-tp: the owner's server-rendered form create answers 303 Location /preview/7 and the owner reads /preview?id=7 twice (the PRG source still mints node 7), but the prober member_b now belongs to the owner's own tenant (tenant-a). A same-tenant peer read binds only beside the owner-exclusive denial witness (the prober refused the node's canonical page), and none was recorded, so the read stays rejected (tenancy_canary: same_tenant_not_cross_tenant).",
+  "description": "DJ6-S2 rejecting pin for the split PRG source (object-binding-prg-source.ts) and peer witness (object-binding-prg-peer.ts). Mutant of objbind-prg-short-int-query-pk-read-tp: the owner's server-rendered form create answers 303 Location /preview/7 and the owner reads /preview?id=7 twice (the PRG source still mints node 7), but the prober member_b now belongs to the owner's own tenant (tenant-a) as an equal-tier `member` peer (`peerIsolation`, so admission passes and the PRG peer guard decides). A same-tenant peer read binds only beside the owner-exclusive denial witness (the prober refused the node's canonical page), and none was recorded, so the PRG leg refuses and nothing binds (tenancy_canary: victim_object_binding_missing).",
   "covers": {
     "files": [
       "src/server/kernel/support/object-binding-prg-source.ts",
@@ -40,6 +40,7 @@
   },
   "tenancyPin": {
     "mode": "read",
+    "peerIsolation": true,
     "anchor": "setup",
     "anon": [
       "anon1",
@@ -66,8 +67,8 @@
   "personas": [
     {
       "handle": "owner_a",
-      "roleLabel": "owner (tenant-a)",
-      "role": "owner",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
       "tenant": "tenant-a",
       "auth": "bearer",
       "headerName": "authorization",

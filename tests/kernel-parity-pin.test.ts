@@ -101,7 +101,7 @@ interface Comp {
 interface Label { cwe?: string; category?: string; title?: string; impact?: string; claimedImpact?: string; claimedBoundary?: string }
 interface Case {
   id: string; side: 'tp' | 'fp' | 'retest'; archetype: string; canonicalLabel: Label
-  paths: Record<string, boolean | undefined>; expected: { confirmed: boolean; rejectedByOneOf?: string[] }
+  paths: Record<string, boolean | undefined>; expected: { confirmed: boolean; rejectedByOneOf?: string[]; reasonIncludes?: string }
   personas: Persona[]; exchanges: Exchange[]; composite?: Comp
   proofReceipt?: {
     mintRedirectCanary?: boolean; mintBooleanPair?: unknown; timingChallenge?: unknown; browserTraces?: unknown[]
@@ -751,6 +751,9 @@ function assertReplayChunk(cases: readonly Case[], replay: ReturnType<typeof rep
     const v = replay[i]!.first
     const want = c.expected.confirmed
     assert.equal(v.confirmed, want, `${c.side.toUpperCase()} ${c.id}: expected confirmed=${want}, got ${v.signature} (${v.reason})`)
+    // G14: a pin naming its typed sub-refusal must be rejected by that guard, never pass for an unrelated reason.
+    const named = c.expected.reasonIncludes
+    if (named !== undefined) assert.ok(v.reason.includes(named), `${c.id}: reason ${JSON.stringify(v.reason)} lacks ${named}`)
   }
 
   const pinned = pinnedSignatureMap()

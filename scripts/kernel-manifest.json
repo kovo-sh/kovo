@@ -202,7 +202,9 @@
     "src/server/kernel/oracles/tenancy-canary.ts",
     "src/server/kernel/oracles/tenancy-context-swap.ts",
     "src/server/kernel/oracles/tenancy-control-audience.ts",
+    "src/server/kernel/oracles/tenancy-created-id-form-write.ts",
     "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+    "src/server/kernel/oracles/tenancy-created-id-planted-read.ts",
     "src/server/kernel/oracles/tenancy-created-id.ts",
     "src/server/kernel/oracles/tenancy-derived-copy.ts",
     "src/server/kernel/oracles/tenancy-handle-squat.ts",
@@ -3700,7 +3702,27 @@
       ]
     },
     {
+      "file": "src/server/kernel/oracles/tenancy-created-id-form-write.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-created-id-planted-read.ts",
       "reasons": [
         "call_graph_reachable"
       ],

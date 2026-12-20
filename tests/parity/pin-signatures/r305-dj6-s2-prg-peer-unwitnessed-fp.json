@@ -1,4 +1,4 @@
 {
   "id": "r305-dj6-s2-prg-peer-unwitnessed-fp",
-  "signature": "tenancy_canary/same_tenant_not_cross_tenant"
+  "signature": "tenancy_canary/victim_object_binding_missing"
 }
