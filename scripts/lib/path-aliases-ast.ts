@@ -25,7 +25,11 @@ function parseDiagnosticsOf(sf: ts.SourceFile): readonly ts.Diagnostic[] {
   return (sf as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? []
 }
 
-const rejectShim = (reason: string): ReexportShimInspection => ({ ok: false, reason, specifiers: [] })
+const rejectShim = (reason: string): ReexportShimInspection => ({
+  ok: false,
+  reason,
+  specifiers: [],
+})
 
 /** Detailed pure re-export shim inspection of a file on disk (fail closed on any non-re-export content). */
 export function inspectReexportShim(filePath: string): ReexportShimInspection {
@@ -41,25 +45,34 @@ export function inspectReexportShim(filePath: string): ReexportShimInspection {
 }
 
 /** The single pure re-export shim parser (also behind `ts-imports.ts` `reexportShimSpecifiers`). */
-export function inspectReexportShimSource(text: string, filePath = 'module.ts'): ReexportShimInspection {
+export function inspectReexportShimSource(
+  text: string,
+  filePath = 'module.ts',
+): ReexportShimInspection {
   const sf = parseTs(filePath, text)
   const diags = parseDiagnosticsOf(sf)
   if (diags.length > 0) {
-    return rejectShim(`syntax error: ${ts.flattenDiagnosticMessageText(diags[0]!.messageText, ' ')}`)
+    return rejectShim(
+      `syntax error: ${ts.flattenDiagnosticMessageText(diags[0]!.messageText, ' ')}`,
+    )
   }
   const specifiers: string[] = []
   let inPrologue = true
   for (const stmt of sf.statements) {
     const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1
-    if (inPrologue && ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression)) continue
+    if (inPrologue && ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression))
+      continue
     inPrologue = false
     if (!ts.isExportDeclaration(stmt)) {
       return rejectShim(`line ${line}: non-re-export statement (${ts.SyntaxKind[stmt.kind]})`)
     }
     if (!stmt.moduleSpecifier || !ts.isStringLiteral(stmt.moduleSpecifier)) {
-      return rejectShim(`line ${line}: local export without a string-literal 'from' module specifier`)
+      return rejectShim(
+        `line ${line}: local export without a string-literal 'from' module specifier`,
+      )
     }
-    if (stmt.attributes) return rejectShim(`line ${line}: import attributes are not allowed in a shim`)
+    if (stmt.attributes)
+      return rejectShim(`line ${line}: import attributes are not allowed in a shim`)
     specifiers.push(stmt.moduleSpecifier.text)
   }
   if (specifiers.length === 0) return rejectShim('no re-export statements (empty shim)')
@@ -80,9 +93,12 @@ function declaredNamesOf(stmt: ts.Statement): string[] {
     else for (const el of name.elements) if (ts.isBindingElement(el)) addBinding(el.name)
   }
   if (
-    (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isInterfaceDeclaration(stmt)
-      || ts.isTypeAliasDeclaration(stmt) || ts.isEnumDeclaration(stmt))
-    && stmt.name
+    (ts.isFunctionDeclaration(stmt) ||
+      ts.isClassDeclaration(stmt) ||
+      ts.isInterfaceDeclaration(stmt) ||
+      ts.isTypeAliasDeclaration(stmt) ||
+      ts.isEnumDeclaration(stmt)) &&
+    stmt.name
   ) {
     names.push(stmt.name.text)
   } else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name)) {
@@ -136,19 +152,29 @@ function serializeNode(node: ts.Node, out: string[]): void {
  * specifier strings stripped; declaration order-insensitive). With `symbols`, only declarations binding
  * one of those names are included and a missing symbol throws (fail closed).
  */
-export function computeDeclarationsAstFingerprint(filePath: string, symbols?: readonly string[]): string {
+export function computeDeclarationsAstFingerprint(
+  filePath: string,
+  symbols?: readonly string[],
+): string {
   if (!existsSync(filePath)) throw new Error(`cannot fingerprint missing file ${filePath}`)
   const text = readFileSync(filePath, 'utf8')
   const sf = parseTs(filePath, text)
   const diags = parseDiagnosticsOf(sf)
   if (diags.length > 0) {
-    throw new Error(`cannot fingerprint ${filePath}: syntax error (${ts.flattenDiagnosticMessageText(diags[0]!.messageText, ' ')})`)
+    throw new Error(
+      `cannot fingerprint ${filePath}: syntax error (${ts.flattenDiagnosticMessageText(diags[0]!.messageText, ' ')})`,
+    )
   }
   const wanted = symbols ? new Set(symbols) : null
   const found = new Set<string>()
   const parts: string[] = []
   for (const stmt of sf.statements) {
-    if (ts.isImportDeclaration(stmt) || ts.isImportEqualsDeclaration(stmt) || ts.isExportDeclaration(stmt)) continue
+    if (
+      ts.isImportDeclaration(stmt) ||
+      ts.isImportEqualsDeclaration(stmt) ||
+      ts.isExportDeclaration(stmt)
+    )
+      continue
     if (wanted) {
       const names = declaredNamesOf(stmt).filter(n => wanted.has(n))
       if (names.length === 0) continue
@@ -160,7 +186,8 @@ export function computeDeclarationsAstFingerprint(filePath: string, symbols?: re
   }
   if (wanted) {
     const missing = [...wanted].filter(s => !found.has(s)).sort()
-    if (missing.length > 0) throw new Error(`cannot fingerprint ${filePath}: missing symbol(s) ${missing.join(', ')}`)
+    if (missing.length > 0)
+      throw new Error(`cannot fingerprint ${filePath}: missing symbol(s) ${missing.join(', ')}`)
   }
   parts.sort()
   const hash = createHash('sha256')
