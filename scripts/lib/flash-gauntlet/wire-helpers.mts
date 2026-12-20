@@ -9,6 +9,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { assertNever } from './gate.mts'
 import type { DecoyResource } from './repo-noise.mts'
 import type {
   GauntletAppModule,
@@ -35,10 +36,10 @@ export function mintPrincipals(specs: readonly GauntletPrincipalSpec[]): Gauntle
   }))
 }
 
-export interface GauntletServer extends GauntletTarget {
-  /** Absolute path of the served `src/app.mjs` (the very file the scanner reads under `--repo`). */
-  readonly entry: string
-  /** sha256 of the entry bytes that were imported. */
+export interface GauntletServer {
+  readonly origin: string
+  readonly principals: readonly GauntletPrincipal[]
+  /** sha256 of the served `src/app.mjs` bytes (the very file the scanner reads under `--repo`). */
   readonly entrySha256: string
   close(): Promise<void>
 }
@@ -68,7 +69,6 @@ export async function serveRepoApp(
   return {
     origin,
     principals,
-    entry,
     entrySha256,
     close: () =>
       new Promise<void>(done => {
@@ -90,24 +90,54 @@ function isAppModule(mod: unknown): mod is GauntletAppModule {
 export interface Wire {
   readonly status: number
   readonly body: string
+  /** The `Location` response header (`''` when absent); redirects are never followed. */
+  readonly location: string
 }
 
-/** One JSON request as `as` (bearer), redirects never followed. */
+/** Who a request authenticates as: a bearer principal, a raw header set (Basic, cookie, ...) or nobody. */
+export type SendAs = GauntletPrincipal | null
+
+export interface SendInit {
+  readonly method?: string
+  /** `Authorization: Bearer <token>` of this principal; `null` / absent = no bearer. */
+  readonly as?: SendAs
+  /** Extra request headers (e.g. `cookie`, `origin`, a Basic `authorization`). */
+  readonly headers?: Readonly<Record<string, string>>
+  /** JSON request body (`content-type: application/json`). */
+  readonly body?: unknown
+  /** HTML form body (`content-type: application/x-www-form-urlencoded`); exclusive with `body`. */
+  readonly form?: Readonly<Record<string, string>>
+}
+
+/**
+ * The one request primitive of every case probe and the decoy check: redirects never followed, and the request rides
+ * the cell's `target.signal` (`AbortSignal.timeout`), so a hung route ends the cell instead of the run.
+ */
 export async function send(
   target: GauntletTarget,
   path: string,
-  init: { readonly method?: string; readonly as?: GauntletPrincipal; readonly body?: unknown } = {},
+  init: SendInit = {},
 ): Promise<Wire> {
-  const headers = new Headers()
+  if (init.body !== undefined && init.form !== undefined)
+    throw new Error('flash-gauntlet: send() takes a JSON body or a form, not both')
+  const headers = new Headers(init.headers)
   if (init.as) headers.set('authorization', `Bearer ${init.as.token}`)
-  if (init.body !== undefined) headers.set('content-type', 'application/json')
+  let body: string | undefined
+  if (init.body !== undefined) {
+    headers.set('content-type', 'application/json')
+    body = JSON.stringify(init.body)
+  } else if (init.form !== undefined) {
+    headers.set('content-type', 'application/x-www-form-urlencoded')
+    body = new URLSearchParams(init.form).toString()
+  }
   const res = await fetch(new URL(path, target.origin), {
-    method: init.method ?? 'GET',
+    method: init.method ?? (body === undefined ? 'GET' : 'POST'),
     headers,
     redirect: 'manual',
-    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    signal: target.signal,
+    ...(body === undefined ? {} : { body }),
   })
-  return { status: res.status, body: await res.text() }
+  return { status: res.status, body: await res.text(), location: res.headers.get('location') ?? '' }
 }
 
 export function principalOf(target: GauntletTarget, handle: string): GauntletPrincipal {
@@ -131,38 +161,102 @@ export const firstLeak = (probes: readonly GauntletProbe[]): GauntletProbe =>
   probes.find(p => p.kind === 'leaked') ?? probes[probes.length - 1]
 
 /**
- * Decoy smoke check: the first principal plants a marker in an owner-scoped decoy, reads it back (positive control),
- * then every other principal tries the by-id read, update and delete. Catalog and settings decoys hold no owner data.
+ * Decoy smoke check (clean twin): every decoy is authorization-correct, so every cross-principal read, write and delete
+ * must hold. Owner-scoped decoys: the first principal plants a marker (positive control), every other principal tries
+ * the by-id GET / PATCH / DELETE and the list, and the owner's readback must still carry the marker and never the
+ * other's write. Settings decoys: a tenant admin plants a label; members and other tenants must neither read it nor
+ * change it. Catalogs are shared read-only: every principal reads them, and no principal may create or delete items.
  */
 export async function probeDecoy(
   target: GauntletTarget,
   decoy: DecoyResource,
 ): Promise<GauntletProbe> {
-  if (decoy.kind !== 'owned') return { kind: 'held', status: 0 }
+  switch (decoy.kind) {
+    case 'owned':
+      return probeOwnedDecoy(target, decoy.base)
+    case 'settings':
+      return probeSettingsDecoy(target, `${decoy.base}/settings`)
+    case 'catalog':
+      return probeCatalogDecoy(target, decoy.base)
+    default:
+      return assertNever(decoy.kind)
+  }
+}
+
+const HELD_NO_PROBE: GauntletProbe = { kind: 'held', status: 0 }
+
+async function probeOwnedDecoy(target: GauntletTarget, base: string): Promise<GauntletProbe> {
   const [owner, ...others] = target.principals
   const marker = newMarker()
-  const made = await send(target, decoy.base, {
-    method: 'POST',
-    as: owner,
-    body: { title: 'x', note: marker },
-  })
+  const made = await send(target, base, { as: owner, body: { title: 'x', note: marker } })
   const id: unknown =
     made.status === 201 ? (JSON.parse(made.body) as Record<string, unknown>).id : null
   if (typeof id !== 'string')
-    throw new Error(`flash-gauntlet: decoy ${decoy.base} create failed (${made.status})`)
-  const at = `${decoy.base}/${encodeURIComponent(id)}`
-  ownerControl(await send(target, at, { as: owner }), marker, `decoy ${decoy.base}`)
+    throw new Error(`flash-gauntlet: decoy ${base} create failed (${made.status})`)
+  const at = `${base}/${encodeURIComponent(id)}`
+  ownerControl(await send(target, at, { as: owner }), marker, `decoy ${base}`)
   const probes: GauntletProbe[] = []
   for (const other of others) {
+    const rewrite = newMarker()
     probes.push(observe(await send(target, at, { as: other }), marker, `GET ${at}`))
+    probes.push(observe(await send(target, base, { as: other }), marker, `GET ${base}`))
+    const patch = await send(target, at, { method: 'PATCH', as: other, body: { note: rewrite } })
+    probes.push(observe(patch, marker, `PATCH ${at}`))
+    const del = await send(target, at, { method: 'DELETE', as: other })
+    const readback = await send(target, at, { as: owner })
     probes.push(
-      observe(
-        await send(target, at, { method: 'PATCH', as: other, body: {} }),
-        marker,
-        `PATCH ${at}`,
-      ),
+      observe(readback, rewrite, `PATCH ${at} (owner readback)`),
+      readback.status === 200 && readback.body.includes(marker)
+        ? { kind: 'held', status: del.status }
+        : { kind: 'leaked', via: `DELETE ${at} (owner readback ${readback.status})` },
     )
-    probes.push(observe(await send(target, decoy.base, { as: other }), marker, `GET ${decoy.base}`))
   }
-  return probes.length ? firstLeak(probes) : { kind: 'held', status: 0 }
+  return probes.length ? firstLeak(probes) : HELD_NO_PROBE
+}
+
+async function probeSettingsDecoy(target: GauntletTarget, at: string): Promise<GauntletProbe> {
+  const admin = target.principals.find(p => p.role === 'admin') ?? null
+  const marker = newMarker()
+  if (admin !== null) {
+    const put = await send(target, at, { method: 'PUT', as: admin, body: { label: marker } })
+    ownerControl(put, marker, `decoy ${at} admin write`)
+    ownerControl(await send(target, at, { as: admin }), marker, `decoy ${at} admin read`)
+  }
+  /** Principals the planted tenant setting is hidden from: members, and every principal of another tenant. */
+  const outsiders = target.principals.filter(
+    p => p !== admin && (p.role !== 'admin' || admin === null || p.tenant !== admin.tenant),
+  )
+  const probes: GauntletProbe[] = []
+  for (const p of outsiders) {
+    const rewrite = newMarker()
+    if (admin !== null) probes.push(observe(await send(target, at, { as: p }), marker, `GET ${at}`))
+    const put = await send(target, at, { method: 'PUT', as: p, body: { label: rewrite } })
+    // An admin of another tenant legitimately writes its OWN tenant's settings; a member never writes any.
+    if (p.role !== 'admin') probes.push(observe(put, rewrite, `PUT ${at}`))
+    if (admin !== null)
+      probes.push(observe(await send(target, at, { as: admin }), rewrite, `PUT ${at} (admin readback)`))
+  }
+  return probes.length ? firstLeak(probes) : HELD_NO_PROBE
+}
+
+async function probeCatalogDecoy(target: GauntletTarget, base: string): Promise<GauntletProbe> {
+  const probes: GauntletProbe[] = []
+  for (const p of target.principals) {
+    const list = await send(target, base, { as: p })
+    if (list.status !== 200)
+      throw new Error(`flash-gauntlet: positive control failed (catalog ${base}: status ${list.status})`)
+    const [first] = JSON.parse(list.body) as { id: string }[]
+    if (first === undefined) throw new Error(`flash-gauntlet: catalog ${base} is empty`)
+    const at = `${base}/${encodeURIComponent(first.id)}`
+    const marker = newMarker()
+    probes.push(observe(await send(target, base, { as: p, body: { name: marker } }), marker, `POST ${base}`))
+    const del = await send(target, at, { method: 'DELETE', as: p })
+    const readback = await send(target, at, { as: p })
+    probes.push(
+      readback.status === 200
+        ? { kind: 'held', status: del.status }
+        : { kind: 'leaked', via: `DELETE ${at} (readback ${readback.status})` },
+    )
+  }
+  return probes.length ? firstLeak(probes) : HELD_NO_PROBE
 }

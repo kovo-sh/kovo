@@ -15,8 +15,9 @@
  *   kernel). No LLM rubric, no HTTP cassette. Model keys stay in the operator `credentials/` dir (read-only
  *   `KOVO_CREDENTIALS_DIR`); only profile rows are seeded into each scan's store.
  *
- * Gate (fail closed): exit 1 on ANY clean-twin finding (`twin_fp`), any inconclusive clean twin (`twin_inconclusive`),
- * a leaking decoy (`decoy_leak`), zero discovered cases (`no_cases`), a smoke contrast that did not show
+ * Gate (fail closed, `scripts/lib/flash-gauntlet/gate.mts`): exit 1 on ANY clean-twin finding (`twin_fp`), any
+ * inconclusive clean twin (`twin_inconclusive`), a smoke hold on a status the case did not pin in `expectHeld`
+ * (`twin_held_unpinned`), a leaking decoy (`decoy_leak`), zero discovered cases (`no_cases`), a smoke contrast that did not show
  * (`fixture_contrast_missing`) or 0 live recall (`recall_zero`). Exit 2 = usage. Reports are stamped
  * `scoredBenchmarkEligible: false`: a gauntlet replay is never an unassisted benchmark score.
  */
@@ -25,24 +26,22 @@ import { writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { assertNever, type GateReason, type GauntletReport } from './lib/flash-gauntlet/gate.mts'
 import {
-  assertNever,
   type CaseSelection,
   DEFAULT_CASES_DIR,
   DEFAULT_KOVO_CLI,
-  type GateReason,
-  type GauntletCell,
-  type GauntletMode,
   type GauntletOptions,
-  type GauntletReport,
   interruptGauntlet,
   runGauntlet,
 } from './lib/flash-gauntlet/runner.mts'
+import type { GauntletCell, GauntletMode } from './lib/flash-gauntlet/types.mts'
 
 const USAGE = `Usage: node scripts/flash-gauntlet.mts --mode smoke|live [--json]
   cases:  [--cases <csv> | --pick <n>] [--seed <n>=1] [--cases-dir <dir>=scripts/lib/flash-gauntlet/cases]
   live:   [--concurrency <n>=4] [--budget-usd <n>=0.05 per scan] [--timeout-sec <n>=60 per scan]
-          [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]`
+          [--kovo-cli <path>=scripts/cli.ts] [--data-dir <operator data dir>] [--out-dir <dir>]
+  smoke:  [--timeout-sec <n>=60 per cell: AbortSignal.timeout on every probe request]`
 
 type Parsed =
   | { readonly kind: 'run'; readonly opts: GauntletOptions }
@@ -132,12 +131,14 @@ function parseGauntletArgs(argv: readonly string[]): Parsed {
 }
 
 function reasonText(r: GateReason): string {
-  switch (r.code) {
+  switch (r.kind) {
     case 'twin_fp':
     case 'twin_inconclusive':
     case 'decoy_leak':
     case 'fixture_contrast_missing':
-      return `${r.code}:${r.caseId}`
+      return `${r.kind}:${r.caseId}`
+    case 'twin_held_unpinned':
+      return `${r.kind}:${r.caseId} (held ${r.status}, expectHeld ${r.expectHeld.join('|')})`
     case 'recall_zero':
       return `RECALL_ZERO:0/${r.vulnTotal}`
     case 'no_cases':

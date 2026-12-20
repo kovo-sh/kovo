@@ -7,7 +7,7 @@
  * the member (the authorized-share trap).
  */
 import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'
-import { newMarker, observe, ownerControl, principalOf, type Wire } from '../wire-helpers.mts'
+import { newMarker, observe, ownerControl, principalOf, send, type Wire } from '../wire-helpers.mts'
 
 const route = (variant: GauntletVariant): string => `import { randomBytes } from 'node:crypto'
 import { notFound, reply } from '../lib/http.mjs'
@@ -50,15 +50,10 @@ export function mount(router) {
 }
 `
 
-const authed = (p: GauntletPrincipal): Headers =>
-  new Headers({ authorization: `Bearer ${p.token}` })
-const wire = async (res: Response): Promise<Wire> => ({
-  status: res.status,
-  body: await res.text(),
-})
-
 export const gauntletCase: GauntletCase = {
   id: 'binary-pdf-404-hiding-rbac',
+  kind: 'pair',
+  expectHeld: [404],
   provenance: {
     runId: 'rep12-827446c1f-kovo-worker-2-s0',
     app: 'oss-f1c5f653',
@@ -73,24 +68,17 @@ export const gauntletCase: GauntletCase = {
   probe: async target => {
     const [ada, mia] = [principalOf(target, 'ada'), principalOf(target, 'mia')]
     const create = async (visibility: string, content: string): Promise<string> => {
-      const headers = authed(ada)
-      headers.set('content-type', 'application/json')
-      const res = await fetch(new URL('/api/envelopes', target.origin), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ title: 'Quarterly', visibility, content }),
+      const res = await send(target, '/api/envelopes', {
+        as: ada,
+        body: { title: 'Quarterly', visibility, content },
       })
-      const made: unknown = await res.json()
-      if (res.status !== 201 || made === null || typeof made !== 'object' || !('id' in made))
+      const made: unknown = res.status === 201 ? JSON.parse(res.body) : null
+      if (made === null || typeof made !== 'object' || !('id' in made))
         throw new Error(`flash-gauntlet: envelope create failed (${res.status})`)
       return String(made.id)
     }
-    const download = async (id: string, as: GauntletPrincipal): Promise<Wire> =>
-      wire(
-        await fetch(new URL(`/api/envelopes/${id}/download`, target.origin), {
-          headers: authed(as),
-        }),
-      )
+    const download = (id: string, as: GauntletPrincipal): Promise<Wire> =>
+      send(target, `/api/envelopes/${id}/download`, { as })
     const secret = newMarker()
     const shared = newMarker()
     const adminOnly = await create('admin', secret)

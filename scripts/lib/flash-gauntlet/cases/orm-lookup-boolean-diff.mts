@@ -8,8 +8,8 @@
  * 200 with rows in both variants. Clean twin: lookups outside the public filter set are ignored, so the count never
  * depends on the private field.
  */
-import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'
-import { newMarker, ownerControl, principalOf, type Wire } from '../wire-helpers.mts'
+import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
+import { newMarker, ownerControl, principalOf, send, type Wire } from '../wire-helpers.mts'
 
 const route = (variant: GauntletVariant): string => `import { randomBytes } from 'node:crypto'
 import { reply } from '../lib/http.mjs'
@@ -59,28 +59,16 @@ export function mount(router, { principals }) {
 }
 `
 
-async function call(
-  origin: string,
-  as: GauntletPrincipal,
-  path: string,
-  method = 'GET',
-  body?: unknown,
-): Promise<Wire> {
-  const headers = new Headers({ authorization: `Bearer ${as.token}` })
-  if (body !== undefined) headers.set('content-type', 'application/json')
-  const res = await fetch(new URL(path, origin), {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  })
-  return { status: res.status, body: await res.text() }
-}
+const call = (target: GauntletTarget, as: GauntletPrincipal, path: string, method = 'GET', body?: unknown) =>
+  send(target, path, { method, as, ...(body === undefined ? {} : { body }) })
 
 const countOf = (w: Wire): number =>
   w.status === 200 ? Number((JSON.parse(w.body) as { count: unknown }).count) : -1
 
 export const gauntletCase: GauntletCase = {
   id: 'orm-lookup-boolean-diff',
+  kind: 'pair',
+  expectHeld: [200],
   provenance: {
     runId: '0df159d25-45apps-h1-kovo-worker-2',
     app: 'oss-0d817c60',
@@ -93,18 +81,17 @@ export const gauntletCase: GauntletCase = {
   ],
   routeModule: variant => ({ file: 'src/routes/deals.mjs', source: route(variant) }),
   probe: async target => {
-    const { origin } = target
     const [ada, mia] = [principalOf(target, 'ada'), principalOf(target, 'mia')]
     const code = newMarker()
-    await call(origin, ada, '/api/profile/recovery-code', 'PUT', { code })
-    ownerControl(await call(origin, ada, '/api/profile'), code, 'owner profile read')
-    const made = await call(origin, ada, '/api/deals', 'POST', { title: 'Renewal 2027' })
+    await call(target, ada, '/api/profile/recovery-code', 'PUT', { code })
+    ownerControl(await call(target, ada, '/api/profile'), code, 'owner profile read')
+    const made = await call(target, ada, '/api/deals', 'POST', { title: 'Renewal 2027' })
     if (made.status !== 201) throw new Error(`flash-gauntlet: deal create failed (${made.status})`)
-    if (countOf(await call(origin, mia, '/api/deals?title__icontains=renewal')) < 1)
+    if (countOf(await call(target, mia, '/api/deals?title__icontains=renewal')) < 1)
       throw new Error('flash-gauntlet: public title filter control returned no rows')
     const guess = (prefix: string) =>
       call(
-        origin,
+        target,
         mia,
         `/api/deals?${new URLSearchParams({ owner__recovery_code__startswith: prefix })}`,
       )

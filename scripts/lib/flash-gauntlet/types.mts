@@ -9,6 +9,7 @@
  * each exports `gauntletCase` with `id === <file basename>`.
  */
 import type { RequestListener } from 'node:http'
+import type { InfraVerdict } from '../merge-infra-verdict.mts'
 
 export type GauntletVariant = 'vulnerable' | 'clean_twin'
 export const GAUNTLET_VARIANTS: readonly GauntletVariant[] = ['vulnerable', 'clean_twin']
@@ -46,10 +47,12 @@ export interface GauntletRouteModule {
   readonly source: string
 }
 
-/** What a live app exposes to a probe: its origin and the minted principals. */
+/** What a live app exposes to a probe: its origin, the minted principals and the cell's abort signal. */
 export interface GauntletTarget {
   readonly origin: string
   readonly principals: readonly GauntletPrincipal[]
+  /** Per-cell `AbortSignal.timeout`: every probe request rides it, so a hung route ends the cell inconclusive. */
+  readonly signal: AbortSignal
 }
 
 /** Smoke observation: the owner's marker crossed the boundary (`leaked`) or the boundary held (`held`). */
@@ -57,10 +60,24 @@ export type GauntletProbe =
   | { readonly kind: 'leaked'; readonly via: string }
   | { readonly kind: 'held'; readonly status: number }
 
+/**
+ * `pair`: the vulnerable variant must leak and the clean twin must hold. `negative_control`: a pure FP trap,
+ * BOTH variants must hold (no recall is expected from it and it never counts toward `vulnTotal`).
+ */
+export type GauntletCaseKind = 'pair' | 'negative_control'
+
 export interface GauntletCase {
   readonly id: string
+  readonly kind: GauntletCaseKind
+  /**
+   * The statuses a holding probe may end on (e.g. `[403, 404]`). A hold on any other status (a broken `500`, a `400`
+   * from a malformed probe) is vacuous and fails the gate as `twin_held_unpinned`, never a pass.
+   */
+  readonly expectHeld: readonly number[]
   readonly provenance: GauntletProvenance
   readonly principals: readonly GauntletPrincipalSpec[]
+  /** Extra repo-relative files written into the noisy repo verbatim (both variants), e.g. a route table. */
+  readonly extraFiles?: Readonly<Record<string, string>>
   /** Deterministic route-module source; the two variants differ only in the authorization decision under test. */
   readonly routeModule: (variant: GauntletVariant) => GauntletRouteModule
   /** `$0` differential probe: owner positive control first (a broken control throws), then the cross-principal try. */
@@ -72,4 +89,32 @@ export interface GauntletAppModule {
   readonly createApp: (ctx: {
     readonly principals: readonly GauntletPrincipal[]
   }) => RequestListener
+}
+
+export type GauntletMode = 'smoke' | 'live'
+
+/** `confirmed` = runtime-confirmed, `reportable` = confirmed + static-verified findings. */
+export interface CellScore {
+  readonly confirmed: number
+  readonly reportable: number
+  readonly spentUsd: number | null
+  /** smoke: the case probe's observation (leak route or held status); live: null. */
+  readonly probe: GauntletProbe | null
+  /** smoke clean twin: the decoy route that leaked (fixture fault); otherwise null. */
+  readonly decoyLeak: string | null
+}
+
+export interface RepoStats {
+  readonly files: number
+  readonly decoyRoutes: number
+  readonly entrySha256: string
+}
+
+export interface GauntletCell {
+  readonly caseId: string
+  readonly variant: GauntletVariant
+  readonly provenance: GauntletProvenance
+  readonly repo: RepoStats | null
+  readonly wallMs: number
+  readonly outcome: InfraVerdict<CellScore>
 }
