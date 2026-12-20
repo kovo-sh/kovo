@@ -137,7 +137,10 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     const dir = scratch(t)
     const path = join(dir, 'unjoined.jsonl')
     writeFileSync(path, jsonl([TP, { ...DECOY, findingId: 'finding-unjoined' }]))
-    for (const args of [['--cassettes', path], ['--cassettes', path, '--fail-on-fp']]) {
+    for (const args of [
+      ['--cassettes', path],
+      ['--cassettes', path, '--fail-on-fp'],
+    ]) {
       const r = await run(t, args)
       assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`)
       assert.match(r.stdout, /ACCOUNTING_BROKEN: ZERO_TWIN_KEY_OVERLAP/)
