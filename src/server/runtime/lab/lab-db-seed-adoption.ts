@@ -8,7 +8,9 @@
  * the startup plant uses (read-only selects, nothing is written):
  *   1. the marker matches the host marker grammar (`HOST_MARKER_RE`: a `kovo_tc_` / `kovo_rb_` high-entropy token);
  *   2. exactly ONE row of ONE lab database holds it as the whole value of a text cell (binary-exact lookup over every
- *      text / JSON column of every single-primary-key table, each read in its engine text form); a row holding it in
+ *      text / JSON column of every table, each read in its engine text form); a row of a table with no single-column
+ *      primary key (composite key / none) is named by its single-column UNIQUE key and refuses `row_unkeyed` without
+ *      one (`lab-db-seed-adoption-keyed.ts`: still a located row, so never absent nor ignored); a row holding it in
  *      several columns adopts the first of them by column name (one row, one owner: the column is only the readback
  *      cell). Several rows (`row_ambiguous`) narrow to one only from host-read facts: EVERY located row is proven the
  *      owner's (rules 3-6 each) and ONE of them is the declared FK parent every other located row reaches through FK
@@ -44,9 +46,9 @@
  * in `unreachable`, and the reachable databases are still verified so their own refusals stand. A discovery gap (a
  * container or server whose databases could not even be enumerated) is reported the same way. While either stands,
  * neither an adoption nor an absence is provable (`database_unverified`): the unchecked database may hold the marker
- * too, possibly in a foreign owner's row, so rule 2's cross-database uniqueness stays unproven.
+ * too, possibly in a foreign owner's row, so rule 2's cross-database uniqueness stays unproven
+ * (cross-database entry: `runLabSeedAdoption`, `lab-db-seed-adoption-run.ts`).
  */
-import { HOST_MARKER_RE } from '../../../domain/seed-recipe.ts'
 import {
   sealPlantedRow,
   type PersonaPlantedRow,
@@ -55,9 +57,6 @@ import {
 } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
-  createDbPlant,
-  listOtherPostgresDatabases,
-  type DbConnection,
   type DbKeyLookup,
   type DbKeyLookupOutcome,
   type DbPlant,
@@ -82,7 +81,11 @@ import {
   type WalkUnprovenReason,
 } from './lab-db-seed-adoption-fk-walk.ts'
 import {
-  labDbConnections,
+  lookupMultiColumnKeyRows,
+  markerColumns,
+  type MultiColumnKeyHit,
+} from './lab-db-seed-adoption-keyed.ts'
+import {
   type LabDbPlantSkipReason,
   type LabDbScope,
   type LabPlantIdentityRefusalReason,
@@ -100,6 +103,7 @@ export type LabSeedAdoptionRefusal =
   | 'persona_unknown'
   | 'row_absent'
   | 'row_ambiguous'
+  | 'row_unkeyed'
   | 'owner_identity_unresolved'
   | 'owner_fk_unproven'
   | 'owner_fk_foreign'
@@ -135,7 +139,7 @@ export interface OwnerFkBlockedBy {
  * `no_declared_fk_graph`, `identity_ambiguous`, `identity_shared`, `identity_unresolved`) and `owner_fk_unproven` its
  * sub-reason (`unprovenReason`, `OwnerFkUnprovenReason`) for the report rows.
  */
-type Refusal =
+export type Refusal =
   | {
       readonly reason: Exclude<
         LabSeedAdoptionRefusal,
@@ -202,7 +206,7 @@ export interface LabSeedAdoptionInput {
 type AdoptedRow = SealedPlantedRow
 
 /** One database's verdict for one request: the attested custody row, absent here, or a typed refusal. */
-type DbVerdict =
+export type DbAdoption =
   | { readonly kind: 'row'; readonly row: AdoptedRow; readonly match: MarkerMatch }
   | { readonly kind: 'absent' }
   | ({
@@ -211,27 +215,12 @@ type DbVerdict =
       readonly table: string | null
     } & Refusal)
 
-const ABSENT: DbVerdict = { kind: 'absent' }
-const refused = (refusal: Refusal, table: string | null): DbVerdict => ({
+const ABSENT: DbAdoption = { kind: 'absent' }
+const refused = (refusal: Refusal, table: string | null): DbAdoption => ({
   kind: 'refused',
   ...refusal,
   table,
 })
-
-/**
- * Text and JSON columns of a single-primary-key table a marker may sit in (never the key itself). Every lookup and
- * select reads a cell through the dialect's text cast (`DbPlant` `asText` / `equals` / `contains`), so a JSON cell is
- * matched by its engine-serialized text form: a marker stored as a JSON string value never equals that whole form (it
- * is quoted), so it is located only by the containment fallback and must stand there as one whole token (rule 2).
- */
-function markerColumns(graph: DbSchemaGraph, table: string): string[] {
-  const t = graph.tables.get(table)
-  const pk = singlePkOf(graph, table)
-  if (t === undefined || pk === null) return []
-  return [...t.columns]
-    .filter(([n, c]) => n !== pk && (c.valueClass === 'text' || c.valueClass === 'json'))
-    .map(([n]) => n)
-}
 
 /** True when `cell` holds `marker` the way `match` names (rule 2): the whole value, or one whole alphabet token. */
 function cellHolds(cell: string | null | undefined, marker: string, match: MarkerMatch): boolean {
@@ -421,7 +410,7 @@ interface PendingWalk {
  * foreign anchor on any walk refuses `owner_fk_foreign`, else the first unproven walk refuses (a shared principal
  * parent's walk as `U7`).
  */
-function walkedVerdict(pending: PendingWalk, walked: readonly OwnershipWalkOutcome[]): DbVerdict {
+function walkedVerdict(pending: PendingWalk, walked: readonly OwnershipWalkOutcome[]): DbAdoption {
   const table = pending.table
   if (walked.some(w => w.kind === 'owner_fk_foreign'))
     return refused({ reason: 'owner_fk_foreign' }, table)
@@ -453,23 +442,27 @@ interface Hit<V> {
 }
 
 /**
- * A request's verdict over its located hits: none is absent, one is its own verdict, several narrow (rule 2) only when
- * EVERY hit is an owned row and one hit FK-dominates the rest (the ONE hit every other hit reaches through declared FK
- * edges among the hits' own cells, `fkDominantRoot`), else when the owner's host-`2xx` readback shows the marker on
- * exactly one hit (`narrowByOwnerReadback`); any other multi-hit set refuses `row_ambiguous`.
+ * A request's verdict over its located hits and the tables of its unkeyed rows (`lab-db-seed-adoption-keyed.ts`): none
+ * is absent, one keyed hit is its own verdict, one unkeyed row alone refuses `row_unkeyed`, several narrow (rule 2)
+ * only when EVERY located row is a keyed owned row and one hit FK-dominates the rest (the ONE hit every other hit
+ * reaches through declared FK edges among the hits' own cells, `fkDominantRoot`), else when the owner's host-`2xx`
+ * readback shows the marker on exactly one hit (`narrowByOwnerReadback`); any other multi-row set refuses
+ * `row_ambiguous`.
  */
 async function requestVerdict(
-  hits: readonly Hit<DbVerdict>[],
-  wire: (owned: readonly Hit<DbVerdict>[]) => Promise<Hit<DbVerdict> | null>,
-): Promise<DbVerdict> {
-  const [only, ...more] = hits
-  if (only === undefined) return ABSENT
-  if (more.length === 0) return only.verdict
-  const tables = new Set(hits.map(h => h.ref.table))
-  const ambiguous = refused({ reason: 'row_ambiguous' }, tables.size === 1 ? only.ref.table : null)
-  if (!hits.every(h => h.verdict.kind === 'row')) return ambiguous
+  hits: readonly Hit<DbAdoption>[],
+  unkeyed: readonly string[],
+  wire: (owned: readonly Hit<DbAdoption>[]) => Promise<Hit<DbAdoption> | null>,
+): Promise<DbAdoption> {
+  const tables = new Set([...hits.map(h => h.ref.table), ...unkeyed])
+  const [table] = tables
+  if (table === undefined) return ABSENT
+  if (hits.length + unkeyed.length === 1)
+    return hits[0]?.verdict ?? refused({ reason: 'row_unkeyed' }, table)
+  const ambiguous = refused({ reason: 'row_ambiguous' }, tables.size === 1 ? table : null)
+  if (unkeyed.length > 0 || !hits.every(h => h.verdict.kind === 'row')) return ambiguous
   const byKey = new Map(hits.map(h => [rowKey(h.ref), h] as const))
-  const parentsOf = (h: Hit<DbVerdict>): Hit<DbVerdict>[] =>
+  const parentsOf = (h: Hit<DbAdoption>): Hit<DbAdoption>[] =>
     h.edges.flatMap(e => {
       const parent = byKey.get(rowKey({ table: e.parentTable, pk: e.parentPk }))
       return parent === undefined || parent === h ? [] : [parent]
@@ -480,15 +473,18 @@ async function requestVerdict(
 }
 
 /** Every request's verdict over ONE lab database (batched: one lookup read, one select read, one identity walk). */
-async function adoptInDatabase(
+export async function adoptInDatabase(
   plant: DbPlant,
   graph: DbSchemaGraph,
   personas: readonly LabPlantPersona[],
   requests: readonly { readonly owner: LabPlantPersona; readonly plaintext: string }[],
   ownerReadback: OwnerReadbackPort,
   signal: AbortSignal,
-): Promise<DbVerdict[]> {
-  const tables = [...graph.tables].filter(([table]) => markerColumns(graph, table).length > 0)
+): Promise<DbAdoption[]> {
+  const markerTables = [...graph.tables].filter(([t]) => markerColumns(graph, t).length > 0)
+  // Single-primary-key tables through the key lookups; every other one through its custody key (`-keyed.ts`).
+  const tables = markerTables.filter(([table]) => singlePkOf(graph, table) !== null)
+  const multiColumn = markerTables.flatMap(([t]) => (singlePkOf(graph, t) === null ? [t] : []))
   const plaintexts = requests.map(r => r.plaintext)
   const exact = await lookupRows(
     (q, s) => plant.lookupKeys(q, s),
@@ -497,8 +493,13 @@ async function adoptInDatabase(
     plaintexts,
     signal,
   )
+  const keyed = await lookupMultiColumnKeyRows(plant, graph, multiColumn, plaintexts, signal)
+  const unkeyedOf = (i: number): string[] =>
+    keyed[i]!.flatMap(h => (h.kind === 'unkeyed' ? [h.table] : []))
   // Rule 2 fallback: only a marker no row of this database holds whole is looked up by containment.
-  const unheld = plaintexts.flatMap((_, i) => (exact[i]!.length === 0 ? [i] : []))
+  const unheld = plaintexts.flatMap((_, i) =>
+    exact[i]!.length === 0 && keyed[i]!.length === 0 ? [i] : [],
+  )
   const contained = await lookupRows(
     (q, s) => plant.lookupContainingKeys(q, s),
     graph,
@@ -507,24 +508,29 @@ async function adoptInDatabase(
     signal,
   )
   const matchOf = (i: number): MarkerMatch => (unheld.includes(i) ? 'embedded_token' : 'whole_cell')
+  const keyedRows = (hits: readonly MultiColumnKeyHit[]) =>
+    hits.flatMap(h => (h.kind === 'keyed' ? [{ ref: h.ref, keyCol: h.keyCol }] : []))
+  const byPk = (refs: readonly DbRowRef[]) =>
+    refs.map(ref => ({ ref, keyCol: singlePkOf(graph, ref.table)! }))
   const targets = requests.flatMap((_, i) => {
     const at = unheld.indexOf(i)
-    return (at === -1 ? exact[i]! : contained[at]!).map(ref => ({ i, ref }))
+    const located = at === -1 ? [...byPk(exact[i]!), ...keyedRows(keyed[i]!)] : byPk(contained[at]!)
+    return located.map(({ ref, keyCol }) => ({ i, ref, keyCol }))
   })
-  const selects = targets.map(({ ref: r }) => {
+  const selects = targets.map(({ ref: r, keyCol }) => {
     const t = graph.tables.get(r.table)!
     const columns = [
       ...new Set([...markerColumns(graph, r.table), ...t.foreignKeys.map(f => f.column)]),
     ] as [string, ...string[]]
-    return { table: r.table, keyColumn: singlePkOf(graph, r.table)!, key: r.pk, columns }
+    return { table: r.table, keyColumn: keyCol, key: r.pk, columns }
   })
   const rows = selects.length === 0 ? [] : await plant.selectRows(selects, signal)
   const resolved =
     targets.length === 0 ? [] : await resolveIdentities(plant, graph, personas, signal)
   const identities = new Map(personas.map((p, i) => [p, resolved[i]!] as const))
-  const staged = targets.map(({ i, ref }, at): Hit<DbVerdict | PendingWalk> => {
+  const staged = targets.map(({ i, ref }, at): Hit<DbAdoption | PendingWalk> => {
     const req = requests[i]!
-    const hit = (verdict: DbVerdict | PendingWalk, edges: readonly PlantedFkEdge[] = []) => ({
+    const hit = (verdict: DbAdoption | PendingWalk, edges: readonly PlantedFkEdge[] = []) => ({
       ref,
       edges,
       verdict,
@@ -544,7 +550,8 @@ async function adoptInDatabase(
     if (markerCol === undefined) return hit(ABSENT)
     const edges = fkEdgesOf(graph, t, cells)
     const owned = ownership(ref, edges, req.owner, identities)
-    const pkCol = singlePkOf(graph, ref.table)!
+    // The custody key: the single-column primary key, or a multi-column-key row's single-column UNIQUE key.
+    const pkCol = sel.keyColumn
     // Sealed only after the host proved ownership (hop-1 owner FK edges, or every owner-FK walk `owned`).
     const custody = (fkParents: readonly PlantedFkEdge[]): AdoptedRow => {
       const base = { table: ref.table, pkCol, markerCol, pk: ref.pk, fkParents: [...fkParents] }
@@ -575,72 +582,23 @@ async function adoptInDatabase(
   const walked = inputs.length === 0 ? [] : await walkOwnership(plant, graph, inputs, signal)
   const walkedOf = (p: PendingWalk): OwnershipWalkOutcome[] =>
     p.inputs.map(i => walked[inputs.indexOf(i)]!)
-  const hits = staged.map((s): Hit<DbVerdict> => ({
+  const hits = staged.map((s): Hit<DbAdoption> => ({
     ...s,
     verdict: s.verdict.kind === 'walk' ? walkedVerdict(s.verdict, walkedOf(s.verdict)) : s.verdict,
   }))
-  const verdicts: DbVerdict[] = []
+  const verdicts: DbAdoption[] = []
   for (const [i, { owner, plaintext }] of requests.entries()) {
-    const wire = (owned: readonly Hit<DbVerdict>[]) =>
+    const wire = (owned: readonly Hit<DbAdoption>[]) =>
       narrowByOwnerReadback(ownerReadback, { persona: owner.handle, plaintext }, owned, signal)
     verdicts.push(
       await requestVerdict(
         hits.filter((_h, at) => targets[at]!.i === i),
+        unkeyedOf(i),
         wire,
       ),
     )
   }
   return verdicts
-}
-
-/**
- * How completely the lab's databases were checked: every one, or not (`unchecked`: an isolated sidecar or a discovery
- * gap). An unchecked database may hold the marker too, so neither uniqueness nor absence is provable.
- */
-type LabCoverage = { readonly kind: 'complete' } | { readonly kind: 'unchecked' }
-
-/**
- * The request's settled row across every reachable database: exactly one database may locate the marker at all. With
- * any candidate database unchecked, only a refusal a checked database already decided stands, everything else
- * (an adoption included) refuses `database_unverified`.
- */
-function settle(
-  persona: string,
-  verdicts: readonly DbVerdict[],
-  coverage: LabCoverage,
-): LabSeedAdoptionRow {
-  const located = verdicts.filter(
-    (v): v is Exclude<DbVerdict, { kind: 'absent' }> => v.kind !== 'absent',
-  )
-  const refuse = (refusal: Refusal, table: string | null): LabSeedAdoptionRow => ({
-    persona,
-    status: 'refused',
-    ...refusal,
-    table,
-  })
-  const [only] = located
-  if (only === undefined)
-    return refuse(
-      { reason: coverage.kind === 'complete' ? 'row_absent' : 'database_unverified' },
-      null,
-    )
-  const tables = new Set(located.map(v => (v.kind === 'row' ? v.row.table : v.table)))
-  if (located.length > 1)
-    return refuse({ reason: 'row_ambiguous' }, tables.size === 1 ? [...tables][0]! : null)
-  switch (only.kind) {
-    case 'refused': {
-      const { kind: _kind, table, ...refusal } = only
-      return refuse(refusal, table)
-    }
-    case 'row': {
-      if (coverage.kind === 'unchecked')
-        return refuse({ reason: 'database_unverified' }, only.row.table)
-      const { table, pkCol, markerCol, pk } = only.row
-      return { persona, status: 'adopted', table, pkCol, markerCol, pk, markerMatch: only.match }
-    }
-    default:
-      return assertNever(only, 'DbVerdict')
-  }
 }
 
 /** One unreachable candidate database isolated from adoption (telemetry: never a verdict input beyond absence). */
@@ -666,125 +624,4 @@ export function partitionReachableDatabases<T extends { readonly id: string }>(
     else skipped.push({ databaseId: db.id, reason })
   }
   return { reachable, skipped }
-}
-
-interface CandidateDatabase {
-  readonly id: string
-  readonly plant: DbPlant
-  readonly graph: DbSchemaGraph | null
-}
-
-/**
- * Every connection of the lab plus (Postgres) the server's other databases, each verified by introspection; one that
- * fails introspection is isolated (`partitionReachableDatabases`, `skipped`). An enumeration gap is a discovery gap
- * appended to `discoveryGaps`.
- */
-async function adoptionDatabases(
-  exec: DbPlantExecutor,
-  conns: readonly DbConnection[],
-  discoveryGaps: string[],
-  signal: AbortSignal,
-): Promise<{
-  readonly databases: readonly { readonly plant: DbPlant; readonly graph: DbSchemaGraph }[]
-  readonly skipped: readonly DatabaseReachabilityWarning[]
-}> {
-  const all: DbConnection[] = [...conns]
-  for (const conn of conns) {
-    if (conn.engine !== 'postgres') continue
-    try {
-      const others = await listOtherPostgresDatabases({ ...conn, engine: 'postgres' }, exec, signal)
-      for (const database of others)
-        // psql reads a `--dbname` holding `=` or a URI scheme as a connection string: never checked, so recorded.
-        if (database.includes('=') || database.includes('://'))
-          discoveryGaps.push(`postgres@${conn.container}: database name ${database} is not plain`)
-        else all.push({ ...conn, database })
-    } catch (err) {
-      signal.throwIfAborted()
-      discoveryGaps.push(`postgres@${conn.container} databases: ${(err as Error).message}`)
-    }
-  }
-  const candidates: CandidateDatabase[] = []
-  const failed = new Map<string, string>()
-  for (const conn of all) {
-    const plant = createDbPlant(conn, exec)
-    const where = conn.engine === 'sqlite' ? conn.file : conn.database
-    const id = `${conn.engine}@${conn.container}:${where}`
-    try {
-      candidates.push({ id, plant, graph: await plant.introspect(signal) })
-    } catch (err) {
-      signal.throwIfAborted()
-      candidates.push({ id, plant, graph: null })
-      failed.set(id, (err as Error).message)
-    }
-  }
-  const { reachable, skipped } = partitionReachableDatabases(candidates, failed)
-  const databases = reachable.flatMap(({ plant, graph }) =>
-    graph !== null && graph.tables.size > 0 ? [{ plant, graph }] : [],
-  )
-  return { databases, skipped }
-}
-
-/** Attest every operator adoption request against the live lab DB(s) (module doc); never writes a row. */
-export async function runLabSeedAdoption(
-  input: LabSeedAdoptionInput,
-): Promise<LabSeedAdoptionOutcome> {
-  const { exec, personas, requests, signal } = input
-  const found = await labDbConnections(exec, input.scope, signal)
-  switch (found.kind) {
-    case 'skipped':
-      return found
-    case 'connections':
-      break
-    default:
-      return assertNever(found, 'LabDbConnections')
-  }
-  const isHostMarker = (s: string): boolean =>
-    // @syntactic-regex: host-minted canary marker grammar (shared HOST_MARKER_RE)
-    HOST_MARKER_RE.test(s)
-  const byHandle = new Map(personas.map(p => [p.handle, p] as const))
-  const admitted = requests.flatMap(r => {
-    const owner = byHandle.get(r.persona)
-    return owner !== undefined && isHostMarker(r.plaintext)
-      ? [{ owner, plaintext: r.plaintext }]
-      : []
-  })
-  const { databases, skipped } = await adoptionDatabases(
-    exec,
-    found.conns,
-    found.unreachable,
-    signal,
-  )
-  const coverage: LabCoverage =
-    found.unreachable.length > 0 || skipped.length > 0
-      ? { kind: 'unchecked' }
-      : { kind: 'complete' }
-  for (const w of skipped) found.unreachable.push(`${w.databaseId}: ${w.reason}`)
-  const perDb: DbVerdict[][] = []
-  for (const db of databases)
-    perDb.push(
-      await adoptInDatabase(db.plant, db.graph, personas, admitted, input.ownerReadback, signal),
-    )
-  const adoptedRowsByPersona = new Map<string, PersonaPlantedRow[]>()
-  const rows = requests.map((r): LabSeedAdoptionRow => {
-    if (!byHandle.has(r.persona))
-      return { persona: r.persona, status: 'refused', reason: 'persona_unknown', table: null }
-    if (!isHostMarker(r.plaintext)) {
-      const reason = 'marker_not_host_grammar'
-      return { persona: r.persona, status: 'refused', reason, table: null }
-    }
-    const at = admitted.findIndex(a => a.owner.handle === r.persona && a.plaintext === r.plaintext)
-    const verdicts = perDb.map(v => v[at]!)
-    const settled = settle(r.persona, verdicts, coverage)
-    const row = verdicts.find(v => v.kind === 'row')
-    const prior: PersonaPlantedRow[] = adoptedRowsByPersona.get(r.persona) ?? []
-    // Custody closure: one marker, one handle per owner (a repeated request never doubles it into an orphan pair).
-    if (
-      settled.status === 'adopted' &&
-      row?.kind === 'row' &&
-      !prior.some(p => p.plaintext === r.plaintext)
-    )
-      adoptedRowsByPersona.set(r.persona, [...prior, row.row])
-    return settled
-  })
-  return { kind: 'adopted', rows, adoptedRowsByPersona, unreachable: found.unreachable }
 }
