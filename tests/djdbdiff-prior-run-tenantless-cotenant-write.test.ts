@@ -290,19 +290,23 @@ describe('c60 proof 3: a prior-run arm never orders after the probe on the round
   })
 })
 
-describe('c60 P1: the calibration exemption checks the judged key on every request plane', () => {
-  test('paired TP: a sound own-row calibration of the probe command is exempt', () => {
+// DJ-DBDIFF S9 intentionally retired the unproduced `calibration` bracket surface (zero host producer): any
+// calibration-bearing bracket now fails closed with `db_row_diff_calibration_unsound`.
+describe('c60 P1: a retired calibration bracket fails closed (DJ-DBDIFF S9)', () => {
+  test('a sound-looking own-row calibration of the probe command fails closed', () => {
     const calibrate = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { exported: true })
-    assert.equal(settleShape({ calibrate }).confirmed, true)
+    const r = settleShape({ calibrate })
+    assert.equal(r.confirmed, false)
+    assert.equal(reasonOf(r), 'db_row_diff_calibration_unsound')
   })
 
-  test('clean twin: a calibration keyed by the judged row (a JSON member key) is no calibration', () => {
+  test('a calibration keyed by the judged row (a JSON member key) fails closed', () => {
     const calibrate = wire(ACTOR, 'PATCH', OWN_TARGET, 200, {
       exported: true,
       children: { [PK]: { exported: true } },
     })
     const r = settleShape({ calibrate })
     assert.equal(r.confirmed, false)
-    assert.equal(reasonOf(r), 'db_row_diff_actor_prior_write')
+    assert.equal(reasonOf(r), 'db_row_diff_calibration_unsound')
   })
 })
