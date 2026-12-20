@@ -100,6 +100,7 @@ import {
   type DiffCallRecord,
   type KovoDiffDeps,
 } from './prove-diff.ts'
+import { resolveBindSetup } from './prove-bind-setup.ts'
 import { kovoProveApi } from './prove-prove-api.ts'
 import { protocolStateDiffAfterControl } from './oracles/protocol-state.settle.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
@@ -619,7 +620,8 @@ export function openRoundSandbox(
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
-    bind: (raw: unknown) => bindRound(raw),
+    bind: (raw: unknown) =>
+      bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary)),
     chain: (...args: unknown[]) =>
       declareRoundChain(state, args, (name, delta) => core.onCounter?.(name, delta)),
     hop: (ex: unknown) => appendChainHop(state, ex),

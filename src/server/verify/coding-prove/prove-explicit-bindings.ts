@@ -59,8 +59,9 @@ const EXTRA_BIND_KEYS: ReadonlySet<string> = new Set([
 ])
 type GuardScope = ProofScriptGuardAnchor['scope']
 const GUARD_SCOPES: Readonly<Record<GuardScope, true>> = { target: true, sibling: true }
-const KOVO_BIND_USAGE =
+export const KOVO_BIND_USAGE =
   'kovo.bind({ <slot>? (any KovoBindSlot of kovo.d.ts: a settlement role tag such as probe, privilegedControl), control?, ' +
+  'setup? (an owner canary-planting write binds victimSetup; other preparation stays unbound), ' +
   `${[...ARRAY_SLOTS.keys()].map(k => `${k}?: [..]`).join(', ')}, fkLeafPath?: '/a/b' | 'a.b' | ['a', 'b'], ` +
   'params?: { .. } }) — each slot an ' +
   'exchangeId or a kovo.http response of this round (binding a slot again in a later kovo.bind call adds that ' +

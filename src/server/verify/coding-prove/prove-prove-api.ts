@@ -15,11 +15,15 @@
  *     readbacks; an `after` thunk of a recorded probe runs after it). A `before` thunk needs a probe thunk, a recorded
  *     `after` a recorded probe, a recorded `before` no control thunk; `observe` marks both readbacks at once, so it
  *     never combines with `before` / `after`.
- *   - `setup`: a recorded preparation exchange; bound `victimSetup` only when it planted one of this round's owner
- *     canaries (the tenancy owner anchor), else it stays unbound preparation (exactly `kovo.diff`'s setup rule). The
- *     call record keeps it either way (with the control), so a candidate reads the marked arms from the sealed facts.
- *   - `witness`: `{ kind }` of a physically distinct transducer or an irreducible clean-twin disambiguator
- *     (`PROVE_WITNESS_KINDS`); a witness-gated family is never a universal candidate without it.
+ *   - `setup`: a recorded preparation exchange, or a thunk the host runs first (`kovo.diff`'s `setup` phase, host
+ *     order `setup < control < before < probe`; its value is every later thunk's argument). A recorded setup binds
+ *     `victimSetup` only when it planted one of this round's owner canaries (the tenancy owner anchor), else it stays
+ *     unbound preparation (exactly `kovo.diff`'s setup rule); the call record keeps it either way (with the control),
+ *     so a candidate reads the marked arms from the sealed facts. A setup thunk records the ONE owner canary-planting
+ *     write `kovo.diff` bound (`victimSetup`), else none: it needs a probe thunk and no recorded control / before.
+ *   - `witness`: `{ kind }` (or the bare kind string: no witness kind takes a structured field) of a physically
+ *     distinct transducer or an irreducible clean-twin disambiguator (`PROVE_WITNESS_KINDS`); a witness-gated family
+ *     is never a universal candidate without it. An unknown kind or any field beside `kind` fails closed.
  *
  * Every refusal is `sandbox_api_misuse` before any slot binds. Returns the response view of each marked arm.
  */
@@ -45,9 +49,9 @@ import {
 
 const PROVE_USAGE =
   'await kovo.prove({ probe: () => alice.fetch(url, init) | probeResponse, control?: () => owner.fetch(url, init) ' +
-  '| controlResponse, observe?: () => owner.fetch(readUrl), setup?: plantResponse, ' +
+  '| controlResponse, observe?: () => owner.fetch(readUrl), setup?: () => owner.fetch(url, plantInit) | plantResponse, ' +
   'before?: () => owner.fetch(readUrl) | readResponse, after?: () => owner.fetch(readUrl) | readResponse, ' +
-  `witness?: { kind: '${PROVE_WITNESS_KINDS.join("' | '")}' } }); ` +
+  `witness?: { kind: '${PROVE_WITNESS_KINDS.join("' | '")}' } | '<kind>' }); ` +
   'then run it with a bare kovo-run --prove (no oracle)'
 
 const PROVE_KEYS = ['probe', 'control', 'setup', 'observe', 'before', 'after', 'witness'] as const
@@ -79,8 +83,16 @@ type ProveArm =
 
 function witnessOf(raw: unknown): ProveCallRecord['witness'] {
   if (raw === undefined) return { kind: 'none' }
+  // The bare kind string is the `{ kind }` shorthand: no witness kind carries a structured field.
+  if (typeof raw === 'string') {
+    if (!isProveWitnessKind(raw))
+      throw misuse(
+        `witness '${raw}' is not a witness kind: one of ${PROVE_WITNESS_KINDS.join(', ')}`,
+      )
+    return { kind: 'declared', of: raw }
+  }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
-    throw misuse('witness must be an object { kind }')
+    throw misuse("witness must be { kind } or the bare kind string (e.g. 'secondary_fk')")
   const keys = Object.keys(raw)
   const kind = (raw as Record<string, unknown>)['kind']
   if (!isProveWitnessKind(kind))
@@ -117,9 +129,18 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     if (observe !== undefined && (before !== null || after !== null))
       throw misuse('observe and before / after both mark the owner readbacks: pass one of them')
     const setupRaw = opts['setup']
-    if (typeof setupRaw === 'function')
-      throw misuse('setup must be a recorded response, not a function')
-    const setup = setupRaw === undefined ? null : recordedOf('setup', setupRaw)
+    const setupThunk = typeof setupRaw === 'function' ? (setupRaw as ScriptCallback) : null
+    const setup =
+      setupRaw === undefined || setupThunk !== null ? null : recordedOf('setup', setupRaw)
+    // A setup thunk runs first (setup < control < before < probe): every arm after it is one the host still runs.
+    if (setupThunk !== null && probe.kind === 'recorded')
+      throw misuse(
+        'a setup thunk needs a probe thunk (setup < probe): pass the recorded setup response',
+      )
+    if (setupThunk !== null && (control?.kind === 'recorded' || before?.kind === 'recorded'))
+      throw misuse(
+        'a setup thunk runs before the control and before readback (setup < control < before): pass them as thunks',
+      )
     countPrimitiveCall(deps.diff, 'prove')
     // The owner canary-planting setup anchors tenancy settlement (`kovo.diff`'s setup rule); others stay unbound.
     const victimSetup =
@@ -197,7 +218,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
         },
       },
       {
-        setup: null,
+        setup: setupThunk,
         control: thunkOf(control),
         before: readback ?? thunkOf(before),
         after: readback ?? thunkOf(after),
@@ -209,7 +230,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     deps.record({
       probe: call.probe,
       control: control?.kind === 'recorded' ? control.ex.exchangeId : call.control,
-      setup: setup?.exchangeId ?? null,
+      setup: setup?.exchangeId ?? call.victimSetup,
       witness,
     })
     const viewOf = (id: string | null): unknown => {
