@@ -47,7 +47,6 @@
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
-    "src/server/kernel/support/planted-row-target.ts::plantedRowSlot",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
     "src/server/retest-health.ts::observeRetestArm",
@@ -177,12 +176,6 @@
       "key": "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/planted-row-target.ts::plantedRowSlot",
-      "owner": "c106-w0-k2-planes-sight",
-      "ticket": "C106-W1-PLANTED-ROW-SLOT-WIRING",
       "expires": "2027-01-31"
     },
     {
