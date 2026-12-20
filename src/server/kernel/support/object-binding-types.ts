@@ -138,8 +138,6 @@ export type EffectGap =
   | 'mutation_canary_not_on_owner_after'
   | 'owner_readback_unbound'
   | 'delete_not_bracketed'
-  | 'node_not_preexisting'
-  | 'db_planted_mutation_unsupported'
   | 'copy_is_target'
   | 'copy_not_minted_by_probe'
   | 'copy_read_unbound'

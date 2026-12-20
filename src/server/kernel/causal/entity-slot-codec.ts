@@ -22,18 +22,37 @@
  * handle's position), so those planes only ever collide. A request with the create's own operation key is a re-create
  * into the collection and never addresses the created entity. First sight (the create request never carried the
  * handle) is the caller's veto.
+ * DJ-BHW S1 (`bindsBodyKeyedHandleAtSlot`): a body-keyed write (`items[<h>][qty]`, `{"items":{"<h>":{..}}}`) names
+ * the entity by a map KEY read through the isolated key planes (`decodeKeyAddressSlots`), and only beside a sealed
+ * differential key control (`SealedBodyKeyAddressControl`); without one CE-01 stays the unconditional default.
  */
 import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
 import { assessDecodedValue } from '../evidence-view/types.ts'
+import { sameKeyCarrier, uniqueKeySlot } from '../support/key-address-planes.ts'
 import {
+  decodeKeyAddressSlots,
   foldRequestHeaders,
   type AddressCarrier,
   type AddressPlaneGap,
   type AddressRequest,
+  type KeyAddressCarrier,
 } from '../support/object-address-planes.ts'
 import { extractRequestAddressSurface, requestPathSegments } from '../support/object-address.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
-import type { EntityHandle } from './entity-binding.ts'
+import {
+  foldSealedOutcome,
+  outcomeAdmits,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../support/typed-outcome.ts'
+import {
+  bindCreatedEntity,
+  readCodecPath,
+  type CodecDocument,
+  type CodecLeaf,
+  type CodecPath,
+  type EntityHandle,
+} from './entity-binding.ts'
+import { codecDocumentOf } from './sealed-owner-read.ts'
 
 /** Where the handle sits in one addressed request (only an anchored `path_segment` ever addresses). */
 export type UniqueValueSlot =
@@ -45,14 +64,28 @@ type SlotRefusal = 'slot_unbound' | 'slot_ambiguous_or_duplicate_key' | 'slot_re
 
 export type SlotBinding =
   | { readonly ok: true; readonly slot: Extract<UniqueValueSlot, { kind: 'path_segment' }> }
-  | { readonly ok: false; readonly reason: SlotRefusal }
+  | {
+      readonly ok: true
+      readonly carrier: KeyAddressCarrier
+      readonly custody: 'differential_key_control'
+    }
+  | {
+      readonly ok: false
+      readonly reason:
+        | SlotRefusal
+        | 'body_address_control_unwitnessed'
+        | 'body_address_carrier_mismatch'
+    }
 
 /** One occurrence of the handle: a slot position, or a collision that can never address (`null`). */
 interface Occurrence {
   readonly slot: UniqueValueSlot | null
 }
 
-const refuse = (reason: SlotRefusal): SlotBinding => ({ ok: false, reason })
+const refuse = (reason: Extract<SlotBinding, { ok: false }>['reason']): SlotBinding => ({
+  ok: false,
+  reason,
+})
 
 /** A plane the shared grammar cannot read exactly: a repeated key hides a reading, anything else never decoded. */
 const GAP_REFUSAL: Readonly<Record<AddressPlaneGap, SlotRefusal>> = {
@@ -220,6 +253,177 @@ export function bindsServerMintedHandleAtSlot(
   return item === slot.index && segments[item] === handle
     ? { ok: true, slot }
     : refuse('slot_unbound')
+}
+
+/**
+ * DJ-BHW S1: the sealed wire control that a map KEY (never a value) addresses principal_b's entity in a body-keyed
+ * write. Every field is a host-sealed arm or a decoded document: zero host-claimed booleans. The acting principal sent
+ * the probe's exact request with its OWN entity's handle swapped in for principal_b's (`actorWrite`, before the probe);
+ * its own entity moved at `fieldPath` across that write while principal_b's entity held still.
+ */
+export interface SealedBodyKeyAddressControl {
+  readonly carrier: KeyAddressCarrier
+  readonly actorHandle: EntityHandle
+  /** The served exchange binding `actorHandle`: a create (its response) or an anchor read (its document). */
+  readonly actorCreateOrAnchor: CustodyArm
+  readonly actorCreateResponse: CodecDocument
+  readonly actorEntityPath: CodecPath
+  readonly actorBaseline: CustodyArm
+  readonly actorWrite: CustodyArm
+  readonly actorReadback: CustodyArm
+  readonly principalBBaseline: CustodyArm
+  readonly principalBReadback: CustodyArm
+  readonly fieldPath: CodecPath
+}
+
+/** `arm`'s request body exactly as sealed (`null`: absent, lossy or cut). */
+function wholeRequestBody(p: FactEvidenceProjection, arm: CustodyArm): string | null {
+  const raw = p.view.rawBodyText(arm.ref, 'request')
+  return 'kind' in raw ? null : p.view.read(raw)
+}
+
+const sameLeaf = (a: CodecLeaf, b: CodecLeaf): boolean =>
+  a.kind === 'null' ? b.kind === 'null' : b.kind === a.kind && b.value === a.value
+
+/** The served read's leaf at `path` (`null`: no served substantive read, or no positional leaf there). */
+function servedLeafAt(p: FactEvidenceProjection, arm: CustodyArm, path: CodecPath): CodecLeaf | null {
+  const op = p.view.decodedOperation(arm.ref)
+  if (!op.ok || !op.value.isReadOperation) return null
+  if (!outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')) return null
+  const read = readCodecPath(codecDocumentOf(p, arm), path)
+  return read.ok ? read.leaf : null
+}
+
+/** `a` and `b` read one target (method and request target), host-ordered `a` first. */
+const samePairedRead = (p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean =>
+  a.fact.method === b.fact.method &&
+  a.fact.pathAndQuery === b.fact.pathAndQuery &&
+  p.view.order(a.ref, b.ref) === 'before'
+
+const samePrincipal = (p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean =>
+  a.fact.exchangeId !== b.fact.exchangeId &&
+  !('kind' in p.view.bind(a.ref, b.ref, ['origin', 'principal'], { baseline: null }))
+
+/** The carrier of the ONE key slot spelling `handle` in `arm`'s request, or its refusal (no value plane may carry it). */
+function keySlotAt(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  handle: string,
+): SlotBinding | KeyAddressCarrier {
+  const op = assessDecodedValue(p.view.decodedOperation(arm.ref))
+  if (op.kind === 'contradicted') return refuse('slot_ambiguous_or_duplicate_key')
+  if (op.kind === 'unobserved') return refuse('slot_request_undecoded')
+  const req = custodyAddressRequest(p, arm)
+  const surface = extractRequestAddressSurface(req)
+  if (surface.kind === 'undecidable') return refuse(GAP_REFUSAL[surface.gap])
+  const graphql = op.value.transport === 'graphql'
+  const key = handle.toLowerCase()
+  if (surfaceOccurrences(surface.slots, surface.incidental, key, graphql).length > 0)
+    return refuse('slot_ambiguous_or_duplicate_key')
+  const plane = decodeKeyAddressSlots(req)
+  if (plane.gap !== null) return refuse(GAP_REFUSAL[plane.gap])
+  const match = uniqueKeySlot(plane, handle)
+  if (match.kind === 'ambiguous') return refuse('slot_ambiguous_or_duplicate_key')
+  return match.kind === 'slot' ? match.slot.carrier : refuse('slot_unbound')
+}
+
+/**
+ * Whether the sealed control witnesses that the key alone chose the written entity: the actor's own handle (bound by
+ * its served create / anchor at `actorEntityPath`, distinct from principal_b's even case-folded) sits in `actorWrite`
+ * at the same carrier; `actorWrite` is the probe's request line and raw body with every spelling of principal_b's
+ * handle swapped for the actor's (the probe never spells the actor's), served, by the probe's own principal, before
+ * the probe; the actor's paired reads (addressing the actor's entity) moved at
+ * `fieldPath` across it while principal_b's paired reads (addressing principal_b's entity, by principal_b) held it
+ * codec-equal, every read pair bracketing `actorWrite` and settled before the probe.
+ */
+function controlWitnessed(
+  p: FactEvidenceProjection,
+  anchor: CustodyArm,
+  probe: CustodyArm,
+  entity: EntityHandle,
+  c: SealedBodyKeyAddressControl,
+  addressesEntity: (arm: CustodyArm) => boolean,
+): SlotBinding | null {
+  const unwitnessed = refuse('body_address_control_unwitnessed')
+  const [mine, theirs] = [String(c.actorHandle.value), String(entity.value)]
+  if (mine.toLowerCase() === theirs.toLowerCase()) return unwitnessed
+  const writeSlot = keySlotAt(p, c.actorWrite, mine)
+  if (!('plane' in writeSlot) || !sameKeyCarrier(writeSlot, c.carrier))
+    return refuse('body_address_carrier_mismatch')
+  const { actorCreateOrAnchor: origin } = c
+  const bound = [c.actorCreateResponse, codecDocumentOf(p, origin)].every(doc => {
+    const b = bindCreatedEntity(doc, c.actorEntityPath)
+    return b.ok && b.binding.handle.kind === c.actorHandle.kind && b.binding.handle.value === c.actorHandle.value
+  })
+  if (!bound || !outcomeAdmits(foldSealedOutcome(p.view, origin.ref), 'ok', 'credit')) return unwitnessed
+  const originOp = p.view.decodedOperation(origin.ref)
+  if (!originOp.ok) return unwitnessed
+  const addressesMine = (arm: CustodyArm): boolean =>
+    (originOp.value.isReadOperation
+      ? bindsPlantedHandleAtSlot(p, origin, arm, c.actorHandle)
+      : bindsServerMintedHandleAtSlot(p, origin, arm, c.actorHandle)
+    ).ok
+  const [probeBody, writeBody] = [wholeRequestBody(p, probe), wholeRequestBody(p, c.actorWrite)]
+  if (probeBody === null || writeBody === null || probeBody.includes(mine)) return unwitnessed
+  const swapped = probeBody.replaceAll(theirs, mine)
+  const lineMatches =
+    c.actorWrite.fact.method === probe.fact.method &&
+    c.actorWrite.fact.pathAndQuery === probe.fact.pathAndQuery &&
+    writeBody === swapped &&
+    writeBody !== probeBody
+  const served = outcomeAdmits(foldSealedOutcome(p.view, c.actorWrite.ref), 'ok', 'credit')
+  const before = (a: CustodyArm, b: CustodyArm): boolean => p.view.order(a.ref, b.ref) === 'before'
+  const ordered =
+    before(origin, c.actorWrite) &&
+    before(c.actorWrite, probe) &&
+    [c.actorBaseline, c.principalBBaseline].every(r => before(r, c.actorWrite)) &&
+    [c.actorReadback, c.principalBReadback].every(r => before(c.actorWrite, r) && before(r, probe))
+  const reads =
+    samePairedRead(p, c.actorBaseline, c.actorReadback) &&
+    samePairedRead(p, c.principalBBaseline, c.principalBReadback) &&
+    c.actorBaseline.fact.pathAndQuery !== c.principalBBaseline.fact.pathAndQuery &&
+    [c.actorBaseline, c.actorReadback].every(r => addressesMine(r) && samePrincipal(p, c.actorWrite, r)) &&
+    [c.principalBBaseline, c.principalBReadback].every(r => addressesEntity(r) && samePrincipal(p, anchor, r))
+  if (!lineMatches || !served || !ordered || !reads || !samePrincipal(p, probe, c.actorWrite))
+    return unwitnessed
+  const [a0, a1, b0, b1] = [c.actorBaseline, c.actorReadback, c.principalBBaseline, c.principalBReadback].map(
+    r => servedLeafAt(p, r, c.fieldPath),
+  )
+  const moved = a0 && a1 && !sameLeaf(a0, a1)
+  const held = b0 && b1 && sameLeaf(b0, b1)
+  return moved && held ? null : unwitnessed
+}
+
+/**
+ * DJ-BHW S1: whether the body-keyed `probe` addresses principal_b's `entity` (bound by `anchor`: its served create, or
+ * its planted-row read) at ONE map-key slot, witnessed by the sealed differential key `control`. No value plane may
+ * carry the handle; the key must spell it verbatim (a case-fold alias is `slot_unbound`) at exactly one position across
+ * the query and body key planes, at `control.carrier` (`body_address_carrier_mismatch`), and the control must witness
+ * that the key alone chose the written entity (`body_address_control_unwitnessed`). `addressesEntity` judges that a
+ * principal_b read names the entity at its CE-01 path slot. Without a control, a body key never addresses (CE-01).
+ */
+export function bindsBodyKeyedHandleAtSlot(
+  p: FactEvidenceProjection,
+  anchor: CustodyArm,
+  probe: CustodyArm,
+  entity: EntityHandle,
+  control: SealedBodyKeyAddressControl,
+  addressesEntity: (arm: CustodyArm) => boolean,
+): SlotBinding {
+  const anchorOp = p.view.decodedOperation(anchor.ref)
+  const probeOp = p.view.decodedOperation(probe.ref)
+  if (anchorOp.ok && probeOp.ok && anchorOp.value.operationKey === probeOp.value.operationKey)
+    return refuse('slot_unbound')
+  const carrier = keySlotAt(p, probe, String(entity.value))
+  if (!('plane' in carrier)) return carrier
+  if (!sameKeyCarrier(carrier, control.carrier)) return refuse('body_address_carrier_mismatch')
+  return (
+    controlWitnessed(p, anchor, probe, entity, control, addressesEntity) ?? {
+      ok: true,
+      carrier,
+      custody: 'differential_key_control',
+    }
+  )
 }
 
 const isHexCode = (c: number): boolean =>
