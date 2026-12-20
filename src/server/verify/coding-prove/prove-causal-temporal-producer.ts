@@ -22,7 +22,7 @@ import {
   typedDeltaPathsOf,
 } from './prove-causal-authz-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
+import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'

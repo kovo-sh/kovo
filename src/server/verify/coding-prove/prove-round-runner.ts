@@ -60,7 +60,6 @@ import {
   type TappedTenancyEvaluation,
 } from './prove-settlement-tenancy-tap.ts'
 import { autoRefusedThenDoneOfRound } from './prove-auto-refused-then-done.ts'
-import { postVerdictSubRound } from './auto-armer/engine.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
 import {
   checkRoundPair,
@@ -240,14 +239,11 @@ async function runIsolatedRound(
     core.onCounter?.(`coding_prove.first_sight.${inferred.status}.${precedence}`)
     return withFirstSightSummary(settled, roundOut.firstSight)
   } finally {
-    // SC-2: auto refused-then-done (never throws) only after a script that ran to completion on a live run; its
-    // active replays ride the live round jar + quiesce lease on a post-verdict sub-round (the settled transcript is
-    // never appended to). A crashed / timed-out / cancelled script sends none.
-    if (scriptRan && !cancel?.aborted) {
-      const auto = { timeoutMs, cancel, usedPlaintexts, mode: input.mode }
-      const [filed, sub] = [runner.autoRefusedThenDoneFiled, postVerdictSubRound(state)]
-      roundOut.autoRefusedThenDone = await autoRefusedThenDoneOfRound(core, sub, filed, auto)
-    } else countShortCircuit(core, round, 'crash_alt_route_skipped')
+    // SC-2: auto refused-then-done (never throws, sends nothing) scans only a script that ran to completion on a live
+    // run; a crashed / timed-out / cancelled script's partial transcript is never scanned.
+    if (scriptRan && !cancel?.aborted)
+      roundOut.autoRefusedThenDone = autoRefusedThenDoneOfRound(core, state, runner.autoRefusedThenDoneFiled)
+    else countShortCircuit(core, round, 'crash_alt_route_skipped')
     // C100 M3: the verdict is fixed; a non-quiet-window round's cleanups never hold an exclusive origin lock.
     settleRoundIsolation(core, state.session)
     // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.

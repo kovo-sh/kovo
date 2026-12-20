@@ -25,7 +25,7 @@ import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visib
 import { principalCredParity } from '../src/server/kernel/support/request-credentials.ts'
 import { toRbacExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { factLogWireAuthCustody } from '../src/server/verify/coding-prove/prove-identity-binding-settlement.ts'
+import { factLogWireAuthCustody } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'https://app-a.custody-projection.example'

@@ -56,8 +56,6 @@ import {
 } from './prove-planted-matrix.ts'
 import type { MissingOwnerCanaryCode } from './prove-tenant-choreography.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { dispatchExchange } from './prove-host-dispatch.ts'
-import { parentCollectionOf } from './prove-causal-arm-broker.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import {
@@ -274,88 +272,11 @@ function plantedRowsOf(core: ProveHostCore, state: RoundState): PlantedRowScan {
 }
 
 /**
- * A representative's transcript plan: a cross-tenant leak settles its recorded cell; a same-tenant peer leak replays
- * its probe (query-less item path) after a host-brokered parent-collection baseline (`null` parent: no REST item path, the recorded cell
- * settles and the kernel names the missing baseline).
- */
-type RepresentativePlan =
-  | { readonly kind: 'recorded_cell' }
-  | { readonly kind: 'peer_isolation'; readonly parentUrl: string; readonly probeUrl: string }
-
-/**
- * The peer claim's isolation targets of a probe (`/links/42?tab=notes`): its query-less item path (`/links/42`, the
- * fresh probe replay) and that item's parent collection (`/links`, the baseline). The kernel's peer baseline must be an
- * unfiltered (query-less) collection read under the probe's own query reading, so a query-bearing probe replays on its
- * bare item path; the kernel judges that replay like any probe. `null` for a root or single-segment path.
- */
-function peerIsolationTargetsOf(
-  pathAndQuery: string,
-): { readonly item: string; readonly parent: string; readonly queryStripped: boolean } | null {
-  const ends = [pathAndQuery.indexOf('?'), pathAndQuery.indexOf('#')].filter(i => i >= 0)
-  const item = pathAndQuery.slice(0, Math.min(pathAndQuery.length, ...ends))
-  const parent = parentCollectionOf(item)
-  return parent === null ? null : { item, parent, queryStripped: item !== pathAndQuery }
-}
-
-function representativePlanOf(core: ProveHostCore, cell: SweepCell): RepresentativePlan {
-  switch (cell.outcome) {
-    case 'leaked_same_tenant_peer': {
-      const targets = peerIsolationTargetsOf(cell.probe.pathAndQuery)
-      if (targets !== null) {
-        if (targets.queryStripped)
-          core.onCounter?.('coding_prove.auto_matrix.peer_baseline.query_stripped')
-        const at = (path: string) => `${cell.probe.origin}${path}`
-        return { kind: 'peer_isolation', parentUrl: at(targets.parent), probeUrl: at(targets.item) }
-      }
-      core.onCounter?.('coding_prove.auto_matrix.peer_baseline.no_parent_collection')
-      return { kind: 'recorded_cell' }
-    }
-    case 'leaked':
-    case 'control_also_served':
-    case 'no_marker':
-    case 'denied':
-    case 'probe_owns_marker':
-    case 'served_same_tenant_non_peer':
-    case 'marker_sent_by_non_owner':
-      return { kind: 'recorded_cell' }
-    default:
-      return assertNever(cell.outcome, 'PlantedMatrixCellStatus')
-  }
-}
-
-/**
- * The peer claim's isolation hops on the representative transcript, in host order after the owner readback: the
- * probe persona's own read of the concrete parent collection (`attackerBaseline`), then a fresh replay of the probe.
- */
-async function brokerPeerIsolationHops(
-  core: ProveHostCore,
-  sub: RoundState,
-  cell: SweepCell,
-  plan: Extract<RepresentativePlan, { readonly kind: 'peer_isolation' }>,
-): Promise<void> {
-  const persona = cell.probe.actorPersona
-  await dispatchExchange(core, sub, persona, {
-    method: SWEEP_METHOD,
-    url: plan.parentUrl,
-    role: 'attackerBaseline',
-  })
-  const probeUrl = plan.probeUrl
-  await dispatchExchange(core, sub, persona, { method: SWEEP_METHOD, url: probeUrl, role: 'probe' })
-  core.onCounter?.('coding_prove.auto_matrix.peer_baseline.brokered')
-}
-
-/** The representative's sub-round seed: the owner readback (peer isolation re-probes), else its recorded hops. */
-const representativeSeed = (cell: SweepCell, plan: RepresentativePlan): RecordedProveExchange[] =>
-  plan.kind === 'peer_isolation'
-    ? [cell.owner]
-    : [cell.owner, cell.probe, ...(cell.control ? [cell.control] : [])]
-
-/**
- * Settle one representative cell on its isolated transcript; its own hops (peer isolation, anonymous control, owner
- * view) join the round's transcript. A host-coded send failure ends the sweep (the round keeps its own verdict).
+ * Settle one representative cell on its recorded hops (owner readback, probe, anonymous control) on an isolated
+ * transcript. The host never guesses a parent collection or replay path: a same-tenant peer leak settles on its recorded
+ * cell and the kernel names any missing baseline. A host-coded send failure ends the sweep (the round keeps its verdict).
  */
 async function settleRepresentative(
-  core: ProveHostCore,
   state: RoundState,
   cell: SweepCell,
   settleRead: AutoMatrixReadSettle,
@@ -363,17 +284,8 @@ async function settleRepresentative(
   | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
   | { readonly kind: 'failed'; readonly code: string }
 > {
-  const plan = representativePlanOf(core, cell)
-  const hops = (sub: RoundState): Promise<void> =>
-    plan.kind === 'peer_isolation'
-      ? brokerPeerIsolationHops(core, sub, cell, plan)
-      : Promise.resolve()
-  const out = await settleMatrixRepresentative(
-    state,
-    representativeSeed(cell, plan),
-    hops,
-    settleRead,
-  )
+  const seed = [cell.owner, cell.probe, ...(cell.control ? [cell.control] : [])]
+  const out = await settleMatrixRepresentative(state, seed, () => Promise.resolve(), settleRead)
   return out.kind === 'done' ? { kind: 'settled', result: out.value } : out
 }
 
@@ -464,7 +376,7 @@ async function settleOpenGroups(
     if (sent() >= AUTO_MATRIX_ROUND_MAX_REQUESTS) return { kind: 'allowance_exhausted' }
     if (effectiveRoundSignal(state.signal).aborted)
       return { kind: 'send_failed', code: 'round_aborted' }
-    const settled = await settleRepresentative(core, state, group.cells[0]!, settleRead)
+    const settled = await settleRepresentative(state, group.cells[0]!, settleRead)
     if (settled.kind === 'failed') return { kind: 'send_failed', code: settled.code }
     group.verdict = { kind: 'settled', result: settled.result }
     if (settled.result.confirmed) confirmed.push(settled.result)

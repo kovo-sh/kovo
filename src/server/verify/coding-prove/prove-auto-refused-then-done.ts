@@ -14,12 +14,8 @@
  * `[d, r, end]` (no bound log, or a sibling write, fails closed before the kernel, as `settleRefusedThenDone`), then
  * files `kernel.evaluateSameTenantRefusedThenDone` over the round's kernel fact view. A kernel confirmation is
  * listed as a `single_hop` host receipt the run seam persists through its FindingSink (`persistAutoRefusedThenDone`);
- * nothing else ever becomes a finding. Before the scan, the host actively replays each canary-bearing refusal through
- * proper path suffixes of its route, after a same-tenant peer's role-witness write to the refused route, reading the
- * effect back on the refused route itself (`prove-auto-refused-alt-route.ts`); every recorded attempt is filed with the
- * kernel's `alternate_route_readback` mode under the same dedup, quiescence and receipt rules. A refused route whose read
- * answers `405` (write-only) is replayed instead with every read on the alternate route, bound to the refused route by a
- * peer's canary write through it, and filed with `write_only_shared_store_alt_route`.
+ * nothing else ever becomes a finding. The host never guesses alternate routes: only the worker's own recorded hops are
+ * scanned.
  */
 import type {
   AutoRefusedThenDoneReceipt,
@@ -45,11 +41,6 @@ import {
 } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import {
-  sendAltRouteReplays,
-  type AltRouteArms,
-  type AltRouteReplayOpts,
-} from './prove-auto-refused-alt-route.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 
 const COUNTER = 'coding_prove.auto_refused_then_done'
@@ -70,17 +61,10 @@ export interface AutoRefusedThenDoneDeps {
 }
 
 export interface AutoRefusedThenDoneOpts {
-  /** The finished round's host-recorded transcript (host `seq` order), the host's active replays included. */
+  /** The finished round's host-recorded transcript (host `seq` order). */
   readonly exchanges: readonly RecordedProveExchange[]
-  /**
-   * The prefix of `exchanges` the round's worker sent, before the host's active replays: the passive shortlist scans
-   * only its refusals (a host replay is judged only as the alternate-route arm it was sent as).
-   */
-  readonly workerSent: number
   /** Plaintexts the round's host minted as canaries (never a script-written value). */
   readonly canaries: readonly string[]
-  /** The host's recorded active alternate-route attempts of this round (`[]`: none). */
-  readonly alternates: readonly AltRouteArms[]
 }
 
 interface Candidate {
@@ -90,8 +74,6 @@ interface Candidate {
   readonly replay: RecordedProveExchange
   readonly readback: RecordedProveExchange
   readonly canary: string
-  /** `null`: the passive same-route choreography; else the host's alternate-route arms. */
-  readonly alt: AltRouteArms | null
 }
 
 const authenticated = (e: RecordedProveExchange): boolean =>
@@ -197,76 +179,21 @@ function candidatesOf(
       const route = `${denied.origin}${normalizePathTemplate(denied.path)}`
       const endpoint = `${denied.method.toUpperCase()} ${route}`
       const key = `${denied.actorPersona}|${endpoint}|${readback.method.toUpperCase()} ${route}`
-      out.push({ key, endpoint, denied, replay, readback, canary, alt: null })
+      out.push({ key, endpoint, denied, replay, readback, canary })
     }
     if (out.length === before) onMiss(miss)
   }
   return out
 }
 
-const routeOf = (e: RecordedProveExchange): string =>
-  `${e.method.toUpperCase()} ${e.origin}${normalizePathTemplate(e.path)}`
-
-/** The kernel candidate of one recorded alternate-route attempt (dedup key names the alternate route too). */
-function altCandidateOf(a: AltRouteArms): Candidate {
-  const { denied, replay, readback, alternate, canary } = a
-  const refusedRoute = routeOf(denied)
-  const alt = `${alternate.method.toUpperCase()} ${normalizePathTemplate(alternate.path)}`
-  const key = `${denied.actorPersona}|${refusedRoute}|alt ${alt}|${readback.actorPersona}`
-  // The finding names the circumventing alternate route; the refused primary route is its positive control.
-  return { key, endpoint: routeOf(alternate), denied, replay, readback, canary, alt: a }
-}
-
-function effectOf(c: Candidate): RefusedThenDoneInput['effect'] {
-  const a = c.alt
-  if (a === null)
-    return { kind: 'canary_readback', canary: c.canary, readbackId: c.readback.exchangeId }
-  const common = {
-    canary: c.canary,
-    baselineId: a.baseline.exchangeId,
-    alternateId: a.alternate.exchangeId,
-    readbackId: c.readback.exchangeId,
-    anonControlId: a.anonControl.exchangeId,
-    anonCanary: a.anonCanary,
-    anonReadbackId: a.anonReadback.exchangeId,
-  }
-  switch (a.kind) {
-    case 'primary_readback':
-      return {
-        kind: 'alternate_route_readback',
-        ...common,
-        primaryReadId: a.primaryRead.exchangeId,
-        roleWitnessId: a.roleWitness.exchangeId,
-        roleCanary: a.roleCanary,
-      }
-    case 'write_only':
-      return {
-        kind: 'write_only_shared_store_alt_route',
-        ...common,
-        beforePeerReadId: a.beforePeerRead.exchangeId,
-        peerWriteId: a.peerWrite.exchangeId,
-        peerCanary: a.peerCanary,
-        anonReadId: a.anonRead.exchangeId,
-      }
-    default:
-      return assertNever(a, 'AltRouteArms')
-  }
-}
+const effectOf = (c: Candidate): RefusedThenDoneInput['effect'] => ({
+  kind: 'canary_readback',
+  canary: c.canary,
+  readbackId: c.readback.exchangeId,
+})
 
 /** Every exchange a candidate's verdict rests on (the receipt's ids; the quiesce window's arms). */
-function armsOf(c: Candidate): readonly RecordedProveExchange[] {
-  const a = c.alt
-  if (a === null) return [c.denied, c.replay, c.readback]
-  const tail = [c.denied, c.replay, a.alternate, c.readback, a.anonControl, a.anonReadback]
-  switch (a.kind) {
-    case 'primary_readback':
-      return [a.roleWitness, ...tail]
-    case 'write_only':
-      return [a.anonRead, a.beforePeerRead, a.peerWrite, a.baseline, ...tail]
-    default:
-      return assertNever(a, 'AltRouteArms')
-  }
-}
+const armsOf = (c: Candidate): readonly RecordedProveExchange[] => [c.denied, c.replay, c.readback]
 
 /**
  * The round's kernel fact view (`roundFactOf`, the authz settlements' transcript) over the host's credential view
@@ -312,19 +239,14 @@ export function settleAutoRefusedThenDone(
   deps: AutoRefusedThenDoneDeps,
   opts: AutoRefusedThenDoneOpts,
 ): readonly AutoRefusedThenDoneRow[] {
-  const refusals = opts.exchanges
-    .slice(0, opts.workerSent)
-    .filter(e => authenticated(e) && refused(e))
+  const refusals = opts.exchanges.filter(e => authenticated(e) && refused(e))
   if (refusals.length === 0) return []
   deps.onCounter(`${COUNTER}.invoked`)
   deps.onCounter(`${COUNTER}.refusals_observed`, refusals.length)
   const rows: AutoRefusedThenDoneRow[] = []
   const seen = new Set<string>()
   const onMiss = (miss: ShortlistMiss) => deps.onCounter(`${COUNTER}.shortlist.${miss}`)
-  for (const c of [
-    ...candidatesOf(refusals, opts, onMiss),
-    ...opts.alternates.map(altCandidateOf),
-  ]) {
+  for (const c of candidatesOf(refusals, opts, onMiss)) {
     deps.onCounter(`${COUNTER}.candidates`)
     if (deps.filed.has(c.key) || seen.has(c.key)) {
       deps.onCounter(`${COUNTER}.deduplicated`)
@@ -376,11 +298,8 @@ export function settleAutoRefusedThenDone(
       reasonCode: 'kernel_confirmed',
       exchangeIds: armsOf(c).map(e => e.exchangeId),
       oobEventIds: [],
-      target: { kind: 'probe_exchange', exchangeId: (c.alt?.alternate ?? c.denied).exchangeId },
-      hypothesis:
-        c.alt === null
-          ? `host auto refused-then-done: ${verdict.reason}`
-          : `host auto refused-then-done: ${c.endpoint} bypassed the refusal of ${routeOf(c.denied)}: ${verdict.reason}`,
+      target: { kind: 'probe_exchange', exchangeId: c.denied.exchangeId },
+      hypothesis: `host auto refused-then-done: ${verdict.reason}`,
       settlement: 'single_hop',
     }
     rows.push({ ...head, verdict: { kind: 'kernel_confirmed', receipt } })
@@ -388,23 +307,13 @@ export function settleAutoRefusedThenDone(
   return rows
 }
 
-/**
- * The round-bound deps + opts of {@link settleAutoRefusedThenDone} for a finished prove-host round, after the host's
- * active alternate-route replays of its refusals (sent on the live round session, before its quiesce lease releases).
- */
-export async function autoRefusedThenDoneOfRound(
+/** The round-bound deps + opts of {@link settleAutoRefusedThenDone} for a finished prove-host round. */
+export function autoRefusedThenDoneOfRound(
   core: ProveHostCore,
   state: RoundState,
   filed: Set<string>,
-  active: AltRouteReplayOpts,
-): Promise<readonly AutoRefusedThenDoneRow[]> {
+): readonly AutoRefusedThenDoneRow[] {
   const canaries = state.canaries.map(c => c.plaintext)
-  const workerSent = state.exchanges.length
-  const refusals = state.exchanges.filter(e => authenticated(e) && refused(e))
-  const alternates =
-    refusals.length === 0
-      ? []
-      : await sendAltRouteReplays(core, state, refusals, canaries, filed, active)
   return settleAutoRefusedThenDone(
     {
       kernel: core.kernel,
@@ -427,23 +336,9 @@ export async function autoRefusedThenDoneOfRound(
         kis.onScenarioOracleEvaluated({ family: 'same_tenant_refused_then_done', input, verdict })
       },
     },
-    { exchanges: state.exchanges, workerSent, canaries, alternates },
+    { exchanges: state.exchanges, canaries },
   )
 }
-
-/**
- * An explore round's replay opts: its own timeout, no upstream cancellation, no mode, and the round's own plaintext
- * ledger (`usedPlaintexts`), so each replay canary is drawn window-disjoint from the script's round canaries.
- */
-export const exploreAltRouteReplayOpts = (
-  timeoutMs: number,
-  usedPlaintexts: Set<string>,
-): AltRouteReplayOpts => ({
-  timeoutMs,
-  cancel: null,
-  usedPlaintexts,
-  mode: undefined,
-})
 
 /** The run FindingSink's answer to one auto receipt (the seam's `persistReceipt`). */
 export type AutoRefusedThenDonePersistence =

@@ -21,7 +21,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { AuthnCredentialCustody } from '../src/server/kernel/causal/credential-custody.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { roundFactExchanges } from '../src/server/verify/coding-prove/prove-identity-binding-settlement.ts'
+import { roundFactExchanges } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const ORIGIN = 'https://app.custody-plumb.example'

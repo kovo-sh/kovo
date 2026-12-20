@@ -14,7 +14,7 @@ import type { AppStatedLimit, AppStatedLimitsInput } from '../../kernel/index.ts
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
-import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
+import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { oracleModeContractsOf, roleTagsWithSynonyms } from './prove-oracle-routing.ts'
 import {
   inferPathTemplate,

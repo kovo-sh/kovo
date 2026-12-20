@@ -113,7 +113,6 @@ import { ProveAdoptUnusableResponseError } from './prove-explicit-bindings.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import {
   autoRefusedThenDoneOfRound,
-  exploreAltRouteReplayOpts,
   withAutoRefusedThenDoneRows,
 } from './prove-auto-refused-then-done.ts'
 import {
@@ -575,17 +574,12 @@ export class CodingProveHost {
           err instanceof ProveHttpTransportError ? 'http_error' : 'script_error',
       },
     )
-    // Admitted planted owner readbacks: rows the run seam settles through its two-round proof path. The auto
-    // refused-then-done active replays ride the round's jar, so the session ends after them.
+    // Admitted planted owner readbacks: rows the run seam settles through its two-round proof path.
     try {
       const swept = this.exploreSweptEndpoints
       const listed = withExploreAutoMatrixRows(this.core, opened, await out, swept)
       if (opened === undefined) return listed
-      const [filed, active] = [
-        this.autoRefusedThenDoneFiled,
-        exploreAltRouteReplayOpts(timeoutMs, usedPlaintexts),
-      ]
-      const rows = await autoRefusedThenDoneOfRound(this.core, opened, filed, active)
+      const rows = autoRefusedThenDoneOfRound(this.core, opened, this.autoRefusedThenDoneFiled)
       // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).
       const round = { ok: listed.ok, cleanupWarnings: listed.cleanupWarnings?.length ?? 0 }
       const autoSettle = autoSettleOfExploreRound(this.core, opened, round, diffCalls)
