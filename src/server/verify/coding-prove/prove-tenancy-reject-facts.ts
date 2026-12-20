@@ -7,7 +7,7 @@
  *     scope, a second cited grant the round itself recorded). The veto decision and its blast radius stay kernel-owned.
  *   - `object_binding_gap`: the anchor's id facts behind a `victim_object_binding_missing` rejection (the owner response
  *     the kernel skips, the anchor root's id keys, a created `Location`'s unaddressed static tail, candidate vs observed
- *     ids); its `/kovo-sdk/errors/object_binding_gap.md` card carries the SDK v2 repair.
+ *     ids), projected verbatim on the verdict's `why: fact` line.
  *   - `tenancy_topology_gap`: a `same_tenant_not_cross_tenant` pair's attested personas + tenants and its RBAC pivot
  *     (`tenancyTopologyGapOf`, shared with the RBAC settlement's symmetric cross-tenant pivot).
  *   - `public_veto`: the anonymous publicness controls behind a `public_route_or_anon_canary_leak` veto (their steps,

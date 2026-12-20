@@ -1,7 +1,7 @@
 {
   "schema": "kovo.bl-heuristic-baseline/v1",
   "root": "src/server",
-  "total": { "regexHits": 3871, "wordlistSets": 413 },
+  "total": { "regexHits": 3868, "wordlistSets": 413 },
   "subdirs": {
     "<root>": { "regexHits": 247, "wordlistSets": 23 },
     "app": { "regexHits": 56, "wordlistSets": 4 },
@@ -17,7 +17,7 @@
     "remediation": { "regexHits": 31, "wordlistSets": 5 },
     "runtime": { "regexHits": 206, "wordlistSets": 30 },
     "storage": { "regexHits": 33, "wordlistSets": 6 },
-    "verify": { "regexHits": 110, "wordlistSets": 27 }
+    "verify": { "regexHits": 107, "wordlistSets": 27 }
   },
   "files": {
     "regexHits": {
@@ -275,7 +275,7 @@
       "verify/coding-prove/prove-persona-privilege.ts": 2, "verify/coding-prove/prove-pre-probe-arms.ts": 1,
       "verify/coding-prove/prove-protocol-wire-credentials.ts": 5,
       "verify/coding-prove/prove-rbac-premise-source.ts": 1, "verify/coding-prove/prove-sandbox-api.ts": 3,
-      "verify/coding-prove/prove-script-preflight.ts": 1, "verify/coding-prove/prove-script-scope-lint.ts": 3,
+      "verify/coding-prove/prove-script-preflight.ts": 1,
       "verify/coding-prove/prove-secondary-fk-settlement.ts": 1,
       "verify/coding-prove/prove-stored-created-id-remap.ts": 1, "verify/coding-prove/prove-terminal-evidence.ts": 2,
       "verify/coding-prove/prove-url-literal-segments.ts": 2, "verify/coding-prove/prove-wire-diff.ts": 1,

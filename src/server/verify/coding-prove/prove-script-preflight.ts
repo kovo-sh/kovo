@@ -174,12 +174,16 @@ function syntaxColumnOf(err: SyntaxError): number | undefined {
 function syntaxDiagnostic(input: ProofScriptInput, err: SyntaxError): ProveDiagnostic {
   const line = scriptLineOf(err, COMPILE_FILENAME)
   const column = syntaxColumnOf(err)
+  const source = line === undefined ? undefined : input.script.split('\n')[line - 1]?.trim()
   const where = line === undefined ? '' : ` at line ${line}${column ? `:${column}` : ''}`
   return {
     code: 'script_error',
     observed: `preflight: SyntaxError${where}: ${err.message}; no round ran, no request sent`,
     expected: 'a script that compiles as the body of an async function',
-    fix: [`fix the syntax, then re-run kovo-run --prove ${input.oracle}`],
+    fix: [
+      ...(source ? [`line ${line}: ${source}`] : []),
+      `fix the syntax, then re-run kovo-run --prove ${input.oracle}`,
+    ],
     ...(line !== undefined ? { errorLine: line } : {}),
     ...(line !== undefined && column !== undefined ? { errorColumn: column } : {}),
   }

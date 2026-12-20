@@ -135,7 +135,7 @@ export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 
 export type { CodingProveRejection, CodingProveHostOptions, CodingProvePersonaInfo }
 
-/** Per-call `runProofScript` options: `dryRun` runs the static preflight + contract checklist only (0 sends). */
+/** Per-call `runProofScript` options: `dryRun` runs the static preflight + registry contract listing only (0 sends). */
 export interface ProveRunOptions {
   readonly dryRun: boolean
 }
@@ -606,8 +606,8 @@ export class CodingProveHost {
 
   /**
    * Dry run: the same preflight a real call runs, then the `ORACLE_SPEC_REGISTRY` mode contracts of the
-   * (oracle, mode) call, verbatim (never checked against the script text). No round, sandbox, mint, broker session, quiesce lease or request; never a verdict
-   * (always `confirmed: false`, never tapped to `onOutcome`).
+   * (oracle, mode) call, verbatim (never checked against the script text). No round, sandbox, mint, broker session,
+   * quiesce lease or request; never a verdict (always `confirmed: false`, never tapped to `onOutcome`).
    */
   private dryRunProofScript(rawInput: ProofScriptInput): ProofScriptOutcome {
     this.core.onCounter?.('coding_prove.dry_run')

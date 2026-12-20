@@ -2,7 +2,6 @@
  * `scripts/flash-dx-eval.mts` + the `scripts/flash-dx-evals/*.mts` specs, end to end: the real CLI process against a
  * 127.0.0.1 OpenAI-compatible `/chat/completions` server replaying known-good / known-bad proof scripts, so a spec's
  * graders are proven to pass a correct script and to reject each live-Flash stumble before anyone spends on a live run.
- * Also pins the preflight fix line a `kovo.bind` key misuse (`anon`, `cleanup`) gets.
  */
 import assert from 'node:assert/strict'
 import {
@@ -20,8 +19,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -84,7 +81,7 @@ const BAD: Readonly<Record<string, { readonly code: string; readonly failureClas
       'kovo.bind({ control: await anon',
       'kovo.bind({ anon: await anon',
     ),
-    failureClass: 'ts-typecheck:sandbox_api_misuse',
+    failureClass: 'ts-typecheck:tsc',
   },
   'formatted-mint': {
     code: GOOD['formatted-mint']!.replace(
@@ -226,31 +223,4 @@ describe('flash-dx-eval top-recall-patterns spec (real CLI over a loopback provi
     )
     runs.forEach((r, i) => assert.equal(r.status, 0, `${specs[i]}: ${r.stderr}`))
   })
-})
-
-describe('preflight fix line for a kovo.bind key misuse', () => {
-  const ORACLES = {
-    routesOracle: (o: string) => resolveOracleRoute(o) !== null,
-    oracleCapabilityStatus: () => ({ available: true }) as const,
-    tenantCount: 2,
-    peerPairTenantCount: 1,
-  }
-  for (const key of ['anon', 'cleanup'])
-    test(`kovo.bind({ ${key} }) names control / controls and afterEach, not a generic rg`, () => {
-      const script = `const { anon } = kovo.users\nkovo.bind({ ${key}: await anon.fetch('/billing/invoices/1') })`
-      const refused = lintProofScriptBeforeRun(
-        { oracle: 'cross_tenant_write', mode: 'write', script },
-        ORACLES,
-      )
-      assert.ok(refused !== null)
-      assert.match(
-        refused.diagnostic.observed,
-        new RegExp(`'${key}' does not exist in type 'KovoBindSlots'`),
-      )
-      const fix = refused.diagnostic.fix.join(' ')
-      assert.match(fix, /binds as control: res or controls: \[\.\.\]/)
-      assert.match(fix, /afterEach\(fn\)/)
-      assert.match(fix, /\/kovo-sdk\/oracles\/<oracle>\.md/)
-      assert.doesNotMatch(fix, /parallel|serial|rg -n/)
-    })
 })

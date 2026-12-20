@@ -98,7 +98,7 @@ export function socketLossOf(err: unknown): SocketLossPhase | null {
 }
 
 /**
- * A verdict no kernel round produced — a `dryRun` contract checklist (`PROVE_DRY_RUN_STAGE`: `dry_run_ready` /
+ * A verdict no kernel round produced — a `dryRun` registry contract (`PROVE_DRY_RUN_STAGE`: `dry_run_ready` /
  * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an origin outage, a socket loss (a
  * transient target restart the seam's recovery wait did not outlast: transport-indeterminate) or a host store fault on
  * a brokered send (host-indeterminate) — is never an
