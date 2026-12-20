@@ -25,6 +25,7 @@ import {
 } from '../src/server/kernel/support/anon-replay-refusal.ts'
 import {
   followedLoginBounce,
+  isCustomElementName,
   type FollowedBounceGap,
 } from '../src/server/kernel/support/followed-login-bounce.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
@@ -422,6 +423,119 @@ const stateScope = (anonFact: FactExchange): AnonRefusalScope => ({
 })
 const STATUS = { kind: 'refused', basis: 'status' }
 const NOT_REFUSED = { kind: 'not_refused', cause: 'not_refused' }
+
+// DJ-7 S2f: a server-rendered custom-element form wrapper (a valid custom element name declaring `method="post"` and an
+// explicit same-origin `action` itself) reads as the form under every CG0-CG7 guard; every ambiguous shape fails closed.
+const FIELDS =
+  '<input type="hidden" name="_token" value="t"><label>Email<input type="email" name="email"></label>' +
+  '<label>Password<input type="password" name="password"></label><button>Sign in</button>'
+const vForm = (attrs: string, tag = 'v-form', inner = FIELDS): string =>
+  `<${tag} ${attrs}>${inner}</${tag}>`
+const POSTS = `method="POST" action="${ORIGIN}/admin/login"`
+const V_LOGIN = page(`<main>${vForm(POSTS)}</main>`)
+
+describe('DJ-7 S2f custom-element form wrapper under the credential gate', () => {
+  it('isCustomElementName: the HTML Standard 4.13.2 ASCII grammar, never a tag-name list', () => {
+    for (const ok of ['v-form', 'auth-box', 'x-1', 'a-b.c_d', 'my-el-2'])
+      assert.equal(isCustomElementName(ok), true, ok)
+    for (const bad of [
+      'div',
+      'form',
+      'v-',
+      '-ab',
+      '1-ab',
+      'V-form',
+      'a-B',
+      'ab',
+      'a-b c',
+      'a-b:c',
+      '',
+    ])
+      assert.equal(isCustomElementName(bad), false, bad)
+  })
+
+  it('a closed <v-form> / <auth-box> wrapper with hidden CSRF + email + password is a login gate', () => {
+    assert.equal(gate(V_LOGIN), 'bounce')
+    assert.equal(gate(page(vForm('method="post" action="/admin/login"', 'auth-box'))), 'bounce')
+    // A post-only logout form beside it carries only hidden inputs (CG2 parity with the native gate).
+    const logout = '<form method="post" action="/logout"><input type="hidden" name="t"></form>'
+    assert.equal(gate(page(vForm(POSTS) + logout)), 'bounce')
+  })
+
+  it('wrapper shape: unclosed, self-closing, non-hyphenated, GET, missing / empty / cross-origin action', () => {
+    const cases = [
+      page(`<main><v-form ${POSTS}>${FIELDS}</main>`),
+      page(`<v-form ${POSTS}/>${FIELDS}`),
+      page(vForm(POSTS, 'div')),
+      page(vForm(`method="GET" action="${ORIGIN}/admin/login"`)),
+      page(vForm('method="POST"')),
+      page(vForm('method="POST" action=""')),
+      page(vForm('method="POST" action="  "')),
+      page(vForm('method="POST" action="https://other.example/login"')),
+      `<base href="https://other.example/">${page(vForm('method="POST" action="login"'))}`,
+      page(vForm(`method="POST" method="GET" action="${ORIGIN}/admin/login"`)),
+    ]
+    for (const html of cases) assert.equal(gate(html), 'not_credential_gate', html)
+  })
+
+  it('nesting: a <form> inside the wrapper, the wrapper inside a <form>, or a same-named element inside it', () => {
+    const cases = [
+      page(vForm(POSTS, 'v-form', `<form method="post">${FIELDS}</form>`)),
+      page(`<form method="post" action="/admin/login">${vForm(POSTS)}</form>`),
+      page(vForm(POSTS, 'v-form', `<v-form>${FIELDS}</v-form>`)),
+      page(vForm(POSTS, 'v-form', `<v-form><input type="hidden"></v-form>${FIELDS}`)),
+      page(vForm(POSTS, 'v-form', `${vForm(POSTS, 'auth-box')}`)),
+      // An ancestor end tag closes the wrapper in the browser: unbalanced markup has no span tree, so it fails closed.
+      page(`<div>${vForm(POSTS, 'v-form', '<input type="email"></div><input type="password">')}`),
+    ]
+    for (const html of cases) assert.equal(gate(html), 'not_credential_gate', html)
+  })
+
+  it('CG1-CG7 apply to the wrapper: signup, sibling form, dialog / hidden / popover, inert controls', () => {
+    const two = `${FIELDS}<input type="password" name="password_confirmation">`
+    const sibling = '<form action="/search"><input type="search" name="q"></form>'
+    const cases = [
+      page(vForm('method="POST" action="/register"', 'v-form', two)),
+      page(vForm(POSTS) + sibling),
+      page(`<p>Public</p><dialog>${vForm(POSTS)}</dialog>`),
+      page(`<div hidden>${vForm(POSTS)}</div>`),
+      page(`<div popover>${vForm(POSTS)}</div>`),
+      page(vForm(`${POSTS} hidden`)),
+      page(vForm(`${POSTS} aria-hidden="true"`)),
+      page(vForm(`${POSTS} inert`)),
+      page(vForm(POSTS, 'v-form', FIELDS.replace('name="password"', 'name="password" disabled'))),
+      page(vForm(POSTS, 'v-form', `${FIELDS}<textarea></textarea>`)),
+      page(`${vForm(POSTS)}<input name="q">`),
+      `${V_LOGIN}<a href="x`,
+    ]
+    for (const html of cases) assert.equal(gate(html), 'not_credential_gate', html)
+  })
+
+  it('anonReplayRefusal: a guest_bound bounce to a <v-form> gate credits STATUS; its dialog twin does not', () => {
+    const guest = '6'.repeat(64)
+    const custody = {
+      kind: 'projected',
+      custody: {
+        wireCredentialAtoms: [{ carrier: 'cookie', name: 'app_session', valueHmac: guest }],
+        setCookieTransitions: [],
+        livenessAblatedAtomHmac: null,
+        hostPersonaBinding: { kind: 'unbound' },
+        guestAtomHmacs: [guest],
+      },
+    } as unknown as OracleExchangeLike['wireAuthCustody']
+    const g = bounce('/admin/login', { extra: { wireAuthCustody: custody } })
+    const arm = (html: string): AnonReplayArm => {
+      const w = world(pool(g, landing(html)))
+      return anonArmOf(w.ex('denied'), w.fact('denied'), w.graph)
+    }
+    assert.equal(anonIdentityOf(arm(V_LOGIN)), 'guest_bound')
+    assert.deepEqual(anonReplayRefusal(arm(V_LOGIN), DENIED, false), STATUS)
+    assert.deepEqual(
+      anonReplayRefusal(arm(page(`<dialog>${vForm(POSTS)}</dialog>`)), DENIED, false),
+      NOT_REFUSED,
+    )
+  })
+})
 
 describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
   const armOf = (w: World, withGraph: boolean): AnonReplayArm =>

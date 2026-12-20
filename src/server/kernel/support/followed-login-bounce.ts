@@ -10,13 +10,19 @@
  *   - G (followed landing): every credential-free / guest `GET` of the target is a sealed, complete `2xx text/html`
  *     page linking none of the redirect's object ids whose ONLY live form is a standalone single-credential login form
  *     ({@link credentialGate}: one identifier + one current password, posting same-origin, outside any dialog or hidden
- *     subtree, with no other user-editable field on the page).
+ *     subtree, with no other user-editable field on the page). The form is a native `<form>` or a closed, non-nested
+ *     custom-element wrapper (a valid custom element name, HTML Standard 4.13.2) declaring `method="post"` and an
+ *     explicit same-origin `action` itself, as server-rendered component forms ship before their script upgrades them.
  *
  * The landing's anonymous identity is the caller's (`isAnonLanding`), so this leaf never imports the anon-replay refusal
  * module (no cycle). Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
 import { headerCI, hasMediaType } from '../../core/http/header-read.ts'
-import { htmlDomTokens, type HtmlAttribute } from '../../core/http/html-dom-codec.ts'
+import {
+  htmlDomTokens,
+  type HtmlAttribute,
+  type HtmlDomStartTag,
+} from '../../core/http/html-dom-codec.ts'
 import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
@@ -196,7 +202,38 @@ function inputRole(type: string | undefined): InputRole {
   }
 }
 
+/**
+ * A valid custom element name (HTML Standard 4.13.2), ASCII subset: a lowercase ASCII letter first, at least one `-`,
+ * not ending in `-`, and only lowercase ASCII letters, digits, `-`, `.` and `_` (any other name fails closed).
+ */
+export function isCustomElementName(name: string): boolean {
+  if (name.length < 3) return false
+  const first = name.charCodeAt(0)
+  if (first < 97 || first > 122 || name.charCodeAt(name.length - 1) === 45) return false
+  let hyphen = false
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i)
+    if (c === 45) hyphen = true
+    else if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 46 || c === 95)) return false
+  }
+  return hyphen
+}
+
+/** A custom-element form wrapper start tag: declares `method="post"` and an explicit non-empty `action` itself. */
+function isCustomFormStart(t: HtmlDomStartTag): boolean {
+  if (t.selfClosing || !isCustomElementName(t.name)) return false
+  if (attr(t.attributes, 'method') !== 'post') return false
+  const actionRaw = t.attributes.find(a => a.name === 'action')?.value
+  return actionRaw !== undefined && decodeHtmlWireCharRefs(actionRaw).trim() !== ''
+}
+
 interface FormTally {
+  /** `form`, or the custom-element wrapper's name. */
+  readonly tag: string
+  /** A custom-element form wrapper (closed by its own end tag; never the WHATWG form element pointer). */
+  readonly custom: boolean
+  /** The end tag was seen (a native `<form>` reads closed: the form element pointer needs none). */
+  closed: boolean
   readonly start: number
   readonly attrs: readonly HtmlAttribute[]
   passwords: HtmlAttribute[][]
@@ -210,6 +247,8 @@ interface FormTally {
 /**
  * CG0–CG7: `html` (the followed landing at `target`) is a standalone single-credential login gate. One tokenizer pass
  * with the WHATWG form element pointer ({@link htmlFormScopes} scoping): a `<form>` start tag while one is open is ignored.
+ * A custom-element form wrapper ({@link isCustomFormStart}) scopes by DOM ancestry instead, so it must close, nest no
+ * form either way (ambiguous: fail closed), and sit in a balanced span tree holding no same-named element inside it.
  */
 function credentialGate(html: string, target: URL): boolean {
   const { tokens, truncated } = htmlDomTokens(html)
@@ -222,7 +261,10 @@ function credentialGate(html: string, target: URL): boolean {
   for (const t of tokens) {
     if (t.inTemplate || t.kind === 'text' || t.kind === 'comment') continue
     if (t.kind === 'endTag') {
-      if (t.name === 'form') open = null
+      if (open !== null && t.name === open.tag) {
+        open.closed = true
+        open = null
+      }
       continue
     }
     if (t.kind === 'startTag' && t.name === 'plaintext') return false
@@ -230,9 +272,29 @@ function credentialGate(html: string, target: URL): boolean {
       return false
     if (has(t.attributes, 'form')) return false
     if (t.name === 'base') base = true
+    if (t.kind === 'startTag' && isCustomFormStart(t)) {
+      if (t.repeatedAttribute || open !== null) return false
+      open = {
+        tag: t.name,
+        custom: true,
+        closed: false,
+        start: t.start,
+        attrs: t.attributes,
+        passwords: [],
+        identifiers: [],
+        editable: 0,
+        visible: 0,
+      }
+      forms.push(open)
+      continue
+    }
     if (t.kind === 'startTag' && t.name === 'form') {
+      if (open?.custom === true) return false
       if (open === null) {
         open = {
+          tag: 'form',
+          custom: false,
+          closed: true,
           start: t.start,
           attrs: t.attributes,
           passwords: [],
@@ -262,6 +324,7 @@ function credentialGate(html: string, target: URL): boolean {
     else if (role === 'identifier') open.identifiers.push([...t.attributes])
     else if (role === 'field' || role === 'other') open.editable += 1
   }
+  if (forms.some(x => x.custom && !x.closed)) return false
   if (passwords !== 1 || stray !== 0) return false
   const holders = forms.filter(x => x.passwords.length > 0)
   if (holders.length !== 1) return false
@@ -275,8 +338,20 @@ function credentialGate(html: string, target: URL): boolean {
   if (attr(form.attrs, 'method') !== 'post') return false
   const actionRaw = form.attrs.find(a => a.name === 'action')?.value
   const action = actionRaw === undefined ? '' : decodeHtmlWireCharRefs(actionRaw)
-  if (action !== '' && (base || URL.parse(action, target)?.origin !== target.origin)) return false
+  const sameOrigin = !base && URL.parse(action, target)?.origin === target.origin
+  if (form.custom ? action.trim() === '' || !sameOrigin : action !== '' && !sameOrigin) return false
   const spans = htmlElementSpans(html)
+  if (form.custom) {
+    // DOM ancestry is the textual nesting only in a balanced span tree; a same-named element inside the wrapper (or a
+    // `/>` one the browser keeps open) could own the end tag the tally closed on.
+    const own = spans?.find(s => s.start === form.start)
+    if (
+      spans === null ||
+      own === undefined ||
+      spans.some(s => s !== own && s.name === form.tag && own.start <= s.start && s.start < own.end)
+    )
+      return false
+  }
   if (spans === null)
     return !tokens.some(
       t =>
