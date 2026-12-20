@@ -245,7 +245,13 @@ describe('2. clean twin: mutations never reach the wire; an open resource stays 
       runId: 'dj1-s3-clean',
       allowedOrigins: [origin],
       personas: [
-        { id: 'alice', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} },
+        {
+          id: 'alice',
+          tenant: 'tenant-a',
+          role: 'member',
+          authenticated: true,
+          routingHeaders: {},
+        },
       ],
     })
     assert.equal(adjudicator.kind, 'live')
