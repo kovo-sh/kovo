@@ -25,6 +25,7 @@ import {
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import { rosterPersonasOf } from './support/host-persona-directory.ts'
 import { declaredPersonaRank } from './prove-persona-privilege.ts'
+import { exploreReconPersonasOf, personaCustodyOf } from './support/boot-persona-custody.ts'
 import {
   hostPersonaIncarnationAt,
   hostPersonaSessionSend,
@@ -470,24 +471,41 @@ export interface SandboxPersonaView {
   readonly rank: number | null
   /** Host-sanitized operator role label (`CodingProvePersonaInfo.label`); `null` when undeclared and for `anonymous`. */
   readonly label: string | null
+  /** The grant's custody policy (`personaCustodyOf`); `anonymous` is `shared_any`. */
+  readonly custody: PersonaCustodyPolicy
+  /** An explore round may send as it (`exploreReconPersonasOf`); `false` = reserved for prove rounds. */
+  readonly exploreSendable: boolean
 }
 
 /**
  * The `kovo.personas` view: every configured persona with its declared role rank, then the unauthenticated
  * `anonymous` entry LAST (so `kovo.personas[0..1]` stay the configured pair and `.find(p => p.authenticated)`
- * loops never pick it). A run that configures `anonymous` itself keeps its own entry.
+ * loops never pick it). A run that configures `anonymous` itself keeps its own entry. Projected over the whole roster
+ * (so `exploreSendable` reads the same custody `sendablePersonasOf` does), then scoped to the round's sendable view.
  */
 export function sandboxPersonasOf(
   core: ProveHostCore,
   round: RoundState,
 ): readonly SandboxPersonaView[] {
-  return sandboxPersonaViews(sendablePersonasOf(core, round))
+  const sendable = new Set(sendablePersonasOf(core, round).map(p => p.id))
+  return sandboxPersonaViews(core.personaMap.values()).filter(
+    v => sendable.has(v.id) || v.id === ANONYMOUS_PERSONA,
+  )
 }
 
-/** One persona's view: configured metadata plus its declared role rank. */
-export const sandboxPersonaViewOf = (p: CodingProvePersonaInfo): SandboxPersonaView => ({
+/** The authenticated roster ids an explore round may send as (`exploreReconPersonasOf`); unauthenticated ids always may. */
+export const exploreSendableIdsOf = (
+  roster: Iterable<CodingProvePersonaInfo>,
+): ReadonlySet<string> => new Set(exploreReconPersonasOf([...roster]).map(p => p.id))
+
+/** One persona's view: configured metadata plus its declared role rank, custody, and explore sendability. */
+export const sandboxPersonaViewOf = (
+  p: CodingProvePersonaInfo,
+  exploreSendable: boolean,
+): SandboxPersonaView => ({
   ...{ id: p.id, tenant: p.tenant, role: p.role, authenticated: p.authenticated },
   ...{ rank: declaredPersonaRank(p), label: p.label ?? null },
+  ...{ custody: personaCustodyOf(p), exploreSendable: !p.authenticated || exploreSendable },
 })
 
 /** The ONE persona view projection: `kovo.personas` and the run-shared plane's `personas.json` both render it. */
@@ -495,7 +513,9 @@ export function sandboxPersonaViews(
   personas: Iterable<CodingProvePersonaInfo>,
 ): readonly SandboxPersonaView[] {
   // A vault pool user is never a roster entry: its round alone sees it, as `kovo.users.disposableUser`.
-  const nonPool = [...personas].filter(p => p.lifecycle !== 'round_owned_disposable')
+  const all = [...personas]
+  const explore = exploreSendableIdsOf(all)
+  const nonPool = all.filter(p => p.lifecycle !== 'round_owned_disposable')
   // Membership from the run's ONE credentialed roster (`rosterPersonasOf`) plus any unauthenticated entry the run
   // configured itself; the configured order is kept (`kovo.personas[0..1]` stay the configured pair).
   const roster = new Set(
@@ -506,7 +526,7 @@ export function sandboxPersonaViews(
   )
   const configured = nonPool
     .filter(p => roster.has(p.id) || canonicalPersonaId(p.id) === ANONYMOUS_PERSONA)
-    .map(sandboxPersonaViewOf)
+    .map(p => sandboxPersonaViewOf(p, explore.has(p.id)))
   if (configured.some(p => p.id === ANONYMOUS_PERSONA)) return configured
   return [
     ...configured,
@@ -517,6 +537,8 @@ export function sandboxPersonaViews(
       authenticated: false,
       rank: null,
       label: null,
+      custody: 'shared_any',
+      exploreSendable: true,
     },
   ]
 }

@@ -177,7 +177,7 @@ describe('3. kovo.users.anon routing headers and kovo.personas[i].fetch', () => 
     assert.match(text, /kovo\.user\(\\"alice\\"\)\.fetch\(url, init\)/)
     assert.match(
       text,
-      /\[\\"id\\",\\"tenant\\",\\"role\\",\\"authenticated\\",\\"rank\\",\\"label\\"\]/,
+      /\[\\"id\\",\\"tenant\\",\\"role\\",\\"authenticated\\",\\"rank\\",\\"label\\",\\"custody\\",\\"exploreSendable\\"\]/,
     )
   })
 })

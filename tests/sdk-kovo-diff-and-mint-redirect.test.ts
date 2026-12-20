@@ -65,6 +65,8 @@ function fakePage(name: string, closed: string[]): KovoPage {
   } as unknown as KovoPage
 }
 
+const EXPLORE_VIEW = { custody: 'shared_any', exploreSendable: true } as const
+
 describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result and per-arm pages', () => {
   it('binds each phase to its one state-changing (else only) request and returns { setup, control, probe }', async () => {
     const r = diffRound()
@@ -145,8 +147,24 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
     let opened = 0
     const users = kovoUsersApi({
       personas: [
-        { id: 'alice', tenant: 't-a', role: null, authenticated: true, rank: 1, label: null },
-        { id: 'bob', tenant: 't-b', role: null, authenticated: true, rank: 1, label: null },
+        {
+          id: 'alice',
+          tenant: 't-a',
+          role: null,
+          authenticated: true,
+          rank: 1,
+          label: null,
+          ...EXPLORE_VIEW,
+        },
+        {
+          id: 'bob',
+          tenant: 't-b',
+          role: null,
+          authenticated: true,
+          rank: 1,
+          label: null,
+          ...EXPLORE_VIEW,
+        },
         {
           id: 'anonymous',
           tenant: null,
@@ -154,6 +172,7 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
           authenticated: false,
           rank: null,
           label: null,
+          ...EXPLORE_VIEW,
         },
       ],
       http: async () => ({ status: 200 }),
@@ -194,7 +213,15 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
     const calls: unknown[][] = []
     const users = kovoUsersApi({
       personas: [
-        { id: 'alice', tenant: 't-a', role: null, authenticated: true, rank: 1, label: null },
+        {
+          id: 'alice',
+          tenant: 't-a',
+          role: null,
+          authenticated: true,
+          rank: 1,
+          label: null,
+          ...EXPLORE_VIEW,
+        },
         {
           id: 'anonymous',
           tenant: null,
@@ -202,6 +229,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
           authenticated: false,
           rank: null,
           label: null,
+          ...EXPLORE_VIEW,
         },
       ],
       http: async (...args) => (calls.push(args), { status: 200 }),

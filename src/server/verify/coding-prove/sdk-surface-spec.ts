@@ -554,6 +554,10 @@ interface KovoPersona {
   readonly rank: number | null
   /** Operator role label / notes (host-redacted, informational, never a rank); \`null\` when undeclared. */
   readonly label: string | null
+  /** Host custody policy: \`recon_only\` | \`shared_any\` | \`prove_lane\` | \`round_disposable_pool\`. */
+  readonly custody: 'recon_only' | 'shared_any' | 'prove_lane' | 'round_disposable_pool'
+  /** \`false\` = reserved for \`--prove\` rounds: an explore send as it fails \`persona_reserved_for_prove\`. */
+  readonly exploreSendable: boolean
 }
 
 interface KovoFetchPageBundlesResult {
