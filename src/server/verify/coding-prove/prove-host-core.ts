@@ -46,6 +46,7 @@ import {
   type ProveOobCustodyPort,
   type ProveRoleWitnessPort,
   type ProveSessionEnd,
+  type ProveSessionEndingRoundPort,
 } from './prove-host-ports.ts'
 import { provePriorRunGrants, type ProvePriorRunGrantPersonas } from './prove-prior-run-grants.ts'
 import { roundPlaneOriginsOf } from './prove-state-plane-domain.ts'
@@ -163,6 +164,8 @@ export interface CodingProveHostOptions {
   readonly sendWebsocket: ProveWebsocketPort
   /** Round-end session-jar disposal (`NO_SESSION_JARS` when the transport owns every jar). */
   readonly endSession: ProveSessionEnd
+  /** The run broker's session-ending shared-principal shield (`unavailable` => no broker: counted per round). */
+  readonly sessionEndingRounds: ProveSessionEndingRoundPort
   /** Run broker redeemed-bearer registration of a `credential_redemption` round (`NO_REDEEMED_TOKEN_BROKER` => none). */
   readonly redeemedTokens: ProveRedeemedTokenPort
   /** The run's broker-proxied rendered browser (`kovo.browser`); `unavailable` => every call fails closed. */
@@ -265,6 +268,7 @@ export interface ProveHostCore {
   readonly wire: {
     readonly byteBodies: boolean
     readonly endSession: ProveSessionEnd
+    readonly sessionEndingRounds: ProveSessionEndingRoundPort
     readonly redeemedTokens: ProveRedeemedTokenPort
   }
 }
@@ -300,6 +304,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     wire: {
       byteBodies: opts.send.byteBodies === true,
       endSession: opts.endSession,
+      sessionEndingRounds: opts.sessionEndingRounds,
       redeemedTokens: opts.redeemedTokens,
     },
     personaMap: new Map(opts.personas.map(p => [p.id, p])),

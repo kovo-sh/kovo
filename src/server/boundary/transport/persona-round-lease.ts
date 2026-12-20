@@ -12,6 +12,9 @@
  * - Tier A lane isolation ({@link laneIsolationDenial}): an `admin_mutation` state-changing hop naming an ACTIVE prove
  *   lease's wire-attested own principal id is refused before the wire, so a setup write never mutates the principal a
  *   proof round is measuring.
+ * - Session-ending shield ({@link sessionEndingSharedPrincipalDenial}): while a temporal-revocation round of the run is
+ *   open ({@link PersonaLeaseRegistry.openSessionEndingRound}), a state-changing hop of ANY lane, persona or transport
+ *   naming a shared persona's attested own principal id is refused before the wire.
  *
  * Every key is run-scoped (`${runKey}\0` prefix) and a disposed run ignores late acquires (R7).
  */
@@ -67,11 +70,21 @@ export interface PersonaLeaseRegistry {
   /** The CURRENT lease (a later fixed-pair pin is visible), `null` when released, disposed or unknown. */
   lease(id: PersonaLeaseId | null): PersonaRoundLease | null
   activeProofHandles(runKey: string, origin: string): ReadonlySet<string>
+  /**
+   * A session-ending (temporal-revocation) proof round of `runKey` opened, protecting `sharedHandles` (the prove
+   * host's attested shared personas); the returned release is idempotent. A disposed run records nothing.
+   */
+  openSessionEndingRound(runKey: string, sharedHandles: ReadonlySet<string>): () => void
+  /** The shared handles every OPEN session-ending round of `runKey` protects (empty = no such round is open). */
+  sessionEndingShared(runKey: string): ReadonlySet<string>
   disposeRun(runKey: string): void
 }
 
 /** Typed denial reason of a Tier A lane-isolation refusal (`broker_denied`). */
 export const LANE_ISOLATION_REASON = 'LANE_ISOLATION'
+
+/** Typed denial reason of a session-ending shared-principal refusal (`broker_denied`). */
+const SESSION_ENDING_SHARED_PRINCIPAL_REASON = 'SESSION_ENDING_SHARED_PRINCIPAL'
 
 const LANE_ISOLATED: PersonaIsolationTier = Object.freeze({ kind: 'lane_isolated' })
 const ROUND_ISOLATED: PersonaIsolationTier = Object.freeze({ kind: 'round_isolated' })
@@ -82,6 +95,8 @@ export function createPersonaLeaseRegistry(): PersonaLeaseRegistry {
   /** Runs that ever held an isolated round lease (`round_isolated`). */
   const isolatedRuns = new Set<string>()
   const disposed = new Set<string>()
+  /** `runKey` -> the shared handles of each open session-ending round (one entry per open). */
+  const sessionEnding = new Map<string, Set<ReadonlySet<string>>>()
   const tierOf = (runKey: string): PersonaIsolationTier =>
     pinned.get(runKey) ?? (isolatedRuns.has(runKey) ? ROUND_ISOLATED : LANE_ISOLATED)
   const rotatable = (runKey: string, isolatedKey: string | null): boolean => {
@@ -135,8 +150,25 @@ export function createPersonaLeaseRegistry(): PersonaLeaseRegistry {
         if (l.lane === 'prove' && l.origin === origin) out.add(l.handle)
       return out
     },
+    openSessionEndingRound(runKey, sharedHandles) {
+      if (disposed.has(runKey)) return () => undefined
+      const entry = new Set(sharedHandles) as ReadonlySet<string>
+      const open = sessionEnding.get(runKey) ?? new Set<ReadonlySet<string>>()
+      open.add(entry)
+      sessionEnding.set(runKey, open)
+      return () => {
+        const held = sessionEnding.get(runKey)
+        if (held?.delete(entry) && held.size === 0) sessionEnding.delete(runKey)
+      }
+    },
+    sessionEndingShared(runKey) {
+      const out = new Set<string>()
+      for (const handles of sessionEnding.get(runKey) ?? []) for (const h of handles) out.add(h)
+      return out
+    },
     disposeRun(runKey) {
       disposed.add(runKey)
+      sessionEnding.delete(runKey)
       pinned.delete(runKey)
       isolatedRuns.delete(runKey)
       for (const l of ofRun(runKey)) leases.delete(l.id)
@@ -186,5 +218,29 @@ export function laneIsolationDenial(
     `${LANE_ISOLATION_REASON}: ${hop.method.toUpperCase()} ${hop.pathname} (admin_mutation lane) mutates the ` +
     `principal of persona "${addressed.handle}", which an active prove round is measuring on this origin; ` +
     'refused before the wire. Target another principal, or run the setup write after the round settles.'
+  )
+}
+
+/**
+ * Session-ending shared-principal shield: while a session-ending (temporal-revocation) proof round of the run is open,
+ * a state-changing hop whose path names ANY protected shared persona's wire-attested own principal id is refused before
+ * the wire, whatever lane, persona (or none) and transport carry it, whatever the round read first and whenever it
+ * binds its `revocationKind`: an account-scoped revocation there would disable, demote or re-key an account every other
+ * round rides. `null` = admitted (no open round, a safe method, or no protected principal named). Lazy: only a
+ * state-changing hop during an open round reads the ledger.
+ */
+export function sessionEndingSharedPrincipalDenial(
+  hop: { readonly sessionEndingRound: boolean; readonly method: string; readonly pathname: string },
+  /** The protected shared persona whose attested own principal id the path names (`unaddressed` = none). */
+  addressedBy: () => SharedPrincipalAddress,
+): string | null {
+  if (!hop.sessionEndingRound || SAFE_METHODS.has(hop.method.toUpperCase())) return null
+  const addressed = addressedBy()
+  if (addressed.kind !== 'addressed') return null
+  return (
+    `${SESSION_ENDING_SHARED_PRINCIPAL_REASON}: ${hop.method.toUpperCase()} ${hop.pathname} addresses shared ` +
+    `persona "${addressed.handle}"'s own principal while a session-ending proof round is open ` +
+    '(temporal_subject_is_shared_persona); refused before the wire. Revoke a principal provisioned for the round ' +
+    'instead (kovo.users.disposableUser, or an account the round itself signs up).'
   )
 }

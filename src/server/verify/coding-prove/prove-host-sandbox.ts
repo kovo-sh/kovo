@@ -81,7 +81,12 @@ import {
   type RoundSessionPlan,
   sessionEndingAutoReauth,
 } from './prove-session-lifecycle-custody.ts'
-import { temporalSharedSubjectPreWireRefusal } from './prove-temporal-subject-custody.ts'
+import {
+  roundPersonaProvenanceOf,
+  roundSubjectCustodyOf,
+  sharedRunPersonasOf,
+  temporalSharedSubjectPreWireRefusal,
+} from './prove-temporal-subject-custody.ts'
 
 const SHARED_SUBJECT_USAGE =
   "kovo.users.disposableUser as the revoked subject, then kovo.bind({ params: { revocationKind: '<kind>' } })"
@@ -239,7 +244,10 @@ function roundSessionPlan(
  * (`state.personaSessionOf`, {@link roundPersonaSessions}), so a host replay (`prepareExchange`) of a persona rides the
  * session its script hops rode and vice versa. The plain jar is released at round end. Every send after the round's
  * session-end cause arm rides with broker auto re-auth disabled (`sessionEndingAutoReauth`), so the end reaches the
- * kernel as the target's real denial. An account-scoped revocation of a shared subject is refused before the wire
+ * kernel as the target's real denial. A temporal revocation round holds the run broker's session-ending shield open
+ * for its whole life (`sessionEndingRounds`): every state-changing hop of the run, on any transport, naming a shared
+ * persona's attested own principal is refused before the wire; a round with no provisioned subject whose first reader
+ * is shared refuses every authenticated write too
  * (`temporalSharedSubjectPreWireRefusal`).
  */
 function scopeSessionEndingLogins(
@@ -253,13 +261,11 @@ function scopeSessionEndingLogins(
   state.deferred.push(() => {
     if ([...keyed.values()].includes(plan.roundJar)) core.wire.endSession(plan.roundJar)
   })
+  if (plan.lifecycle.endingRole === 'revocationEvent') openSessionEndingShield(core, state)
   const boundKind = () => effectiveProveArgs(state.bindings)['revocationKind']
   const send: ProveHostCore['sendFn'] = (persona, req, signal, custody) => {
-    const round = { exchanges: state.exchanges, boundKind: boundKind() }
-    const shared = temporalSharedSubjectPreWireRefusal(core, plan.lifecycle, round, {
-      persona,
-      method: req.method,
-    })
+    const hop = { persona, method: req.method, boundKind: boundKind() }
+    const shared = temporalSharedSubjectPreWireRefusal(core, state, plan.lifecycle, hop)
     if (shared !== null) throw new ProveSandboxApiMisuseError(shared, SHARED_SUBJECT_USAGE)
     const reauth = sessionEndingAutoReauth(plan.lifecycle, state.exchanges)
     if (reauth.kind === 'disabled') core.onCounter?.(reauth.counter)
@@ -274,6 +280,28 @@ function scopeSessionEndingLogins(
   const sendFn =
     core.sendFn.byteBodies === true ? Object.assign(send, { byteBodies: true as const }) : send
   return { ...core, sendFn }
+}
+
+/**
+ * Open the run broker's session-ending shield for a temporal revocation round, protecting the run's shared personas,
+ * released with the round (after every other cleanup, so an `afterEach` write stays shielded). A transport with no run
+ * broker is counted: settlement still refuses a shared subject (`temporalSubjectCustodyOf`).
+ */
+function openSessionEndingShield(core: ProveHostCore, state: RoundState): void {
+  const port = core.wire.sessionEndingRounds
+  switch (port.kind) {
+    case 'bound': {
+      const release = port.open(sharedRunPersonasOf(core))
+      state.deferred.unshift(release)
+      core.onCounter?.('coding_prove.temporal_revocation.shared_principal_shield_open')
+      return
+    }
+    case 'unavailable':
+      core.onCounter?.('coding_prove.temporal_revocation.shared_principal_shield_unbound')
+      return
+    default:
+      return assertNever(port, 'ProveSessionEndingRoundPort')
+  }
 }
 
 /**
@@ -313,6 +341,8 @@ export function openRoundSandbox(
   const personaSessions = roundPersonaSessions(plan, {
     exchanges: () => state.exchanges,
     boundRevocationKind: () => effectiveProveArgs(state.bindings)['revocationKind'],
+    provenanceOf: persona => roundPersonaProvenanceOf(core, state, persona),
+    subjectCustody: () => roundSubjectCustodyOf(core, state),
   })
   const state: RoundState = {
     round,

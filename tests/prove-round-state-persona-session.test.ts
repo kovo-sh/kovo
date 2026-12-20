@@ -25,10 +25,17 @@ const exchanges = [
   { exchangeId: 'x1', seq: 1, method: 'GET', actorPersona: 'sub' },
 ] as unknown as readonly RecordedProveExchange[]
 
+/** Shared run personas and no provisioned subject: the structural read order alone decides each role. */
+const structural = {
+  provenanceOf: () => ({ kind: 'shared' }) as const,
+  subjectCustody: () => 'no_provisioned_subject' as const,
+}
+
 test('a revoker keyed first by a host replay rides the same session on its later script hop', () => {
   const sessions = roundPersonaSessions(sessionEnding, {
     exchanges: () => exchanges,
     boundRevocationKind: () => 'account_disable',
+    ...structural,
   })
   // Host replay first (`prepareExchange` -> `state.personaSessionOf`): the revoker's role is computed and keyed.
   const replay = sessions.sessionOf('owner')
@@ -53,6 +60,7 @@ test('a persona keyed once never re-keys when the round binds a different revoca
   const sessions = roundPersonaSessions(sessionEnding, {
     exchanges: () => exchanges,
     boundRevocationKind: () => bound,
+    ...structural,
   })
   const first = sessions.sessionOf('owner')
   bound = 'logout'
@@ -62,7 +70,7 @@ test('a persona keyed once never re-keys when the round binds a different revoca
 test('a session-preserving round keys every persona on the round session', () => {
   const sessions = roundPersonaSessions(
     { kind: 'round_jar', session: 'r1:2' },
-    { exchanges: () => exchanges, boundRevocationKind: () => undefined },
+    { exchanges: () => exchanges, boundRevocationKind: () => undefined, ...structural },
   )
   assert.equal(sessions.sessionOf('owner'), 'r1:2')
   assert.equal(sessions.sessionOf('sub'), 'r1:2')

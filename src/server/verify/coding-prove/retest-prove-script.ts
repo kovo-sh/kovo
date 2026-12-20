@@ -318,6 +318,8 @@ export async function retestProveScript(
     getRoleDenialWitnesses: deps.getRoleDenialWitnesses,
     kernel: deps.kernel,
     endSession: deps.endSession,
+    // A Gate-6 / replay retest drives a trial lab (its own personas), never the live run broker's shared sessions.
+    sessionEndingRounds: { kind: 'unavailable', reason: 'retest_trial_lab_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     // A Gate-6 trial lab has no run canary broker: an OOB-rule retest settles glue (`inconclusive`), never `fixed`.
     oobCustody: { kind: 'unavailable', reason: 'gate6_retest_no_oob_broker' },

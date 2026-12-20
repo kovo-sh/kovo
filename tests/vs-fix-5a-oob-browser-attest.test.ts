@@ -245,6 +245,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         evidence: recording.evidence,
         kernel: createProveHostKernel(),
         endSession: NO_SESSION_JARS,
+        sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
         redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
         oobCustody: stalePort,
         guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
