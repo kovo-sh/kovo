@@ -6,8 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/object-binding-bracket.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts",
-      "src/server/verify/coding-prove/prove-binding-ledger.ts"
+      "src/server/kernel/support/tenancy-graph-binding.ts"
     ],
     "classes": [
       "bola",
