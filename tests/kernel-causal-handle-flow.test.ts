@@ -828,12 +828,17 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
     })
     const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
     const probe = bare('probe', 3, { pathAndQuery: '/api/groups/jc_k7q2m9x4/docs/13' })
-    for (const path of ['/join/jc_k7q2m9x4', '/invites/jc_k7q2m9x4/accept']) {
+    for (const path of [
+      '/join/jc_k7q2m9x4',
+      '/invites/jc_k7q2m9x4/accept',
+      '/api/teams/jc_k7q2m9x4/join',
+    ]) {
       const redeem = bare('act', 2, { method: 'POST', pathAndQuery: path })
       const v = flow([anchor, redeem, probe], 'probe', VAULT, subject)
       assert.equal(vetoKind(v), 'issued_handle', path)
       assert.equal(v.kind === 'veto' && 'hop' in v.veto ? v.veto.hop : '', 'act', path)
-      assert.equal(tokenOf(v), 'path:2', path)
+      // The partially prefix-aligned sibling keeps `api` (prefix key 1) dropped; the code at key 3 stays presented.
+      assert.equal(tokenOf(v), path.startsWith('/api/') ? 'path:3' : 'path:2', path)
     }
     // Twin: the probe alone reads under the anchor's own (prefix-aligned) path and clears.
     assert.equal(vetoKind(flow([anchor, probe], 'probe', VAULT, subject)), 'clear')
