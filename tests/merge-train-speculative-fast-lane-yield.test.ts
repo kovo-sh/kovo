@@ -44,7 +44,10 @@ function rig(
     rmSync(stateDir, { recursive: true, force: true })
   })
   const logs: string[] = []
-  const queue: QueueClaim[] = ['a', 'b'].map(b => ({ branch: `agents/${b}`, sha: `${b}`.repeat(40) }))
+  const queue: QueueClaim[] = ['a', 'b'].map(b => ({
+    branch: `agents/${b}`,
+    sha: `${b}`.repeat(40),
+  }))
   const heads: string[][] = []
   const specGates: string[][] = []
   let main = 'm0'
@@ -136,7 +139,10 @@ test('a fast lane arriving during a head pass gets its turn before the next PIPE
   const r = rig(t, 0, async ({ stateDir }) => announce(stateDir))
   const out = await r.run()
   assert.deepEqual(r.heads, [['agents/a']], 'no second head claimed while the fast lane waits')
-  assert.ok(has(r.logs, `PIPELINE_END reason=fast_lane_wait gate=2 pid=${process.pid}`), r.logs.join('\n'))
+  assert.ok(
+    has(r.logs, `PIPELINE_END reason=fast_lane_wait gate=2 pid=${process.pid}`),
+    r.logs.join('\n'),
+  )
   assert.ok(!has(r.logs, 'PIPELINE_CONTINUE'), r.logs.join('\n'))
   assert.deepEqual(
     r.queue.map(c => c.branch),
