@@ -34,6 +34,7 @@ import {
   drainRollingTrain,
   queuePath,
   trainPush,
+  type CoalesceYield,
   type ConsumeCycleResult,
 } from './merge-train-queue.mjs'
 
@@ -272,7 +273,7 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     lockPath: deps.lockPath,
     redLock: deps.redLock,
     stopped,
-    coalesce: () => coalesceSingleTicket({ file, windowMs, stopped }),
+    coalesce: (y: CoalesceYield) => coalesceSingleTicket({ file, windowMs, stopped, ...y }),
     runCycle: async (o: typeof trainOpts) => {
       const r = await deps.runCycle(o)
       recheck.afterCycle(r) // background: the next cycle's gate never waits on it
