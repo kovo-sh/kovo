@@ -1064,7 +1064,11 @@ describe('shared H1/H2 CSRF carrier binder', () => {
               'form-field token bound once',
             )
             // Same-form hidden siblings ride a real-browser capture replay, never a broker-side HTML scrape.
-            assert.equal(submit.fields.get('nonce'), undefined, 'no scraped same-form companion attached')
+            assert.equal(
+              submit.fields.get('nonce'),
+              undefined,
+              'no scraped same-form companion attached',
+            )
             assert.deepEqual(submit.fields.get('title'), [title], 'caller field verbatim')
           }
           // The bound field token is attested: its placeholder digest is the token's digest, never the plaintext.

@@ -21,11 +21,7 @@ import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { BrokerExchangeStagesBase, type ExchangeHopState } from './broker-exchange-stages.ts'
 import { learnBrowserEchoedCsrf } from './broker-exchange-cookie-stage.ts'
-import {
-  bindCsrfCarrier,
-  type CsrfCarrierBinding,
-  type CsrfCarrierHop,
-} from './broker-jar-csrf.ts'
+import { bindCsrfCarrier, type CsrfCarrierBinding, type CsrfCarrierHop } from './broker-jar-csrf.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 
 type H2InternalOptions = {

@@ -410,7 +410,10 @@ function bindCsrfBody(
     const supplied = new Set(multipart ? parts.map(p => p.name) : params.keys())
     // A script-supplied field (even empty) stays verbatim; only an absent CSRF field is attached.
     if (supplied.has(field.name)) return { body: hop.body }
-    const { name, token: { value } } = field
+    const {
+      name,
+      token: { value },
+    } = field
     if (multipart) parts.push({ name, contentType: 'text/plain', content: value })
     else params.append(name, value)
     return { body: multipart ? reencodeMultipartBody(hop, parts) : params.toString() }
