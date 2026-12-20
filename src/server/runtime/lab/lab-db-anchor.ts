@@ -366,40 +366,6 @@ export async function serverConnection(
   return login('root', database.value, { kind: 'password_env', password: rootPassword.value })
 }
 
-/** A server-engine login allowed to change the engine's global query-log settings (`target-log-reader.ts`). */
-export type AdminDbLogin =
-  | {
-      readonly kind: 'admin'
-      readonly conn: Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }>
-    }
-  | { readonly kind: 'refused'; readonly detail: string }
-
-/**
- * The admin login of a lab DB connection, from the same official-image env contract: Postgres's `POSTGRES_USER` is the
- * cluster superuser, so its connection is already admin; MySQL / MariaDB try the `root` rung first (`*_ROOT_PASSWORD`,
- * also via `_FILE`) and fall back to the app login (a missing global privilege then fails the arm, never guessed).
- */
-export async function resolveAdminDbConnection(
-  conn: Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }>,
-  exec: DbPlantExecutor,
-  signal: AbortSignal,
-): Promise<AdminDbLogin> {
-  if (conn.engine === 'postgres') return { kind: 'admin', conn }
-  const meta = await inspectContainerMeta(exec, conn.container, signal)
-  if (meta === null) return { kind: 'admin', conn }
-  const keys =
-    conn.engine === 'mariadb'
-      ? ['MARIADB_ROOT_PASSWORD', 'MYSQL_ROOT_PASSWORD']
-      : ['MYSQL_ROOT_PASSWORD']
-  const root = await firstEnvValue(meta, keys, exec, signal)
-  if (root.kind === 'refused') return root
-  if (root.kind === 'absent') return { kind: 'admin', conn }
-  return {
-    kind: 'admin',
-    conn: { ...conn, user: 'root', auth: { kind: 'password_env', password: root.value } },
-  }
-}
-
 // ------------------------------------------------------------------------------------------------ skip + detail
 
 /**
