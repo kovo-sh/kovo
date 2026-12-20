@@ -9,7 +9,13 @@
 import type { AuthAdapterContext, AuthAdapterRegistry, AuthStrategyHost, CredentialAuthRequest, ImportedAuthRequest } from './spi.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { AuthenticateResult, PersonaAuthStrategyDeps, PersonaSessionPoolOptions, PlaywrightFormBrowserLike } from './persona-auth-types.ts'
+import type {
+  AuthenticateResult,
+  CredentialPlaintextGrant,
+  PersonaAuthStrategyDeps,
+  PersonaSessionPoolOptions,
+  PlaywrightFormBrowserLike,
+} from './persona-auth-types.ts'
 import type { BrowserSessionChromiumLaunchOptions, PlaywrightBrowserLike } from './browser-session-auth.ts'
 import { isBrowserSessionConfig } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
@@ -19,7 +25,7 @@ import type { EgressBoundary } from '../egress/spi.ts'
 import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
-import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
+import { canonicalPersonaLoginAdapter, isLocalLabEnvEnabled } from '../../../domain.ts'
 import { classifyAuthState, reauthSucceeded } from './session-liveness.ts'
 import type { SessionExpiryResponseInput, SessionExpirySignal } from './session-liveness.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
@@ -274,10 +280,14 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
     }
     const adapterContext = this.authAdapterContext(storage, projectId, runId)
     const targetOrigin = defaultTargetOrigin
+    // Plaintext credentials only for Kovo's own lab: a local-lab project on a lab-enabled server, and then only to
+    // exactly allowlisted lab origins (`isLabCredentialOrigin`); every other project stays HTTPS-only.
+    const plaintext: CredentialPlaintextGrant =
+      project.environment === 'local-lab' && isLocalLabEnvEnabled() ? 'local_lab' : 'https_only'
     const secretPath = persona.secretPath
     const credentialRequest = (): CredentialAuthRequest => {
       const { email, password } = this.custody.readLoginCredentials(secretPath)
-      return { kind: 'credential', persona, config, email, password, targetOrigin, signal, tenantId, persist }
+      return { kind: 'credential', persona, config, email, password, targetOrigin, plaintext, signal, tenantId, persist }
     }
     switch (adapter.requestKind) {
       case 'browser_session':
@@ -300,8 +310,13 @@ export class PersonaAuthManager extends PersonaAuthManagerBase {
   private authAdapterContext(storage: Store, projectId: string, runId?: string): AuthAdapterContext {
     const host: AuthStrategyHost = {
       authenticateBrowserLogin: r =>
-        this.authenticateBrowserLogin(r.persona, r.config, r.email, r.password, r.targetOrigin, r.signal, r.tenantId, r.persist),
-      authenticateJson: r => this.authenticateJson(r.persona, r.config, r.email, r.password, r.targetOrigin, r.signal, r.tenantId, r.persist, runId),
+        this.authenticateBrowserLogin(
+          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signal, r.tenantId, r.persist,
+        ),
+      authenticateJson: r =>
+        this.authenticateJson(
+          r.persona, r.config, r.email, r.password, r.targetOrigin, r.plaintext, r.signal, r.tenantId, r.persist, runId,
+        ),
       authenticateImported: r => this.authenticateImported(storage, projectId, r),
       authenticateBrowserSession: (r, targetOrigin) => this.authenticateBrowserSession(storage, projectId, r.persona, r.config, targetOrigin, r.signal, r.tenantId, r.runId, r.persist),
     }

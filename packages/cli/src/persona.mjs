@@ -6,7 +6,7 @@ import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
-import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
+import { RpcServerError, resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand, labForCwd } from './runs.mjs'
 import { shellQuote, userKovoCommand } from './user-command.mjs'
 import { CliError, table } from './util.mjs'
@@ -326,17 +326,30 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     const project = personaProject(ctx, flags)
     const conn = connect(ctx, flags)
     const persona = await findPersona(ctx, conn, project, ref)
-    const result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
-      projectId: project.projectId, personaId: persona.id,
-      ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...(path === undefined ? {} : { path }),
-    })
+    const again = `kovo persona test ${persona.handle} --project ${project.projectId}`
+    const readd = [
+      { text: 'Remove the persona, then add it again', command: `kovo persona remove ${persona.handle} --project ${project.projectId}` },
+    ]
+    let result
+    try {
+      result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
+        projectId: project.projectId, personaId: persona.id,
+        ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...(path === undefined ? {} : { path }),
+      })
+    } catch (error) {
+      // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
+      if (!(error instanceof RpcServerError)) throw error
+      const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, hint: error.message }
+      const message = `Persona ${persona.handle} did not sign in: ${error.message} If the secret is wrong or `
+        + 'expired, remove the persona and add it again with a fresh secret.'
+      return emit('error', message, { projectId: project.projectId, persona, check }, readd)
+    }
     const check = {
       outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
       httpStatus: typeof result?.status === 'number' ? result.status : null, hint: result?.authHint ?? null,
     }
     const data = { projectId: project.projectId, persona, check }
     const where = `${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
-    const again = `kovo persona test ${persona.handle} --project ${project.projectId}`
     if (check.outcome === 'ok') {
       return emit('ok', `Persona ${persona.handle} signs in: ${where} differs from a signed-out request.`, data)
     }
@@ -347,11 +360,18 @@ export function cmdPersonaTest(ctx, flags, positionals) {
         { text: `Retry with a page only signed-in users can open: ${again} --verify-path /<path>`, command: null },
       ])
     }
+    if (check.outcome === 'refused') {
+      // A policy refusal: Kovo never sent the secret, so the secret is not the problem.
+      const message = `Kovo refused to send persona ${persona.handle}'s credentials to ${check.origin ?? 'its origin'}; `
+        + `the secret was never sent and is not the problem. ${check.hint ?? ''}`.trimEnd()
+      return emit('error', message, data, [
+        { text: 'Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, '
+          + `then retry: ${again}`, command: null },
+      ])
+    }
     const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.`
       + `${check.hint ? ` ${check.hint}` : ''} If the secret is wrong or expired, remove the persona and add it again `
       + 'with a fresh secret.'
-    return emit('error', message, data, [
-      { text: 'Remove the persona, then add it again', command: `kovo persona remove ${persona.handle} --project ${project.projectId}` },
-    ])
+    return emit('error', message, data, readd)
   })
 }

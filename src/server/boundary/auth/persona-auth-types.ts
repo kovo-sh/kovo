@@ -27,6 +27,8 @@ export type PersonaAuthErrorCode =
   | 'MFA_REQUIRED'
   | 'INVALID_CREDENTIALS'
   | 'UNSUPPORTED_ADAPTER'
+  /** Kovo's credential origin policy refused the destination before any credential left the host. */
+  | 'ORIGIN_REFUSED'
   | 'AUTH_FAILED'
 
 export class PersonaAuthError extends Error {
@@ -137,6 +139,21 @@ export interface ValidatedCredentialTarget {
   url: URL
   addresses: string[]
   exactAllowlisted: boolean
+  /** Exactly allowlisted lab origin under a `local_lab` grant (`isLabCredentialOrigin`): plaintext + lab address. */
+  labOrigin: boolean
+}
+
+/**
+ * Plaintext credential custody of one sign-in: `local_lab` only when the persona's project is `local-lab` on a
+ * lab-enabled server (`KOVO_ALLOW_LOCAL_LAB=1`); even then plaintext reaches only exactly allowlisted lab origins
+ * (`isLabCredentialOrigin`). Every other project is `https_only`.
+ */
+export type CredentialPlaintextGrant = 'https_only' | 'local_lab'
+
+/** Where a credential may be sent: the persona origin allowlist plus the sign-in's plaintext grant. */
+export interface CredentialTargetScope {
+  readonly allowlist: readonly string[]
+  readonly plaintext: CredentialPlaintextGrant
 }
 
 /** Outcome of one coordinated `PersonaSessionPool` refresh request. */
@@ -253,7 +270,7 @@ export interface PersonaAuthStrategyDeps {
   readonly mfaAbortMessage: (email: string) => string
   assertCredentialTarget(
     rawUrl: string,
-    allowlist: readonly string[],
+    scope: CredentialTargetScope,
     label: string,
     options?: { requireResolution?: boolean },
   ): Promise<ValidatedCredentialTarget>
@@ -270,9 +287,10 @@ export interface PersonaAuthStrategyDeps {
     session: MintedPersonaSession,
     persist: boolean,
   ): MintedPersonaSession
+  /** Fresh-DNS connect safety of a form-login browser origin under `policy` (loopback/lab grants per origin). */
   browserHostSafety(
     origin: string,
-    allowlist: readonly string[],
+    policy: AuthOriginPolicy,
   ): Promise<{ safe: boolean; addresses: string[] }>
   createFormLoopbackProxy(params: {
     policy: AuthOriginPolicy

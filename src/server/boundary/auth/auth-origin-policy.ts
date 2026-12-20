@@ -11,6 +11,9 @@
  * - `form_login`: the form/OIDC login browser. Exact allowlisted auth origins, read-only in-scope subresources.
  * - `credential_fetch`: a direct credential request. HTTPS in-scope credential-scope hosts; loopback only when
  *   exactly allowlisted. DNS resolution and pinning stay with the caller (`persona-auth-manager-base.ts`).
+ *
+ * `form_login` / `credential_fetch` resolved with `allowLocalLab` (a local-lab project on a lab-enabled server) also
+ * admit plaintext for exactly allowlisted lab origins ({@link isLabCredentialOrigin}); every other origin stays HTTPS.
  */
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -29,7 +32,10 @@ import {
   isOriginInScope,
 } from './persona-auth-cookies.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
+import {
+  isLocalLabAutoApprovalOrigin,
+  stripBracketsAndZone,
+} from '../../core/ports/floor-and-load.ts'
 import {
   admitBrowserHttpUrl,
   assertAllowedBrowserHost,
@@ -107,6 +113,44 @@ export interface ResolveAuthOriginPolicyParams {
   readonly idpOrigins: readonly string[] | undefined
   readonly scopePolicy: ScopePolicy | undefined
   readonly custodyManifest: ObservedCustodyManifest | undefined
+}
+
+/** The refusal tail for a plaintext credential destination: the HTTPS rule plus its one remediation. */
+const PLAINTEXT_CREDENTIAL_REFUSAL =
+  'must use HTTPS; credentials are never sent over plaintext HTTP. Plaintext sign-in is allowed only on a ' +
+  'local-lab project for a lab origin (localhost, a private IP, or a lab service name such as http://app:3000); ' +
+  'otherwise serve the app over HTTPS.'
+
+/**
+ * Kovo's own local lab: under a `form_login` / `credential_fetch` policy resolved with `allowLocalLab` (the persona's
+ * project is `local-lab` on a lab-enabled server), plaintext credentials and a lab-network address are admitted only
+ * for an exactly allowlisted origin that passes the approval judge's lab-origin predicate
+ * (`isLocalLabAutoApprovalOrigin`: loopback, RFC1918, single-label lab service names). Public names never qualify.
+ */
+export function isLabCredentialOrigin(
+  policy: Pick<AuthOriginPolicy, 'allowLocalLab' | 'isExactAllowlisted'>,
+  origin: string,
+): boolean {
+  return (
+    policy.allowLocalLab &&
+    policy.isExactAllowlisted(origin) &&
+    isLocalLabAutoApprovalOrigin(origin)
+  )
+}
+
+/**
+ * A resolved credential-host address admitted for connect: public always; loopback only for an exactly allowlisted
+ * origin or a lab credential origin; private (RFC1918/ULA) only for a lab credential origin
+ * ({@link isLabCredentialOrigin}). Metadata/link-local and every other special-use range are never admitted.
+ */
+export function isCredentialAddressAdmitted(
+  address: string,
+  grant: { readonly exactAllowlisted: boolean; readonly labOrigin: boolean },
+): boolean {
+  const kind = classifyDetailedAddress(address)
+  if (kind === 'public') return true
+  if (kind === 'loopback') return grant.exactAllowlisted || grant.labOrigin
+  return kind === 'private' && grant.labOrigin
 }
 
 function denylistVerdict(
@@ -454,6 +498,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     ...new Set([...allowlistOrigins(allowlist), loginOrigin, ...(p.idpOrigins ?? [])]),
   ].filter(origin => origin === loginOrigin || isOriginInScope(origin, allowlist))
   const exact = new Set<string>([...authOrigins, loginOrigin])
+  const lab = { allowLocalLab: p.allowLocalLab, isExactAllowlisted: (o: string) => exact.has(o) }
   const subresourceScope = Object.freeze([...allowlist, loginOrigin])
   const loopbackHosts = new Set<string>()
   const ports = new Set<number>([443])
@@ -474,7 +519,10 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
       }
       return { allowed: false, reason: `Form-login proxy denied CONNECT origin "${origin}".` }
     }
-    if (url.protocol === 'http:' && !exactAllowed) {
+    // Plaintext only to an exact loopback origin or an exact local-lab origin (never a public `http:` name).
+    const plaintextAllowed =
+      exactAllowed && (isLoopbackLiteral(url.hostname) || isLabCredentialOrigin(lab, origin))
+    if (url.protocol === 'http:' && !plaintextAllowed) {
       return {
         allowed: false,
         reason: `Form-login proxy denied non-allowlisted HTTP origin "${origin}".`,
@@ -491,7 +539,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     idpOrigins: new Set(
       authOrigins.filter(origin => !allowlistOrigins(allowlist).includes(origin)),
     ),
-    allowLocalLab: false,
+    allowLocalLab: p.allowLocalLab,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, false, label),
@@ -519,6 +567,7 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
 function credentialFetchPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
   const { allowlist } = p
   const exactAllowlisted = (origin: string) => isExactAllowlistedOrigin(origin, allowlist)
+  const lab = { allowLocalLab: p.allowLocalLab, isExactAllowlisted: exactAllowlisted }
   const evaluateEgress = ({ url }: AuthEgressRequest): EgressVerdict => {
     if (url.protocol !== 'https:' && url.protocol !== 'http:')
       return { allowed: false, reason: 'must use HTTPS.' }
@@ -531,17 +580,16 @@ function credentialFetchPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
       }
     }
     const loopback = isLoopbackLiteral(url.hostname)
-    if (url.protocol === 'http:' && !loopback) {
-      return {
-        allowed: false,
-        reason: 'must use HTTPS; credentials are never sent over plaintext HTTP.',
-      }
+    const labOrigin = isLabCredentialOrigin(lab, url.origin)
+    if (url.protocol === 'http:' && !loopback && !labOrigin) {
+      return { allowed: false, reason: PLAINTEXT_CREDENTIAL_REFUSAL }
     }
     if (loopback && !exactAllowlisted(url.origin)) {
       return { allowed: false, reason: 'points at loopback without an explicit allowlist entry.' }
     }
-    // A shared platform/private suffix (or a bare single label) is not a security boundary.
-    if (!loopback && !isCredentialScopeHost(url.hostname)) {
+    // A shared platform/private suffix (or a bare single label) is not a security boundary; an exact lab service
+    // name is (it only resolves on the isolated lab network).
+    if (!loopback && !labOrigin && !isCredentialScopeHost(url.hostname)) {
       return {
         allowed: false,
         reason:
@@ -557,7 +605,7 @@ function credentialFetchPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     targetOrigins: Object.freeze([...allowlist]),
     personaOrigins: origins,
     idpOrigins: new Set<string>(),
-    allowLocalLab: false,
+    allowLocalLab: p.allowLocalLab,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, false, label),
@@ -664,11 +712,16 @@ export async function createAuthLoopbackProxy(
         const host = URL.canParse(origin) ? normalizeHostname(new URL(origin).hostname) : ''
         return host && isLoopbackLiteral(host) ? [host] : []
       })
+      const labOrigins = new Set(
+        [...policy.personaOrigins].filter(origin => isLabCredentialOrigin(cell.current, origin)),
+      )
       return await opts.egress.createLoopbackProxy({
         ...shared,
         // No `allowHttp` override: the gateway admits plaintext only for the exact allowlisted loopback hosts
-        // (the JSON-login loopback grant); every non-loopback `http:` origin stays `scheme_blocked`.
-        allowLocalLab: false,
+        // (the JSON-login loopback grant) and, on a local-lab project, the exact lab origins the policy's
+        // `evaluateEgress` admits; every other `http:` origin stays refused.
+        allowLocalLab: labOrigins.size > 0,
+        allowLocalLabOrigin: origin => labOrigins.has(origin),
         ...(loopbackHosts.length > 0
           ? { allowedLoopbackOnlyHosts: [...new Set(loopbackHosts)] }
           : {}),

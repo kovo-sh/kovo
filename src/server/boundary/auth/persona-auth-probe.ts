@@ -7,7 +7,12 @@ import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome } from '../../../domain.ts'
 import type { RequestBroker } from '../transport/broker.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
-import { describeLoginAdapter, detectSessionExpiry, PersonaAuthManager } from './persona-auth.ts'
+import {
+  describeLoginAdapter,
+  detectSessionExpiry,
+  PersonaAuthError,
+  PersonaAuthManager,
+} from './persona-auth.ts'
 import {
   calibrationForRequest,
   normalizeVerifyPath,
@@ -97,6 +102,18 @@ export async function testPersonaAuth(
         if (ks.isActive(tenantId)) ks.assertAllowed(tenantId)
         const safeSecrets = personaSecrets(resolved)
         const scrub = (message: string) => redact(message, safeSecrets)
+        // An origin-policy refusal is a typed verdict (the secret never left the host), not a sign-in failure.
+        if (err instanceof PersonaAuthError && err.code === 'ORIGIN_REFUSED') {
+          return {
+            ok: false,
+            outcome: 'refused',
+            origin,
+            path: initialPath,
+            status: 0,
+            durationMs: 0,
+            authHint: scrub(err.message),
+          }
+        }
         // Liveness refusals keep their typed code/verdict and carry an actionable, secret-free message.
         throw personaSignInFailureError(err, scrub)
       }

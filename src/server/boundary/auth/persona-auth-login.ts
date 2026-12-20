@@ -10,6 +10,7 @@ import { createHmac } from 'node:crypto'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
+  CredentialPlaintextGrant,
   PersonaAuthStrategyDeps,
   PlaywrightFormBrowserLike,
   PlaywrightFormContext,
@@ -90,6 +91,7 @@ export async function browserLoginStrategy(
   email: string,
   password: string,
   targetOrigin: string,
+  plaintext: CredentialPlaintextGrant,
   signal?: AbortSignal,
   tenantId?: string | null,
   persist = true,
@@ -109,7 +111,7 @@ export async function browserLoginStrategy(
   const loginUrl = config.loginUrl || `${targetOrigin}/login`
   const loginTarget = await deps.assertCredentialTarget(
     loginUrl,
-    persona.originAllowlist,
+    { allowlist: persona.originAllowlist, plaintext },
     'Browser login URL',
     { requireResolution: false },
   )
@@ -119,7 +121,7 @@ export async function browserLoginStrategy(
     profile: 'form_login',
     targetUrl: loginTarget.url,
     allowlist: persona.originAllowlist,
-    allowLocalLab: false,
+    allowLocalLab: plaintext === 'local_lab',
     idpOrigins: Array.isArray(ext.authOrigins) ? ext.authOrigins : [],
     scopePolicy: undefined,
     custodyManifest: undefined,
@@ -144,7 +146,7 @@ export async function browserLoginStrategy(
         }
       }),
     ],
-    policy.personaOrigins,
+    policy,
   )
 
   let browser: PlaywrightFormBrowserLike | undefined

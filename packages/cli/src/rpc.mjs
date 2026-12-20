@@ -254,6 +254,18 @@ export class RpcError extends CliError {
   }
 }
 
+/**
+ * The server function ran and threw (never a transport or gate failure): the message is the server's sanitized
+ * words alone, so a command that owns the user-facing verdict (e.g. `persona test`) can report it as its result.
+ */
+export class RpcServerError extends CliError {
+  /** @param {string} message @param {string | undefined} hint */
+  constructor(message, hint) {
+    super(message, { hint })
+    this.name = 'RpcServerError'
+  }
+}
+
 /** Call a Kovo server function by name and return its decoded `result`. */
 export async function rpcCall(ctx, conn, name, data) {
   const cookie = ownerCookie(ctx, conn)
@@ -327,7 +339,7 @@ function serverError(raw) {
   const text = String(raw ?? '')
   const code = SERVER_CODE_PREFIX.exec(text)?.[0].slice(0, -2) ?? null
   const message = sanitizeMessage(code === null ? text : text.slice(code.length + 2)) || sanitizeMessage(text)
-  return new CliError(message, { hint: code === 'MODEL_REQUIRED' ? SKIPPABLE_STEPS.model_key : undefined })
+  return new RpcServerError(message, code === 'MODEL_REQUIRED' ? SKIPPABLE_STEPS.model_key : undefined)
 }
 
 // --- Findings Web-RPC helpers (used by `kovo mcp`) ------------------------------------------------
