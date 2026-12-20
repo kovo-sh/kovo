@@ -14,6 +14,7 @@ import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { protocolOperationsAgree } from './protocol-operation-agree.ts'
 import { normalizeHttpOrigin } from '../support/host-exchange-witness.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
+import type { RecordedRequest } from '../ir/transcript-entry.ts'
 
 /**
  * Codec sentinel opIds that name no observed operation: over-budget / ambiguous GraphQL documents, unidentified
@@ -34,14 +35,7 @@ const OPAQUE_OPERATION_MARKERS: readonly string[] = [
 const isOpaqueOperation = (opId: string): boolean =>
   opId === OVERSIZED_OP_ID || OPAQUE_OPERATION_MARKERS.some(marker => opId.includes(marker))
 
-/** Host-recorded request fields under the fact-graph / oracle exchange naming (absent headers or body = none sent). */
-export interface RecordedRequest {
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly requestHeaders?: Readonly<Record<string, string>> | null | undefined
-  readonly requestBody?: unknown
-}
+export type { RecordedRequest }
 
 /** A recorded request on the wire: what the codec decodes (`codecBody`) and the wire text the repeat checks read. */
 interface WireRequest {
@@ -206,6 +200,13 @@ export function operationsAgree(a: DecodedRequest, b: DecodedRequest): boolean {
     a.operationKey === b.operationKey &&
     originOf(a.key.origin) === originOf(b.key.origin)
   )
+}
+
+/** A cited host-recorded request names the claim's observed operation ({@link isObservedOperation}, {@link operationsAgree}). */
+export function bindOperationPair(citation: RecordedRequest, claim: RecordedRequest): boolean {
+  const c = requestOperation(claim),
+    d = requestOperation(citation)
+  return isObservedOperation(c) && isObservedOperation(d) && operationsAgree(c, d)
 }
 
 /** Two transcript entries name one observed operation ({@link isObservedOperation} and {@link operationsAgree}). */

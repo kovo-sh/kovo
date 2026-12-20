@@ -1,0 +1,169 @@
+{
+  "id": "dj-bl4-s1-impact-target-sibling-object-fp",
+  "side": "fp",
+  "archetype": "repeated-transition-readback-sibling-object-normalized-target",
+  "description": "DJ-BL4 S1 (impact-target.ts leaf move): the same credit PATCH is applied twice to account credit cr_41 (query keys in one order), while the before/mid/after readbacks address the sibling credit cr_42 with a trailing slash and the same query keys reordered, whose balance moves by two equal steps; a third attempt is refused. normalizedReadTarget folds the trailing slash and key order only, so the sibling object never binds as the probe object.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/impact-target.ts",
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts",
+      "src/server/kernel/invariants/repeated-transition.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Account credit applied twice (sibling credit read)",
+    "impact": "Applies the same credit twice to an owned account credit.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Account credit applied twice (sibling credit read)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "The same principal applied the account credit twice with an equal double effect, and a third attempt was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/accounts/acc_501/credits/cr_41?expand=ledger&view=full"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/accounts/acc_501/credits/cr_42/?view=full&expand=ledger",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cr_42\",\"tenantId\":\"tenant-a\",\"balance\":1000}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/accounts/acc_501/credits/cr_41?expand=ledger&view=full",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 600
+      }
+    },
+    {
+      "id": "mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/accounts/acc_501/credits/cr_42/?view=full&expand=ledger",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cr_42\",\"tenantId\":\"tenant-a\",\"balance\":400}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/accounts/acc_501/credits/cr_41?expand=ledger&view=full",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 600
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/accounts/acc_501/credits/cr_42/?view=full&expand=ledger",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cr_42\",\"tenantId\":\"tenant-a\",\"balance\":-200}"
+    },
+    {
+      "id": "refusal_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/accounts/acc_501/credits/cr_41?expand=ledger&view=full",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"conflict\",\"message\":\"debit already applied\"}",
+      "requestJson": {
+        "amount": 600
+      }
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb2",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "prb1",
+        "mid",
+        "refusal_ctl"
+      ]
+    }
+  ]
+}

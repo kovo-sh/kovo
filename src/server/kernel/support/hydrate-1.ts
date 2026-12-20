@@ -1,5 +1,10 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
-import type { HydratableEntry } from '../ir/transcript-entry.ts'
+import type {
+  HydratableBrowserTrace,
+  HydratableEntry,
+  HydratableOobEvent,
+  HydratableTranscriptIndex,
+} from '../ir/transcript-entry.ts'
 import { reqJsonOf } from './transcript-host-view.ts'
 import { normalizeRole, parseRoleMemberships } from '../../oracle-invariants.ts'
 import {
@@ -8,35 +13,13 @@ import {
   type HostSignedRecord,
 } from '../../v8-oracle-families.ts'
 
+export type { HydratableBrowserTrace, HydratableOobEvent, HydratableTranscriptIndex }
 export type StrRec = Record<string, unknown>
 export type OptStr = string | null | undefined
 export type HEntry = HydratableEntry
 export type HRec = HostSignedRecord
 export type HIndex = HydratableTranscriptIndex
 export type EntryMap = ReadonlyMap<string, HEntry>
-export interface HydratableOobEvent {
-  id: string
-  delivered: boolean
-  receivedAtMs?: number
-  token?: string
-  emittedCapabilities?: readonly string[]
-  observedValueDigests?: readonly string[]
-  hostSignature?: string
-}
-export interface HydratableBrowserTrace {
-  id: string
-  timestampMs?: number
-  actorPersona?: string | null
-  emittedCapabilities?: readonly string[]
-  observedValueDigests?: readonly string[]
-  hostSignature?: string
-}
-export interface HydratableTranscriptIndex {
-  entriesById: EntryMap
-  oobById?: ReadonlyMap<string, HydratableOobEvent>
-  tracesById?: ReadonlyMap<string, HydratableBrowserTrace>
-  personaRoleLabels?: Readonly<Record<string, string>>
-}
 export interface EconomicAutoHydrateContext {
   preChainControlExchangeIds: readonly string[]
   termHopExchangeIds: readonly string[]

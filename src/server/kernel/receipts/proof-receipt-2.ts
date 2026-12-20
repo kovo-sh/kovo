@@ -25,6 +25,7 @@ import {
   type HostMintedRedirectCanary,
   HostMintedOracle,
 } from './proof-receipt-1.ts'
+import type { ReceiptTranscriptEntry as ReceiptTranscriptEntryCore } from '../ir/proof-receipt-types.ts'
 
 /** R2-H-11/SL2-02: HMAC over EVERY verdict-bearing OOB callback field (ids, timing, stage, K4 tier). */
 export function signOobCallback(
@@ -89,9 +90,7 @@ export function verifyOobCallbackSignature(event: ReceiptOobEvent, signingKey: s
 }
 
 /** One host-recorded exchange, already mapped onto the shared impact model. */
-export interface ReceiptTranscriptEntry {
-  exchangeId: string
-  step: ImpactStep
+export interface ReceiptTranscriptEntry extends ReceiptTranscriptEntryCore {
   /** Wall-clock duration of the exchange (timing-differential receipts). */
   durationMs?: number
   /** Host-recorded operation type (`http`, `http2`, `race`, `oob`, `browser`). */
@@ -102,8 +101,6 @@ export interface ReceiptTranscriptEntry {
   startedAt?: number
   /** Host-recorded request end timestamp (epoch ms). */
   endedAt?: number
-  /** Host-recorded target origin of this exchange. */
-  origin?: string
   /** Host-recorded primary sealed capability consumed by this exchange (if any). */
   consumedCapabilityId?: string | null
   /** Host-recorded sealed capabilities consumed by this exchange (if any). */

@@ -55,6 +55,47 @@ export interface HydratableEntry {
   }
 }
 
+/** One durable OOB delivery a transcript index hydrates. */
+export interface HydratableOobEvent {
+  id: string
+  delivered: boolean
+  receivedAtMs?: number
+  token?: string
+  emittedCapabilities?: readonly string[]
+  observedValueDigests?: readonly string[]
+  hostSignature?: string
+}
+/** One host-recorded browser trace a transcript index hydrates. */
+export interface HydratableBrowserTrace {
+  id: string
+  timestampMs?: number
+  actorPersona?: string | null
+  emittedCapabilities?: readonly string[]
+  observedValueDigests?: readonly string[]
+  hostSignature?: string
+}
+/** The recorded transcript, OOB deliveries and browser traces an oracle hydrates by id. */
+export interface HydratableTranscriptIndex {
+  entriesById: ReadonlyMap<string, HydratableEntry>
+  oobById?: ReadonlyMap<string, HydratableOobEvent>
+  tracesById?: ReadonlyMap<string, HydratableBrowserTrace>
+  personaRoleLabels?: Readonly<Record<string, string>>
+}
+
+/** Host-recorded request fields under the fact-graph / oracle exchange naming (absent headers or body = none sent). */
+export interface RecordedRequest {
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly requestHeaders?: Readonly<Record<string, string>> | null | undefined
+  readonly requestBody?: unknown
+}
+
+/** The request headers of a host transcript entry (the minimal structural view a header-agreement check reads). */
+export interface HostTranscriptEntryLike {
+  readonly step: { readonly requestHeaders?: Readonly<Record<string, string>> | null }
+}
+
 /** Signed host exchange fields added to the receipt entry. */
 export type HostTranscriptEntry<ReceiptEntry, CryptoAttestation> = ReceiptEntry &
   Pick<

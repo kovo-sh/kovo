@@ -1,9 +1,43 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
 import { isReadMethod, routeFamily } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
-import { isHttp2xx } from '../fact-graph/index.ts'
 import { SENSITIVE_DATA_KEY_RE, SESSION_TOK_RE } from './effect-typing.ts'
 import { evaluateOriginParity, type OriginBearing } from '../support/v8-family-evidence.ts'
+import {
+  B_ERR,
+  B_FALSE,
+  B_TRUE,
+  hasOwnSafe,
+  isErrorOrDeniedBatchObj,
+  isObj,
+  isOk,
+  normKey,
+  normStr,
+  ownEntries,
+  ownVal,
+  parseJsonOrBody,
+  PROTO_KEY_RE,
+  splitPq,
+  stepPq,
+  tryDecodeSeg,
+  uwords,
+} from '../support/hydrated-entry-primitives.ts'
+
+export {
+  hasOwnSafe,
+  isErrorOrDeniedBatchObj,
+  isObj,
+  isOk,
+  normKey,
+  normStr,
+  ownEntries,
+  ownVal,
+  parseJsonOrBody,
+  PROTO_KEY_RE,
+  splitPq,
+  stepPq,
+  tryDecodeSeg,
+} from '../support/hydrated-entry-primitives.ts'
 
 export type V8OracleFamily =
   | 'dual_tenant_abac'
@@ -66,8 +100,6 @@ export interface WithVerifier {
   verifySignature?: SignatureVerifier
 }
 export const words = (s: string): ReadonlySet<string> => new Set(s.split(' '))
-const uwords = (s: string): ReadonlySet<string> =>
-  new Set(s.split(' ').flatMap(w => (w.includes('_') ? [w, w.replaceAll('_', '')] : [w])))
 export const hwords = (s: string): ReadonlySet<string> =>
   new Set(s.split(' ').flatMap(w => (w.includes('_') ? [w, w.replaceAll('_', '-')] : [w])))
 export const rmap = (s: string): StrMap =>
@@ -77,27 +109,14 @@ export const rmap = (s: string): StrMap =>
       .filter(Boolean)
       .map(p => p.split(':') as [string, string]),
   )
-export const PROTO_KEY_RE = /^(?:__proto__|constructor|prototype)$/
-export const normStr = (v: string | null | undefined): string =>
-  typeof v === 'string' ? v.trim() : ''
-export const normKey = (v: string | null | undefined): string => normStr(v).toLowerCase()
 export const normRoute = (r: string | null | undefined): string =>
   (normStr(r).split('?')[0] ?? '').replace(/\/+$/, '').toLowerCase()
-export const isOk = isHttp2xx
 export const isRedirect = (s: number | null | undefined): boolean =>
   s === 301 || s === 302 || s === 303 || s === 307 || s === 308
 export const isReadVerb = (m: string | null | undefined): boolean => isReadMethod(normStr(m))
 export const allPos = (...vs: number[]): boolean => vs.every(v => Number.isFinite(v) && v >= 0)
 export const round6 = (n: number): number => Number(n.toFixed(6))
 export const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-export const isObj = (v: unknown): v is Record<string, unknown> =>
-  Boolean(v && typeof v === 'object' && !Array.isArray(v))
-export const hasOwnSafe = (obj: object, k: string): boolean =>
-  !PROTO_KEY_RE.test(k) && Object.hasOwn(obj, k)
-export const ownEntries = (v: unknown): [string, unknown][] =>
-  isObj(v) ? Object.entries(v).filter(([k]) => !PROTO_KEY_RE.test(k)) : []
-export const ownVal = (obj: Record<string, unknown>, k: string): unknown =>
-  hasOwnSafe(obj, k) ? obj[k] : undefined
 export const ownStr = (m: StrMap | undefined, k: string | null | undefined): string | undefined =>
   m && k && hasOwnSafe(m, k) && typeof m[k] === 'string' ? m[k] : undefined
 export const mapReason = (m: StrMap, k: string): string => (hasOwnSafe(m, k) ? m[k]! : k)
@@ -110,18 +129,6 @@ export const actorUnbound = (a: HRec, b: HRec): boolean => {
 }
 export const routeMismatch = (a: HRec, b: HRec): boolean =>
   diffBoth(normRoute(a.route), normRoute(b.route))
-export const tryDecodeSeg = (s: string): string => {
-  if (!s.includes('%')) return s
-  try {
-    return decodeURIComponent(s)
-  } catch {
-    return s
-  }
-}
-export const splitPq = (raw: string | null | undefined): [string, string] => {
-  const [p = '', q = ''] = (raw ?? '').split('#', 1)[0]!.split('?', 2)
-  return [p, q]
-}
 
 const hasProtoKey = (o: Record<string, unknown>): boolean =>
   Object.keys(o).some(k => PROTO_KEY_RE.test(k))
@@ -138,7 +145,6 @@ export const lbls = (control: string, variant: string, readback?: string, prime?
   ...(prime ? { prime } : {}),
 })
 export const stepRt = (e: HEntry): string => e.step.route ?? e.step.pathAndQuery ?? ''
-export const stepPq = (e: HEntry): string => e.step.pathAndQuery ?? e.step.route ?? ''
 export const entryFam = (e: HEntry): string => routeFamily(stepRt(e))
 export function findInJson<R>(
   node: unknown,
@@ -185,14 +191,6 @@ const TEXT_TENANT_PAIR_RE =
   /^\s*["']?([A-Za-z][\w-]{1,40})["']?\s*[,:=\t]\s*["']?([\w.@-]{2,64})["']?\s*$/
 const TEXT_TENANT_NOISE_RE =
   /^(?:tenant(?:_?id)?|org(?:_?id)?|organization|workspace|unknown|none|null|n\/a|na|true|false)$/
-const B_FALSE =
-  'ok success allowed is_allowed authorized is_authorized permitted is_permitted granted is_granted has_access'
-const B_TRUE =
-  'denied is_denied access_denied forbidden is_forbidden unauthorized is_unauthorized rejected is_rejected failed is_failed'
-const B_ERR = 'error err error_code err_code error_message err_msg'
-const BATCH_FALSE_KEYS = uwords(B_FALSE),
-  BATCH_TRUE_KEYS = uwords(B_TRUE),
-  BATCH_ERR_KEYS = uwords(B_ERR)
 export const BATCH_DENIAL_KEYS = uwords(
   `${B_ERR} errors ${B_TRUE} unauthorised refused failures blocked disallowed skipped missing not_found ` +
     'inaccessible unaccessible invalid requested_id requested_ids input_id input_ids',
@@ -200,11 +198,6 @@ export const BATCH_DENIAL_KEYS = uwords(
 const BATCH_NON_DATA_KEYS = uwords(
   `${B_FALSE} id record_id item_id entity_id object_id secret_id resource_id message detail details ` +
     'reason code status status_code status_text http_status found exists index idx',
-)
-const BATCH_ST_NUM_KEYS = uwords('status status_code http_status code error_code')
-const BATCH_ST_STR_KEYS = uwords('status state result outcome reason code error_code http_status')
-const BATCH_DENIED_VALS = uwords(
-  'denied forbidden unauthorized unauthorised rejected refused failed error not_found blocked disallowed skipped',
 )
 // Identifier-shaped keys only (tested on the raw and lower-cased key): an exact identity key, a snake `_id` suffix,
 // or a camel `Id` suffix. Never a bare `id` tail (`paid`, `valid`, `void`).
@@ -295,33 +288,6 @@ export function isStatusLogTuple(obj: Record<string, unknown>): boolean {
   return f === 7 && prose <= 1
 }
 
-export const parseJsonOrBody = (json: unknown, body?: string): unknown => {
-  if (json !== undefined) return json
-  if (typeof body === 'string' && /^[\[{]/.test(body.trim())) {
-    try {
-      return JSON.parse(body)
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
-}
-export function isErrorOrDeniedBatchObj(obj: Record<string, unknown>): boolean {
-  const errs = ownVal(obj, 'errors')
-  if (Array.isArray(errs) && errs.length > 0) return true
-  for (const [k, v] of ownEntries(obj)) {
-    const lk = k.trim().toLowerCase()
-    if ((BATCH_FALSE_KEYS.has(lk) && v === false) || (BATCH_TRUE_KEYS.has(lk) && v === true))
-      return true
-    if (BATCH_ERR_KEYS.has(lk) && (v === true || (v !== null && typeof v === 'object'))) return true
-    if (BATCH_ERR_KEYS.has(lk) && typeof v === 'string' && v.trim().length > 0) return true
-    if (typeof v === 'number' && v >= 400 && v <= 599 && BATCH_ST_NUM_KEYS.has(lk)) return true
-    if (typeof v === 'string' && BATCH_ST_STR_KEYS.has(lk)) {
-      if (BATCH_DENIED_VALS.has(v.trim().toLowerCase())) return true
-    }
-  }
-  return false
-}
 const isBatchDataKey = (k: string): boolean => {
   const lk = k.trim().toLowerCase()
   return !BATCH_DENIAL_KEYS.has(lk) && !BATCH_NON_DATA_KEYS.has(lk)

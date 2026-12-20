@@ -8,9 +8,9 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
+import type { HostTranscriptEntryLike } from '../ir/transcript-entry.ts'
 
 /**
  * Two decoded requests name one protocol operation: a structured transport (GraphQL / tRPC / JSON-RPC / ...) on either
@@ -20,8 +20,8 @@ import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 export const protocolOperationsAgree = (
   aReq: DecodedRequest,
   bReq: DecodedRequest,
-  aEntry?: HostTranscriptEntry,
-  bEntry?: HostTranscriptEntry,
+  aEntry?: HostTranscriptEntryLike,
+  bEntry?: HostTranscriptEntryLike,
 ): boolean =>
   !(
     aEntry &&

@@ -79,9 +79,9 @@
     "description": "Shrink-only per-file ratchet of sorted raw URL search-param pairs (rule 10 sorted-query-pairs, QA d3b9c4fcf): sorting raw pairs folds a repeated key into one identity. Build identity keys from parseDecodedQueryPlane (src/server/core/http/decoded-param-plane.ts) and prune with --write-pending.",
     "pending": {
       "src/server/kernel/invariants/crypto-forgery.ts": 1,
-      "src/server/kernel/invariants/impact-step-binding.ts": 1,
       "src/server/kernel/invariants/victim-setup-idor.ts": 2,
       "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
+      "src/server/kernel/support/impact-target.ts": 1,
       "src/server/kernel/support/rbac-wire-soft-denial.ts": 1,
       "src/server/v8-oracle-families.ts": 1
     }
