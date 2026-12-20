@@ -7,7 +7,8 @@
  * `basePinnedGraderCmd` renders one bash program, run with cwd = a git checkout of the candidate (a local scratch /
  * merged worktree, or a pool node's checkout: both share the object store holding `base`):
  *  1. `git archive` the base's `scripts` / `src` / `tests/fixtures` / `package.json` (each path the base has) into a fresh temp dir
- *     OUTSIDE the checkout (`$KOVO_TMPDIR`, else `$TMPDIR`, else /tmp);
+ *     OUTSIDE the checkout (`$KOVO_TMPDIR`, else `$TMPDIR`, else /tmp), symlinks resolved (`pwd -P`) so the entry's
+ *     argv[1] equals its realpath'd import.meta.url;
  *  2. copy each `subject` path from the candidate's working tree over it (the system under test, e.g. `src` for a
  *     replay of the candidate's kernel; none for a checker that reads the candidate through an argument);
  *  3. link the checkout's installed `node_modules` (never copied) and run `node <tmp>/<entry> <args>` with cwd = the
@@ -73,6 +74,9 @@ export function basePinnedGraderCmd(g: BasePinnedGrader): string {
     'G=$(mktemp -d "${KOVO_TMPDIR:-${TMPDIR:-/tmp}}/kovo-pinned-grader.XXXXXX") || fault mktemp',
     'CHILD=',
     'trap \'rm -rf "$G"\' EXIT',
+    // Resolve symlinks in the temp path (e.g. a symlinked $KOVO_TMPDIR): Node realpaths the entry module's
+    // import.meta.url, so a grader whose isMain compares it to an unresolved argv[1] would skip main() and exit 0.
+    'G=$(cd "$G" && pwd -P) || fault "resolve temp dir"',
     // SIGTERM (the caller's spawn timeout): kill the grader's own children first (a grader blocked in a sync child
     // cannot run a signal handler), then the grader, so no stuck child outlives the gate.
     'trap \'[ -n "$CHILD" ] && { pkill -KILL -P "$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null; }; exit 143\' TERM',
