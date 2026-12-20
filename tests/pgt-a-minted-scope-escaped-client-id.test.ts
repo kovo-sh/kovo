@@ -37,7 +37,9 @@ function ex(s: Spec): TenancyCanaryExchange {
     path: s.path,
     requestHeaders: {
       ...(s.actor ? { cookie: `sessionid=${s.actor.persona}` } : {}),
-      ...(s.body !== undefined ? { 'content-type': s.type ?? 'application/x-www-form-urlencoded' } : {}),
+      ...(s.body !== undefined
+        ? { 'content-type': s.type ?? 'application/x-www-form-urlencoded' }
+        : {}),
     },
     ...(s.body !== undefined ? { requestBody: s.body } : {}),
     status: s.status ?? 200,
@@ -63,7 +65,14 @@ const own = (id: string, seq: number, path: string): Spec => ({
   fp: 'fp-b1',
 })
 /** A canary-free PRG scope create by `actor` sending `body` (as `type`), redirected to `loc`. */
-const scope = (id: string, seq: number, actor: Actor, loc: string, body: string, type?: string): Spec => ({
+const scope = (
+  id: string,
+  seq: number,
+  actor: Actor,
+  loc: string,
+  body: string,
+  type?: string,
+): Spec => ({
   id,
   seq,
   actor,
@@ -89,7 +98,13 @@ function verdict(ownerScope: Spec, proberScope: Spec): string {
     headers: { location: '/projects/77/items/4', 'set-cookie': 'sessionid=r1; HttpOnly' },
     fp: 'fp-b0',
   })
-  const probe = ex({ id: 'prb', seq: 30, actor: PROBER, path: '/projects/55/items/4', html: page(CANARY) })
+  const probe = ex({
+    id: 'prb',
+    seq: 30,
+    actor: PROBER,
+    path: '/projects/55/items/4',
+    html: page(CANARY),
+  })
   const anon = ex({
     id: 'anon',
     seq: 40,
