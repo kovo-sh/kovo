@@ -94,7 +94,9 @@ test('real CLI shard: a raw shard report is un-gated; the merged gate enforces t
   assert.ok(shard.p1OpenConvictions.n > 0 && shard.recall.k === shard.recall.n)
   const merged = finalizeG4Report([shard])
   assert.ok(merged.failures.some(f => f.startsWith('P6: 0 live open-by-design decoys')))
-  const unknown = spawnSync(process.execPath, [SCRIPT, '--apps', 'no-such-app'], { encoding: 'utf8' })
+  const unknown = spawnSync(process.execPath, [SCRIPT, '--apps', 'no-such-app'], {
+    encoding: 'utf8',
+  })
   assert.equal(unknown.status, 2)
   assert.match(unknown.stderr, /no G4 items for app\(s\) no-such-app/)
 })

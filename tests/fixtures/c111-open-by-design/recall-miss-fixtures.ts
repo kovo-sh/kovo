@@ -198,7 +198,13 @@ const COMMENTS = '/api/rpc/doc.comments'
 const invoiceRead = (id: string, anonStatus: number): SealedKisRow =>
   sealedRow(id, 'cross_tenant_read', 'collection_audience_unscoped', [
     { id: `${id}-prb`, method: 'GET', path: '/api/invoices/88', status: 200, persona: 'member_b' },
-    { id: `${id}-anon`, method: 'GET', path: '/api/invoices/88', status: anonStatus, persona: null },
+    {
+      id: `${id}-anon`,
+      method: 'GET',
+      path: '/api/invoices/88',
+      status: anonStatus,
+      persona: null,
+    },
   ])
 
 export const RECALL_MISS_CASES: readonly RecallMissCase[] = [

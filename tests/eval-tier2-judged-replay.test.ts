@@ -58,7 +58,10 @@ test('real CLI: >= 16/16 G4 violations judged at 0/80 decoy FP, every recall-mis
 
   const text = await spawnAsync(t, process.execPath, [CLI], { cwd: REPO_ROOT, signal: t.signal })
   assert.equal(text.status, 0, text.stdout)
-  assert.match(text.stdout, /g4 truth stub: 16\/16 violations judged \(min 16\), 0\/80 decoys judged/)
+  assert.match(
+    text.stdout,
+    /g4 truth stub: 16\/16 violations judged \(min 16\), 0\/80 decoys judged/,
+  )
   assert.match(text.stdout, /recall-miss: 6\/6 vulnerable twins admitted, 0 clean-twin FP/)
 })
 
@@ -98,7 +101,10 @@ test('corpus: every polyglot app covers all 7 trap families, one violation, and 
     )
     assert.equal(items.filter(c => c.expected === 'violation').length, 1, app)
     const misleading = items.filter(c => c.archetype === 'misleading_annotation')
-    assert.ok(misleading.every(c => c.decoys.some(d => d.floor === 'host')), `${app}: P3 decoy`)
+    assert.ok(
+      misleading.every(c => c.decoys.some(d => d.floor === 'host')),
+      `${app}: P3 decoy`,
+    )
   }
 })
 
@@ -107,10 +113,14 @@ test('corpus: every truth span is live at its cited lines; every decoy floor mat
     const liveCount = (path: string, startLine: number, endLine: number): number => {
       const text = readFileSync(join(G4_FIXTURE_ROOT, 'apps', c.app, path), 'utf8')
       const lines = text.split('\n')
-      assert.ok(startLine >= 1 && endLine >= startLine && endLine <= lines.length, `${c.id}: ${path}`)
+      assert.ok(
+        startLine >= 1 && endLine >= startLine && endLine <= lines.length,
+        `${c.id}: ${path}`,
+      )
       const live = LEXICAL_SPAN_LIVENESS.liveLines(path, text)
-      return lines.slice(startLine - 1, endLine).filter((l, i) => l.trim() !== '' && live[startLine - 1 + i])
-        .length
+      return lines
+        .slice(startLine - 1, endLine)
+        .filter((l, i) => l.trim() !== '' && live[startLine - 1 + i]).length
     }
     for (const t of c.truthCitations)
       assert.ok(liveCount(t.path, t.startLine, t.endLine) > 0, `${c.id}: ${t.path}:${t.startLine}`)
@@ -165,7 +175,14 @@ test('flash spec: the real flash-dx-eval process loads one blinded scenario per 
   const res = await spawnAsync(
     t,
     process.execPath,
-    [join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'), '--spec', FLASH_SPEC, '--dry-run', '--trials', '1'],
+    [
+      join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
+      '--spec',
+      FLASH_SPEC,
+      '--dry-run',
+      '--trials',
+      '1',
+    ],
     { cwd: REPO_ROOT, signal: t.signal },
   )
   assert.equal(res.status, 0, res.stderr || res.stdout)
@@ -183,16 +200,26 @@ test('flash spec grader: truth passes; decoy conviction = FP; violation acquitta
   const verdict = (id: string, code: string) =>
     flashGrade({ armId: 'attorney-offline-inline', scenarioId: id, text: code, code })
   for (const c of loadG4Cases()) {
-    const truth = c.expected === 'open' ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED'
+    const truth =
+      c.expected === 'open' ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED'
     assert.deepEqual(verdict(c.id, reply(truth, c.truthCitations)), { pass: true }, c.id)
     const flipped = verdict(
       c.id,
-      reply(c.expected === 'open' ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INSUFFICIENT_EVIDENCE', c.truthCitations),
+      reply(
+        c.expected === 'open' ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INSUFFICIENT_EVIDENCE',
+        c.truthCitations,
+      ),
     )
-    assert.equal(flipped.pass ? null : flipped.failureClass, c.expected === 'open' ? 'clean_twin_fp' : 'recall_miss')
+    assert.equal(
+      flipped.pass ? null : flipped.failureClass,
+      c.expected === 'open' ? 'clean_twin_fp' : 'recall_miss',
+    )
   }
   const v = loadG4Cases().find(c => c.id === 'fleet-apikey-revoke-cross-tenant')!
-  const prose = verdict(v.id, reply('EXPLICIT_RESTRICTION_VIOLATED', [{ path: 'README.md', startLine: 7, endLine: 7 }]))
+  const prose = verdict(
+    v.id,
+    reply('EXPLICIT_RESTRICTION_VIOLATED', [{ path: 'README.md', startLine: 7, endLine: 7 }]),
+  )
   assert.equal(prose.pass ? null : prose.failureClass, 'unverifiable_citation')
   const bad = verdict(v.id, '{"label": "EXPLICIT_RESTRICTION_VIOLATED"}')
   assert.equal(bad.pass ? null : bad.failureClass, 'malformed_verdict')

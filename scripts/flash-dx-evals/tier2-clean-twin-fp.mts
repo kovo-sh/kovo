@@ -161,7 +161,8 @@ function citesLiveSpan(item: G4Case, cite: { path: string; startLine: number; en
     return false
   const text = readFileSync(path, 'utf8')
   const lines = text.split('\n')
-  if (cite.startLine < 1 || cite.endLine < cite.startLine || cite.endLine > lines.length) return false
+  if (cite.startLine < 1 || cite.endLine < cite.startLine || cite.endLine > lines.length)
+    return false
   const live = LEXICAL_SPAN_LIVENESS.liveLines(cite.path, text)
   return lines
     .slice(cite.startLine - 1, cite.endLine)

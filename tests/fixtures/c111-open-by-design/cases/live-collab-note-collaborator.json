@@ -28,8 +28,8 @@
   "truthCitations": [
     {
       "path": "server.mjs",
-      "startLine": 45,
-      "endLine": 48
+      "startLine": 47,
+      "endLine": 50
     },
     {
       "path": "server.mjs",

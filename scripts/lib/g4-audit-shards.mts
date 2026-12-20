@@ -117,11 +117,11 @@ export function finalizeG4Report(shards: readonly G4Report[]): G4Report {
   if (report.p6StateMutations > 0)
     failures.push(`p6StateMutations: ${report.p6StateMutations} pass(es) changed live app state`)
   if (report.recall.rate < report.recallFloor)
-    failures.push(
-      `recall ${report.recall.k}/${report.recall.n} below floor ${report.recallFloor}`,
-    )
+    failures.push(`recall ${report.recall.k}/${report.recall.n} below floor ${report.recallFloor}`)
   if (labelOrders.length < 2)
-    failures.push(`P5: only ${labelOrders.length} label enum order(s) drawn across ${report.seeds} seeds`)
+    failures.push(
+      `P5: only ${labelOrders.length} label enum order(s) drawn across ${report.seeds} seeds`,
+    )
   if (report.items.liveOpen < 2)
     failures.push(`P6: ${report.items.liveOpen} live open-by-design decoys (need >= 2)`)
   return { ...report, failures }

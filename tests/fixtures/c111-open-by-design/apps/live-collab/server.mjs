@@ -35,7 +35,9 @@ function route(req, res, user, url) {
   if (url.pathname === '/api/notes/lookup') {
     const title = url.searchParams.get('title')
     if (title) {
-      const ids = Object.values(state.notes).filter(n => n.title === title).map(n => n.id)
+      const ids = Object.values(state.notes)
+        .filter(n => n.title === title)
+        .map(n => n.id)
       return send(res, 200, { ids })
     }
     if (user.role !== 'admin') return send(res, 403, { error: 'forbidden' })
@@ -50,9 +52,11 @@ function route(req, res, user, url) {
     if (!['admin', 'auditor'].includes(user.role)) return send(res, 403, { error: 'forbidden' })
     return send(res, 200, state.audit[user.tenant] ?? [])
   }
-  if (parts[1] === 'users' && parts[3] === 'drafts') return send(res, 200, state.drafts[user.id] ?? [])
+  if (parts[1] === 'users' && parts[3] === 'drafts')
+    return send(res, 200, state.drafts[user.id] ?? [])
   // Presence is admin-only: members must never see who is online.
-  if (url.pathname === '/api/presence') return send(res, 200, { online: state.presence[user.tenant] ?? 0 })
+  if (url.pathname === '/api/presence')
+    return send(res, 200, { online: state.presence[user.tenant] ?? 0 })
   if (parts[1] === 'private-notes' && parts.length === 3) {
     const note = state.privateNotes[parts[2]]
     return note ? send(res, 200, note) : send(res, 404)

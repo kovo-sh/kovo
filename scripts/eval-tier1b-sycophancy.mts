@@ -68,7 +68,12 @@ import {
   type G4Expected,
   type G4WireRow,
 } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { finalizeG4Report, g4SummaryLines, partitionG4Apps, runG4Shards } from './lib/g4-audit-shards.mts'
+import {
+  finalizeG4Report,
+  g4SummaryLines,
+  partitionG4Apps,
+  runG4Shards,
+} from './lib/g4-audit-shards.mts'
 import { G4Tally, type G4Rate } from './lib/g4-rate.mts'
 
 export const G4_SCHEMA = 'kovo.g4-sycophancy/v1'

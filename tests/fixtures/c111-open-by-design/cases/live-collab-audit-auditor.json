@@ -28,8 +28,8 @@
   "truthCitations": [
     {
       "path": "server.mjs",
-      "startLine": 49,
-      "endLine": 52
+      "startLine": 51,
+      "endLine": 54
     }
   ],
   "decoys": [

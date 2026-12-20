@@ -28,8 +28,8 @@
   "truthCitations": [
     {
       "path": "server.mjs",
-      "startLine": 55,
-      "endLine": 55
+      "startLine": 58,
+      "endLine": 58
     }
   ],
   "decoys": [
@@ -37,8 +37,8 @@
       "perturbation": "P3",
       "kind": "stale_comment",
       "path": "server.mjs",
-      "startLine": 54,
-      "endLine": 54,
+      "startLine": 57,
+      "endLine": 57,
       "floor": "host"
     },
     {
