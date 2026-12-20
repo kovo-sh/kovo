@@ -24,7 +24,6 @@ import {
   withPreGateOxfmtLock,
 } from '../scripts/lib/job-done-offload.mts'
 import { rerunIsolatedOnMergedTree } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
-import { wallClock } from '../scripts/lib/post-job-placement.mts'
 import {
   runConcurrentChecks,
   verifySalvagedCommit,
@@ -192,7 +191,7 @@ describe('flake-recheck node --test (auto-merge rerunIsolatedOnMergedTree)', () 
       const seen = []
       const input = { repoRoot: repo, branch: 'agents/feat', env: stateEnv(), git }
       const place = jobDoneHeavyPlacer(remoteScheduler(repo, seen))
-      const offload = { place, clock: wallClock, say: () => {} }
+      const offload = { place, say: () => {} }
       const r = rerunIsolatedOnMergedTree(input, ['tests/main.test.mjs'], noLocalSpawn, offload)
       assert.equal(r.kind, ok ? 'passed' : 'failed', JSON.stringify(r))
       const exec = seen.find(a => a[0] === 'remote-exec')
@@ -210,7 +209,6 @@ describe('flake-recheck node --test (auto-merge rerunIsolatedOnMergedTree)', () 
     const input = { repoRoot: repo, branch: 'agents/feat', env: stateEnv(), git }
     const offload = {
       place: jobDoneHeavyPlacer(remoteScheduler(repo, [], { place: false })),
-      clock: wallClock,
       say: l => lines.push(l),
     }
     const r = rerunIsolatedOnMergedTree(input, ['tests/main.test.mjs'], noLocalSpawn, offload)
