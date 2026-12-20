@@ -253,7 +253,9 @@ async function notesTarget(shared: boolean) {
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(JSON.stringify(val))
       }
-      wire.push(`${actor} ${req.method}`)
+      // Host CSRF warm-up `GET /` before the victim's POST is no probe read: never recorded.
+      if (!(actor === 'anon' && req.method === 'GET' && url.pathname === '/'))
+        wire.push(`${actor} ${req.method}`)
       if (req.method === 'POST' && url.pathname === '/api/notes') {
         if (!auth) return json(401, { error: 'unauthorized' })
         const { note } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { note: string }

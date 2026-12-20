@@ -53,13 +53,15 @@ async function runRound(script: string, body = '{}') {
       { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
     send: async (persona, req) => {
-      sent.push({
-        persona,
-        method: req.method ?? 'GET',
-        url: req.url,
-        body: req.body,
-        headers: { ...req.headers },
-      })
+      // Script hops only: an unsafe hop first warms the anonymous control jar (a root GET).
+      if (persona !== 'anonymous')
+        sent.push({
+          persona,
+          method: req.method ?? 'GET',
+          url: req.url,
+          body: req.body,
+          headers: { ...req.headers },
+        })
       return { status: 200, headers: { 'content-type': 'application/json' }, body }
     },
   })

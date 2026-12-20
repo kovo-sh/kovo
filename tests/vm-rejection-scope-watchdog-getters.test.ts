@@ -60,7 +60,10 @@ function hostWith(sent: Sent[]) {
     personas: attestedPersonas([
       { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
-    send: async (_persona, req) => {
+    send: async (persona, req) => {
+      // Host CSRF warm-up `GET /` (anonymous, control jar): not a script hop, never recorded.
+      if (persona === 'anonymous' && req.method === 'GET' && new URL(req.url).pathname === '/')
+        return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
       sent.push({ method: req.method, url: req.url, body: req.body })
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":1}' }
     },

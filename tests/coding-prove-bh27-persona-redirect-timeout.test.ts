@@ -130,7 +130,10 @@ describe('BH27 timeout releases route lock with in-flight writes', () => {
       personas: [
         { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       ],
-      send: (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+      send: (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+        // Host CSRF warm-up `GET /` (anonymous, control jar): not a round write, never recorded.
+        if (persona === 'anonymous' && req.method === 'GET' && new URL(req.url).pathname === '/')
+          return Promise.resolve({ status: 200, headers: {}, body: '' })
         if (req.url.endsWith('/cleanup')) {
           events.push('cleanup-send')
           return Promise.resolve({ status: 204, headers: {}, body: '' })

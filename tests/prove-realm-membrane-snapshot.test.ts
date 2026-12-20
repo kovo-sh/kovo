@@ -49,8 +49,10 @@ function hostWith(sent: Sent[]) {
     runId: 'realm-snapshot',
     targetOrigin: 'http://127.0.0.1:9',
     personas: attestedPersonas([...PERSONAS]),
-    send: async (_persona, req) => {
-      sent.push({ url: req.url, headers: { ...req.headers }, body: req.body })
+    send: async (persona, req) => {
+      // Skip the host's anonymous CSRF warm-up GET before a settling round's first unsafe hop.
+      if (persona !== 'anonymous')
+        sent.push({ url: req.url, headers: { ...req.headers }, body: req.body })
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
     },
   })

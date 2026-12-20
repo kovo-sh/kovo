@@ -89,8 +89,9 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
       personas: attestedPersonas([
         { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
       ]),
-      send: async (_persona, req) => {
-        sent.push(req.body ?? '')
+      send: async (persona, req) => {
+        // Script hops only: the POST first warms the anonymous control jar (a root GET).
+        if (persona !== 'anonymous') sent.push(req.body ?? '')
         return { status: 200, headers: {}, body: '{}' }
       },
     })
