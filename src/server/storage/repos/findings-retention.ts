@@ -552,13 +552,17 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
       .all()
   }
 
-  /** P2 Fix 2a: run-level host-witnessed exchanges (alias-witness columns only; body length, never the body). */
-  listRunBrokerOriginRows(runId: string): BrokerExchangeOriginLike[] {
+  /**
+   * P2 Fix 2a: run-level host-witnessed exchanges (alias-witness columns only; body length, never the body). `id` is
+   * the persisted exchange identity (the explore lead intake's probe id).
+   */
+  listRunBrokerOriginRows(runId: string): (BrokerExchangeOriginLike & { readonly id: string })[] {
     this.assertTenantRun(runId)
     this.session.flushNow()
     const x = tables.brokerExchanges
     return this.session.db
       .select({
+        id: x.id,
         origin: x.origin,
         finalOrigin: x.finalOrigin,
         redirectOrigins: x.redirectOrigins,

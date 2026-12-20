@@ -350,7 +350,7 @@ describe('shapeMassAssign: an undeclared writer role is missing host evidence, n
       const out = await prove(persona, 'vuln')
       assert.equal(out.confirmed, false, brief(out))
       assert.equal(out.reasonCode, 'missing_protocol_state_custody', brief(out))
-      assert.equal(classifyKernelRejectCode(out.reasonCode), 'flash_suppliable')
+      assert.equal(classifyKernelRejectCode(out.reasonCode), 'structural_block')
       assert.equal(isKernelRefutation(out.reasonCode), false)
       assert.ok(
         (out.hint ?? '').includes(`writer persona '${persona}' declares no canonical role`),

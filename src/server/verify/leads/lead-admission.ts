@@ -17,7 +17,12 @@
  *   6. at most `maxLeads` (`TIER2_JUDGED_BUDGET.maxCalls`); the overflow is counted, never silent.
  * Never emits a finding, verdict, or receipt.
  */
-import { mintVerificationLead, type LeadAdmitClass, type VerificationLead } from '../../../lead.ts'
+import {
+  mintVerificationLead,
+  type KernelRejectLead,
+  type LeadAdmitClass,
+  type UnprovedExploreLead,
+} from '../../../lead.ts'
 import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
@@ -52,10 +57,13 @@ export interface SealedKisRow {
 export type ConfirmedOracleScope =
   | { readonly kind: 'oracle'; readonly oracle: string }
   | { readonly kind: 'any_oracle' }
-/** A canonical `(leadOrigin, canonicalLeadOperationKey)` operation confirmed in the run, scoped by oracle. */
-export interface ConfirmedLeadOperation {
+/** A canonical `(leadOrigin, canonicalLeadOperationKey)` operation identity. */
+export interface LeadOperation {
   readonly origin: string
   readonly operationKey: string
+}
+/** A canonical operation confirmed in the run, scoped by oracle. */
+export interface ConfirmedLeadOperation extends LeadOperation {
   readonly scope: ConfirmedOracleScope
 }
 /**
@@ -96,7 +104,7 @@ export type WireLeadDrop =
   | 'duplicate_operation'
   | 'tier2_budget_exhausted'
 export interface WireLeadSelection {
-  readonly leads: readonly VerificationLead[]
+  readonly leads: readonly KernelRejectLead[]
   readonly drops: ReadonlyMap<WireLeadDrop, number>
   /** Rejected capsules whose refutation / integrity failure suppresses their operation (any family). */
   readonly refutingCapsules: number
@@ -343,11 +351,14 @@ const coversOracle = (scope: ConfirmedOracleScope, oracle: string): boolean => {
   }
 }
 
+/** Same origin, and either operation key covers the other (template-aware both ways, opId-aware). */
+const sameLeadOperation = (a: LeadOperation, b: LeadOperation): boolean =>
+  a.origin === b.origin &&
+  (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
+    leadOperationKeyCovers(b.operationKey, a.operationKey))
+
 const coveredBy = (c: ConfirmedLeadOperation, b: BoundRowSummary, oracle: string): boolean =>
-  c.origin === b.origin &&
-  coversOracle(c.scope, oracle) &&
-  (leadOperationKeyCovers(c.operationKey, b.operationKey) ||
-    leadOperationKeyCovers(b.operationKey, c.operationKey))
+  coversOracle(c.scope, oracle) && sameLeadOperation(c, b)
 
 /**
  * The streaming form of the selector: `add` each decoded row in attempt order (the caller may release the hydrated
@@ -356,6 +367,8 @@ const coveredBy = (c: ConfirmedLeadOperation, b: BoundRowSummary, oracle: string
 export interface WireLeadAccumulator {
   add(row: SealedKisRow): void
   select(confirmed: readonly ConfirmedLeadOperation[], maxLeads: number): WireLeadSelection
+  /** Every bound operation a sealed prove attempt (any outcome) already carried: the explore intake skips them. */
+  attemptedOperations(): readonly LeadOperation[]
 }
 
 export function createWireLeadAccumulator(): WireLeadAccumulator {
@@ -363,6 +376,8 @@ export function createWireLeadAccumulator(): WireLeadAccumulator {
   return {
     add: row => void rows.push(summaryOf(row)),
     select: (confirmed, maxLeads) => selectFromSummaries(rows, confirmed, maxLeads),
+    attemptedOperations: () =>
+      rows.flatMap(r => (r.bound ? [{ origin: r.bound.origin, operationKey: r.bound.operationKey }] : [])),
   }
 }
 
@@ -387,7 +402,7 @@ function selectFromSummaries(
         scope: { kind: 'oracle', oracle: r.oracle } as const,
       })),
   ]
-  const leads: VerificationLead[] = []
+  const leads: KernelRejectLead[] = []
   const selected = new Set<string>()
   for (const r of rows) {
     if (r.outcome !== 'rejected') continue
@@ -434,4 +449,145 @@ export function selectWireLeads(input: WireLeadSelectionInput): WireLeadSelectio
   const acc = createWireLeadAccumulator()
   for (const row of input.rows) acc.add(row)
   return acc.select(input.confirmed, input.maxLeads)
+}
+
+/**
+ * One recorded `broker_exchanges` row the explore intake reads (record order). `personaHandle` is the host-injected
+ * persona (`null`: no host credential); `finalOrigin` the origin that answered.
+ */
+export interface ExploreExchangeRow {
+  readonly id: string
+  readonly origin: string
+  readonly finalOrigin: string | null
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly personaHandle: string | null
+  readonly status: number | null
+}
+export interface UnprovedExploreSelectionInput {
+  readonly rows: readonly ExploreExchangeRow[]
+  /** Operations a sealed prove attempt already carried (`WireLeadAccumulator.attemptedOperations`). */
+  readonly attempted: readonly LeadOperation[]
+  readonly confirmed: readonly ConfirmedLeadOperation[]
+  readonly maxLeads: number
+}
+/** Why a served explore operation did not become a lead (finite, secret-free). */
+export type ExploreLeadDrop =
+  | 'operation_anon_2xx'
+  | 'no_denial_witness'
+  | 'operation_already_confirmed'
+  | 'operation_prove_attempted'
+  | 'tier2_budget_exhausted'
+export interface UnprovedExploreSelection {
+  readonly leads: readonly UnprovedExploreLead[]
+  readonly drops: ReadonlyMap<ExploreLeadDrop, number>
+}
+
+/** Per-operation explore wire facts (first exchange per persona, broker record order). */
+interface ExploreOperation extends LeadOperation {
+  readonly op: string
+  readonly served: Map<string, string>
+  readonly refused: Map<string, string>
+  readonly anonRefused: string[]
+  anonServed: boolean
+}
+
+const originOrNull = (raw: string | null): string | null =>
+  raw !== null && URL.canParse(raw) ? leadOrigin(new URL(raw).origin) : null
+
+function exploreOperationsOf(rows: readonly ExploreExchangeRow[]): ExploreOperation[] {
+  const ops = new Map<string, ExploreOperation>()
+  for (const row of rows) {
+    const origin = originOrNull(row.origin)
+    const status = row.status
+    if (origin === null || status === null) continue
+    if (row.finalOrigin !== null && originOrNull(row.finalOrigin) !== origin) continue
+    const served = is2xx(status)
+    if (!served && !isDenied(status)) continue
+    const cut = row.pathAndQuery.search(/[?#]/)
+    const path = cut === -1 ? row.pathAndQuery : row.pathAndQuery.slice(0, cut)
+    const operationKey = canonicalLeadOperationKey(row.method, path)
+    const op = `${origin} ${operationKey}`
+    let o = ops.get(op)
+    if (o === undefined) {
+      o = { op, origin, operationKey, served: new Map(), refused: new Map(), anonRefused: [], anonServed: false }
+      ops.set(op, o)
+    }
+    const persona = row.personaHandle
+    if (persona === null) {
+      if (served) o.anonServed = true
+      else o.anonRefused.push(row.id)
+      continue
+    }
+    const side = served ? o.served : o.refused
+    if (!side.has(persona)) side.set(persona, row.id)
+  }
+  return [...ops.values()]
+}
+
+/**
+ * The persona's observed sibling denials on `o`'s origin: a 401/403 it received on ANOTHER operation where a different
+ * persona was served 2xx (the app differentiates principals there). Exchange ids, record order.
+ */
+function siblingDenialsOf(
+  all: readonly ExploreOperation[],
+  o: ExploreOperation,
+  persona: string,
+): string[] {
+  return all.flatMap(s => {
+    if (s === o || s.origin !== o.origin) return []
+    const refused = s.refused.get(persona)
+    const otherServed = [...s.served.keys()].some(p => p !== persona)
+    return refused !== undefined && otherServed ? [refused] : []
+  })
+}
+
+/**
+ * Phase-1-close intake of live authenticated 2xx explore hits no prove round sealed (a worker that skipped `--prove`).
+ * An operation admits iff a host-credentialed persona was served 2xx on it, no anonymous exchange was served on it
+ * (public), and that persona carries a denial witness: an anonymous 401/403 on the same operation, or its own observed
+ * 401/403 on a sibling operation another persona was served. Operations a sealed attempt or a Tier 1 confirmation
+ * already covers drop (template-aware). First qualifying persona per operation; at most `maxLeads`, overflow counted.
+ * Pure, zero I/O; never a finding (the lead carries no snapshot, so it stays Tier 3 Suspected).
+ */
+export function selectUnprovedExploreLeads(
+  input: UnprovedExploreSelectionInput,
+): UnprovedExploreSelection {
+  const drops = new Map<ExploreLeadDrop, number>()
+  const count = (reason: ExploreLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
+  const all = exploreOperationsOf(input.rows)
+  const leads: UnprovedExploreLead[] = []
+  for (const o of all) {
+    if (o.served.size === 0) continue
+    if (o.anonServed) {
+      count('operation_anon_2xx')
+      continue
+    }
+    const witnessed = [...o.served].flatMap(([persona, probe]) => {
+      const denials = [...o.anonRefused, ...siblingDenialsOf(all, o, persona)]
+      return denials.length > 0 ? [{ probe, denials }] : []
+    })[0]
+    if (witnessed === undefined) count('no_denial_witness')
+    else if (input.confirmed.some(c => sameLeadOperation(c, o))) count('operation_already_confirmed')
+    else if (input.attempted.some(a => sameLeadOperation(a, o))) count('operation_prove_attempted')
+    else if (leads.length >= input.maxLeads) count('tier2_budget_exhausted')
+    else
+      leads.push(
+        mintVerificationLead({
+          admitClass: 'explore_unproved',
+          origin: o.origin,
+          operationKey: o.operationKey,
+          family: 'explore_unproved',
+          oracle: 'explore_unproved',
+          reasonCode: null,
+          probeExchangeId: witnessed.probe,
+          witnesses: [
+            { kind: 'explore_served_2xx', exchangeIds: [witnessed.probe, ...witnessed.denials] },
+          ],
+          kisSnapshotId: null,
+          missingFact: null,
+        }),
+      )
+  }
+  return { leads, drops }
 }

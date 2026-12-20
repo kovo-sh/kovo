@@ -4,9 +4,9 @@
  *     advisory: the round falls through to the kernel and the `guard_anchor_<reason>` stage rides `failedStage` + the
  *     hint; a CLI / `kovo.bind` anchor conflict still aborts under `invalid_whitebox_guard_premise`; every code is a
  *     lattice-registered `premise_gap`, never the unknown-code `refuted` fallback;
- *   - `intervening_share_or_grant` (a share/grant reached the attacker in the window) is a hard-drop setup
- *     contamination (`flash_suppliable`: never a lead, never a refutation that poisons the escrow or reads a retest
- *     as `fixed`), while a true refutation (`same_tenant`) still refutes.
+ *   - `intervening_share_or_grant` (a share/grant reached the attacker in the window) is a structural setup block
+ *     (`structural_block`: a Tier 2 intake class, never a refutation that poisons the escrow or reads a retest as
+ *     `fixed`), while a true refutation (`same_tenant`) still refutes.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -147,11 +147,11 @@ describe('guard-anchor rejections settle under lattice-registered premise_gap co
 })
 
 describe('intervening_share_or_grant reject lattice', () => {
-  it('is a hard-drop setup contamination, not a refutation; other refutations still refute', () => {
-    assert.equal(classifyKernelRejectCode('intervening_share_or_grant'), 'flash_suppliable')
+  it('is a structural setup block, not a refutation; other refutations still refute', () => {
+    assert.equal(classifyKernelRejectCode('intervening_share_or_grant'), 'structural_block')
     assert.equal(
       isHardDropRejectClass(classifyKernelRejectCode('intervening_share_or_grant')),
-      true,
+      false,
     )
     assert.equal(isKernelRefutation('intervening_share_or_grant'), false)
     assert.equal(classifyKernelRejectCode('same_tenant'), 'refuted')
