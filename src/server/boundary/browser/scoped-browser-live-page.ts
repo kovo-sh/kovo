@@ -431,6 +431,7 @@ export async function openIsolatedLivePage(
             redirectedFrom: from === null ? null : (committedHops.get(from) ?? null),
           }
           const committed = inOpener(() => round.commit(hop))
+          if (committed !== null) entry.noteLeaseExchange(committed)
           if (committed !== null && chromium !== undefined) committedHops.set(chromium, committed)
         }
         if (isTopLevelDocumentExchange(exchange) && commitsDocument(exchange.status)) {

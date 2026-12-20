@@ -20,6 +20,8 @@
  *   - the control delivered the same submits (method, origin, path, initiator) up to and including that one, its own
  *     copy 2xx with zero inputs after it (only the entry differs: the control's form succeeded and it stayed in-grant);
  *   - the attempt is a credential-free absolute http(s) URL on exactly the canary origin.
+ * Each arm may name the round-committed exchanges its own lease brokered (`leaseExchangeRefs`, never the entry): the
+ * round admits them only by `liveSubmitLeaseOwner` and per-exchange host checks in the oracle (`header-contract.ts`).
  */
 import type { WitnessedWireExchange } from '../evidence-view/wire-leaf-primitives.ts'
 import { normalizeWireOrigin } from '../evidence-view/wire-leaf-primitives.ts'
@@ -100,6 +102,11 @@ interface LiveSubmitNavArm {
   readonly actions: readonly string[]
   readonly rootNavAttempts: readonly LiveSubmitNavAttempt[]
   readonly submitResponses: readonly LiveSubmitResponse[]
+  /**
+   * Run-recorded ids of every other round-committed exchange the arm's own lease brokered (bootstrap XHRs, the submit,
+   * in-lease navigations; never the entry). Absent = `[]` (no lease exchange is admitted into the round).
+   */
+  readonly leaseExchangeRefs?: readonly string[]
 }
 
 /** Host record of two live script-page leases (variant, control) driven through the same post-entry actions. */
@@ -158,8 +165,41 @@ function isArm(v: unknown): v is LiveSubmitNavArm {
     Array.isArray(v.rootNavAttempts) &&
     v.rootNavAttempts.every(isAttempt) &&
     Array.isArray(v.submitResponses) &&
-    v.submitResponses.every(isSubmit)
+    v.submitResponses.every(isSubmit) &&
+    (v.leaseExchangeRefs === undefined ||
+      (Array.isArray(v.leaseExchangeRefs) && v.leaseExchangeRefs.every(isRef)))
   )
+}
+
+/** Lease refs of an arm (absent = none). */
+const leaseRefsOf = (a: LiveSubmitNavArm): readonly string[] => a.leaseExchangeRefs ?? []
+
+/** The arms' lease refs are disjoint and never name an arm's entry or the witness (`hostWitness`) itself. */
+function leaseRefsDisjoint(
+  variant: LiveSubmitNavArm,
+  control: LiveSubmitNavArm,
+  hostWitness: unknown,
+): boolean {
+  const own = new Set([variant.exchangeRef, control.exchangeRef])
+  if (isRecord(hostWitness) && typeof hostWitness.signedExchangeId === 'string')
+    own.add(hostWitness.signedExchangeId)
+  const v = new Set(leaseRefsOf(variant))
+  return (
+    [...v].every(id => !own.has(id)) && leaseRefsOf(control).every(id => !own.has(id) && !v.has(id))
+  )
+}
+
+/**
+ * The arm whose lease brokered round exchange `id` (`null`: neither). Only for a witness `liveSubmitNavWitnessError`
+ * accepted; the oracle still checks each such exchange is held under its id, rides the arm's principal and credential,
+ * and was sent strictly after the arm's entry completed.
+ */
+export function liveSubmitLeaseOwner(
+  w: LiveSubmitNavWitness,
+  id: string,
+): 'variant' | 'control' | null {
+  if (leaseRefsOf(w.variant).includes(id)) return 'variant'
+  return leaseRefsOf(w.control).includes(id) ? 'control' : null
 }
 
 /** Percent-decoding passes an action transcript is read through (nested encodings beyond it count as naming). */
@@ -200,6 +240,8 @@ export function liveSubmitNavWitnessError(
   control: WitnessedWireExchange,
 ): LiveSubmitNavGap | null {
   if (!isRecord(w) || w.kind !== 'live_submit_nav' || !isArm(w.variant) || !isArm(w.control))
+    return 'redirect_browser_nav_witness_malformed'
+  if (!leaseRefsDisjoint(w.variant, w.control, w.hostWitness))
     return 'redirect_browser_nav_witness_malformed'
   const bound = liveArmBindingError(
     { hostWitness: w.hostWitness, engine: w.engine, variant: w.variant, control: w.control },

@@ -166,6 +166,7 @@ function runtime(fake: Fake): ScopedBrowserRuntime {
           jarRef: 'jar-alice',
           entryExchangeRef: () => null,
           brokeredEntry: () => null,
+          leaseExchangeRefs: () => [],
           rootNavAttempts: () => [],
           submitResponses: () => [],
           actions: () => [...actions],

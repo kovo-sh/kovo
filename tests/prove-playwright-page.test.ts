@@ -198,6 +198,7 @@ function fakeRuntime(fake: Fake): ScopedBrowserRuntime {
           jarRef: `jar-${persona}`,
           entryExchangeRef: () => null,
           brokeredEntry: () => null,
+          leaseExchangeRefs: () => [],
           rootNavAttempts: () => [],
           submitResponses: () => [],
           actions: () => [...actions],

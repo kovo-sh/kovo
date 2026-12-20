@@ -118,6 +118,7 @@ export function crossSiteActionCustody(): LiveNavCustody {
     jarRef: 'cross_site',
     entryExchangeRef: () => null,
     brokeredEntry: () => null,
+    leaseExchangeRefs: () => [],
     rootNavAttempts: () => [],
     submitResponses: () => [],
     actions: () => [...actions],
