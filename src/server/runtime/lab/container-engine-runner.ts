@@ -115,7 +115,9 @@ export async function runEngineArgv(
   const maxBytes = logs ? TARGET_LOG_SPILL_MAX_BYTES : Number.POSITIVE_INFINITY
   const out = await runEngineArgvTail(argv, signal, role, env, maxBytes)
   if (out.truncated)
-    throw new Error(`Docker command failed (logs): output past ${maxBytes} bytes (${out.totalBytes} bytes)`)
+    throw new Error(
+      `Docker command failed (logs): output past ${maxBytes} bytes (${out.totalBytes} bytes)`,
+    )
   return out.bytes.toString('utf8')
 }
 
@@ -163,7 +165,9 @@ export async function runEngineArgvTail(
       const status = code === null ? `signal ${exitSignal ?? 'unknown'}` : `exit ${code}`
       // A failed `logs` stderr is the container's own output (secrets, PII): withheld, never an error message.
       const stderrText = stderrIsPayload ? '' : stderr.bytes().toString('utf8').trim()
-      const detail = stderrIsPayload ? `${status} (container output withheld)` : stderrText || status
+      const detail = stderrIsPayload
+        ? `${status} (container output withheld)`
+        : stderrText || status
       reject(new Error(`Docker command failed (${verb}): ${detail}`))
     })
   })

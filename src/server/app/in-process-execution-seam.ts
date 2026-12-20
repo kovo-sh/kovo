@@ -234,7 +234,7 @@ export interface InProcessExecutionSeamOptions {
    * target). Omitted declares the target host-colocated (`host_local_tmp`, counted `seam.in_process.fs_sentinel_*`).
    */
   readonly fsSentinel?: SeamFsSentinelBinding
-  /** `kovo.targetLogs` reader (a loopback target's own ring); omitted => the run's LabRunner / attach reader. */
+  /** `kovo.targetLogs` port the cell injects; omitted => the run's lab / loopback-attach reader (`sessionTargetLogs`). */
   readonly targetLogs?: ProveLogsPort
   /**
    * Operator wire templates (`--templates-json`) seeded as session routes on the target origin: the seam vault, the

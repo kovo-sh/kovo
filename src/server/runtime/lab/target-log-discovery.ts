@@ -7,24 +7,17 @@
  *     login contract (`serverConnection`);
  *   - every env value of the server and DB containers, which the log-only sanitizer redacts (only values passing
  *     `isAcceptableSecretNeedle` become needles) next to every discovered DB password.
- * `bindLabTargetLogReader` is the ONE binding of a run's target log reader: the context is resolved before every read
- * and the sanitizer reads the SAME resolved context, so no line is ever sanitized without the lab's own secrets (an
- * unresolved context makes the sanitizer fail closed to `[redacted:sanitizer_error]`).
+ * A run's reader (`sessionTargetLogs`) resolves the context before every read (`cacheLabLogContext`) and its sanitizer
+ * reads the SAME resolved context, so no line is ever sanitized without the lab's own secrets (an unresolved context
+ * makes the sanitizer fail closed to `[redacted:sanitizer_error]`).
  */
 import ipaddr from 'ipaddr.js'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { inspectContainerMeta, serverConnection, type ContainerMeta } from './lab-db-anchor.ts'
 import { composeProjectLabels, labDbConnections } from './lab-db-plant-startup.ts'
-import { createTargetLogSanitizer, type TargetLogSecretSources } from './log-sanitizer.ts'
+import type { TargetLogSecretSources } from './log-sanitizer.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
-import {
-  createLoopbackLogRing,
-  createTargetLogReader,
-  engineExecutor,
-  type TargetLogEngine,
-  type TargetLogReaderPort,
-} from './target-log-reader.ts'
 
 /** The live lab facts of one target log read. */
 export interface ResolvedLabLogContext {
@@ -143,7 +136,13 @@ export async function resolveAttachContainersByOrigin(
 function imageEngine(meta: ContainerMeta): 'postgres' | 'mysql' | 'mariadb' | null {
   const keys = [...meta.env.keys()]
   const has = (prefix: string): boolean => keys.some(k => k.startsWith(prefix))
-  return has('POSTGRES_') ? 'postgres' : has('MARIADB_') ? 'mariadb' : has('MYSQL_') ? 'mysql' : null
+  return has('POSTGRES_')
+    ? 'postgres'
+    : has('MARIADB_')
+      ? 'mariadb'
+      : has('MYSQL_')
+        ? 'mysql'
+        : null
 }
 
 /** The server-engine logins of a booted lab's own containers (a `_FILE` refusal or no login names no DB). */
@@ -204,7 +203,11 @@ export async function resolveLiveLabLogContext(
       let dbConnections: readonly DbConnection[] = []
       if (attached.project !== null) {
         const project = attached.project
-        const found = await labDbConnections(exec, { kind: 'compose_project', project, runtime: 'podman' }, signal)
+        const found = await labDbConnections(
+          exec,
+          { kind: 'compose_project', project, runtime: 'podman' },
+          signal,
+        )
         if (found.kind === 'skipped')
           throw new Error(`lab DB discovery skipped (${found.reason}): ${found.detail}`)
         dbConnections = found.conns
@@ -222,19 +225,23 @@ export async function resolveLiveLabLogContext(
   }
 }
 
-// ------------------------------------------------------------------------------------------------ binding
+// ------------------------------------------------------------------------------------------------ context cache
+
+/** One reader's live context: resolved before every read; the reader's sanitizer reads the same `current()`. */
+export interface LabLogContextCache {
+  readonly resolve: (signal: AbortSignal) => Promise<LabLogContextResolution>
+  /** The last resolved context; throws before the first resolution (the sanitizer then fails closed). */
+  readonly current: () => ResolvedLabLogContext
+}
 
 /**
- * The context of one reader: resolved before each read and reused while the scope's key holds (a lab's container id
- * set, an attach origin); an `unresolved` or failed discovery is never cached (the target may come up later).
+ * Caches `discover` while the scope's key holds (a lab's container id set, an attach origin); an `unresolved` or failed
+ * discovery is never cached (the target may come up later), a restart that swaps a lab's containers re-discovers.
  */
-function createLiveLabLogContext(
-  exec: DbPlantExecutor,
+export function cacheLabLogContext(
   scope: LabLogScope,
-): {
-  readonly resolve: (signal: AbortSignal) => Promise<LabLogContextResolution>
-  readonly current: () => ResolvedLabLogContext
-} {
+  discover: (signal: AbortSignal) => Promise<LabLogContextResolution>,
+): LabLogContextCache {
   const keyOf = (): string =>
     scope.kind === 'lab' ? scope.containerIds().join('\n') : scope.origin
   let cached: { readonly key: string; readonly value: ResolvedLabLogContext } | null = null
@@ -242,7 +249,7 @@ function createLiveLabLogContext(
     resolve: async signal => {
       const key = keyOf()
       if (cached?.key === key) return { kind: 'resolved', ...cached.value }
-      const resolved = await resolveLiveLabLogContext(exec, scope, signal)
+      const resolved = await discover(signal)
       if (resolved.kind === 'resolved') cached = { key, value: resolved }
       return resolved
     },
@@ -251,29 +258,6 @@ function createLiveLabLogContext(
       return cached.value
     },
   }
-}
-
-/**
- * The run's sanitized target log reader over `scope` (`null`: nothing to attach, the zero-Docker loopback ring). Its
- * log-only sanitizer redacts the session `secrets` plus the live context's DB passwords and container env values.
- */
-export function bindLabTargetLogReader(input: {
-  readonly secrets: TargetLogSessionSecrets
-  readonly scope: LabLogScope | null
-  readonly engine: TargetLogEngine
-}): TargetLogReaderPort {
-  const { secrets, scope, engine } = input
-  if (scope === null)
-    return createLoopbackLogRing(
-      createTargetLogSanitizer({ ...secrets, dbConnections: () => [], containerEnvValues: () => [] }),
-    )
-  const context = createLiveLabLogContext(engineExecutor(engine), scope)
-  const sanitizer = createTargetLogSanitizer({
-    ...secrets,
-    dbConnections: () => context.current().dbConnections,
-    containerEnvValues: () => context.current().containerEnvValues,
-  })
-  return createTargetLogReader({ sanitizer, scope: context.resolve, engine })
 }
 
 function assertNever(value: never): never {

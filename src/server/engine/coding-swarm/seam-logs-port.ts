@@ -5,14 +5,23 @@
  * nor a loopback primary origin is the typed `unavailable` (`no_lab_target`): every explore read answers
  * `available: false`, never raw text or an empty success.
  */
+import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { peekSharedLabRunner } from '../../lab-runner.ts'
+import { createTargetLogSanitizer } from '../../runtime/lab/log-sanitizer.ts'
 import {
-  bindLabTargetLogReader,
+  cacheLabLogContext,
   isLoopbackOrigin,
+  resolveLiveLabLogContext,
   type LabLogScope,
   type TargetLogSessionSecrets,
 } from '../../runtime/lab/target-log-discovery.ts'
-import { labTargetLogEngine } from '../../runtime/lab/target-log-reader.ts'
+import {
+  createTargetLogReader,
+  engineExecutor,
+  labTargetLogEngine,
+  type TargetLogEngine,
+  type TargetLogReaderPort,
+} from '../../runtime/lab/target-log-reader.ts'
 import type { ProveLogsPort } from '../../verify/coding-prove/prove-logs.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRunSession } from '../live-bootstrap.ts'
@@ -24,7 +33,10 @@ declare module '../index.ts' {
   }
 }
 
-type TargetLogsSession = Pick<LiveRunSession, 'graph' | 'run' | 'secrets' | 'personas' | 'primaryOrigin'>
+type TargetLogsSession = Pick<
+  LiveRunSession,
+  'graph' | 'run' | 'secrets' | 'personas' | 'primaryOrigin'
+>
 
 /** The session secrets every target log line is redacted of: persona / custody, broker and planted-canary values. */
 function sessionLogSecrets(session: TargetLogsSession): TargetLogSessionSecrets {
@@ -41,6 +53,25 @@ function sessionLogSecrets(session: TargetLogsSession): TargetLogSessionSecrets 
 }
 
 /**
+ * The sanitized reader of `scope`: the live lab context (`resolveLiveLabLogContext`) is resolved before every read and
+ * its DB passwords + container env values join the session `secrets` in the reader's log-only sanitizer.
+ */
+function liveLabTargetLogReader(
+  secrets: TargetLogSessionSecrets,
+  scope: LabLogScope,
+  engine: TargetLogEngine,
+): TargetLogReaderPort {
+  const exec = engineExecutor(engine)
+  const context = cacheLabLogContext(scope, signal => resolveLiveLabLogContext(exec, scope, signal))
+  const sanitizer = createTargetLogSanitizer({
+    ...secrets,
+    dbConnections: () => context.current().dbConnections,
+    containerEnvValues: () => context.current().containerEnvValues,
+  })
+  return createTargetLogReader({ sanitizer, scope: context.resolve, engine })
+}
+
+/**
  * The session's target log port: the lab the shared LabRunner booted (or adopted) for this run, else the compose
  * project publishing the run's LOOPBACK primary origin (a CLI-booted lab, a warm-farm arena target attached with no
  * LabRunner in the process); a public non-loopback origin is `no_lab_target` even when a LabRunner exists. The lab's
@@ -54,12 +85,9 @@ export function sessionTargetLogs(session: TargetLogsSession): ProveLogsPort {
     labRunner?.labLogScopeFor(session.run.id) ??
     (isLoopbackOrigin(origin) ? { kind: 'attach', origin } : null)
   if (scope === null) return { kind: 'unavailable', reason: 'no_lab_target' }
-  const reader = bindLabTargetLogReader({
-    secrets: sessionLogSecrets(session),
-    scope,
-    // No LabRunner in the process (warm-farm attach): the process env names the engine, as a default LabRunner's does.
-    engine: labRunner?.targetLogEngine() ?? labTargetLogEngine(process.env),
-  })
+  // No LabRunner in the process (warm-farm attach): the live env names the engine, as a default LabRunner's does.
+  const engine = labRunner?.targetLogEngine() ?? labTargetLogEngine(runtimeConfigEnv())
+  const reader = liveLabTargetLogReader(sessionLogSecrets(session), scope, engine)
   session.graph.scope.defer('target-log-reader', () => reader.dispose())
   return { kind: 'bound', reader }
 }

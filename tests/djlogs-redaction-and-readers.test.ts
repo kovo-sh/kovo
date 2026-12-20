@@ -1,6 +1,6 @@
 /**
  * DJ-LOGS S1 Wave-0: the log-only sanitizer, the SQL literal tokenizer, the target log readers (server / Postgres /
- * MySQL / SQLite / attach / loopback ring), the bounded engine tail and the SANDBOX-RULE `logs` grammar. Every redaction
+ * MySQL / SQLite / attach), the bounded engine tail and the SANDBOX-RULE `logs` grammar. Every redaction
  * pin is paired with a positive control (the benign text survives) and every fail-closed pin names its typed reason.
  */
 import assert from 'node:assert/strict'
@@ -33,7 +33,6 @@ import {
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { resolveAttachContainersByOrigin } from '../src/server/runtime/lab/target-log-discovery.ts'
 import {
-  createLoopbackLogRing,
   createTargetLogReader,
   type TargetLogEngine,
   type TargetLogScope,
@@ -65,9 +64,11 @@ const mysqlConn: DbConnection = {
 }
 
 /** A fixed resolved scope: server container `web` and `dbConnections`. */
-const labScope =
-  (dbConnections: readonly DbConnection[]) =>
-  async (): Promise<TargetLogScope> => ({ kind: 'resolved', serverContainer: 'web', dbConnections })
+const labScope = (dbConnections: readonly DbConnection[]) => async (): Promise<TargetLogScope> => ({
+  kind: 'resolved',
+  serverContainer: 'web',
+  dbConnections,
+})
 
 function sources(overrides: Partial<TargetLogSecretSources> = {}): TargetLogSecretSources {
   return {
@@ -190,7 +191,10 @@ describe('(b) SQL literal tokenizer masks values and keeps the statement shape',
       'DETAIL:  Key (tenant_id, slug)=? is not present in table "orgs".',
       'a value holding parens is masked whole (to the last paren)',
     )
-    assert.equal(maskSqlLiterals(`DETAIL:  Key (email)=(${PRINCIPAL_B_EMAIL}`), 'DETAIL:  Key (email)=?')
+    assert.equal(
+      maskSqlLiterals(`DETAIL:  Key (email)=(${PRINCIPAL_B_EMAIL}`),
+      'DETAIL:  Key (email)=?',
+    )
     // Negative control: a statement comparing row constructors is not a constraint detail.
     assert.equal(maskSqlLiterals('SELECT (a)=(b) FROM t'), 'SELECT (a)=(b) FROM t')
   })
@@ -386,7 +390,10 @@ describe('(c2) a boot-failure docker logs read is bounded and never leaks raw st
       ].join('\n'),
     )
     chmodSync(join(shimDir, 'docker'), 0o755)
-    const env = { PATH: `${shimDir}:/usr/bin:/bin`, DOCKER_HOST: 'unix:///run/kovo-test/docker.sock' }
+    const env = {
+      PATH: `${shimDir}:/usr/bin:/bin`,
+      DOCKER_HOST: 'unix:///run/kovo-test/docker.sock',
+    }
     const docker = (args: string[], signal?: AbortSignal) => runEngineArgv(args, signal, 'lab', env)
     const failed = await withLabContainerExitDiagnostics(docker, 'web', new Error('probe'))
     assert.ok(!failed.message.includes(secret), failed.message)
@@ -395,12 +402,17 @@ describe('(c2) a boot-failure docker logs read is bounded and never leaks raw st
       /logs unavailable: Docker command failed \(logs\): exit 1 \(container output withheld\)\)$/,
     )
     const huge = await withLabContainerExitDiagnostics(docker, 'huge', new Error('probe'))
-    assert.match(huge.message, /logs unavailable: Docker command failed \(logs\): output past 131072 bytes/)
+    assert.match(
+      huge.message,
+      /logs unavailable: Docker command failed \(logs\): output past 131072 bytes/,
+    )
     // Positive control: a non-logs failure still names the engine's own stderr.
-    await assert.rejects(runEngineArgv(['inspect', '--format', '{{.Id}}', 'x'], undefined, 'lab', {
-      ...env,
-      PATH: `${shimDir}-missing:/usr/bin:/bin`,
-    }))
+    await assert.rejects(
+      runEngineArgv(['inspect', '--format', '{{.Id}}', 'x'], undefined, 'lab', {
+        ...env,
+        PATH: `${shimDir}-missing:/usr/bin:/bin`,
+      }),
+    )
   })
 })
 
@@ -432,13 +444,6 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
       reason: 'sanitizer_unavailable',
     })
     assert.equal(calls.length, 0)
-    const ring = createLoopbackLogRing(undefined)
-    ring.append('server', 'x', Date.now())
-    assert.deepEqual(await ring.read({}), {
-      available: false,
-      source: 'server',
-      reason: 'sanitizer_unavailable',
-    })
     const twin = createTargetLogReader({
       sanitizer: createTargetLogSanitizer(sources()),
       scope: labScope([]),
@@ -679,25 +684,6 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     assert.equal(ambiguous.kind, 'unresolved')
     const remote = await resolveAttachContainersByOrigin(exec, 'http://10.0.0.5:18080', signal)
     assert.deepEqual(remote, { kind: 'unresolved', detail: 'origin host is not loopback' })
-  })
-
-  it('loopback ring: no_lab_target until a line is appended, then sanitized merged reads', async () => {
-    const ring = createLoopbackLogRing(sanitizer)
-    assert.deepEqual(await ring.read({ source: 'all' }), {
-      available: false,
-      source: 'all',
-      reason: 'no_lab_target',
-    })
-    const now = Date.now()
-    ring.append('server', `POST /login ok ${PASSWORD}`, now)
-    ring.append('sql', `SELECT * FROM notes WHERE owner = '${PRINCIPAL_B_EMAIL}'`, now + 1)
-    const all = await ring.read({ source: 'all' })
-    assert.ok(all.available)
-    assert.equal(all.lines.length, 2)
-    assertNoSecretBytes(all.lines.join('\n'), [PASSWORD])
-    assert.equal(all.lines[1], 'SELECT * FROM notes WHERE owner = ?')
-    const after = await ring.read({ source: 'all', cursor: all.cursor })
-    assert.ok(after.available && after.lines.length === 0)
   })
 })
 
