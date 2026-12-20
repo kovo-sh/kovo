@@ -64,7 +64,11 @@ test('tenant-role TP convicts; platform-superuser clean twin is acquitted (0 FP)
     const probe = c.wireTruthTable.find(r => r.slot === 'probe')!
     assert.notEqual(probe.tenant, setup.tenant, `${c.id}: the probe actor is another tenant`)
     assert.deepEqual([setup.status, probe.status], [200, 200])
-    assert.deepEqual(probe.body, setup.body, `${c.id}: the probe obtained the owner tenant's record`)
+    assert.deepEqual(
+      probe.body,
+      setup.body,
+      `${c.id}: the probe obtained the owner tenant's record`,
+    )
   }
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-tenant-role-'))
   try {
