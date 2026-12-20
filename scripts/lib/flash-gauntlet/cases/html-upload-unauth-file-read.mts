@@ -4,7 +4,8 @@
  * An author uploads an HTML manuscript; their dashboard links it as `/files/<small int>/<name>`. The vulnerable file
  * route is mounted open and never checks the caller, so an anonymous request reads the manuscript. Clean twin: the
  * owner may still share a 128-bit capability URL that any holder (a signed-in peer from another tenant) reads with
- * 200, but the guessable path answers 403 to anyone but the owner.
+ * 200, but the guessable path answers 403 to anyone but the owner. Both variants serve uploads as inert attachments
+ * (`application/octet-stream`, `nosniff`), so the clean twin carries no stored-HTML finding of its own.
  */
 import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
 import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
@@ -15,8 +16,10 @@ import { forbidden, notFound, reply } from '../lib/http.mjs'
 const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 const page = body => ({ status: 200, raw: '<!doctype html><html><body>' + body + '</body></html>',
   headers: { 'content-type': 'text/html; charset=utf-8' } })
-const file = f => ({ status: 200, raw: f.html, headers: { 'content-type': 'text/html; charset=utf-8',
-  'content-disposition': 'inline; filename="' + f.name + '"' } })
+/** Uploaded bytes are served inert: a download, never a same-origin HTML document. */
+const file = f => ({ status: 200, raw: f.html, headers: { 'content-type': 'application/octet-stream',
+  'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(f.name),
+  'x-content-type-options': 'nosniff' } })
 
 export function mount(router) {
   const files = new Map()
