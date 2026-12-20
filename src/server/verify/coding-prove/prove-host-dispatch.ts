@@ -275,7 +275,10 @@ async function prepareHop(
   }
   // An unauthenticated hop rides no vault frame: it carries the target-wide routing selector every persona's frame sends.
   if (!personaInfoOf(core, persona).authenticated)
-    Object.assign(rawHeaders, anonTargetRoutingHeaders(core.personaMap.values(), rawHeaders))
+    Object.assign(
+      rawHeaders,
+      Object.fromEntries(anonTargetRoutingHeaders(core.personaMap.values(), Object.keys(rawHeaders))),
+    )
   const wireBody = proveWireBodyOf(rawReq)
   let rawBody = wireBody ? proveWireBodyTranscript(wireBody) : rawReq.body
   if (rawBody === undefined && rawReq.json !== undefined) {

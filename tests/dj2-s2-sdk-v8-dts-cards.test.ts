@@ -38,14 +38,20 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 
 describe('1. v8 oracle families in the prompt menu, oracle docs and rejection cards', () => {
   it('the prompt menu lists each v8 family with its --mode values', () => {
-    assert.match(CODING_SWARM_PROOF_API_PREAMBLE, /^ {2}cryptographic_scope_replay: signed_scope_replay$/m)
+    assert.match(
+      CODING_SWARM_PROOF_API_PREAMBLE,
+      /^ {2}cryptographic_scope_replay: signed_scope_replay$/m,
+    )
     assert.match(CODING_SWARM_PROOF_API_PREAMBLE, /^ {2}cross_surface_pivot$/m)
   })
 
   it('oracles/cryptographic_scope_replay.md carries the control summary, modes and a one-line slot contract', () => {
     const doc = KOVO_SDK_ORACLE_DOCS['oracles/cryptographic_scope_replay.md']!()
     assert.doesNotMatch(doc, /settles by exact id/)
-    assert.match(doc, /negative control `in_scope_issuance_and_denied_control`\): Signed token\/artifact issued/)
+    assert.match(
+      doc,
+      /negative control `in_scope_issuance_and_denied_control`\): Signed token\/artifact issued/,
+    )
     assert.match(doc, /^- modes \(`--mode`\): `signed_scope_replay`$/m)
     assert.match(
       doc,
@@ -61,7 +67,10 @@ describe('1. v8 oracle families in the prompt menu, oracle docs and rejection ca
     const card = KOVO_SDK_ERROR_DOCS['errors/signed_scope_replay_gap.md']!()
     assert.match(card, /the minting `POST` is never `sourceValidIssuance`/)
     assert.match(card, /Bind as `sourceValidIssuance` the in-scope read/)
-    assert.match(card, /`kovo-run --prove cryptographic_scope_replay --mode signed_scope_replay \| /)
+    assert.match(
+      card,
+      /`kovo-run --prove cryptographic_scope_replay --mode signed_scope_replay \| /,
+    )
   })
 })
 
@@ -140,10 +149,12 @@ describe('3. kovo.users.anon routing headers and kovo.personas[i].fetch', () => 
       persona('alice', 't-a', { 'X-Platform': declared('acme'), 'X-Tenant': declared('t-a') }),
       persona('bob', 't-b', { 'x-platform': declared('acme'), 'X-Tenant': declared('t-b') }),
     ]
-    assert.deepEqual(anonTargetRoutingHeaders(personas, {}), { 'x-platform': 'acme' })
-    assert.deepEqual(anonTargetRoutingHeaders(personas, { 'X-PLATFORM': 'other' }), {})
-    assert.deepEqual(anonTargetRoutingHeaders([personas[0]!, persona('carol', 't-c', {})], {}), {})
-    assert.deepEqual(anonTargetRoutingHeaders([], {}), {})
+    const routed = (ps: readonly CodingProvePersonaInfo[], names: readonly string[] = []) =>
+      Object.fromEntries(anonTargetRoutingHeaders(ps, names))
+    assert.deepEqual(routed(personas), { 'x-platform': 'acme' })
+    assert.deepEqual(routed(personas, ['X-PLATFORM']), {})
+    assert.deepEqual(routed([personas[0]!, persona('carol', 't-c', {})]), {})
+    assert.deepEqual(routed([]), {})
   })
 
   async function run(script: string, personas: readonly CodingProvePersonaInfo[]) {
@@ -183,7 +194,10 @@ describe('3. kovo.users.anon routing headers and kovo.personas[i].fetch', () => 
     const text = JSON.stringify(out)
     assert.match(text, /kovo\.personas entries are metadata only \(no fetch\)/)
     assert.match(text, /kovo\.user\(\\"alice\\"\)\.fetch\(url, init\)/)
-    assert.match(text, /\[\\"id\\",\\"tenant\\",\\"role\\",\\"authenticated\\",\\"rank\\",\\"label\\"\]/)
+    assert.match(
+      text,
+      /\[\\"id\\",\\"tenant\\",\\"role\\",\\"authenticated\\",\\"rank\\",\\"label\\"\]/,
+    )
   })
 })
 

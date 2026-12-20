@@ -278,7 +278,10 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
 
   test('a third tenant served the listing: the rejection stands (no re-settle)', async () => {
     const { ports, counters, calls } = fakePorts({ replayStatus: 200 })
-    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), { kind: 'kept', note: '' })
+    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), {
+      kind: 'kept',
+      note: '',
+    })
     assert.equal(calls.resettle, 0)
     assert.deepEqual(counters, [
       'coding_prove.tenancy.third_tenant_control_brokered',
@@ -289,7 +292,10 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
   test('a recorded post-probe served outsider voids the control without a replay', async () => {
     const served = exchange('ex-served', 5, 'zeta', 200)
     const { ports, counters, replays, calls } = fakePorts({ recorded: [served] })
-    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), { kind: 'kept', note: '' })
+    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), {
+      kind: 'kept',
+      note: '',
+    })
     assert.deepEqual(replays, [])
     assert.equal(calls.resettle, 0)
     assert.deepEqual(counters, ['coding_prove.tenancy.third_tenant_control.outsider_served'])
@@ -298,7 +304,10 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
   test('a recorded post-probe denial is never re-brokered', async () => {
     const denied = exchange('ex-denied', 5, 'zeta', 403)
     const { ports, counters, replays } = fakePorts({ recorded: [denied] })
-    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), { kind: 'kept', note: '' })
+    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), {
+      kind: 'kept',
+      note: '',
+    })
     assert.deepEqual(replays, [])
     assert.deepEqual(counters, [
       'coding_prove.tenancy.third_tenant_control.ineligible.control_already_recorded',
@@ -325,18 +334,27 @@ describe('tenancy family: B10a named third-tenant control brokering', () => {
     ]
     for (const [over, reason] of cases) {
       const { ports, counters, calls } = fakePorts({})
-      assert.deepEqual(await autoArmTenancyRejection(claim(over), ENABLED, ports), { kind: 'kept', note: '' })
+      assert.deepEqual(await autoArmTenancyRejection(claim(over), ENABLED, ports), {
+        kind: 'kept',
+        note: '',
+      })
       assert.equal(calls.resettle, 0)
       assert.deepEqual(counters, [`coding_prove.tenancy.third_tenant_control.ineligible.${reason}`])
     }
     const twoTenants = new Map([...PERSONAS].filter(([, p]) => p.tenant !== 't-c'))
     const lone = fakePorts({ personas: twoTenants })
-    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, lone.ports), { kind: 'kept', note: '' })
+    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, lone.ports), {
+      kind: 'kept',
+      note: '',
+    })
     assert.deepEqual(lone.counters, [
       'coding_prove.tenancy.third_tenant_control.ineligible.no_foreign_tenant_persona',
     ])
     const { ports, counters } = fakePorts({ replayStatus: 'throw' })
-    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), { kind: 'kept', note: '' })
+    assert.deepEqual(await autoArmTenancyRejection(claim(), ENABLED, ports), {
+      kind: 'kept',
+      note: '',
+    })
     assert.deepEqual(counters, [
       'coding_prove.tenancy.third_tenant_control.ineligible.replay_failed',
     ])
@@ -361,7 +379,10 @@ describe('tenancy family: rejection routing', () => {
     })
     assert.deepEqual([ok.calls.reanchor, ok.replays], [1, []])
     const vetoed = fakePorts({ reanchor: { kind: 'still_vetoed', result: result(false, 'v') } })
-    assert.deepEqual(await autoArmTenancyRejection(grant, ENABLED, vetoed.ports), { kind: 'kept', note: '' })
+    assert.deepEqual(await autoArmTenancyRejection(grant, ENABLED, vetoed.ports), {
+      kind: 'kept',
+      note: '',
+    })
   })
 
   test('any other rejection keeps the round verdict untouched', async () => {

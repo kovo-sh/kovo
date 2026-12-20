@@ -32,7 +32,9 @@ export interface ChildIdChainClaim {
 /** RFC 6901 JSON Pointer of a codec path. */
 const pointerOf = (path: CodecPath): string =>
   path
-    .map(s => `/${s.kind === 'index' ? s.index : s.key.replaceAll('~', '~0').replaceAll('/', '~1')}`)
+    .map(
+      s => `/${s.kind === 'index' ? s.index : s.key.replaceAll('~', '~0').replaceAll('/', '~1')}`,
+    )
     .join('')
 
 /** The path up to and including its last array index (the collection element), or `null` outside any array. */
@@ -57,7 +59,9 @@ export function listingChildIdNote(claim: ChildIdChainClaim): string {
   if (canary === undefined || canary.length === 0) return ''
   const walk = positionedLeaves(toCodecDocument(sealedOf(claim.probe)))
   if (!walk.ok) return ''
-  const carriers = walk.leaves.filter(l => l.leaf.kind === 'string' && l.leaf.value.includes(canary))
+  const carriers = walk.leaves.filter(
+    l => l.leaf.kind === 'string' && l.leaf.value.includes(canary),
+  )
   const elements = new Map<string, CodecPath>()
   for (const c of carriers) {
     const el = elementPathOf(c.path)
