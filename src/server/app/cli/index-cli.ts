@@ -1,7 +1,7 @@
 /**
  * `kovo index <repo-dir> [--out <path>] [--deadline-ms <n>]` (c64 M3): the standalone `$0` entrypoint -> guard -> id ->
- * sink index. It calls the session static pass's own builder (`buildRepoPolicyIndex`), so its JSONL is byte-identical
- * to the in-session `/kovo-shared/entrypoint-sink-index.jsonl` for the same repo, with zero containers and no model.
+ * sink index over the session static pass's own policy walk + polyglot IR (`buildRepoPolicyIndex`), with zero
+ * containers and no model. Operator tooling only: live agentic runs get their route / guard map from the Turn-0 repo map.
  *
  * Without `--out` the JSONL doc itself is written to stdout (pipe it into `jq` / `rg`); with `--out` the doc is written
  * atomically to that path and ONE `kovo.agent/v1` envelope reports the path and counts. A usage error is always an

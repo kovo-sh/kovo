@@ -1,7 +1,8 @@
 /**
  * Flash discovery scaling wave 1 (`$0`, hermetic, < 5s):
- *   - `repo-tree.md` folds single-child directory chains into one path line with raw whole-subtree file counts and,
- *     once the plane holds the entrypoint-sink index, raw entrypoint counts (no framework / language knowledge);
+ *   - `repo-tree.md` folds single-child directory chains into one path line with raw whole-subtree file counts (no
+ *     framework / language knowledge); the plane tree and the Root card carry the walk's own bytes (the Turn-0 repo
+ *     map is the run's ONE route map: no second entrypoint producer re-renders the tree);
  *   - the byte budget admits the shallowest rows first, so a late top-level subtree is never hidden behind one deep one;
  *   - `source_modules` telemetry counts directories at bind and each first directory touch as raw run counters;
  *   - the Root brief keeps the audit-worker host mechanics out of the optional class-balance cue.
@@ -12,13 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { REPO_TOPOLOGY_TREE_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
-import {
-  renderRepoTree,
-  REPO_FILES_DOC,
-  REPO_TREE_DOC,
-  repoTreeTelemetry,
-} from '../src/server/discovery/repo-topology.ts'
-import { ENTRYPOINT_SINK_INDEX_DOC } from '../src/server/discovery/surface-entrypoint-sink-index.ts'
+import { renderRepoTree, REPO_FILES_DOC, REPO_TREE_DOC } from '../src/server/discovery/repo-topology.ts'
 import { createSourceModulesTelemetry } from '../src/server/engine/coding-swarm/coordinator-coverage-facts.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
@@ -39,37 +34,26 @@ const TELEMETRY = { files: FILES.length, truncated: 2 }
 const dirRows = (tree: string): string[] => tree.split('\n').filter(l => l.startsWith('- `'))
 
 describe('folded repo-tree.md', () => {
-  test('single-child chains fold into one path line with raw subtree file and entrypoint counts', () => {
-    const byFile = new Map([
-      [`${DEEP}api/AccountController.java`, 2],
-      [`${DEEP}api/LoanController.java`, 3],
-      ['web/app/page.tsx', 1],
-    ])
-    const tree = renderRepoTree(FILES, TELEMETRY, { kind: 'indexed', byFile })
+  test('single-child chains fold into one path line with raw subtree file counts', () => {
+    const tree = renderRepoTree(FILES, TELEMETRY)
     assert.deepEqual(dirRows(tree), [
-      '- `./` files=5 entrypoints=6 · .md×1',
-      `- \`${DEEP}\` files=3 entrypoints=5`,
-      `- \`${DEEP}api/\` files=2 entrypoints=5 · .java×2`,
-      `- \`${DEEP}service/\` files=1 entrypoints=0 · .java×1`,
-      '- `web/app/` files=1 entrypoints=1 · .tsx×1',
+      '- `./` files=5 · .md×1',
+      `- \`${DEEP}\` files=3`,
+      `- \`${DEEP}api/\` files=2 · .java×2`,
+      `- \`${DEEP}service/\` files=1 · .java×1`,
+      '- `web/app/` files=1 · .tsx×1',
     ])
     for (const folded of ['`core/`', '`core/src/`', '`core/src/main/java/`', '`web/`'])
       assert.equal(tree.includes(folded), false, folded)
-    assert.match(tree, /directories: 5 · entrypoints: 6 \(entrypoint index rows\)/)
-    assert.deepEqual(repoTreeTelemetry(tree), TELEMETRY)
-  })
-
-  test('without an index the rows carry file counts only and say so', () => {
-    const tree = renderRepoTree(FILES, TELEMETRY, { kind: 'absent' })
-    assert.match(tree, /entrypoints: not indexed/)
-    assert.ok(dirRows(tree).every(r => !r.includes('entrypoints=')))
-    assert.ok(dirRows(tree).includes(`- \`${DEEP}api/\` files=2 · .java×2`))
+    assert.match(tree, /files: 5 · truncated: 2/)
+    assert.match(tree, /directories: 5 · full path list: repo-files\.txt/)
+    assert.equal(tree.includes('entrypoints'), false)
   })
 
   test('the byte budget keeps every shallow row before any deep one and counts the omissions', () => {
     const deep = Array.from({ length: 4000 }, (_, n) => `a/deep/d${n}/x/F${n}.java`)
     const files = [...deep, 'z-late/app.ts']
-    const tree = renderRepoTree(files, { files: files.length, truncated: 0 }, { kind: 'absent' })
+    const tree = renderRepoTree(files, { files: files.length, truncated: 0 })
     assert.ok(Buffer.byteLength(tree) <= REPO_TOPOLOGY_TREE_MAX_BYTES)
     assert.ok(tree.includes('- `a/deep/` files=4000'))
     assert.ok(
@@ -80,29 +64,17 @@ describe('folded repo-tree.md', () => {
     assert.match(tree, new RegExp(`_${4003 - shown} deeper directory row\\(s\\) omitted`))
   })
 
-  test('a malformed summary line fails closed instead of guessing the walk telemetry', () => {
-    assert.throws(() => repoTreeTelemetry('# canary tree\n'), /missing or malformed/)
-  })
-
-  test('the plane tree and the Root card re-render with entrypoint counts once the index is published', () => {
+  test('the plane tree and the Root card carry the walk digest even beside a legacy entrypoint index doc', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-flash-tree-'))
     try {
-      const walkTree = renderRepoTree(FILES, TELEMETRY, { kind: 'absent' })
+      const walkTree = renderRepoTree(FILES, TELEMETRY)
       const plane = { hostDir: dir, mountedAt: '/kovo-shared' }
-      publishRepoTree(plane, walkTree)
-      assert.equal(readFileSync(join(dir, REPO_TREE_DOC), 'utf8'), walkTree, 'no index yet')
       writeFileSync(join(dir, REPO_FILES_DOC), FILES.map(f => `${f}\n`).join(''))
-      const row = (file: string, line: number) =>
-        `${JSON.stringify({ kind: 'entrypoint', at: `${file}:${line}`, symbol: 'h' })}\n`
-      const sink = `${JSON.stringify({ kind: 'sink', at: `${DEEP}api/LoanController.java:9` })}\n`
-      writeFileSync(
-        join(dir, ENTRYPOINT_SINK_INDEX_DOC),
-        row(`${DEEP}api/LoanController.java`, 4) + row(`${DEEP}api/LoanController.java`, 8) + sink,
-      )
+      const row = `${JSON.stringify({ kind: 'entrypoint', at: `${DEEP}api/LoanController.java:4` })}\n`
+      writeFileSync(join(dir, 'entrypoint-sink-index.jsonl'), row)
       publishRepoTree(plane, walkTree)
       const published = readFileSync(join(dir, REPO_TREE_DOC), 'utf8')
-      assert.ok(published.includes(`- \`${DEEP}api/\` files=2 entrypoints=2 · .java×2`), published)
-      assert.ok(published.includes('files: 5 · truncated: 2'))
+      assert.equal(published, walkTree, 'no entrypoint re-render from a second route producer')
       const card = buildRootOrientationCard({
         repoTree: walkTree,
         planeHostDir: dir,
@@ -111,7 +83,8 @@ describe('folded repo-tree.md', () => {
         repoMap: { kind: 'skipped', reason: 'no_workspace' },
         maxBytes: 64 * 1024,
       })
-      assert.ok(card.text.includes(`- \`${DEEP}\` files=3 entrypoints=2`), card.text)
+      assert.ok(card.text.includes(`- \`${DEEP}\` files=3`), card.text)
+      assert.equal(card.text.includes('entrypoints='), false, card.text)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

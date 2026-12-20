@@ -1,5 +1,5 @@
 /**
- * Track d transitive external-call reachability for `/kovo-shared/entrypoint-sink-index.jsonl` (advisory, `$0`). A
+ * Track d transitive external-call reachability for the `kovo index` entrypoint-sink index (advisory, `$0`). A
  * lightweight call graph recorded DURING the index's own single walk (TS / JS parser files + the run's polyglot IR;
  * never a second parse): `def` = a named function / method / class / handler symbol per file, `bind` = a file-local
  * name (parameter, variable, import), `call` = a call / constructor site with its raw callee text, its import-canonical

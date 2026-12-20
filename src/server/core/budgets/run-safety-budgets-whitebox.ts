@@ -220,18 +220,10 @@ export function resolvePolicyModelScanBudget(
 }
 
 /**
- * Physical disk / agent-read ceiling of the Track d `/kovo-shared/entrypoint-sink-index.jsonl` doc (4 MiB, the
- * run-shared plane's per-doc bound). `discovery/surface-entrypoint-sink-index.ts`
+ * Physical disk / read ceiling of the Track d `kovo index` entrypoint-sink index doc (4 MiB, the run-shared plane's
+ * per-doc bound). `discovery/surface-entrypoint-sink-index.ts`
  * drops rows past it in sorted order and counts them in a `truncated` trailer row (`droppedRows` telemetry).
  */
 // kovo-cap: physical:ENTRYPOINT_SINK_INDEX_DOC_OOM_GUARD
 export const ENTRYPOINT_SINK_INDEX_MAX_BYTES = 4 * 1024 * 1024
 
-/**
- * Physical agent-read ceiling of the Turn-0 `/kovo-shared/ast-guard-asymmetry.txt` doc (12 KiB): the structural
- * sibling-guard asymmetry projection of the entrypoint-sink index (`discovery/audit/cam-guard-asymmetry-map.ts`),
- * which renders whole controller groups most-guarded first and counts the groups past it in a trailer line and in its
- * publication result (`workspace.ast_guard_asymmetry.omitted_controllers`).
- */
-// kovo-cap: physical:AST_GUARD_ASYMMETRY_DOC_READ_GUARD
-export const AST_GUARD_ASYMMETRY_MAX_BYTES = 12 * 1024

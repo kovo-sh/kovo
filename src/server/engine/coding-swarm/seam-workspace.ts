@@ -23,9 +23,6 @@
  * session bound with `bindBuiltinRelayDispatcher` (its host builtins, under host auth custody); before that bind and
  * after its unbind every in-container builtin is refused fail-closed (`refuseInContainerBuiltin`, exit 2).
  *
- * When the session static pass staged the entrypoint-sink index, its `$0` sibling-guard asymmetry projection
- * (`ast-guard-asymmetry.txt`, `cam-guard-asymmetry-map.ts`) is published beside it on the plane (advisory, counted).
- *
  * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent); the shared
  * plane is prepared on the first `openWorkspace` and cleaned up by `dispose()` after every workspace released.
  */
@@ -41,11 +38,6 @@ import {
   SHARED_FILE_MODE,
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
-import {
-  type GuardAsymmetryPublication,
-  publishGuardAsymmetryMap,
-} from '../../discovery/audit/cam-guard-asymmetry-map.ts'
-import { publishStagedEntrypointSinkIndex } from '../../discovery/surface-entrypoint-sink-index.ts'
 import {
   prepareRunSharedDir,
   prepareStickyScratchDir,
@@ -162,26 +154,6 @@ const SCRATCH_HOST_FLUSH_COMMAND =
   '-o -type d -user "$u" ! -perm -u=rwx -exec chmod u+rwX,g+rwX {} \\; ' +
   '-o ! -type l -user "$u" -exec chmod u+rwX,g+rwX {} +'
 
-/**
- * The Turn-0 `$0` sibling-guard asymmetry map (`ast-guard-asymmetry.txt`), projected from the just-published entrypoint
- * index. Advisory: a malformed index or failed write is counted (`workspace.ast_guard_asymmetry.failed.<code>`) and the
- * plane opens without the map, never failing the workspace.
- */
-function publishAsymmetryMap(sharedDir: string, bump: SeamSandboxDeps['bump']): void {
-  let out: GuardAsymmetryPublication
-  try {
-    out = publishGuardAsymmetryMap(sharedDir)
-  } catch (err) {
-    const code =
-      (err as NodeJS.ErrnoException).code ?? (err instanceof Error ? err.name : 'unknown')
-    bump(`workspace.ast_guard_asymmetry.failed.${code}`)
-    return
-  }
-  bump(`workspace.ast_guard_asymmetry.${out.kind}`)
-  if (out.kind === 'published' && out.omittedControllers > 0)
-    bump('workspace.ast_guard_asymmetry.omitted_controllers', out.omittedControllers)
-}
-
 export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const { pool, runSignal, bump } = deps
   // `AbortSignal.any` is born aborted when the run signal already is, so a pre-aborted run never opens a lease or
@@ -196,12 +168,6 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const dir = prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined)
     try {
       deps.seedSharedPlane(dir.sharedDir)
-      // Track d: the session static pass's staged `entrypoint-sink-index.jsonl` (run scratch root) onto the plane.
-      if (deps.runScratchDir) {
-        const published = publishStagedEntrypointSinkIndex(deps.runScratchDir, dir.sharedDir)
-        bump(`workspace.entrypoint_sink_index.${published ? 'published' : 'not_staged'}`)
-        if (published) publishAsymmetryMap(dir.sharedDir, bump)
-      }
       // Read-only proof-script SDK (`kovo.d.ts`, `oracles/*.md`, `examples/*`) at `/kovo-sdk` and
       // `/kovo-shared/kovo-sdk`; nested doc dirs (`examples/`) are created shared-mode like the SDK dir itself.
       const sdkDir = join(dir.sharedDir, RUN_SHARED_SDK_DIRNAME)

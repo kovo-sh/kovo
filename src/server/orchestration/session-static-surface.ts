@@ -15,9 +15,7 @@
  * session's bounded walks actually reached (route IR, policy walk, or obligation walk), so an OpenAPI-less repo whose
  * source the walkers indexed still counts as indexed.
  */
-import { runtimeConfigEnv } from '../core/config/index.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
-import { ensureRunScratchRoot } from '../core/scratch/run-scratch-root.ts'
 import {
   attempt as attemptStage,
   degradeTo,
@@ -49,7 +47,6 @@ import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { ENTRYPOINT_SINK_INDEX_MAX_BYTES } from '../core/budgets/run-safety-budgets-whitebox.ts'
 import {
   buildEntrypointSinkIndex,
-  writeEntrypointSinkIndex,
   type EntrypointSinkIndex,
 } from '../discovery/surface-entrypoint-sink-index.ts'
 import { createPolyglotSyntaxIndex, type PolyglotSyntaxIndex } from '../discovery/syntax/index.ts'
@@ -72,7 +69,6 @@ import {
   readLabProvisioning,
   type LabProvisioningMetadata,
 } from '../runtime/lab/lab-persona-provisioner.ts'
-import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
 import { memoizedStaticPass } from './session-static-memo.ts'
 import type { Run } from '../store.ts'
 import {
@@ -211,22 +207,43 @@ export interface RepoPolicyIndex {
   /** Counts-only grammar worker telemetry of the policy phase. */
   readonly parse: Record<string, unknown> & { readonly calls: number }
 }
-type RepoPolicyPass = Omit<RepoPolicyIndex, 'parse'>
+/** The policy walk's stage, the files it reached and the IR it lowered (the index's only inputs). */
+interface RepoPolicyPass {
+  readonly policyStage: RepoPolicyIndex['policyStage']
+  readonly walkedRels: readonly string[]
+  readonly indexFiles: readonly RepoSourceFile[]
+  readonly syntaxFiles: readonly ParsedSyntaxFile[]
+}
 
 /**
- * ONE builder for the session static pass (`buildSessionStaticSurface`) and the standalone `$0` `kovo index` CLI, so
- * both emit a byte-identical `entrypoint-sink-index.jsonl`. A degraded policy model (its stage carries the failure) does
- * NOT drop the index: the walk's files and whatever IR the grammar worker lowered are indexed with `policy: null`
+ * The standalone `$0` `kovo index` CLI builder: the session's policy walk plus the Track d index over the SAME walk +
+ * polyglot IR (zero extra grammar parses). The live session never builds the index: its route / guard map is the
+ * Turn-0 repo map (`/kovo-shared/repo-map.json`). A degraded policy model (its stage carries the failure) does NOT
+ * drop the index: the walk's files and whatever IR the grammar worker lowered are indexed with `policy: null`
  * (no guard rows, `policyGuards: null`).
  */
 export function buildRepoPolicyIndex(input: RepoPolicyIndexInput): RepoPolicyIndex {
-  const phase = withRepoSyntaxPhase(input.repoDir, input.deadlineMs, host =>
-    repoPolicyPass(input, host),
-  )
+  const phase = withRepoSyntaxPhase(input.repoDir, input.deadlineMs, host => {
+    const pass = repoPolicyPass(input, host)
+    const attempt = gatedAttempt(input.signal, input.deadlineMs)
+    const sinkIndexStage = degradeTo(
+      attempt('session.entrypoint_sink_index', () =>
+        buildEntrypointSinkIndex({
+          files: pass.indexFiles,
+          syntaxFiles: pass.syntaxFiles,
+          policy: pass.policyStage.value,
+          maxBytes: ENTRYPOINT_SINK_INDEX_MAX_BYTES,
+          shouldStop: () => input.signal.aborted || Date.now() >= input.deadlineMs,
+        }),
+      ),
+      null,
+    )
+    return { policyStage: pass.policyStage, sinkIndexStage, walkedRels: pass.walkedRels }
+  })
   return { ...phase.value, parse: phase.parse }
 }
 
-/** The policy walk + Track d index over the caller's live syntax index (the caller owns its phase). */
+/** The policy walk over the caller's live syntax index (the caller owns its phase). */
 function repoPolicyPass(input: RepoPolicyIndexInput, host: PolyglotSyntaxIndex): RepoPolicyPass {
   const { repoDir, deadlineMs, signal } = input
   const attempt = gatedAttempt(signal, deadlineMs)
@@ -252,20 +269,7 @@ function repoPolicyPass(input: RepoPolicyIndexInput, host: PolyglotSyntaxIndex):
     }),
     null,
   )
-  // Track d `$0` advisory entrypoint -> guard -> id -> sink index over the SAME walk + IR (zero extra grammar parses).
-  const sinkIndexStage = degradeTo(
-    attempt('session.entrypoint_sink_index', () =>
-      buildEntrypointSinkIndex({
-        files: indexFiles,
-        syntaxFiles,
-        policy: policyStage.value,
-        maxBytes: ENTRYPOINT_SINK_INDEX_MAX_BYTES,
-        shouldStop: () => signal.aborted || Date.now() >= deadlineMs,
-      }),
-    ),
-    null,
-  )
-  return { policyStage, sinkIndexStage, walkedRels }
+  return { policyStage, walkedRels, indexFiles, syntaxFiles }
 }
 
 /** The repo-derived part of the static pass (route IR, policy walk + index, obligations), memoizable by content. */
@@ -314,7 +318,8 @@ function analyzeRepoStatics(
       }),
       null,
     )
-    return { pass, data }
+    // The memo keeps the policy stage only (never the walk's source files or lowered IR).
+    return { policyStage: pass.policyStage, data }
   })
   return { routeIrStage, walkedRels, shared }
 }
@@ -322,18 +327,16 @@ type RepoStaticAnalysis = ReturnType<typeof analyzeRepoStatics>
 
 /**
  * A complete, deterministic analysis: every stage ok, no grammar fault / breaker trip, no file a grammar bound or
- * fault left unparsed (a call timeout / worker parse cancel is wall-clock shaped yet never a counted fault) and no
- * index file the deadline skipped. Anything else is re-analysed by the next run (never reused).
+ * fault left unparsed (a call timeout / worker parse cancel is wall-clock shaped yet never a counted fault). Anything else is re-analysed by the next run (never reused).
  */
 function reusableAnalysis(a: RepoStaticAnalysis): boolean {
-  const { pass, data } = a.shared.value
-  const stages = [a.routeIrStage, pass.policyStage, pass.sinkIndexStage, data]
+  const { policyStage, data } = a.shared.value
+  const stages = [a.routeIrStage, policyStage, data]
   return (
     stages.every(s => s.status === 'ok') &&
     a.shared.parse.faults === 0 &&
     a.shared.parse.breakerTrips === 0 &&
-    a.shared.boundedUnparsed === 0 &&
-    (pass.sinkIndexStage.value?.counts.filesSkipped ?? 0) === 0
+    a.shared.boundedUnparsed === 0
   )
 }
 
@@ -360,17 +363,11 @@ export function buildSessionStaticSurface(
   // A hit ran no grammar phase: its cached counts are never re-reported as this run's grammar work.
   if (memo.outcome.kind !== 'hit' && shared.parse.calls > 0)
     event('session.polyglot_parse', 'polyglot grammar worker phase closed', shared.parse)
-  const { policyStage, sinkIndexStage } = shared.value.pass
+  const { policyStage } = shared.value
   const dataStage = shared.value.data
   const policyModel = policyStage.value
-  const sinkIndex = sinkIndexStage.value
-  if (sinkIndex) stageEntrypointSinkIndex(graph, run, sinkIndex, event)
   const diskSdlOperations = dataStage.value?.sdlOperations ?? []
-  // An aborted policy walk already reports the abort; the index stage it starved is its consequence, not a new one.
-  const policyAborted =
-    policyStage.status === 'degraded' && policyStage.failures.every(f => f.code === 'aborted')
-  const indexStages = policyAborted && sinkIndexStage.value === null ? [] : [sinkIndexStage]
-  const stages = [routeIrStage, policyStage, ...indexStages, dataStage]
+  const stages = [routeIrStage, policyStage, dataStage]
   reportDegradedStages(stages, (message, detail) =>
     event('session.advisory_stage.degraded', message, detail),
   )
@@ -401,8 +398,6 @@ export function buildSessionStaticSurface(
     policyLeads: surface.policyLeads.length,
     // Counts-only syntax coverage of the policy walk (`parsed` / `unparsed.<reason>` per file); null when degraded.
     policySyntaxCoverage: policyModel?.syntaxCoverage ?? null,
-    // Counts-only Track d index coverage (rows per kind, clipped rows, deadline-skipped files); null when degraded.
-    entrypointSinkIndex: sinkIndex?.counts ?? null,
     ...labProvisioningCounts(lab),
   })
   if (lab)
@@ -413,34 +408,6 @@ export function buildSessionStaticSurface(
       intraTenantRolePairs: lab.intraTenantRolePairs,
     })
   return surface
-}
-
-/**
- * Stage the Track d index in the run scratch root (`resolveRunScratchRoot`, the same root the live seam's sandbox gets),
- * from where `seam-workspace.ts` publishes it onto `/kovo-shared` when the plane is prepared. Counts-only events: a run
- * id that is no custody token or a failed write is one `session.entrypoint_sink_index.unstaged` event (never silent).
- */
-function stageEntrypointSinkIndex(
-  graph: LiveRunGraph,
-  run: Run,
-  index: EntrypointSinkIndex,
-  event: (kind: string, message: string, detail: Record<string, unknown>) => void,
-): void {
-  const unstaged = (reason: string, code: string | null): void =>
-    event('session.entrypoint_sink_index.unstaged', 'Entrypoint sink index not staged', {
-      reason,
-      code,
-    })
-  try {
-    const root = resolveRunScratchRoot(graph.storage.directory, run.id, runtimeConfigEnv())
-    if (root === null) return unstaged('run_id_not_custody_token', null)
-    writeEntrypointSinkIndex(index, ensureRunScratchRoot(root))
-    event('session.entrypoint_sink_index.staged', 'Entrypoint sink index staged', index.counts)
-  } catch (err) {
-    const code =
-      (err as NodeJS.ErrnoException).code ?? (err instanceof Error ? err.name : 'unknown')
-    unstaged('write_failed', code)
-  }
 }
 
 /** `AbortError`-named stop so `attempt` classifies the skipped stage as `aborted` (never a generic exception). */
