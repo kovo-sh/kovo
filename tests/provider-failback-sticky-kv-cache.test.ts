@@ -2,7 +2,7 @@
  * Sticky per-session provider pinning (KV-cache preservation): once a worker session fails over from profile A to
  * a healthy profile B and builds a warm KV cache there, it stays on B after A recovers (no cache-busting mid-session
  * failback). It leaves B only when B itself fails, and a brand-new session (no pin) routes to the recovered A at its
- * spawn boundary. Pure router, injectable clock.
+ * spawn boundary once A's run-shared failback demotion expires. Pure router, injectable clock.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -89,12 +89,19 @@ test('pin 2: B then fails while A is healthy -> the worker cleanly fails over to
   assert.equal(shed.allOpenFallback, false)
 })
 
-test('pin 3: a brand-new sibling worker spawned after A recovers routes to A immediately', () => {
+test('pin 3: a brand-new sibling worker routes to A once its failback demotion expires', () => {
   const { clock, router } = failoverToB()
   recoverA(clock, router)
   const fresh = 'run_1:asset_b:worker_9'
   assert.equal(router.getStickyProvider(fresh), null)
-  assert.deepEqual(ids(router.orderCandidates(POOL, fresh)), ['profile-a', 'profile-b'])
+  // A closed circuit is not a failback target while A's (sticky) demotion holds: one run-shared state machine.
+  const demoted = router.orderCandidates(POOL, fresh)
+  assert.deepEqual(ids(demoted), ['profile-b', 'profile-a'], 'a demoted profile stays a routable last hop')
+  assert.deepEqual(demoted.failbackDemoted, { profileId: 'profile-a', toProfileId: 'profile-b' })
+  clock.t += ProviderCircuitBreakerRouter.RUN_SHARED_COOLDOWN_POLICY.failback!.stickyCooldownMs
+  const recovered = router.orderCandidates(POOL, fresh)
+  assert.deepEqual(ids(recovered), ['profile-a', 'profile-b'])
+  assert.equal(recovered.failbackDemoted, null)
   router.recordSuccess('profile-a', fresh)
   assert.equal(router.getStickyProvider(fresh), 'profile-a')
   // The in-flight worker is untouched by the sibling's choice.

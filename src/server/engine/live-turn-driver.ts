@@ -42,16 +42,13 @@ import type { InvestigatorAction } from './tools/index.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-breaker.ts'
 import { runProviderCircuit } from './run-provider-circuit.ts'
 import {
-  hopFailoverCounter, type InFlightAttempt, PREEMPTED_MESSAGE, preemptSilentSiblings,
+  hopFailoverCounter, type InFlightAttempt, PREEMPTED_MESSAGE, PROVIDER_FAILOVER_SIBLING_PREEMPTED_COUNTER,
+  preemptSilentSiblings,
 } from './live-turn-sibling-preempt.ts'
 import { awaitCoolingSibling } from './live-turn-cooldown-wait.ts'
 import { earliestPoolRecovery, exhaustedTurnError, TurnExhaustion } from './live-turn-exhaustion.ts'
-import {
-  createProviderFailbackBackoff, failbackBackoffFaultKind, PROVIDER_FAILOVER_SIBLING_PREEMPTED_COUNTER,
-} from './live-turn-failback-backoff.ts'
-import {
-  PROVIDER_FAILBACK_BACKOFF_BOUNDS, PROVIDER_FAILOVER_WINDOW_BOUNDS, resolveActiveStreamTotalTimeoutMs,
-} from '../core/budgets/run-safety-budgets-llm.ts'
+import { emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead } from './live-turn-failback-telemetry.ts'
+import { PROVIDER_FAILOVER_WINDOW_BOUNDS, resolveActiveStreamTotalTimeoutMs } from '../core/budgets/run-safety-budgets-llm.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { createLlmSpendLedger, LLM_SPEND_PERSIST_FAILED_COUNTER, type LlmSpendLedger } from './llm-spend-ledger.ts'
 import { PROVIDER_STALL_CREDIT_COUNTER } from './provider-stall-credit.ts'
@@ -469,11 +466,10 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   const inFlight = new Map<string, Set<InFlightAttempt>>()
   /** Run-scoped auth / quota-dead profiles: routed around while a non-hard sibling remains (one 402 never ends a turn). */
   const hardFailed = new HardFailedProfiles()
-  /** Run-scoped stall backoff: a repeatedly stalling profile is demoted (never a failback target), then sticky-demoted. */
-  const failbackBackoff = createProviderFailbackBackoff({
-    storage: deps.storage, run: deps.run, policy: PROVIDER_FAILBACK_BACKOFF_BOUNDS, now: Date.now,
-    bumpCounter: (key, detail) => bumpTraceCounter(deps, key, detail),
-  })
+  /** Failback demotion lives in the run-shared circuit (ONE state machine); this sink only reports its transitions. */
+  const failback: FailbackTelemetrySink = {
+    storage: deps.storage, run: deps.run, bumpCounter: (key, detail) => bumpTraceCounter(deps, key, detail),
+  }
   /** A failover target is routable while its shared circuit is not cooling and it is outside its hard cooldown. */
   const isRoutable = (profileId: string): boolean => circuitRouter.getProviderState(profileId) !== 'OPEN' && !hardFailed.excludes(profileId)
   let lastAllCoolingEventMs = 0
@@ -550,10 +546,10 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     // Prefill-aware first-event window: only the tail appended since this conversation's last served prompt ON THE
     // SAME profile is uncached (resolved per candidate below; a cold failover backup prefills everything).
     const promptTokens = estimateRequestTokens(sendReq.messages)
-    const routable = failbackBackoff.route(hardFailed.route(activePool), req)
-    const { ordered, allOpenFallback } = circuitRouter.orderCandidates(
-      routable, oneShotPlanner ? undefined : { sessionId: sessionKey },
+    const { ordered, allOpenFallback, failbackDemoted } = circuitRouter.orderCandidates(
+      hardFailed.route(activePool), oneShotPlanner ? undefined : { sessionId: sessionKey },
     )
+    noteFailbackDemotedLead(failback, req, failbackDemoted)
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
     // A lone-profile pool re-sends every transient failure to it, bounded only by the run horizon, aborts and backoff;
     // a multi-profile pool walks its routed hops, then waits (horizon-bounded) for any untried cooling sibling before
@@ -613,11 +609,10 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       if (outcome.terminated) return terminated()
       if (outcome.ok && outcome.actions) {
         hardFailed.clear(candidate.id)
-        circuitRouter.recordSuccess(candidate.id, oneShotPlanner ? undefined : sessionKey, {
+        emitFailbackEvents(failback, req, circuitRouter.recordSuccess(candidate.id, oneShotPlanner ? undefined : sessionKey, {
           startedAtMs: attempt.startedAtMs, latencyMs: outcome.elapsedMs,
-        })
+        }))
         if (!oneShotPlanner) servedPromptTokens.set(servedPrefixKey(sessionKey, candidate.id), promptTokens)
-        if (!single) failbackBackoff.noteSuccess(candidate.id, attempt.startedAtMs, req)
         if (recorder) {
           // A write / redaction refusal never disrupts the live turn, but is counted (never silently erased).
           const toolLess = option7ActiveTools(sendReq.toolNames, deps.tools).length === 0
@@ -643,18 +638,17 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       let siblingsPreempted = 0
       if (!isolatePlannerFailure && !outcome.preempted && !queuedAbort) {
         const failureAtMs = Date.now()
-        circuitRouter.recordFailure(candidate.id, {
+        // Episode stamp = when the request reached the provider: one sent before the latest trip never re-trips it.
+        emitFailbackEvents(failback, req, circuitRouter.recordFailure(candidate.id, {
           kind, status: outcome.status ?? null, retryAfterMs: outcome.retryAfterMs ?? null,
+          startedAtMs: permitAtMs ?? attempt.startedAtMs,
           // The stall clock is served time since the permit grant, never local queue time.
           ...(kind === 'stall_timeout' && permitAtMs !== null ? { isStallTimeout: true, stallDurationMs: failureAtMs - permitAtMs } : {}),
           hard: outcome.hard ?? false,
-        }, sessionKey)
+        }, sessionKey))
         if (kind === 'stall_timeout' && permitAtMs !== null && circuitRouter.getProviderState(candidate.id) === 'OPEN') {
           siblingsPreempted = preemptSilentSiblings(inFlight, candidate.id, permitAtMs, isRoutable)
         }
-        // Every transient circuit-tripping fault (stall / 429 / 5xx / stream drop) backs off failback to this profile.
-        const fault = failbackBackoffFaultKind(kind)
-        if (fault !== null && !single) failbackBackoff.noteFault(candidate.id, fault, attempt.startedAtMs, req)
         if (!outcome.profileFailureRecorded) {
           // A driver-level stall abort carries no typed failure: hand `stall` over so the persisted circuit opens.
           const failureKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)

@@ -25,6 +25,9 @@ export interface InFlightAttempt {
   permitAtMs: number | null
 }
 
+/** Live-trace counter: a failover hop forced by a sibling's coordinated preemption (not an independent fault). */
+export const PROVIDER_FAILOVER_SIBLING_PREEMPTED_COUNTER = 'provider.failover_sibling_preempted'
+
 export const PREEMPTED_MESSAGE =
   'Preempted: a sibling turn observed this provider stall; failing over early.'
 
