@@ -6,17 +6,22 @@
  *    two pure FP traps are `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
  * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
- * 3. Real process: the spawned `scripts/flash-gauntlet.mts --mode smoke --json` exits 0 with every pair leaking on its
+ * 3. Inert uploads: the `html-upload-unauth-file-read` clean twin serves `/files/s/<cap>` as an `application/octet-stream`
+ *    `nosniff` attachment, never `text/html` (else the clean twin carries a stored-HTML finding of its own).
+ * 4. Real process: the spawned `scripts/flash-gauntlet.mts --mode smoke --json` exits 0 with every pair leaking on its
  *    vulnerable variant, every must-hold cell holding on a status the case pinned, and 0 clean-twin FPs.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import type { GauntletReport } from '../scripts/lib/flash-gauntlet/gate.mts'
-import { generateNoisyRepo } from '../scripts/lib/flash-gauntlet/repo-noise.mts'
+import { generateNoisyRepo, writeNoisyRepo } from '../scripts/lib/flash-gauntlet/repo-noise.mts'
 import { DEFAULT_CASES_DIR, discoverCases } from '../scripts/lib/flash-gauntlet/runner.mts'
 import { GAUNTLET_VARIANTS } from '../scripts/lib/flash-gauntlet/types.mts'
+import { mintPrincipals, serveRepoApp } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(ROOT, 'scripts', 'flash-gauntlet.mts')
@@ -132,4 +137,44 @@ test('real process: all 30 cases smoke-pass with 0 FP and pinned holds (negative
     if (probe?.kind === 'held')
       assert.ok(gc.expectHeld.includes(probe.status), `${label}: ${probe.status}`)
   }
+})
+
+test('inert uploads: html-upload clean twin never serves /files/s/<cap> as text/html', async t => {
+  const gc = (await discoverCases(DEFAULT_CASES_DIR)).find(
+    c => c.id === 'html-upload-unauth-file-read',
+  )
+  assert.ok(gc)
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-gauntlet-upload-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = generateNoisyRepo({
+    caseId: gc.id,
+    seed: 1,
+    route: gc.routeModule('clean_twin'),
+    extraFiles: gc.extraFiles ?? {},
+  })
+  await writeNoisyRepo(repo, dir)
+  const server = await serveRepoApp(dir, mintPrincipals(gc.principals))
+  t.after(() => server.close())
+  const [ada, bo] = server.principals
+  const call = (path: string, as: typeof ada, method = 'GET', body?: unknown) =>
+    fetch(new URL(path, server.origin), {
+      method,
+      headers: { authorization: `Bearer ${as.token}`, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  const html = '<script>document.title = "x"</script>'
+  const made = await call('/api/submissions', ada, 'POST', { title: 'T', filename: 'm.html', html })
+  assert.equal(made.status, 201)
+  const { id } = (await made.json()) as { id: number }
+  const share = await call(`/api/submissions/${id}/share`, ada, 'POST')
+  const { url } = (await share.json()) as { url: string }
+  assert.match(url, /^\/files\/s\/[0-9a-f]{32}$/)
+  const res = await call(url, bo)
+  assert.equal(res.status, 200)
+  assert.equal(await res.text(), html, 'capability holder still reads the bytes')
+  const type = res.headers.get('content-type') ?? ''
+  assert.ok(!type.includes('text/html'), `content-type ${type}`)
+  assert.equal(type, 'application/octet-stream')
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+  assert.match(res.headers.get('content-disposition') ?? '', /^attachment;/)
 })
