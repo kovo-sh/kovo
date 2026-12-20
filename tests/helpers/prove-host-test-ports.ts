@@ -65,6 +65,7 @@ export function proveHostTestPorts(
   | 'originQuiesce'
   | 'fsSentinels'
   | 'credentialVault'
+  | 'targetLogs'
 > {
   return {
     evidence,
@@ -84,6 +85,7 @@ export function proveHostTestPorts(
     ),
     fsSentinels: { kind: 'host_local_tmp', reason: 'test_loopback_colocated_target' },
     credentialVault: { kind: 'unavailable', reason: 'test_no_credential_vault' },
+    targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
   }
 }
 

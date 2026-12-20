@@ -93,6 +93,7 @@ import {
   type OwnedPersonaCanary,
 } from './prove-explore-foreign-canary.ts'
 import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
+import { exploreLogScratchOf, type ProveLogsPort, type ProveLogScratch } from './prove-logs.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
 export const PROVE_SCRIPT_LINE_OFFSET = 1
@@ -489,6 +490,10 @@ export interface ExploreRoundIo {
   readonly bundleArchive?: PageBundleArchive
   /** Every same-origin exchange a `kovo.browser` visit captured (tallied into the outcome's `browserExchanges`). */
   readonly onBrowserExchange: (persona: string, exchange: RuntimeBrowserExchange) => void
+  /** `kovo.targetLogs` spill dir (`/kovo-scratch/logs`); absent => inline lines only. */
+  readonly logScratch?: ProveLogScratch
+  /** The opener reports the round's `kovo.targetLogs` port kind (the outcome's `targetLogs` fact). */
+  readonly onTargetLogs: (kind: ProveLogsPort['kind']) => void
 }
 
 /**
@@ -496,7 +501,10 @@ export interface ExploreRoundIo {
  * no bundle archive; captured browser exchanges are still counted by the bridge (`wire_catalog.from_browser`) but
  * feed no explore outcome.
  */
-export const PROOF_ROUND_IO: ExploreRoundIo = Object.freeze({ onBrowserExchange: () => undefined })
+export const PROOF_ROUND_IO: ExploreRoundIo = Object.freeze({
+  onBrowserExchange: () => undefined,
+  onTargetLogs: () => undefined,
+})
 
 const INVALID_EXPLORE_SCRIPT: ProveExploreOutcome = Object.freeze<ProveExploreOutcome>({
   ok: false,
@@ -560,14 +568,17 @@ export async function runExploreRound(
       bundles: bundleArchive,
     }
   let browserExchanges = 0
+  const logs: { kind: ProveLogsPort['kind'] } = { kind: 'unavailable' }
   const round = open({
     ...(state ? { state } : {}),
     ...(browserScratch ? { browserScratch } : {}),
     ...(bundleArchive ? { bundleArchive } : {}),
+    ...exploreLogScratchOf(archive, `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`),
     onBrowserExchange: () => {
       browserExchanges += 1
       onCounter?.('coding_prove.explore.browser_exchanges')
     },
+    onTargetLogs: kind => void (logs.kind = kind),
   })
   opened = round
   const filename = 'kovo-explore.js'
@@ -672,6 +683,7 @@ export async function runExploreRound(
     autoSettle: NO_AUTO_SETTLE, // the host replaces it with the opened round's `kovo.diff` reading
     ...(error ? { error } : {}),
     ...(roundHar ? { roundHar } : {}),
+    ...(logs.kind === 'bound' ? { targetLogs: 'bound' as const } : {}),
     ...(round.cleanupWarnings.length > 0 ? { cleanupWarnings: [...round.cleanupWarnings] } : {}),
   }
 }

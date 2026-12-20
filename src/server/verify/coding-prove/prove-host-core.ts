@@ -65,6 +65,7 @@ import type { ProveCredentialVaultPort } from './prove-auth-handshake.ts'
 import type { ProveRedeemedTokenPort } from './prove-redeemed-token-custody.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
 import type { RoundIsolation } from './prove-quiet-window.ts'
+import type { ProveLogsPort } from './prove-logs.ts'
 export type {
   ProveBrowserBinding,
   ProveCrossSitePort,
@@ -172,6 +173,8 @@ export interface CodingProveHostOptions {
   readonly fsSentinels: ProveFsSentinelPort
   /** Host credential vault for `persona_login` / `user.secret` (`unavailable` => those calls fail closed as misuse). */
   readonly credentialVault: ProveCredentialVaultPort
+  /** The run's sanitized target log reader (`kovo.targetLogs`, explore rounds only; `unavailable` => typed refusal). */
+  readonly targetLogs: ProveLogsPort
 }
 
 /** One round session's lease on one origin: the pending acquisition, then its token (released at round end). */
@@ -230,6 +233,7 @@ export interface ProveHostCore {
   /** C100 M3: proof round session -> its isolation claim / phase (dropped at round end, bounded by live rounds). */
   readonly roundIsolation: Map<string, RoundIsolation>
   readonly fsSentinels: ProveFsSentinelPort
+  readonly targetLogs: ProveLogsPort
   /** Live round sentinel-lock holds: round session -> pending release (dropped at round end, bounded by live rounds). */
   readonly fsSentinelHolds: Map<string, Promise<() => void>>
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
@@ -301,6 +305,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     roundQuietWindows: new Map(),
     roundIsolation: new Map(),
     fsSentinels: opts.fsSentinels,
+    targetLogs: opts.targetLogs,
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,
     attestedCredentials: new Map(),

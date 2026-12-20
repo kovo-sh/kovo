@@ -246,6 +246,7 @@ async function proveEgress(
       originQuiesce: ports.originQuiesce,
       fsSentinels: ports.fsSentinels,
       credentialVault: ports.credentialVault,
+      targetLogs: ports.targetLogs,
     },
     onCounter: (name: string) => counters.push(name),
   })

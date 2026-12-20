@@ -86,6 +86,8 @@ export function createPostWorkerAdjudicator(
     originQuiesce: rounds.originQuiesce,
     fsSentinels: unavailable,
     credentialVault: unavailable,
+    // Read-only re-adjudication runs no explore round: `kovo.targetLogs` has no lab target to read.
+    targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     guardAnchors: unavailable,
     sourceRepo: unavailable,
