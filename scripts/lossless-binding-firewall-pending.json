@@ -29,7 +29,6 @@
     "src/server/kernel/oracles/signed-url-upload-policy.ts": 1,
     "src/server/kernel/oracles/tenancy-handle-veto.ts": 2,
     "src/server/kernel/oracles/tenancy-sanitized-subset.ts": 1,
-    "src/server/kernel/oracles/tenancy-server-defaults.ts": 1,
     "src/server/kernel/oracles/timing-dose.ts": 1,
     "src/server/kernel/support/compute-expr-wire.ts": 1,
     "src/server/kernel/support/missing-authentication-anon-carriers.ts": 1,

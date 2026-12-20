@@ -16,10 +16,7 @@ import {
 } from '../src/server/kernel/fact-graph/index.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  buildOracleFactGraph,
-  serverDefaultedEnums,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
@@ -27,6 +24,7 @@ import {
 import {
   sameBodyReading,
   sameQueryReading,
+  vetoBodyMayAlias,
 } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
 import {
   assessCapabilityDominance,
@@ -131,7 +129,7 @@ describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query sy
     assert.equal(sameQueryReading('/a?filter[a]=1&filter[b]=2', '/a?filter[b]=2&filter[a]=1'), true)
   })
 
-  it('sameBodyReading and serverDefaultedEnums reject duplicate/case-colliding JSON controls and veto first-wins JSON 200 OK', () => {
+  it('sameBodyReading rejects duplicate/case-colliding JSON controls and vetoBodyMayAlias vetoes first-wins JSON 200 OK', () => {
     const makeGql = (
       id: string,
       seq: number,
@@ -244,16 +242,6 @@ describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query sy
       ),
       true,
     )
-    assert.notEqual(
-      serverDefaultedEnums(
-        gExact,
-        [anchor, probe, anonExact, outExact],
-        gExact.exchangesById.get(oracleFactId(anchor))!,
-        gExact.exchangesById.get(oracleFactId(probe))!,
-        anchor,
-      ),
-      null,
-    )
 
     const gDup = buildOracleFactGraph([anchor, probe, anonExact, outDupDeny])
     assert.equal(
@@ -263,29 +251,15 @@ describe('R3-05 review 2: first-wins leak sweep, JSON body reading, and query sy
       ),
       false,
     )
-    assert.equal(
-      serverDefaultedEnums(
-        gDup,
-        [anchor, probe, anonExact, outDupDeny],
-        gDup.exchangesById.get(oracleFactId(anchor))!,
-        gDup.exchangesById.get(oracleFactId(probe))!,
-        anchor,
-      ),
-      null,
-      'duplicate-key JSON denial never credits serverDefaultedEnums',
-    )
 
     const gFw = buildOracleFactGraph([anchor, probe, anonExact, outExact, outFirstWinsOk])
     assert.equal(
-      serverDefaultedEnums(
-        gFw,
-        [anchor, probe, anonExact, outExact, outFirstWinsOk],
-        gFw.exchangesById.get(oracleFactId(anchor))!,
+      vetoBodyMayAlias(
+        gFw.exchangesById.get(oracleFactId(outFirstWinsOk))!,
         gFw.exchangesById.get(oracleFactId(probe))!,
-        anchor,
       ),
-      null,
-      'first-wins duplicate-key JSON 200 OK vetoes serverDefaultedEnums',
+      true,
+      'first-wins duplicate-key JSON 200 OK may alias the probe (vetoes)',
     )
   })
 })

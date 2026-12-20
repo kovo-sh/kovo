@@ -3,7 +3,8 @@
  * Independent R3-05 review pins for FIX-QA-D3B9C4FCF-DECODED-IDENTITY-KEYS:
  *   - tenancy_canary + tenancy-visibility: RFC 3986 vs WHATWG `+`/`%2B`/`%20` query aliasing, double-`?` leading
  *     delimiter stripping, case-colliding/semicolon query keys, E1 anonymous boundary witness repeated-key bypass,
- *     and serverDefaultedEnums veto polarity across WHATWG `+` and first-wins repeats;
+ *     and the shared `vetoQueryMayAlias` veto polarity across WHATWG `+` and first-wins repeats (its C26
+ *     `serverDefaultedEnums` caller was retired by c60-578ba1d0ca; boundary-witness keeps the primitive live);
  *   - capability-lattice: exactKey / assessCapabilityDominance fail closed on `+`/`%2B`, `+`/`%20` duplicate-key
  *     smuggling, double-`?`, case-colliding query/JSON keys, `;` delimiters, and absent-vs-null request bodies.
  */
@@ -16,10 +17,7 @@ import {
 } from '../src/server/kernel/fact-graph/index.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  buildOracleFactGraph,
-  serverDefaultedEnums,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
@@ -27,6 +25,7 @@ import {
 import {
   sameConcreteTarget,
   sameQueryReading,
+  vetoQueryMayAlias,
 } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
 import {
   assessCapabilityDominance,
@@ -99,7 +98,7 @@ describe('R3-05 review: tenancy_canary + tenancy-visibility query identity and E
     assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
   })
 
-  it('VETO polarity: sameConcreteTarget keeps WHATWG +/%20 aliasing without widening +/%2B; serverDefaultedEnums vetoes first-wins and WHATWG + 200 OK', () => {
+  it('VETO polarity: sameConcreteTarget keeps WHATWG +/%20 aliasing without widening +/%2B; vetoQueryMayAlias vetoes first-wins and WHATWG + 200 OK', () => {
     const makeEx = (
       id: string,
       seq: number,
@@ -226,12 +225,12 @@ describe('R3-05 review: tenancy_canary + tenancy-visibility query identity and E
 
     const basePool = [anchor, probe, anonDeny, outDeny]
     const gBase = buildOracleFactGraph(basePool)
-    const af = gBase.exchangesById.get(oracleFactId(anchor))!
     const pf = gBase.exchangesById.get(oracleFactId(probe))!
-    assert.notEqual(
-      serverDefaultedEnums(gBase, basePool, af, pf, anchor),
-      null,
-      'clean twin strips default',
+    const outFact = gBase.exchangesById.get(oracleFactId(outDeny))!
+    assert.equal(
+      sameQueryReading(outFact.pathAndQuery, pf.pathAndQuery),
+      true,
+      'exact control binds',
     )
 
     const plusPool = [...basePool, anonPlusOk, anonPct2b]
@@ -246,29 +245,19 @@ describe('R3-05 review: tenancy_canary + tenancy-visibility query identity and E
       '+ and %2B never collide in sameConcreteTarget',
     )
     assert.equal(
-      serverDefaultedEnums(
-        gPlus,
-        plusPool,
-        gPlus.exchangesById.get(oracleFactId(anchor))!,
-        pfPlus,
-        anchor,
-      ),
-      null,
-      'WHATWG + 200 OK vetoes serverDefaultedEnums',
+      vetoQueryMayAlias(plusOkFact.pathAndQuery, pfPlus.pathAndQuery),
+      true,
+      'WHATWG + 200 OK may alias the probe (vetoes)',
     )
 
-    const fwPool = [...basePool, outFirstWinsOk]
-    const gFw = buildOracleFactGraph(fwPool)
+    const gFw = buildOracleFactGraph([...basePool, outFirstWinsOk])
     assert.equal(
-      serverDefaultedEnums(
-        gFw,
-        fwPool,
-        gFw.exchangesById.get(oracleFactId(anchor))!,
-        gFw.exchangesById.get(oracleFactId(probe))!,
-        anchor,
+      vetoQueryMayAlias(
+        gFw.exchangesById.get(oracleFactId(outFirstWinsOk))!.pathAndQuery,
+        gFw.exchangesById.get(oracleFactId(probe))!.pathAndQuery,
       ),
-      null,
-      'first-wins repeated-key 200 OK vetoes serverDefaultedEnums',
+      true,
+      'first-wins repeated-key 200 OK may alias the probe (vetoes)',
     )
   })
 })
