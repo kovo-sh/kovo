@@ -42,7 +42,8 @@ function launchNearWrapUp(h: Harness, turns: readonly SwarmLlmResponse[]): Promi
 }
 
 const WRAP_UP = /^\[host notice\] wall=\d+s\/18s remaining/
-const FINAL_WRITE = /^\[host notice\] \/kovo-scratch\/repo-map\.json does not exist\. Final write turn/
+const FINAL_WRITE =
+  /^\[host notice\] \/kovo-scratch\/repo-map\.json does not exist\. Final write turn/
 
 describe('Turn-0 repo map: wrap-up final write turn', () => {
   test('a text-only reply after the wrap-up notice gets one final write turn and the map publishes', async () => {

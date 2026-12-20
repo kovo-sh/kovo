@@ -371,7 +371,12 @@ describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail 
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       repo: null,
       transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: { recordEvent: () => undefined, recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
+      telemetry: {
+        recordEvent: () => undefined,
+        recordCounter: () => {},
+        spendUsd: () => 0,
+        elapsedSec: () => 1,
+      },
       surface: { read: () => null },
     }
     const scratchDir = join(mkdtempSync(join(tmpdir(), 'auto-settle-')), 'w1')

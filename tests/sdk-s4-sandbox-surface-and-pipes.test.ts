@@ -126,7 +126,12 @@ async function runSteps(
     repo: null,
     sandbox: bashSandbox,
     transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: { recordEvent: () => undefined, recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
+    telemetry: {
+      recordEvent: () => undefined,
+      recordCounter: () => {},
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
     surface: { read: () => null },
   }
   await runMinimalCodingWorker({

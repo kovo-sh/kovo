@@ -399,13 +399,17 @@ function recordOutcomeEvent(
   const facts = { filesRead: tally.filesRead, turns: tally.turns, wallMs: tally.wallMs }
   switch (o.kind) {
     case 'published':
-      return event(REPO_MAP_OUTCOME_EVENT, `Turn-0 repo map published (${o.artifact.routes.length} routes).`, {
-        outcome: o.kind,
-        routes: o.artifact.routes.length,
-        highValue: o.artifact.highValue.length,
-        refsDropped: o.refsDropped,
-        ...facts,
-      })
+      return event(
+        REPO_MAP_OUTCOME_EVENT,
+        `Turn-0 repo map published (${o.artifact.routes.length} routes).`,
+        {
+          outcome: o.kind,
+          routes: o.artifact.routes.length,
+          highValue: o.artifact.highValue.length,
+          refsDropped: o.refsDropped,
+          ...facts,
+        },
+      )
     case 'failed':
     case 'skipped':
       return event(REPO_MAP_OUTCOME_EVENT, `Turn-0 repo map ${o.kind} (${o.reason}).`, {
@@ -440,13 +444,11 @@ export async function launchRepoMapRecon(i: RepoMapReconInput): Promise<RepoMapO
     return skipped
   }
   const tally: ReconTally = { usd: 0, filesRead: 0, turns: 0, wallMs: 0 }
-  const outcome = await recon(i, binding.b, tally).catch(
-    (err: unknown): RepoMapOutcome => ({
-      kind: 'failed',
-      reason: 'workspace_error',
-      detail: err instanceof Error ? err.message : String(err),
-    }),
-  )
+  const outcome = await recon(i, binding.b, tally).catch((err: unknown): RepoMapOutcome => ({
+    kind: 'failed',
+    reason: 'workspace_error',
+    detail: err instanceof Error ? err.message : String(err),
+  }))
   countOutcome(outcome, i.counter)
   recordOutcomeEvent(outcome, tally, i.event)
   return outcome

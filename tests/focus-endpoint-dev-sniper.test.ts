@@ -207,7 +207,12 @@ async function runEngine(cfg: Partial<KovoEngineConfig>): Promise<SwarmLlmReques
     surface: { read: () => null },
     repo: null,
     transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: { recordEvent: () => undefined, recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
+    telemetry: {
+      recordEvent: () => undefined,
+      recordCounter: () => {},
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
     runScratchDir: null,
   }
   await codingSwarmEngine.run(rt, {
