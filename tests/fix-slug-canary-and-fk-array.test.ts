@@ -4,7 +4,7 @@
  *     anchor's exact object id carrying the fresh secret (verbatim, or the ONE composite id embedding it); a
  *     pre-existing id that never carries the secret is never bound in its place, while an explicitly adopted
  *     pre-existing id still binds as the baseline id;
- *   - CFVC: a seed-bar formatted mint binds as a `victim_seed` like a default seed (`bindVictimCanary`); in read mode a
+ *   - CFVC: a seed-bar formatted mint binds as a `victim_seed` like a default seed (`bindOwnerCanary`); in read mode a
  *     probe that itself sends the secret demotes it to the baseline id (`readSeedOf`); a uuid never seeds;
  *   - RFC 6901 array-index segments (`/teams/0`, `/items/1/orgId`) pick exactly that element; an out-of-bounds index
  *     or a non-array target resolves nothing and fails closed (`fk_leaf_path_unresolved`).
@@ -18,10 +18,10 @@ import {
   type SecondaryFkSettlementPlan,
 } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
 import {
-  adoptedVictimBinding,
+  adoptedOwnerBinding,
   attributeCanaryMints,
-  bindVictimCanary,
-  formattedVictimBinding,
+  bindOwnerCanary,
+  formattedOwnerBinding,
   hostMintLedgerOf,
   type ProveCanaryMint,
   readSeedOf,
@@ -97,7 +97,7 @@ function slugRound(readback: unknown): {
 describe('formatted slug victimCanary keeps its minted provenance', () => {
   it('binds the ONE composite object id embedding the fresh secret, anchored on the owner readback', () => {
     const { canaries, xs } = slugRound({ id: `space:Main.${SLUG}`, name: SLUG, parentId: PRIOR_ID })
-    const binding = formattedVictimBinding(canaries, xs)
+    const binding = formattedOwnerBinding(canaries, xs)
     assert.ok(binding)
     assert.equal(binding.canary, `space:Main.${SLUG}`)
     assert.equal(binding.anchor.exchangeId, 'read')
@@ -123,7 +123,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
 
   it('keeps the verbatim secret when an id leaf equals it, or when no / several ids embed it', () => {
     const exact = slugRound({ id: SLUG, parentId: `space:Main.${SLUG}` })
-    const exactBinding = formattedVictimBinding(exact.canaries, exact.xs)
+    const exactBinding = formattedOwnerBinding(exact.canaries, exact.xs)
     assert.equal(exactBinding?.canary, SLUG)
     // CFVC: the verbatim secret carries its host draw onto the kernel record (the pre-birth custody veto reads it).
     assert.deepEqual(
@@ -131,9 +131,9 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
       { kind: 'formatted_mint', format: 'slug' },
     )
     const unrelated = slugRound({ id: PRIOR_ID, title: SLUG })
-    assert.equal(formattedVictimBinding(unrelated.canaries, unrelated.xs)?.canary, SLUG)
+    assert.equal(formattedOwnerBinding(unrelated.canaries, unrelated.xs)?.canary, SLUG)
     const several = slugRound([{ id: `a:${SLUG}` }, { id: `b:${SLUG}` }])
-    assert.equal(formattedVictimBinding(several.canaries, several.xs)?.canary, SLUG)
+    assert.equal(formattedOwnerBinding(several.canaries, several.xs)?.canary, SLUG)
   })
 
   it('the attested fresh-mint owner claims it: another tenant carrying the slug later never does', () => {
@@ -174,7 +174,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
       roleTag: 'probe',
       usedHandles: [SLUG],
     })
-    const binding = formattedVictimBinding(canaries, [create, stray, probe])
+    const binding = formattedOwnerBinding(canaries, [create, stray, probe])
     assert.equal(binding?.ownerTenant, 'tenant-a')
     assert.equal(binding?.anchor.exchangeId, 'create')
   })
@@ -194,7 +194,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
       path: `/api/docs/${PRIOR_ID}`,
       roleTag: 'probe',
     })
-    const binding = adoptedVictimBinding([source, probe], [{ value: PRIOR_ID, exchangeId: 'list' }])
+    const binding = adoptedOwnerBinding([source, probe], [{ value: PRIOR_ID, exchangeId: 'list' }])
     assert.equal(binding?.canary, PRIOR_ID)
     assert.deepEqual(
       hostMintLedgerOf([], binding).map(m => [m.canary, m.purpose]),
@@ -206,7 +206,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
 describe('CFVC: a formatted victimCanary is a seed unless the read probe addresses it', () => {
   it('binds a slug as the seed; a probe sending it demotes it in read mode; a uuid seeds too (122 bits)', () => {
     const { canaries, xs } = slugRound({ id: SLUG })
-    const seed = bindVictimCanary(canaries, xs)
+    const seed = bindOwnerCanary(canaries, xs)
     assert.equal(seed?.mintedInExchangeId, 'create')
     assert.equal(seed?.ownerTenant, 'tenant-a')
     // The probe requests `/pages/<slug>`: the secret IS the requested id, a baseline id, never a seed read.
@@ -220,8 +220,8 @@ describe('CFVC: a formatted victimCanary is a seed unless the read probe address
     ]
     const uuidXs = xs.map(e => ({ ...e, usedHandles: [uuid] }))
     // CFVC sign-off R2: a v4 uuid's 122 random bits clear the `victim_seed` bar (never the 128-bit mutation bar).
-    assert.equal(bindVictimCanary(uuidMint, uuidXs)?.plaintext, uuid)
-    assert.equal(formattedVictimBinding(uuidMint, uuidXs)?.canary, uuid)
+    assert.equal(bindOwnerCanary(uuidMint, uuidXs)?.plaintext, uuid)
+    assert.equal(formattedOwnerBinding(uuidMint, uuidXs)?.canary, uuid)
   })
 })
 

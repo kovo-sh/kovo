@@ -57,7 +57,7 @@ import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import {
   adoptGetFallbackBinding,
-  bindVictimCanary,
+  bindOwnerCanary,
   readSeedOf,
 } from './prove-tenant-choreography.ts'
 
@@ -431,7 +431,7 @@ export function roundFirstSightSummaryOf(
 }
 
 /**
- * `settleTenancy`'s seed-mint arbitration, re-derived without mutating the round's mints (`bindVictimCanary` stamps the
+ * `settleTenancy`'s seed-mint arbitration, re-derived without mutating the round's mints (`bindOwnerCanary` stamps the
  * owner it binds, so it reads copies): no bound seed mint, or an adopt-GET fallback that takes the baseline from it.
  */
 function firstSightSuppliesBaseline(
@@ -440,7 +440,7 @@ function firstSightSuppliesBaseline(
 ): boolean {
   const seedMint = readSeedOf(
     state.exchanges,
-    bindVictimCanary(
+    bindOwnerCanary(
       state.canaries.map(c => ({ ...c })),
       state.exchanges,
     ),

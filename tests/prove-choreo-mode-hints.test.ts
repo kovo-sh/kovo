@@ -17,7 +17,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { canaryReflectedNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import {
-  missingVictimCanaryDiagnostic,
+  missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
   strayMutationCanaryNote,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
@@ -120,7 +120,7 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
     const uuidSent = [ex({ roleTag: 'victimSetup', usedHandles: [UUID] })]
     for (const mode of ['write', 'delete'] as const)
       assert.doesNotMatch(
-        missingVictimCanaryDiagnostic(uuidMint, uuidSent, mode).hint,
+        missingOwnerCanaryDiagnostic(uuidMint, uuidSent, mode).hint,
         /never binds/,
         mode,
       )
@@ -131,7 +131,7 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
     ]
     const sent = [ex({ roleTag: 'victimSetup', usedHandles: [PERIODIC] })]
     for (const mode of ['write', 'delete'] as const) {
-      const out = missingVictimCanaryDiagnostic(formatted, sent, mode)
+      const out = missingOwnerCanaryDiagnostic(formatted, sent, mode)
       assert.equal(out.reasonCode, 'missing_host_victim_canary', mode)
       assert.doesNotMatch(out.hint, UUID_ADVICE, mode)
       assert.match(
@@ -151,17 +151,17 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
         )
       }
     }
-    const read = missingVictimCanaryDiagnostic(formatted, sent, 'read')
+    const read = missingOwnerCanaryDiagnostic(formatted, sent, 'read')
     assert.equal(read.reasonCode, 'missing_host_victim_canary')
 
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
     const unsent = [ex({ roleTag: 'victimSetup', status: 422 })]
     const rejected = [ex({ roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] })]
     for (const exchanges of [unsent, rejected]) {
-      const w = missingVictimCanaryDiagnostic(seed, exchanges, 'write')
+      const w = missingOwnerCanaryDiagnostic(seed, exchanges, 'write')
       assert.doesNotMatch(w.hint, FORMAT_ADVICE, w.reasonCode)
       assert.match(w.hint, /write-mode proofs need no canary/, w.reasonCode)
-      assert.match(missingVictimCanaryDiagnostic(seed, exchanges, 'read').hint, FORMAT_ADVICE)
+      assert.match(missingOwnerCanaryDiagnostic(seed, exchanges, 'read').hint, FORMAT_ADVICE)
     }
   })
 
@@ -252,13 +252,13 @@ describe('d) owner-kind and reflection recovery hints', () => {
     ]
     const setup = [ex({ roleTag: 'victimSetup', usedHandles: ['m1'] })]
     for (const mode of ['read', 'delete'] as const) {
-      const out = missingVictimCanaryDiagnostic(mints, setup, mode)
+      const out = missingOwnerCanaryDiagnostic(mints, setup, mode)
       assert.equal(out.reasonCode, 'missing_host_victim_canary', mode)
       assert.match(out.hint, OWNER_KIND, mode)
     }
-    assert.doesNotMatch(missingVictimCanaryDiagnostic(mints, setup, 'write').hint, OWNER_KIND)
+    assert.doesNotMatch(missingOwnerCanaryDiagnostic(mints, setup, 'write').hint, OWNER_KIND)
     const probeOnly = [ex({ roleTag: 'probe', usedHandles: ['m1'] })]
-    assert.doesNotMatch(missingVictimCanaryDiagnostic(mints, probeOnly, 'read').hint, OWNER_KIND)
+    assert.doesNotMatch(missingOwnerCanaryDiagnostic(mints, probeOnly, 'read').hint, OWNER_KIND)
   })
 
   it('canary_reflected_from_request names where the probe carried the canary, then the recovery', () => {

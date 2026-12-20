@@ -118,13 +118,9 @@ const receipt: CompositeProofReceipt = {
   replayMode: 'fresh_clean_replay',
 }
 
-function run(
-  victimTenant: string | null,
-  attackerTenant: string | null,
-  ctrl: HostTranscriptEntry,
-) {
+function run(ownerTenant: string | null, callerTenant: string | null, ctrl: HostTranscriptEntry) {
   const entries = [
-    entry('ex_setup', 'setup', 'POST', '/api/notes', 201, 1000, 'user_a', victimTenant, NOTE),
+    entry('ex_setup', 'setup', 'POST', '/api/notes', 201, 1000, 'user_a', ownerTenant, NOTE),
     ctrl,
     entry(
       'ex_probe',
@@ -134,7 +130,7 @@ function run(
       200,
       2000,
       'user_b',
-      attackerTenant,
+      callerTenant,
       NOTE,
     ),
   ]

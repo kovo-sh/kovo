@@ -16,7 +16,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { redirectCreatedSetupOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import {
-  missingVictimCanaryDiagnostic,
+  missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 
@@ -211,7 +211,7 @@ describe('session-jar lineage (pure)', () => {
     const silent = { ...setup, responseHeaders: { location: '/items/42' } }
     const out = [silent, ...reads({ responseHeaders: {} })]
     assert.equal(redirectCreatedSetupOf(out, mint), undefined)
-    const diag = missingVictimCanaryDiagnostic(seed, out, 'write')
+    const diag = missingOwnerCanaryDiagnostic(seed, out, 'write')
     assert.equal(diag.reasonCode, 'setup_rejected_non2xx')
     assert.match(diag.hint, /rode a different credential than the setup/)
     assert.doesNotMatch(diag.hint, /2xx API\/REST\/AJAX/)

@@ -101,7 +101,7 @@ function diff(opts: {
   opts.inControl?.(r)
   const twinAfter = r.commit(m, '{"email":"a"}')
   const victimBefore = r.commit(m, '{"email":"a"}')
-  const victimPage = page('ctx-victim', true, r.now())
+  const ownerPage = page('ctx-victim', true, r.now())
   r.commit('POST', '', CROSS_SITE_CDP_TAG)
   opts.inProbe?.(r)
   const victimAfter = r.commit(m, '{"email":"b"}')
@@ -111,7 +111,7 @@ function diff(opts: {
     twinAfter,
     victimBefore,
     preClickStabilityReadback: null,
-    victimPages: [victimPage],
+    ownerPages: [ownerPage],
     victimAfter,
   }
   return { r, input }
@@ -165,7 +165,7 @@ test('a state-changing observe readback fails the record closed', () => {
 
 test('a round with cross-site pages but no kovo.diff recording never guesses its readbacks', async () => {
   const { r, input } = diff({})
-  for (const p of [...input.twinPages, ...input.victimPages]) recordCrossSitePage(r.state, p)
+  for (const p of [...input.twinPages, ...input.ownerPages]) recordCrossSitePage(r.state, p)
   const core = { targetOrigin: TARGET } as unknown as ProveHostCore
   const result = await settleCrossSiteRound(core, r.state, { oracle: 'browser_csrf', script: '' })
   assert.equal(result.confirmed, false)

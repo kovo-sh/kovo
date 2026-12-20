@@ -19,7 +19,7 @@ import {
   type RoundState,
 } from '../prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
-import { assembleEgressExfilInput } from '../support/outbound-canary-assembly.ts'
+import { assembleOutboundCanaryInput } from '../support/outbound-canary-assembly.ts'
 import { egressArmToken } from '../support/oob-custody-assembly.ts'
 
 /**
@@ -105,7 +105,7 @@ async function settleEgressExfil(
   const { watch, callbacks } = drained
   const principal = (id: string) => ({ actorId: id, tenant: personaInfoOf(core, id).tenant ?? '' })
   const verdict = assessEgressExfil(
-    assembleEgressExfilInput({
+    assembleOutboundCanaryInput({
       ...{ runId: core.runId, callbacks, observedUntilMs: watch.observedUntilMs },
       targetScope: port.targetScope,
       ...{ attacker: principal(attackerId), victim: principal(victimId) },

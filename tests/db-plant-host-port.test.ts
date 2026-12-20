@@ -26,7 +26,7 @@ import {
 } from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { bindDbPlantedCanaryToOwnerReadback } from '../src/server/verify/coding-prove/prove-db-plant-binding.ts'
-import { grantSeedVictimMint } from '../src/server/verify/coding-prove/prove-grant-seed-binding.ts'
+import { grantSeedOwnerMint } from '../src/server/verify/coding-prove/prove-grant-seed-binding.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
@@ -477,7 +477,7 @@ describe('bindDbPlantedCanaryToOwnerReadback', () => {
     })
   })
 
-  it('a DB-planted canary registered as the owner grant seed marker settles through grantSeedVictimMint', () => {
+  it('a DB-planted canary registered as the owner grant seed marker settles through grantSeedOwnerMint', () => {
     const persona = (
       id: string,
       tenant: string,
@@ -492,15 +492,15 @@ describe('bindDbPlantedCanaryToOwnerReadback', () => {
     })
     const personas = [persona('victim', 'tenant-a', [CANARY]), persona('attacker', 'tenant-b', [])]
     const read = exchange({ exchangeId: 'read', seq: 2 })
-    const bound = grantSeedVictimMint(personas, [read, probe], [])
+    const bound = grantSeedOwnerMint(personas, [read, probe], [])
     assert.equal(bound.kind === 'bound' && bound.mint.mintedInExchangeId, 'read')
-    assert.deepEqual(grantSeedVictimMint(personas, [probe], []), { kind: 'none' })
+    assert.deepEqual(grantSeedOwnerMint(personas, [probe], []), { kind: 'none' })
     // Registered by both tenants: not victim-exclusive, never a seed.
     const shared = [
       persona('victim', 'tenant-a', [CANARY]),
       persona('attacker', 'tenant-b', [CANARY]),
     ]
-    assert.deepEqual(grantSeedVictimMint(shared, [read, probe], []), { kind: 'none' })
+    assert.deepEqual(grantSeedOwnerMint(shared, [read, probe], []), { kind: 'none' })
   })
 })
 

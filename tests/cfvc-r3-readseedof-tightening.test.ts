@@ -41,7 +41,7 @@ describe('readSeedLane', () => {
       assert.deepEqual(readSeedLane('read', addressed, s), { seedMint: s, formattedLane: false })
     })
 
-  it('unanchored / failed setup never falls through to formattedVictimBinding', () => {
+  it('unanchored / failed setup never falls through to formattedOwnerBinding', () => {
     assert.deepEqual(readSeedLane('read', addressed, undefined), {
       seedMint: undefined,
       formattedLane: false,

@@ -13,7 +13,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-db-plant-binding.ts'
 import {
   countGrantSeedOrigin,
-  grantSeedVictimMint,
+  grantSeedOwnerMint,
   ORIGIN_PROVENANCE_CLASSIFIED_COUNTER,
   UNATTESTED_READ_SEED_BLOCKED_COUNTER,
 } from '../src/server/verify/coding-prove/prove-grant-seed-binding.ts'
@@ -129,7 +129,7 @@ describe('unattested_read_seed never becomes a trusted owner seed', () => {
       persona('root', 'all-libraries', 'admin', { seedMarkers: [MARKER] }),
       persona('member_c', 'vault-b', 'member', {}),
     ]
-    const blocked = grantSeedVictimMint(markerOnly, [ownerRead, probe], [])
+    const blocked = grantSeedOwnerMint(markerOnly, [ownerRead, probe], [])
     assert.deepEqual(blocked, { kind: 'unattested_read_seed', blockedMarkers: 1 })
     countGrantSeedOrigin(blocked, onCounter)
     assert.equal(counters.get(UNATTESTED_READ_SEED_BLOCKED_COUNTER), 1)
@@ -139,12 +139,12 @@ describe('unattested_read_seed never becomes a trusted owner seed', () => {
       persona('root', 'all-libraries', 'admin', custodySeedsOf([MARKER])),
       persona('member_c', 'vault-b', 'member', {}),
     ]
-    const bound = grantSeedVictimMint(custody, [ownerRead, probe], [])
+    const bound = grantSeedOwnerMint(custody, [ownerRead, probe], [])
     assert.equal(bound.kind, 'bound')
     countGrantSeedOrigin(bound, onCounter)
     assert.equal(counters.get(ORIGIN_PROVENANCE_CLASSIFIED_COUNTER), 2)
     assert.equal(counters.get(UNATTESTED_READ_SEED_BLOCKED_COUNTER), 1)
     // No owner readback at all: nothing to classify.
-    assert.deepEqual(grantSeedVictimMint(markerOnly, [probe], []), { kind: 'none' })
+    assert.deepEqual(grantSeedOwnerMint(markerOnly, [probe], []), { kind: 'none' })
   })
 })

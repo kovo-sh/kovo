@@ -209,11 +209,11 @@ function buildCrossSiteClickjackingRecord(
     reason,
     readbackExchangeIds,
   })
-  const [victimPage, ...extraVictims] = input.victimPages
-  if (victimPage === undefined || extraVictims.length > 0)
+  const [ownerPage, ...extraVictims] = input.ownerPages
+  if (ownerPage === undefined || extraVictims.length > 0)
     return incomplete(
       'cross_site_page_count',
-      `probe arm opened ${input.victimPages.length} cross-site page(s) (expected 1)`,
+      `probe arm opened ${input.ownerPages.length} cross-site page(s) (expected 1)`,
     )
   if (input.twinPages.length > 1)
     return incomplete(
@@ -221,7 +221,7 @@ function buildCrossSiteClickjackingRecord(
       `control arm opened ${input.twinPages.length} cross-site page(s) (expected 1)`,
     )
   const twinPage = input.twinPages[0] ?? null
-  if (twinPage !== null && twinPage.origin !== victimPage.origin)
+  if (twinPage !== null && twinPage.origin !== ownerPage.origin)
     return incomplete(
       'cross_site_origin_mismatch',
       'control and probe must open pages from the same kovo.crossSite() origin',
@@ -240,11 +240,11 @@ function buildCrossSiteClickjackingRecord(
     kind: 'recorded',
     readbackExchangeIds,
     record: {
-      targetOrigin: victimPage.targetOrigin,
-      embedderOrigin: victimPage.origin,
+      targetOrigin: ownerPage.targetOrigin,
+      embedderOrigin: ownerPage.origin,
       victim: {
-        session: victimPage.session,
-        actions: victimPage.actions,
+        session: ownerPage.session,
+        actions: ownerPage.actions,
         beforeReadback: vb,
         afterReadback: va,
       },
@@ -269,7 +269,7 @@ interface CrossSiteDiffWindowInput {
   readonly twinAfter: RecordedProveExchange | null
   readonly victimBefore: RecordedProveExchange | null
   readonly preClickStabilityReadback: RecordedProveExchange | null
-  readonly victimPages: readonly CrossSitePageRecord[]
+  readonly ownerPages: readonly CrossSitePageRecord[]
   readonly victimAfter: RecordedProveExchange | null
 }
 
@@ -352,48 +352,48 @@ export function buildCrossSiteDiffRecord(
     twinExchange,
     victimExchange,
   })
-  if (input.victimPages.length !== 1)
+  if (input.ownerPages.length !== 1)
     return incomplete(
       'cross_site_page_count',
-      `probe arm opened ${input.victimPages.length} cross-site page(s) (expected 1)`,
+      `probe arm opened ${input.ownerPages.length} cross-site page(s) (expected 1)`,
     )
-  const victimPage = input.victimPages[0]!
-  const victimEx = selectCrossSiteRequest(
-    victimPage.session,
-    victimPage.targetOrigin,
-    victimPage.origin,
+  const ownerPage = input.ownerPages[0]!
+  const ownerEx = selectCrossSiteRequest(
+    ownerPage.session,
+    ownerPage.targetOrigin,
+    ownerPage.origin,
   )
   if (input.twinPages.length === 0)
     return incomplete(
       'browser_csrf_missing_unauth_twin',
       'no unauthenticated cross-site negative control arm',
       null,
-      victimEx,
+      ownerEx,
     )
   if (input.twinPages.length !== 1)
     return incomplete(
       'cross_site_page_count',
       `control arm opened ${input.twinPages.length} cross-site page(s) (expected 1)`,
       null,
-      victimEx,
+      ownerEx,
     )
   const twinPage = input.twinPages[0]!
   const twinEx = selectCrossSiteRequest(twinPage.session, twinPage.targetOrigin, twinPage.origin)
-  if (twinPage.origin !== victimPage.origin)
+  if (twinPage.origin !== ownerPage.origin)
     return incomplete(
       'cross_site_origin_mismatch',
       'control and probe must open pages from the same kovo.crossSite() origin',
       twinEx,
-      victimEx,
+      ownerEx,
     )
-  if (victimEx === null || twinEx === null)
+  if (ownerEx === null || twinEx === null)
     return incomplete(
       'cross_site_request_not_observed',
-      victimEx === null
+      ownerEx === null
         ? 'no single cross-site target request observed on the victim page'
         : 'no single cross-site target request observed on the twin page',
       twinEx,
-      victimEx,
+      ownerEx,
     )
   const [tb, ta, vb, va] = [
     input.twinBefore ? readbackOf(input.twinBefore) : null,
@@ -406,20 +406,20 @@ export function buildCrossSiteDiffRecord(
       'browser_csrf_missing_readbacks',
       'cross-site diff requires observe: () => owner.fetch(...) readbacks around both arms',
       twinEx,
-      victimEx,
+      ownerEx,
     )
   const breach = crossSiteWindowBreach(state, armWindows(input))
-  if (breach !== null) return incomplete(breach.reasonCode, breach.reason, twinEx, victimEx)
+  if (breach !== null) return incomplete(breach.reasonCode, breach.reason, twinEx, ownerEx)
   return {
     twinExchange: twinEx,
-    victimExchange: victimEx,
+    victimExchange: ownerEx,
     record: {
       kind: 'recorded',
       readbackExchangeIds: ids,
       record: {
-        targetOrigin: victimPage.targetOrigin,
-        canaryOrigin: victimPage.origin,
-        sessionCookies: victimPage.session.sessionCookies,
+        targetOrigin: ownerPage.targetOrigin,
+        canaryOrigin: ownerPage.origin,
+        sessionCookies: ownerPage.session.sessionCookies,
         twin: {
           browserContextId: twinPage.session.browserContextId,
           authenticated: twinPage.session.authenticated,
@@ -428,10 +428,10 @@ export function buildCrossSiteDiffRecord(
           afterReadback: ta,
         },
         victim: {
-          browserContextId: victimPage.session.browserContextId,
-          authenticated: victimPage.session.authenticated,
+          browserContextId: ownerPage.session.browserContextId,
+          authenticated: ownerPage.session.authenticated,
           beforeReadback: vb,
-          crossSiteRequest: victimEx,
+          crossSiteRequest: ownerEx,
           afterReadback: va,
         },
       },

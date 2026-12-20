@@ -161,10 +161,10 @@ function responseCarriesScalar(root: unknown, value: string): boolean | null {
   return hit ? true : truncated ? null : false
 }
 
-const isOwnerExchange = (ex: RecordedProveExchange, attackerTenant: string): boolean =>
+const isOwnerExchange = (ex: RecordedProveExchange, callerTenant: string): boolean =>
   ex.credentialFingerprint !== null &&
   isNamedTenant(ex.actorTenant) &&
-  norm(ex.actorTenant) !== attackerTenant &&
+  norm(ex.actorTenant) !== callerTenant &&
   ex.status >= 200 &&
   ex.status < 300
 
@@ -182,13 +182,13 @@ const samePrincipal = (a: RecordedProveExchange, b: RecordedProveExchange): bool
  */
 function victimAnchorOf(
   tagged: readonly RecordedProveExchange[],
-  attackerTenant: string,
+  callerTenant: string,
 ): {
   readonly anchor: RecordedProveExchange | undefined
   readonly create: RecordedProveExchange | undefined
 } {
   for (const read of tagged) {
-    if (!isReadMethod(read) || !isOwnerExchange(read, attackerTenant)) continue
+    if (!isReadMethod(read) || !isOwnerExchange(read, callerTenant)) continue
     const create = tagged.find(c => !isReadMethod(c) && c.seq < read.seq && samePrincipal(c, read))
     if (create) return { anchor: read, create }
   }
@@ -309,7 +309,7 @@ export function planSecondaryFkSettlement(args: {
       hint: 'Bind the authenticated attacker-tenant write as the probe: kovo.bind({ probe: res }).',
     }
   }
-  const attackerTenant = norm(probe.actorTenant)
+  const callerTenant = norm(probe.actorTenant)
   const body = probeBodyRootOf(probe)
   const scan = body.truncated
     ? { values: [], truncated: true }
@@ -338,9 +338,9 @@ export function planSecondaryFkSettlement(args: {
         (tagged.length === 0 || tagged.some(t => t.exchangeId === a.exchangeId)) &&
         exchanges.some(e => e.exchangeId === a.exchangeId),
     )
-  const bound = prgAnchorOf(exchanges, victimAnchorOf(tagged, attackerTenant), adoptedHit, probe)
+  const bound = prgAnchorOf(exchanges, victimAnchorOf(tagged, callerTenant), adoptedHit, probe)
   const anchor = bound.anchor ?? exchanges.find(e => e.exchangeId === adoptedHit?.exchangeId)
-  if (!anchor || !isOwnerExchange(anchor, attackerTenant)) {
+  if (!anchor || !isOwnerExchange(anchor, callerTenant)) {
     return {
       reasonCode: 'missing_victim_setup_exchange',
       hint: "Bind the other tenant's authenticated 2xx exchange that returned the id: kovo.bind({ victimSetup: res }).",
@@ -366,7 +366,7 @@ export function planSecondaryFkSettlement(args: {
   if (!isValidBaselineObjectId(victimFkId) && !isSmallIntFkId(victimFkId))
     return ineligibleFkIdRejection(victimFkId, fkLeafPath, exchanges, anchor)
   const mutationMint = bindMutationCanary(canaries, probe, anchor.actorTenant)
-  const victimMint: HostCanaryMintRecord = {
+  const ownerMint: HostCanaryMintRecord = {
     canary: victimFkId,
     ownerPersona: anchor.actorPersona,
     ownerTenant: anchor.actorTenant!,
@@ -399,7 +399,7 @@ export function planSecondaryFkSettlement(args: {
       victimCanary: victimFkId,
       ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
       secondaryFkField: fkLeafPath.join('.'),
-      hostMintLedger: [...hostMintLedgerOf(canaries, null), victimMint],
+      hostMintLedger: [...hostMintLedgerOf(canaries, null), ownerMint],
       victimSetupExchange: toTenancyExchange(anchor),
       ...(attackerBaseline
         ? { attackerBaselineExchange: toTenancyExchange(attackerBaseline) }

@@ -32,7 +32,7 @@ import {
 import { NO_ROLE_DENIAL_WITNESSES } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
-  missingVictimCanaryDiagnostic,
+  missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
   type TenancyHintMode,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
@@ -554,7 +554,7 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
     [slug, [ex({ ...owner, usedHandles: [uuid] })], 'write'],
     [[], [ex({ ...owner })], 'read'],
   ]
-  const codes: string[] = rows.map(([c, e, m]) => missingVictimCanaryDiagnostic(c, e, m).reasonCode)
+  const codes: string[] = rows.map(([c, e, m]) => missingOwnerCanaryDiagnostic(c, e, m).reasonCode)
   codes.push(
     settlementTransportRejection(
       new ProveHttpTransportError('reset', 'ECONNRESET'),

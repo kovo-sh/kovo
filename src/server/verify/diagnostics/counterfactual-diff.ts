@@ -34,7 +34,7 @@ export const COUNTERFACTUAL_EDITS = [
 ] as const
 export type CounterfactualEdit = typeof COUNTERFACTUAL_EDITS[number]
 
-export interface CounterfactualBypassPin {
+export interface CounterfactualNegativeControlPin {
   readonly editSet: readonly CounterfactualEdit[]
   readonly droppedEdit: CounterfactualEdit
   readonly expectedConfirmed: false
@@ -45,7 +45,7 @@ export interface CounterfactualUnlockSummary {
   readonly totalRejected: number
   readonly sampleOpIds: readonly string[]
   readonly byOriginalReason: Readonly<Record<string, number>>
-  readonly candidateBypassPins: readonly CounterfactualBypassPin[]
+  readonly candidateBypassPins: readonly CounterfactualNegativeControlPin[]
 }
 export interface CounterfactualStats {
   readonly totalRejected: number
@@ -342,7 +342,13 @@ const PAIRS: ReadonlyArray<readonly [CounterfactualEdit, CounterfactualEdit]> = 
 /** Total, consistent string order (`-1 | 0 | 1`), so equal keys never swap and sorts are deterministic. */
 const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
-interface Bucket { editSet: CounterfactualEdit[]; unlocked: number; ops: Set<string>; reasons: Map<string, number>; pins: Map<string, CounterfactualBypassPin> }
+interface Bucket {
+  editSet: CounterfactualEdit[]
+  unlocked: number
+  ops: Set<string>
+  reasons: Map<string, number>
+  pins: Map<string, CounterfactualNegativeControlPin>
+}
 
 /**
  * Ranked minimal unlock explanations for the rejected snapshots (unlockedCount desc, smaller edit sets first).
@@ -359,7 +365,7 @@ export function analyzeCounterfactuals(
   let totalRejected = 0, skippedOverBudget = 0, unexplained = 0, unsupported = 0, replayDrift = 0, nowConfirmed = 0, evals = 0
   const evalOnce = (v: KernelInputSnapshotV1): KisKernelResult | null => { evals++; return evaluateSnapshot(v) }
   const variantOnce = (v: KernelInputSnapshotV1): boolean => { evals++; return variantWouldConfirm(v) }
-  const record = (editSet: CounterfactualEdit[], s: KernelInputSnapshotV1, pins: CounterfactualBypassPin[]) => {
+  const record = (editSet: CounterfactualEdit[], s: KernelInputSnapshotV1, pins: CounterfactualNegativeControlPin[]) => {
     const key = editSet.join('+')
     const b = buckets.get(key) ?? { editSet, unlocked: 0, ops: new Set<string>(), reasons: new Map<string, number>(), pins: new Map() }
     buckets.set(key, b)

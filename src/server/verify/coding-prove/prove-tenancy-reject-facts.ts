@@ -74,7 +74,7 @@ function grantVetoFactsOf(
   citations: KernelCitations | undefined,
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
-  victimTenant: string | null,
+  ownerTenant: string | null,
   runWide: RunWideGrantLookup,
 ): GrantVetoFacts | null {
   const cited = citedIdsOf(citations, 'grant')
@@ -92,8 +92,7 @@ function grantVetoFactsOf(
     citedExchangeId,
     grantActorIsProbePersona: normStr(grant.actorPersona) === normStr(probe.actorPersona),
     sameCredentialFingerprint: probeFp !== null && grant.credentialFingerprint === probeFp,
-    grantTenantIsOwner:
-      victimTenant !== null && normStr(grant.actorTenant) === normStr(victimTenant),
+    grantTenantIsOwner: ownerTenant !== null && normStr(grant.actorTenant) === normStr(ownerTenant),
     reanchor:
       other === undefined ? { kind: 'none' } : { kind: 'in_window_grant', exchangeId: other },
   }

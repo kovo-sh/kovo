@@ -19,7 +19,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import {
   hostMintLedgerOf,
   type ProveCanaryMint,
-  type VictimBaselineBinding,
+  type OwnerBaselineBinding,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
@@ -116,7 +116,7 @@ describe('b) CFVC: an attributed formatted victimCanary binds as a kernel victim
       },
     ])
     // Bound as the read baseline id (a probe-addressed slug): the baseline record only, never a shadowing seed.
-    const baseline: VictimBaselineBinding<RecordedProveExchange> = {
+    const baseline: OwnerBaselineBinding<RecordedProveExchange> = {
       canary: slug,
       anchor: { exchangeId: 'read', seq: 2 } as RecordedProveExchange,
       ownerPersona: canaries[0]!.ownerPersona!,

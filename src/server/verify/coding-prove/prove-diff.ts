@@ -216,7 +216,7 @@ export interface CrossSiteDiffInput {
   readonly victimBefore: RecordedProveExchange | null
   /** The `observe()` readback taken after the pre-click drain, right before the probe's first cross-site click. */
   readonly preClickStabilityReadback: RecordedProveExchange | null
-  readonly victimPages: readonly CrossSitePageRecord[]
+  readonly ownerPages: readonly CrossSitePageRecord[]
   readonly victimAfter: RecordedProveExchange | null
 }
 
@@ -477,7 +477,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
           twinAfter,
           victimBefore: beforeEx,
           preClickStabilityReadback,
-          victimPages: probeRun.crossSitePages,
+          ownerPages: probeRun.crossSitePages,
           victimAfter: afterEx,
         })
         return Object.freeze({

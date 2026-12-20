@@ -133,8 +133,8 @@ export function withOwnFkWitness(
   const mutation = input.mutationCanary
   // No afterRead / mutation canary: nothing to witness (the kernel rejects such an input before the attach leg).
   if (!after || !mutation || input.mode !== 'secondary_fk_write') return input
-  const victimMint = input.hostMintLedger.find(m => m.purpose === 'victim_baseline_id')
-  const ownerPlane = after.actorTenant === victimMint?.ownerTenant
+  const ownerMint = input.hostMintLedger.find(m => m.purpose === 'victim_baseline_id')
+  const ownerPlane = after.actorTenant === ownerMint?.ownerTenant
   const ownFkId = opts.ownFkId ?? (ownerPlane ? input.victimCanary : analogOf(input))
   if (ownFkId === undefined) return input // no attacker analog to write at: the host leaves the witness unarmed
   const swapsOf = (c: string): Array<readonly [string, string]> => [

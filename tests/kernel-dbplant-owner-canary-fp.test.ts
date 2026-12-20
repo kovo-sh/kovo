@@ -33,7 +33,7 @@ import {
   markerSentByNonOwner,
 } from '../src/server/verify/coding-prove/prove-db-plant-binding.ts'
 import {
-  grantSeedVictimMint,
+  grantSeedOwnerMint,
   type GrantSeedBinding,
 } from '../src/server/verify/coding-prove/prove-grant-seed-binding.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -461,7 +461,7 @@ describe('grant seed binding: rank admission, anti-forgery and untagged probes',
     info('prober', 'team-a', probeRole, false),
   ]
   const binding = (o: string, p: string) =>
-    grantSeedVictimMint(personasOf(o, p), [ownerRead(o), probe(p)], [])
+    grantSeedOwnerMint(personasOf(o, p), [ownerRead(o), probe(p)], [])
 
   it('admits only kernel tiers: an equal non-elevated peer, or a ranked prober below an off-ladder holder', () => {
     for (const [o, p] of [
@@ -507,17 +507,17 @@ describe('grant seed binding: rank admission, anti-forgery and untagged probes',
       requestHeaders: {},
     }
     const none = { kind: 'none' }
-    assert.deepEqual(grantSeedVictimMint(personas, round, [proberSend]), none)
-    assert.deepEqual(grantSeedVictimMint(personas, round, [{ ...proberSend, actor: null }]), none)
+    assert.deepEqual(grantSeedOwnerMint(personas, round, [proberSend]), none)
+    assert.deepEqual(grantSeedOwnerMint(personas, round, [{ ...proberSend, actor: null }]), none)
     // The owner's own send of its planted value never taints it.
-    assert.ok(mintOf(grantSeedVictimMint(personas, round, [{ ...proberSend, actor: 'owner' }])))
+    assert.ok(mintOf(grantSeedOwnerMint(personas, round, [{ ...proberSend, actor: 'owner' }])))
     const echo = exchange({
       exchangeId: 'echo',
       seq: 2,
       actorPersona: 'prober',
       rawRequestUrl: `/s?q=${MARKER}`,
     })
-    assert.deepEqual(grantSeedVictimMint(personas, [round[0]!, echo, round[1]!], []), none)
+    assert.deepEqual(grantSeedOwnerMint(personas, [round[0]!, echo, round[1]!], []), none)
     const marker = {
       plaintext: MARKER,
       ownerTenant: 'team-a',
@@ -543,8 +543,7 @@ describe('grant seed binding: rank admission, anti-forgery and untagged probes',
     ]
     const untagged = probe('member', { roleTag: undefined, actorTenant: 'team-b' })
     assert.equal(
-      mintOf(grantSeedVictimMint(personas, [ownerRead('member'), untagged], []))
-        ?.mintedInExchangeId,
+      mintOf(grantSeedOwnerMint(personas, [ownerRead('member'), untagged], []))?.mintedInExchangeId,
       'owner-read',
     )
     const twoTags = [
@@ -552,6 +551,6 @@ describe('grant seed binding: rank admission, anti-forgery and untagged probes',
       { ...untagged, roleTag: 'probe' as const },
       { ...untagged, exchangeId: 'p2', seq: 4, roleTag: 'probe' as const },
     ]
-    assert.deepEqual(grantSeedVictimMint(personas, twoTags, []), { kind: 'none' })
+    assert.deepEqual(grantSeedOwnerMint(personas, twoTags, []), { kind: 'none' })
   })
 })

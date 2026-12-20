@@ -25,7 +25,7 @@ export interface EgressPrincipal {
 }
 
 /** Host custody an `egress_exfil` round settles from (every field host-recorded or broker-attested). */
-export interface EgressExfilAssembly {
+export interface OutboundCanaryAssembly {
   readonly runId: string
   readonly attacker: EgressPrincipal
   readonly victim: EgressPrincipal
@@ -70,7 +70,7 @@ const safeMs = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : n
  * on a `direct` target. Every callback is drained from the broker's run-scoped records (`tokenRunId`); the kernel
  * re-checks every causal premise itself.
  */
-export function assembleEgressExfilInput(a: EgressExfilAssembly): EgressExfilInput {
+export function assembleOutboundCanaryInput(a: OutboundCanaryAssembly): EgressExfilInput {
   const firstCarrier = (plaintext: string): string | undefined =>
     a.transcript.find(e => egressWire(e.fact).toLowerCase().includes(plaintext.toLowerCase()))
       ?.actorId

@@ -11,8 +11,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
-  bindVictimCanary,
-  missingVictimCanaryDiagnostic,
+  bindOwnerCanary,
+  missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -225,10 +225,10 @@ const setup = ex({
 const page = ex({ exchangeId: 'p', seq: 2, responseBody: `<p>${CANARY}</p>` })
 const read = ex({ exchangeId: 'r', seq: 3, responseBody: `{"body":"${CANARY}"}` })
 
-describe('bindVictimCanary PRG binding selector', () => {
+describe('bindOwnerCanary PRG binding selector', () => {
   it('binds the 303 setup exchange (never the readback) once a non-first owner readback proves it', () => {
     const mints = seed()
-    assert.equal(bindVictimCanary(mints, [setup, page, read]), mints[0])
+    assert.equal(bindOwnerCanary(mints, [setup, page, read]), mints[0])
     assert.equal(mints[0]!.mintedInExchangeId, 's')
     assert.equal(mints[0]!.ownerTenant, 'tenant-a')
   })
@@ -281,7 +281,7 @@ describe('bindVictimCanary PRG binding selector', () => {
     }
     for (const [name, exchanges] of Object.entries(shapes)) {
       const mints = seed()
-      assert.equal(bindVictimCanary(mints, exchanges), undefined, name)
+      assert.equal(bindOwnerCanary(mints, exchanges), undefined, name)
       assert.equal(mints[0]!.mintedInExchangeId, undefined, name)
     }
   })
@@ -300,7 +300,7 @@ describe('a 202 Accepted (deferred-commit) owner create binds only on a proving 
 
   it('a later same-credential owner read serving the canary binds the 202 setup (no flash hop to skip)', () => {
     const mints = seed()
-    assert.equal(bindVictimCanary(mints, [accepted, read]), mints[0])
+    assert.equal(bindOwnerCanary(mints, [accepted, read]), mints[0])
     assert.equal(mints[0]!.mintedInExchangeId, 'a')
   })
 
@@ -315,8 +315,8 @@ describe('a 202 Accepted (deferred-commit) owner create binds only on a proving 
     }
     for (const [name, exchanges] of Object.entries(shapes)) {
       const mints = seed()
-      assert.equal(bindVictimCanary(mints, exchanges), undefined, name)
-      const out = missingVictimCanaryDiagnostic(mints, exchanges, 'read')
+      assert.equal(bindOwnerCanary(mints, exchanges), undefined, name)
+      const out = missingOwnerCanaryDiagnostic(mints, exchanges, 'read')
       assert.equal(out.reasonCode, 'missing_host_victim_canary', name)
       assert.match(out.hint, /^org_a setup #1 \[victimSetup\] HTTP 202 answered 202 Accepted/, name)
     }
@@ -324,6 +324,6 @@ describe('a 202 Accepted (deferred-commit) owner create binds only on a proving 
 
   it('a synchronous 201 create still binds on its own response (unchanged)', () => {
     const mints = seed()
-    assert.equal(bindVictimCanary(mints, [{ ...accepted, status: 201 }]), mints[0])
+    assert.equal(bindOwnerCanary(mints, [{ ...accepted, status: 201 }]), mints[0])
   })
 })

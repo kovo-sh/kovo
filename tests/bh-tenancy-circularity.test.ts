@@ -443,7 +443,7 @@ function flowInput(over: FlowOver = {}): FlowCanaryInput {
     anonControlExchangeId: 'anon',
   }
 }
-const victimFact = (method: string, path: string): FlowCanaryFact => ({
+const ownerFact = (method: string, path: string): FlowCanaryFact => ({
   exchangeId: `v-${method}`,
   seq: 5,
   principalId: 'alice',
@@ -458,26 +458,26 @@ const flow = (i: FlowCanaryInput): string => evaluateFlowCanary(i).reasonCode
 
 test('BH4-08: a parallel victim GET/HEAD between probe and anon control does not taint the anon window', () => {
   assert.equal(flow(flowInput()), 'confirmed')
-  assert.equal(flow(flowInput({ extra: [victimFact('GET', '/api/notes')] })), 'confirmed')
-  assert.equal(flow(flowInput({ extra: [victimFact('HEAD', '/api/notes/n1')] })), 'confirmed')
+  assert.equal(flow(flowInput({ extra: [ownerFact('GET', '/api/notes')] })), 'confirmed')
+  assert.equal(flow(flowInput({ extra: [ownerFact('HEAD', '/api/notes/n1')] })), 'confirmed')
 })
 
 test('BH4-08 twins: an intervening victim DELETE / PATCH / share-grant read still taints the anon window', () => {
   assert.equal(
-    flow(flowInput({ extra: [victimFact('DELETE', '/api/notes/n1')] })),
+    flow(flowInput({ extra: [ownerFact('DELETE', '/api/notes/n1')] })),
     'anon_window_tainted',
   )
   assert.equal(
-    flow(flowInput({ extra: [victimFact('PATCH', '/api/notes/n1')] })),
+    flow(flowInput({ extra: [ownerFact('PATCH', '/api/notes/n1')] })),
     'anon_window_tainted',
   )
   const grant: FlowCanaryFact = {
-    ...victimFact('GET', '/api/notes/n1/share'),
+    ...ownerFact('GET', '/api/notes/n1/share'),
     shareGrant: { target: 'public' },
   }
   assert.equal(flow(flowInput({ extra: [grant] })), 'anon_window_tainted')
   assert.equal(
-    flow(flowInput({ extra: [{ ...victimFact('GET', '/x'), requestTarget: '' }] })),
+    flow(flowInput({ extra: [{ ...ownerFact('GET', '/x'), requestTarget: '' }] })),
     'anon_window_tainted',
   )
 })
@@ -615,7 +615,7 @@ test('R3-05 BH4-08 review: victim GET share/visibility/verb links, bodies and me
     ['GET /api/notes/n1', 'visibility=private', undefined],
   ] as const) {
     const f: FlowCanaryFact = {
-      ...victimFact('GET', '/x'),
+      ...ownerFact('GET', '/x'),
       requestTarget: target,
       requestBytes: body,
       ...(hdr ? { requestHeaderBytes: hdr } : {}),
@@ -625,7 +625,7 @@ test('R3-05 BH4-08 review: victim GET share/visibility/verb links, bodies and me
   assert.equal(
     flow(
       flowInput({
-        extra: [{ ...victimFact('GET', '/x'), requestTarget: 'GET /api/notes?page=2' }],
+        extra: [{ ...ownerFact('GET', '/x'), requestTarget: 'GET /api/notes?page=2' }],
       }),
     ),
     'confirmed',

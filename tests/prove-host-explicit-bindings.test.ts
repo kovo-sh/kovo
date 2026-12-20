@@ -20,7 +20,7 @@ import {
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { adoptedVictimBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 import {
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
@@ -285,7 +285,7 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     assert.equal(adopt(json, '/id')(), 'p-1')
   })
 
-  it('adoptedVictimBinding anchors on the adopted exchange, never a later read that echoes the id', () => {
+  it('adoptedOwnerBinding anchors on the adopted exchange, never a later read that echoes the id', () => {
     const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
       exchangeId: 'x',
       seq: 1,
@@ -322,7 +322,7 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
       credentialFingerprint: 'fp-b',
       roleTag: 'probe',
     })
-    const bound = adoptedVictimBinding(
+    const bound = adoptedOwnerBinding(
       [created, reread, probe],
       [{ value: 'n-9f3c', exchangeId: 'create' }],
     )
@@ -330,14 +330,11 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     assert.equal(bound?.ownerTenant, 'tenant-a')
     const { roleTag: _untag, ...untagged } = probe
     assert.equal(
-      adoptedVictimBinding(
-        [created, reread, untagged],
-        [{ value: 'n-9f3c', exchangeId: 'create' }],
-      ),
+      adoptedOwnerBinding([created, reread, untagged], [{ value: 'n-9f3c', exchangeId: 'create' }]),
       null,
       'an untagged cross-tenant read never stands in for the probe',
     )
-    const sameTenant = adoptedVictimBinding(
+    const sameTenant = adoptedOwnerBinding(
       [created, { ...probe, actorTenant: 'tenant-a' }],
       [{ value: 'n-9f3c', exchangeId: 'create' }],
     )

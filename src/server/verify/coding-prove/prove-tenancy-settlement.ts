@@ -25,13 +25,13 @@ import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
 import { secondaryFkBindingsOf } from './prove-explicit-bindings.ts'
 import { planDerivedCopySettlement, roundKernelView } from './prove-derived-copy-plan.ts'
 import {
-  adoptedVictimBinding,
+  adoptedOwnerBinding,
   adoptGetFallbackBinding,
   bindMutationCanary,
-  bindVictimCanary,
-  formattedVictimBinding,
+  bindOwnerCanary,
+  formattedOwnerBinding,
   missingProbeTagHint,
-  missingVictimCanaryDiagnostic,
+  missingOwnerCanaryDiagnostic,
   readSeedOf,
   type ProveCanaryMint,
   selectOwnerReadbacks,
@@ -52,7 +52,7 @@ import {
   GRANT_SEED_BOUND_COUNTER,
   GRANT_SEED_TIER_REFUSED_COUNTER,
   grantSeedTierRefusalHint,
-  grantSeedVictimMint,
+  grantSeedOwnerMint,
   unattestedReadSeedYields,
   type GrantSeedBinding,
 } from './prove-grant-seed-binding.ts'
@@ -95,7 +95,7 @@ export const autoMatrixRead =
 
 /**
  * The read-mode seed lane. Only a baseline-id-eligible bound seed (`slug` / `uuid`) the probe addresses demotes to the
- * probe-addressed client-ID lane (`formattedVictimBinding`); an `email` / `url` / `httpsUrl` seed stays the victim seed
+ * probe-addressed client-ID lane (`formattedOwnerBinding`); an `email` / `url` / `httpsUrl` seed stays the victim seed
  * so a probe reflection hits `canary_reflected_from_request`. With no bound seed (failed / unanchored setup) the
  * formatted lane stays closed: nothing falls through.
  */
@@ -123,7 +123,7 @@ export async function settleTenancy(
   const mode = (input.mode ?? 'read') as TenancyCanaryInput['mode']
   if (mode === 'secondary_fk_write' || mode === 'derived_copy')
     return settleSecondaryFk(core, state, pathTemplate, mode)
-  const boundSeed = bindVictimCanary(state.canaries, state.exchanges)
+  const boundSeed = bindOwnerCanary(state.canaries, state.exchanges)
   // Read: a formatted seed the probe itself addresses is the requested object id, a baseline id (`readSeedOf`).
   const { seedMint, formattedLane } = readSeedLane(mode, state.exchanges, boundSeed)
   // Read: explicit adopted bindings win; with none, the host's unambiguous firstSight binding fills the same slot.
@@ -145,15 +145,15 @@ export async function settleTenancy(
     adoptGet ??
     (seedOrAdoptMint || mode !== 'read'
       ? null
-      : (adoptedVictimBinding(state.exchanges, adopted) ??
-        (formattedLane ? formattedVictimBinding(state.canaries, state.exchanges) : null)))
+      : (adoptedOwnerBinding(state.exchanges, adopted) ??
+        (formattedLane ? formattedOwnerBinding(state.canaries, state.exchanges) : null)))
   // Read, delete, or a write whose probe carries a minted mutation canary, nothing bound: an operator-seeded object via its
   // grant seed marker (anchored on the owner's readback; the write / delete kernel's `beforeRead` anchor).
   const grantSeedMode = mode !== 'write' || state.canaries.some(c => c.kind === 'mutationCanary')
   const grantSeedBinding: GrantSeedBinding =
     seedOrAdoptMint || baseline || !grantSeedMode
       ? { kind: 'none' }
-      : grantSeedVictimMint(
+      : grantSeedOwnerMint(
           core.personaMap.values(),
           state.exchanges,
           evidenceFactLog(core.evidence)?.orderedExchanges() ?? [],
@@ -173,7 +173,7 @@ export async function settleTenancy(
   // baseline settles inconclusive naming the refusing rule, masked shape and anchor step.
   if (!seedMint && baseline && !isValidBaselineObjectId(baseline.canary)) {
     if (!boundSeed && state.canaries.some(isSeedVictimMint)) {
-      const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
+      const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges, mode)
       return rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
     }
     const step = `#${state.exchanges.indexOf(baseline.anchor) + 1} ${baseline.ownerPersona}`
@@ -183,12 +183,12 @@ export async function settleTenancy(
       adoptedBaselineIneligibleHint(baseline.canary, step),
     )
   }
-  const victimMint = seedOrAdoptMint ?? grantSeed ?? undefined
-  const victimTenant = (victimMint ? victimMint.ownerTenant : baseline?.ownerTenant) ?? null
+  const ownerMint = seedOrAdoptMint ?? grantSeed ?? undefined
+  const ownerTenant = (ownerMint ? ownerMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
   const ownerTenants =
-    victimTenant !== null
-      ? [victimTenant]
+    ownerTenant !== null
+      ? [ownerTenant]
       : adopted.map(
           a => state.exchanges.find(e => e.exchangeId === a.exchangeId)?.actorTenant ?? null,
         )
@@ -207,11 +207,11 @@ export async function settleTenancy(
           'missing_cross_tenant_probe',
           missingProbeTagHint(state.exchanges, s.candidates, 'authenticated cross-tenant'),
         )
-  if (!victimMint && !baseline) {
+  if (!ownerMint && !baseline) {
     // `adoptRecordedValue` binds only against the ONE tagged probe: name that gap rather than a missing mint.
     if (selected.kind !== 'probe' && mode === 'read' && adopted.length > 0)
       return rejectProbe(selected)
-    const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
+    const missing = missingOwnerCanaryDiagnostic(state.canaries, state.exchanges, mode)
     // PGT5-K6 / R2: a canary-less write's or read's causal claim settles on the causal kernel before the missing-canary exit.
     // R3: a blocked unattested seed yields only to a kernel confirmation of the round's canary-less causal read.
     const causal = await dispatchCanarylessRound(core, state, input, mode, selected, pathTemplate)
@@ -231,24 +231,24 @@ export async function settleTenancy(
   if (selected.kind !== 'probe') return rejectProbe(selected)
   const probe = selected.probe
   const victimSetup =
-    baseline?.anchor ?? state.exchanges.find(e => e.exchangeId === victimMint?.mintedInExchangeId)
-  const mutationMint = bindMutationCanary(state.canaries, probe, victimTenant)
-  const victimCanary = victimMint ? victimMint.plaintext : baseline!.canary
+    baseline?.anchor ?? state.exchanges.find(e => e.exchangeId === ownerMint?.mintedInExchangeId)
+  const mutationMint = bindMutationCanary(state.canaries, probe, ownerTenant)
+  const victimCanary = ownerMint ? ownerMint.plaintext : baseline!.canary
   // Same-object anon control (victim id kept verbatim; never a self-vetoing replay of an anonymous read probe).
   await armPlannedNegControls(core, state, {
     family: 'tenancy_canary',
     mode,
     probe,
-    victimMinted: victimMint !== undefined,
+    victimMinted: ownerMint !== undefined,
     keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
   })
   // The bound victim owner's own readbacks only: a same-tenant peer's read never stands in for the owner's.
   const readbacks = selectOwnerReadbacks(
     state.exchanges,
     probe,
-    victimTenant,
-    { mode, canary: victimMint ? victimCanary : null },
-    victimMint?.ownerPersona ?? baseline?.ownerPersona,
+    ownerTenant,
+    { mode, canary: ownerMint ? victimCanary : null },
+    ownerMint?.ownerPersona ?? baseline?.ownerPersona,
   )
   const { beforeRead, beforeReadBasis } = readbacks
   if (beforeReadBasis === 'canary') core.onCounter?.('coding_prove.before_read.canary_matched')
@@ -264,7 +264,15 @@ export async function settleTenancy(
   })
   const afterRead = arms.afterRead ?? readbacks.afterRead
   // The bound round facts -> the kernel's input (the one assembly seam: `prove-tenancy-kernel-input.ts`).
-  const bound = { mode, probe, victimCanary, victimMint, victimTenant, victimSetup, baseline }
+  const bound = {
+    mode,
+    probe,
+    victimCanary,
+    victimMint: ownerMint,
+    victimTenant: ownerTenant,
+    victimSetup,
+    baseline,
+  }
   const extras = { grantSeed, mutationMint, beforeRead, afterRead }
   const { input: kernelInput, kernelAnchor } = tenancyKernelInputOf(core, state, {
     ...bound,
@@ -291,7 +299,7 @@ export async function settleTenancy(
         : null
   const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)
   // CT-A no-mint baseline custody: a confirmed verdict is re-judged, it never confirms.
-  const noMintBaseline = seedMint || victimMint ? null : baseline
+  const noMintBaseline = seedMint || ownerMint ? null : baseline
   const veto = await vetoConfirmedTenancy(
     core,
     state,
@@ -308,7 +316,7 @@ export async function settleTenancy(
     victimSetup,
     beforeRead,
     mutationMint,
-    victimTenant,
+    victimTenant: ownerTenant,
     citations: verdict.citations,
   }
   const resettle = (s: RoundState, p: FreshReanchorPolicy) => settleTenancy(core, s, input, p)
@@ -318,7 +326,7 @@ export async function settleTenancy(
   const stray =
     result.confirmed || mode === 'read' || mutationMint
       ? ''
-      : strayMutationCanaryNote(state.canaries, state.exchanges, probe, victimTenant)
+      : strayMutationCanaryNote(state.canaries, state.exchanges, probe, ownerTenant)
   const anchorDiag = verdict.rejectedBy
     ? TENANCY_ANCHOR_DIAG_COUNTERS.get(verdict.rejectedBy)
     : undefined
@@ -326,7 +334,7 @@ export async function settleTenancy(
   // `victim_object_binding_missing` has no prose note: its typed `object_binding_gap` witness + card carry it.
   const note =
     verdict.rejectedBy === 'canary_provenance_tainted'
-      ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
+      ? taintedCanaryReuseNote(state.exchanges, ownerMint, probe)
       : verdict.rejectedBy === 'canary_reflected_from_request'
         ? canaryReflectedNote(state.exchanges, probe, victimCanary)
         : anchorDiag

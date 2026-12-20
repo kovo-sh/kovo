@@ -21,7 +21,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
-  grantSeedVictimMint,
+  grantSeedOwnerMint,
   personaPairTenancyOf,
   type GrantSeedBinding,
 } from '../src/server/verify/coding-prove/prove-grant-seed-binding.ts'
@@ -98,7 +98,7 @@ describe('a) grant seed binds a same-tenant distinct principal only at a kernel-
 
   it('an equal-tier member peer with its own credential binds on the owner readback', () => {
     const probe = probeAs('member_b', 'member', 'fp-member-b')
-    const mint = mintOf(grantSeedVictimMint(personas, [ownerRead, probe], []))
+    const mint = mintOf(grantSeedOwnerMint(personas, [ownerRead, probe], []))
     assert.equal(mint?.mintedInExchangeId, 'owner-read')
     assert.equal(mint?.ownerPersona, 'member_a')
   })
@@ -111,7 +111,7 @@ describe('a) grant seed binds a same-tenant distinct principal only at a kernel-
     ]
     const probe = probeAs('member_b', 'member', 'fp-member-b')
     assert.equal(
-      mintOf(grantSeedVictimMint(owners, [adminRead, probe], []))?.mintedInExchangeId,
+      mintOf(grantSeedOwnerMint(owners, [adminRead, probe], []))?.mintedInExchangeId,
       'owner-read',
     )
   })
@@ -122,12 +122,12 @@ describe('a) grant seed binds a same-tenant distinct principal only at a kernel-
     const self = probeAs('member_a', 'member', 'fp-member-a2')
     for (const p of [sameCredential, noCredential, self])
       assert.deepEqual(
-        grantSeedVictimMint(personas, [ownerRead, p], []),
+        grantSeedOwnerMint(personas, [ownerRead, p], []),
         { kind: 'none' },
         p.exchangeId,
       )
     assert.deepEqual(
-      grantSeedVictimMint(personas, [probeAs('member_b', 'member', 'fp-member-b')], []),
+      grantSeedOwnerMint(personas, [probeAs('member_b', 'member', 'fp-member-b')], []),
       { kind: 'none' },
     )
   })
@@ -141,7 +141,7 @@ describe('a) grant seed binds a same-tenant distinct principal only at a kernel-
     ] as const) {
       const ps = [personaInfo('member_a', 'member', [MARKER]), personaInfo(persona, role, [])]
       const p = probeAs(persona, role, `fp-${persona}`)
-      assert.deepEqual(grantSeedVictimMint(ps, [ownerRead, p], []), {
+      assert.deepEqual(grantSeedOwnerMint(ps, [ownerRead, p], []), {
         kind: 'tier_refused',
         ownerPersona: 'member_a',
         ownerRole: 'member',

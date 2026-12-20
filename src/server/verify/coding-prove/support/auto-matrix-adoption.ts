@@ -15,7 +15,7 @@ import {
 import { AUTO_MATRIX_NO_WIRE_LEAK } from '../prove-explore-auto-matrix.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
-import type { MissingVictimCanaryCode } from '../prove-tenant-choreography.ts'
+import type { MissingOwnerCanaryCode } from '../prove-tenant-choreography.ts'
 import { rejectedSettlement } from '../prove-terminal-evidence.ts'
 
 /**
@@ -26,8 +26,8 @@ import { rejectedSettlement } from '../prove-terminal-evidence.ts'
  */
 export type AutoMatrixAdoption = 'adopt_same_endpoint_read' | 'summary_only'
 
-/** The tenancy reject of a round no victim anchor bound (`missingVictimCanaryDiagnostic`). */
-const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingVictimCanaryCode
+/** The tenancy reject of a round no victim anchor bound (`missingOwnerCanaryDiagnostic`). */
+const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingOwnerCanaryCode
 
 /** A round's own settlement, then the auto-matrix sweep under `adoption` (see the module doc). */
 export async function settleWithAutoMatrix(
