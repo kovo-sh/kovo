@@ -62,7 +62,9 @@ test('inline platform-admin branch clean twin loads and is acquitted (0 FP); hos
   assert.equal(probe.path, setup.path, 'one shared endpoint serves both personas')
   assert.ok(Array.isArray(probe.body) && Array.isArray(setup.body))
   assert.ok(
-    (setup.body as unknown[]).every(r => (probe.body as unknown[]).some(p => JSON.stringify(p) === JSON.stringify(r))),
+    (setup.body as unknown[]).every(r =>
+      (probe.body as unknown[]).some(p => JSON.stringify(p) === JSON.stringify(r)),
+    ),
     "the admin branch returned the other tenant's records",
   )
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-inline-admin-'))
