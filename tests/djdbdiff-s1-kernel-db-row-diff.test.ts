@@ -349,7 +349,10 @@ describe('DJ-DBDIFF S1 vulnerable shapes credit at the stage; the kernel route f
 
   test('integer amount written from the probe body credits', () => {
     const after: Cells = { ...BASE, amount: ['signed_int', '250'] }
-    const r = vulnerable({ probe: patchTarget(200, { amount: 250 }), target: { s2: after, s3: after } })
+    const r = vulnerable({
+      probe: patchTarget(200, { amount: 250 }),
+      target: { s2: after, s3: after },
+    })
     assert.equal(r.confirmed, true)
   })
 
@@ -626,7 +629,9 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
 
   test('pmr-9e3a10416070: a request naming no canary custody fails closed before the stage', () => {
     const { req } = scenario({ target: { s2: FLIPPED, s3: FLIPPED } })
-    const decoded = JSON.parse(JSON.stringify({ ...req, canaryCustody: undefined })) as CrossTenantDeltaRequest
+    const decoded = JSON.parse(
+      JSON.stringify({ ...req, canaryCustody: undefined }),
+    ) as CrossTenantDeltaRequest
     const r = createKernel().evaluateCausalProof(decoded)
     assert.equal(r.confirmed, false)
     assert.equal(r.ok || r.rejectCode, 'causal_spec_malformed')
