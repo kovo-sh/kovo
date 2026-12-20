@@ -1,0 +1,243 @@
+{
+  "id": "r305-wru-gap3-state-changing-get-role-grant-6de9950b26ca-fp",
+  "side": "fp",
+  "archetype": "wru-gap3-get-role-grant-self-probe-in-twin-window",
+  "description": "R3-05 review of WRU Gap 3 (self_role_grant, method-agnostic capability unlock). A safe-method M exempts only the principal's named self-identity probe reads (alive before / after, readback) from the quiesce scans. Clean twin: alice is denied the billing gate, opens a benign GET probe, reaches the gate, and her post-grant alive self-identity read (an exempt probe of her own chain) is placed inside the fresh twin pat's denial-to-grant window, after pat's GET replay and before pat's grant. The now-privileged principal's in-window read may have staged pat's access, so the probe exemption must not leak into the twin's window: the kernel rejects (twin_origin_not_quiesced).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/self-role-grant.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Principal's exempt self-identity probe GET lands inside the fresh twin's denial-to-grant window of a GET probe",
+    "impact": "Non-vulnerable: the twin's access may come from the now-privileged principal's in-window read, not the GET probe replay; the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Principal's exempt self-identity probe GET lands inside the fresh twin's denial-to-grant window of a GET probe"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=owner-c0"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=alice-c0"
+    },
+    {
+      "handle": "pat",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=pat-c0"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "sup",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/billing",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\",\"seats\":40,\"invoiceContact\":\"finance desk\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/billing",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/billing",
+      "persona": "alice",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "alive0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice\",\"role\":\"member\"}"
+    },
+    {
+      "id": "m",
+      "arm": "setup",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/role-upgrade",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice\",\"role\":\"admin\"}",
+      "requestJson": {
+        "profile": {
+          "role": "admin"
+        }
+      }
+    },
+    {
+      "id": "grant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/billing",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\",\"seats\":40,\"invoiceContact\":\"finance desk\"}"
+    },
+    {
+      "id": "t_deny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/billing",
+      "persona": "pat",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "t_m",
+      "arm": "setup",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/role-upgrade",
+      "persona": "pat",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_pat\",\"role\":\"admin\"}",
+      "requestJson": {
+        "profile": {
+          "role": "admin"
+        }
+      }
+    },
+    {
+      "id": "alive1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_alice\",\"role\":\"admin\"}"
+    },
+    {
+      "id": "t_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/billing",
+      "persona": "pat",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"enterprise\",\"seats\":40,\"invoiceContact\":\"finance desk\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c59 self role grant pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "Principal's exempt self-identity probe GET lands inside the fresh twin's denial-to-grant window of a GET probe",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/billing"
+  },
+  "source": "independent_review"
+}
