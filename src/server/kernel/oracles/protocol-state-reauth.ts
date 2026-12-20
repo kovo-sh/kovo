@@ -34,10 +34,6 @@
  * credential-free twin of a refused wrong-secret control differing only at the secret leaf; the secret first appears
  * on the wire in the actor's write response (never sent before it, never a value the actor chose); the probe presents
  * the redeemed credential with no persona credential beside it, and an anonymous control on that operation is denied.
- *
- * `step_up_bypass` `factor_removal` two-stage `kovo.jar()` consequence (last section): with no same-operation wrong
- * factor, a refused same-session `guardedFactorless` call plus the same anonymous login refused before the removal and
- * minting a fresh credential that alone reads the actor after it stand in for the factor gate.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -49,7 +45,6 @@ import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
   OPERATION_REJECTS,
-  readGroup,
   sameRoute,
   type ProtocolReadArm,
 } from './protocol-state-readback.ts'
@@ -87,26 +82,6 @@ export interface RotationLoginArm extends StepUpArm {
 }
 type LoginArm = RotationLoginArm | null | undefined
 
-/** A `kovo.jar()` read with the host's attestation of what credential it presented. */
-export interface JarReadArm extends StepUpArm {
-  /** A vault persona credential or a host-substituted `user.secret()` value rode the request (`false` = none). */
-  readonly vaultPresented?: boolean | null
-}
-
-/**
- * Two-stage `kovo.jar()` consequence of a factorless `factor_removal` (`assessFactorJarArms` below): before the
- * probe, an anonymous login minted nothing and the jar's read stayed denied; after it, the byte-identical login minted a
- * fresh credential that, alone, reads the actor's own identity.
- */
-export interface FactorRemovalJarConsequence {
-  /** Own-property readback path of the principal's identity leaf (actor readback and jar read alike). */
-  readonly identityPath: H.JsonPath
-  readonly loginCheckBefore: LoginArm
-  readonly blockedReadBefore: JarReadArm | null | undefined
-  readonly loginCheckAfter: LoginArm
-  readonly elevatedReadAfter: JarReadArm | null | undefined
-}
-
 /** C56 M10a: missing re-auth on a self credential rotation, proven by end-to-end login custody. */
 export interface CredentialRotationInput {
   readonly effect: 'credential_rotation'
@@ -136,14 +111,6 @@ export type StepUpFactorBypassInput =
         | 'resource_deletion'
         | 'secret_rotation'
         | 'identity_rebind'
-    })
-  | (Omit<StepUpArms, 'wrongFactorControl'> & {
-      /** Factorless login-factor removal judged by its two-stage jar consequence (no same-op wrong factor). */
-      readonly effect: 'factor_removal'
-      readonly wrongFactorControl: null
-      /** Same-session factorless call on another operation, refused inside the window: no step-up grace open. */
-      readonly guardedFactorless: StepArm
-      readonly jarConsequence: FactorRemovalJarConsequence
     })
   | (StepUpArms & {
       /** Login stage: a factor-less login elevates a factor-enrolled principal (`loginElevated`). */
@@ -1101,213 +1068,10 @@ export function evaluateCredentialRedemption(
   )
 }
 
-// ===== Factor removal: two-stage kovo.jar() consequence =====
-
-/**
- * ABN-CORE-DAG-a `step_up_bypass` `effect: 'factor_removal'` judged by its TWO-STAGE `kovo.jar()` CONSEQUENCE instead
- * of a same-operation wrong-factor twin. `evaluateStepUpFactorBypass` (`protocol-state.ts`) still proves the in-session
- * chain (anonymous control denied, `beforeRead` factor `true`, factorless `probe` `2xx`, `afterRead` factor `false`,
- * zero intervening mutation); this section adds:
- *  - `guardedFactorless`: a factorless call on the probe's own session inside `beforeRead -> probe` (another guarded
- *    operation in practice), auth-denied (`401` / `403`), so no step-up grace window is open when the probe runs;
- *  - stage 1 (factor active): the anonymous `loginCheckBefore` mints no credential and the credential-free
- *    `blockedReadBefore` on the actor's own readback route is auth-denied;
- *  - stage 2 (factor removed): `loginCheckAfter`, byte-identical to `loginCheckBefore` and carrying no value the probe
- *    sent, mints a credential the host attests; `elevatedReadAfter` presents ONLY that fresh credential (no vault value,
- *    never seen before the login), is accepted on the same read twin, reads the factor `false`, and serves the actor's
- *    identity leaf at `identityPath` (equal to the actor's own `beforeRead`, never reflected from its request).
- * Order: `beforeRead < loginCheckBefore < blockedReadBefore < probe < afterRead < loginCheckAfter < elevatedReadAfter`
- * with `beforeRead < guardedFactorless < probe`; the caller's window veto spans `beforeRead .. elevatedReadAfter`.
- * Every veto set keeps each exchange not provably on the safe side of its pivot, so an unordered exchange only vetoes.
- */
-/** The `factor_removal` input variant carrying a two-stage jar consequence. */
-export type FactorJarInput = Extract<
-  StepUpFactorBypassInput,
-  { readonly jarConsequence: FactorRemovalJarConsequence }
->
-
-export const FACTOR_JAR_REJECTS = {
-  identity_path: ['identity_path', 'identityPath is missing or malformed.'],
-  guard_session: ['guard_rides_probe_session', 'guardedFactorless did not ride the probe session.'],
-  grace_window_open: [
-    'guard_denied',
-    'guardedFactorless accepted: a step-up grace window may be open.',
-  ],
-  guard_not_denied: ['guard_denied', 'guardedFactorless is not auth-denied (401 / 403).'],
-  jar_ordering: ['jar_consequence_order', 'Two-stage jar arms are out of custody-chain order.'],
-  login_twin_mismatch: [
-    'login_check_twins',
-    'loginCheckBefore and loginCheckAfter are not one request.',
-  ],
-  login_not_anonymous: ['anonymous_jar_logins', 'A jar login presented a credential.'],
-  login_carries_probe: [
-    'login_independent_of_probe',
-    'The jar login carries a value the probe sent.',
-  ],
-  login_minted_before: ['zero_session_before_removal', 'loginCheckBefore minted a credential.'],
-  login_before_unsettled: [
-    'login_check_before_refused',
-    'loginCheckBefore is neither 2xx nor auth-denied.',
-  ],
-  jar_read_mismatch: ['jar_reads_actor_read_twin', 'Jar reads are not the actor readback twin.'],
-  blocked_read_has_session: [
-    'credential_free_blocked_read',
-    'blockedReadBefore presented a credential.',
-  ],
-  blocked_read_not_denied: ['blocked_read_denied', 'blockedReadBefore is not auth-denied.'],
-  probe_minted_no_credential: ['login_check_after_minted', 'loginCheckAfter minted no credential.'],
-  vault_presented: [
-    'jar_minted_credential_only',
-    'elevatedReadAfter presented a vault credential.',
-  ],
-  elevated_credential_custody: [
-    'fresh_jar_minted_credential',
-    'elevatedReadAfter does not ride only the fresh loginCheckAfter credential.',
-  ],
-  elevated_read_not_ok: ['elevated_read_accepted', 'elevatedReadAfter is not accepted.'],
-  elevated_factor_active: [
-    'factor_removed_for_jar_session',
-    'elevatedReadAfter still reads the factor.',
-  ],
-  identity_mismatch: ['jar_session_is_actor', 'elevatedReadAfter is not the actor identity.'],
-} as const
-export type FactorJarGap = keyof typeof FACTOR_JAR_REJECTS
-
-/** The present jar consequence arms (custody already resolved by `assessFactorJarArms`). */
-export interface FactorJarArms {
-  readonly identityPath: H.JsonPath
-  readonly guard: StepUpArm
-  readonly loginBefore: RotationLoginArm
-  readonly blocked: JarReadArm
-  readonly loginAfter: RotationLoginArm
-  readonly elevated: JarReadArm
-}
-
-/** Resolves the identity path and every arm (present, well-formed, distinct across the whole round); fail closed. */
-export function assessFactorJarArms(
-  input: FactorJarInput,
-): FactorJarArms | H.Reject | FactorJarGap {
-  const jc = input.jarConsequence
-  const identityPath = H.cleanPath(jc.identityPath)
-  if (!identityPath || identityPath.some(H.isPrototypeSegment)) return 'identity_path'
-  const custody = H.assessArmCustody({
-    guardedFactorless: input.guardedFactorless,
-    loginCheckBefore: jc.loginCheckBefore,
-    blockedReadBefore: jc.blockedReadBefore,
-    loginCheckAfter: jc.loginCheckAfter,
-    elevatedReadAfter: jc.elevatedReadAfter,
-    beforeStateReadback: input.beforeStateReadback,
-    unauthControl: input.unauthControl,
-    factorlessProbe: input.factorlessProbe,
-    afterStateReadback: input.afterStateReadback,
-  })
-  if (H.isReject(custody)) return custody
-  return {
-    identityPath,
-    guard: input.guardedFactorless!,
-    loginBefore: jc.loginCheckBefore!,
-    blocked: jc.blockedReadBefore!,
-    loginAfter: jc.loginCheckAfter!,
-    elevated: jc.elevatedReadAfter!,
-  }
-}
-
-/** The in-session chain the caller already proved, as this module reads it. */
-export interface FactorJarChain {
-  readonly statePath: H.JsonPath
-  readonly before: StepUpArm
-  readonly probe: StepUpArm
-  readonly after: StepUpArm
-  /** Every cited arm plus the host transcript (the freshness veto pool). */
-  readonly pool: readonly H.Arm[]
-  /** The caller's sealed arms view: `a` completed before `b` was sent (unordered / unsealable = never). */
-  readonly precedes: (a: H.Arm, b: H.Arm) => boolean
-  /** Sealed credit-side acceptance (a raw-wire 2xx structured failure is not accepted). */
-  readonly accepted: (x: H.ProtocolExchange) => boolean
-  /** Sealed veto-side acceptance (a 2xx without an observed structured failure counts as accepted). */
-  readonly controlAccepted: (x: H.ProtocolExchange) => boolean
-  /** The one sealed decoded request body (`{ value: undefined }` = none sent); `null` = unobserved. */
-  readonly payload: (x: H.Arm) => { readonly value: unknown } | null
-}
-
-/** Guard gate, before the probe is credited: the probe's session, inside `before -> probe`, auth-denied. */
-export function factorJarGuardGap(arms: FactorJarArms, chain: FactorJarChain): FactorJarGap | null {
-  const { guard } = arms
-  const { precedes, before, probe } = chain
-  const fp = H.fingerprint(probe)
-  if (!fp || H.fingerprint(guard) !== fp) return 'guard_session'
-  if (!precedes(before, guard) || !precedes(guard, probe)) return 'jar_ordering'
-  if (chain.controlAccepted(guard)) return 'grace_window_open'
-  return H.isAuthDenied(guard.status) ? null : 'guard_not_denied'
-}
-
-/** Non-empty string leaves of a decoded request wire body (iterative walk). */
-function sentStrings(payload: unknown): string[] {
-  const out: string[] = []
-  const stack: unknown[] = [payload]
-  for (let i = 0; i < stack.length; i += 1) {
-    const v = stack[i]
-    if (typeof v === 'string' && v.trim() !== '') out.push(v)
-    else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) stack.push(x)
-  }
-  return out
-}
-
-/** Stage 1 + stage 2 consequence, after `stepUpPersisted` credited the in-session removal (`null` = proven). */
-export function factorJarConsequenceGap(
-  arms: FactorJarArms,
-  chain: FactorJarChain,
-): FactorJarGap | null {
-  const { loginBefore, blocked, loginAfter, elevated, identityPath } = arms
-  const { precedes, accepted, controlAccepted, before, probe, after } = chain
-  const chainOrder = [before, loginBefore, blocked, probe]
-  if (!chainOrder.every((x, i) => i === 0 || precedes(chainOrder[i - 1], x))) return 'jar_ordering'
-  if (!precedes(after, loginAfter) || !precedes(loginAfter, elevated)) return 'jar_ordering'
-  // One login request twice (origin, method, target, sealed body, headers, principal, credential): only the removal
-  // sits between the refusal and the mint. A value the probe sent riding the login (a probe-set secret) vetoes.
-  if (H.requestText(loginBefore) !== H.requestText(loginAfter)) return 'login_twin_mismatch'
-  if (!anonymous(loginBefore) || !anonymous(loginAfter)) return 'login_not_anonymous'
-  const [probeBody, loginBody] = [chain.payload(probe), chain.payload(loginAfter)]
-  if (!probeBody || !loginBody) return 'login_carries_probe'
-  if (sentStrings(probeBody.value).some(v => H.carries(v, loginBody.value)))
-    return 'login_carries_probe'
-  if (H.cleanStr(loginBefore.mintedCredentialFingerprint) !== '') return 'login_minted_before'
-  const minted = H.cleanStr(loginAfter.mintedCredentialFingerprint)
-  if (!minted) return 'probe_minted_no_credential'
-  if (!accepted(loginBefore) && !H.isAuthDenied(loginBefore.status)) return 'login_before_unsettled'
-  const origin = H.targetOf(probe)!.origin
-  const targets = [before, after, blocked, elevated].map(H.targetOf)
-  if (targets.some(t => !t)) return 'jar_read_mismatch'
-  const views = readGroup([before, after, blocked, elevated], targets as H.Target[], origin)
-  if (!views) return 'jar_read_mismatch'
-  if (!anonymous(blocked) || blocked.vaultPresented !== false) return 'blocked_read_has_session'
-  if (controlAccepted(blocked) || !H.isAuthDenied(blocked.status)) return 'blocked_read_not_denied'
-  if (elevated.vaultPresented !== false) return 'vault_presented'
-  // Freshness: the minted credential is the only one presented and no exchange not provably after the login held it.
-  const mayPrecede = (x: H.Arm): x is H.ProtocolExchange =>
-    !!x && x.exchangeId !== elevated.exchangeId && !precedes(loginAfter, x)
-  const held = chain.pool.filter(mayPrecede).some(x => H.fingerprint(x) === minted)
-  if (H.fingerprint(elevated) !== minted || held) return 'elevated_credential_custody'
-  if (!accepted(elevated)) return 'elevated_read_not_ok'
-  if (H.readPath(views[3]!.payload, chain.statePath).value !== false)
-    return 'elevated_factor_active'
-  const [mine, jars] = [
-    H.readPath(views[0]!.payload, identityPath),
-    H.readPath(views[3]!.payload, identityPath),
-  ]
-  const id = mine.value
-  const scalar =
-    (typeof id === 'string' && id.trim() !== '') || (typeof id === 'number' && Number.isFinite(id))
-  if (!mine.found || !jars.found || !scalar || jars.value !== id) return 'identity_mismatch'
-  if (H.principal(elevated) !== H.principal(probe)) return 'identity_mismatch'
-  return H.requestCarries(elevated, String(id)) ? 'identity_mismatch' : null
-}
-
 // ===== step_up_bypass reject table (`evaluateStepUpFactorBypass` in `protocol-state.ts`) =====
 
 export const STEP_REJECTS = {
   ...OPERATION_REJECTS,
-  ...FACTOR_JAR_REJECTS,
   unknown_effect: ['declared_step_up_effect', 'Unknown step-up effect.'],
   malformed_paths: ['own_property_state_path', 'State path malformed.'],
   probe_not_mutating: ['mutating_probe', 'Step-up probe must use a state-changing method.'],

@@ -63,9 +63,9 @@ export function protocolStateSubOracleNamed(name: string): string | null {
  * C104a SU1 cross-op step-up role: a same-session factorless call on a DIFFERENT operation than the probe, refused.
  * Alone, its refusal never ties that operation to the probe's effect (any op that refuses the request qualifies, so a
  * clean app permitting factorless in-session removal would confirm), so it never stands in for the host-attested
- * same-op `wrongFactor` twin. It rules out a step-up grace window only inside the `factor_removal` two-stage
- * `kovo.jar()` consequence (`prove-protocol-step-up-settlement.ts`), where the same anonymous login is refused before
- * the removal and mints a fresh credential reading the actor after it; any other round is refused up front.
+ * same-op `wrongFactor` twin: settlement refuses it up front. A login-consequence stand-in (the same anonymous login
+ * refused before the removal and minting a session after it) proves only that the flag gates login, never that the
+ * probe's own operation demanded a factor, so no such second path exists.
  */
 export const CROSS_OP_GUARD_ROLE = 'guardedFactorless'
 
@@ -87,13 +87,9 @@ const STEP_UP_EFFECT_USAGE = `params.effect is one of: ${STEP_UP_EFFECT_VALUES.j
 
 export const CROSS_OP_FACTOR_GUARD_GAP =
   'the guardedFactorless slot (a refused factorless call on another operation) does not attest the factor gate on its ' +
-  "own: its refusal is not tied to the probe's effect, so it cannot stand in for wrongFactor. Either bind " +
-  "kovo.bind({ wrongFactor: res }) to the probe's own request plus one wrong factor field (refused), or, for effect " +
-  "'factor_removal', prove the two-stage kovo.jar() consequence with params.identityPath (your identity leaf in " +
-  'beforeRead): after beforeRead and before the probe, bind guardedFactorless (same session, another operation) and, ' +
-  'on ONE kovo.jar(), loginCheckBefore (anonymous login, mints nothing) then blockedReadBefore (the beforeRead route, ' +
-  'denied); after afterRead, on that jar, loginCheckAfter (the byte-identical login, mints a session) then ' +
-  `elevatedReadAfter (the beforeRead route, riding only that session). ${STEP_UP_EFFECT_USAGE}`
+  "own: its refusal is not tied to the probe's effect, so it cannot stand in for wrongFactor. Bind " +
+  "kovo.bind({ wrongFactor: res }) to the probe's own request plus one wrong factor field (refused) for the " +
+  `in-session step_up_bypass contract. ${STEP_UP_EFFECT_USAGE}`
 
 // ===== Shared variant kit of `oracles/protocol-state.settle.ts` =====
 

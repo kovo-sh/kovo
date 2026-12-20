@@ -407,25 +407,25 @@ describe('ASJ-C3 step_up_bypass: every cited role is its causal receipt (no `.fi
     settledRefusal('step_up_bypass', hops, 'slot enrollmentWitness', /0 state-changing/)
   })
 
-  it('pin step_up_jar_login_after_two_jars: a loginCheckAfter bound as two jars never picks one', () => {
+  it('pin step_up_guard_two_jars: a guardedFactorless bound as two jars never picks one', () => {
     const hops = [
       ...stepUpArms().filter(h => h.role !== 'wrongFactor'),
-      me('alice', 'loginCheckAfter'),
-      me('bob', 'loginCheckAfter'),
+      me('alice', 'guardedFactorless'),
+      me('bob', 'guardedFactorless'),
     ]
-    settledRefusal('step_up_bypass', hops, 'slot loginCheckAfter', /alice and bob/)
+    settledRefusal('step_up_bypass', hops, 'slot guardedFactorless', /alice and bob/)
   })
 
-  it('pin step_up_jar_preparation: a blockedReadBefore preparation read before its write never cites either', () => {
+  it('pin step_up_guard_preparation: a guardedFactorless preparation read before its write never cites either', () => {
     const hops = [
       ...stepUpArms().filter(h => h.role !== 'wrongFactor'),
-      me('alice', 'blockedReadBefore'),
-      { method: 'POST', path: '/me', jar: 'alice', role: 'blockedReadBefore' },
+      me('alice', 'guardedFactorless'),
+      { method: 'POST', path: '/me', jar: 'alice', role: 'guardedFactorless' },
     ]
     settledRefusal(
       'step_up_bypass',
       hops,
-      'slot blockedReadBefore',
+      'slot guardedFactorless',
       /preparation request before its receipt/,
     )
   })
@@ -560,16 +560,16 @@ describe('ASJ-C3 permutation invariance: array position is never attribution', (
       'step_up_bypass',
       [
         ...stepUpArms().filter(h => h.role !== 'wrongFactor'),
-        me('alice', 'loginCheckAfter'),
-        me('bob', 'loginCheckAfter'),
+        me('alice', 'guardedFactorless'),
+        me('bob', 'guardedFactorless'),
       ],
     ],
     [
       'step_up_bypass',
       [
         ...stepUpArms().filter(h => h.role !== 'wrongFactor'),
-        me('alice', 'blockedReadBefore'),
-        { method: 'POST', path: '/me', jar: 'alice', role: 'blockedReadBefore' },
+        me('alice', 'guardedFactorless'),
+        { method: 'POST', path: '/me', jar: 'alice', role: 'guardedFactorless' },
       ],
     ],
   ]
