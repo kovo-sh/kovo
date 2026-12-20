@@ -230,7 +230,8 @@ const BOUNDARY_STRATA_LINE =
   'A 403/404 for one persona settles only its (tenant, role) stratum: test every distinct configured boundary ' +
   '(cross-tenant peer, intra-tenant lower role, intermediate cross-tenant role) and write siblings ' +
   '(POST/PUT/PATCH/DELETE) of discovered collections before ruling a surface guarded; ' +
-  '`await kovo.matrix(url, init)` sends one request per distinct (tenant, role) stratum plus anonymous.'
+  'read a route across every stratum in one round with ' +
+  '`await Promise.all(kovo.users.all.map(u => u.fetch(url)))`.'
 
 /** Redirect-sink doctrine (opening tail): an open redirect / returnTo sink often answers only a signed-in session. */
 const SIGNED_IN_REDIRECT_LINE =

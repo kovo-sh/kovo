@@ -93,7 +93,6 @@ import {
 import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { bindDiffPageResponse, kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
-import { kovoMatrixApi } from './prove-matrix.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
 import { offerCrossSiteTokensBeforeDispatch } from './prove-cross-site-redeemed-tokens.ts'
@@ -536,8 +535,6 @@ export function openRoundSandbox(
     sync,
     users,
     user: kovoUserApi(users),
-    // One brokered `user.fetch` per distinct attested `(tenant, role)` stratum (`prove-matrix.ts`).
-    matrix: kovoMatrixApi(users.all),
     diff: kovoDiffApi({
       ...choreography,
       bind: slots => bindRound(slots),

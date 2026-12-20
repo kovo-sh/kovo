@@ -25,9 +25,7 @@
  *     reports `wait_for_workers` has not delivered (`uncollected_reports`) return one raw `[host facts]` line, and so
  *     does a `finish_scan` paired with a `wait_for_workers` that delivered new reports / open leads earlier in the SAME
  *     Root turn (the model has not read them yet; `beginTurn` clears it at the next turn); a spent budget or window
- *     accepts at once (the host drains any sub-worker). Once per run, an otherwise-accepted call with > 15% of every
- *     bounded runway dimension left and zero confirmed / unproved live 2xx ops / missing strata returns ONE raw-fact
- *     reflection (`root-finish-reflection.ts`); the next call applies. No tier-0 or label gate: the disposition
+ *     accepts at once (the host drains any sub-worker). No reflection, tier-0, runway or label gate: the disposition
  *     is the model's advisory
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
@@ -105,7 +103,6 @@ import {
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { renderWorkerActivity, type RootActiveWorkerFacts } from './root-worker-activity.ts'
-import { renderFinishReflection } from './root-finish-reflection.ts'
 
 // ---- Root orchestration port ----
 
@@ -331,8 +328,6 @@ export class RootOrchestrator {
   /** Board leads already counted `board.lead_settled_structural` (settled is final, so a count suffices). */
   private settledLeads = 0
   private finished: TerminalDisposition | null = null
-  /** The one-time `finish_scan` runway reflection was returned (`runwayReflection`): never repeated. */
-  private reflected = false
   /** Results `wait_for_workers` delivered since the Root's current turn began (`beginTurn`). */
   private turnDelivery: TurnDelivery = NO_TURN_DELIVERY
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
@@ -634,8 +629,6 @@ export class RootOrchestrator {
     const held = spent ? null : this.childrenInFlight()
     const unread = spent || held !== null ? null : this.sameTurnDelivery()
     if (unread !== null) return output(unread)
-    const reflection = spent || held !== null ? null : this.runwayReflection()
-    if (reflection !== null) return output(reflection)
     const spill = this.spillFinishFacts(
       disposition,
       held === null ? 'accepted' : 'held_children_in_flight',
@@ -645,26 +638,6 @@ export class RootOrchestrator {
     this.finished = disposition
     host.counter(`root.finish.${disposition}`)
     return { kind: 'finished', disposition, summary }
-  }
-
-  /** The run's ONE raw-fact `finish_scan` runway reflection (`root-finish-reflection.ts`), `null` once spent or moot. */
-  private runwayReflection(): string | null {
-    if (this.reflected) return null
-    const { host } = this.o
-    const text = renderFinishReflection({
-      confirmed: splitTotal(host.confirmed()),
-      budgetUsd: this.o.cfg.budgetUsd,
-      spendUsd: host.spendUsd(),
-      elapsedSec: host.elapsedSec(),
-      secondsLeft: this.secondsLeft(),
-      routes: host.routeCoverage(),
-      tier0Open: host.openFrontier().tier0Open.map(o => `${o.method} ${o.pathTemplate} ${o.oracleFamily}`),
-      unprobedRouteFamilies: host.unprobedRouteFamilies(),
-    })
-    if (text === null) return null
-    this.reflected = true
-    host.counter('root.finish.runway_reflection')
-    return text
   }
 
   /** Write `finish-facts.json` (full lists); `null` (counted) while no run plane is bound. */
