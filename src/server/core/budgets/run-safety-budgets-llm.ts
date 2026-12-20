@@ -153,8 +153,9 @@ export const LLM_TURN_TIMEOUT_BOUNDS = {
 export const TIER2_CITED_BLOB_MAX_BYTES = 8 * 1024 * 1024
 
 /**
- * Run-scoped failback backoff for a stalling provider profile (`engine/live-turn-failback-backoff.ts`). Each stall
- * episode demotes the profile behind its healthy siblings for `floorMs * 2^(n-1)` (capped at `ceilingMs`), so turns
+ * Run-scoped failback demotion of a faulting provider profile: the `failback` stage of the run-shared circuit
+ * (`RUN_SHARED_COOLDOWN_POLICY`, `engine/provider-circuit-breaker.ts`), the run's ONE failover/backoff state machine. Each
+ * transient fault episode demotes the profile behind its healthy siblings for `floorMs * 2^(n-1)` (capped at `ceilingMs`), so turns
  * stop failing back to it every time its circuit cools down. At `stickyConsecutiveStalls` consecutive episodes (a
  * flapping profile) the demotion becomes the bounded sticky window `stickyCooldownMs`, so turns route straight to the
  * healthy sibling instead of re-stalling on it every turn; once the window expires the profile may be probed again.
@@ -274,7 +275,8 @@ export const LLM_CONCURRENCY_GOVERNOR_BOUNDS = Object.freeze({
  *   - `429`s are absorbed by the client-side AIMD governor first: a burst inside `rateLimitStrikeSpacingMs` (the
  *     governor's own decrease cooldown) is one strike, and only `rateLimitTripThreshold` strikes that outlast that many
  *     multiplicative decreases trip the circuit (for `rateLimitCooldownMs`, or `Retry-After`);
- *   - `serverErrorTripThreshold` consecutive 5xx trip.
+ *   - `serverErrorTripThreshold` consecutive 5xx trip;
+ *   - `failback` (`PROVIDER_FAILBACK_BACKOFF_BOUNDS`) demotes a faulting profile behind healthy siblings without shedding it.
  */
 // kovo-cap: physical:RUN_SHARED_PROVIDER_CIRCUIT
 export const RUN_SHARED_COOLDOWN_POLICY = Object.freeze({
@@ -286,6 +288,7 @@ export const RUN_SHARED_COOLDOWN_POLICY = Object.freeze({
   rateLimitStrikeSpacingMs: LLM_CONCURRENCY_GOVERNOR_BOUNDS.decreaseCooldownMs,
   rateLimitCooldownMs: 30_000,
   serverErrorTripThreshold: 2,
+  failback: PROVIDER_FAILBACK_BACKOFF_BOUNDS,
 } as const)
 
 /**
