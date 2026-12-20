@@ -149,7 +149,7 @@ interface Scenario {
   /** The host's sealed planted-row custody of the judged row (default: unattested). */
   readonly planted?: boolean
   /**
-   * The third-tenant peer's served own-row run of the probe before `s0` (`peerOwnRun`, default) prepended to the
+   * The third-tenant peer's served own-row run of the probe after `s3` (`peerOwnRun`, default) appended to the
    * timeline, or `null` for none.
    */
   readonly peerOwn?: ((probe: Raw) => Raw) | null
@@ -157,14 +157,18 @@ interface Scenario {
   readonly peerRow?: Cells
 }
 
-/** The host producer's sealed premise: an owned planted row under one owner FK parent no other tenant shares. */
 /** The host producer's fail-closed premise (no sealed planted row). */
 const UNATTESTED = hostPlantedRowCustodyOf(null)
-const PLANTED = hostPlantedRowCustodyOf({
-  ownerFkWalk: 'owned',
-  fkParents: [{ parentTable: 'offices', parentPk: '2' }],
-  foreignParent: false,
-})
+/** The host producer's row-bound sealed premise: `pk`'s owned planted row under one unshared owner FK parent. */
+const plantedRow = (pk: string = PK, epochId = 'epoch-1', table = 'records') =>
+  hostPlantedRowCustodyOf({
+    table,
+    pk,
+    epochId,
+    ownerFkWalk: 'owned',
+    fkParents: [{ parentTable: 'offices', parentPk: '2' }],
+    foreignParent: false,
+  })
 
 const patchTarget = (status: number, body?: unknown): Raw =>
   wire(ACTOR, 'PATCH', TARGET, status, body)
@@ -205,27 +209,24 @@ function scenario(o: Scenario = {}): {
   const probe = o.probe ?? patchTarget(200, { exported: true })
   const owner = o.owner ?? owned(OWNER)
   const target = { s0: BASE, s1: BASE, s2: BASE, s3: BASE, ...o.target }
+  // Every host read covers one planted-key list: the judged row, the peer's row and the actor's calibrated row.
   const rowsAt = (tag: Snap): DbRowObservation[] => {
-    const own =
-      tag === 'calPre' || tag === 'calPost'
-        ? [
-            row(
-              'records',
-              o.calibration!.actorPk,
-              owned(ACTOR),
-              tag === 'calPre' ? o.calibration!.pre : o.calibration!.post,
-            ),
-          ]
-        : [
-            row('records', o.pk ?? PK, owner, target[tag]),
-            row('records', PEER_PK, owned(PEER), o.peerRow ?? BASE),
-          ]
-    return [...own, ...(o.extra?.[tag] ?? [])]
+    const cal = o.calibration
+    const own = [
+      row('records', o.pk ?? PK, owner, tag === 'calPre' || tag === 'calPost' ? target.s0 : target[tag]),
+      row('records', PEER_PK, owned(PEER), o.peerRow ?? BASE),
+      ...(cal === undefined
+        ? []
+        : [row('records', cal.actorPk, owned(ACTOR), tag === 'calPre' ? cal.pre : cal.post)]),
+    ]
+    // A calibration read with no extra rows of its own reads the pre-control key list (`s0`'s extra rows).
+    const cal0 = tag === 'calPre' || tag === 'calPost' ? o.extra?.s0 : undefined
+    return [...own, ...(o.extra?.[tag] ?? cal0 ?? [])]
   }
   const peerOwn = o.peerOwn === undefined ? (r: Raw) => peerOwnRun(r, PEER, o.pk ?? PK) : o.peerOwn
   const timeline = [
-    ...(peerOwn === null ? [] : [ex('peerOwn', peerOwn(probe))]),
     ...(o.timeline ?? DEFAULT_TIMELINE)(probe),
+    ...(peerOwn === null ? [] : [ex('peerOwn', peerOwn(probe))]),
   ]
   const ledger: RawFactExchangeInput[] = []
   const snaps = new Map<Snap, HostDbRowSnapshotFact>()
@@ -294,9 +295,11 @@ function scenario(o: Scenario = {}): {
       foreignMutationsInWindow: 0,
       ownMutatingExchanges: 3,
       epochDelta: 3,
+      windowStartOrder: 0,
+      windowEndOrder: 100_000,
       ...o.quiesce,
     },
-    grantPremise: o.planted === true ? PLANTED : UNATTESTED,
+    grantPremise: o.planted === true ? plantedRow(o.pk ?? PK) : UNATTESTED,
   }
   const priorRunExchanges = (o.prior ?? []).map((r, i) => ({
     origin: ORIGIN,
@@ -374,7 +377,7 @@ function vulnerable(o: Scenario) {
   return createKernel().evaluateCausalProof(scenario({ ...o, planted: true }).req)
 }
 
-const AUDIT_INSERT: readonly DbRowObservation[] = [
+const AUDIT_ROW: readonly DbRowObservation[] = [
   row(
     'audit_log',
     'a-1',
@@ -382,6 +385,13 @@ const AUDIT_INSERT: readonly DbRowObservation[] = [
     { action: ['text', 'record.update'], at: ['temporal', 'T1'] },
   ),
 ]
+/** An audit row the write inserts: read absent before the probe and present after it (one planted-key list). */
+const AUDIT_INSERT = {
+  s0: [row('audit_log', 'a-1', { kind: 'no_owner_fk' }, 'absent')],
+  s1: [row('audit_log', 'a-1', { kind: 'no_owner_fk' }, 'absent')],
+  s2: AUDIT_ROW,
+  s3: AUDIT_ROW,
+}
 const TOUCHED = '2026-01-02T00:00:00Z'
 
 describe('DJ-DBDIFF S1 vulnerable shapes confirm under planted-row custody; fail closed unattested', () => {
@@ -393,7 +403,7 @@ describe('DJ-DBDIFF S1 vulnerable shapes confirm under planted-row custody; fail
     }
     const r = vulnerable({
       ...calibratedPatch({ exported: true }, after),
-      extra: { s2: AUDIT_INSERT, s3: AUDIT_INSERT },
+      extra: AUDIT_INSERT,
     })
     assert.equal(r.confirmed, true)
     assert.equal(r.ok && r.evidence.effect, 'typed_state_delta')
@@ -441,8 +451,7 @@ describe('DJ-DBDIFF S1 vulnerable shapes confirm under planted-row custody; fail
       probe: patchTarget(200, { note: `ticket ${MARKER}` }),
       target: { s2: after, s3: after },
       marker: MARKER,
-      // The peer's own-row run of the probe's exact request already wrote the marker into the peer's own row.
-      peerRow: after,
+      // S8: the peer's own-row run of the probe's exact request follows `s3`: no bracket read carries the marker.
       ...PEER_ONLY,
     })
     assert.equal(r.confirmed, true)
@@ -491,7 +500,7 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
     const touched: Cells = { ...BASE, updated_at: ['temporal', TOUCHED] }
     const r = settle({
       target: { s2: touched, s3: touched },
-      extra: { s2: AUDIT_INSERT, s3: AUDIT_INSERT },
+      extra: AUDIT_INSERT,
     })
     assert.equal(r.confirmed, false)
     assert.equal(miss(r).reason, 'db_row_diff_no_creditable_change')
@@ -881,15 +890,19 @@ describe('DJ-DBDIFF S1 fix-forward: control and probe bind to the judged row', (
     assert.equal(miss(r).reason, 'db_row_diff_control_not_denied')
   })
 
-  test('clean twin: an anonymous login-wall replay carrying the marker is no probe-only marker', () => {
+  test('paired TP (S8): a cited anonymous login-wall denial carrying the marker before s1 is exempt', () => {
+    // The refused replay ran inside `(s0, s1)` and neither `s0` nor `s1` reads the marker on any row.
     const after: Cells = { ...BASE, note: ['text', `ticket ${MARKER}`] }
-    const r = settle({
+    const shape = {
       probe: patchTarget(200, { note: `ticket ${MARKER}` }),
       target: { s2: after, s3: after },
       marker: MARKER,
-    })
-    assert.equal(r.confirmed, false)
-    assert.equal(miss(r).reason, 'db_row_diff_marker_not_probe_only')
+    }
+    assert.equal(vulnerable(shape).confirmed, true)
+    // An uncited (prior-run) anonymous replay carrying the marker is still no probe-only marker.
+    const replay = deniedReplay(null, shape.probe, 401)
+    const uncited = settle({ ...shape, ...PEER_ONLY, planted: true, prior: [replay] })
+    assert.equal(miss(uncited).reason, 'db_row_diff_marker_not_probe_only')
   })
 })
 
@@ -969,14 +982,16 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
       dbRowDiff: { ...bracket, grantPremise: { kind: 'host_planted_row' } },
     } as unknown as CrossTenantDeltaRequest
     assert.equal(miss(createKernel().evaluateCausalProof(forged)).reason, PRIOR_GRANT_REASON)
+    const bind = { table: 'records', pk: PK, epochId: 'epoch-1' }
     const shared = hostPlantedRowCustodyOf({
+      ...bind,
       ownerFkWalk: 'owned',
       fkParents: [{ parentTable: 'offices', parentPk: '2' }],
       foreignParent: true,
     })
     assert.equal(shared, UNATTESTED)
     assert.equal(
-      hostPlantedRowCustodyOf({ ownerFkWalk: 'owned', fkParents: [], foreignParent: false }),
+      hostPlantedRowCustodyOf({ ...bind, ownerFkWalk: 'owned', fkParents: [], foreignParent: false }),
       UNATTESTED,
     )
   })
@@ -1004,7 +1019,8 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
     const { tenant: _tenant, ...tenantless } = write
     const r = settle({ ...flipped, planted: true, prior: [tenantless] })
     assert.equal(r.confirmed, false)
-    assert.equal(miss(r).reason, 'db_row_diff_victim_wire_write')
+    // S8: a tenantless write may be the peer's own too, so it taints the discharging peer first (fail closed).
+    assert.equal(miss(r).reason, 'db_row_diff_control_not_denied')
   })
 })
 
@@ -1247,19 +1263,21 @@ describe('DJ-DBDIFF S6-r2: byte-exact re-probe and the tenantless prior-run hop'
       ...wire(stranger, 'POST', '/api/relations/join', 200, { kind: 'member' }),
       tenant: null,
     }
+    // S8: a tenantless hop may be the discharging peer's own too, so it taints the peer first (fail closed).
     const wrote = settle({ ...flipped, prior: [write] })
     assert.equal(wrote.confirmed, false)
-    assert.equal(miss(wrote).reason, 'db_row_diff_victim_wire_write')
+    assert.equal(miss(wrote).reason, 'db_row_diff_control_not_denied')
     const read: Raw = { ...wire(stranger, 'GET', TARGET, 200), tenant: null }
     const reads = settle({ ...flipped, prior: [read] })
     assert.equal(reads.confirmed, false)
-    assert.equal(miss(reads).reason, 'causal_prior_grant_unproven:actor_reads_row')
-    // A credential-free hop (no actor, no tenant) stays skipped; an attested third tenant's own read is no reach.
+    assert.equal(miss(reads).reason, 'db_row_diff_control_not_denied')
+    // A credential-free hop naming no party stays skipped; S8: an attested fourth tenant's served read of the row
+    // (a mutating GET invite / grant link the seal cannot tell apart) is a foreign prior write.
     const anon = settle({ ...flipped, prior: [wire(null, 'POST', '/api/relations/join', 200, {})] })
     assert.equal(anon.confirmed, true)
     assert.equal(
-      settle({ ...flipped, prior: [wire(stranger, 'GET', TARGET, 200)] }).confirmed,
-      true,
+      miss(settle({ ...flipped, prior: [wire(stranger, 'GET', TARGET, 200)] })).reason,
+      'db_row_diff_foreign_prior_write',
     )
   })
 })
@@ -1296,7 +1314,7 @@ describe('DJ-DBDIFF S7: the discharging control is the kernel canonical_op_denie
     assert.equal(miss(r).reason, 'db_row_diff_control_not_denied')
   })
 
-  test('clean twin (A1): no served peer own-row run, or one after s0, leaves the denial a possible role gate', () => {
+  test('clean twin (A1/S8): no served peer own-row run, or one before s3, leaves the denial a possible role gate', () => {
     assert.equal(
       miss(settle({ ...flipped, peerOwn: null })).reason,
       'db_row_diff_control_not_denied',
@@ -1306,12 +1324,23 @@ describe('DJ-DBDIFF S7: the discharging control is the kernel canonical_op_denie
       miss(settle({ ...flipped, peerOwn: refused })).reason,
       'db_row_diff_control_not_denied',
     )
-    const late = settle({
+    // S8: a run before `s0` may have spent a one-shot capability (or leaked into a read) before the denial.
+    const early = settle({
       ...flipped,
       peerOwn: null,
-      timeline: probe => [...DEFAULT_TIMELINE(probe), ex('peerOwn', peerOwnRun(probe))],
+      timeline: probe => [ex('peerOwn', peerOwnRun(probe)), ...DEFAULT_TIMELINE(probe)],
     })
-    assert.equal(late.confirmed, false)
+    assert.equal(miss(early).reason, 'db_row_diff_control_not_denied')
+    const between = settle({
+      ...flipped,
+      peerOwn: null,
+      timeline: probe => [
+        ...DEFAULT_TIMELINE(probe).filter(e => e.kind !== 'snap' || e.tag !== 's3'),
+        ex('peerOwn', peerOwnRun(probe)),
+        snap('s3'),
+      ],
+    })
+    assert.equal(between.confirmed, false)
   })
 
   test('clean twin (A2/A3): a body naming the actor, refused on the peer own row too, never discharges', () => {
@@ -1448,7 +1477,6 @@ describe('DJ-DBDIFF S7: typed credit, pre-probe link, calibration, marker and ru
       probe: patchTarget(200, { note: MARKER }),
       target: { s2: marked, s3: marked },
       marker: MARKER,
-      peerRow: marked,
       planted: true,
       prior: [{ ...wire(PEER, 'GET', '/api/inbox', 200), requestHeaders: { 'x-ref': MARKER } }],
     })

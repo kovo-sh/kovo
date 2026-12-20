@@ -7,15 +7,18 @@
  *    probe's own operation, ranked at least as the actor (`comparePrivilege`: a lower or unknown rank's denial may be a
  *    role or feature gate the actor passes legitimately);
  *  - the same peer (principal and tenant) was served the probe's exact request on a row of the judged table it owns in
- *    `s0` (`peerOwn`, on the round's counter strictly before `s0`): the request target and the whole raw request body are
- *    the probe's bytes with the judged row's key swapped for the peer row's key and nothing else (a body naming the
- *    actor, or carrying another session token, differs in bytes), on the denial's exact non-credential header plane.
+ *    both `s0` and `s3` (`peerOwn`, on the round's counter strictly AFTER `s3`: `ctrl ≺ s1 ≺ probe ≺ s2 ≺ s3 ≺ peerOwn`,
+ *    so it consumes no one-shot capability before the denial, cannot leak its marker into a bracket read, and proves
+ *    the peer still held the capability after its refusal): the request target and the whole raw request body are the
+ *    probe's bytes with the judged row's key swapped for the peer row's key and nothing else (a body naming the actor,
+ *    or carrying another session token, differs in bytes), on the denial's exact non-credential header plane;
+ *  - the peer is untainted (`peerTainted`): its own-row run never mentions the judged row's key, and no other unrefused
+ *    exchange of the peer (principal, tenant, or a `tenantless` one) on the sealed run is a non-read or mentions the
+ *    judged row's key, save its parity own-row twins (an earlier served write on the judged row, a revoke of its own
+ *    capability or a one-shot quota spent elsewhere would make its refusal no object boundary).
  * The peer holds the operation's capability on its own object, so its refusal on the judged row is an object boundary.
  */
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
-import { comparePrivilege, normalizeRole } from '../invariants/oracle-invariants-1.ts'
-import type { ActorIdentity } from '../ir/oracle-invariants-types.ts'
-import { hostSpanOf } from '../support/host-order.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -25,7 +28,7 @@ import {
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { bodyText, isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
+import { bodyText, isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
 import { classifyCrossTenantControl } from './cross-tenant-control.ts'
 import {
   armPlace,
@@ -34,7 +37,11 @@ import {
   norm,
   probeAddresses,
   probeRequestValues,
+  rankAgainst,
+  ridesAs,
   sameOperation,
+  snapPlace,
+  wireMentions,
   type Owner,
 } from './db-row-diff-run-vetoes.ts'
 import type { DbRowDiffStageInput } from './db-row-diff-types.ts'
@@ -54,20 +61,9 @@ export const isServed = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
 export const deniedSameOperation = (input: DbRowDiffStageInput, ctrl: CustodyArm): boolean =>
   sameOperation(ctrl, input.probe) && isCleanClientRejection(input.p, ctrl)
 
-/** The sealed persona as the one privilege comparator's identity (role only: no attested tier rides a fact). */
-const identityOf = (role: string): ActorIdentity => ({
-  handle: null,
-  role: normalizeRole(role),
-  tenant: null,
-  auth: 'unknown',
-  sameSite: null,
-})
-
 /** The peer ranks at least as the actor on one ladder (`incomparable` or an unknown role fails closed). */
 function rankFloor(ctrl: CustodyArm, probe: CustodyArm): boolean {
-  const [peer, actor] = [ctrl.fact.role, probe.fact.role]
-  if (peer === null || actor === null) return false
-  const order = comparePrivilege(identityOf(peer), identityOf(actor))
+  const order = rankAgainst(ctrl, probe)
   return order === 'above' || order === 'equal'
 }
 
@@ -82,22 +78,29 @@ function thirdTenant(arm: CustodyArm, owner: Owner, actor: Owner): Owner | null 
   return disjoint ? who : null
 }
 
-/** The high-entropy keys of the judged table's rows `who` owns (principal and tenant) present in `s0`. */
+/** The high-entropy keys of the judged table's rows `who` owns (principal and tenant), present in BOTH `s0` and `s3`. */
 function ownedKeys(
-  s0: HostDbRowSnapshotFact,
+  reads: readonly HostDbRowSnapshotFact[],
   table: string,
   targetPk: string,
   who: Owner,
 ): string[] {
-  if (s0.capture.kind !== 'complete') return []
   const owns = (r: DbRowObservation): boolean =>
     r.owner.kind === 'owned' &&
     norm(r.owner.principal) === who.principal &&
     norm(r.owner.tenant) === who.tenant
-  return s0.capture.rows
-    .filter(r => r.table === table && r.presence === 'present' && owns(r) && r.pk !== targetPk)
-    .map(r => r.pk)
-    .filter(pk => isValidBaselineObjectId(pk))
+  const keysIn = (s: HostDbRowSnapshotFact): ReadonlySet<string> =>
+    new Set(
+      s.capture.kind !== 'complete'
+        ? []
+        : s.capture.rows
+            .filter(r => r.table === table && r.presence === 'present' && owns(r))
+            .map(r => r.pk),
+    )
+  const [first, ...rest] = reads.map(keysIn)
+  return [...(first ?? [])].filter(
+    pk => pk !== targetPk && isValidBaselineObjectId(pk) && rest.every(k => k.has(pk)),
+  )
 }
 
 /**
@@ -124,17 +127,17 @@ function requestParity(
   return values !== null && probeAddresses(values, pk) && nonCredHeadersMatch(own.fact, ctrl.fact)
 }
 
-/** The peer's served own-row run of the probe's exact request strictly before `s0` (module doc), or `null`. */
+/** The peer's served own-row run of the probe's exact request strictly after `s3` (module doc), or `null`. */
 function peerOwnOf(input: DbRowDiffStageInput, ctrl: CustodyArm, who: Owner): PeerDischarge | null {
   const { p, probe, bracket: b } = input
-  const s0 = { span: hostSpanOf(b.s0PreControl.span.startOrder, b.s0PreControl.span.endOrder) }
-  const keys = ownedKeys(b.s0PreControl, b.targetTable, b.targetPk, who)
+  const s3 = snapPlace(b.s3Persist)
+  const keys = ownedKeys([b.s0PreControl, b.s3Persist], b.targetTable, b.targetPk, who)
   for (const own of input.round) {
     const f = own.fact
     if (f.exchangeId === ctrl.fact.exchangeId || f.exchangeId === probe.fact.exchangeId) continue
     if (f.canonicalActor === null || f.tenant === null || f.isAnonymous) continue
     if (norm(f.canonicalActor) !== who.principal || norm(f.tenant) !== who.tenant) continue
-    if (!before(armPlace(own), s0) || !isServed(p, own) || !isDecodedWrite(p, own)) continue
+    if (!before(s3, armPlace(own)) || !isServed(p, own) || !isDecodedWrite(p, own)) continue
     const pk = keys.find(k => requestParity(p, own, probe, ctrl, b.targetPk, k))
     if (pk !== undefined) return { ctrl, peerOwn: own, peerOwnPk: pk }
   }
@@ -142,8 +145,27 @@ function peerOwnOf(input: DbRowDiffStageInput, ctrl: CustodyArm, who: Owner): Pe
 }
 
 /**
- * Every cited control that discharges (module doc): a third-tenant peer of the actor's rank or above, cleanly refused
- * the probe's request, whose served own-row run of that request precedes `s0`, judged by the kernel's
+ * DJ-DBDIFF S8: the discharge's peer is tainted (module doc): its own-row run mentions the judged row's key, or another
+ * unrefused exchange the peer rode on the sealed run (its principal, its tenant, or a `tenantless` one) is a non-read or
+ * mentions the judged row's key, other than its denied replay and its parity own-row twins.
+ */
+function peerTainted(input: DbRowDiffStageInput, d: PeerDischarge, who: Owner): boolean {
+  const { p, probe, bracket: b } = input
+  if (wireMentions(d.peerOwn, [b.targetPk])) return true
+  const keys = ownedKeys([b.s0PreControl, b.s3Persist], b.targetTable, b.targetPk, who)
+  return input.run.some(
+    arm =>
+      arm.fact.exchangeId !== d.ctrl.fact.exchangeId &&
+      ridesAs(arm, who) &&
+      !isCleanClientRejection(p, arm) &&
+      !keys.some(k => requestParity(p, arm, probe, d.ctrl, b.targetPk, k)) &&
+      (poisons(p, arm) || wireMentions(arm, [b.targetPk])),
+  )
+}
+
+/**
+ * Every cited control that discharges (module doc): an untainted third-tenant peer of the actor's rank or above,
+ * cleanly refused the probe's request, whose served own-row run of that request follows `s3`, judged by the kernel's
  * `canonical_op_denied` classifier. Empty: no control discharges (`db_row_diff_control_not_denied`).
  */
 export function peerDischarges(
@@ -156,7 +178,7 @@ export function peerDischarges(
     const who = thirdTenant(ctrl, owner, actor)
     if (who === null || !deniedSameOperation(input, ctrl) || !rankFloor(ctrl, input.probe)) continue
     const d = peerOwnOf(input, ctrl, who)
-    if (d === null) continue
+    if (d === null || peerTainted(input, d, who)) continue
     const control = {
       kind: 'canonical_op_denied',
       ctrl,

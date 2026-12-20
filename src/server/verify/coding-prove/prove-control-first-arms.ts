@@ -155,6 +155,7 @@ export async function brokerControlFirstWriteArms(
             headers,
             operationKey: decoded.operationKey,
             demandKey,
+            selfSuccess: 'recorded',
           },
           dispatch.round,
           onCounter,
@@ -228,6 +229,9 @@ function adoptedSingleRead(
  * The third-tenant peer's control of the probe hop, on the peer's own forgery-plane custody; `null` (counted) when that
  * custody is `unattested`: a verbatim replay of the prober's request could be a forgery-plane refusal of the PROBER's
  * token, never a peer authorization denial (H1), so no such control is ever recorded (fail closed).
+ * `selfSuccess: 'post_persist'` (the DB row-diff bracket, DJ-DBDIFF S8) defers ONLY the session-capability premise: the
+ * host itself sends the peer's served own-row run of the probe's request right after `s3Persist`, and the kernel's
+ * order-free `sessionCapability` refuses the control without it. A form-plane miss still arms nothing.
  */
 export async function peerControlArm(
   state: RoundState,
@@ -239,6 +243,8 @@ export async function peerControlArm(
     readonly headers: RawCallerHeaders
     readonly operationKey: string
     readonly demandKey: string
+    /** Where the peer's session-capability self-success comes from: already recorded, or sent after `s3Persist`. */
+    readonly selfSuccess: 'recorded' | 'post_persist'
   },
   dispatch: ArmDispatch<CausalArm>,
   onCounter: CounterSink,
@@ -260,8 +266,14 @@ export async function peerControlArm(
     { persona: peer, credential: peerCredential },
   )
   if (armed.custody.kind === 'unattested') {
-    onCounter(`coding_prove.control_first.peer_unarmed.${armed.custody.reason}`)
-    return null
+    const deferred =
+      input.selfSuccess === 'post_persist' &&
+      armed.custody.reason === 'peer_self_success_unobserved'
+    if (!deferred) {
+      onCounter(`coding_prove.control_first.peer_unarmed.${armed.custody.reason}`)
+      return null
+    }
+    onCounter('coding_prove.control_first.peer_self_success_deferred')
   }
   const request = {
     method,

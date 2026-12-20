@@ -8,9 +8,14 @@
  * pre-probe arm of the same demand is adopted, never re-sent), so a blind write with no owner read still has its
  * denied control. Every capture reads ALL host-planted rows of every persona (the owner's other rows are the kernel's
  * ambient-drift witness), and is sealed as a signed `HostDbRowSnapshotFact` (per-round HMAC key and epoch).
- * `s2PostProbe` follows the probe's record (a page probe: at settlement); `s3Persist` is read at settlement.
- * `armDbRowDiffRequest` cites the probe, every round exchange inside `(s0, s1)` and the broker's origin quiescence,
- * and hands the kernel a `CrossTenantDeltaRequest` carrying `dbRowDiff` (`evaluateDbRowDiffStage` judges it alone).
+ * `s2PostProbe` follows the probe's record (a page probe: at settlement); `s3Persist` is read at settlement, and right
+ * after it the host sends the peer's own-row run of the probe's request (`peerOwn`: the probe's bytes with the victim
+ * key swapped for the peer's planted row key, on the peer replay's own plane), the session-capability witness the
+ * kernel's `canonical_op_denied` control needs, AFTER every bracket read (DJ-DBDIFF S8: it never spends a one-shot
+ * capability before the denial nor leaks into a snapshot). `armDbRowDiffRequest` cites the probe, every round exchange
+ * inside `(s0, s1)` and the broker's origin quiescence (its window bounds on the round's host counter, anchored on the
+ * last round exchange before `s0` when one exists), and hands the kernel a `CrossTenantDeltaRequest` carrying
+ * `dbRowDiff` (`evaluateDbRowDiffStage` judges it alone).
  * Never branches on a route, table or column name; `unavailable` ports and unaddressed probes bracket nothing.
  */
 import { sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
@@ -168,7 +173,11 @@ function bracketTargetOf(
  * G3: the host's planted-row custody premise of `target`: its owner's sealed `owned` planted row, under declared FK
  * parents no other tenant's planted row shares (`hostPlantedRowCustodyOf`); any miss is `unattested` (fail closed).
  */
-function plantedRowPremiseOf(core: ProveHostCore, target: DbRowTarget): DbRowGrantPremise {
+function plantedRowPremiseOf(
+  core: ProveHostCore,
+  target: DbRowTarget,
+  epochId: string,
+): DbRowGrantPremise {
   const owner = target.owner
   const personas = plantedPersonasOf(core)
   const row =
@@ -187,7 +196,7 @@ function plantedRowPremiseOf(core: ProveHostCore, target: DbRowTarget): DbRowGra
   const foreignParent = row.fkParents.some(e =>
     foreign.has(rowKey({ table: e.parentTable, pk: e.parentPk })),
   )
-  return hostPlantedRowCustodyOf({ ...row, foreignParent })
+  return hostPlantedRowCustodyOf({ ...row, foreignParent, epochId })
 }
 
 /** The persona's host-custodied role as the one privilege comparator's identity (no attested tier). */
@@ -245,6 +254,54 @@ function bracketPeerOf(core: ProveHostCore, target: DbRowTarget, actor: string):
 }
 
 const port = (core: ProveHostCore) => (core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null)
+
+/** The round's peer replay and the dispatch it rode: its post-`s3` own-row run reuses both (one plane). */
+const PEER_REPLAYS = new WeakMap<
+  RoundState,
+  { readonly arm: CausalArm; readonly dispatch: ArmDispatch<CausalArm> }
+>()
+
+/** The peer's planted row of the target's table (other than the target) its own-row run addresses (`null`: none). */
+function peerRowPkOf(core: ProveHostCore, target: DbRowTarget, peer: string): string | null {
+  const persona = core.personaMap.get(peer) ?? core.personaMap.get(canonicalPersonaId(peer))
+  const row = sealedRowsOf(persona?.seedRows).find(
+    r => r.table === target.table && r.pk !== target.pk,
+  )
+  return row?.pk ?? null
+}
+
+/**
+ * DJ-DBDIFF S8: the peer's served own-row run of the probe's request, sent right after `s3Persist` (module doc): the
+ * peer replay's own request with the target key swapped for the peer row's key (the kernel's request parity), on the
+ * same dispatch. One demand per round (a second settlement adopts it).
+ */
+async function sendPeerOwnRun(
+  core: ProveHostCore,
+  state: RoundState,
+  target: DbRowTarget,
+  onCounter: CounterSink,
+): Promise<void> {
+  const replay = PEER_REPLAYS.get(state)
+  if (replay === undefined) return
+  const pk = peerRowPkOf(core, target, replay.arm.persona)
+  if (pk === null) return onCounter('coding_prove.db_row_bracket.peer_own_row_missing')
+  const swap = (v: string): string => v.replaceAll(target.pk, pk)
+  const { request } = replay.arm
+  const arm: CausalArm = {
+    ...replay.arm,
+    placement: 'post_probe',
+    request: {
+      ...request,
+      url: swap(request.url),
+      ...(request.body === undefined ? {} : { body: swap(request.body) }),
+      role: 'peer_own',
+    },
+    demandKey: `${replay.arm.demandKey}\0peer_own\0${pk}`,
+  }
+  const plan = { intent: state.settlementIntent, arms: [arm], onCounter }
+  await runArmSandwich(state.exchanges, plan, replay.dispatch)
+  onCounter('coding_prove.db_row_bracket.peer_own_sent')
+}
 
 /** Seal one read as the kernel's capture: a `complete` read gains its row count and digest. */
 function sealedCapture(read: DbRowRead): DbSnapshotCapture {
@@ -350,11 +407,13 @@ export async function bracketDbRowPreWindow(
             headers,
             operationKey: decoded.operationKey,
             demandKey,
+            selfSuccess: 'post_persist',
           },
           dispatch,
           onCounter,
         )
   if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
+  else PEER_REPLAYS.set(state, { arm: peerArm, dispatch })
   const controlArms = peerArm === null ? [arm] : [arm, peerArm]
   await runArmSandwich(state.exchanges, { intent, arms: controlArms, onCounter }, dispatch)
   await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
@@ -427,14 +486,25 @@ const UNQUIESCED: DbRowDiffOriginQuiesce = Object.freeze({
   foreignMutationsInWindow: 0,
   ownMutatingExchanges: 0,
   epochDelta: 0,
+  windowStartOrder: 0,
+  windowEndOrder: 0,
 })
 
-/** The broker's origin quiescence over `judged` (the bracket's cited and later round exchanges). */
+/**
+ * The broker's origin quiescence over `judged` (the bracket's anchor, cited and later round exchanges). Its window runs
+ * from the earliest judged fact's landing to the latest's: on the round's host counter, the `doneOrder` of the judged
+ * exchange of lowest and highest `seq` (an unstamped one bounds nothing: unquiesced).
+ */
 function originQuiesceOf(
   core: ProveHostCore,
   state: RoundState,
   judged: readonly RecordedProveExchange[],
 ): DbRowDiffOriginQuiesce {
+  const bySeq = [...judged].sort((a, b) => a.seq - b.seq)
+  const [first, last] = [bySeq[0], bySeq.at(-1)]
+  const start = first === undefined ? null : roundHostOrder(state, first.exchangeId).doneOrder
+  const end = last === undefined ? null : roundHostOrder(state, last.exchangeId).doneOrder
+  if (start === null || end === null) return UNQUIESCED
   const q = proveOriginQuiesceWindow(
     core.evidence,
     state.exchanges,
@@ -449,6 +519,8 @@ function originQuiesceOf(
     foreignMutationsInWindow: p.foreignMutationsInWindow,
     ownMutatingExchanges: p.ownMutatingExchanges,
     epochDelta: p.epochEnd - p.epochStart,
+    windowStartOrder: start,
+    windowEndOrder: end,
   }
 }
 
@@ -477,6 +549,7 @@ export async function armDbRowDiffRequest(
   const signal = effectiveRoundSignal(state.signal)
   await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
   await captureRoundDbSnapshot(core, state, 's3Persist', signal)
+  await sendPeerOwnRun(core, state, scope.target, (name, delta) => core.onCounter?.(name, delta))
   const controls = state.exchanges.filter(e => {
     const o = roundHostOrder(state, e.exchangeId)
     return (
@@ -531,14 +604,20 @@ export async function armDbRowDiffRequest(
     sentOrder: null,
     doneOrder: null,
   }))
-  const first = Math.min(probe.seq, ...controls.map(e => e.seq))
+  // The quiesce window opens on the last round exchange landed before `s0` (when one exists), so it covers `s0`.
+  const anchors = state.exchanges.filter(e => {
+    const done = roundHostOrder(state, e.exchangeId).doneOrder
+    return done !== null && done < s0.startOrder
+  })
+  const anchor = anchors.length === 0 ? [] : [Math.max(...anchors.map(e => e.seq))]
+  const first = Math.min(probe.seq, ...controls.map(e => e.seq), ...anchor)
   const judged = state.exchanges.filter(e => e.seq >= first)
   const bracket: DbRowDiffBracketArgs = {
     probeId: probe.exchangeId,
     controlIds: controls.map(e => e.exchangeId),
     target: scope.target,
     originQuiesce: originQuiesceOf(core, state, judged),
-    grantPremise: plantedRowPremiseOf(core, scope.target),
+    grantPremise: plantedRowPremiseOf(core, scope.target, state.dbRowSnapshots.epochId),
   }
   const request: Omit<CrossTenantDeltaRequest, 'dbRowDiff'> = {
     family: 'tenancy_canary',
