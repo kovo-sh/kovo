@@ -6,14 +6,12 @@
  * leaf constants of `./evaluator-stage-kit.ts`.
  */
 import { all, need, quiet } from '../primitives/obligation-core.ts'
-import { exactResourceKey } from '../support/resource-identity.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import { OBSERVER_IS_OTHER, OWN_TARGET_DELTA } from './evaluator-stage-kit.ts'
 import { ROUND_REQUEST } from './evaluator-helpers.ts'
 
 /**
  * How the owner reads bind to the probe's own object: `rest_resource`, a read of the probe's own REST object on its
- * origin and resource key (CC-R3: `restObjectUnbound`; the exact JSON delta is lifted off this bar to
+ * origin, bound to the entity it acts on (DJ-3: `./rest-action-binding.ts`; the exact JSON delta is lifted off this bar to
  * `TRANSITION_REST_DELTA`, owed only by a read with a JSON state, so a wire-credited `404` after a delete binds); or `form_origin` (Gap 2A W1, Track 3), an HTML read or
  * a dependent-child existence on the probe's origin, bound to the probe only in the value layer (its one form targeting
  * the probe's request line, `./small-domain-diff.ts`, the parent in the probe's form body, `./linked-existence.ts`, or
@@ -21,34 +19,15 @@ import { ROUND_REQUEST } from './evaluator-helpers.ts'
  */
 export type TransitionReadBinding = 'rest_resource' | 'form_origin'
 
-/** The readback is served on the probe's origin (both bindings; `rest_resource` adds `restObjectUnbound`). */
+/** The readback is served on the probe's origin (both bindings; `rest_resource` adds `restActionReadbackUnbound`). */
 const WRITE_READBACK_ORIGIN = need(
   { kind: 'same', a: 'write', b: 'readback', axis: ['origin'] },
   'round_readback_unbound',
 )
 
 /**
- * CC-R3: the `rest_resource` binding the exact delta carried, without its JSON state: the probe and the readback both
- * decode as REST requests on the same byte-exact resource key (`exactResourceKey`, the delta's `rest_resource`
- * address), whatever their methods. `true`: unbound (a non-REST or undecoded request, or another resource).
- */
-export function restObjectUnbound(
-  p: FactEvidenceProjection,
-  write: CustodyArm,
-  readback: CustodyArm,
-): boolean {
-  const rest = (arm: CustodyArm): string | null => {
-    const op = p.view.decodedOperation(arm.ref)
-    if (!op.ok || op.value.transport !== 'rest') return null
-    return exactResourceKey({ pathAndQuery: arm.fact.pathAndQuery })
-  }
-  const [w, r] = [rest(write), rest(readback)]
-  return w === null || w !== r
-}
-
-/**
  * PGT-D: the `TYPED_ROUND` order, binding and quiet bar minus the entropy ledger, plus an outsider control that is not
- * the owner. CC-R3: both bindings share it; a `rest_resource` read adds `restObjectUnbound` (and, with a JSON state,
+ * the owner. CC-R3: both bindings share it; a `rest_resource` read adds `restActionReadbackUnbound` (and, with a JSON state,
  * `TRANSITION_REST_DELTA`), a `form_origin` read its value-layer binding.
  */
 const TRANSITION_BAR = all(
@@ -75,9 +54,10 @@ export const TRANSITION_CUSTODY = Object.freeze({
 } as const satisfies { readonly [K in TransitionReadBinding]: unknown })
 
 /**
- * CC-R3: the exact positional REST delta (`OWN_TARGET_DELTA`) a `rest_resource` read owes whenever its readback carries
- * a JSON state (a field or rehome target); only a self existence (owner-after: a wire-credited `404`) is exempt, its
- * absence judged by the value layer.
+ * CC-R3: the exact positional REST delta (`OWN_TARGET_DELTA`) an `exact` `rest_resource` read owes whenever its readback
+ * carries a JSON state (a field or rehome target); only a self existence (owner-after: a wire-credited `404`) is exempt,
+ * its absence judged by the value layer. DJ-3: an action-bound read (another resource key) is a field target only, its
+ * positional delta judged by the value layer (`jsonFieldDeltaMiss` / `judgeJsonCommandCalibration`).
  */
 export const TRANSITION_REST_DELTA = OWN_TARGET_DELTA
 /** A field transition's owner-after read is whole too (an existence transition may read a vanished `404`). */

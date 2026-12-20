@@ -368,10 +368,15 @@ const isSmallDomainTarget = (v: unknown): boolean => {
   )
 }
 /** Gap 2A: an action-button probe's calibration custody (`CalibratedSubmitterField` of cited ids), every field required. */
-/** CC-R3 `P_cal` / `P_cal2`: a REST/JSON command's calibration custody (two owner command cycles), every field required. */
+/**
+ * CC-R3 `P_cal` / `P_cal2`: a REST/JSON command's calibration custody (two owner command cycles), every field required;
+ * DJ-3 `P_term` adds the untouched control `C0` (its create and both reads), absent or whole.
+ */
 const isCalibratedCommand = (v: Record<string, unknown>): boolean => {
   const c = v.calibration
   const cycle = (x: unknown) => isRec(x) && isStr(x.submission) && isStr(x.after)
+  const control = (x: unknown) =>
+    x === undefined || (isRec(x) && [x.create, x.before, x.after].every(isStr))
   return (
     isStr(v.afterAgain) &&
     isRec(c) &&
@@ -379,7 +384,8 @@ const isCalibratedCommand = (v: Record<string, unknown>): boolean => {
     isStr(c.before) &&
     Array.isArray(c.cycles) &&
     c.cycles.length === 2 &&
-    c.cycles.every(cycle)
+    c.cycles.every(cycle) &&
+    control(c.control)
   )
 }
 const isCalibratedSubmitter = (v: Record<string, unknown>): boolean => {

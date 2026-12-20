@@ -13,9 +13,9 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
+import type { JsonCommandCycle } from '../src/server/kernel/causal/terminal-command-calibration.ts'
 import {
   evaluateSmallDomainTransition,
-  type JsonCommandCycle,
   type SmallDomainOwnerRead,
   type SmallDomainProbeIntent,
   type SmallDomainTarget,
@@ -221,12 +221,12 @@ describe('CC-R3 Item 7b: REST/JSON P_cal / P_cal2 command calibration (@kernel)'
     readonly cal?: readonly [Item, Item, Item]
     readonly calPath?: string
     readonly calId?: string
-    readonly body?: JsonCommandCycle['body']
-    readonly calBody?: JsonCommandCycle['body']
+    readonly body?: JsonCommandCycle<SmallDomainOwnerRead>['body']
+    readonly calBody?: JsonCommandCycle<SmallDomainOwnerRead>['body']
     readonly actor?: string
     readonly single?: true
   }
-  const cycle = (c: Command, after: Item): JsonCommandCycle => {
+  const cycle = (c: Command, after: Item): JsonCommandCycle<SmallDomainOwnerRead> => {
     const id = c.calId ?? 'it-9'
     return {
       submission: {
@@ -258,6 +258,7 @@ describe('CC-R3 Item 7b: REST/JSON P_cal / P_cal2 command calibration (@kernel)'
         createResponse: { kind: 'json', root: { ...BASE, id } },
         before: served(calBefore, id),
         cycles: [cycle(c, first), cycle(c, second)],
+        settle: { kind: 'repeat_served' },
       },
       afterAgain: served(c.afterAgain ?? after),
     }

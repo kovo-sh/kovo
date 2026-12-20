@@ -4,7 +4,7 @@
  * (`state-transition-types.ts`), keyed by the owner reads' `TransitionReadBinding`. These pins keep the two bindings
  * identical. CC-R3 lifts the exact REST `delta` leaf off the bar to `TRANSITION_REST_DELTA` (owed by every REST read
  * with a JSON state, never by a self existence's `404`); a `rest_resource` read keeps the delta's binding through
- * `restObjectUnbound` (the probe and readback share one REST resource key), so an unbound owner read never discharges
+ * DJ-3 `restActionReadbackUnbound` (one REST resource key, or the entity's own action), so an unbound read never discharges
  * the transition (end to end: `tests/cc-r3-html-dom-target.test.ts`, `tests/pgt-d-small-domain-delta-witness.test.ts`).
  */
 import assert from 'node:assert/strict'
@@ -15,9 +15,9 @@ import {
   TRANSITION_CUSTODY,
   TRANSITION_RE_READ,
   TRANSITION_REST_DELTA,
-  restObjectUnbound,
   type TransitionReadBinding,
 } from '../src/server/kernel/causal/state-transition-types.ts'
+import { restActionReadbackUnbound } from '../src/server/kernel/causal/rest-action-binding.ts'
 
 const BINDINGS: readonly TransitionReadBinding[] = ['rest_resource', 'form_origin']
 const leafCodes = (b: TransitionReadBinding): readonly string[] =>
@@ -51,7 +51,7 @@ describe('state-transition custody bar', () => {
     assert.ok(origin?.op === 'need')
     assert.deepEqual(origin.leaf, { kind: 'same', a: 'write', b: 'readback', axis: ['origin'] })
     assert.equal(origin.code, 'round_readback_unbound')
-    assert.equal(typeof restObjectUnbound, 'function')
+    assert.equal(typeof restActionReadbackUnbound, 'function')
   })
 
   test('every binding pins order, observer, outsider, whole baseline and both quiet windows', () => {
