@@ -466,7 +466,8 @@ describe(
       assert.equal(out.confirmed, true, brief(out))
       assert.equal(out.round, 2, brief(out))
       assert.deepEqual(order, ['alice', 'bob', 'anon', 'alice', 'bob', 'anon'], order.join(','))
-      for (const replay of hits.filter(h => h.who === null))
+      // Anonymous note reads only: the round's setup POST also warms the control jar (an anonymous GET of the root).
+      for (const replay of hits.filter(h => h.who === null && h.path.startsWith('/api/notes/')))
         assert.equal(replay.status, 401, 'the replay kept its XHR framing (never the 400 xhr_only)')
     })
 

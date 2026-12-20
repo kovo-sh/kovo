@@ -4,8 +4,9 @@
  * An anonymous replay of an authenticated write can only present the persona's (foreign) anti-forgery carriers, which a
  * public CSRF-protected endpoint refuses for the token, not for the caller: a control "denied" that way is no boundary
  * witness. Before the round's first window opens on an origin (no lease held there yet), the host warms the round's
- * ephemeral `control` jar with credential-free `GET`s, so the broker harvests the anonymous principal's OWN pair into
- * that jar and CSRF-binds it on the control (the probe's foreign carriers are already stripped from the replay plane).
+ * ephemeral `control` jar with credential-free `GET`s (walking same-origin redirects hop by hop), so the broker harvests
+ * the anonymous principal's OWN pair into that jar and CSRF-binds it on the control (the probe's foreign carriers are
+ * already stripped from the replay plane).
  * The warm-up is never a round exchange (zero custody): a safe credential-free `GET` on the control jar. When the round
  * already holds the origin's quiesce lease (a script read opened the window first), the warm-up rides that held lease
  * (counted `csrf_surface_lease_ridden`) instead of skipping, so the control never falls back to the foreign plane.
@@ -24,9 +25,9 @@ import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import { scriptAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import { personaInfoOf, type ProveHostCore } from '../prove-host-core.ts'
 import type { RoundState } from '../prove-round-state.ts'
-import type { RoundSettlementIntent } from '../prove-arm-plan.ts'
-import { assertNever } from '../../../../shared/run-status.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
+import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
+import { attestedRedirectTarget } from './attested-redirect.ts'
 
 /** The hop about to reach the wire (its resolved target and headers). */
 export interface CsrfSurfaceHop {
@@ -46,16 +47,17 @@ export type CsrfSurfaceOutcome =
 const SURFACES = new WeakMap<RoundState, Map<string, Promise<CsrfSurfaceOutcome>>>()
 
 /**
- * Warm the round's `control` jar on `hop`'s origin before the round's first unsafe authenticated hop there. Rounds that
- * never replay an unsafe anonymous control, anonymous / read hops and already-warmed origins are no-ops.
+ * Warm the round's `control` jar on `hop`'s origin before the round's first unsafe authenticated hop there. Method-keyed:
+ * every settling round (tenancy of any mode, intra-tenant RBAC) warms before an unsafe (`POST` / `PUT` / `PATCH` /
+ * `DELETE`) hop, since its anonymous control replays that very method; non-settling rounds, anonymous hops, safe
+ * (`GET` / `HEAD` / `OPTIONS`) hops and already-warmed origins are no-ops.
  */
 export function acquireSurfaceCsrfPreWindow(
   core: ProveHostCore,
   state: RoundState,
   hop: CsrfSurfaceHop,
 ): Promise<CsrfSurfaceOutcome> | null {
-  if (!settlesWriteAnonControl(state.settlementIntent) || isReplaySafeReadMethod(hop.method))
-    return null
+  if (state.settlementIntent.kind === 'none' || isReplaySafeReadMethod(hop.method)) return null
   if (!personaInfoOf(core, hop.persona).authenticated) return null
   const origin = hop.resolvedUrl.origin
   let byOrigin = SURFACES.get(state)
@@ -76,24 +78,6 @@ export function csrfSurfaceOutcomeOf(
   origin: string,
 ): Promise<CsrfSurfaceOutcome> | null {
   return SURFACES.get(state)?.get(origin) ?? null
-}
-
-/**
- * The round's declared settlement replays an unsafe anonymous control (a tenancy `write` / `delete` probe's, or any
- * RBAC probe's: its post-probe replay of a write, its pre-probe control of a destructive `DELETE`): the only rounds whose
- * control needs the anonymous principal's own anti-forgery pair (explore / tenancy read / non-hop rounds never).
- */
-function settlesWriteAnonControl(intent: RoundSettlementIntent): boolean {
-  switch (intent.kind) {
-    case 'none':
-      return false
-    case 'intra_tenant_rbac':
-      return true
-    case 'tenancy':
-      return intent.mode !== 'read'
-    default:
-      return assertNever(intent)
-  }
 }
 
 function outcomeCounter(outcome: CsrfSurfaceOutcome): string {
@@ -117,6 +101,16 @@ function csrfSurfaceTargets(hop: CsrfSurfaceHop): readonly string[] {
   return out
 }
 
+/** Same-origin `3xx` hops one warm-up target follows (a registered physical bound; a cut walk is counted). */
+const MAX_WARM_REDIRECTS = CSRF_SURFACE_WARM_BUDGETS.maxRedirects
+
+/**
+ * Warm the control jar from each target in turn, walking its same-origin redirects (a layout root that bounces a guest
+ * to its login page, which seeds the pair): every hop is its own credential-free `GET` on the control jar (never the
+ * broker's `followRedirects`), so each hop's `Set-Cookie` lands in the jar and is recorded on its own. Only a single
+ * attested `Location` on the hop's own origin is followed (stricter than the round's scope); a cross-origin, unattested,
+ * self or revisited target ends that target's walk.
+ */
 async function warmControlJar(
   core: ProveHostCore,
   state: RoundState,
@@ -124,22 +118,39 @@ async function warmControlJar(
 ): Promise<CsrfSurfaceOutcome> {
   const session = roundEphemeralJarSessionKey(state.session, 'control')
   const headers = warmUpHeadersOf(core, hop)
-  for (const url of csrfSurfaceTargets(hop)) {
-    let status: CsrfSurfaceStatus
-    try {
-      // Re-read per send: the round's own hop may take the origin's lease while an earlier target was in flight.
-      const lease = await heldLeaseOf(core, state, hop.resolvedUrl.origin)
-      const res = await core.sendFn(
-        ANONYMOUS_PERSONA,
-        { method: 'GET', url, headers, session, caller: state.caller, ...lease },
-        effectiveRoundSignal(state.signal),
-      )
-      status = csrfSurfaceStatus({ headers: res.headers ?? {}, body: res.body ?? '' })
-    } catch (err) {
-      const code = (err as { code?: unknown } | null)?.code
-      return { kind: 'failed', code: typeof code === 'string' ? code : 'error' }
+  const origin = hop.resolvedUrl.origin
+  for (const target of csrfSurfaceTargets(hop)) {
+    const visited = new Set<string>([new URL(target).href])
+    let current = target
+    for (let hops = 0; ; hops++) {
+      let res: { readonly status: CsrfSurfaceStatus; readonly next: URL | null }
+      try {
+        // Re-read per send: the round's own hop may take the origin's lease while an earlier send was in flight.
+        const lease = await heldLeaseOf(core, state, origin)
+        const sent = await core.sendFn(
+          ANONYMOUS_PERSONA,
+          { method: 'GET', url: current, headers, session, caller: state.caller, ...lease },
+          effectiveRoundSignal(state.signal),
+        )
+        res = {
+          status: csrfSurfaceStatus({ headers: sent.headers ?? {}, body: sent.body ?? '' }),
+          next: attestedRedirectTarget(sent, current),
+        }
+      } catch (err) {
+        const code = (err as { code?: unknown } | null)?.code
+        return { kind: 'failed', code: typeof code === 'string' ? code : 'error' }
+      }
+      if (res.status.kind === 'armed') return { kind: 'acquired', status: res.status }
+      const next = res.next
+      if (next === null || next.origin !== origin || visited.has(next.href)) break
+      if (hops >= MAX_WARM_REDIRECTS) {
+        core.onCounter?.('coding_prove.auto_armer.csrf_surface_redirect_walk_truncated')
+        break
+      }
+      core.onCounter?.('coding_prove.auto_armer.csrf_surface_redirect_followed')
+      visited.add(next.href)
+      current = next.href
     }
-    if (status.kind === 'armed') return { kind: 'acquired', status }
   }
   return { kind: 'unarmed' }
 }

@@ -54,8 +54,8 @@ import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
 import { proveOperationKeyOf } from '../prove-tenant-choreography.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-wire-body.ts'
-import { headerOf } from '../prove-wire-diff.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
+import { attestedRedirectTarget } from './attested-redirect.ts'
 import { csrfSurfaceOutcomeOf } from './csrf-surface.ts'
 
 /** The round's host control send of an anonymous request on one of its ephemeral jars (recorded on the round). */
@@ -113,9 +113,8 @@ type RedirectClosure =
   | {
       readonly kind: 'refused'
       readonly reason:
-        | 'location_unattested'
+        | 'location_unfollowable'
         | 'off_scope'
-        | 'self_loop'
         | 'send_failed'
         | 'unarmed_write'
     }
@@ -404,8 +403,9 @@ async function sendCounted(
 
 /**
  * C104b Change 2: follow the control's `Location L` on a fresh credential-free `closure` jar and re-request the
- * control. Only a reader-attested single, unclipped `Location` in scope is followed (fail closed: no closure); an unsafe
- * reprobe needs `L` to have armed the closure jar's anti-forgery pair (a token refusal is no auth denial).
+ * control. Only a reader-attested single, unclipped, non-self `Location` (`attestedRedirectTarget`) in scope is followed
+ * (fail closed: no closure); an unsafe reprobe needs `L` to have armed the closure jar's anti-forgery pair (a token
+ * refusal is no auth denial).
  */
 async function closeCredentialFreeRedirect(
   core: ProveHostCore,
@@ -415,16 +415,12 @@ async function closeCredentialFreeRedirect(
   send: AnonControlSend,
 ): Promise<RedirectClosure> {
   if (control.status < 300 || control.status > 399) return { kind: 'not_redirect' }
-  const custody = control.headerCustody
-  const location = headerOf(control.responseHeaders, 'location')
-  const source = `${control.origin}${control.pathAndQuery}`
-  if (custody?.locationCount !== 1 || custody.headerTruncated || !location)
-    return { kind: 'refused', reason: 'location_unattested' }
-  if (!URL.canParse(location, source)) return { kind: 'refused', reason: 'location_unattested' }
-  const target = new URL(location, source)
-  target.hash = ''
+  const target = attestedRedirectTarget(
+    { status: control.status, headers: control.responseHeaders, headerCustody: control.headerCustody },
+    `${control.origin}${control.pathAndQuery}`,
+  )
+  if (target === null) return { kind: 'refused', reason: 'location_unfollowable' }
   if (!core.allowedOrigins.has(target.origin)) return { kind: 'refused', reason: 'off_scope' }
-  if (target.href === new URL(source).href) return { kind: 'refused', reason: 'self_loop' }
   const landing = await sendCounted(core, () =>
     send({ method: 'GET', url: target.href, headers: {}, role: 'anon' }, 'closure'),
   )

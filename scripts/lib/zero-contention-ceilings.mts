@@ -36,7 +36,6 @@ export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [
   ['src/server/kernel/support/oracle-availability.ts', 'switch_case_arms', 16],
   ['src/server/terminal-oracle-registry.ts', 'switch_case_arms', 2],
   ['src/server/verify/adjudicator/v11-claim-adjudicator.ts', 'switch_case_arms', 2],
-  ['src/server/verify/coding-prove/auto-armer/csrf-surface.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/kovo-sdk-dts.ts', 'canonical_literal_branch', 1],
   [
     'src/server/verify/coding-prove/oracles/missing-authentication.settle.ts',
