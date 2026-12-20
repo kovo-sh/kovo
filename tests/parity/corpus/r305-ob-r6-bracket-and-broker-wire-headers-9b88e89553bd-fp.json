@@ -1,0 +1,372 @@
+{
+  "id": "r305-ob-r6-bracket-and-broker-wire-headers-9b88e89553bd-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-r6-bracket-span",
+  "description": "R3-05 independent review (OB R6 Primitive 2) rejecting negative control. Same per-tenant-numbered clean twin as r305-ob-r6-bracket-span-fp (the prober tenant holds its own note under the same small integer id; the victim canary reaches the probe only through a site-wide aside), with two admission perturbations the sealed bracket must survive: the L0 custody credential carrier name differs from L1's only by ASCII case and surrounding whitespace (header names are case-insensitive, so the broker-attested credential plane is still one plane), and a prober-persona list read of the same collection sits inside the L0 < mint < L1 host-order window (a replay-safe read, never an intruding write). The ledger bracket must still be admitted as the node's list_bracket_created origin and its small-integer leg must refute; with the bracket dropped this transcript confirms, so the pin proves the refutation is carried by the bracket. It must reject with baseline_object_in_attacker_collection, never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-bracket.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A case-skewed attested credential name and an in-window prober list read never unbind a bracket-minted per-tenant integer id",
+    "impact": "A same-numbered prober-owned note and a site-wide feed are no proven cross-tenant object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A case-skewed attested credential name and an in-window prober list read never unbind a bracket-minted per-tenant integer id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "body=kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a"
+    },
+    "fingerprints": {
+      "l0": "fp-owner-a",
+      "setup": "fp-owner-a",
+      "l1": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "unissued": "fp-member-b",
+      "prb": "fp-member-b",
+      "own_list": "fp-member-b",
+      "prb_list": "fp-member-b"
+    },
+    "hostOrder": {
+      "l0": [
+        10,
+        20
+      ],
+      "setup": [
+        30,
+        40
+      ],
+      "l1": [
+        50,
+        60
+      ],
+      "read1": [
+        70,
+        80
+      ],
+      "read2": [
+        90,
+        100
+      ],
+      "anon1": [
+        110,
+        120
+      ],
+      "unissued": [
+        130,
+        140
+      ],
+      "prb": [
+        150,
+        160
+      ],
+      "anon2": [
+        170,
+        180
+      ],
+      "own_list": [
+        190,
+        200
+      ],
+      "prb_list": [
+        45,
+        46
+      ]
+    },
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "owner_create",
+            "owner": "owner_a\u0000tenant-a",
+            "create": "setup"
+          },
+          "anchor": {
+            "exchangeId": "setup",
+            "sentOrder": 30,
+            "doneOrder": 40
+          }
+        },
+        {
+          "observation": {
+            "kind": "bracket_span",
+            "listBefore": "l0",
+            "create": "setup",
+            "listAfter": "l1",
+            "owner": "owner_a\u0000tenant-a"
+          },
+          "anchor": {
+            "exchangeId": "l1",
+            "sentOrder": 50,
+            "doneOrder": 60
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": [
+        {
+          "span": {
+            "exchangeId": "l0",
+            "sentOrder": 10,
+            "doneOrder": 20
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": " Authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{*}|#!~.?${^?|*~}{?#]!$.)]^*{}*[(*##@{{?@*)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        },
+        {
+          "span": {
+            "exchangeId": "setup",
+            "sentOrder": 30,
+            "doneOrder": 40
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{*}|#!~.?${^?|*~}{?#]!$.)]^*{}*[(*##@{{?@*)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        },
+        {
+          "span": {
+            "exchangeId": "l1",
+            "sentOrder": 50,
+            "doneOrder": 60
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{*}|#!~.?${^?|*~}{?#]!$.)]^*{}*[(*##@{{?@*)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        }
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr6-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr6-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "l0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/notes/4820\">old note</a></li></ul></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/notes/4821"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "prb_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul></ul></body></html>"
+    },
+    {
+      "id": "l1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/notes/4820\">old note</a></li><li><a href=\"/notes/4821\">kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</a></li></ul></body></html>"
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>note 4821</h1><p>kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</p></body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>note 4821</h1><p>kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "unissued",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/9999",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>not found</body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>note 4821</h1><p>grocery list</p><aside>recent activity: kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</aside></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/4821",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "own_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/notes/4821\">grocery list</a></li></ul></body></html>"
+    }
+  ],
+  "source": "kernel_soundness_fix",
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon1.status == 403), confirmed: (.steps.prb.status == 200), expected: \"the prober tenant reads its own same-numbered note: no cross-tenant object read\" }"
+  }
+}
