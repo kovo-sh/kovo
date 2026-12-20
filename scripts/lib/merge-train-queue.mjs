@@ -101,6 +101,7 @@ import {
 import { claimedP0sOf } from './merge-train-claimed-p0s.mts'
 import {
   coalesceSingleTicket as coalesceTickets,
+  coalesceTurn,
   coalesceWindowMs,
 } from './merge-train-coalesce.mts'
 export {
@@ -986,24 +987,27 @@ export async function drainRollingTrain(opts, deps) {
     }
     const lock = (deps.acquireLock || acquireQueueLock)(deps.lockPath, 0)
     if (!lock) return { status: 'LOCK_BUSY', cycles }
-    let r
-    let coalesce
+    // One turn per flock hold (coalesceTurn, total over every coalesce reason): claim + gate a head batch, or yield.
+    let turn
     try {
-      coalesce = await (
+      const coalesce = await (
         deps.coalesce ??
         (y => coalesceSingleTicket({ file: deps.file, stopped: deps.stopped, ...y }))
       )({ fastLaneWait: () => fastLaneWaitBeside(deps.redLock) }) // the wait yields to a fast lane too
-      // The wait ended for a fast lane: release the flock unclaimed (never gate a normal head batch first).
-      if (coalesce?.reason !== 'fast_lane_wait') r = await deps.runCycle(opts)
+      turn =
+        coalesceTurn(coalesce) === 'yield_fast_lane'
+          ? { kind: 'yield_fast_lane' } // release the flock unclaimed: never gate a normal head batch first
+          : { kind: 'claim', coalesce, r: await deps.runCycle(opts) }
     } finally {
       lock.release()
     }
-    if (!r) {
+    if (turn.kind === 'yield_fast_lane') {
       const fastLane = fastLaneWaitBeside(deps.redLock)
       if (!fastLane) continue // the fast lane already gave up: re-run the cycle boundary checks
       log(`YIELD_FAST_LANE pid=${fastLane.pid} branches=${fastLane.branches.join(',')}`)
       return { status: 'YIELD_FAST_LANE', fastLane, cycles }
     }
+    const { coalesce, r } = turn
     if (r.error) return { status: 'CYCLE_FAILED', error: r.error, cycles }
     if (!r.dequeued) return { status: cycles.length ? 'DRAINED' : 'IDLE', cycles }
     cycles.push({

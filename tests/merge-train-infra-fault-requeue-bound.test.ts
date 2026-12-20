@@ -95,7 +95,13 @@ test('a draining consumer stops re-gating a ticket whose every cycle infra-fault
       lockPath: join(dir, 'consumer.lock'),
       redLock: join(dir, 'main-red.lock'),
       stopped: () => false,
-      coalesce: async () => null,
+      coalesce: async () => ({
+        waitedMs: 0,
+        queued: 1,
+        feeders: null,
+        targetBatchSize: 4,
+        reason: 'disabled' as const,
+      }),
       codeFreshness: { check: () => ({ stale: false }) },
       acquireLock: () => ({ release: () => {} }),
       runCycle: async () => {

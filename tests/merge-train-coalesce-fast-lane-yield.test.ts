@@ -97,7 +97,8 @@ test('drainRollingTrain hands its coalesce step the fast-lane reader beside its 
       seen.push(y.fastLaneWait()?.branches.join(',') ?? null)
       writeFastLaneWait(dir, { since: 'now', branches: ['agents/fast'], holderPid: null })
       seen.push(y.fastLaneWait()?.branches.join(',') ?? null)
-      return null
+      clearFastLaneWait(dir) // this marker is our own pid: drop it so the claim turn runs
+      return { waitedMs: 0, queued: 0, feeders: null, targetBatchSize: 4, reason: 'empty' }
     },
     runCycle: async () => ({ code: 0, dequeued: 0 }),
     sweepOrphans: async () => {},

@@ -133,7 +133,7 @@ export declare function drainRollingTrain<O>(
     readonly redLock: string
     readonly stopped: () => boolean
     /** Called with the fast-lane reader the coalesce wait must poll (merge-train-coalesce.mts `fast_lane_wait`). */
-    readonly coalesce: (y: CoalesceYield) => Promise<unknown>
+    readonly coalesce: (y: CoalesceYield) => Promise<CoalesceResult>
     readonly runCycle: (opts: O) => Promise<ConsumeCycleResult>
     /** Orphan-repair sweep before each cycle (`cycle_start`) and right after a cycle settled a ticket failed. */
     readonly sweepOrphans: (point: 'cycle_start' | 'after_failure') => Promise<void>

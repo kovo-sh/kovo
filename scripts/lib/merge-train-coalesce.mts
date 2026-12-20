@@ -20,6 +20,7 @@ import { claimLaneOf, entryPriority } from './merge-train-priority.mts'
 import { activeDrumId, readActiveDrum } from './merge-train-drum.mts'
 import { POST_JOB_KIND } from './post-job-placement.mts'
 import type { FastLaneWait } from './merge-train-fast-lane-wait.mts'
+import { assertNever } from './merge-infra-verdict.mts'
 
 /** Smart coalesce window ceiling (KOVO_MERGE_COALESCE_MS overrides; an operator tunable, not a feature flag). */
 export const COALESCE_WINDOW_MS = 60_000
@@ -75,6 +76,33 @@ export interface CoalesceResult {
   readonly feeders: number | null
   readonly targetBatchSize: number
   readonly reason: CoalesceReason
+}
+/**
+ * What the consumer holding the flock does next with a coalesce decision (drainRollingTrain): `claim` the next head
+ * batch, or `yield_fast_lane` (release the flock unclaimed: a waiting operator `--fast-lane` takes it next). Total over
+ * CoalesceReason: a new reason fails to compile until it names its turn, so no reason silently claims past a fast lane.
+ */
+export type CoalesceTurn = 'claim' | 'yield_fast_lane'
+export function coalesceTurn(result: CoalesceResult): CoalesceTurn {
+  const { reason } = result
+  switch (reason) {
+    case 'fast_lane_wait':
+      return 'yield_fast_lane'
+    case 'disabled':
+    case 'empty':
+    case 'p0':
+    case 'drum_lane':
+    case 'batch_full':
+    case 'solo':
+    case 'siblings_arrived':
+    case 'gate_in_flight':
+    case 'window_elapsed':
+    case 'stopped':
+    case 'lease_ledger_error':
+      return 'claim'
+    default:
+      return assertNever(reason)
+  }
 }
 export interface CoalesceOpts {
   /** The tickets the next claim would take (the queue's claimable set, re-read every poll). */
