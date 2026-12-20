@@ -10,5 +10,8 @@ it('kovo.d.ts documents exploreSendable and kovo.user persona_reserved_for_prove
   const field = persona.slice(0, persona.indexOf('readonly exploreSendable: boolean'))
   assert.match(field, /kovo\.round === 0[\s\S]*persona_reserved_for_prove[\s\S]*--prove/)
   const user = dts.slice(0, dts.indexOf('user: (id: KovoPersonaId) => KovoUser'))
-  assert.match(user.slice(user.lastIndexOf('/**')), /exploreSendable: false[\s\S]*persona_reserved_for_prove/)
+  assert.match(
+    user.slice(user.lastIndexOf('/**')),
+    /exploreSendable: false[\s\S]*persona_reserved_for_prove/,
+  )
 })
