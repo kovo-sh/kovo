@@ -100,7 +100,7 @@
 #   KOVO_SYNC_WARM_FARM_BIN  Override the --sync-warm-farm script (default: scripts/sync-warm-farm.sh)
 #   KOVO_WARM_FARM_HOST      Single host for --sync-warm-farm (unset: sync-warm-farm.sh --all-pool, every headless node)
 #
-# Concurrency: main gates take the merge-train queue lock (<state-dir>/merge-queue.lock, the flock
+# Concurrency: main gates take the merge-train queue lock (the <state-dir> consumer flock, the flock
 # merge-queue-daemon / rolling merge-batch cycles hold while gating + landing) and then the
 # dispatcher-compatible mkdir lock before building the candidate, so merge-batch pauses landing meanwhile.
 # Speculative gates acquire both only to land. The short ref-update flock checks for outside movement
@@ -1507,20 +1507,26 @@ acquire_merge_lock() {
   return 0
 }
 
-# Merge-train queue lock: the `<state-dir>/merge-queue.lock` flock (+ `.owner` pid file) that
-# merge-queue-daemon.mjs passes and rolling merge-batch cycles (lib/merge-train-queue.mjs) hold while
-# they gate + land. Holding it here pauses merge-batch landings while this script gates + lands, so
-# merge-batch can no longer fast-forward the base underneath us (BASE_MOVED). A holder running us as its merge
-# command (the daemon) is inherited ONLY through the KOVO_QUEUE_LOCK_TOKEN lease it handed this process, verified
-# against the live `.owner` record and flock; any other caller, a descendant of the holder included, contends
-# normally. The flock lives in a dedicated holder process
-# with every inherited fd closed, so gate children never pin it; the holder exits when released or when
-# this PID dies (it survives the same-PID BASE_MOVED re-exec, which carries it).
+# Merge-train queue lock: the consumer flock (+ `.owner` pid file) that merge-queue-daemon.mjs passes and rolling
+# merge-batch cycles (lib/merge-train-queue.mjs) hold while they gate + land. Holding it here pauses merge-batch
+# landings while this script gates + lands, so merge-batch can no longer fast-forward the base underneath us
+# (BASE_MOVED). A holder running us as its merge command (the daemon) is inherited ONLY through the
+# KOVO_QUEUE_LOCK_TOKEN lease it handed this process, verified against the live `.owner` record and flock; any other
+# caller, a descendant of the holder included, contends normally. Every acquire goes through the one consumer-flock
+# helper (lib/merge-train-consumer-flock.mts `hold`), which yields to a waiting operator `--fast-lane`
+# (YIELD_FAST_LANE) instead of grabbing the flock ahead of it. The flock lives in that dedicated holder process with
+# every inherited fd closed, so gate children never pin it; the holder exits when released or when this PID dies
+# (it survives the same-PID BASE_MOVED re-exec, which carries it).
+CONSUMER_FLOCK_CLI="${SCRIPT_DIR}/lib/merge-train-consumer-flock.mts"
 acquire_queue_lock() {
   [[ -z "$QUEUE_LOCK_STATE" ]] || return 0
-  local lock="${STATE_DIR}/merge-queue.lock" owner="" ready="" start announced=0 result="" state=""
+  local lock="" owner="" ready="" start announced="" result="" state="" seen=""
   local timeout="${KOVO_MERGE_LOCK_WAIT_SEC:-3600}"
   [[ "$timeout" =~ ^[0-9]+$ ]] || timeout=3600
+  if ! lock="$(node "$CONSUMER_FLOCK_CLI" path "$STATE_DIR")"; then
+    LANDING_LOCK_REASON="merge-train queue lock path unresolved for ${STATE_DIR}"
+    return 1
+  fi
   if [[ -n "$QUEUE_LOCK_LEASE" ]]; then
     result="$(KOVO_QUEUE_LOCK_TOKEN="$QUEUE_LOCK_LEASE" node "${SCRIPT_DIR}/lib/kovo-dispatch-merge-lock.mjs" \
       holds-queue "$lock")" || result="not-held lease check failed"
@@ -1536,34 +1542,34 @@ acquire_queue_lock() {
   mkdir -p "$STATE_DIR"
   ready="$(mktemp "${TMPDIR:-/tmp}/kovo-queue-lock.XXXXXX")"
   start="$(date +%s)"
-  bash -c 'for f in /dev/fd/*; do n="${f##*/}"; (( n > 2 )) && eval "exec ${n}>&-"; done
-    exec {fd}>>"$1" || exit 70
-    flock -n "$fd" || { echo waiting >"$4"; flock -w "$2" -E 75 "$fd" || exit 75; }
-    kill -0 "$3" 2>/dev/null || exit 0
-    printf "pid=%s\nsince=%s\n" "$3" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$1.owner"
-    echo locked >"$4"
-    while kill -0 "$3" 2>/dev/null; do sleep 0.2 {fd}>&-; done' \
-    merge-queue-lock "$lock" "$timeout" "$$" "$ready" </dev/null >/dev/null 2>&1 &
+  bash -c 'for f in /dev/fd/*; do n="${f##*/}"; (( n > 2 )) && eval "exec ${n}>&-"; done; exec node "$@"' \
+    merge-queue-lock "$CONSUMER_FLOCK_CLI" hold "$STATE_DIR" "$$" "$ready" "$timeout" </dev/null >/dev/null 2>&1 &
   # Pending: the EXIT trap (release_merge_lock -> release_queue_lock) now kills the holder and removes $ready.
   QUEUE_LOCK_HOLDER=$!
   QUEUE_LOCK_STATE="pending"
   QUEUE_LOCK_READY="$ready"
   while [[ "$(<"$ready")" != locked ]]; do
     if ! kill -0 "$QUEUE_LOCK_HOLDER" 2>/dev/null && [[ "$(<"$ready")" != locked ]]; then
+      seen="$(<"$ready")"
       rm -f -- "$ready"
       QUEUE_LOCK_HOLDER=""
       QUEUE_LOCK_STATE=""
       QUEUE_LOCK_READY=""
       QUEUE_LOCK_WAIT_S=$(( $(date +%s) - start ))
-      LANDING_LOCK_REASON="merge-train queue lock ${lock} not acquired after ${QUEUE_LOCK_WAIT_S}s"
+      LANDING_LOCK_REASON="merge-train queue lock ${lock} not acquired after ${QUEUE_LOCK_WAIT_S}s${seen:+ (${seen})}"
       return 1
     fi
-    # Announce once, only when the holder's non-blocking attempt found the lock held elsewhere.
-    if (( announced == 0 )) && [[ "$(<"$ready")" == waiting ]]; then
-      owner="$(sed -n 's/^pid=//p' "${lock}.owner" 2>/dev/null | head -n1 || true)"
-      say "== merge-stream: waiting for merge lock ${lock} (merge-train queue; held by pid ${owner:-unknown})"
-      announced=1
-    fi
+    # Announce once per state: the lock held elsewhere, then (separately) a yield to a waiting fast lane.
+    seen="$(<"$ready")"
+    case "$seen" in
+      waiting\ *)
+        [[ "$announced" == *w* ]] ||
+          say "== merge-stream: waiting for merge lock ${lock} (merge-train queue; held by pid ${seen#waiting })"
+        announced+=w ;;
+      YIELD_FAST_LANE\ *)
+        [[ "$announced" == *y* ]] || say "== merge-stream: ${seen} (queue lock ${lock} left to the waiting fast lane)"
+        announced+=y ;;
+    esac
     sleep 0.1
   done
   rm -f -- "$ready"
@@ -1574,10 +1580,8 @@ acquire_queue_lock() {
 }
 
 release_queue_lock() {
-  local lock="${STATE_DIR}/merge-queue.lock"
-  # Any holder we spawned (owned OR still pending) dies with us; its blocked `flock -w` child goes first.
+  # Any holder we spawned (owned OR still pending) dies with us; once locked it removes its own `.owner` on SIGTERM.
   if [[ -n "$QUEUE_LOCK_HOLDER" && "$QUEUE_LOCK_STATE" != "inherited" ]]; then
-    [[ "$(sed -n 's/^pid=//p' "${lock}.owner" 2>/dev/null | head -n1)" != "$$" ]] || rm -f -- "${lock}.owner"
     pkill -TERM -P "$QUEUE_LOCK_HOLDER" 2>/dev/null || true
     kill "$QUEUE_LOCK_HOLDER" 2>/dev/null || true
   fi
