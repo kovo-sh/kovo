@@ -3,7 +3,10 @@
  * lease-forwarding prove send, `kovo.ws` port, `kovo.browser` binding, round-end jar disposal and quiesce port.
  */
 import type { CodingProveWsSend } from '../../verify/coding-prove/index.ts'
-import type { ProveSessionEnd } from '../../verify/coding-prove/prove-host-ports.ts'
+import type {
+  ProveSessionEnd,
+  ProveSessionEndingRoundPort,
+} from '../../verify/coding-prove/prove-host-ports.ts'
 import type {
   ProveBrowserBinding,
   ProveOriginQuiescePort,
@@ -30,6 +33,8 @@ export interface SeamRoundCustody {
   readonly sendWebsocket: ProveWebsocketPort
   readonly browser: ProveBrowserBinding
   readonly endSession: ProveSessionEnd
+  /** The run broker's session-ending shared-principal shield (`openSessionEndingRound`). */
+  readonly sessionEndingRounds: ProveSessionEndingRoundPort
   /** `credential_redemption` redeemed-bearer registration on the run broker, scoped to the round's broker handle. */
   readonly redeemedTokens: ProveRedeemedTokenPort
   readonly originQuiesce: ProveOriginQuiescePort
@@ -90,6 +95,7 @@ export function createSeamRoundCustody(
       sendWebsocket: seamWebsocketPort(st, null),
       browser: seamBrowserBinding(st, null),
       endSession: () => st.bump('kernel.round_session_unreleased'),
+      sessionEndingRounds: { kind: 'unavailable', reason: 'seam_prove_round_broker_absent' },
       redeemedTokens: { kind: 'unavailable', reason: 'seam_prove_round_broker_absent' },
       originQuiesce: { kind: 'unavailable', reason: 'seam_prove_round_broker_absent' },
       reportQuiesceTelemetry: () => undefined,
@@ -160,6 +166,10 @@ export function createSeamRoundCustody(
     sendWebsocket: seamWebsocketPort(st, leases),
     browser: seamBrowserBinding(st, leases),
     endSession,
+    sessionEndingRounds: {
+      kind: 'bound',
+      open: sharedPersonas => broker.openSessionEndingRound(st.runId, sharedPersonas),
+    },
     redeemedTokens,
     originQuiesce,
     reportQuiesceTelemetry: () => {

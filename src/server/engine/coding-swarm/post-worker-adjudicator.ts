@@ -82,6 +82,7 @@ export function createPostWorkerAdjudicator(
     evidence: { kind: 'unbound', reason: READ_ONLY_REASON },
     kernel: createProveHostKernel(),
     endSession: rounds.endSession,
+    sessionEndingRounds: rounds.sessionEndingRounds,
     redeemedTokens: unavailable,
     originQuiesce: rounds.originQuiesce,
     fsSentinels: unavailable,

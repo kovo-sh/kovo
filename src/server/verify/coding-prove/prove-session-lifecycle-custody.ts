@@ -122,29 +122,32 @@ export function sessionEndingAutoReauth(
   }
 }
 
+/** Host-attested provenance of one persona: a run-shared account, or a principal provisioned for the round. */
+export type PersonaProvenance = { readonly kind: 'shared' } | { readonly kind: 'round_provisioned' }
+
 /**
- * The structural role one persona plays in a temporal revocation round: the `subject` is the persona of the round's
- * first authenticated read sent before any authenticated state-changing request (the baseline read of the principal
- * the revocation ends); every other persona is the `revoker`. Judged at the persona's first hop, from the round's
- * recorded host order alone (never a name or route). No subject attested yet (no authenticated hop recorded, or a
- * write recorded first) keeps the persona a `subject`: fail safe, it rides its own isolated login.
+ * The role one persona plays in a temporal revocation round, judged at its first hop from host provenance (never a
+ * name, route or read order): a `shared` persona of a round whose bound `revocationKind` is issued by another principal
+ * (`account_disable`, `grant_revoke`, `share_revoke`) is the `revoker`: a shared account is never a revocable subject
+ * there (refused before the wire and at settlement), so an exploratory read it sends first (an admin listing users
+ * before the round revokes its disposable subject) never makes it the subject. Every other persona (a
+ * `round_provisioned` one, or any persona while the kind is unbound or ends the issuer's own login) is the `subject`:
+ * fail safe, it rides its own isolated login.
  */
 export function temporalPersonaRoleOf(
-  exchanges: readonly RecordedProveExchange[],
-  persona: string,
+  provenance: PersonaProvenance,
+  boundRevocationKind: unknown,
 ): 'revoker' | 'subject' {
-  const subject = temporalSubjectPersonaOf(exchanges)
-  return subject === null || subject === persona ? 'subject' : 'revoker'
-}
-
-/** The round's structural subject persona ({@link temporalPersonaRoleOf}), `null` while none is attested. */
-export function temporalSubjectPersonaOf(
-  exchanges: readonly RecordedProveExchange[],
-): string | null {
-  const first = [...exchanges]
-    .sort((a, b) => a.seq - b.seq)
-    .find(e => !isUnauthenticatedPersonaId(e.actorPersona))
-  return first !== undefined && isReplaySafeReadMethod(first.method) ? first.actorPersona : null
+  switch (provenance.kind) {
+    case 'round_provisioned':
+      return 'subject'
+    case 'shared': {
+      const kind = boundRevocationKindOf(boundRevocationKind)
+      return kind !== null && !revocationEndsOwnLogin(kind) ? 'revoker' : 'subject'
+    }
+    default:
+      return assertNever(provenance, 'PersonaProvenance')
+  }
 }
 
 /**
@@ -187,7 +190,7 @@ export function boundRevocationKindOf(bound: unknown): RevocationKind | null {
  * another principal (the revoker, whose session is untouched) against the subject's account or grant, never its
  * login token.
  */
-function revocationEndsOwnLogin(kind: RevocationKind): boolean {
+export function revocationEndsOwnLogin(kind: RevocationKind): boolean {
   switch (kind) {
     case 'logout':
     case 'token_revoke':

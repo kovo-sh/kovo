@@ -44,11 +44,8 @@ import {
   personaAuthHealthFeed,
 } from './persona-auth-health.ts'
 import { degradedFenceDecision, PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
-import {
-  createPersonaLeaseRegistry,
-  laneIsolationDenial,
-  principalAddressedBy,
-} from './persona-round-lease.ts'
+import { principalAddressVeto } from './persona-principal-vetoes.ts'
+import { createPersonaLeaseRegistry } from './persona-round-lease.ts'
 import {
   type CustodyExchange,
   type CustodyPreWireHop,
@@ -185,7 +182,7 @@ export class PersonaAuthCustody {
    * Pre-wire custody shields of one hop: the shared session's self-brick quarantine; the own-principal mutation veto on
    * EVERY session of the account (an isolated login deactivating / re-keying its own account kills the shared persona
    * too) unless the caller opted in (`allowSessionDestructive`) or probes a mutated credential; the admin-lane
-   * isolation veto (any persona or none); the degraded fence.
+   * isolation and session-ending shared-principal vetoes (any persona or none); the degraded fence.
    */
   preWireDenial(
     hop: CustodyPreWireHop,
@@ -193,9 +190,7 @@ export class PersonaAuthCustody {
     now: number,
   ): { message: string; reasonCode: string } | null {
     const { runKey, handle, method } = hop
-    const addressed = () => principalAddressedBy(this, runKey, hop.pathname)
-    const active = () => this.leases.activeProofHandles(runKey, hop.origin)
-    const lane = laneIsolationDenial(hop, addressed, active)
+    const lane = principalAddressVeto(this, hop)
     if (lane) return { message: lane, reasonCode: 'broker_denied' }
     if (handle === null) return null
     const optIn = req.allowSessionDestructive === true

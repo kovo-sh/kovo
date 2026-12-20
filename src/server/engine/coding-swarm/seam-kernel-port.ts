@@ -310,6 +310,7 @@ export function createSeamKernelPort(
     evidence: recording.evidence,
     kernel,
     endSession: rounds.endSession,
+    sessionEndingRounds: rounds.sessionEndingRounds,
     redeemedTokens: rounds.redeemedTokens,
     originQuiesce: rounds.originQuiesce,
     // The seam's declared sentinel binding: a containerized lab target reaches only its mounted sentinel tree.

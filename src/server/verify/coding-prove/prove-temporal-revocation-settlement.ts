@@ -26,7 +26,11 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { isRevocationKind, REVOCATION_KINDS } from '../../kernel/oracles/temporal-revocation.ts'
+import {
+  isRevocationKind,
+  REVOCATION_KINDS,
+  type RevocationKind,
+} from '../../kernel/oracles/temporal-revocation.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -43,6 +47,7 @@ import {
 } from './prove-temporal-diff-synthesis.ts'
 import { adjudicateRoundProbe } from './prove-round-probe.ts'
 import { personaProvenanceOf, temporalSubjectCustodyOf } from './prove-temporal-subject-custody.ts'
+import { revocationEndsOwnLogin } from './prove-session-lifecycle-custody.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -111,16 +116,24 @@ function causalArmHint(role: CoreRole, arm: string, r: CausalSlotRefusal): strin
  * surface before / after the revocation; `effectBefore` the one other read before it and `effectAfter` the one read of
  * that surface after it. A `kovo.diff` round anchors them instead ({@link diffAnchoredTemporalArms}). Each arm resolves
  * through `resolveCausalSlot` (one jar, one receipt), so a second write, a second jar or a second read on an arm
- * refuses instead of binding a guess; the kernel still judges every binding.
+ * refuses instead of binding a guess; the kernel still judges every binding. A revocation another principal issues
+ * (`account_disable`, `grant_revoke`, `share_revoke`) never revokes its own issuer, so the revoker's own reads (an
+ * admin listing users before revoking the round's subject) are never subject arms.
  */
-function causalTemporalArms(exchanges: readonly RecordedRoundExchange[]): CausalTemporalArms {
+function causalTemporalArms(
+  exchanges: readonly RecordedRoundExchange[],
+  kind: RevocationKind,
+): CausalTemporalArms {
   const anchor = temporalDiffAnchorOf(exchanges)
   if (anchor !== null) return diffAnchoredTemporalArms(exchanges, anchor)
   const pool = exchanges.filter(temporalCausalPoolMember).sort((a, b) => a.seq - b.seq)
   const authed = pool.filter(e => e.actorPersona !== ANON)
-  const reads = authed.filter(e => isReplaySafeReadMethod(e.method))
   const arms = new Map<CoreRole, RecordedRoundExchange>()
   const get = (role: CoreRole): RecordedRoundExchange => arms.get(role)!
+  const issuerReads = (e: RecordedRoundExchange) =>
+    !revocationEndsOwnLogin(kind) && e.actorPersona === get('revocationEvent').actorPersona
+  const reads = authed.filter(e => isReplaySafeReadMethod(e.method))
+  const subjectReads = () => reads.filter(e => !issuerReads(e))
   const before = (e: RecordedRoundExchange) => e.seq < get('revocationEvent').seq
   const on = (role: CoreRole) => (e: RecordedRoundExchange) => surfaceOf(e) === surfaceOf(get(role))
   return resolveTemporalSteps(arms, [
@@ -137,26 +150,26 @@ function causalTemporalArms(exchanges: readonly RecordedRoundExchange[]): Causal
     [
       'baselineAuthRead',
       'the read of that surface before the revocation',
-      () => reads.filter(e => before(e) && on('anonControl')(e)),
+      () => subjectReads().filter(e => before(e) && on('anonControl')(e)),
     ],
     [
       'postRevokeReplay',
       'the read of that surface after the revocation',
       () =>
         orderedReplays(
-          reads.filter(e => !before(e)),
+          subjectReads().filter(e => !before(e)),
           on('anonControl'),
         ),
     ],
     [
       'effectBefore',
       'the read of another surface before the revocation',
-      () => reads.filter(e => before(e) && !on('anonControl')(e)),
+      () => subjectReads().filter(e => before(e) && !on('anonControl')(e)),
     ],
     [
       'effectAfter',
       "the read of effectBefore's surface after the revocation",
-      () => reads.filter(e => !before(e) && on('effectBefore')(e)),
+      () => subjectReads().filter(e => !before(e) && on('effectBefore')(e)),
     ],
   ])
 }
@@ -294,7 +307,7 @@ export function settleTemporalSameSurface(
   }
   if (!ROLES.some(r => arms.has(r))) {
     // ASJ-C2: no core role tag at all: the core arms come from wire facts alone (never a partial mix with tags).
-    const causal = causalTemporalArms(state.exchanges)
+    const causal = causalTemporalArms(state.exchanges, revocationKind)
     if (causal.kind === 'refused') return reject('missing_temporal_revocation_arms', causal.hint)
     for (const role of ROLES) arms.set(role, causal.arms.get(role)!) // the tagged path's role order
   }
@@ -316,7 +329,10 @@ export function settleTemporalSameSurface(
   }
   adjudicateRoundProbe(state.exchanges, arms.get('revocationEvent')!, arms.values())
   // DJ-SSM S3: an account-scoped revocation of a shared run persona is a host gap, never kernel evidence.
-  const subject = temporalSubjectCustodyOf(revocationKind, arms, p => personaProvenanceOf(core, p))
+  const revocation = arms.get('revocationEvent')!
+  const subject = temporalSubjectCustodyOf(revocationKind, arms, p =>
+    personaProvenanceOf(core, state, revocation, p),
+  )
   if (subject.kind === 'refused') return reject(subject.code, subject.hint)
   const unrecorded = [...arms.values()].filter(a => factLog.getExchange(a.exchangeId) === undefined)
   if (unrecorded.length > 0) {

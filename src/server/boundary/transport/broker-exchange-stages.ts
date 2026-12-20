@@ -211,6 +211,15 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     this.vaultCookieReissues.disposeRun(normalizeRunKey(runId))
   }
 
+  /**
+   * A session-ending (temporal-revocation) proof round of `runId` opened: until the returned (idempotent) release, every
+   * state-changing hop of the run naming one of `sharedHandles`' attested own principal ids is refused before the wire
+   * (`sessionEndingSharedPrincipalDenial`), whatever transport carries it.
+   */
+  openSessionEndingRound(runId: string, sharedHandles: ReadonlySet<string>): () => void {
+    return this.authCustody.leases.openSessionEndingRound(normalizeRunKey(runId), sharedHandles)
+  }
+
   /** Round end also releases every persona round lease of that round session label. */
   override releaseRoundSessionJar(runId: string, session: string): number {
     this.authCustody.leases.release(normalizeRunKey(runId), session.trim())

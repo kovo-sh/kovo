@@ -235,6 +235,7 @@ async function proveEgress(
     ...{ runId, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
     ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
     ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
+    sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, scope, hostNow),
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
