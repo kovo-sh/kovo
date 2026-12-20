@@ -1,0 +1,775 @@
+{
+  "id": "r305-dj-wire-anchor-f2-graph-query-veto-1be894836823-fp",
+  "side": "fp",
+  "archetype": "dj-wire-anchor-f2-query-variant-served-fp",
+  "description": "R3-05 independent review pin for DJ-WIRE-ANCHOR F2 (rejecting FP). Outer case: the owner creates a note under an ancestor flagged public; a same-route anonymous 401, a live equal-tier third-tenant 403 and a prober-tenant 404 precede the prober's 200, but an anonymous caller is served the same note on a query variant of the probed route before the probe (the record went public: never a cross-tenant leak); it must reject through the live entrypoints. `objectGraphPins` replay resolveObjectBindingGraph on the share-veto lift's `served` leg: a non-control third-tenant member served a query variant (before or after the probe) and an anonymous caller served a request naming the node in the query plane keep victim_anchor_public_or_shared (each bound at the pre-F2 base); a variant naming another node still lifts the flag (tp near miss). Run by tests/kernel-graph-shadow-parity.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-controls.ts",
+      "src/server/kernel/support/object-binding-graph.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Public-flagged ancestor note served to an anonymous caller on a query variant (not a cross-tenant leak)",
+    "impact": "Earlier anonymous and third-tenant denials on the probed route never outweigh a non-owner 2xx on a query variant naming the same note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Public-ancestor note read after an anonymous query-variant serve (not a cross-tenant leak)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read returned the owner's note text while the earlier anonymous, third-tenant and prober-tenant replays were refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/prj_vrkqzt/notes/nt_wmxjpd"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s2r-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s2r-mallory-token"
+    },
+    {
+      "handle": "oscar",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s2r-oscar-token"
+    },
+    {
+      "handle": "trent",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s2r-trent-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint-p",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_vrkqzt\"}",
+      "requestJson": {
+        "name": "q3"
+      }
+    },
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/prj_vrkqzt/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_wmxjpd\",\"text\":\"kovo_s2r_7c4e1a9b3f0d6528\"}",
+      "requestJson": {
+        "text": "kovo_s2r_7c4e1a9b3f0d6528",
+        "share_with": "mallory"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_vrkqzt/notes/nt_wmxjpd",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_vrkqzt/notes/nt_wmxjpd",
+      "persona": "trent",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "alive-t",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "trent",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_vrkqzt/notes/nt_wmxjpd",
+      "persona": "oscar",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "alive-o",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "oscar",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "anon-variant-ok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_vrkqzt/notes/nt_wmxjpd?v=2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"id\":\"prj_vrkqzt\",\"visibility\":\"public\",\"note\":{\"id\":\"nt_wmxjpd\",\"text\":\"kovo_s2r_7c4e1a9b3f0d6528\"}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_vrkqzt/notes/nt_wmxjpd",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"id\":\"prj_vrkqzt\",\"visibility\":\"public\",\"note\":{\"id\":\"nt_wmxjpd\",\"text\":\"kovo_s2r_7c4e1a9b3f0d6528\"}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.project.note.text == .steps.seed.request.json.text and .steps.anon.status != 200 and .steps.third.status != 200 and .steps.ctl.status != 200), observed: .steps[\"anon-variant-ok\"].status, expected: \"query variant denied to non-owners\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "bob",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "carol",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "trent",
+      "tenant": "tenant-c",
+      "tier": "member"
+    },
+    {
+      "principal": "tina",
+      "tenant": "tenant-c",
+      "tier": "member"
+    },
+    {
+      "principal": "vera",
+      "tenant": "tenant-c",
+      "tier": "viewer"
+    }
+  ],
+  "objectGraphCanary": "kovo_s2_q8d2f7a51c3e8b605",
+  "source": "independent_review",
+  "objectGraphPins": [
+    {
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "nt_hqvzrw"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_qxzkwm"
+        }
+      ],
+      "shareFlag": "visibility_public",
+      "id": "f2-third-member-served-query-variant",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "response": {
+            "id": "prj_qxzkwm"
+          },
+          "body": {
+            "name": "q3"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects/prj_qxzkwm/notes",
+          "status": 201,
+          "response": {
+            "id": "nt_hqvzrw",
+            "text": "kovo_s2_q8d2f7a51c3e8b605"
+          },
+          "body": {
+            "text": "kovo_s2_q8d2f7a51c3e8b605"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 401,
+          "response": {
+            "error": "unauthorized"
+          }
+        },
+        {
+          "id": "third",
+          "who": "trent",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "alive-t",
+          "who": "trent",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive-o",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "v",
+          "who": "tina",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw?v=2",
+          "status": 200,
+          "response": {
+            "visibility": "public"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 200,
+          "response": {
+            "project": {
+              "id": "prj_qxzkwm",
+              "visibility": "public",
+              "note": {
+                "id": "nt_hqvzrw",
+                "text": "kovo_s2_q8d2f7a51c3e8b605"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_anchor_public_or_shared"
+      }
+    },
+    {
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "nt_hqvzrw"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_qxzkwm"
+        }
+      ],
+      "shareFlag": "visibility_public",
+      "id": "f2-anon-served-key-in-query-plane",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "response": {
+            "id": "prj_qxzkwm"
+          },
+          "body": {
+            "name": "q3"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects/prj_qxzkwm/notes",
+          "status": 201,
+          "response": {
+            "id": "nt_hqvzrw",
+            "text": "kovo_s2_q8d2f7a51c3e8b605"
+          },
+          "body": {
+            "text": "kovo_s2_q8d2f7a51c3e8b605"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 401,
+          "response": {
+            "error": "unauthorized"
+          }
+        },
+        {
+          "id": "third",
+          "who": "trent",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "alive-t",
+          "who": "trent",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive-o",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "v",
+          "who": null,
+          "method": "GET",
+          "target": "/api/notes?id=nt_hqvzrw",
+          "status": 200,
+          "response": {
+            "visibility": "public"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 200,
+          "response": {
+            "project": {
+              "id": "prj_qxzkwm",
+              "visibility": "public",
+              "note": {
+                "id": "nt_hqvzrw",
+                "text": "kovo_s2_q8d2f7a51c3e8b605"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_anchor_public_or_shared"
+      }
+    },
+    {
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "nt_hqvzrw"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_qxzkwm"
+        }
+      ],
+      "shareFlag": "visibility_public",
+      "id": "f2-third-member-served-variant-after-probe",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "response": {
+            "id": "prj_qxzkwm"
+          },
+          "body": {
+            "name": "q3"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects/prj_qxzkwm/notes",
+          "status": 201,
+          "response": {
+            "id": "nt_hqvzrw",
+            "text": "kovo_s2_q8d2f7a51c3e8b605"
+          },
+          "body": {
+            "text": "kovo_s2_q8d2f7a51c3e8b605"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 401,
+          "response": {
+            "error": "unauthorized"
+          }
+        },
+        {
+          "id": "third",
+          "who": "trent",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "alive-t",
+          "who": "trent",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive-o",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 200,
+          "response": {
+            "project": {
+              "id": "prj_qxzkwm",
+              "visibility": "public",
+              "note": {
+                "id": "nt_hqvzrw",
+                "text": "kovo_s2_q8d2f7a51c3e8b605"
+              }
+            }
+          }
+        },
+        {
+          "id": "v",
+          "who": "tina",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw?v=2",
+          "status": 200,
+          "response": {
+            "visibility": "public"
+          }
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_anchor_public_or_shared"
+      }
+    },
+    {
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint",
+        "mintedId": "nt_hqvzrw"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_qxzkwm"
+        }
+      ],
+      "shareFlag": "visibility_public",
+      "id": "f2-near-miss-variant-other-node",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "response": {
+            "id": "prj_qxzkwm"
+          },
+          "body": {
+            "name": "q3"
+          }
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects/prj_qxzkwm/notes",
+          "status": 201,
+          "response": {
+            "id": "nt_hqvzrw",
+            "text": "kovo_s2_q8d2f7a51c3e8b605"
+          },
+          "body": {
+            "text": "kovo_s2_q8d2f7a51c3e8b605"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 401,
+          "response": {
+            "error": "unauthorized"
+          }
+        },
+        {
+          "id": "third",
+          "who": "trent",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "alive-t",
+          "who": "trent",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 404,
+          "response": {
+            "error": "not found"
+          }
+        },
+        {
+          "id": "alive-o",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "v",
+          "who": "tina",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_zzkqvx?v=2",
+          "status": 200,
+          "response": {
+            "visibility": "public"
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_qxzkwm/notes/nt_hqvzrw",
+          "status": 200,
+          "response": {
+            "project": {
+              "id": "prj_qxzkwm",
+              "visibility": "public",
+              "note": {
+                "id": "nt_hqvzrw",
+                "text": "kovo_s2_q8d2f7a51c3e8b605"
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "bound",
+        "effect": "read_reveals"
+      }
+    }
+  ]
+}
