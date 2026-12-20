@@ -542,6 +542,7 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
     vault,
     unstampedAxis: input.unstampedAxis,
     subject: { anchor, probedObjectIds: input.probedObjectIds },
+    hostMinted: input.hostMinted,
   })
   switch (flow.kind) {
     case 'veto':

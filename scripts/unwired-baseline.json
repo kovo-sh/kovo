@@ -50,6 +50,12 @@
     "src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts::handleFlowRunGrantVeto",
     "src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts::runGrantVeto",
     "src/server/kernel/causal/authority-edge.ts::evaluateAuthorityEdge",
+    "src/server/kernel/causal/handle-flow-cone.ts::SUBJECT_PLANES",
+    "src/server/kernel/causal/handle-flow-cone.ts::isHandleShaped",
+    "src/server/kernel/causal/handle-flow-cone.ts::occursHandle",
+    "src/server/kernel/causal/handle-flow-cone.ts::redeemerCone",
+    "src/server/kernel/causal/handle-flow-cone.ts::tokenReadings",
+    "src/server/kernel/causal/handle-flow-cone.ts::valueReadings",
     "src/server/kernel/causal/handle-flow-discharges.ts::publicBeforeIssue",
     "src/server/kernel/causal/handle-flow.ts::traceCausalHandleFlow",
     "src/server/kernel/causal/run-grant-isolation.ts::evaluateRunGrantIsolation",
@@ -227,6 +233,42 @@
       "key": "src/server/kernel/causal/authority-edge.ts::evaluateAuthorityEdge",
       "owner": "pgi-w0-causal-authority-edge",
       "ticket": "PGI-W1-UNIFIED-ISOLATION-COMPOSE",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-cone.ts::isHandleShaped",
+      "owner": "pgi-w18-handle-flow-cone",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-cone.ts::occursHandle",
+      "owner": "pgi-w18-handle-flow-cone",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-cone.ts::redeemerCone",
+      "owner": "pgi-w18-handle-flow-cone",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-cone.ts::SUBJECT_PLANES",
+      "owner": "pgi-w18-handle-flow-cone",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-cone.ts::tokenReadings",
+      "owner": "pgi-w18-handle-flow-cone",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-cone.ts::valueReadings",
+      "owner": "pgi-w18-handle-flow-cone",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
       "expires": "2027-01-31"
     },
     {

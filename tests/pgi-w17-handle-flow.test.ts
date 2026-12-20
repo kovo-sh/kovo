@@ -109,6 +109,7 @@ function flow(raw: readonly RawFactExchangeInput[], opts: FlowOpts = {}): Handle
       anchor: all.find(f => f.exchangeId === 'anchor') ?? probe,
       probedObjectIds: new Set(opts.probedObjectIds ?? []),
     },
+    hostMinted: new Set(),
   })
 }
 const kind = (v: HandleFlowVerdict): string => (v.kind === 'clear' ? 'clear' : v.veto.kind)
