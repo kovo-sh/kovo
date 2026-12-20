@@ -620,7 +620,8 @@ export function openRoundSandbox(
     targetLogs: (opts?: unknown) => callGate(() => targetLogs(opts)),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
-    bind: (raw: unknown) => bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary)),
+    bind: (raw: unknown) =>
+      bindRound(resolveBindSetup(raw, state.exchanges, diffDeps.isOwnerCanary)),
     chain: (...args: unknown[]) =>
       declareRoundChain(state, args, (name, delta) => core.onCounter?.(name, delta)),
     hop: (ex: unknown) => appendChainHop(state, ex),

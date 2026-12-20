@@ -125,7 +125,7 @@ describe('kovo.prove / kovo.bind setup: a recorded response or a thunk, one owne
     })
 })
 
-describe("kovo.prove witness: the bare kind string is the { kind } shorthand", () => {
+describe('kovo.prove witness: the bare kind string is the { kind } shorthand', () => {
   it("witness: 'secondary_fk' settles exactly like witness: { kind: 'secondary_fk' } (both twins)", async t => {
     for (const twin of ['vulnerable', 'clean'] as const) {
       const bare = await run(t, witnessed("'secondary_fk'"), twin)
@@ -142,9 +142,17 @@ describe("kovo.prove witness: the bare kind string is the { kind } shorthand", (
   for (const [name, witness, why] of [
     ['an unknown witness string', "'tenant_leak'", /witness 'tenant_leak' is not a witness kind/],
     ['an unknown witness kind', "{ kind: 'tenant_leak' }", /witness\.kind must be one of/],
-    ['a witness field beside kind', "{ kind: 'secondary_fk', field: 'orgId' }", /witness\.field is not a witness field/],
+    [
+      'a witness field beside kind',
+      "{ kind: 'secondary_fk', field: 'orgId' }",
+      /witness\.field is not a witness field/,
+    ],
     ['a witness with no kind', '{}', /witness\.kind must be one of/],
-    ['a non-string, non-object witness', '42', /witness must be \{ kind \} or the bare kind string/],
+    [
+      'a non-string, non-object witness',
+      '42',
+      /witness must be \{ kind \} or the bare kind string/,
+    ],
   ] as const)
     it(`${name} fails closed as sandbox_api_misuse`, async t => {
       const out = await run(t, witnessed(witness))

@@ -86,7 +86,9 @@ function witnessOf(raw: unknown): ProveCallRecord['witness'] {
   // The bare kind string is the `{ kind }` shorthand: no witness kind carries a structured field.
   if (typeof raw === 'string') {
     if (!isProveWitnessKind(raw))
-      throw misuse(`witness '${raw}' is not a witness kind: one of ${PROVE_WITNESS_KINDS.join(', ')}`)
+      throw misuse(
+        `witness '${raw}' is not a witness kind: one of ${PROVE_WITNESS_KINDS.join(', ')}`,
+      )
     return { kind: 'declared', of: raw }
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
@@ -132,7 +134,9 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       setupRaw === undefined || setupThunk !== null ? null : recordedOf('setup', setupRaw)
     // A setup thunk runs first (setup < control < before < probe): every arm after it is one the host still runs.
     if (setupThunk !== null && probe.kind === 'recorded')
-      throw misuse('a setup thunk needs a probe thunk (setup < probe): pass the recorded setup response')
+      throw misuse(
+        'a setup thunk needs a probe thunk (setup < probe): pass the recorded setup response',
+      )
     if (setupThunk !== null && (control?.kind === 'recorded' || before?.kind === 'recorded'))
       throw misuse(
         'a setup thunk runs before the control and before readback (setup < control < before): pass them as thunks',

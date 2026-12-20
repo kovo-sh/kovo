@@ -26,7 +26,10 @@ export function resolveBindSetup(
   const ex = exchanges[indexOfRecorded(exchanges, id, WHERE, KOVO_BIND_USAGE)]!
   if (!ex.usedHandles.some(isOwnerCanary)) return rest
   const named = rest[VICTIM_SETUP_SLOT]
-  if (named !== undefined && exchangeIdOf(named, `kovo.bind ${VICTIM_SETUP_SLOT}`, KOVO_BIND_USAGE) !== id)
+  if (
+    named !== undefined &&
+    exchangeIdOf(named, `kovo.bind ${VICTIM_SETUP_SLOT}`, KOVO_BIND_USAGE) !== id
+  )
     throw new ProveSandboxApiMisuseError(
       `${WHERE}: ${id} and victimSetup name different owner setup writes: pass one`,
       KOVO_BIND_USAGE,
