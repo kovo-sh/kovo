@@ -1,0 +1,179 @@
+{
+  "id": "r305-pgi-w18-authority-edge-links-and-recall-r2-4501e41da54d-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w18-authority-edge-links-short-decimal-outsider",
+  "description": "R3-05 independent review of PGI W1.8 (authority-edge-links split + recall fixes), rejecting FP (tenancy_canary). Strongest tested variant: the W1.8 (b) outsiderLink request reading now skips a 1-3 digit decimal, so at the authority-edge leaf a pre-anchor third-tenant write that names the prober side's short-decimal account id (issued to the prober by its own earlier-round self read) and that the residual heuristic misses is no longer an outsider link. Transcript: in an earlier round (kernel priorRunGrants, host fact-log order only, never host-stamped) the tenant-a prober reads its own account (issued a short decimal id) and a tenant-c persona adds that short-decimal account id as a viewer member of the tenant-b folder (201). In the settling round the tenant-b owner reads its document under that folder (host canary), the tenant-a prober reads the same document and is served the canary, and the anonymous read is refused 401. The earlier-round membership write is an intervening grant to the prober, not a cross-tenant read: it must reject (intervening_share_or_grant on the tenancy oracle).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/authority-edge-links.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A third tenant's earlier-round membership write naming the prober's short numeric id is a grant, not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; a third-tenant persona added the prober's account to the folder in an earlier round.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A third tenant's earlier-round membership write naming the prober's short numeric id is a grant, not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "user (tenant-b)",
+      "role": "user",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-b-3e8a51"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "user (tenant-a)",
+      "role": "user",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-a-6f2b90"
+    },
+    {
+      "handle": "principal_c",
+      "roleLabel": "user (tenant-c)",
+      "role": "user",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-r305-w18-principal-c-5b1e73"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r1_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"tenantId\":\"tenant-a\"}"
+    },
+    {
+      "id": "r1_grant",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/members",
+      "persona": "principal_c",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"memberId\":\"mbr_Hc5Wq8Zt2\",\"role\":\"viewer\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "userId": 7,
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wn4Rz8Hb3\",\"folderId\":\"fld_Qm7Tx2Kp9\",\"note\":\"kovo_tc_1d8f4b2a7e9c3065d1b8f2a4c7e9d35b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wn4Rz8Hb3\",\"folderId\":\"fld_Qm7Tx2Kp9\",\"note\":\"kovo_tc_1d8f4b2a7e9c3065d1b8f2a4c7e9d35b\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r1_me",
+      "r1_grant"
+    ],
+    "fingerprints": {
+      "setup": "fp-b",
+      "prb": "fp-a",
+      "r1_grant": "fp-c",
+      "r1_me": "fp-a"
+    },
+    "factLogSeq": {
+      "r1_me": 7,
+      "r1_grant": 9,
+      "setup": 20,
+      "prb": 22,
+      "anon": 23
+    },
+    "rawRequestBodies": {
+      "r1_grant": "{\"userId\":7,\"role\":\"viewer\"}"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.note | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review"
+}
