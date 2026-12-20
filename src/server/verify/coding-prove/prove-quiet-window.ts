@@ -35,7 +35,7 @@ import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import {
   proveOriginQuiesceWindow,
   quiesceWindowReject,
-  roundLeaseWindowOf,
+  roundQuiesceScopeOf,
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -236,7 +236,8 @@ export function takeQuietWindowRace(core: ProveHostCore, session: string): boole
 
 /**
  * C47 W1-S3b: the round's proof-window origin quiescence off the run fact log (`window` = the anchor .. readback
- * exchanges the kernel judges; absent slots skipped) and its SE-08 telemetry: `kernel.<family>.quiesce_proof_verified`
+ * exchanges the kernel judges; absent slots skipped; of `verdictControls` only the last after the anchor extends the
+ * end, see `ProveQuiesceSpan`) and its SE-08 telemetry: `kernel.<family>.quiesce_proof_verified`
  * when the minted proof holds, `coding_prove.quiesce.rejected.<code>` when it does not. A race reject marks the session.
  *
  * EP-W0 M4a: a foreign fact the run dispatch ledger holds no send mark for under its observed `concurrent_live` mode
@@ -249,13 +250,14 @@ export function roundQuiesceWindowOf(
   window: readonly (RecordedProveExchange | undefined)[],
   mode: string,
   family: 'tenancy' | 'rbac',
+  verdictControls: readonly RecordedProveExchange[],
 ): ProveQuiesceWindow {
-  const members = window.filter((e): e is RecordedProveExchange => e !== undefined)
+  const judged = window.filter((e): e is RecordedProveExchange => e !== undefined)
   const quiesce = proveOriginQuiesceWindow(
     core.evidence,
     state.exchanges,
-    members,
-    roundLeaseWindowOf(core, state.session),
+    { judged, verdictControls },
+    roundQuiesceScopeOf(core, state.session),
   )
   const reject = quiesceWindowReject(quiesce, mode)
   noteQuietWindowRace(core, state.session, reject)

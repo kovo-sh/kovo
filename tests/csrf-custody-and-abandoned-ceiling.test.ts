@@ -34,7 +34,7 @@ import {
   OriginDispatchLedger,
   originDispatchLedgerOf,
 } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
-import { proveOriginQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+import { judgedQuiesceSpan, proveOriginQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'https://app.test'
@@ -112,12 +112,7 @@ describe('origin dispatch ledger abandoned ceiling', () => {
       d.settle()
     }
     const round = [member('a1', 'POST'), member('a2', 'GET')]
-    const w = proveOriginQuiesceWindow(
-      { kind: 'recorded', factLog: log, recordedIds: new Set() } as never,
-      round,
-      round,
-      () => ({ kind: 'hop_lease' }),
-    )
+    const w = proveOriginQuiesceWindow({ kind: 'recorded', factLog: log, recordedIds: new Set() } as never, round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) })
     assert.equal(w.kind, 'run_window')
     if (w.kind !== 'run_window') return
     // c111 W1: the overflow is threaded into the proof as an uncertain epoch (the kernel fails it closed).

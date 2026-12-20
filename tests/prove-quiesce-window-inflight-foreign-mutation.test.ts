@@ -28,7 +28,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
-  proveOriginQuiesceWindow,
+  judgedQuiesceSpan, proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -160,7 +160,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
       member(readback.exchangeId!, target.origin, 'GET', '/api/items/it-1'),
     ]
 
-    const inFlight = proofOf(proveOriginQuiesceWindow(recorded(factLog), round, round, HOP_LEASE))
+    const inFlight = proofOf(proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: HOP_LEASE }))
     assert.equal(
       inFlight?.kind === 'broker_origin_quiesced' && inFlight.foreignMutationsInWindow,
       1,
@@ -173,7 +173,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
     const end = factLog.getExchange(readback.exchangeId!)!
     assert.ok(fact.seq > end.seq, 'completion-ordered seq puts the sibling after the readback')
     const afterLanding = proofOf(
-      proveOriginQuiesceWindow(recorded(factLog), round, round, HOP_LEASE),
+      proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: HOP_LEASE }),
     )
     assert.equal(
       afterLanding?.kind === 'broker_origin_quiesced' && afterLanding.foreignMutationsInWindow,
@@ -193,20 +193,20 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
       member(anchor.exchangeId!, target.origin, 'POST', '/api/items'),
       member(readback.exchangeId!, target.origin, 'GET', '/api/items/it-1'),
     ]
-    const clean = proofOf(proveOriginQuiesceWindow(recorded(factLog), round, round, HOP_LEASE))
+    const clean = proofOf(proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: HOP_LEASE }))
     assert.deepEqual(clean, QUIESCED_ONE_OWN)
     assert.equal(originQuiesceReject(clean!, 'write'), null)
 
     const sibling = send('POST', '/api/reset') // dispatched after the readback landed: outside the window
     await untilArrived(target, 1)
     assert.deepEqual(
-      proofOf(proveOriginQuiesceWindow(recorded(factLog), round, round, HOP_LEASE)),
+      proofOf(proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: HOP_LEASE })),
       QUIESCED_ONE_OWN,
     )
     target.release()
     await sibling
     assert.deepEqual(
-      proofOf(proveOriginQuiesceWindow(recorded(factLog), round, round, HOP_LEASE)),
+      proofOf(proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: HOP_LEASE })),
       QUIESCED_ONE_OWN,
     )
   })
@@ -236,7 +236,7 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
     sibling.settle() // the broker threw: no fact, the mutation may still have committed
     hop(log, 'a2', 'GET', '/api/items/it-1')
     const proof = proofOf(
-      proveOriginQuiesceWindow(recorded(log), round, round, () => ({ kind: 'hop_lease' })),
+      proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) }),
     )
     assert.equal(originQuiesceReject(proof!, 'write'), 'foreign_mutations_in_window')
   })
@@ -250,7 +250,7 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
     originDispatchLedgerOf(log).dispatch('http://127.0.0.1:4200', 'POST')
     hop(log, 'a2', 'GET', '/api/items/it-1')
     const proof = proofOf(
-      proveOriginQuiesceWindow(recorded(log), round, round, () => ({ kind: 'hop_lease' })),
+      proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) }),
     )
     assert.deepEqual(proof, QUIESCED_ONE_OWN)
   })

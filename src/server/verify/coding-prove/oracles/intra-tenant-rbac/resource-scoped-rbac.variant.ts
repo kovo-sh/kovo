@@ -79,7 +79,7 @@ export async function settleResourceScopedRound(
     mutationMarker: state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext,
     tenantGlobalWitnesses: liveWitnessesOf(core, probe),
     selfTokensOf: p => [personaInfoOf(core, p).id],
-    quiesce: window => roundQuiesceWindowOf(core, state, window, 'write', 'rbac'),
+    quiesce: window => roundQuiesceWindowOf(core, state, window, 'write', 'rbac', []),
     priorRunGrantEpochs: priorRunGrantEpochFacts(core, probe.origin),
     hostOrder: id => roundHostOrder(state, id),
     onCounter: (name, delta) => core.onCounter?.(name, delta),

@@ -32,7 +32,7 @@ import {
   UNSTAMPED_DISPATCH_AFTER_SEQ,
 } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
-  proveOriginQuiesceWindow,
+  judgedQuiesceSpan, proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -79,7 +79,7 @@ const proofOf = (w: ProveQuiesceWindow) => {
 }
 
 const windowOf = (log: HostFactLog) =>
-  proofOf(proveOriginQuiesceWindow(recorded(log), ROUND, ROUND, HOP_LEASE))
+  proofOf(proveOriginQuiesceWindow(recorded(log), ROUND, judgedQuiesceSpan(ROUND), { inScopeOrigins: new Set(), leaseWindowOf: HOP_LEASE }))
 
 /** One probe hop through the run's dispatch ledger (as the live egress does). */
 function probeHop(log: HostFactLog, exchangeId: string, method: string, path: string): void {

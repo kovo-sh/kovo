@@ -14,7 +14,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
-  proveOriginQuiesceWindow,
+  judgedQuiesceSpan, proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -138,7 +138,7 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
     const [abandoned] = originDispatchLedgerOf(log).unrecorded()
     assert.equal(abandoned?.settledAfterSeq, log.getExchange('ws-probe')!.seq)
     const proof = proofOf(
-      proveOriginQuiesceWindow(recorded(log), round, round, () => ({ kind: 'hop_lease' })),
+      proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) }),
     )
     assert.equal(proof?.kind === 'broker_origin_quiesced' && proof.foreignMutationsInWindow, 1)
     assert.equal(originQuiesceReject(proof!, 'write'), 'foreign_mutations_in_window')
@@ -153,7 +153,7 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
     await recordWsConversation(log, setup)
     await recordWsConversation(log, probe)
     const proof = proofOf(
-      proveOriginQuiesceWindow(recorded(log), round, round, () => ({ kind: 'hop_lease' })),
+      proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) }),
     )
     assert.equal(proof?.kind === 'broker_origin_quiesced' && proof.foreignMutationsInWindow, 0)
     assert.equal(originQuiesceReject(proof!, 'write'), null)

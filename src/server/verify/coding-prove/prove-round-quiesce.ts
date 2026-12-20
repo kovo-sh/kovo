@@ -26,6 +26,7 @@ import {
   type HopPlantProvenance,
   type IsolationWitness,
 } from './prove-quiet-window.ts'
+import { roundPlaneOriginsOf } from './prove-state-plane-domain.ts'
 
 /**
  * Origin quiesce admission of one round broker entry: a held hop rides its round's exclusive lease (`round_lease`,
@@ -61,7 +62,7 @@ export async function roundHopQuiesceOf(
   if (!core.allowedOrigins.has(origin)) return HOP_LEASE
   // A held origin first: an explore session holds one only across the host's refused-then-done replay window.
   const held = core.roundLeases.get(state.session)?.get(origin)
-  if (held) return { kind: 'round_lease', leaseToken: await held.pending }
+  if (held) return { kind: 'round_lease', leaseToken: await heldPlaneLeaseOf(core, state, origin) }
   if (state.explore) return HOP_LEASE
   const isolation = core.roundIsolation.get(state.session)
   if (isolation?.phase === 'settled') {
@@ -98,14 +99,22 @@ async function lockFreeAdmission(
   return HOP_LEASE
 }
 
+/** A held origin's lease, once every origin of its plane domain the session holds is granted (W0-M2b). */
+async function heldPlaneLeaseOf(core: ProveHostCore, state: RoundView, origin: string): Promise<string> {
+  const leases = core.roundLeases.get(state.session)
+  await Promise.all(roundPlaneOriginsOf(core, origin).map(o => leases?.get(o)?.pending))
+  return leases!.get(origin)!.pending
+}
+
 const heldAdmission = (leaseToken: string | null): ProveHopQuiesce =>
   leaseToken === null ? HOP_LEASE : { kind: 'round_lease', leaseToken }
 
 /**
- * A quiet-window round's hold on `origin`: on the target origin the round's armed window opens THAT window's hold
- * (`exclusive_burst` for a burst window, `exclusive_prove` for a mutation-epoch window) on its first hop there, before
- * the hop reaches the wire: no exchange of the round precedes its hold, yet a script that fails before any traffic
- * never queues on the barrier (C96 M3 SC-1). Any other approved origin opens a standard `exclusive_prove` hold.
+ * A quiet-window round's hold on `origin`: on the target origin's plane domain (W0-M2b: every in-scope origin of the
+ * unattested shared plane) the round's armed window opens THAT window's hold (`exclusive_burst` for a burst window,
+ * `exclusive_prove` for a mutation-epoch window) over the whole domain on its first hop there, before the hop reaches
+ * the wire: no exchange of the round precedes its hold, yet a script that fails before any traffic never queues on the
+ * barrier (C96 M3 SC-1). Any other approved origin opens a standard `exclusive_prove` hold.
  */
 function quietWindowLeaseOf(
   core: ProveHostCore,
@@ -114,16 +123,11 @@ function quietWindowLeaseOf(
   signal: AbortSignal,
   hold: RoundQuietWindow['hold'],
 ): Promise<string | null> {
-  const window =
-    origin === core.targetOrigin ? core.roundQuietWindows.get(state.session) : undefined
-  if (window?.outcome.kind === 'pending') return acquireLazyQuietWindow(core, state, window, signal)
-  return roundQuiesceHoldOf(
-    core,
-    state,
-    origin,
-    signal,
-    origin === core.targetOrigin ? hold : 'exclusive_prove',
-  )
+  const targetPlane = roundPlaneOriginsOf(core, core.targetOrigin).includes(origin)
+  const window = targetPlane ? core.roundQuietWindows.get(state.session) : undefined
+  if (window?.outcome.kind === 'pending')
+    return acquireLazyQuietWindow(core, state, origin, window, signal)
+  return roundQuiesceHoldOf(core, state, origin, signal, targetPlane ? hold : 'exclusive_prove')
 }
 
 /**
@@ -134,13 +138,14 @@ function quietWindowLeaseOf(
 async function acquireLazyQuietWindow(
   core: ProveHostCore,
   state: Pick<RoundState, 'session' | 'clock' | 'caller'>,
+  origin: string,
   window: RoundQuietWindow,
   signal: AbortSignal,
 ): Promise<string | null> {
   window.outcome = { kind: 'requested' }
   core.onCounter?.('coding_prove.quiesce.lease_at_round_open')
   try {
-    return await roundQuiesceHoldOf(core, state, core.targetOrigin, signal, window.hold)
+    return await roundQuiesceHoldOf(core, state, origin, signal, window.hold)
   } catch (err) {
     const raw = (err as { code?: unknown } | null)?.code
     const code = typeof raw === 'string' ? raw : 'error'
@@ -174,8 +179,13 @@ export function yieldRoundSubspanHold(
   const held = origins?.get(origin)
   // Only the hold this hop was admitted on: a sibling hop of the round that already yielded it re-acquired a new one.
   if (origins === undefined || held === undefined || held.settled !== leaseToken) return false
-  origins.delete(origin)
-  settleRoundLease(core, held.settled)
+  // W0-M2b: the lease key is the plane domain: every granted hold of the domain yields together (never a partial one).
+  for (const o of roundPlaneOriginsOf(core, origin)) {
+    const sibling = origins.get(o)
+    if (sibling?.settled === null || sibling === undefined) continue
+    origins.delete(o)
+    settleRoundLease(core, sibling.settled)
+  }
   core.onCounter?.('coding_prove.quiesce.lease_yielded.throttle')
   return true
 }

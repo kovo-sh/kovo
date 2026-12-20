@@ -177,7 +177,7 @@ export async function settleAggregateCountRound(
       'The host could not record the anonymous control of the read.',
     )
   }
-  const quiesce = roundQuiesceWindowOf(core, state, arms, 'read', 'tenancy')
+  const quiesce = roundQuiesceWindowOf(core, state, arms, 'read', 'tenancy', [])
   if (quiesce.kind === 'single_worker_transcript') {
     const code = 'aggregate_count_fact_log_unbound'
     return rejectedSettlement(

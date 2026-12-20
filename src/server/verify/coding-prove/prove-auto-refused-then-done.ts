@@ -38,9 +38,10 @@ import { roundHostOrder, type HostOrderFields } from './prove-host-order.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import {
+  judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   quiesceWindowReject,
-  roundLeaseWindowOf,
+  roundQuiesceScopeOf,
 } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -413,8 +414,8 @@ export async function autoRefusedThenDoneOfRound(
         const q = proveOriginQuiesceWindow(
           core.evidence,
           state.exchanges,
-          window,
-          roundLeaseWindowOf(core, state.session),
+          judgedQuiesceSpan(window),
+          roundQuiesceScopeOf(core, state.session),
         )
         return q.kind === 'run_window' ? quiesceWindowReject(q, 'write') : 'origin_quiesce_unproven'
       },
