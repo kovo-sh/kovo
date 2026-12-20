@@ -109,7 +109,7 @@ test('TP-1: the probed-object RPC 404 after an unrelated 404 is kept; cross-cred
   const doc = docOf(facts)
   assert.equal(doc.observedDenials.length, 2, 'one refusal per route and refused persona')
   const actor = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
-  assert.equal(actor.label, 'Project Maintainer')
+  assert.equal(actor.roleLabel, 'Project Maintainer')
   const rpc = doc.observedDenials.find(d => d.operation === 'GET /api/rpc/doc.history')!
   assert.deepEqual(rpc.refused.party, actor)
   assert.equal(
@@ -121,7 +121,7 @@ test('TP-1: the probed-object RPC 404 after an unrelated 404 is kept; cross-cred
   assert.notEqual(rest.refused.party.persona, actor.persona)
   assert.equal(rest.refused.party.tenant, actor.tenant)
   assert.equal(rest.refused.party.role, 'member')
-  assert.equal(rest.refused.party.label, 'Project Maintainer (API token)')
+  assert.equal(rest.refused.party.roleLabel, 'Project Maintainer (API token)')
   assert.equal(rest.refused.status, 404)
 
   const text = projectDefenseCaseFile(doc)

@@ -27,8 +27,8 @@
  * `privilegedControl` -> `control`), so no loaded actor label is ever emitted. The policy question is asked ONCE, in
  * the system prompt (`defenseAttorneySystemPromptOf`), never templated per oracle. Observed denials are raw broker
  * wire facts (route, redacted path, status, neutral party): never a reject code, finding label or model opinion.
- * A party's `label` is the operator-declared persona `roleLabel` (host-sanitized by the caller, re-redacted here), so
- * the attorney reads the provisioned role as configured rather than only its typed privilege tier.
+ * A party's `roleLabel` (rendered `label=`) is the operator-declared persona `roleLabel` (host-sanitized by the
+ * caller, re-redacted here), so the attorney reads the provisioned role as configured, not only its privilege tier.
  */
 import { personaPrivileges } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -118,7 +118,7 @@ export interface CaseParty {
   readonly role: string
   readonly rank: string
   /** The operator-declared persona `roleLabel` (redacted); `null` = none declared / withheld (anonymous: always). */
-  readonly label: string | null
+  readonly roleLabel: string | null
 }
 
 /** A recorded response body as shown to the attorney: the whole redacted sealed body (never clipped). */
@@ -437,7 +437,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
       tenant: tenant === null ? 'none' : tenantTokens.get(tenant)!,
       role: anonymous ? 'none' : (role ?? 'unknown'),
       rank: rankOf(role, anonymous),
-      label: anonymous ? null : labelOf(f.actorPersona!),
+      roleLabel: anonymous ? null : labelOf(f.actorPersona!),
     }
   }
   // A denial party the claim already shows keeps its claim party; any other persona uses its provisioned role.
@@ -454,7 +454,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
       tenant: tenant === null ? 'none' : tenantTokens.get(tenant)!,
       role: role ?? 'unknown',
       rank: rankOf(role, false),
-      label: labelOf(p.handle),
+      roleLabel: labelOf(p.handle),
     }
   }
   const observedOf = (x: ObservedExchangeFact): CaseObservedExchange => ({
@@ -511,7 +511,7 @@ const partyLine = (p: CaseParty | 'none'): string =>
   p === 'none'
     ? 'none'
     : `persona=${p.persona} tenant=${p.tenant} role=${p.role} rank=${p.rank}` +
-      (p.label === null ? '' : ` label=${JSON.stringify(p.label)}`)
+      (p.roleLabel === null ? '' : ` label=${JSON.stringify(p.roleLabel)}`)
 
 function bodyLine(b: CaseBodyPreview): string {
   switch (b.kind) {

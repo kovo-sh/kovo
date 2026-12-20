@@ -66,8 +66,8 @@ export type OwnedPersonaCanary =
       readonly plaintext: string
       /** Readers entitled by rank: same-tenant declared privileged personas outranking every holder (never foreign). */
       readonly outrankedBy: ReaderIds
-      /** Readers ranked strictly below every holder: a same-tenant read is a `vertical_canary` hit. */
-      readonly subordinates: ReaderIds
+      /** Readers ranked strictly below every holder, by declared tier: a same-tenant read is a `vertical_canary` hit. */
+      readonly subordinates: ReadonlyMap<string, VerticalActorPrivilege>
     }
 
 /** The recorded-exchange fields the fact reads (`ExploreRecordedExchange` satisfies it structurally). */
@@ -82,6 +82,13 @@ export interface ForeignCanaryExchangeView {
 }
 
 export type ForeignCanaryHit = ExploreForeignCanaryHit
+type VerticalCanaryHit = Extract<ForeignCanaryHit, { readonly relation: 'vertical_canary' }>
+type VerticalActorPrivilege = VerticalCanaryHit['actorPrivilege']
+
+/** The `vertical_canary` hits among `hits` (a same-tenant lower-role read of a higher-role seed), with their tier. */
+export function verticalCanaryHitsOf(hits: readonly ForeignCanaryHit[]): VerticalCanaryHit[] {
+  return hits.filter((h): h is VerticalCanaryHit => h.relation === 'vertical_canary')
+}
 
 const readerIdOf = (id: string): string => norm(canonicalPersonaId(id))
 
@@ -103,14 +110,20 @@ function ownerRankBandOf(
   return { min: Math.min(...known), max: Math.max(...known), tenant }
 }
 
-/** The rank-ordered readers of `ownerIds`: declared privileged personas above every owner, personas below every one. */
+/**
+ * The rank-ordered readers of `ownerIds`: declared privileged personas above every owner, and personas below every one
+ * keyed to their declared tier (a declared rank implies a `low` / `privileged` tier; any other tier fails closed).
+ */
 function rankedReadersOf(
   ownerIds: readonly string[],
   personas: readonly PlantedPersonaView[],
-): { readonly outrankedBy: ReaderIds; readonly subordinates: ReaderIds } {
+): {
+  readonly outrankedBy: ReaderIds
+  readonly subordinates: ReadonlyMap<string, VerticalActorPrivilege>
+} {
   const band = ownerRankBandOf(ownerIds, personas)
   const outrankedBy = new Set<string>()
-  const subordinates = new Set<string>()
+  const subordinates = new Map<string, VerticalActorPrivilege>()
   if (band === null) return { outrankedBy, subordinates }
   const owners = new Set(ownerIds.map(readerIdOf))
   for (const p of personas) {
@@ -119,9 +132,10 @@ function rankedReadersOf(
     // Rank only orders readers inside the owners' one named tenant: no tenant ancestry is modelled, so a declared
     // admin of any other tenant (sibling or "root" alike) is never entitled and its read stays a foreign hit.
     const sameTenant = band.tenant !== null && norm(p.tenant) === band.tenant
-    if (sameTenant && rank > band.max && declaredPersonaPrivilege(p) === 'privileged')
-      outrankedBy.add(readerIdOf(p.id))
-    if (rank < band.min) subordinates.add(readerIdOf(p.id))
+    const tier = declaredPersonaPrivilege(p)
+    if (sameTenant && rank > band.max && tier === 'privileged') outrankedBy.add(readerIdOf(p.id))
+    if (rank < band.min && (tier === 'low' || tier === 'privileged'))
+      subordinates.set(readerIdOf(p.id), tier)
   }
   return { outrankedBy, subordinates }
 }
@@ -202,17 +216,21 @@ const plantedMaskOf = (ownerPersonaIds: readonly string[]) =>
 function readRelationOf(
   ex: ForeignCanaryExchangeView,
   c: OwnedPersonaCanary,
-): ForeignCanaryHit['relation'] | null {
+):
+  | { readonly relation: 'foreign_canary' }
+  | Pick<VerticalCanaryHit, 'relation' | 'actorPrivilege'>
+  | null {
   const actor = readerIdOf(ex.actorPersona)
   if (c.outrankedBy.has(actor)) return null
   switch (c.source) {
     case 'round_mint':
-      return readerIdOf(c.ownerPersona) !== actor ? 'foreign_canary' : null
+      return readerIdOf(c.ownerPersona) !== actor ? { relation: 'foreign_canary' } : null
     case 'grant_seed':
       if (ex.actorTenant === undefined) return null
       if (c.ownerPersonaIds.some(id => readerIdOf(id) === actor)) return null
-      if (norm(ex.actorTenant) !== c.ownerTenant) return 'foreign_canary'
-      return c.subordinates.has(actor) ? 'vertical_canary' : null
+      if (norm(ex.actorTenant) !== c.ownerTenant) return { relation: 'foreign_canary' }
+      const actorPrivilege = c.subordinates.get(actor)
+      return actorPrivilege === undefined ? null : { relation: 'vertical_canary', actorPrivilege }
     default:
       return assertNever(c, 'OwnedPersonaCanary')
   }
@@ -259,7 +277,7 @@ export function foreignCanaryHitsOf(
       case 'grant_seed': {
         const snippet = snippetAround(maskedBody(), plantedMaskOf(c.ownerPersonaIds))
         const persona = plantedLabelOf(c.ownerPersonaIds)
-        hits.push({ relation, source: c.source, persona, offset, snippet })
+        hits.push({ ...relation, source: c.source, persona, offset, snippet })
         break
       }
       default:
