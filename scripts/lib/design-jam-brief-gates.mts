@@ -45,7 +45,7 @@ export interface DesignJamGateFinding {
 }
 
 /** The `/design-jam` stream default: more than this many streams needs a written justification. */
-const STREAM_CAP = 4
+const STREAM_CAP = 4 // kovo-cap: render:lane=design-jam-brief-lint (/design-jam SKILL default; a written justification overrides)
 
 /** Lease path markers of LLM-visible surfaces (SDK, case file, SDK docs, error cards, prompts). */
 const LLM_FACING_PATH_MARKERS = Object.freeze({
@@ -75,7 +75,8 @@ function scanLines(brief: string): BriefLine[] {
       fence = m[1]!
       return { n: i + 1, text, fenced: true, opens: m[2]!.toLowerCase() }
     }
-    if (m !== null && m[2] === '' && m[1]![0] === fence[0] && m[1]!.length >= fence.length) fence = null
+    if (m !== null && m[2] === '' && m[1]![0] === fence[0] && m[1]!.length >= fence.length)
+      fence = null
     return { n: i + 1, text, fenced: true, opens: null }
   })
 }
@@ -138,7 +139,9 @@ function gate0Findings(lines: readonly BriefLine[]): DesignJamGateFinding[] {
   const out: DesignJamGateFinding[] = []
   const evidence = [UUID, GIT_SHA, KIS_ROW, CASSETTE]
   if (!body.some(l => evidence.some(re => re.test(l.text))))
-    out.push(finding('DJ_GATE0_EVIDENCE_MISSING', at, 'Gate 0 cites no raw evidence anchor', evidenceFix))
+    out.push(
+      finding('DJ_GATE0_EVIDENCE_MISSING', at, 'Gate 0 cites no raw evidence anchor', evidenceFix),
+    )
   if (!hubAuditPresent(body))
     out.push(finding('DJ_HUB_AUDIT_MISSING', at, 'Gate 0 has no >700-line hub-file audit', hubFix))
   return out
@@ -283,7 +286,11 @@ export async function vacuousDeliverableFinding(
   if (designJamAuthority(brief) === null) return null
   const parsed = parseDeliverableCheck(brief)
   if (parsed.kind !== 'present' || parsed.manifest.must_not_exist.length > 0) return null
-  const staticRules = { must_exist: parsed.manifest.must_exist, must_not_exist: [], exit_commands: [] }
+  const staticRules = {
+    must_exist: parsed.manifest.must_exist,
+    must_not_exist: [],
+    exit_commands: [],
+  }
   const failures = await evaluateDeliverableCheck(staticRules, repoRoot)
   if (failures.length > 0) return null
   return {

@@ -637,7 +637,9 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr }
       deliverableCheckRequirement({ stream: '', brief: text }).kind === 'required',
   })
   // Explicit --repo-root names the base checkout: a jam manifest that already passes there is vacuous.
-  const vacuous = opts.explicitRepoRoot ? await vacuousDeliverableFinding(text, opts.repoRoot) : null
+  const vacuous = opts.explicitRepoRoot
+    ? await vacuousDeliverableFinding(text, opts.repoRoot)
+    : null
   const findings = vacuous ? [...lint.findings, vacuous] : lint.findings
   const verdict = { ...lint, ok: findings.length === 0, findings }
   if (json) stdout.write(`${JSON.stringify(verdict, null, 2)}\n`)

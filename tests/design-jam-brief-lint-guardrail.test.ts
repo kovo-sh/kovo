@@ -11,7 +11,17 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { lintDispatchJobs, lintWorkerBrief } from '../scripts/check-worker-brief.mjs'
+
+type Finding = { id: string }
+const { lintDispatchJobs, lintWorkerBrief } = (await import(
+  new URL('../scripts/check-worker-brief.mjs', import.meta.url).href
+)) as {
+  lintWorkerBrief(text: string): { ok: boolean; findings: Finding[] }
+  lintDispatchJobs(
+    jobs: Array<{ stream: string; promptFile: string }>,
+    o: { allowAll: boolean; readFile: (p: string) => string },
+  ): { ok: boolean; jobs: Array<{ status: string }> }
+}
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const dirs: string[] = []
