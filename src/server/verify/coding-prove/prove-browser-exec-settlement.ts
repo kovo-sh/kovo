@@ -691,7 +691,7 @@ function sweptRecordOf(
 }
 
 /** Sweep the round's read templates after its planting write; `null` = no write, no sweep, or nothing rendered. */
-async function sweptNavigationsOf(
+export async function sweptNavigationsOf(
   state: RoundState,
   sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }>,
 ): Promise<JudgedNavigations | null> {

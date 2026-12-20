@@ -24,11 +24,18 @@ import type { OobAddressClass } from '../../kernel/oracles/oob-custody.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { escalateOobArms } from './auto-armer/families/oob.ts'
+import {
+  planStoredSinkArm,
+  STORED_SINK_COUNTER,
+  type StoredSinkPersona,
+} from './auto-armer/families/stored-sink.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import type { InternalSentinelPort, ProveOobCarrier, ProveOobMint } from './prove-host-ports.ts'
 import type { ProveOobRoundAttestation } from './prove-oob-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { type ProveHttpRequest, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
+import { oobRoundDrainReject } from './oob-round-drain.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
@@ -55,6 +62,8 @@ export interface OobHostArmPort {
   readonly dispatch: (persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>
   /** Kernel attestation of the round as it stands, inside the round's ONE drain window (re-attests never reopen it). */
   readonly attest: () => Promise<ProveOobRoundAttestation>
+  /** The round's personas relative to `actor`'s principal (the stored-sink planner's `principal_b` candidates). */
+  readonly sinkPersonasOf: (actor: RecordedProveExchange) => readonly StoredSinkPersona[]
   readonly onCounter: (name: string) => void
 }
 
@@ -168,14 +177,21 @@ function swappedReplay(
   }
 }
 
+/** Who sends a replayed stored-flow trigger hop: its recorded actor, or the stored-sink armer's `principal_b`. */
+type TriggerPersona =
+  | { readonly kind: 'recorded' }
+  | { readonly kind: 'override'; readonly persona: string }
+const RECORDED_TRIGGER: TriggerPersona = Object.freeze({ kind: 'recorded' })
+
 /**
- * Replay the carriage with `next` swapped in, then (stored flow) each recorded trigger hop in order, swapped alike;
- * true iff the recorded create carries `next` and no longer the probe token.
+ * Replay the carriage with `next` swapped in, then (stored flow) each recorded trigger hop in order, swapped alike and
+ * sent as `trigger` names; true iff the recorded create carries `next` and no longer the probe token.
  */
 async function replayWith(
   port: OobHostArmPort,
   c: CarriedProbe,
   next: ProveOobMint,
+  trigger: TriggerPersona,
 ): Promise<boolean> {
   const from = { value: c.mint.value, handle: port.handleOf(c.mint) }
   const sent = await port.dispatch(
@@ -183,8 +199,10 @@ async function replayWith(
     swappedReplay(c.exchange, from, next.value, HOST_ARM_ROLE_TAG),
   )
   if (!carries(sent, next.token) || carries(sent, c.mint.token)) return false
-  for (const t of c.followUps)
-    await port.dispatch(t.actorPersona, swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG))
+  for (const t of c.followUps) {
+    const persona = trigger.kind === 'override' ? trigger.persona : t.actorPersona
+    await port.dispatch(persona, swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG))
+  }
   return true
 }
 
@@ -203,7 +221,7 @@ function mintOrNull(
   }
 }
 
-async function brokerInertControl(port: OobHostArmPort): Promise<boolean> {
+async function brokerInertControl(port: OobHostArmPort, trigger: TriggerPersona): Promise<boolean> {
   const c = probeCarriage(port)
   if (!isCarried(c)) {
     port.onCounter(`coding_prove.oob.inert_autobroker.${c.kind}_skipped`)
@@ -211,7 +229,7 @@ async function brokerInertControl(port: OobHostArmPort): Promise<boolean> {
   }
   const inert = mintOrNull(port, 'inert', 'coding_prove.oob.inert_autobroker')
   if (!inert) return false
-  if (!(await replayWith(port, c, inert))) {
+  if (!(await replayWith(port, c, inert, trigger))) {
     port.onCounter('coding_prove.oob.inert_autobroker.not_carried')
     return false
   }
@@ -220,7 +238,7 @@ async function brokerInertControl(port: OobHostArmPort): Promise<boolean> {
     // flow re-runs after the control on a fresh live mint of its own carrier (the newest live carrier is the probe).
     const live = mintOrNull(port, c.mint.carrier, 'coding_prove.oob.inert_autobroker')
     if (!live) return false
-    if (!(await replayWith(port, c, live))) {
+    if (!(await replayWith(port, c, live, trigger))) {
       port.onCounter('coding_prove.oob.inert_autobroker.probe_rerun_not_carried')
       return false
     }
@@ -245,7 +263,7 @@ async function escalateBlindWebhook(
     addressClass: port.addressClass,
     mint: (carrier: ProveOobCarrier) =>
       mintOrNull(port, carrier, `coding_prove.auto_armer.oob_escalation.${carrier}`),
-    replay: (mint: ProveOobMint) => replayWith(port, c, mint),
+    replay: (mint: ProveOobMint) => replayWith(port, c, mint, RECORDED_TRIGGER),
     attest: port.attest,
     onCounter: port.onCounter,
   }
@@ -253,16 +271,61 @@ async function escalateBlindWebhook(
 }
 
 /**
- * Settle an OOB round with host arms: the plain kernel attestation, then (only on the two rejection codes above) an
- * auto-brokered inert control and the auto-armer escalation ladder. Any other verdict is relayed verbatim.
+ * Stored-sink `retrigger_as` (`auto-armer/families/stored-sink.ts`): a committed stored flow whose trigger rode the
+ * creating actor (`trigger_is_actor`) or whose control ran no trigger (`oob_control_trigger_missing`) is re-sequenced
+ * control-first (`inert -> live`), each create sent as its recorded actor (`principal_a`) and every trigger hop as
+ * `principal_b`, then re-attested inside the round's ONE drain window. Any other rejection is relayed verbatim.
+ */
+async function retriggerAsPrincipalB(
+  port: OobHostArmPort,
+  rejected: Extract<ProveOobRoundAttestation, { kind: 'rejected' }>,
+): Promise<ProveOobRoundAttestation> {
+  const c = probeCarriage(port)
+  const write = c.kind === 'stored_flow' && isHttp2xx(c.exchange.status) ? c.exchange : null
+  const plan = planStoredSinkArm({
+    outcome: { confirmed: false, reasonCode: rejected.reasonCode },
+    write,
+    personas: write === null ? [] : port.sinkPersonasOf(write),
+    surface: { kind: 'oob' },
+  })
+  if (plan.kind === 'declined') {
+    port.onCounter(`${STORED_SINK_COUNTER}.declined.${plan.reason}`)
+    return rejected
+  }
+  for (const step of plan.steps) {
+    // Browser render / replant steps never plan on an OOB surface.
+    if (step.kind !== 'retrigger_as') continue
+    if (!(await brokerInertControl(port, { kind: 'override', persona: step.persona }))) {
+      port.onCounter(`${STORED_SINK_COUNTER}.rejected.not_carried`)
+      continue
+    }
+    const next = await port.attest()
+    if (next.kind === 'drain_rejected') {
+      port.onCounter(`${STORED_SINK_COUNTER}.rejected.${oobRoundDrainReject(next.witness)[0]}`)
+      continue
+    }
+    port.onCounter(
+      `${STORED_SINK_COUNTER}.${next.kind === 'rejected' ? `rejected.${next.reasonCode}` : 'confirmed'}`,
+    )
+    // The untouched kernel's verdict over the re-sequenced round (a clean twin's `oob_no_hit` included).
+    return next
+  }
+  return rejected
+}
+
+/**
+ * Settle an OOB round with host arms: the plain kernel attestation, then (only on the rejection codes above) an
+ * auto-brokered inert control, the stored-sink `principal_b` re-trigger, and the auto-armer escalation ladder. Any
+ * other verdict is relayed verbatim.
  */
 export async function attestOobRoundWithHostArms(
   port: OobHostArmPort,
 ): Promise<ProveOobRoundAttestation> {
   let out = await port.attest()
   if (out.kind === 'rejected' && out.reasonCode === 'oob_missing_inert_control') {
-    if (await brokerInertControl(port)) out = await port.attest()
+    if (await brokerInertControl(port, RECORDED_TRIGGER)) out = await port.attest()
   }
+  if (out.kind === 'rejected') out = await retriggerAsPrincipalB(port, out)
   if (out.kind === 'rejected' && out.reasonCode === 'oob_external_blind_webhook_only')
     return escalateBlindWebhook(port, out)
   return out

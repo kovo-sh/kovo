@@ -19,10 +19,17 @@ import {
   openOobDrainWindow,
 } from './prove-oob-custody.ts'
 import { attestOobRoundWithHostArms, type OobHostArmPort } from './prove-oob-escalation.ts'
+import { storedSinkPersonasOf } from './auto-armer/families/stored-sink.ts'
+import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import { oobRoundDrainReject } from './oob-round-drain.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
-import { kernelVulnClassOf, nonAuthzKernelTap, type ProveHostCore } from './prove-host-core.ts'
+import {
+  credentialFingerprintOf,
+  kernelVulnClassOf,
+  nonAuthzKernelTap,
+  type ProveHostCore,
+} from './prove-host-core.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
@@ -76,6 +83,8 @@ function oobHostArmPort(
         causalCore: core,
         onCounter: core.onCounter,
       }),
+    sinkPersonasOf: actor =>
+      storedSinkPersonasOf(roundPersonasOf(core, state), actor, p => credentialFingerprintOf(core, p)),
     onCounter: name => core.onCounter?.(name),
   }
 }

@@ -677,3 +677,10 @@ function writeTargetMismatchRepair(
     'query / body'
   )
 }
+
+/** `<collection>` of a query-less REST item path `<collection>/<item>`, or null (root / single-segment / query). */
+export function parentCollectionOf(pathAndQuery: string): string | null {
+  if (/[?#]/.test(pathAndQuery)) return null
+  const segs = pathAndQuery.replace(/\/+$/, '').split('/')
+  return segs.length > 2 && segs.at(-1) !== '' ? segs.slice(0, -1).join('/') : null
+}
