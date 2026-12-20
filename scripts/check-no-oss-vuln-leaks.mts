@@ -1,7 +1,7 @@
 /**
  * No-OSS-vuln-leak guard (public-repo hygiene, permanent, fail closed, <2s). The public repo must never carry the
  * private planning ledger, real-app vulnerability disclosure ids, or the names of audited OSS benchmark targets.
- * Scans every tracked path + working-tree content (minus public signature templates, PSL data, and lockfiles) and the
+ * Scans every tracked path + working-tree content (minus PSL data and lockfiles) and the
  * commit messages of `merge-base(--base, HEAD)..HEAD` plus `HEAD` itself for:
  *
  *   1. `plans` — any tracked or untracked (unignored) path under top-level `plans/`.
@@ -123,8 +123,6 @@ type Hit = {
 }
 
 const EXEMPT_PATH = [
-  /^src\/templates\/compiled\//,
-  /^src\/templates\/(?:loader|tech-tags)\.ts$/,
   /(?:^|\/)public-suffix-list\.ts$/,
   /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|uv\.lock|poetry\.lock)$/,
   /(?:^|\/)(?:Gemfile\.lock|composer\.lock|Cargo\.lock|go\.sum|mix\.lock|Pipfile\.lock)$/,

@@ -36,7 +36,6 @@ import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
 import { MOUNTS } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { loadSafeTemplates, parseSafeTemplateYaml, TemplateValidationError } from '../src/templates/loader.ts'
 import { determineExitCode, loadPersonaFile, parseCliArgs } from '../scripts/cli.ts'
 import { HARDENED_NODE_FLAGS } from './app.ts'
 import { createSuiteBLab, LAB_PERSONA_A_TOKEN } from './v3-fullstack-lab/lab-server.ts'
@@ -538,44 +537,6 @@ function makeLabGrant(origin: string, overrides: Partial<Grant> = {}): Grant {
     ...overrides,
   }
 }
-
-test('B1 safe templates: shipped pack loads cleanly and unsafe templates fail validation', () => {
-  // All shipped YAML templates load cleanly with zero validation errors
-  const loaded = loadSafeTemplates({ refresh: true })
-  assert.equal(loaded.errors.length, 0, `Template errors: ${JSON.stringify(loaded.errors)}`)
-  assert.ok(loaded.templates.length >= 25, `Expected >=25 templates, got ${loaded.templates.length}`)
-
-  // Unsafe templates are rejected at parse/load time (mutating without Tier 3, internal IP, third-party OAST, missing control/spaExclusion)
-  assert.throws(() => parseSafeTemplateYaml([
-    'id: bad-mutating-template',
-    'name: Mutating without Tier 3',
-    'severity: high',
-    'description: Should fail because POST requires requiresTier3',
-    'tech: [generic]',
-    'spaExclusion: true',
-    'request:',
-    '  method: POST',
-    '  path: /api/test',
-    'matchers:',
-    '  - type: word',
-    '    words: [ok]',
-  ].join('\n')), TemplateValidationError)
-
-  assert.throws(() => parseSafeTemplateYaml([
-    'id: bad-oast-template',
-    'name: Third-party callback template',
-    'severity: high',
-    'description: Should fail because third-party callback domains are forbidden',
-    'tech: [generic]',
-    'spaExclusion: true',
-    'request:',
-    '  method: GET',
-    '  path: /api/check?u=https://x.interact.sh/abc',
-    'matchers:',
-    '  - type: word',
-    '    words: [ok]',
-  ].join('\n')), TemplateValidationError)
-})
 
 test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-2, HITL-gated at Tier 3, size/filter checked', async t => {
   const lab = await createSuiteBLab()
