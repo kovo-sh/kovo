@@ -66,7 +66,8 @@ import { KEEP_WITHOUT_ROLES, opaqueDeny } from './policy-unit-verbs.ts'
 import { phpPrincipalGuards, pyUnprovenInlineIf } from './policy-ir-guard-sites.ts' // PHP principal guards, Python inline arms
 import { gateDefinitions, isMutation, scopeOf, verbOf } from './policy-unit-verbs.ts' // structural verbs / scopes
 import * as unitVerbs from './policy-unit-verbs.ts' // `_RE` marker / deny grammar, read through the module namespace
-import { flagRoles, phpPredicateRoles, PRIVILEGED_ROLES, privRoles, rankRoles, ROLE_LADDER, ROLE_RANK, roleOf } from './policy-role-vocabulary.ts'
+import { flagRoles, phpPredicateRoles, PRIVILEGED_ROLES, privRoles, rankRoles, roleOf } from './policy-role-vocabulary.ts'
+import * as roleVocab from './policy-role-vocabulary.ts' // canonical ladder, read through the module namespace
 import { rolesInArgs, rolesInName } from './policy-role-vocabulary.ts'
 export { privRoles, rankRoles, ROLE_LADDER, ROLE_RANK } from './policy-role-vocabulary.ts'
 import * as boolOps from './policy-bool-operands.ts' // statement boolean operands
@@ -523,7 +524,8 @@ function extractPolicyModelWith(input: PolicyModelInput, source: PolicySyntaxSou
     })
   }
   return {
-    rules, roleHierarchy: rankRoles(rules.map(r => r.role).filter(r => ROLE_RANK.includes(r))), resourcePolicies, missingGuardLeads, rolePremises,
+    rules, roleHierarchy: rankRoles(rules.map(r => r.role).filter(r => roleVocab.ROLE_RANK.includes(r))), resourcePolicies,
+    missingGuardLeads, rolePremises,
     guardLevelLeads, truncated, filesScanned: index.files.length, unguardedOperations, syntaxCoverage: syntax.coverage(),
   }
 }
