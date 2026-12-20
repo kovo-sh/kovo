@@ -233,7 +233,7 @@ function deleteSeedPairLine(cs: readonly ProveCanaryMint[], xs: readonly Recorde
       `victimSetup ${reads.map(e => stepOf(xs, e)).join(', ')} is a read, never a seed`
   return why
     ? "Delete mode: seed the owner's entity with kovo.mint('victimCanary') in an owner 2xx write setup, or skip " +
-        "the canary: the owner reads the entity (kovo.bind({ beforeRead: res })), the other tenant DELETEs it (the " +
+        'the canary: the owner reads the entity (kovo.bind({ beforeRead: res })), the other tenant DELETEs it (the ' +
         'kovo.diff probe arm), the owner reads it back (kovo.bind({ afterRead: res })) for the collection_removal ' +
         `claim, or the host DB row-diff bracket judges the probe; ${why}.\n`
     : ''

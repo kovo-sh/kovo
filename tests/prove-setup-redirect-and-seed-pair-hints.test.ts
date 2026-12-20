@@ -164,7 +164,10 @@ describe('b) delete without a victimCanary names the missing seed-pair half; wri
     const del = missingOwnerCanaryDiagnostic(mutationOnly, [ex({})], 'delete')
     assert.equal(del.reasonCode, 'missing_host_victim_canary')
     assert.match(del.hint, PAIR_LINE)
-    assert.match(del.hint, /; mutationCanary was minted without victimCanary \(a bodiless DELETE needs no mutationCanary\)\.\n/)
+    assert.match(
+      del.hint,
+      /; mutationCanary was minted without victimCanary \(a bodiless DELETE needs no mutationCanary\)\.\n/,
+    )
     const write = missingOwnerCanaryDiagnostic(mutationOnly, [ex({})], 'write')
     assert.equal(write.reasonCode, 'missing_host_victim_canary')
     assert.doesNotMatch(write.hint, /requires BOTH|kovo\.mint\('victimCanary'\)/)

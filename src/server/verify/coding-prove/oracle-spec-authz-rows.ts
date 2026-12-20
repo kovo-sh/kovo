@@ -74,7 +74,15 @@ export const STEP_UP_IN_SESSION_ARMS = [
   'afterRead',
 ] as const
 export const STEP_UP_SESSION_ELEVATION_CONTRACT = {
-  arms: ['enrollmentWitness', 'wrongFactor', 'wrongFactorReadback', 'unauthControl', 'beforeRead', 'probe', 'afterRead'],
+  arms: [
+    'enrollmentWitness',
+    'wrongFactor',
+    'wrongFactorReadback',
+    'unauthControl',
+    'beforeRead',
+    'probe',
+    'afterRead',
+  ],
   loginRoles: ['enrollmentWitness', 'wrongFactorReadback'],
   identityParam: 'identityPath',
   jarTransition: ['beforeRead', 'probe', 'afterRead'],

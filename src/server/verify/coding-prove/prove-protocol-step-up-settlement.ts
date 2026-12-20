@@ -416,7 +416,9 @@ function shapeSessionElevation(
     }
   }
   if (!enroll || !wrong || !wrongRb || !unauth || !before || !probe || !after)
-    throw new TypeError('session_elevation: a receipt resolved unbound after every arm was found bound')
+    throw new TypeError(
+      'session_elevation: a receipt resolved unbound after every arm was found bound',
+    )
   const sealed = sealAuthJarTransition(core, state, { before, probe, after })
   if (sealed.kind === 'unattested') {
     return {

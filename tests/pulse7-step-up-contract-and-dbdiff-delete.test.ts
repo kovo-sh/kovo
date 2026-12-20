@@ -94,11 +94,16 @@ const stepUpCore = (exchanges: readonly RecordedProveExchange[], unsealed = ''):
         },
       },
     },
-    personaMap: new Map([['alice', { id: 'alice', authenticated: true, tenant: 't-a', role: null }]]),
+    personaMap: new Map([
+      ['alice', { id: 'alice', authenticated: true, tenant: 't-a', role: null }],
+    ]),
     attestedCredentials: new Map(),
   }) as unknown as ProveHostCore
 
-const stepUpState = (exchanges: readonly RecordedProveExchange[], params: Record<string, unknown>) =>
+const stepUpState = (
+  exchanges: readonly RecordedProveExchange[],
+  params: Record<string, unknown>,
+) =>
   ({
     ...newRoundExecLedgers(),
     round: 1,
@@ -121,9 +126,16 @@ const ELEVATION: readonly Step[] = [
 
 function shapeElevation(steps: readonly Step[], params: Record<string, unknown>) {
   const exchanges = recorded(steps)
-  const state = stepUpState(exchanges, { effect: 'session_elevation', statePath: '/active', ...params })
+  const state = stepUpState(exchanges, {
+    effect: 'session_elevation',
+    statePath: '/active',
+    ...params,
+  })
   const out = stepUpVariant.shape(stepUpCore(exchanges), state)
-  assert.ok(out !== null && 'gap' in out, `a named gap, never a kernel request: ${JSON.stringify(out)}`)
+  assert.ok(
+    out !== null && 'gap' in out,
+    `a named gap, never a kernel request: ${JSON.stringify(out)}`,
+  )
   return { out, exchanges, state }
 }
 
@@ -133,7 +145,8 @@ describe('PULSE7 step_up_bypass: single-source contract and exact missing-arm di
       [...contractOf('step_up_bypass').requiredRoles].sort(),
       [...STEP_UP_IN_SESSION_ARMS].sort(),
     )
-    for (const role of STEP_UP_SESSION_ELEVATION_CONTRACT.arms) assert.ok(STEP_UP_ROLES.includes(role), role)
+    for (const role of STEP_UP_SESSION_ELEVATION_CONTRACT.arms)
+      assert.ok(STEP_UP_ROLES.includes(role), role)
   })
 
   it('missing wrongFactorReadback and identityPath: both named, typed role_arm_missing', () => {
@@ -156,7 +169,11 @@ describe('PULSE7 step_up_bypass: single-source contract and exact missing-arm di
     )
     assert.deepEqual(out.subGap, { gap: 'role_arm_missing', role: 'enrollmentWitness' })
     assert.match(out.gap, /missing arm\(s\) enrollmentWitness, wrongFactorReadback \(/)
-    assert.doesNotMatch(out.gap, /params\.identityPath/, 'a bound identityPath is never reported missing')
+    assert.doesNotMatch(
+      out.gap,
+      /params\.identityPath/,
+      'a bound identityPath is never reported missing',
+    )
   })
 
   it('all 7 arms but no kovo.jar() transition and no identityPath: names both, typed param_missing', () => {
@@ -208,7 +225,14 @@ describe('PULSE7 step_up_bypass: single-source contract and exact missing-arm di
 
 const ITEM = '/api/records/5e0b7c21-d9a4-4b6e-8c3f-1a2b3c4d5e6f'
 const DELETE_ROUND: readonly Step[] = [
-  { role: 'victimSetup', who: 'owner', method: 'POST', path: '/api/records', status: 201, usedHandles: ['h-mut'] },
+  {
+    role: 'victimSetup',
+    who: 'owner',
+    method: 'POST',
+    path: '/api/records',
+    status: 201,
+    usedHandles: ['h-mut'],
+  },
   { role: 'anon', who: 'anonymous', method: 'DELETE', path: ITEM, status: 401 },
   { role: 'probe', who: 'attacker', method: 'DELETE', path: ITEM, status: 200 },
 ]
@@ -224,11 +248,22 @@ async function settleDelete(opts: {
   )
   const exchanges = recorded(steps)
   const canaries: ProveCanaryMint[] = [
-    { handle: 'h-mut', kind: 'mutationCanary', plaintext: 'kovo_tc_0f4a9c2e7b1d6a3f8e5c0b9d2a7f4e16' },
+    {
+      handle: 'h-mut',
+      kind: 'mutationCanary',
+      plaintext: 'kovo_tc_0f4a9c2e7b1d6a3f8e5c0b9d2a7f4e16',
+    },
   ]
-  const state = { ...newRoundExecLedgers(), exchanges, canaries, mints: new Map() } as unknown as RoundState
+  const state = {
+    ...newRoundExecLedgers(),
+    exchanges,
+    canaries,
+    mints: new Map(),
+  } as unknown as RoundState
   if (opts.bracket) {
-    const span = (startOrder: number, endOrder: number) => ({ fact: { span: { startOrder, endOrder } } })
+    const span = (startOrder: number, endOrder: number) => ({
+      fact: { span: { startOrder, endOrder } },
+    })
     state.dbRowSnapshots.scope = {} as never
     state.dbRowSnapshots.snapshots.push(
       { phase: 's0PreControl', ...span(1, 2) } as never,
@@ -259,7 +294,10 @@ describe('PULSE7 bracketed DELETE: an unused mutationCanary never pre-empts dbRo
     assert.ok(settled.kind === 'settled')
     assert.equal(settled.result.confirmed, false)
     assert.equal(settled.result.reasonCode, 'causal_write_unarmed')
-    assert.ok(counters.includes('coding_prove.causal_write.unarmed.db_bracket_probe_unbracketed'), String(counters))
+    assert.ok(
+      counters.includes('coding_prove.causal_write.unarmed.db_bracket_probe_unbracketed'),
+      String(counters),
+    )
     assert.equal(evaluated.length, 0, 'an unbracketed probe never reaches a kernel credit')
   })
 
@@ -269,7 +307,11 @@ describe('PULSE7 bracketed DELETE: an unused mutationCanary never pre-empts dbRo
   })
 
   it('a delete probe that carried the mutationCanary keeps the canary-write lane', async () => {
-    const { settled } = await settleDelete({ mode: 'delete', bracket: true, probeCarriesMint: true })
+    const { settled } = await settleDelete({
+      mode: 'delete',
+      bracket: true,
+      probeCarriesMint: true,
+    })
     assert.equal(settled.kind, 'not_applicable')
   })
 
@@ -281,7 +323,9 @@ describe('PULSE7 bracketed DELETE: an unused mutationCanary never pre-empts dbRo
 
 describe('PULSE7 deleteSeedPairLine: a bodiless DELETE is never asked for a mutationCanary', () => {
   it('a mutation-only mint is directed to the canary-less collection_removal / DB row-diff claim', () => {
-    const mints: ProveCanaryMint[] = [{ handle: 'h-mut', kind: 'mutationCanary', plaintext: 'kovo_tc_x' }]
+    const mints: ProveCanaryMint[] = [
+      { handle: 'h-mut', kind: 'mutationCanary', plaintext: 'kovo_tc_x' },
+    ]
     const out = missingOwnerCanaryDiagnostic(mints, recorded(DELETE_ROUND), 'delete')
     assert.doesNotMatch(out.hint, /requires BOTH|\(sent in the probe\)/)
     assert.match(out.hint, /collection_removal/)
