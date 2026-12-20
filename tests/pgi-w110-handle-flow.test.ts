@@ -328,6 +328,43 @@ describe('P0 fix-forward parity pin r305-pgi-p0fv-handle-flow-key-only-code-5693
   })
 })
 
+describe('R3-05 review pin r305-pgi-w110-handle-flow-nested-key-body-code-fp on the cone', () => {
+  it('a short code served only as a nested issuer key and redeemed in a JSON body vetoes; the twin clears', () => {
+    const { pin, ex, opts } = corpusPin('r305-pgi-w110-handle-flow-nested-key-body-code-fp')
+    assert.ok(pin.covers.files.includes('src/server/kernel/causal/handle-flow.ts'))
+    const sent = (pin.exchanges.find(e => e.id === 'carrier') as { requestJson?: { code: string } })
+      .requestJson!
+    const run = (settingsBody: string) => [
+      victim('anchor', 1, {
+        method: 'POST',
+        pathAndQuery: ex('setup').pathAndQuery,
+        status: 201,
+        requestHeaders: JSON_HEADERS,
+        requestBody: '{}',
+        responseBody: ex('setup').body,
+      }),
+      victim('settings', 2, {
+        pathAndQuery: ex('settings').pathAndQuery,
+        responseBody: settingsBody,
+      }),
+      prober('carrier', 3, {
+        method: ex('carrier').method,
+        pathAndQuery: ex('carrier').pathAndQuery,
+        requestHeaders: JSON_HEADERS,
+        requestBody: JSON.stringify(sent),
+        responseBody: ex('carrier').body,
+      }),
+      prober('probe', 4, { pathAndQuery: ex('prb').pathAndQuery, responseBody: ex('prb').body }),
+    ]
+    assert.ok(ex('settings').body.includes(`"${sent.code}":`))
+    assert.equal(
+      cited(flow(run(ex('settings').body), opts)),
+      `settings>carrier:request_body:json:/code:${sent.code}`,
+    )
+    assert.equal(kind(flow(run('{"prefs":{"theme":"dark"}}'), opts)), 'clear')
+  })
+})
+
 describe('W1.10 R3-05 parity pin r305-pgi-w110-handle-flow-fp on the cone', () => {
   it('a non-date Expires token the prober redeemed vetoes; the Date stamp alone issues nothing', () => {
     const { pin, ex, run: runWith, opts } = corpusPin('r305-pgi-w110-handle-flow-fp')
