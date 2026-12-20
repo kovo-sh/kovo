@@ -25,7 +25,13 @@ export function readTurnUsage(
   const r = u as Record<string, unknown>
   const model = r['model']
   if (typeof model !== 'string') return undefined
-  const nums = ['durationMs', 'inputTokens', 'cachedInputTokens', 'outputTokens', 'costUsd'] as const
+  const nums = [
+    'durationMs',
+    'inputTokens',
+    'cachedInputTokens',
+    'outputTokens',
+    'costUsd',
+  ] as const
   if (!nums.every(k => isFiniteNonNegative(r[k]))) return undefined
   return {
     model,
