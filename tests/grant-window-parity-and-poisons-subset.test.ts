@@ -175,7 +175,9 @@ describe('c111 W2-A: veto(poisons) ⊆ veto(evaluateGrantWindow)', () => {
   runCorpusSubsetPart(PART)
 
   test('the part files partition the corpus pins exactly (every pin, every pair, once)', () => {
-    const slices = Array.from({ length: PART.of }, (_, index) => partItems(PINS, { index, of: PART.of }))
+    const slices = Array.from({ length: PART.of }, (_, index) =>
+      partItems(PINS, { index, of: PART.of }),
+    )
     const seen = slices.flat()
     assert.equal(seen.length, PINS.length, 'part slices cover every pin exactly once')
     assert.equal(new Set(seen).size, PINS.length, 'part slices are disjoint')
