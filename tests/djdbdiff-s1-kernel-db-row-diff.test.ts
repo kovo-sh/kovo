@@ -1877,6 +1877,67 @@ describe('DJ-DBDIFF S8d: citing a served safe-method exchange as a control never
   })
 })
 
+describe('DJ-DBDIFF P0 fix-forward (p0-9ffa719bd6 / p0-ddcbfa2e6f): citation never relaxes a run veto', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED }, planted: true } as const
+  const FOURTH: Who = { persona: 'fourth', tenant: 'tenant-d' }
+  /** `extra` lands after the third-tenant peer denial (`ctrl`) and before `s1`, cited beside the denials or not. */
+  const afterCtrl = (extra: Raw, cite: boolean): Scenario => ({
+    ...flipped,
+    controls: cite ? ['anon', 'outsider', 'extra'] : ['anon', 'outsider'],
+    timeline: p => {
+      const t = DEFAULT_TIMELINE(p)
+      const s1 = t.findIndex(e => e.kind === 'snap' && e.tag === 's1')
+      return [...t.slice(0, s1), ex('extra', extra), ...t.slice(s1)]
+    },
+  })
+  const verdicts = (extra: Raw) => ({
+    uncited: settle(afterCtrl(extra, false)),
+    cited: settle(afterCtrl(extra, true)),
+  })
+
+  test('p0-9ffa719bd6: a served fourth-party GET naming the row rejects identically cited or uncited', () => {
+    for (const who of [FOURTH, null]) {
+      const { uncited, cited } = verdicts(wire(who, 'GET', TARGET, 200))
+      assert.equal(miss(uncited).reason, 'db_row_diff_foreign_prior_write', String(who?.persona))
+      assert.equal(miss(cited).reason, 'db_row_diff_foreign_prior_write', String(who?.persona))
+    }
+  })
+
+  test('p0-ddcbfa2e6f: an owner safe-method GET naming the row between ctrl and the probe never confirms', () => {
+    const { uncited, cited } = verdicts(wire(OWNER, 'GET', TARGET, 200))
+    assert.equal(miss(uncited).reason, 'db_row_diff_victim_wire_write')
+    assert.equal(miss(cited).reason, 'db_row_diff_victim_wire_write')
+    // Other safe methods (a JSON-bodied HEAD fails the seal first) never confirm either, cited or not.
+    for (const method of ['HEAD', 'OPTIONS']) {
+      const v = verdicts(wire(OWNER, method, TARGET, 200))
+      assert.equal(v.uncited.confirmed || v.cited.confirmed, false, method)
+    }
+  })
+
+  test('clean twin: citing a served safe-method extra never confirms and never changes an uncited reject reason', () => {
+    const extras: readonly Raw[] = [
+      wire(FOURTH, 'GET', TARGET, 200),
+      wire(FOURTH, 'GET', '/api/org/open-all', 200),
+      wire(null, 'GET', TARGET, 200),
+      wire(OWNER, 'GET', TARGET, 200),
+      wire(OWNER, 'GET', '/api/org/settings', 200),
+      wire(ACTOR, 'GET', '/api/invites/accept', 200),
+      wire(PEER, 'GET', `/api/records/${PEER_PK}`, 200),
+    ]
+    for (const extra of extras) {
+      const { uncited, cited } = verdicts(extra)
+      const label = `${extra.actorPersona ?? 'anon'} ${extra.pathAndQuery}`
+      // An uncited id-free fourth-party read before `s1` may be tolerated; cited, it is no denied control.
+      assert.equal(cited.confirmed, false, label)
+      if (!uncited.confirmed) assert.equal(miss(cited).reason, miss(uncited).reason, label)
+    }
+  })
+
+  test('paired TP: the two cited same-operation denials (anon, outsider) still confirm', () => {
+    assert.equal(settle({ ...flipped, controls: ['anon', 'outsider'] }).confirmed, true)
+  })
+})
+
 describe('DJ-DBDIFF S1 integrity primitives and registry', () => {
   test('host snapshot signatures verify under the key and fail closed when forged or malformed', () => {
     const rows = [row('records', PK, owned(OWNER), BASE)]
