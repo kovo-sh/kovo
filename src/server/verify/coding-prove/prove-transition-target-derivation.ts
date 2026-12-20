@@ -251,7 +251,11 @@ function smallDomainFieldOf(
   if (b.kind === 'string' && a.kind === 'string') {
     if (b.value.length === 0 || a.value.length === 0 || b.value === a.value) return null
     const members = [b.value, a.value]
-    const target = { kind: 'field', fieldPath: now.path, domain: { kind: 'enum', members } } as const
+    const target = {
+      kind: 'field',
+      fieldPath: now.path,
+      domain: { kind: 'enum', members },
+    } as const
     return calibrated(target) ? target : null
   }
   if (

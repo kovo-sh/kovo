@@ -169,7 +169,14 @@ describe('DJ-3 selectMultiLeafJsonTarget (host multi-leaf JSON target)', () => {
   test('TP-2: a body naming price key-aligned selects price beside its recomputed total', () => {
     const base = doc({ id: 'r-1', price: 10, quantity: 3, total: 30 })
     const after = doc({ id: 'r-1', price: 12, quantity: 3, total: 36 })
-    const r = selectMultiLeafJsonTarget(base, after, base, probeWith({ price: 12 }), [after], UNCALIBRATED)
+    const r = selectMultiLeafJsonTarget(
+      base,
+      after,
+      base,
+      probeWith({ price: 12 }),
+      [after],
+      UNCALIBRATED,
+    )
     assert.deepEqual(r, {
       ok: true,
       target: {
@@ -224,7 +231,14 @@ describe('DJ-3 selectMultiLeafJsonTarget (host multi-leaf JSON target)', () => {
     )
     const twoBools = doc({ id: 'r-1', price: 10, total: 30, a: false, b: true })
     assert.deepEqual(
-      selectMultiLeafJsonTarget(base, twoBools, base, probeWith(undefined), [twoBools], UNCALIBRATED),
+      selectMultiLeafJsonTarget(
+        base,
+        twoBools,
+        base,
+        probeWith(undefined),
+        [twoBools],
+        UNCALIBRATED,
+      ),
       { ok: false, reason: 'ambiguous_field_path' },
     )
   })
@@ -232,7 +246,14 @@ describe('DJ-3 selectMultiLeafJsonTarget (host multi-leaf JSON target)', () => {
   test('S1b: a calibrated boolean tie names the first leaf in positionKey order, never by key name', () => {
     const base = doc({ id: 'r-1', waitingForDisbursal: false, pendingApproval: true })
     const after = doc({ id: 'r-1', waitingForDisbursal: true, pendingApproval: false })
-    const r = selectMultiLeafJsonTarget(base, after, base, probeWith(undefined), [after], CALIBRATED)
+    const r = selectMultiLeafJsonTarget(
+      base,
+      after,
+      base,
+      probeWith(undefined),
+      [after],
+      CALIBRATED,
+    )
     assert.deepEqual(r, {
       ok: true,
       target: {
