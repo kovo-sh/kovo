@@ -138,7 +138,11 @@ function checkRun(
       failures.push(`${row.id}: reviewer note leaked into the brief`)
     const { doc } = base
     const denialParties = doc.observedDenials.flatMap(d => [d.refused.party, d.served.party])
-    if (![doc.actor, doc.counterparty, ...doc.exchanges.map(x => x.party), ...denialParties].every(partyOk))
+    if (
+      ![doc.actor, doc.counterparty, ...doc.exchanges.map(x => x.party), ...denialParties].every(
+        partyOk,
+      )
+    )
       failures.push(`${row.id}: a party is not a neutral persona / tenant token`)
     if (!doc.timeline.every(t => /^x\d+$/.test(t.exchangeId)))
       failures.push(`${row.id}: host exchange id projected`)

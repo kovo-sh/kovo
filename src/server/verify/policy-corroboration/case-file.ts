@@ -288,7 +288,8 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
   }
   // A denial party the claim already shows keeps its claim party; any other persona uses its provisioned role.
   const factOfHandle = new Map<string, KisFact>()
-  for (const f of facts) if (!isAnon(f) && !factOfHandle.has(f.actorPersona!)) factOfHandle.set(f.actorPersona!, f)
+  for (const f of facts)
+    if (!isAnon(f) && !factOfHandle.has(f.actorPersona!)) factOfHandle.set(f.actorPersona!, f)
   const partyOfPersona = (p: KisPersona): CaseParty => {
     const fact = factOfHandle.get(p.handle)
     if (fact !== undefined) return partyOf(fact)

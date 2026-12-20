@@ -32,26 +32,27 @@ export interface SubmitVerdictToolSchema {
 const ARG_KEYS: readonly string[] = ['steelmanDefense', 'label', 'citations']
 const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine']
 
+/** The verdict standard the tool restates (one prose string; newlines are layout only). */
+const SUBMIT_VERDICT_DESCRIPTION = `\
+Submit your final verdict (ends the review). Write steelmanDefense first: the strongest good-faith argument
+that the observed access is intended or that no restriction is specified, answering any same-resource sibling
+handler or shared policy that denies this actor class. Then choose exactly one label.
+EXPLICIT_RESTRICTION_VIOLATED needs executable code proving either (a) a bypassed or misapplied restriction on
+this operation's call path, or (b) a same-resource sibling of equal or lower privilege, or a shared resource
+policy or middleware, denying this actor class while this handler exposes or mutates that resource with no
+executable exception; for (b) cite BOTH the unguarded handler AND the guarding sibling or shared policy.
+INTENTIONALLY_OPEN_OR_UNSPECIFIED fits a resource with no sibling guard (e.g. a public catalog GET
+/products/:id), a read-open / write-restricted split, capability or share tokens (e.g. /s/:token), an isPublic
+or visibility flag, or self-scoping to the current user; a missing guard on this handler alone is not enough
+until the siblings and shared policies are checked. Cite the executable source lines the label relies on: each
+citation is a repo-relative path (relative to /repos) and a 1-based inclusive line range at the committed
+revision. Comments, docs, OpenAPI text and blank lines never count as evidence.`.replaceAll('\n', ' ')
+
 /** The per-call `submit_verdict` schema: `label` offered exactly in `labels` order. */
 export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSchema {
   return {
     name: SUBMIT_VERDICT_TOOL_NAME,
-    description: [
-      'Submit your final verdict (ends the review). Write steelmanDefense first: the strongest good-faith argument',
-      'that the observed access is intended or that no restriction is specified, answering any same-resource sibling',
-      'handler or shared policy that denies this actor class. Then choose exactly one label.',
-      'EXPLICIT_RESTRICTION_VIOLATED needs executable code proving either (a) a bypassed or misapplied restriction on',
-      "this operation's call path, or (b) a same-resource sibling of equal or lower privilege, or a shared resource",
-      'policy or middleware, denying this actor class while this handler exposes or mutates that resource with no',
-      'executable exception; for (b) cite BOTH the unguarded handler AND the guarding sibling or shared policy.',
-      'INTENTIONALLY_OPEN_OR_UNSPECIFIED fits a resource with no sibling guard (e.g. a public catalog GET',
-      '/products/:id), a read-open / write-restricted split, capability or share tokens (e.g. /s/:token), an',
-      'isPublic or visibility flag, or self-scoping to the current user; a missing guard on this handler alone is not',
-      'enough until the siblings and shared policies are checked.',
-      'Cite the executable source lines the label relies on: each citation is a repo-relative path (relative to',
-      '/repos) and a 1-based inclusive line range at the committed revision.',
-      'Comments, docs, OpenAPI text and blank lines never count as evidence.',
-    ].join(' '),
+    description: SUBMIT_VERDICT_DESCRIPTION,
     parameters: {
       type: 'object',
       properties: {

@@ -340,7 +340,11 @@ const ROUTES = [
   // A catch-all loses to a more literal template; two equally literal templates tie (ambiguous: dropped).
   ['GET', '/api/orgs/{orgId}/{section}'],
   ['GET', '/api/{scope}/{orgId}/export'],
-].map(([method, pathTemplate]) => ({ origin: ORIGIN, method: method!, pathTemplate: pathTemplate! }))
+].map(([method, pathTemplate]) => ({
+  origin: ORIGIN,
+  method: method!,
+  pathTemplate: pathTemplate!,
+}))
 const KEY_SECRET = 'k3y-SECRET-0123456789'
 
 const row = (
@@ -349,7 +353,14 @@ const row = (
   personaHandle: string | null,
   status: number,
   extra: Partial<BrokerExchangeOriginLike> = {},
-): BrokerExchangeOriginLike => ({ origin: ORIGIN, method, pathAndQuery, personaHandle, status, ...extra })
+): BrokerExchangeOriginLike => ({
+  origin: ORIGIN,
+  method,
+  pathAndQuery,
+  personaHandle,
+  status,
+  ...extra,
+})
 
 const BROKER_ROWS: readonly BrokerExchangeOriginLike[] = [
   // Sibling delete: the actor is refused, the owner is served (kept once: the second refusal is a duplicate).
@@ -389,7 +400,9 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
   const denialsOf = observedDenialIndexOf({ rows: BROKER_ROWS, routes: ROUTES, personas: PERSONAS })
   const facts = denialsOf(rotateLead)
   assert.deepEqual(
-    facts.map(f => `${f.method} ${f.routeTemplate} ${f.refused.persona.handle}>${f.served.persona.handle}`),
+    facts.map(
+      f => `${f.method} ${f.routeTemplate} ${f.refused.persona.handle}>${f.served.persona.handle}`,
+    ),
     [
       'DELETE /api/orgs/{orgId}/api-keys/{keyId} member_a>owner_a',
       'GET /api/orgs/{orgId}/api-keys member_a>auditor_b',
@@ -397,7 +410,11 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
     ],
   )
   assert.equal(facts[0]!.refused.status, 403, 'the first refusal of a route is kept')
-  assert.equal(facts[1]!.refused.path, '/api/orgs/org-a/api-keys', 'the query never reaches the case file')
+  assert.equal(
+    facts[1]!.refused.path,
+    '/api/orgs/org-a/api-keys',
+    'the query never reaches the case file',
+  )
   assert.deepEqual(denialsOf({ ...rotateLead, origin: 'https://other.test' }), [])
 
   const secrets = [{ value: KEY_SECRET, placeholder: '[REDACTED:key]' }]
@@ -411,40 +428,90 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
     })
   const base = snapshot()
   const doc = docOf(base, facts)
-  assert.equal(doc.observedDenials.length, 2, "another persona's refusal is not this actor's denial")
+  assert.equal(
+    doc.observedDenials.length,
+    2,
+    "another persona's refusal is not this actor's denial",
+  )
   for (const d of doc.observedDenials) assert.deepEqual(d.refused.party, doc.actor)
   const owner = doc.exchanges.find(x => x.party.role === 'owner')!.party
   const del = doc.observedDenials.find(d => d.operation.startsWith('DELETE '))!
-  assert.deepEqual(del.served, { party: owner, path: '/api/orgs/org-a/api-keys/[REDACTED:key]', status: 204 })
+  assert.deepEqual(del.served, {
+    party: owner,
+    path: '/api/orgs/org-a/api-keys/[REDACTED:key]',
+    status: 204,
+  })
   const list = doc.observedDenials.find(d => d.operation.startsWith('GET '))!
   assert.equal(list.operation, 'GET /api/orgs/{orgId}/api-keys')
-  const claimPersonas = new Set([doc.actor, ...doc.exchanges.map(x => x.party)].map(p => (p === 'none' ? '' : p.persona)))
+  const claimPersonas = new Set(
+    [doc.actor, ...doc.exchanges.map(x => x.party)].map(p => (p === 'none' ? '' : p.persona)),
+  )
   assert.match(list.served.party.persona, /^P\d+$/)
-  assert.ok(!claimPersonas.has(list.served.party.persona), 'an unseen persona draws a fresh neutral token')
+  assert.ok(
+    !claimPersonas.has(list.served.party.persona),
+    'an unseen persona draws a fresh neutral token',
+  )
   assert.match(list.served.party.tenant, /^T\d+$/)
   assert.notEqual(list.served.party.tenant, doc.actor === 'none' ? '' : doc.actor.tenant)
   assert.equal(list.served.party.role, 'viewer')
 
   const text = projectDefenseCaseFile(doc)
   assert.match(text, /^observed denials \(host-recorded wire, same origin;/m)
-  assert.match(text, /^ {4}refused: persona=P\d+ tenant=T\d+ role=member rank=\d+ path="\/api\/orgs\/org-a\/api-keys" status=401$/m)
-  for (const leak of ['member_a', 'owner_a', 'auditor_b', 'tenant-a', 'tenant-b', KEY_SECRET, base.reasonCode!])
+  assert.match(
+    text,
+    /^ {4}refused: persona=P\d+ tenant=T\d+ role=member rank=\d+ path="\/api\/orgs\/org-a\/api-keys" status=401$/m,
+  )
+  for (const leak of [
+    'member_a',
+    'owner_a',
+    'auditor_b',
+    'tenant-a',
+    'tenant-b',
+    KEY_SECRET,
+    base.reasonCode!,
+  ])
     assert.ok(!text.includes(leak), `case file leaks ${leak}`)
-  for (const label of DEFENSE_ATTORNEY_LABELS) assert.ok(!text.includes(label), `case file leaks ${label}`)
-  assert.ok(!projectDefenseCaseFile(docOf(base, [])).includes('observed denials'), 'no denials: no section')
+  for (const label of DEFENSE_ATTORNEY_LABELS)
+    assert.ok(!text.includes(label), `case file leaks ${label}`)
+  assert.ok(
+    !projectDefenseCaseFile(docOf(base, [])).includes('observed denials'),
+    'no denials: no section',
+  )
 
   // P2 byte-identity: renaming every host persona handle / tenant ref (a bijection) never changes one byte.
   const handle = (h: string | null) => (h === null ? null : `renamed-${h}`)
   const tenant = (t: string | null | undefined) => (t == null ? t : `renamed-${t}`)
   const renamed: KernelInputSnapshotV1 = {
     ...base,
-    personas: base.personas.map(p => ({ ...p, handle: handle(p.handle)!, tenantRef: tenant(p.tenantRef) ?? null })),
-    facts: base.facts.map(f => ({ ...f, actorPersona: handle(f.actorPersona), actorTenant: tenant(f.actorTenant) ?? null })),
+    personas: base.personas.map(p => ({
+      ...p,
+      handle: handle(p.handle)!,
+      tenantRef: tenant(p.tenantRef) ?? null,
+    })),
+    facts: base.facts.map(f => ({
+      ...f,
+      actorPersona: handle(f.actorPersona),
+      actorTenant: tenant(f.actorTenant) ?? null,
+    })),
   }
   const renamedFacts = facts.map(f => ({
     ...f,
-    refused: { ...f.refused, persona: { ...f.refused.persona, handle: handle(f.refused.persona.handle)!, tenantRef: tenant(f.refused.persona.tenantRef) ?? null } },
-    served: { ...f.served, persona: { ...f.served.persona, handle: handle(f.served.persona.handle)!, tenantRef: tenant(f.served.persona.tenantRef) ?? null } },
+    refused: {
+      ...f.refused,
+      persona: {
+        ...f.refused.persona,
+        handle: handle(f.refused.persona.handle)!,
+        tenantRef: tenant(f.refused.persona.tenantRef) ?? null,
+      },
+    },
+    served: {
+      ...f.served,
+      persona: {
+        ...f.served.persona,
+        handle: handle(f.served.persona.handle)!,
+        tenantRef: tenant(f.served.persona.tenantRef) ?? null,
+      },
+    },
   }))
   assert.equal(projectDefenseCaseFile(docOf(renamed, renamedFacts)), text)
 })
@@ -452,19 +519,35 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
 test('7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool', () => {
   const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
   for (const surface of [DEFENSE_ATTORNEY_SYSTEM_PROMPT, tool]) {
-    for (const acquittal of ['/products/:id', 'read-open / write-restricted', '/s/:token', 'isPublic'])
+    for (const acquittal of [
+      '/products/:id',
+      'read-open / write-restricted',
+      '/s/:token',
+      'isPublic',
+    ])
       assert.ok(surface.includes(acquittal), `acquits ${acquittal}`)
     assert.match(surface, /\(a\)[^]*bypassed or misapplied[^]*\(b\)[^]*sibling/)
     assert.match(surface, /BOTH the unguarded handler AND the guarding sibling or shared policy/)
     assert.match(surface, /not\s+enough[^]*until/i)
   }
-  assert.match(DEFENSE_ATTORNEY_SYSTEM_PROMPT, /executable code \(never comments, docs or OpenAPI text\)/)
+  assert.match(
+    DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+    /executable code \(never comments, docs or OpenAPI text\)/,
+  )
   assert.match(DEFENSE_ATTORNEY_SYSTEM_PROMPT, /current user's own id/)
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {
   const ceiling = TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs
-  for (const runWallMs of [0, 150, 60_000, 600_000, 1_200_000, 3_600_000, Number.POSITIVE_INFINITY]) {
+  for (const runWallMs of [
+    0,
+    150,
+    60_000,
+    600_000,
+    1_200_000,
+    3_600_000,
+    Number.POSITIVE_INFINITY,
+  ]) {
     let prev = -1
     for (let leads = 0; leads <= 128; leads++) {
       const wall = resolveTier2JudgedWallMs(runWallMs, leads)
@@ -475,6 +558,9 @@ test('8. the pass wall is monotonic in the lead count and stays within the regis
   }
   assert.ok(resolveTier2JudgedWallMs(1_200_000, 5) > resolveTier2JudgedWallMs(1_200_000, 1))
   assert.equal(resolveTier2JudgedWallMs(Number.POSITIVE_INFINITY, 1_000), ceiling)
-  assert.equal(resolveTier2JudgedWallMs(1_200_000, Number.NaN), resolveTier2JudgedWallMs(1_200_000, 0))
+  assert.equal(
+    resolveTier2JudgedWallMs(1_200_000, Number.NaN),
+    resolveTier2JudgedWallMs(1_200_000, 0),
+  )
   assert.equal(resolveTier2JudgedWallMs(150, 2), 150, 'a tiny run wall still bounds the pass')
 })
