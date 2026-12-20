@@ -45,7 +45,7 @@ export interface OracleExchangeLike {
    * DJ-RCP S1: the broker's session-jar lineage of this hop as recorded (sealed by `freezeJarLineage` where a k2 ledger
    * reads it); a repeat that disagrees on it is a conflicting repeat, never deduplicated.
    */
-  readonly jarLineage?: JarLineage | null
+  readonly jarLineage?: JarLineage
   /** BH83: prove-host event-order stamps; windows compare them (`seq` is completion-ordered). */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
