@@ -8,6 +8,9 @@
  *     union omitting `'lit'`, reached past tsc's overlap error by `as string` / `String(x)` widening: a dead branch.
  *   - OPTIONAL_CONTROL_FIELD: an optional `?` member of a `*State` / `*Deps` / `*Port` interface typed as a function,
  *     `Map`, `Set` or mutable record (`.agents/rules/seam-port-adts.md`): a silent `if (!deps.x) return` seam.
+ *     Under `src/server/kernel/**` it also flags an optional member of a `*Arm` / `*Input` / `*Context` interface or
+ *     type literal typed as a sealed graph/view/ledger/custody fact (`EvidenceFactGraph`, `FactGraph`, `*Ledger`,
+ *     `*View`, `*Custody*`): the kernel must not silently skip a proof leg when the host forgot to seal it.
  *
  * LEGACY_DEBT pins the hits on main when the rule landed by line-free fingerprint (shrink-only, in-module, never a
  * baseline JSON): an unpinned hit fails; a pin whose file still exists but whose hit is gone fails until the pin is
@@ -40,6 +43,10 @@ const LEGACY_DEBT: readonly string[] = [
   'OPTIONAL_CONTROL_FIELD src/server/app/compose/compose-run.ts RunComposeDeps.claimLiveAssignment',
   'OPTIONAL_CONTROL_FIELD src/server/app/compose/compose-run.ts RunComposeDeps.priorQuarantine',
   'OPTIONAL_CONTROL_FIELD src/server/core/ports/kernel-host-ports.ts KernelBrokerRequestPort.headers',
+  'OPTIONAL_CONTROL_FIELD src/server/kernel/fact-graph/types.ts RawFactExchangeInput.responseBinary',
+  'OPTIONAL_CONTROL_FIELD src/server/kernel/fact-graph/types.ts RawFactExchangeInput.wireAuthCustody',
+  'OPTIONAL_CONTROL_FIELD src/server/kernel/oracles/protocol-state-jwt.ts JwtOauthBypassInput.tokenCustody',
+  'OPTIONAL_CONTROL_FIELD src/server/kernel/support/tenancy-types.ts TenancyCanaryInput.bindingLedger',
   'OPTIONAL_CONTROL_FIELD src/server/engine/entity-factory.ts RunEntityFactoryDeps.mintCanary',
   'OPTIONAL_CONTROL_FIELD src/server/orchestration/assignments/exec-dispatch-runner.ts RunOrchestrationState.plannerTimerCancel',
   'OPTIONAL_CONTROL_FIELD src/server/orchestration/assignments/exec-dispatch-runner.ts RunOrchestrationState.stepIds',
@@ -50,6 +57,10 @@ const LEGACY_DEBT: readonly string[] = [
 ]
 
 const CONTROL_HOST_NAME = /(?:State|Deps|Port)$/
+const KERNEL_HOST_NAME = /(?:Arm|Input|Context)$/
+const SEALED_FACT_TYPE = /^(?:EvidenceFactGraph|FactGraph|\w*Ledger|\w*View|\w*Custody\w*)$/
+const SEALED_WRAPPERS = new Set(['Readonly'])
+const isKernelSource = (rel: string): boolean => rel.startsWith('src/server/kernel/')
 const MUTABLE_CONTAINERS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Record'])
 
 function controlShape(t: ts.TypeNode): string | null {
@@ -75,18 +86,44 @@ function controlShape(t: ts.TypeNode): string | null {
   return null
 }
 
+/** The sealed graph/view/ledger/custody type name `t` carries (through `Readonly<>`, parens and unions), if any. */
+function sealedShape(t: ts.TypeNode): string | null {
+  if (ts.isParenthesizedTypeNode(t)) return sealedShape(t.type)
+  if (ts.isTypeReferenceNode(t)) {
+    const name = ts.isIdentifier(t.typeName) ? t.typeName.text : t.typeName.right.text
+    if (SEALED_WRAPPERS.has(name) && t.typeArguments?.length === 1)
+      return sealedShape(t.typeArguments[0]!)
+    return SEALED_FACT_TYPE.test(name) ? `sealed ${name}` : null
+  }
+  if (ts.isUnionTypeNode(t)) {
+    for (const m of t.types) {
+      const s = sealedShape(m)
+      if (s !== null) return s
+    }
+  }
+  return null
+}
+
+function memberShape(m: ts.TypeElement, host: string, kernel: boolean): string | null {
+  if (CONTROL_HOST_NAME.test(host)) {
+    if (ts.isMethodSignature(m)) return 'function'
+    const s = ts.isPropertySignature(m) && m.type ? controlShape(m.type) : null
+    if (s !== null) return s
+  }
+  if (kernel && KERNEL_HOST_NAME.test(host) && ts.isPropertySignature(m) && m.type)
+    return sealedShape(m.type)
+  return null
+}
+
 function optionalControls(rel: string, sf: ts.SourceFile): DeadWitnessFinding[] {
   const out: DeadWitnessFinding[] = []
+  const kernel = isKernelSource(rel)
   const scan = (host: string, members: ts.NodeArray<ts.TypeElement>): void => {
-    if (!CONTROL_HOST_NAME.test(host)) return
+    if (!CONTROL_HOST_NAME.test(host) && !(kernel && KERNEL_HOST_NAME.test(host))) return
     for (const m of members) {
       if (!m.questionToken) continue
       const member = `${host}.${nameText(m.name) ?? '?'}`
-      const shape = ts.isMethodSignature(m)
-        ? 'function'
-        : ts.isPropertySignature(m) && m.type
-          ? controlShape(m.type)
-          : null
+      const shape = memberShape(m, host, kernel)
       if (shape !== null)
         out.push(
           finding(
@@ -154,6 +191,10 @@ const CLEAN: FixtureFiles = {
   'src/server/core/ports/probe-port.ts':
     'export interface ProbePort {\n  send(req: string): Promise<string>\n  readonly seen: ReadonlySet<string>\n' +
     '  readonly label?: string\n}\nexport interface ProbeState {\n  readonly byId: Map<string, number>\n}\n',
+  // Kernel arm with a required sealed graph; optional plain data on a kernel arm is fine.
+  'src/server/kernel/oracles/anon-replay.ts':
+    "import type { EvidenceFactGraph } from '../fact-graph/types.ts'\n" +
+    'export interface AnonReplayArm {\n  readonly graph: EvidenceFactGraph\n  readonly note?: string\n}\n',
   // Test files are out of scope.
   'src/server/core/ports/probe-port.test.ts':
     'export interface FakeDeps {\n  onTick?: () => void\n}\n',
@@ -163,7 +204,8 @@ export const invariant: RepoInvariant = {
   id: 'dead-witness-fields',
   description:
     'src/server: no unread *Witness*/*Custody* return property, no widened comparison against a literal outside ' +
-    'its closed union, no optional function/Map/Set/mutable-record member on a *State/*Deps/*Port seam',
+    'its closed union, no optional function/Map/Set/mutable-record member on a *State/*Deps/*Port seam, no ' +
+    'optional sealed graph/view/ledger/custody member on a src/server/kernel *Arm/*Input/*Context',
   check,
   fixtures: {
     clean: CLEAN,
@@ -176,6 +218,9 @@ export const invariant: RepoInvariant = {
         "export const isSkip = (v: Verdict) => (v as string) === 'skipped'\n",
       'src/server/core/ports/probe-port.ts':
         'export interface ProbeDeps {\n  onCounter?: (n: number) => void\n  cache?: Map<string, number>\n}\n',
+      'src/server/kernel/oracles/anon-replay.ts':
+        "import type { EvidenceFactGraph } from '../fact-graph/types.ts'\n" +
+        'export interface AnonReplayArm {\n  readonly graph?: EvidenceFactGraph\n  readonly note?: string\n}\n',
     },
   },
 }
