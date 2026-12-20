@@ -8,8 +8,11 @@
  *      synonym fallback, unbound role, and the 4 refusals (two jars, two writes, a request after the write, two reads);
  *   2. tag-free-within-role loopback: on a REAL `CodingProveHost` over a 127.0.0.1 cookie app, the vulnerable csrf twin
  *      still confirms when a preparation token fetch shares the `control` binding;
- *   3. the 10 rejecting clean-twin FP pins: a clean twin, or a round whose receipt a "first tagged wins" attribution
- *      would misplace, never confirms (csrf on the real loopback host; the others through `settleProtocolState`).
+ *   3. the 13 rejecting clean-twin FP pins: a clean twin, or a round whose receipt a "first tagged wins" attribution
+ *      would misplace, never confirms (5 csrf on the real loopback host; 8 through `settleProtocolState`, 4 of them on
+ *      the step-up roles outside the contract chronology and the sealed transcript);
+ *   4. permutation invariance: every receipt edge and every settlement pin reads the same verdict over a reordered
+ *      exchange array with fixed sealed host order (`seq`): array position is never attribution.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -283,16 +286,22 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
  * Settle a hand-recorded round. Each pin's refusal is named while shaping, before any host custody or kernel read,
  * so the host core is never consulted (an empty object proves it: any custody read would throw or bind nothing).
  */
-function settle(oracle: string, hops: readonly Hop[]) {
+function settleExchanges(
+  oracle: string,
+  exchanges: readonly RecordedProveExchange[],
+  args: Record<string, unknown> = {},
+  core: ProveHostCore = {} as ProveHostCore,
+) {
   const state = {
     round: 1,
-    exchanges: exchangesOf(hops),
+    exchanges: [...exchanges],
     canaries: [],
-    bindings: newProveRoundBindings({}),
+    bindings: newProveRoundBindings(args),
     seq: 100,
   } as unknown as RoundState
-  return settleProtocolState({} as ProveHostCore, state, { oracle, script: '' })
+  return settleProtocolState(core, state, { oracle, script: '' })
 }
+const settle = (oracle: string, hops: readonly Hop[]) => settleExchanges(oracle, exchangesOf(hops))
 
 const settledRefusal = (oracle: string, hops: readonly Hop[], role: string, kind: RegExp) => {
   const out = settle(oracle, hops)
@@ -365,5 +374,192 @@ describe('ASJ-C3 protocol_state settlement pins: ambiguous role bindings never c
       me('anonymous', 'probe', 200),
     ]
     settledRefusal('credential_redemption', hops, 'slot probe', /0 state-changing/)
+  })
+})
+
+// ---------------------------------------------------------------- 3c. step-up roles outside the contract chronology
+
+const pay = (jar: string, role: string | undefined, method = 'POST', status = 200): Hop => ({
+  method,
+  path: '/payouts',
+  jar,
+  role,
+  status,
+})
+/** The five in-session step-up contract arms of one round (wrong factor, anon control, before, probe, after). */
+const stepUpArms = (): Hop[] => [
+  pay('alice', 'wrongFactor', 'POST', 403),
+  pay('anonymous', 'unauthControl', 'POST', 401),
+  pay('alice', 'beforeRead', 'GET'),
+  pay('alice', 'probe'),
+  pay('alice', 'afterRead', 'GET'),
+]
+
+describe('ASJ-C3 step_up_bypass: every cited role is its causal receipt (no `.find` bypass)', () => {
+  it('pin step_up_enrollment_two_reads: two enrollmentWitness reads never cite the first', () => {
+    const hops = [
+      me('alice', 'enrollmentWitness'),
+      me('alice', 'enrollmentWitness'),
+      ...stepUpArms(),
+    ]
+    settledRefusal('step_up_bypass', hops, 'slot enrollmentWitness', /0 state-changing/)
+  })
+
+  it('pin step_up_jar_login_after_two_jars: a loginCheckAfter bound as two jars never picks one', () => {
+    const hops = [
+      ...stepUpArms().filter(h => h.role !== 'wrongFactor'),
+      me('alice', 'loginCheckAfter'),
+      me('bob', 'loginCheckAfter'),
+    ]
+    settledRefusal('step_up_bypass', hops, 'slot loginCheckAfter', /alice and bob/)
+  })
+
+  it('pin step_up_jar_preparation: a blockedReadBefore preparation read before its write never cites either', () => {
+    const hops = [
+      ...stepUpArms().filter(h => h.role !== 'wrongFactor'),
+      me('alice', 'blockedReadBefore'),
+      { method: 'POST', path: '/me', jar: 'alice', role: 'blockedReadBefore' },
+    ]
+    settledRefusal(
+      'step_up_bypass',
+      hops,
+      'slot blockedReadBefore',
+      /preparation request before its receipt/,
+    )
+  })
+
+  it('pin step_up_unsealed_transcript: a round hop with no sealed fact-log row fails closed, never dropped', () => {
+    const exchanges = exchangesOf([...stepUpArms(), { method: 'GET', path: '/me', jar: 'alice' }])
+    const unsealed = exchanges.at(-1)!.exchangeId
+    const core = {
+      evidence: {
+        kind: 'recorded',
+        factLog: {
+          getExchange: (id: string) => (id === unsealed ? undefined : { exchangeId: id }),
+        },
+      },
+      personaMap: new Map(),
+      attestedCredentials: new Map(),
+    } as unknown as ProveHostCore
+    const out = settleExchanges('step_up_bypass', exchanges, { effect: 'resource_deletion' }, core)
+    assert.equal(out.confirmed, false, `must never confirm: ${brief(out)}`)
+    assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
+    assert.ok(String(out.hint).includes(`round exchange ${unsealed}`), brief(out))
+    assert.match(String(out.hint), /no sealed host fact-log row/, brief(out))
+  })
+})
+
+// ---------------------------------------------------------------- 4. permutation invariance (fixed sealed host order)
+
+/** Reorderings of one recorded round: the `seq` stamps stay, only the array position moves. */
+function permutations<T>(xs: readonly T[]): T[][] {
+  const reversed = [...xs].reverse()
+  const rotated = xs.length > 1 ? [...xs.slice(1), xs[0]!] : [...xs]
+  const interleaved = [...xs.filter((_, i) => i % 2 === 1), ...xs.filter((_, i) => i % 2 === 0)]
+  return [reversed, rotated, interleaved]
+}
+
+describe('ASJ-C3 permutation invariance: array position is never attribution', () => {
+  const get = (jar: string, role?: string): Hop => ({ method: 'GET', path: '/a', jar, role })
+  const post = (jar: string, role?: string): Hop => ({ method: 'POST', path: '/a', jar, role })
+  const edges: readonly (readonly [readonly Hop[], string])[] = [
+    [[get('alice'), post('alice', 'probe')], 'probe'],
+    [[get('alice', 'probe'), post('alice', 'probe')], 'probe'],
+    [[get('anonymous', 'anonControl'), post('anonymous', 'unauthControl')], 'unauthControl'],
+    [[post('anonymous', 'anonControl')], 'unauthControl'],
+    [[post('alice', 'probe')], 'afterRead'],
+    [[get('anonymous', 'unauthControl'), get('alice', 'unauthControl')], 'unauthControl'],
+    [[post('alice', 'probe'), post('alice', 'probe')], 'probe'],
+    [[post('alice', 'probe'), get('alice', 'probe')], 'probe'],
+    [[get('alice', 'beforeRead'), get('alice', 'beforeRead')], 'beforeRead'],
+  ]
+  const verdictOf = (exchanges: readonly RecordedProveExchange[], role: string): string => {
+    const r = causalRoleReceipts(exchanges, stepUp, [role])
+    return r.kind === 'resolved'
+      ? `resolved:${r.receiptOf(role)?.exchangeId ?? '-'}`
+      : `refused:${r.role}:${JSON.stringify(r.refusal)}`
+  }
+
+  it('each of the 9 receipt edges resolves (or refuses) identically over every reordering', () => {
+    for (const [hops, role] of edges) {
+      const sealed = exchangesOf(hops)
+      const expected = verdictOf(sealed, role)
+      for (const reordered of permutations(sealed)) {
+        assert.equal(verdictOf(reordered, role), expected, `${role}: ${JSON.stringify(hops)}`)
+      }
+    }
+  })
+
+  // The verdict and the named fix; the trailing `Cited arms:` DX listing is a diagnostic in transcript order.
+  const settledOf = (out: ReturnType<typeof settle>) =>
+    JSON.stringify({
+      c: out.confirmed,
+      rc: out.reasonCode,
+      fix: String(out.hint ?? '').split(' Cited arms:')[0],
+    })
+  const settlementPins: readonly (readonly [string, readonly Hop[]])[] = [
+    [
+      'jwt_oauth_bypass',
+      [
+        me('alice', 'baseline'),
+        me('anonymous', 'control', 401),
+        me('anonymous', 'unauthControl', 401),
+        me('anonymous', 'probe', 401),
+        me('alice', 'probe'),
+      ],
+    ],
+    [
+      'step_up_bypass',
+      [
+        pay('alice', 'wrongFactor'),
+        pay('anonymous', 'unauthControl'),
+        pay('alice', 'beforeRead', 'GET'),
+        pay('alice', 'probe', 'GET'),
+        pay('alice', 'probe'),
+        pay('alice', 'afterRead', 'GET'),
+      ],
+    ],
+    [
+      'forced_session_invalidation',
+      [
+        me('carol', 'controlAliveBefore'),
+        me('alice', 'victimAliveBefore'),
+        { method: 'POST', path: '/logout', jar: 'bob', role: 'probe' },
+        me('alice', 'victimAfter', 401),
+        me('alice', 'victimAfter', 200),
+        me('carol', 'controlAfter'),
+      ],
+    ],
+    [
+      'credential_redemption',
+      [
+        me('alice', 'actorBaselineDenied', 403),
+        me('anonymous', 'anonControl', 401),
+        { method: 'POST', path: '/clients', jar: 'alice', role: 'leakWrite' },
+        {
+          method: 'POST',
+          path: '/token',
+          jar: 'anonymous',
+          role: 'wrongSecretControl',
+          status: 401,
+        },
+        { method: 'POST', path: '/token', jar: 'anonymous', role: 'redeem' },
+        { method: 'POST', path: '/token', jar: 'anonymous', role: 'ownRedeem' },
+        me('anonymous', 'ownProbe', 401),
+        me('anonymous', 'probe', 401),
+        me('anonymous', 'probe', 200),
+      ],
+    ],
+  ]
+
+  it('each settlement pin refuses identically over every reordering (never confirms)', () => {
+    for (const [oracle, hops] of settlementPins) {
+      const sealed = exchangesOf(hops)
+      const expected = settledOf(settleExchanges(oracle, sealed))
+      assert.match(expected, /missing_protocol_state_custody/, `${oracle}: ${expected}`)
+      for (const reordered of permutations(sealed)) {
+        assert.equal(settledOf(settleExchanges(oracle, reordered)), expected, oracle)
+      }
+    }
   })
 })
