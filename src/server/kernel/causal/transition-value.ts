@@ -37,13 +37,19 @@ import {
   judgeJsonCommandCalibration,
   uniqueProbeValueLeaf,
   type CalibratedSubmitterReject,
-  type JsonCommandBody,
   type JsonCommandCalibrationReject,
-  type FormSubmissionLine,
   type HtmlFormTransitionReject,
   type HtmlOwnerRead,
   type ProbeSubmission,
 } from './small-domain-diff.ts'
+import {
+  independentCalibrationEntity,
+  judgeTerminalCommandCalibration,
+  ownerCalibrated,
+  type CalibratedProbeIntent,
+  type JsonCommandCycle,
+  type TerminalCommandCalibrationReject,
+} from './terminal-command-calibration.ts'
 import type { RehomeMove } from './rehome-move.ts'
 
 /** The declared typed domain of a small-domain field (host custody of the write's schema, never a model claim). */
@@ -91,29 +97,9 @@ export type SmallDomainOwnerRead =
   | { readonly kind: 'unsettled' }
 
 /**
- * Gap 2A W2 (Move 6): the owner's own submission of the identical declared form key and submitter on an independent,
- * owner-created calibration entity (bound at principal_b's `entityPath`), with its HTML reads before and after.
- */
-export interface OwnerCalibrationWitness {
-  /** Host-attested principals: the principal_b entity's owner, the calibration entity's creator and its submitter. */
-  readonly principals: {
-    readonly targetOwner: string
-    readonly calibrationCreator: string
-    readonly calibrationSubmitter: string
-  }
-  /** The host-observed (server-minted) create response of the calibration entity. */
-  readonly createResponse: CodecDocument
-  readonly before: SmallDomainOwnerRead
-  readonly submission: FormSubmissionLine
-  readonly body: { readonly codec: FormBodyCodec; readonly text: string }
-  readonly after: SmallDomainOwnerRead
-}
-
-/**
  * The probe's intent: no request body, a sealed raw body read at a declared request path through the codec its sealed
  * `content-type` names (JSON: a repeated key has no paths; a form body: the control name a `html_form` path ends in),
- * a body bound to nothing, or (Gap 2A W2, HTML only) a form body carrying one declared action-button submitter whose
- * effect the owner calibrated (`judgeCalibratedTransition`).
+ * a body bound to nothing, or an owner-calibrated intent (`judgeCalibratedTransition`, `judgeCalibratedCommand`).
  */
 export type SmallDomainProbeIntent =
   | { readonly kind: 'bodyless' }
@@ -124,40 +110,8 @@ export type SmallDomainProbeIntent =
       readonly path: CodecPath
     }
   | { readonly kind: 'body_unbound' }
-  | {
-      readonly kind: 'calibrated_form_submitter'
-      readonly body: { readonly codec: FormBodyCodec; readonly text: string }
-      /** The declared `(method, action)` key of the submitted form (`HtmlForm.key`). */
-      readonly formKey: string
-      readonly submitterName: string
-      readonly submitterValue: string
-      readonly calibration: OwnerCalibrationWitness
-      /** The owner's re-read of the readback after the probe (`after === after'`). */
-      readonly afterAgain: SmallDomainOwnerRead
-    }
-  /**
-   * CC-R3 `P_cal` / `P_cal2` (REST/JSON): a bodyless or JSON command that never names the value it sets, judged against
-   * the owner's two identical commands on an independent calibration entity (`judgeCalibratedCommand`).
-   */
-  | {
-      readonly kind: 'calibrated_json_command'
-      readonly body: JsonCommandBody
-      readonly calibration: {
-        readonly principals: OwnerCalibrationWitness['principals']
-        readonly createResponse: CodecDocument
-        readonly before: SmallDomainOwnerRead
-        /** `P_cal` then `P_cal2`: the owner's two identical commands, each with the owner's read after it. */
-        readonly cycles: readonly [JsonCommandCycle, JsonCommandCycle]
-      }
-      readonly afterAgain: SmallDomainOwnerRead
-    }
-
-/** One owner command of a `calibrated_json_command` calibration and the owner's read of the entity after it. */
-export interface JsonCommandCycle {
-  readonly submission: FormSubmissionLine
-  readonly body: JsonCommandBody
-  readonly after: SmallDomainOwnerRead
-}
+  /** Gap 2A W2 / CC-R3 / DJ-3: an owner-calibrated form submitter or REST/JSON command (`./terminal-command-calibration.ts`). */
+  | CalibratedProbeIntent<SmallDomainOwnerRead>
 
 export interface SmallDomainTransitionWitness {
   /** The host-observed (server-minted) create response of the principal_b entity. */
@@ -213,6 +167,7 @@ export type SmallDomainTransitionReject =
   | HtmlFormTransitionReject
   | CalibratedSubmitterReject
   | JsonCommandCalibrationReject
+  | TerminalCommandCalibrationReject
 
 export type SmallDomainTransitionResult =
   | { readonly ok: true; readonly target: SmallDomainTarget['kind'] }
@@ -443,9 +398,6 @@ const UNSERVED_CALIBRATED = [
   'calibration_entity_unbound',
 ] as const
 
-const sameHandle = (a: EntityBinding, b: EntityBinding): boolean =>
-  a.handle.kind === b.handle.kind && a.handle.value === b.handle.value
-
 /**
  * Gap 2A W2 (Move 6): an HTML action-button write (`<button name value>`) whose body never names the field it flips.
  * The value layer binds the victim and calibration entities on every read, requires the owner's post-control re-read
@@ -476,8 +428,8 @@ function judgeCalibratedTransition(
   const nonHtml = reads.some(r => r.kind === 'served' && r.document.kind !== 'html_form')
   if (nonHtml || ![intent.body, cal.body].every(formBody)) return no('probe_form_unbound')
   if (!ownerCalibrated(cal.principals, w.submission.actorIds)) return no('calibration_not_owner')
-  const calBound = bindCreatedEntity(cal.createResponse, w.entityPath)
-  if (!calBound.ok || sameHandle(calBound.binding, binding)) return no('calibration_entity_unbound')
+  const calBound = independentCalibrationEntity(cal.createResponse, w.entityPath, binding)
+  if (calBound === null) return no('calibration_entity_unbound')
   const pages = reads.map(htmlPage)
   const [tBefore, tReRead, tAfter, tAgain, cBefore, cAfter] = pages
   const unserved = pages.findIndex(p => p === null)
@@ -510,11 +462,11 @@ function judgeCalibratedTransition(
   const afterAgain = readField(binding, intent.afterAgain, fieldPath, domain, AFTER_AGAIN)
   if (!afterAgain.ok || !sameLeaf(afterAgain.leaf, after.leaf)) return no('readback_unstable')
   for (const r of [cal.before, cal.after]) {
-    const read = readField(calBound.binding, r, fieldPath, domain, CALIBRATION)
+    const read = readField(calBound, r, fieldPath, domain, CALIBRATION)
     if (!read.ok) return no(read.reject)
   }
   if (!bodyNamesOwnHandle(binding, intent.formKey, intent.body)) return no('probe_entity_unbound')
-  if (!bodyNamesOwnHandle(calBound.binding, intent.formKey, cal.body))
+  if (!bodyNamesOwnHandle(calBound, intent.formKey, cal.body))
     return no('calibration_entity_unbound')
   for (const read of w.postReads) {
     const later = readField(binding, read, fieldPath, domain, RE_READ)
@@ -523,25 +475,13 @@ function judgeCalibratedTransition(
   return { ok: true, target: 'field' }
 }
 
-/** The victim's owner, not the prober, created the calibration entity and submitted every calibration write. */
-function ownerCalibrated(
-  p: OwnerCalibrationWitness['principals'],
-  actorIds: readonly string[],
-): boolean {
-  const { targetOwner, calibrationCreator, calibrationSubmitter } = p
-  return (
-    targetOwner.length > 0 &&
-    calibrationCreator === targetOwner &&
-    calibrationSubmitter === targetOwner &&
-    !actorIds.includes(targetOwner)
-  )
-}
-
 /**
  * CC-R3 `P_cal` / `P_cal2`: a REST/JSON command whose body never names the value it sets. The value layer requires the
  * owner's post-control re-read, an owner-made calibration on an independent entity (another handle at `entityPath`),
  * and every read bound and in the field's declared domain; `./small-domain-diff.ts` `judgeJsonCommandCalibration`
  * then settles command congruence, the `P_cal` direction, the `P_cal2` terminal / toggle bar and calibrated side effects.
+ * DJ-3 `P_term`: a state-refused `cmd2` adds `judgeTerminalCommandCalibration` beside the owner's untouched control `C0`
+ * (a third independent owner entity, bound and read in the field's domain).
  */
 function judgeCalibratedCommand(
   w: SmallDomainTransitionWitness,
@@ -552,8 +492,8 @@ function judgeCalibratedCommand(
   const cal = intent.calibration
   if (w.stability.kind !== 're_read') return no('post_control_re_read_missing')
   if (!ownerCalibrated(cal.principals, w.submission.actorIds)) return no('calibration_not_owner')
-  const calBound = bindCreatedEntity(cal.createResponse, w.entityPath)
-  if (!calBound.ok || sameHandle(calBound.binding, binding)) return no('calibration_entity_unbound')
+  const calBound = independentCalibrationEntity(cal.createResponse, w.entityPath, binding)
+  if (calBound === null) return no('calibration_entity_unbound')
   const [first, second] = cal.cycles
   type Rejects = Parameters<typeof readField>[4]
   const reads: readonly (readonly [EntityBinding, SmallDomainOwnerRead, Rejects])[] = [
@@ -561,19 +501,17 @@ function judgeCalibratedCommand(
     [binding, w.stability.read, RE_READ],
     [binding, w.ownerAfter, AFTER],
     [binding, intent.afterAgain, AFTER_AGAIN],
-    ...[cal.before, first.after, second.after].map(
-      r => [calBound.binding, r, CALIBRATION] as const,
-    ),
+    ...[cal.before, first.after, second.after].map(r => [calBound, r, CALIBRATION] as const),
   ]
   for (const [b, read, rejects] of reads) {
     const r = readField(b, read, fieldPath, domain, rejects)
     if (!r.ok) return no(r.reject)
   }
   const handle = (b: EntityBinding): string => String(b.handle.value)
-  const line = (c: JsonCommandCycle) => ({
+  const line = (c: JsonCommandCycle<SmallDomainOwnerRead>) => ({
     submission: c.submission,
     body: c.body,
-    handle: handle(calBound.binding),
+    handle: handle(calBound),
   })
   const miss = judgeJsonCommandCalibration({
     fieldPath,
@@ -594,6 +532,30 @@ function judgeCalibratedCommand(
     },
   })
   if (miss !== null) return no(miss)
+  if (cal.settle.kind === 'terminal_refused') {
+    const c0 = cal.settle.control
+    // `C0` is a third entity: another handle than the victim's and the calibration's.
+    const ctl = independentCalibrationEntity(c0.createResponse, w.entityPath, binding)
+    if (
+      ctl === null ||
+      independentCalibrationEntity(c0.createResponse, w.entityPath, calBound) === null
+    )
+      return no('calibration_entity_unbound')
+    for (const r of [c0.before, c0.after]) {
+      const read = readField(ctl, r, fieldPath, domain, CALIBRATION)
+      if (!read.ok) return no(read.reject)
+    }
+    const term = judgeTerminalCommandCalibration({
+      domainKind: domain.kind,
+      fieldPath,
+      calBefore: docOf(cal.before),
+      after1: docOf(first.after),
+      after2: docOf(second.after),
+      controlBefore: docOf(c0.before),
+      controlAfter: docOf(c0.after),
+    })
+    if (!term.ok) return no(term.reason)
+  }
   const after = readField(binding, w.ownerAfter, fieldPath, domain, AFTER)
   if (!after.ok) return no(after.reject)
   for (const read of w.postReads) {
@@ -654,13 +616,9 @@ function htmlFormMiss(
   w: SmallDomainTransitionWitness,
   fieldPath: CodecPath,
 ): HtmlFormTransitionReject | null {
-  const html = (r: SmallDomainOwnerRead): HtmlOwnerRead | null =>
-    r.kind === 'served' && r.document.kind === 'html_form'
-      ? { url: r.url, document: r.document }
-      : null
   const stability = w.stability.kind === 're_read' ? w.stability.read : null
   const reads = [w.ownerBefore, w.ownerAfter, ...(stability === null ? [] : [stability])]
-  const pages = reads.map(html)
+  const pages = reads.map(htmlPage)
   if (pages.every(r => r === null)) return null
   const [before, after, reRead] = pages
   if (before == null || after == null || (stability !== null && reRead == null))

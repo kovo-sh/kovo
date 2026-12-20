@@ -25,6 +25,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
+import type { CommandSettleKind } from './terminal-command-calibration.ts'
 
 /** The owner's calibration cycle on its independent entity (`A`: a cited id before sealing, a custody arm after). */
 export interface CalibrationCycleArms<A> {
@@ -55,9 +56,21 @@ export interface CommandCycleArms<A> {
 }
 
 /**
+ * DJ-3 `P_term`: the owner's untouched sibling control `C0`, an independent owner-created entity read before the first
+ * owner command and again after the second (`TERMINAL_CONTROL`).
+ */
+export interface TerminalControlArms<A> {
+  readonly create: A
+  readonly before: A
+  readonly after: A
+}
+
+/**
  * CC-R3 `P_cal` / `P_cal2`: where a REST/JSON command probe (bodyless or JSON, naming no value it sets) is calibrated:
  * the owner's create and read of an independent calibration entity, then two identical owner commands on it, each
- * followed by the owner's read (`COMMAND_CUSTODY`), plus the owner's re-read of the readback after the probe.
+ * followed by the owner's read (`COMMAND_CUSTODY`), plus the owner's re-read of the readback after the probe. Without
+ * `control` both commands are served (`P_cal2`); DJ-3 `P_term` cites `control` (`C0`) and its `cmd2` is state-refused
+ * (`commandSettleOf`). `control?: never`: a served-repeat calibration never carries a terminal control.
  */
 export interface CalibratedCommandField<A> {
   readonly kind: 'calibrated_command'
@@ -65,7 +78,7 @@ export interface CalibratedCommandField<A> {
     readonly create: A
     readonly before: A
     readonly cycles: readonly [CommandCycleArms<A>, CommandCycleArms<A>]
-  }
+  } & ({ readonly control?: never } | { readonly control: TerminalControlArms<A> })
   readonly afterAgain: A
 }
 
@@ -77,7 +90,7 @@ export function mapCalibratedArms<A, B>(
   arm: (a: A) => B,
 ): CalibratedProbeField<B> {
   if (f.kind === 'calibrated_command') {
-    const { create, before, cycles } = f.calibration
+    const { create, before, cycles, control } = f.calibration
     const cycle = (c: CommandCycleArms<A>) => ({
       submission: arm(c.submission),
       after: arm(c.after),
@@ -87,7 +100,21 @@ export function mapCalibratedArms<A, B>(
       before: arm(before),
       cycles: [cycle(cycles[0]), cycle(cycles[1])] as const,
     }
-    return { kind: f.kind, calibration, afterAgain: arm(f.afterAgain) }
+    const terminal =
+      control === undefined
+        ? {}
+        : {
+            control: {
+              create: arm(control.create),
+              before: arm(control.before),
+              after: arm(control.after),
+            },
+          }
+    return {
+      kind: f.kind,
+      calibration: { ...calibration, ...terminal },
+      afterAgain: arm(f.afterAgain),
+    }
   }
   const { create, before, submission, after } = f.calibration
   const calibration = {
@@ -102,9 +129,10 @@ export function mapCalibratedArms<A, B>(
 /** Every arm the field cites (each must be minted by the projection). */
 export function calibratedArms<A>(f: CalibratedProbeField<A>): readonly A[] {
   if (f.kind === 'calibrated_command') {
-    const { create, before, cycles } = f.calibration
+    const { create, before, cycles, control } = f.calibration
     const turns = cycles.flatMap(c => [c.submission, c.after])
-    return [create, before, ...turns, f.afterAgain]
+    const c0 = control === undefined ? [] : [control.create, control.before, control.after]
+    return [create, before, ...turns, ...c0, f.afterAgain]
   }
   const { create, before, submission, after } = f.calibration
   return [create, before, submission, after, f.afterAgain]
@@ -189,6 +217,40 @@ const COMMAND_CUSTODY = all(
   need({ kind: 'whole', a: 'afterAgain' }, 'readback_re_read_not_whole'),
 )
 
+/**
+ * DJ-3 `P_term` custody of the untouched control `C0` (`ctlCreate`, `ctlBefore`, `ctlAfter`): strict host order
+ * `ctlCreate < ctlBefore < cmd1` and `after2 < ctlAfter < write`; `C0`'s create is the principal_b create's own
+ * operation by the same principal on the same origin; both `C0` reads are one owner request (origin, object, operation,
+ * principal, header plane) on the calibration reads' origin, principal and header plane, read whole (the value layer
+ * binds each to `C0`'s own server-minted handle). Like the calibration
+ * writes, the unnamed `C0` create stays in the effect's write group (every quiet window vetoes it inside).
+ */
+const TERMINAL_CONTROL = all(
+  need({ kind: 'before', a: 'ctlCreate', b: 'ctlBefore' }, 'calibration_control_unordered'),
+  need({ kind: 'before', a: 'ctlBefore', b: 'cmd1' }, 'calibration_control_unordered'),
+  need({ kind: 'before', a: 'after2', b: 'ctlAfter' }, 'calibration_control_unordered'),
+  need({ kind: 'before', a: 'ctlAfter', b: 'write' }, 'calibration_control_unordered'),
+  need(
+    { kind: 'same', a: 'create', b: 'ctlCreate', axis: ['origin', 'operation', 'principal'] },
+    'calibration_control_unbound',
+  ),
+  need(
+    { kind: 'same', a: 'ctlBefore', b: 'ctlAfter', axis: OWNER_REQUEST },
+    'calibration_control_unbound',
+  ),
+  need(
+    {
+      kind: 'same',
+      a: 'calBefore',
+      b: 'ctlBefore',
+      axis: ['origin', 'principal', 'requestPlane'],
+    },
+    'calibration_control_unbound',
+  ),
+  need({ kind: 'whole', a: 'ctlBefore' }, 'calibration_read_not_whole'),
+  need({ kind: 'whole', a: 'ctlAfter' }, 'calibration_read_not_whole'),
+)
+
 /** The principal_b arms the calibration binds against. */
 export interface CalibratedVictimArms {
   readonly create: CustodyArm
@@ -198,11 +260,34 @@ export interface CalibratedVictimArms {
 }
 
 /**
+ * How the owner's REST/JSON commands settled on the sealed wire (`null`: uncalibrated): `cmd1` a served substantive
+ * `2xx` (`ok` / `credit`, the probe's own bar), then, without a cited control, `cmd2` one too (`repeat_served`), or,
+ * with DJ-3 `P_term`'s control `C0`, a wire-credited well-formed conflict / validation refusal (`terminal_refused`;
+ * `refused` / `credit`: never an auth denial, a throttle, a `404`, a malformed `400` or a `5xx`) and never a
+ * precondition refusal (a stale validator, not a one-way state).
+ */
+export function commandSettleOf(
+  p: FactEvidenceProjection,
+  f: CalibratedCommandField<CustodyArm>,
+): CommandSettleKind | null {
+  const [first, second] = f.calibration.cycles.map(c => foldSealedOutcome(p.view, c.submission.ref))
+  if (!first || !second || !outcomeAdmits(first, 'ok', 'credit')) return null
+  if (f.calibration.control === undefined)
+    return outcomeAdmits(second, 'ok', 'credit') ? 'repeat_served' : null
+  const refused =
+    second.kind === 'other' && second.outcome.kind === 'refused' ? second.outcome : null
+  return outcomeAdmits(second, 'refused', 'credit') && refused?.refusal !== 'precondition'
+    ? 'terminal_refused'
+    : null
+}
+
+/**
  * `null` when the cited calibration arms hold their custody tree (`CALIBRATION_CUSTODY` for an action-button submitter,
  * `COMMAND_CUSTODY` for a REST/JSON command), else the first failed obligation. A REST/JSON calibration credits a
- * command as the cause of its entity's move only when that command was executed: each cited owner command must be a
- * served substantive `2xx` (`ok` / `credit`, the probe's own bar), else `calibration_command_unserved` (a refused
- * command beside an organic, e.g. scheduled, flip never calibrates). An action-button calibration submission owes the
+ * command as the cause of its entity's move only when that command was executed (`commandSettleOf`): `cmd1` a served
+ * substantive `2xx`, and `cmd2` one too or (DJ-3 `P_term`, `TERMINAL_CONTROL` custody of the cited control `C0`) a
+ * state refusal, else `calibration_command_unserved` (a refused command beside an organic, e.g. scheduled, flip never
+ * calibrates). An action-button calibration submission owes the
  * probe's own bar too (`smallDomainStage`: a served `2xx` or a non-auth-sink redirect, a PRG candidate its `calAfter`
  * re-read witnesses), else `calibration_submission_unserved` (a refused or auth-sunk submission never calibrates).
  */
@@ -232,9 +317,20 @@ export function calibrationCustodyMiss(
     }
     const r = evaluateObligationTree(COMMAND_CUSTODY, p.view, { arms, groups: {} })
     if (!r.ok) return r.code
-    const served = (c: CommandCycleArms<CustodyArm>) =>
-      outcomeAdmits(foldSealedOutcome(p.view, c.submission.ref), 'ok', 'credit')
-    return served(first) && served(second) ? null : 'calibration_command_unserved'
+    const { control } = f.calibration
+    if (control !== undefined) {
+      const ctl = {
+        ctlCreate: id(control.create),
+        ctlBefore: id(control.before),
+        ctlAfter: id(control.after),
+      }
+      const c0 = evaluateObligationTree(TERMINAL_CONTROL, p.view, {
+        arms: { ...arms, ...ctl },
+        groups: {},
+      })
+      if (!c0.ok) return c0.code
+    }
+    return commandSettleOf(p, f) === null ? 'calibration_command_unserved' : null
   }
   const arms = {
     ...victim,

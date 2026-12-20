@@ -2,20 +2,29 @@
  * CC-R3 (`layer: kernel`; pure, sync, zero-I/O): builds the owner-calibrated small-domain probe intent from sealed arms,
  * split out of `./evaluator-helpers.ts` `probeIntent`. An HTML action-button probe (`calibrated_submitter`) yields the
  * `calibrated_form_submitter` intent; a REST/JSON command (`calibrated_command`: bodyless or a JSON body naming no value
- * it sets) yields `calibrated_json_command`, judged against the owner's `P_cal` / `P_cal2` commands on an independent
- * calibration entity (`./transition-value.ts` `judgeCalibratedCommand`). The principals are the sealed arms' attested
+ * it sets) yields `calibrated_json_command`, judged against the owner's `P_cal` / `P_cal2` (or DJ-3 `P_term`, its
+ * `settle`: `commandSettleOf`) commands on an independent calibration entity (`./transition-value.ts`
+ * `judgeCalibratedCommand`). The principals are the sealed arms' attested
  * actors (an anonymous arm attests none); a body read through no codec, or of the other plane's codec, binds nothing.
  */
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
-import type { CalibratedProbeField, CommandCycleArms } from './calibrated-submitter-custody.ts'
+import {
+  commandSettleOf,
+  type CalibratedProbeField,
+  type CommandCycleArms,
+} from './calibrated-submitter-custody.ts'
 import {
   codecDocumentOf,
   ownerRead,
   sealedRequestBody,
   type SealedRequestBody,
 } from './sealed-owner-read.ts'
-import type { JsonCommandBody } from './small-domain-diff.ts'
-import type { JsonCommandCycle, SmallDomainProbeIntent } from './transition-value.ts'
+import type {
+  CommandSettle,
+  JsonCommandBody,
+  JsonCommandCycle,
+} from './terminal-command-calibration.ts'
+import type { SmallDomainOwnerRead, SmallDomainProbeIntent } from './transition-value.ts'
 
 const actor = ({ fact }: CustodyArm): string =>
   fact.isAnonymous ? '' : (fact.canonicalActor ?? '')
@@ -32,6 +41,26 @@ function commandBody(body: SealedRequestBody): JsonCommandBody | null {
   return body.kind === 'text' && body.codec?.kind === 'json'
     ? { kind: 'json', text: body.text }
     : null
+}
+
+/** DJ-3: the owner's settled second command, with `P_term`'s untouched control `C0` read whole (`null`: unsettled). */
+function commandSettle(
+  p: FactEvidenceProjection,
+  field: Extract<CalibratedProbeField<CustodyArm>, { readonly kind: 'calibrated_command' }>,
+): CommandSettle<SmallDomainOwnerRead> | null {
+  const kind = commandSettleOf(p, field)
+  const { control } = field.calibration
+  if (kind !== 'terminal_refused') return kind === null ? null : { kind }
+  if (control === undefined) return null
+  const createResponse = codecDocumentOf(p, control.create)
+  return {
+    kind,
+    control: {
+      createResponse,
+      before: ownerRead(p, control.before),
+      after: ownerRead(p, control.after),
+    },
+  }
 }
 
 /**
@@ -53,7 +82,9 @@ export function calibratedProbeIntent(
   if (field.kind === 'calibrated_command') {
     const body = commandBody(probeBody)
     const [first, second] = field.calibration.cycles
-    const cycle = (c: CommandCycleArms<CustodyArm>): JsonCommandCycle | null => {
+    const cycle = (
+      c: CommandCycleArms<CustodyArm>,
+    ): JsonCommandCycle<SmallDomainOwnerRead> | null => {
       const b = commandBody(sealedRequestBody(p, c.submission))
       return b === null
         ? null
@@ -62,7 +93,8 @@ export function calibratedProbeIntent(
     const [c1, c2] = [cycle(first), cycle(second)]
     // Both owner commands must be the owner's: the second submitter is judged as the calibration submitter too.
     const submitters = [actor(first.submission), actor(second.submission)]
-    if (body === null || c1 === null || c2 === null || submitters[0] !== submitters[1])
+    const settle = commandSettle(p, field)
+    if (body === null || c1 === null || c2 === null || submitters[0] !== submitters[1] || !settle)
       return { kind: 'body_unbound' }
     return {
       kind: 'calibrated_json_command',
@@ -72,6 +104,7 @@ export function calibratedProbeIntent(
         createResponse: codecDocumentOf(p, cal.create),
         before: ownerRead(p, cal.before),
         cycles: [c1, c2],
+        settle,
       },
       afterAgain: ownerRead(p, field.afterAgain),
     }

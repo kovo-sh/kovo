@@ -24,7 +24,6 @@ import {
   type CodecDocument,
   type CodecLeaf,
   type CodecPath,
-  type CodecPathSegment,
   type ControlDomain,
   type HtmlControlReading,
   type HtmlFormControl,
@@ -35,14 +34,20 @@ import {
   isObservedOperation,
   operationsAgree,
   requestOperation,
-  type RecordedRequest,
 } from '../support/observed-operation.ts'
 import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import {
+  calibratedSubmitterSubsetMiss,
+  changedPositions,
+  cycleChanges,
+  jsonScalarLeaves,
+  positionKey,
+  sameJsonLeaf,
+  type FormSubmissionLine,
+  type JsonCommandBody,
+} from './terminal-command-calibration.ts'
 
 type HtmlFormDocument = Extract<CodecDocument, { readonly kind: 'html_form' }>
-
-/** A recorded form submission's request line (its body binds only through the value layer's sealed intent). */
-export type FormSubmissionLine = Omit<RecordedRequest, 'requestBody'>
 
 /** The probe's recorded request line and the acting principal's attested identities (`./delta-witness.ts` witness). */
 export interface ProbeSubmission extends FormSubmissionLine {
@@ -360,16 +365,10 @@ function closedChanges(before: HtmlOwnerRead, after: HtmlOwnerRead): readonly Co
   return out
 }
 
-/** The field is the ONE closed-domain position that changed (`0`: none changed). */
-function soleFieldChange(
-  before: HtmlOwnerRead,
-  after: HtmlOwnerRead,
-  fieldPath: CodecPath,
-): 'ambiguous_field_path' | 0 | 1 {
+/** The closed-domain positions that changed between two pages, by position key (`null`: an ambiguous change). */
+function closedKeys(before: HtmlOwnerRead, after: HtmlOwnerRead): ReadonlySet<string> | null {
   const changed = closedChanges(before, after)
-  if (changed === null) return 'ambiguous_field_path'
-  if (changed.length === 0) return 0
-  return changed.length === 1 && sameCodecPath(changed[0]!, fieldPath) ? 1 : 'ambiguous_field_path'
+  return changed === null ? null : new Set(changed.map(positionKey))
 }
 
 /**
@@ -377,10 +376,10 @@ function soleFieldChange(
  *  1. every target and calibration read binds its cycle's request line to the one form keyed `formKey` (the declared
  *     key itself is identical on both pages); each baseline declares `(name, value)` on that form, and each body
  *     carries it exactly once;
- *  2. the calibration's sole closed-domain delta is the field, from the target's exact baseline reading to `v_cal`;
- *  3. the owner's post-control re-read changed no closed-domain position, the target's sole closed-domain delta is the
- *     field with `after === v_cal` (directional: `approve` never confirms `pending -> rejected`), and `after'` changed
- *     no closed-domain position;
+ *  2. the calibration's closed-domain delta holds the field, from the target's exact baseline reading to `v_cal`;
+ *  3. the owner's post-control re-read changed no closed-domain position, the target's closed-domain delta holds the
+ *     field with `after === v_cal` (directional: `approve` never confirms `pending -> rejected`) and exactly the positions
+ *     the calibration changed (DJ-3 `calibratedSubmitterSubsetMiss`), and `after'` changed no closed-domain position;
  *  4. every body is a form body (a JSON body never carries a submitter).
  */
 export function judgeCalibratedSubmitter(
@@ -411,67 +410,26 @@ export function judgeCalibratedSubmitter(
   }
   const [before, after, calBefore, calAfter] = readings
   if (!before || !after || !calBefore || !calAfter) return 'ambiguous_form_control'
-  if (soleFieldChange(target.before, target.reRead, fieldPath) !== 0) return 'stability_drift'
-  const calChange = soleFieldChange(cal.before, cal.after, fieldPath)
-  if (calChange !== 1) return calChange === 0 ? 'calibration_no_transition' : calChange
+  const field = positionKey(fieldPath)
+  const [drift, calChanged, changed, later] = [
+    closedKeys(target.before, target.reRead),
+    closedKeys(cal.before, cal.after),
+    closedKeys(target.before, target.after),
+    closedKeys(target.after, target.afterAgain),
+  ]
+  if (drift?.size !== 0) return 'stability_drift'
+  if (!calChanged?.has(field))
+    return calChanged?.size === 0 ? 'calibration_no_transition' : 'ambiguous_field_path'
   if (!sameReading(calBefore, before)) return 'calibration_before_mismatch'
-  const change = soleFieldChange(target.before, target.after, fieldPath)
-  if (change !== 1) return change === 0 ? 'no_transition' : change
+  if (!changed?.has(field)) return changed?.size === 0 ? 'no_transition' : 'ambiguous_field_path'
+  const unexplained = calibratedSubmitterSubsetMiss(calChanged, changed)
+  if (unexplained !== null) return unexplained
   if (!sameReading(after, calAfter)) return 'calibration_value_mismatch'
-  if (soleFieldChange(target.after, target.afterAgain, fieldPath) !== 0) return 'readback_unstable'
+  if (later?.size !== 0) return 'readback_unstable'
   const value = after.kind === 'value' ? after.value : ''
   if (value.length > 0 && target.actorIds.includes(value)) return 'actor_principal_value'
   return null
 }
-
-/** A JSON scalar as the kernel's codec leaf (`null`: a container; JSON never holds a non-finite number). */
-function jsonScalar(v: unknown): CodecLeaf | null {
-  if (v === null) return { kind: 'null' }
-  if (typeof v === 'string') return { kind: 'string', value: v }
-  if (typeof v === 'boolean') return { kind: 'boolean', value: v }
-  return typeof v === 'number' && Number.isFinite(v) ? { kind: 'number', value: v } : null
-}
-
-/** A codec path's position key, independent of how its segment objects were spelled. */
-const positionKey = (path: CodecPath): string =>
-  JSON.stringify(path.map(s => (s.kind === 'key' ? ['k', s.key] : ['i', s.index])))
-
-/** Every non-root scalar of a JSON tree by exact position (`null`: no JSON tree, or a shared / cyclic node). */
-function jsonScalarLeaves(doc: CodecDocument): ReadonlyMap<string, CodecLeaf> | null {
-  if (doc.kind !== 'json') return null
-  const out = new Map<string, CodecLeaf>()
-  const seen = new Set<object>()
-  const stack: { readonly node: unknown; readonly path: CodecPath }[] = [
-    { node: doc.root, path: [] },
-  ]
-  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
-    const { node, path } = top
-    if (typeof node !== 'object' || node === null) {
-      const leaf = jsonScalar(node)
-      if (leaf !== null && path.length > 0) out.set(positionKey(path), leaf)
-      continue
-    }
-    if (seen.has(node)) return null
-    seen.add(node)
-    const children: readonly (readonly [CodecPathSegment, unknown])[] = Array.isArray(node)
-      ? node.map((child: unknown, index) => [{ kind: 'index', index }, child] as const)
-      : Object.entries(node).map(([key, child]) => [{ kind: 'key', key }, child] as const)
-    for (const [segment, child] of children) stack.push({ node: child, path: [...path, segment] })
-  }
-  return out
-}
-
-const sameJsonLeaf = (a: CodecLeaf | undefined, b: CodecLeaf | undefined): boolean =>
-  a === undefined || b === undefined
-    ? a === b
-    : a.kind === b.kind && (a.kind === 'null' || (b.kind !== 'null' && a.value === b.value))
-
-/** Every position two JSON readings disagree on (held by one side only, or held differently). */
-const changedPositions = (
-  a: ReadonlyMap<string, CodecLeaf>,
-  b: ReadonlyMap<string, CodecLeaf>,
-): readonly string[] =>
-  [...new Set([...a.keys(), ...b.keys()])].filter(k => !sameJsonLeaf(a.get(k), b.get(k)))
 
 /** The probe's side of a JSON delta: its decoded request body and the owner's later reads of the readback. */
 export interface JsonDeltaProbe {
@@ -562,11 +520,6 @@ function requestTexts(doc: CodecDocument): ReadonlySet<string> | null {
   return out
 }
 
-/** A REST/JSON command's body: none, or a JSON text identical on every calibrated cycle. */
-export type JsonCommandBody =
-  | { readonly kind: 'bodyless' }
-  | { readonly kind: 'json'; readonly text: string }
-
 /** One command on one entity: its request line, its body, and the entity's server-minted handle. */
 export interface JsonCommandLine {
   readonly submission: FormSubmissionLine
@@ -645,22 +598,6 @@ function sameCommand(a: JsonCommandLine, b: JsonCommandLine): boolean {
     lb.method === la.method &&
     rebased === la.pathAndQuery
   )
-}
-
-/** The non-volatile changed positions of one cycle (`null`: a read is no positional JSON tree). */
-function cycleChanges(
-  before: CodecDocument,
-  after: CodecDocument,
-  reRead: CodecDocument | null,
-): {
-  readonly changed: ReadonlySet<string>
-  readonly after: ReadonlyMap<string, CodecLeaf>
-} | null {
-  const [base, now] = [jsonScalarLeaves(before), jsonScalarLeaves(after)]
-  const again = reRead === null ? base : jsonScalarLeaves(reRead)
-  if (base === null || now === null || again === null) return null
-  const volatile = new Set(changedPositions(base, again))
-  return { changed: new Set(changedPositions(base, now).filter(k => !volatile.has(k))), after: now }
 }
 
 /**

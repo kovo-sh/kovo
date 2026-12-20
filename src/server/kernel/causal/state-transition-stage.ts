@@ -25,8 +25,9 @@ import { dischargeNegControl, mintPrgAcceptance } from './neg-control.ts'
 import { judgeLinkedExistence } from './linked-existence.ts'
 import { judgeRehomeMove } from './rehome-collection-value.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
-import { domTextRead, ownerRead } from './sealed-owner-read.ts'
-import { readCodecPath, sameCodecPath } from './entity-binding.ts'
+import { codecDocumentOf, domTextRead, ownerRead } from './sealed-owner-read.ts'
+import { bindCreatedEntity, readCodecPath, sameCodecPath } from './entity-binding.ts'
+import { restActionReadbackUnbound } from './rest-action-binding.ts'
 import { readFormBodyField } from './form-request-body.ts'
 import { jsonDocument, uniqueProbeValueLeaf } from './small-domain-diff.ts'
 import { exactResourceKey } from '../support/resource-identity.ts'
@@ -52,7 +53,6 @@ import {
   TRANSITION_CUSTODY,
   TRANSITION_RE_READ,
   TRANSITION_REST_DELTA,
-  restObjectUnbound,
   type TransitionReadBinding,
 } from './state-transition-types.ts'
 
@@ -91,15 +91,24 @@ export function smallDomainStage(
     page || linked || collectionMove ? 'form_origin' : 'rest_resource'
   const custody = evaluateObligationTree(TRANSITION_CUSTODY[binding], p.view, { arms, groups })
   if (!custody.ok) return fail('causal_effect_unwitnessed', custody)
-  // CC-R3: a REST read binds the probe's own resource key; the exact JSON delta is owed by every REST read with a JSON
-  // state (a self existence reads a `404`).
-  if (binding === 'rest_resource' && restObjectUnbound(p, probe, e.ownerAfter))
+  // DJ-3: a REST read binds the probe's own resource key, or (a field target with the owner's re-read) the entity's
+  // query command or single action segment under its server-minted handle; the exact JSON delta is owed by every exact
+  // REST read with a JSON state (a self existence reads a `404`), an action's delta by the value layer.
+  const minted = bindCreatedEntity(codecDocumentOf(p, e.create), e.entityPath)
+  const handle = minted.ok ? String(minted.binding.handle.value) : ''
+  const rest =
+    binding === 'rest_resource' ? restActionReadbackUnbound(p, probe, e.ownerAfter, handle) : null
+  const action = rest?.bound === true && rest.kind !== 'exact'
+  if (
+    (rest !== null && !rest.bound) ||
+    (action && (e.target.kind !== 'field' || e.stability.kind !== 're_read'))
+  )
     return primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', 'readback_unbound')
   // CC-R3: page text carries no form naming the probe's target, so a DOM text read binds the probe's own object by its
   // byte-exact resource key (a probe on a sub-resource or sibling route of the entity never binds its owner page).
   if (e.target.kind === 'html_dom_text' && pageObjectUnbound(probe, e.ownerAfter))
     return primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', 'readback_unbound')
-  if (binding === 'rest_resource' && e.target.kind !== 'existence') {
+  if (binding === 'rest_resource' && !action && e.target.kind !== 'existence') {
     const delta = evaluateObligationTree(TRANSITION_REST_DELTA, p.view, { arms, groups: {} })
     if (!delta.ok) return fail('causal_effect_unwitnessed', delta)
   }
@@ -143,6 +152,10 @@ export function smallDomainStage(
   const { create, entityOrigin, entityPath, ownerBefore } = e
   const entity = originEntityCustody(p, create, entityOrigin, entityPath, addressed, ownerBefore)
   if (typeof entity === 'string') return miss(entity)
+  // DJ-3: an action binds through the handle the judged entity document mints (a PRG / planted anchor: the same one).
+  const judged = bindCreatedEntity(entity.document, entityPath)
+  if (action && !(judged.ok && String(judged.binding.handle.value) === handle))
+    return miss('readback_unbound')
   if (!decodedWrite(p, probe)) return miss('probe_not_decoded_write')
   const r =
     judgeLinkedExistence(p, probe, e) ??
