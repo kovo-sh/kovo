@@ -7,6 +7,7 @@
     "files": [
       "src/server/protocol/codecs/rest-envelope.ts",
       "src/server/protocol/codecs/rest.ts",
+      "src/server/core/http/wire-failure-token.ts",
       "src/server/protocol/codecs/ws-frame-outcome.ts",
       "src/server/kernel/receipts/proof-receipt-3.ts",
       "src/server/proof-receipt.ts"

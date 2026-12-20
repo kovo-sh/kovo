@@ -172,10 +172,15 @@ describe('structural denial kind', () => {
       denialKindOfReason(fold(302, undefined, { location: '/login' }).denialReason),
       'unauthenticated',
     )
-    // Prose-only denial: reason `message` carries no structural authN signal.
+    // Prose-only error: no table code, so no denial at all (fail closed to `error`, never a denial control).
     const prose = fold(200, { error: 'You must be logged in to continue' })
-    assert.equal(prose.outcome, 'denied')
-    assert.equal(denialKindOfReason(prose.denialReason), 'forbidden')
+    assert.equal(prose.outcome, 'error')
+    assert.equal(prose.denialReason, undefined)
+    // A message that is, as a whole, a table code keeps its structural kind (`message:SESSION_EXPIRED`).
+    assert.equal(
+      denialKindOfReason(fold(200, { error: true, message: 'Session expired' }).denialReason),
+      'unauthenticated',
+    )
   })
 })
 
@@ -190,7 +195,7 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
   const ws = (json: unknown) =>
     decodeWsResponse({ status: 101, headers: {}, json, bodyText: JSON.stringify(json) })
 
-  test('a 2xx prose denial reads its kind off the table words it spells (401 vs. 403), never a flat forbidden', () => {
+  test('a 2xx whole-message table code reads its kind (401 vs. 403), never a flat forbidden', () => {
     for (const message of ['Session expired', 'Login required', 'Unauthenticated']) {
       const d = decodeProtocolResponse(restReq, {
         status: 200,
@@ -204,11 +209,10 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
       assert.equal(d.outcome, 'denied', message)
       assert.equal(denialKindOfReason(d.denialReason), 'forbidden', message)
     }
-    // A mixed refusal + dead-session phrase fails closed to unauthenticated (never a refusal control).
-    assert.equal(
-      denialKindOfReason(rest({ error: 'Forbidden: session expired' }).denialReason),
-      'unauthenticated',
-    )
+    // A mixed refusal + dead-session phrase is prose, not a code: `error` with no denial reason (never a refusal control).
+    const mixed = rest({ error: 'Forbidden: session expired' })
+    assert.equal(mixed.outcome, 'error')
+    assert.equal(mixed.denialReason, undefined)
   })
 
   test('every AUTH_DENIAL_CODE_KINDS key as a WS frame type is a denial carrying its table kind', () => {
