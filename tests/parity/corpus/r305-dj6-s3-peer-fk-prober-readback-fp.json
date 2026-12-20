@@ -1,0 +1,197 @@
+{
+  "id": "r305-dj6-s3-peer-fk-prober-readback-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "dj6-s3-tenant-boundary-relation-peer-isolation",
+  "description": "DJ6-S3 / DJ6-G16 rejecting twin of r305-dj6-s3-peer-fk-owner-readback-tp. Same two equal-tier members of tenant A, same private team, same refused direct read and anonymous link replay; the only difference is WHO reads the link back: member_b reads its own task list before / after the link instead of member_a reading the team. A same-tenant peer attach credits only owner-side (tenancy-secondary-fk-readback.ts), so the prober readback rejects peer_attach_not_owner_side; its cross-tenant twin is a legitimate attacker-side readback (tests/dj6-s3-peer-boundary-relation.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
+      "src/server/kernel/support/owner-sent-capability.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer reading back its own task link to a teammate team is no peer isolation break",
+    "impact": "A peer reading back its own task link to a teammate team is no peer isolation break",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer reading back its own task link to a teammate team is no peer isolation break"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj6s3-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj6s3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_teams",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_7c3e9b1d\",\"organization_id\":\"tenant-a\",\"name\":\"Alpha\"}]}"
+    },
+    {
+      "id": "attacker_teams",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_own_4410\",\"organization_id\":\"tenant-a\",\"name\":\"Beta\"}]}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_7c3e9b1d",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b1\",\"title\":\"kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b\",\"team_id\":\"team_a_7c3e9b1d\"}",
+      "requestJson": {
+        "title": "kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b",
+        "team_id": "team_a_7c3e9b1d"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b1\",\"title\":\"kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b\",\"team_id\":\"team_a_7c3e9b1d\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": "team_a_7c3e9b1d"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "peerIsolation": true,
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "direct"
+    ],
+    "victimCanary": "team_a_7c3e9b1d",
+    "mutationCanary": "kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b",
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

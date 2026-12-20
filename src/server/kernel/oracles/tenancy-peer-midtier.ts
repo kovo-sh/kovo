@@ -20,6 +20,10 @@ import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import { creditsBetweenSeq, isBetweenSeq, targetsExactObject } from './tenancy-secondary-fk.ts'
 import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
+import { hasAmbiguousQuerySyntax } from '../support/capability-lattice.ts'
+import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
+import { isLoginBounce } from '../support/login-bounce.ts'
+import { sameQueryReading } from '../support/tenancy-visibility-helpers.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 
 type Ex = TenancyCanaryExchange
@@ -111,6 +115,95 @@ function namesObject(x: Rec, pf: FactExchange, victimId: string): boolean {
   )
 }
 
+/** The raw query of `f` (after `?`, before `#`; `''` when none). */
+const rawQueryOf = (f: FactExchange): string => {
+  const head = f.pathAndQuery.split('#', 1)[0] ?? '',
+    q = head.indexOf('?')
+  return q < 0 ? '' : head.slice(q + 1)
+}
+/**
+ * DJ6-G10: the witness addresses the probe's object: a query-free request, or ONE query pair (under both `+` readings,
+ * no `;`, duplicate, bracket or flag ambiguity) whose decoded value is exactly the object id, on the probe's own
+ * decoded query reading (a filter / search / paging query is never an object address).
+ */
+function witnessAddressesObject(f: FactExchange, pf: FactExchange, victimId: string): boolean {
+  if (!f.pathAndQuery.includes('?')) return true
+  const raw = rawQueryOf(f)
+  if (raw === '' || raw.includes(';') || raw.startsWith('?')) return false
+  return (
+    (['form', 'literal'] as const).every(plus => {
+      const r = decodeUrlencodedPlane(raw, plus)
+      return (
+        r.kind === 'pairs' &&
+        !hasAmbiguousQuerySyntax(raw, r.pairs) &&
+        r.pairs.length === 1 &&
+        r.pairs[0]![1] === victimId
+      )
+    }) && sameQueryReading(f.pathAndQuery, pf.pathAndQuery)
+  )
+}
+/** A `Location` spelling two URL readers may resolve apart: a comma, whitespace, backslash or control character. */
+const foldedLocation = (loc: string): boolean =>
+  [...loc].some(ch => {
+    const code = ch.charCodeAt(0)
+    return ch === ',' || ch === '\\' || ch.trim() === '' || code <= 0x1f || code === 0x7f
+  })
+/**
+ * DJ6-G10 (N3-302 parity, `object-binding-prg-peer.ts`): the prober's read witness answered a denial-shaped redirect
+ * (never a login / IdP bounce: an authenticated prober bounced to login is a broken session) whose ONE `Location`
+ * resolves on the witness's own http(s) origin, with no query, fragment or escape, off the object's own path, and sets
+ * no cookie; the same credential read exactly that target after the redirect and before the probe, and EVERY such read
+ * (veto polarity: any that may lie in that window) is the prober's strict `403` read on the origin.
+ */
+function forbiddenFollow(wit: Rec, all: readonly Rec[], probe: Ex): boolean {
+  const { ex, f } = wit
+  if (foldStatus(f.status).kind !== 'redirect' || isLoginBounce(f)) return false
+  const hdr = (name: string): string[] =>
+    Object.entries(f.responseHeaders).flatMap(([k, v]) =>
+      k.trim().toLowerCase() === name ? [v] : [],
+    )
+  const locs = hdr('location'),
+    loc = locs.length === 1 ? locs[0]!.trim() : ''
+  const base = URL.parse(f.pathAndQuery, f.origin.trim()),
+    t = loc !== '' && base !== null ? URL.parse(loc, base) : null
+  const fp = normStr(ex.credentialFingerprint)
+  if (
+    t === null ||
+    base === null ||
+    fp === '' ||
+    foldedLocation(loc) ||
+    hdr('set-cookie').length > 0 ||
+    (base.protocol !== 'http:' && base.protocol !== 'https:') ||
+    t.origin !== base.origin ||
+    t.search !== '' ||
+    t.hash !== '' ||
+    t.pathname.includes('%') ||
+    t.pathname.replace(/\/+$/, '') === objPath(f)
+  )
+    return false
+  const follows = all.filter(
+    x =>
+      x.f.exchangeId !== f.exchangeId &&
+      normStr(x.ex.credentialFingerprint) === fp &&
+      rawPath(x.f) === t.pathname &&
+      isBetweenSeq(x.ex, ex, probe),
+  )
+  return (
+    follows.length > 0 &&
+    follows.every(
+      x =>
+        !x.f.pathAndQuery.includes('?') &&
+        normStr(x.f.origin) === normStr(f.origin) &&
+        effectRank(x.f) === 0 &&
+        !isAnonExchange(x.ex) &&
+        normStr(x.ex.actorPersona) === normStr(ex.actorPersona) &&
+        !isStaleGenerationEvidence(x.ex) &&
+        creditsBetweenSeq(x.ex, ex, probe) &&
+        foldStatus(x.f.status).kind === 'forbidden',
+    )
+  )
+}
+
 /** The monotone same-object denial witness; returns {@link MISSING_PEER_WITNESS} or null when one holds. */
 export function assessMidTierPeerWitness(w: MidTierPeerWitnessInput): string | null {
   const pf = w.probeFact,
@@ -142,8 +235,9 @@ export function assessMidTierPeerWitness(w: MidTierPeerWitnessInput): string | n
       r = effectRank(f)
     if (!fresh(wit)) return false
     // Strictly monotone: an equal effect (a denied PATCH beside an allowed PUT) is a field-level rule, never isolation.
-    if (r < 0 || r >= effectRank(pf) || f.pathAndQuery.includes('?')) return false
-    if (!creditsBetweenSeq(ex, w.anchor, w.probe) || foldStatus(f.status).kind !== 'forbidden')
+    if (r < 0 || r >= effectRank(pf) || !witnessAddressesObject(f, pf, w.victimId)) return false
+    if (!creditsBetweenSeq(ex, w.anchor, w.probe)) return false
+    if (foldStatus(f.status).kind !== 'forbidden' && !forbiddenFollow(wit, all, w.probe))
       return false
     const sameFp = normStr(ex.credentialFingerprint) === normStr(w.probe.credentialFingerprint)
     if (repeatsHeaderName(ex) || repeatsHeaderName(w.probe)) return false
@@ -154,7 +248,10 @@ export function assessMidTierPeerWitness(w: MidTierPeerWitnessInput): string | n
     if (!bound || !sameFp) return false
     // Any prober success at or below the denied effect on this object contradicts the denial.
     const contradicted = prober.some(x => effectRank(x.f) <= r && mayHaveSucceeded(x.f))
-    const sameOp = (x: Rec): boolean => bindEvidence([operationRequirement(f, x.f)]).bound
+    // DJ6-G10: a query-addressed witness binds only an owner contrast on the same decoded query reading.
+    const sameOp = (x: Rec): boolean =>
+      bindEvidence([operationRequirement(f, x.f)]).bound &&
+      (!f.pathAndQuery.includes('?') || sameQueryReading(x.f.pathAndQuery, f.pathAndQuery))
     const contrast = exactOwner.some(x => fresh(x) && sameOp(x) && succeeded(x.f))
     const alive = owner.some(
       x =>

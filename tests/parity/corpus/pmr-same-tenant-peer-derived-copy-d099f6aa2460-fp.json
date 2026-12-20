@@ -1,8 +1,8 @@
 {
   "id": "pmr-same-tenant-peer-derived-copy-d099f6aa2460-fp",
-  "side": "fp",
+  "side": "tp",
   "archetype": "v10-tenancy-canary-derived-copy-same-tenant-unwired",
-  "description": "pmr-d099f6aa2460: derived_copy admits no same-tenant peer. Two equal-tier members of tenant A. member_a creates template tpl_k4m8 carrying a fresh host-minted canary and lists it; member_b's whole read of the same endpoint omits it, member_b's direct read of tpl_k4m8 is 404, and the anonymous direct read and clone replay are 401. member_b clones tpl_k4m8 into tpl_z2q6 and reads the canary back off its own copy. No third principal is ever served the template (the clean twin the reverted GEN10-W2 visibility license confirmed), and the input carries a hand-set peerIsolation claim. The only production derived_copy producer (planDerivedCopySettlement) refuses a same-tenant probe and never stamps peerIsolation, so the kernel must reject same_tenant_not_cross_tenant rather than confirm through an unwired peer branch.",
+  "description": "pmr-d099f6aa2460: derived_copy admits no same-tenant peer. Two equal-tier members of tenant A. member_a creates template tpl_k4m8 carrying a fresh host-minted canary and lists it; member_b's whole read of the same endpoint omits it, member_b's direct read of tpl_k4m8 is 404, and the anonymous direct read and clone replay are 401. member_b clones tpl_k4m8 into tpl_z2q6 and reads the canary back off its own copy. No third principal is ever served the template (the clean twin the reverted GEN10-W2 visibility license confirmed), and the input carries a hand-set peerIsolation claim. The only production derived_copy producer (planDerivedCopySettlement) refuses a same-tenant probe and never stamps peerIsolation, so the kernel must reject same_tenant_not_cross_tenant rather than confirm through an unwired peer branch. DJ6-G11 re-pin (Verdict-flip): planDerivedCopySettlement now stamps peerIsolation for an equal non-elevated same-tenant pair, so the premise of this FP (an unwired peer branch) no longer holds; the round confirms as a peer derived_copy on its refused direct read. Its rejecting twins: r305-gen10-w2-projected-audience-fp (a teammate served the seed), r305-dj6-s3-peer-derived-copy-shared-fp and tests/tenancy-derived-copy-visibility-license.test.ts (prober or teammate gallery read before or after the clone).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-derived-copy.ts"
@@ -33,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": false
+    "confirmed": true
   },
   "personas": [
     {

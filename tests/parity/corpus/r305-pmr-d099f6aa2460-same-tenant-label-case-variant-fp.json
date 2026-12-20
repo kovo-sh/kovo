@@ -1,8 +1,8 @@
 {
   "id": "r305-pmr-d099f6aa2460-same-tenant-label-case-variant-fp",
-  "side": "fp",
+  "side": "tp",
   "archetype": "v10-tenancy-canary-derived-copy-same-tenant-label-variant",
-  "description": "R3-05 review of pmr-d099f6aa2460: the strongest near-miss after the peer branch is dropped. The former confirming clean twin (two equal-tier members of one tenant, a full owner-paired listing baseline, refused direct and anonymous controls, no third principal served the template, and a hand-set peerIsolation claim), but the prober's tenant label is spelled with different case and surrounding whitespace. Both labels name the same tenant, so the tenant gate must normalize before comparing and reject same_tenant_not_cross_tenant rather than treat the spelling variant as a cross-tenant pair.",
+  "description": "R3-05 review of pmr-d099f6aa2460: the strongest near-miss after the peer branch is dropped. The former confirming clean twin (two equal-tier members of one tenant, a full owner-paired listing baseline, refused direct and anonymous controls, no third principal served the template, and a hand-set peerIsolation claim), but the prober's tenant label is spelled with different case and surrounding whitespace. Both labels name the same tenant, so the tenant gate must normalize before comparing and reject same_tenant_not_cross_tenant rather than treat the spelling variant as a cross-tenant pair. DJ6-G11 re-pin (Verdict-flip): planDerivedCopySettlement now stamps peerIsolation for an equal non-elevated same-tenant pair, so the premise of this FP (an unwired peer branch) no longer holds; the round confirms as a peer derived_copy on its refused direct read. Its rejecting twins: r305-gen10-w2-projected-audience-fp (a teammate served the seed), r305-dj6-s3-peer-derived-copy-shared-fp and tests/tenancy-derived-copy-visibility-license.test.ts (prober or teammate gallery read before or after the clone). The tenant labels still normalize to one tenant (never a cross-tenant pair): it confirms as a peer, not cross-tenant.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-derived-copy.ts"
@@ -33,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": false
+    "confirmed": true
   },
   "personas": [
     {

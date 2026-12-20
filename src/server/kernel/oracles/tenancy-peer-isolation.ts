@@ -39,6 +39,8 @@ import {
 } from '../support/tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
+import { isLoginBounce } from '../support/login-bounce.ts'
+import { findObjectById } from '../support/tenancy-record-id-keys.ts'
 import {
   AUTH_DENIED,
   authorityOf,
@@ -122,6 +124,36 @@ function baselineShape(ex: Ex, f: FactExchange): 'whole' | 'markup' | 'partial' 
     ),
   )
   return open || walk.kind !== 'complete' ? 'partial' : 'whole'
+}
+
+/**
+ * DJ6-G8 (veto polarity): a non-owner 2xx `ex` may serve principal_b's object id. An opaque id keeps the k2 custody
+ * matcher. A non-opaque id (a short integer or slug) is a whole token of unrelated text far too often (any HTML page
+ * holding the digit `3`), so when the probe addresses it as its own last path segment it names the object only as a
+ * decoded JSON record whose own id it is, or as the object's own URL path in the response (an unobservable body may
+ * carry it: fail closed). A probe that never spells the id as its last path segment keeps the raw scan (unchanged).
+ */
+function servesObjectId(ex: Ex, f: FactExchange, id: string, pf: FactExchange): boolean {
+  const opaque = servedCustodyMayHold(ex, id)
+  if (opaque !== null) return opaque
+  const path = objPath(pf)
+  if (path.split('/').pop() !== id) return rawResponseContainsCanary(ex, id)
+  return findObjectById(f.responseJson, id) !== null || rawResponseContainsCanary(ex, path)
+}
+
+/** DJ6-G9: the anonymous login-bounce reading `isRefusedControl` credits (an anonymous arm only, never a named one). */
+const LOGIN_BOUNCE_REFUSAL = Object.freeze({ kind: 'denied_or_not_found' as const })
+/**
+ * The peer's same-object anonymous control is refused: a `401` / `403` auth denial, or (DJ6-G9, cookie-auth apps) a
+ * login / IdP bounce, both through the one anonymous-replay refusal primitive (credential-free identity, no method
+ * override, canary-free).
+ */
+const peerAnonRefused = (a: Ex, f: FactExchange, leaks: boolean): boolean => {
+  const arm = anonArmOf(a, f)
+  return (
+    isAnonReplayRefused(arm, AUTH_DENIED, leaks) ||
+    (isLoginBounce(f) && isAnonReplayRefused(arm, LOGIN_BOUNCE_REFUSAL, leaks))
+  )
 }
 
 /**
@@ -342,7 +374,8 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
     if (!isHttp2xx(f.status)) continue
     if (targetsExactObject(ex, w.victimId, f)) continue
     const served = (t: string) => servedCustodyMayHold(ex, t) ?? rawResponseContainsCanary(ex, t)
-    if (served(victimCanary) || served(w.victimId)) return 'shared_tenant_resource'
+    if (served(victimCanary) || servesObjectId(ex, f, w.victimId, w.probeFact))
+      return 'shared_tenant_resource'
   }
   const af = factOf(w.graph, w.anchor)
   // The pool's reads of the probe's concrete parent collection (BH49: never a template-equal sibling parent).
@@ -399,7 +432,7 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
       !f ||
       isStale(a) ||
       authorityOf(f, rawHdr(a, 'host')) !== probeAuth ||
-      !isAnonReplayRefused(anonArmOf(a, f), AUTH_DENIED, rawResponseContainsCanary(a, victimCanary))
+      !peerAnonRefused(a, f, rawResponseContainsCanary(a, victimCanary))
     )
       return false
     const av = sealFacts([af, f]),

@@ -1,4 +1,4 @@
 {
   "id": "r305-gen10-w2-projected-audience-fp",
-  "signature": "tenancy_canary/same_tenant_not_cross_tenant"
+  "signature": "tenancy_canary/victim_anchor_public_or_shared"
 }

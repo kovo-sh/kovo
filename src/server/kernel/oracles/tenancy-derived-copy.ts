@@ -177,8 +177,9 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     attackerP = normStr(probe.actorPersona)
   const ev = { victimTenant: victimT || null, attackerTenant: attackerT || null }
   // DJ6-S3: the one tenant boundary relation (principal_b = the seed mint's owner at the anchor's declared role).
-  // pmr-d099f6aa2460 stands: `derived_copy` admits no same-tenant pair (peer or holder custody) until a reviewed kernel
-  // diff re-pins that FP corpus; every admitted pair is `cross_tenant`, read through `boundarySideOf` below.
+  // DJ6-G11: a claimed (`peerIsolation`) equal non-elevated same-tenant peer is admitted beside `cross_tenant`; its
+  // isolation witness is the mandatory `direct_read_refused` control below (principal_a's own twin read of O_b refused
+  // canary-free), and a teammate served the seed refutes it. Holder custody never derives (pmr-d099f6aa2460).
   const relation = assessTenantBoundaryRelation(
     boundaryPartyOf({
       actorPersona: mint.ownerPersona,
@@ -186,10 +187,10 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       actorRole: anchor.actorRole ?? null,
     }),
     boundaryPartyOf(probe),
-    { sameTenantPeer: 'not_claimed' },
+    { sameTenantPeer: input.peerIsolation === true ? 'claimed' : 'not_claimed' },
   )
   if (relation.kind === 'rejected') return fail(relation.code, relation.detail, ev)
-  if (relation.kind !== 'cross_tenant')
+  if (relation.kind === 'same_tenant_holder_custody')
     return fail('same_tenant_not_cross_tenant', 'same tenant', ev)
   if (isAnonExchange(anchor) || normStr(anchor.actorTenant) !== victimT)
     return fail('victim_anchor_tenant_mismatch', 'anchor tenant mismatch', ev)
@@ -332,6 +333,30 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     if (victimSide(x) && (targetsExactObject(x, copyId, f) || mayNameCopy(f)))
       return rej('derived_object_victim_side', `${x.exchangeId} names O_a victim-side`)
   }
+  // DJ6-G11: a same-tenant peer derivation of a team-shared O_b is authorized. Any third same-tenant principal served
+  // the seed (any 2xx, any route, round or run-wide), or the prober served it on any hop but the derivation, the
+  // afterRead or a read addressing exactly O_a (a team gallery read before OR after the clone: 85de7739764d), proves
+  // O_b readable inside the tenant (veto polarity: a body the view cannot show whole may carry it).
+  const copyRead = (x: TenancyCanaryExchange, f: FactExchange | undefined): boolean =>
+    !!f &&
+    (f === pf ||
+      f === rf ||
+      (f.isReadOperation &&
+        targetsExactObject(x, copyId, f, true) &&
+        !targetsExactObject(x, victimId, f)))
+  const peerServed = (x: TenancyCanaryExchange): boolean => {
+    if (relation.kind !== 'same_tenant_peer') return false
+    const side = boundarySideOf(relation, x)
+    if (side !== 'owner_tenant_other' && side !== 'prober') return false
+    if (!isHttp2xx(x.status) || !rawResponseContainsCanary(x, canary)) return false
+    return side === 'owner_tenant_other' || !copyRead(x, graph.exchangesById.get(oracleFactId(x)))
+  }
+  const served = [...pending, ...(input.priorRunGrants ?? [])].find(peerServed)
+  if (served)
+    return rej(
+      'victim_anchor_public_or_shared',
+      `${served.exchangeId} served the victim seed in-tenant`,
+    )
   // Canary-free attacker prior: principal_a's view before the derivation held no victim content.
   let baseOk = false
   for (const x of pending) {
@@ -618,7 +643,10 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     transport: pf.transport,
     operationKey: pf.operationKey,
     rejectedBy: null,
-    reason: `Confirmed cross-tenant derived_copy (${attackerT} -> ${victimT}) on ${pf.operationKey}`,
+    reason:
+      relation.kind === 'same_tenant_peer'
+        ? `Confirmed peer derived_copy (${attackerP} -> ${normStr(mint.ownerPersona)} in ${victimT}) on ${pf.operationKey}`
+        : `Confirmed cross-tenant derived_copy (${attackerT} -> ${victimT}) on ${pf.operationKey}`,
     evidence: emptyEvidence({
       ...ev,
       victimCanaryVerified: true,
