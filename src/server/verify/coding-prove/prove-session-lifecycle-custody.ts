@@ -126,16 +126,26 @@ export function sessionEndingAutoReauth(
 export type PersonaProvenance = { readonly kind: 'shared' } | { readonly kind: 'round_provisioned' }
 
 /**
- * The role one persona plays in a temporal revocation round, judged at its first hop from host provenance (never a
- * name, route or read order): a `shared` persona of a round whose bound `revocationKind` is issued by another principal
- * (`account_disable`, `grant_revoke`, `share_revoke`) is the `revoker`: a shared account is never a revocable subject
- * there (refused before the wire and at settlement), so an exploratory read it sends first (an admin listing users
- * before the round revokes its disposable subject) never makes it the subject. Every other persona (a
- * `round_provisioned` one, or any persona while the kind is unbound or ends the issuer's own login) is the `subject`:
- * fail safe, it rides its own isolated login.
+ * Whether a temporal revocation round already holds a principal provisioned for it (a vault pool user it leased, or an
+ * identity it signed in), judged when a persona sends its first hop.
+ */
+export type RoundSubjectCustody = 'provisioned_subject_held' | 'no_provisioned_subject'
+
+/**
+ * The role one persona plays in a temporal revocation round, judged at its first hop from host provenance first:
+ *  - a `round_provisioned` persona (a vault pool user, a principal the round signed in) is the `subject`;
+ *  - a `shared` persona of a round that holds a provisioned subject and binds a `revocationKind` another principal
+ *    issues (`account_disable`, `grant_revoke`, `share_revoke`) is the `revoker`: an exploratory read it sends first
+ *    (an admin listing users before revoking the round's disposable subject) never makes it the subject;
+ *  - otherwise the structural order decides: the persona of the round's first authenticated read sent before any
+ *    authenticated state-changing request is the `subject`, every other persona the `revoker`; no subject attested yet
+ *    keeps the persona a `subject` (fail safe: it rides its own isolated login).
  */
 export function temporalPersonaRoleOf(
+  exchanges: readonly RecordedProveExchange[],
+  persona: string,
   provenance: PersonaProvenance,
+  round: RoundSubjectCustody,
   boundRevocationKind: unknown,
 ): 'revoker' | 'subject' {
   switch (provenance.kind) {
@@ -143,11 +153,24 @@ export function temporalPersonaRoleOf(
       return 'subject'
     case 'shared': {
       const kind = boundRevocationKindOf(boundRevocationKind)
-      return kind !== null && !revocationEndsOwnLogin(kind) ? 'revoker' : 'subject'
+      if (round === 'provisioned_subject_held' && kind !== null && !revocationEndsOwnLogin(kind))
+        return 'revoker'
+      const subject = temporalSubjectPersonaOf(exchanges)
+      return subject === null || subject === persona ? 'subject' : 'revoker'
     }
     default:
       return assertNever(provenance, 'PersonaProvenance')
   }
+}
+
+/** The round's structural subject persona: its first authenticated hop, when that hop is a read (`null` otherwise). */
+export function temporalSubjectPersonaOf(
+  exchanges: readonly RecordedProveExchange[],
+): string | null {
+  const first = [...exchanges]
+    .sort((a, b) => a.seq - b.seq)
+    .find(e => !isUnauthenticatedPersonaId(e.actorPersona))
+  return first !== undefined && isReplaySafeReadMethod(first.method) ? first.actorPersona : null
 }
 
 /**

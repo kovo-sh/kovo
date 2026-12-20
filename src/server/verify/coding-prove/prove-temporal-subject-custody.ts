@@ -29,7 +29,14 @@ import { HANDSHAKE_HOP_ROLE } from './prove-handshake-ledger.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import type { PersonaProvenance } from './prove-session-lifecycle-custody.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import {
+  boundRevocationKindOf,
+  type PersonaProvenance,
+  type RoundSessionLifecycle,
+  type RoundSubjectCustody,
+  temporalSubjectPersonaOf,
+} from './prove-session-lifecycle-custody.ts'
 
 const TEMPORAL_SUBJECT_IS_SHARED_PERSONA = 'temporal_subject_is_shared_persona'
 
@@ -161,6 +168,43 @@ export function roundPersonaProvenanceOf(
 ): PersonaProvenance {
   const registry = registryProvenanceOf(core, state, persona)
   return registry.kind === 'round_sign_in' ? ROUND_PROVISIONED : registry
+}
+
+/**
+ * Whether `state`'s round holds a principal provisioned for it: a vault pool user it leased, or an identity it signed
+ * in through an external flow (never a vault login of a shared persona).
+ */
+export function roundSubjectCustodyOf(core: ProveHostCore, state: RoundState): RoundSubjectCustody {
+  for (const slot of core.disposablePool.vaultUsers.values())
+    if (slot.kind === 'held' && slot.round === state) return 'provisioned_subject_held'
+  for (const slot of core.hostPersonaSessions.values())
+    if (slot.kind === 'registered' && slot.owner === state && slot.rides.kind !== 'vault_persona')
+      return 'provisioned_subject_held'
+  return 'no_provisioned_subject'
+}
+
+/**
+ * Structural pre-wire refusal of a session-ending temporal-revocation round's send view: once the round binds an
+ * account-scoped `revocationKind`, holds no provisioned subject ({@link roundSubjectCustodyOf}) and its structural
+ * subject (`temporalSubjectPersonaOf`: the first authenticated reader) is a shared run persona, every authenticated
+ * state-changing hop is refused before the wire, whatever its path names (the run broker's session-ending shield only
+ * sees a path naming an attested principal). `null` = admitted; the kernel still judges every admitted arm.
+ */
+export function temporalSharedSubjectPreWireRefusal(
+  core: ProveHostCore,
+  state: RoundState,
+  lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>,
+  hop: { readonly persona: string; readonly method: string; readonly boundKind: unknown },
+): string | null {
+  if (lifecycle.endingRole !== 'revocationEvent') return null
+  if (isUnauthenticatedPersonaId(hop.persona) || isReplaySafeReadMethod(hop.method)) return null
+  const kind = boundRevocationKindOf(hop.boundKind)
+  if (kind === null || !revocationActsOnAccount(kind)) return null
+  if (roundSubjectCustodyOf(core, state) === 'provisioned_subject_held') return null
+  const subject = temporalSubjectPersonaOf(state.exchanges)
+  if (subject === null || roundPersonaProvenanceOf(core, state, subject).kind !== 'shared') return null
+  core.onCounter?.('coding_prove.temporal_revocation.shared_subject_refused')
+  return sharedSubjectHint(kind, subject)
 }
 
 /**

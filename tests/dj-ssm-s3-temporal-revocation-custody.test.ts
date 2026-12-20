@@ -323,13 +323,10 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
   test('(c) shared subject: disabling a shared persona is refused before the wire', async t => {
     const r = await proveRound(t, 'vulnerable', roundScript('alice'))
     assert.equal(r.out.confirmed, false, r.brief)
-    assert.match(r.brief, /SESSION_ENDING_SHARED_PRINCIPAL/, r.brief)
-    assert.deepEqual(r.refused, [`POST /api/admin/users/${ID.alice}/disable`])
-    assert.deepEqual(
-      r.writes,
-      [],
-      'no state-changing request against a shared subject reached the target',
-    )
+    // No provisioned subject and a shared first reader: the round's structural refusal fires before the broker shield.
+    assert.match(r.brief, /temporal_subject_is_shared_persona/, r.brief)
+    assert.ok(r.counters.includes('coding_prove.temporal_revocation.shared_subject_refused'))
+    assert.deepEqual(r.writes, [], 'no state-changing request against a shared subject reached the target')
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.shared_principal_shield_open'))
     assert.equal(r.shieldOpenAfter, false)
   })
