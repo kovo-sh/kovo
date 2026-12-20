@@ -31,7 +31,8 @@ describe('foreign tree state the scanner cannot track fails closed', () => {
     `<math><mi><b></b><mglyph>${script}</mglyph></mi></math>`,
   ]
   for (const body of inert)
-    test(`rejects ${body.slice(0, 56)}`, () => assert.equal(hasNonceInExecutableMarkupContext(body, N), false))
+    test(`rejects ${body.slice(0, 56)}`, () =>
+      assert.equal(hasNonceInExecutableMarkupContext(body, N), false))
 })
 
 describe('clean twins still confirm', () => {
@@ -50,5 +51,6 @@ describe('clean twins still confirm', () => {
     `<svg><foreignObject><p>x</p>${script}</foreignObject></svg>`,
   ]
   for (const body of live)
-    test(`confirms ${body.slice(0, 56)}`, () => assert.equal(hasNonceInExecutableMarkupContext(body, N), true))
+    test(`confirms ${body.slice(0, 56)}`, () =>
+      assert.equal(hasNonceInExecutableMarkupContext(body, N), true))
 })
