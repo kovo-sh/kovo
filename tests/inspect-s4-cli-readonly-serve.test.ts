@@ -136,7 +136,7 @@ function fixture(t: { after(fn: () => void): void }): Fixture {
   )
   writeFileSync(
     join(scratchDir, 'exchanges', 'r1.call.json'),
-    JSON.stringify({ toolCallId: 'call-1', round: 1 }),
+    JSON.stringify({ toolCallId: 'call-1', sessionId }),
   )
   return { dir, dataDir, scratchDir, runId, sessionId }
 }
