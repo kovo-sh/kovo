@@ -354,9 +354,12 @@ static_checks_declare() {
   static_check "extension footprint schema check" node scripts/check-extension-footprint.ts --self-check
   # Bug-museum test-signal canary (~2s): injects each escaped-class fault into a scratch tree and
   # requires the finding ledger to flag its expected row (kill rate must stay N/N; baseline green).
-  # Exports main() (in-process runner); it spawns ledger children itself.
+  # Exports main() (in-process runner); it spawns ledger children itself. Scoped skip: unless the gate is forced full,
+  # it exits 0 without running when nothing in its declared input scope changed since the base's merge-base.
   if fixture_ships scripts/check-test-signal.ts tests/scenarios/run-ledger.ts; then
-    static_check "bug-museum test-signal canary (finding ledger kill rate)" node scripts/check-test-signal.ts
+    local -a signal_scope=(--skip-unchanged-since "${KOVO_GATE_BASE_REF:-main}")
+    [[ "${FORCE_FULL_SCOPE:-0}" == 1 ]] && signal_scope=()
+    static_check "bug-museum test-signal canary (finding ledger kill rate)" node scripts/check-test-signal.ts "${signal_scope[@]}"
   fi
   # Confirmation-kernel structural guard (<1s, hermetic): every scripts/kernel-manifest.json file exists on disk
   # (fail closed). Line length is the oxfmt gate's job (KERNEL-OXFMT PR-3). Exports main() (in-process runner).
