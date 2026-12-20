@@ -36,7 +36,8 @@ test('the model_key source follows the precedence staged > typed > piped > env >
 })
 
 test('only the browser sign-in progress line mentions the browser', () => {
-  for (const source of ['typed', 'piped', 'env']) assert.doesNotMatch(recovery.modelKeyProgress(source), BROWSER)
+  for (const source of ['typed', 'piped', 'env'])
+    assert.doesNotMatch(recovery.modelKeyProgress(source), BROWSER)
   assert.match(recovery.modelKeyProgress('typed'), /you typed/)
   assert.match(recovery.modelKeyProgress('env'), /OPENROUTER_API_KEY/)
   assert.match(recovery.modelKeyProgress('browser'), /browser/)
@@ -46,7 +47,9 @@ test('only the browser sign-in progress line mentions the browser', () => {
 
 test('a typed key prints a typed-key progress line and never mentions the browser', async t => {
   const { cli } = harness(t)
-  const result = await cli(['setup', '--key-prompt'], { setup: { promptKey: typedKey, ask: menu().ask } })
+  const result = await cli(['setup', '--key-prompt'], {
+    setup: { promptKey: typedKey, ask: menu().ask },
+  })
   assert.equal(result.code, 0, result.stderr)
   assert.match(result.stderr, /\[kovo\] Saving the OpenRouter key you typed/)
   assert.doesNotMatch(result.stderr, /sign-in continues in the browser/)
@@ -80,7 +83,10 @@ test('a fresh state records a human driver; any agent-surface call records an ag
   assert.equal(setupState.recordDriver(agent, 'agent', 9), agent)
   assert.equal(setupState.recordDriver(agent, 'terminal', 9), agent)
   assert.equal(setupState.validateSetupState(agent), null)
-  assert.equal(setupState.validateSetupState({ ...fresh, driver: { kind: 'agent' } }), 'invalid driver')
+  assert.equal(
+    setupState.validateSetupState({ ...fresh, driver: { kind: 'agent' } }),
+    'invalid driver',
+  )
   // A state file written before the driver was recorded never lets a terminal run past an agent.
   const { driver: _driver, ...legacy } = fresh
   assert.equal(setupState.validateSetupState(legacy), null)
@@ -94,7 +100,10 @@ test('agent-driven: --key-prompt saves the key, keeps the go-back message and ru
   assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).driver.kind, 'agent')
   calls.length = 0
   const result = await cli(['setup', '--key-prompt'], {
-    setup: { promptKey: typedKey, ask: async () => assert.fail('no app menu while an agent drives setup') },
+    setup: {
+      promptKey: typedKey,
+      ask: async () => assert.fail('no app menu while an agent drives setup'),
+    },
   })
   assert.equal(result.code, 0, result.stderr)
   assert.deepEqual(calls, ['model_key_direct'])
@@ -110,7 +119,9 @@ test('human-only: after a plain kovo setup, --key-prompt saves the key and conti
   assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).driver.kind, 'human')
   calls.length = 0
   const io = menu()
-  const result = await cli(['setup', '--key-prompt'], { setup: { promptKey: typedKey, ask: io.ask } })
+  const result = await cli(['setup', '--key-prompt'], {
+    setup: { promptKey: typedKey, ask: io.ask },
+  })
   assert.equal(result.code, 0, result.stderr)
   assert.deepEqual(calls, ['model_key_direct', 'app', 'lab_boot', 'open'])
   assert.match(io.asked[0], /\n1\. This repo\n/)
@@ -123,9 +134,20 @@ test('human-only: after a plain kovo setup, --key-prompt saves the key and conti
 test('no setup yet: --key-prompt runs every step in this terminal, the key typed once', async t => {
   const { cli, calls } = harness(t)
   const io = menu()
-  const result = await cli(['setup', '--key-prompt'], { setup: { promptKey: typedKey, ask: io.ask } })
+  const result = await cli(['setup', '--key-prompt'], {
+    setup: { promptKey: typedKey, ask: io.ask },
+  })
   assert.equal(result.code, 0, result.stderr)
-  assert.deepEqual(calls, ['preflight', 'runtime', 'ensure_running', 'start', 'model_key_direct', 'app', 'lab_boot', 'open'])
+  assert.deepEqual(calls, [
+    'preflight',
+    'runtime',
+    'ensure_running',
+    'start',
+    'model_key_direct',
+    'app',
+    'lab_boot',
+    'open',
+  ])
   assert.equal(io.asked.length, 1)
   assert.doesNotMatch(result.stderr, /Go back to your coding agent/)
 })
