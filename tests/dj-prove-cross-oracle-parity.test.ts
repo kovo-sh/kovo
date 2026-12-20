@@ -1,7 +1,7 @@
 /**
  * DJ-PROVE S4: cross-oracle 0 / N false-positive parity pin of the universal `kovo-run --prove`: the variant index and
  * the shard partition. The replay itself (every FP corpus fixture x every variant through the REAL `CodingProveHost`)
- * runs in the auto-discovered `tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts` files
+ * runs in the `tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts` files (k < SHARD_COUNT)
  * (`tests/helpers/dj-prove-cross-oracle-parity.ts`); this file pins that together they replay every FP fixture exactly
  * once under every variant, and that every kernel v8 family candidate (`GENERATED_CANDIDATE_ROLE_SLOTS`) settles its own
  * FP family fixtures, marked from their `v8OracleInput.rawInput` role fields, at 0 FP (never vacuously).
@@ -18,6 +18,7 @@ import {
   discoverShardIndices,
   loadFpFixtures,
   replayRound,
+  SHARD_COUNT,
   shardOf,
   v8CandidateArms,
   VARIANTS,
@@ -36,8 +37,9 @@ test('the shard files are contiguous and partition every FP corpus fixture into 
   assert.ok(indices.length > 0, 'no tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts file')
   assert.deepEqual(
     indices,
-    indices.map((_, i) => i),
-    'shard indices must be exactly 0..N-1 (a gap would drop the fixtures hashing to it)',
+    Array.from({ length: SHARD_COUNT }, (_, i) => i),
+    `shard files must be exactly 0..SHARD_COUNT-1 (${SHARD_COUNT}): a gap drops the fixtures hashing to it; ` +
+      'after adding or deleting a shard file, set SHARD_COUNT in tests/helpers/dj-prove-cross-oracle-parity.ts',
   )
   const owned = new Map<string, number>()
   const perShard = indices.map(() => 0)
