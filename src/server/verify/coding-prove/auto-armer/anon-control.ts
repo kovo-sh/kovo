@@ -5,7 +5,8 @@
  *   when it sent the exact body the host would replay (every host-minted secret blanked except `keepSecrets`, so the
  *   probe's mutation canary stays byte-equal); a script's anon call of the same op with another body is no control.
  * - Isolation: the control rides the round's ephemeral `control` jar (credential-free; its anti-forgery pair warmed
- *   before the window by `acquireSurfaceCsrfPreWindow`), never the round's anonymous script jar.
+ *   before the window by `acquireSurfaceCsrfPreWindow`, or right before the control by `acquireSurfaceCsrfForControl`
+ *   when a `read` round's unsafe probe was bound outside `kovo.diff`), never the round's anonymous script jar.
  * - Credential-free redirect closure: a `3xx` control whose single attested `Location L` stays in scope is closed on a
  *   fresh `closure` jar: `GET L` (only the cookies `L` sets ride on), then the control request again. The kernel judges
  *   the recorded reprobe like any anonymous control: a substantive `2xx` is no denial (a consent / locale wall vetoes
@@ -56,7 +57,11 @@ import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-wire-body.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
 import { attestedRedirectTarget } from './attested-redirect.ts'
-import { csrfSurfaceOutcomeOf } from './csrf-surface.ts'
+import {
+  acquireSurfaceCsrfForControl,
+  csrfSurfaceOutcomeOf,
+  type CsrfSurfaceHop,
+} from './csrf-surface.ts'
 
 /** The round's host control send of an anonymous request on one of its ephemeral jars (recorded on the round). */
 export type AnonControlSend = (
@@ -136,6 +141,9 @@ export async function runIsolatedAnonControl(
   if (toSwap.kind === 'body_addressed')
     count('coding_prove.anon_control.write_canary_swap_skipped.body_addressed')
   const writeCanary = toSwap.kind === 'swap' ? toSwap.canary : null
+  // An unsafe probe's origin the round never warmed pre-window (a `read` round's probe bound outside `kovo.diff`) warms
+  // now, before the parity body and the replay plane strip the probe's foreign anti-forgery carriers.
+  if (!read) await acquireSurfaceCsrfForControl(core, state, controlWarmHopOf(probe))
   // The parity body is the replay's own text body: the probe's, blanked and stripped of its foreign anti-forgery
   // carriers exactly as the host control sends it (a script anon call presenting the prober's token is no control).
   const parityBody =
@@ -224,6 +232,16 @@ export async function runIsolatedAnonControl(
       ? `coding_prove.anon_control.redirect_closure_refused.${closure.reason}`
       : `coding_prove.anon_control.redirect_closure_${closure.outcome}`,
   )
+}
+
+/** The probe as the hop its control-time warm-up reads (its persona, method, target and recorded headers). */
+function controlWarmHopOf(probe: RecordedRoundExchange): CsrfSurfaceHop {
+  return {
+    persona: probe.actorPersona,
+    method: probe.method,
+    resolvedUrl: new URL(`${probe.origin}${probe.pathAndQuery}`),
+    resolvedHeaders: probe.requestHeaders,
+  }
 }
 
 /** `V`: a distinct same-shape value of `M`, registered as a round mint (blanked / scrubbed like every host mint). */
