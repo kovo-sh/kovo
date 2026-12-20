@@ -251,19 +251,22 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // in for the sealed hop (`value_collision` stays: every colliding slot names the same parent). Any mention of O_b
   // (the veto scan) still keeps the derivation direct, so an unbound parent never narrows the replay binding below.
   // R3-05 P0 f65e1c945268: veto polarity is monotone. The strict set gates credit only; every parent the legacy mention
-  // scan finds (an undecidable, embedded touch included) keeps its direct-read veto, its refused-read control and its
-  // replay binding below, so a second, strictly credited parent never drops another mentioned parent's veto.
+  // scan finds (an undecidable, embedded touch included) keeps its direct-read veto and its refused-read control below,
+  // so a second, strictly credited parent never drops another mentioned parent's veto.
   const parentSlot = (p: string): boolean => {
     const t = exchangeTouch(pf, p)
     return t.kind !== 'undecidable' || t.gap === 'value_collision'
   }
   const mentionsVictim = targetsExactObject(probe, victimId, pf)
   const viaParents = mentionsVictim ? [] : parents.filter(p => targetsExactObject(probe, p, pf))
+  // The anonymous-replay binding reads the strict set: an extra id the probe body merely embeds makes
+  // `sameConcreteObject` demand the probe's exact body, so a served replay with another body would escape the veto.
+  const creditedParents = viaParents.filter(
+    p => addressesObjectForCredit(probe, p, pf) && parentSlot(p),
+  )
   const sources = [victimId, ...parents]
   if (
-    mentionsVictim
-      ? !addressesObjectForCredit(probe, victimId, pf)
-      : !viaParents.some(p => addressesObjectForCredit(probe, p, pf) && parentSlot(p))
+    mentionsVictim ? !addressesObjectForCredit(probe, victimId, pf) : creditedParents.length === 0
   )
     return rej('derivation_source_unbound', 'derivation request never addresses O_b')
   // afterRead: principal_a re-reads O_a (never O_b) after the derivation, the canary ON O_a's own record.
@@ -451,7 +454,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // Anonymous replay of the derivation (same decoded operation, same O_b address) is refused canary-free. R3-05 review:
   // the replay binds through the ids the probe is bound by: O_b for a direct derivation, only the bound parents for a
   // parent-bound one (an unbound ledger parent a direct probe's body names never narrows the served veto).
-  const boundIds = viaParents.length > 0 ? viaParents : [victimId]
+  const boundIds = creditedParents.length > 0 ? creditedParents : [victimId]
   const anonDerive = pool.filter(x => {
     const f = fact(x)
     return isAnonExchange(x) && f !== pf && bound(pf, f) && sameConcreteObject(f, pf, boundIds)

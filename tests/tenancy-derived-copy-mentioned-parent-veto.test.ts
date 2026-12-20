@@ -165,6 +165,20 @@ describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', ()
     assert.equal(verdict(input({ drop: ['folderRead'] })), 'missing_direct_read_denied_control')
   })
 
+  it('a served anonymous clone of W_b without the embedded note still vetoes (replay binds the strict set)', () => {
+    const anonServed = ex(
+      'anonServed',
+      80,
+      null,
+      'POST',
+      `${W}/clone`,
+      201,
+      { id: 'wsp_x9', docs: [{ id: 'doc_x9' }] },
+      '{"note":"x"}',
+    )
+    assert.equal(verdict(input({ over: { anonServed } })), 'public_route_or_anon_canary_leak')
+  })
+
   it('the embedded mention alone (no strictly credited parent) never binds', () => {
     const probe = ex(
       'probe',
