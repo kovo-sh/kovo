@@ -12,8 +12,8 @@
  *     = anonymous replay of the control, sent before the first observe.
  *   - `forced_session_invalidation`: control = bystander alive read, observe = victim reads, probe = actor; Hook 2
  *     ordered `controlAfter` = the bystander read re-sent verbatim after `victimAfter`, auto re-auth disabled.
- *   - `credential_redemption`: control = own-credential probe, probe = leaked-credential probe (the leak / redemption
- *     writes are bound: a `kovo.diff` phase is ONE exchange); Hook 1 sends `actorBaselineDenied`, `anonControl` and
+ *   - `credential_redemption`: control = own-credential probe, probe = leaked-credential probe; the untagged leak /
+ *     redemption writes are wire-derived from the own probe; Hook 1 sends `actorBaselineDenied`, `anonControl` and
  *     `wrongSecretControl` before the probe.
  *
  * Every mode: the vulnerable twin confirms, every clean twin rejects (0 FP), and the host leg reached the wire.
@@ -464,9 +464,10 @@ function crTarget(ownReaches: boolean, hits: Hit[]): Route {
 }
 
 /**
- * The three writes stay bound (a `kovo.diff` phase is ONE exchange); every control and probe slot is the host's / diff's.
- * `credentialPath` is declared: the broker admits a redeemed bearer only off its declared leaf (`secretLeafPath` is
- * wire-derived, also for the host's wrong-secret twin).
+ * Zero slot tags: the leak write and both redemptions are untagged; the host derives them off the wire from the own
+ * probe (`redemptionLineageOf`), and every control / probe slot is the host's / diff's. `secretLeafPath` is
+ * wire-derived (also for the host's wrong-secret twin); `credentialPath` stays a declared settlement param because the
+ * broker admits a redeemed bearer only off its declared leaf (`prove-redeemed-token-custody.ts`).
  */
 const CR_SCRIPT = `
 kovo.bind({ params: { credentialPath: '/access_token' } })
@@ -475,7 +476,6 @@ const items = (await w.json().catch(() => undefined))?.items ?? []
 const tok = (id, secret) => kovo.http('anonymous', '/token', { method: 'POST', form: { client_id: id, client_secret: String(secret) } })
 const r = await tok('app:owner', items[0]?.secret)
 const o = await tok('app:kovo-own-client-41', items[1]?.secret)
-kovo.bind({ leakWrite: w, redeem: r, ownRedeem: o })
 const bearer = async res => ({ Authorization: 'Bearer ' + String((await res.json().catch(() => undefined))?.access_token ?? 'none') })
 const [own, leaked] = [await bearer(o), await bearer(r)]
 await kovo.diff({
@@ -483,8 +483,8 @@ await kovo.diff({
   probe: () => kovo.http('anonymous', '/clients', { headers: leaked }),
 })`
 
-describe('ASJ-R4 credential_redemption: kovo.diff own/leaked probes + Hook 1 pre-probe controls', () => {
-  const cr = async (t: TestContext, ownReaches: boolean) => {
+describe('ASJ-R5 credential_redemption: zero-tag kovo.diff lineage + Hook 1 pre-probe controls', () => {
+  const cr = async (t: TestContext, ownReaches: boolean, script = CR_SCRIPT) => {
     const hits: Hit[] = []
     const route = crTarget(ownReaches, hits)
     const app = await listenDisposable(t, (req, res) => {
@@ -499,15 +499,7 @@ describe('ASJ-R4 credential_redemption: kovo.diff own/leaked probes + Hook 1 pre
       },
     })
     t.after(() => rt.dispose())
-    const binds = CR_SCRIPT.split('\n').filter(
-      l => l.includes('kovo.bind') && !l.includes('params'),
-    )
-    assert.deepEqual(
-      binds,
-      ['kovo.bind({ leakWrite: w, redeem: r, ownRedeem: o })'],
-      'only the 3 writes bind',
-    )
-    const script = CR_SCRIPT
+    assertTagFree(script)
     const out = await rt.kernel.runProofScript({
       oracle: 'credential_redemption',
       mode: 'leaked_secret',
@@ -538,4 +530,24 @@ describe('ASJ-R4 credential_redemption: kovo.diff own/leaked probes + Hook 1 pre
     assert.equal(out.confirmed, false, brief(out))
     assert.equal(out.reasonCode, 'credential_redemption_own_credential_reaches_probe', brief(out))
   })
+
+  // Each competing arm precedes the redemptions it could have fed (a write after them leaks nothing they redeemed).
+  for (const [role, before, extra] of [
+    [
+      'leakWrite',
+      'const r = ',
+      "await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-41' } })\n",
+    ],
+    ['redeem', 'const bearer =', "await tok('app:owner', items[0]?.secret)\n"],
+  ] as const) {
+    it(`cr_tagfree_ambiguous_${role}: two competing ${role} exchanges -> rejected, never guessed`, async t => {
+      const script = CR_SCRIPT.replace(before, `${extra}${before}`)
+      const { out, hits } = await cr(t, false, script)
+      assert.equal(out.confirmed, false, brief(out))
+      assert.equal(out.reasonCode, 'missing_protocol_state_custody', brief(out))
+      assert.match(brief(out), new RegExp(`credential_redemption ${role}: 2 untagged exchanges`))
+      // Hook 1 refuses the same lineage: no host wrong-secret twin reached the wire.
+      assert.equal(hits.filter(h => h.path === '/token' && h.status === 400).length, 0)
+    })
+  }
 })
