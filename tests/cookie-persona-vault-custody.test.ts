@@ -6,8 +6,8 @@
  *     `vault_bound`, `pre_run_vault` attested per persona), and the RFC 7519 `sub` of the persona's vault session cookie,
  *     decoded on the host from vault custody, attests its prober identity (`identitiesByPersona`).
  *   - FP clean twin: an opaque session cookie attests no identity (never a host-invented fingerprint); a script-supplied
- *     (forged) cookie never binds; a cross-persona (swapped) cookie value on a persona hop never binds that persona; a
- *     JWT cookie the vault does not send (non-cookie header, extra header shadowed by the primary) attests nothing.
+ *     (forged) cookie is refused; a cross-persona (swapped) cookie value on a persona hop never binds that persona; a
+ *     JWT cookie the vault does not send (an extra header shadowed by the primary) attests nothing.
  * Defensive QA verification only: synthetic personas and a loopback listener.
  */
 import assert from 'node:assert/strict'
@@ -127,18 +127,10 @@ test('vault-sent cookie jars bind host custody; only a vault JWT cookie sub atte
       'vault_bound',
     )
   }
-  // FP twin: a script-supplied cookie is refused at admission or rides unbound; it never binds a persona.
-  const forged = await send('f1', undefined, { cookie: OWNER_COOKIE }).catch(
-    (err: { reasonCode?: string }) => err,
-  )
-  if ('reasonCode' in forged) assert.equal(forged.reasonCode, 'forbidden_header')
-  else {
-    assert.deepEqual(forged.wireAuthCustody?.hostPersonaBinding, { kind: 'unbound' })
-    assert.notEqual(
-      roundCredentialCustodyOf(forged, { credentialFingerprint: null }).kind,
-      'vault_bound',
-    )
-  }
+  // FP twin: a script-supplied (forged) `Cookie` is refused at admission; it never reaches the wire as a persona jar.
+  await assert.rejects(send('f1', undefined, { cookie: OWNER_COOKIE }), {
+    reasonCode: 'forbidden_header',
+  })
   const vault = preRunVaultCustodyOf(factLog)
   assert.equal(vault.kind, 'attested')
   assert.deepEqual(vault.kind === 'attested' && [...vault.atomsByPersona.keys()].sort(), [
