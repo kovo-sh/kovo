@@ -441,7 +441,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       jar:
         req.session !== undefined && isRoundEphemeralJarSessionKey(req.session)
           ? { kind: 'round_ephemeral', session: req.session }
-        : { kind: 'other' },
+          : { kind: 'other' },
       callerAuthHeaderNames: s.wireCredentialProvenance.callerAuthHeaderNames,
       authMutated: s.wireCredentialProvenance.authMutated,
     })

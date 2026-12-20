@@ -274,11 +274,7 @@ function credentialAtoms(
 ): VaultStampedAtom[] {
   const attested = new Set(input.attestedHeaderNames.map(n => n.trim().toLowerCase()))
   const atoms: VaultStampedAtom[] = []
-  const stamp = (
-    carrier: WireCredentialCarrier,
-    name: string,
-    value: string,
-  ): VaultStampedAtom => {
+  const stamp = (carrier: WireCredentialCarrier, name: string, value: string): VaultStampedAtom => {
     const valueHmac = custody.bind(runKey, value)
     const guest =
       carrier === 'cookie' &&
