@@ -34,8 +34,6 @@ export interface AuthPwRequest {
 export interface AuthWireObservation {
   /** Every http(s) request origin seen (scope-normalized). */
   readonly requestOrigins: ReadonlySet<string>
-  /** Document request origins, including intermediate redirect hops `framenavigated` never reports. */
-  readonly navigationOrigins: ReadonlySet<string>
   /** In-scope session-capture headers per scope-normalized origin (last value wins per name). */
   readonly headersByOrigin: ReadonlyMap<string, Readonly<HeaderMap>>
   /** In-scope session-capture headers flattened across origins in request order (last value wins per name). */
@@ -89,7 +87,6 @@ export function createAuthWireObserver(p: {
     ? (origin: string) => policy.isExactAllowlisted(origin)
     : (origin: string) => policy.isInScope(origin)
   const requestOrigins = new Set<string>()
-  const navigationOrigins = new Set<string>()
   const headersByOrigin = new Map<string, HeaderMap>()
   const flatHeaders: HeaderMap = {}
   const wireBearers = new Map<string, HeaderMap>()
@@ -116,10 +113,7 @@ export function createAuthWireObserver(p: {
     const isDocNav =
       (typeof req.isNavigationRequest === 'function' && req.isNavigationRequest()) ||
       (typeof req.resourceType === 'function' && req.resourceType() === 'document')
-    if (isDocNav) {
-      navigationOrigins.add(origin)
-      onNavigationOrigin?.(origin)
-    }
+    if (isDocNav) onNavigationOrigin?.(origin)
     if (!Object.keys(headers).length || !inCaptureScope(origin)) return
     const bucket = headersByOrigin.get(origin) ?? {}
     Object.assign(bucket, headers)
@@ -145,7 +139,6 @@ export function createAuthWireObserver(p: {
     observeRouted: observe,
     snapshot: () => ({
       requestOrigins,
-      navigationOrigins,
       headersByOrigin,
       flatHeaders,
       wireBearers,

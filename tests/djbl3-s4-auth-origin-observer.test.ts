@@ -184,6 +184,29 @@ describe('variant_arm: every auth profile admits its in-scope origins and captur
     assert.deepEqual([...viaRoute.interceptedBearers], [BEARER.slice('Bearer '.length)])
     assert.deepEqual([...viaRoute.requestOrigins], [API])
   })
+
+  test('document redirect hops reach onNavigationOrigin only; the snapshot carries no second copy', () => {
+    const hops: string[] = []
+    const capture = createAuthWireObserver({
+      policy: policyFor('interactive_capture'),
+      exactOriginHeadersOnly: false,
+      recordCustody: false,
+      onNavigationOrigin: origin => hops.push(origin),
+    })
+    capture.observeRouted({ url: () => `${IDP}/authorize`, isNavigationRequest: () => true })
+    capture.observeRouted({ url: () => `${APP}/callback`, resourceType: () => 'document' })
+    capture.observeRouted({ url: () => `${API}/v1/me`, resourceType: () => 'fetch' })
+    assert.deepEqual(hops, [IDP, APP])
+    assert.deepEqual(Object.keys(capture.snapshot()).sort(), [
+      'flatHeaders',
+      'headersByOrigin',
+      'interceptedBearers',
+      'latestDocument',
+      'navigationEpoch',
+      'requestOrigins',
+      'wireBearers',
+    ])
+  })
 })
 
 describe('clean_twin_negative_control: forbidden origins, methods, and header values fail closed', () => {
