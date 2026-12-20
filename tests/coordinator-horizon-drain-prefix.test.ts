@@ -285,6 +285,7 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
     surface: { read: () => null },
     repo: null,
     telemetry: {
+      recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
       elapsedSec: () => 1,

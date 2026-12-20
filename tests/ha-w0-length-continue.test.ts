@@ -54,7 +54,12 @@ function workerRuntime(): MinimalSwarmRuntime {
     surface: { read: () => null },
     repo: null,
     transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
+    telemetry: {
+      recordEvent: () => undefined,
+      recordCounter: () => {},
+      spendUsd: () => 0,
+      elapsedSec: () => 0,
+    },
   }
 }
 

@@ -502,6 +502,13 @@ export function buildCodingSwarmRuntimeFromSeam(
     transcript: transcript.port,
     telemetry: {
       recordCounter: (name, delta = 1) => st.bump(name, delta),
+      recordEvent: (kind, message, detail) => {
+        try {
+          seam.storage.event(run.id, kind, message, { ...detail })
+        } catch {
+          st.bump('telemetry.event_write_failed') // surfaced on the run counters, never thrown into the engine
+        }
+      },
       spendUsd: () =>
         Math.max(seam.getMetrics?.().costUsd ?? 0, seam.storage.run(run.id).spentUsd ?? 0),
       elapsedSec: () => (seam.getMetrics?.().elapsedMs ?? Date.now() - startedAtMs) / 1000,

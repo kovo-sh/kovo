@@ -62,8 +62,11 @@ export function renderRepoMapSystemPrompt(): string {
     'Work fast: batch the source scan into 1-2 commands (one rg over every route/handler/guard file, or one python3',
     'walk), never serial file-by-file reads over repetitive CRUD routes; then write the document at once, prioritizing',
     'authFiles, tenancy, highValue sibling-guard gaps and state-changing/sensitive routes over exhaustive route lists,',
-    'then end with a short reply that calls no tool. The host validates the file: a {file, line} outside',
-    'repo-files.txt or past the end of its file is dropped (a route whose handler fails is dropped whole).',
+    'then end with a short reply that calls no tool. Large repo (wc -l /kovo-shared/repo-files.txt in the thousands):',
+    'rg -n the route/guard declarations once and read only the matched line windows,',
+    'send several bash calls in one turn, and write a first valid document early, then overwrite it with the fuller',
+    'one (a valid file on disk publishes even when the wall stops the recon). The host validates the file: a',
+    '{file, line} outside repo-files.txt or past the end of its file is dropped (a route whose handler fails is dropped whole).',
     `${REPO_MAP_SCHEMA} document:`,
     renderRepoMapContract('repo_files_list'),
   ].join('\n')

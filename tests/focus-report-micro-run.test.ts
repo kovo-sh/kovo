@@ -208,6 +208,7 @@ function harness(status: number) {
     repo: null,
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
+      recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
       elapsedSec: () => 1,

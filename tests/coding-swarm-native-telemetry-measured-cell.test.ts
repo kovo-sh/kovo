@@ -234,7 +234,12 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       surface: { read: () => null },
       repo: null,
       sandbox: { execBash: async () => ({ exitCode: 0, stdout: 'src\n', stderr: '' }) },
-      telemetry: { recordCounter: count, spendUsd: () => 0, elapsedSec: () => 1 },
+      telemetry: {
+        recordEvent: () => undefined,
+        recordCounter: count,
+        spendUsd: () => 0,
+        elapsedSec: () => 1,
+      },
     }
     const board = new SwarmBoard(() => {})
     const ledger = createSwarmRunLedger()
