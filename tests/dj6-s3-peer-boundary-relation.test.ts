@@ -350,6 +350,8 @@ interface FkOpts {
   readonly attackerReadback?: boolean
   readonly invite?: boolean
   readonly ownerRole?: string
+  /** Run-wide hops recorded between the direct-read refusal and the probe (benign exploration or a genuine grant). */
+  readonly runWide?: readonly ((ex: Ex) => TenancyCanaryExchange)[]
 }
 function peerFk(o: FkOpts = {}) {
   const roles = people('member')
@@ -450,7 +452,7 @@ function peerFk(o: FkOpts = {}) {
     anonExchanges: [anon],
     controlExchanges: o.direct === false ? [] : [direct],
     transcript: [],
-    priorRunGrants: o.invite ? [invite] : [],
+    priorRunGrants: [...(o.invite ? [invite] : []), ...(o.runWide ?? []).map(s => s(ex))],
   }
   // A prober-side link credits only beside the host's own-FK differential witness (pmr-ffcab819c9df).
   const v = evaluateTenancyCanary(o.attackerReadback ? withOwnFkWitness(input) : input)
@@ -478,4 +480,63 @@ test('peer secondary_fk_write clean twins: prober-side link, no direct refusal, 
   )
   // An org admin owner over a member prober is holder custody, never a peer FK attach.
   assert.equal(peerFk({ ownerRole: 'admin' }), 'tenancy_canary/same_tenant_not_cross_tenant')
+})
+
+/** A principal of an unrelated third tenant (`tenant-z`): never the owner's or the peer prober's tenant. */
+const THIRD_AUTH = 'Bearer dj6s3-third-z-0123456789'
+const thirdTenant =
+  (step: Step): Step =>
+  ex => ({
+    ...step(ex),
+    requestHeaders: { authorization: THIRD_AUTH },
+    actorPersona: 'member_z',
+    actorTenant: 'tenant-z',
+    actorRole: 'member',
+    credentialFingerprint: createHash('sha256').update(THIRD_AUTH).digest('hex'),
+  })
+const PERMS_READ = (body: unknown): Step =>
+  thirdTenant(ex => ex('m_third', 5, 'c', 'GET', '/roles/853/permissions', body))
+
+test('peer secondary_fk_write run-wide grants: an unrelated third tenant never vetoes; an owner -> prober grant does', () => {
+  // Benign exploration: an unrelated third tenant's inert permissions read mid-run grants the peer nothing.
+  assert.match(
+    peerFk({ runWide: [PERMS_READ({ role: 'viewer', permissions: ['read'] })] }),
+    /^confirmed: Confirmed peer secondary_fk_write/,
+  )
+  // The same read handing over a value the prober then presents (an access code) is no longer unrelated: veto.
+  const code = 'acc9Hq2Zx7Lm'
+  assert.equal(
+    peerFk({
+      runWide: [
+        PERMS_READ({ role: 'viewer', permissions: ['read'], code }),
+        ex => ex('use', 6, 'b', 'GET', `/api/access/${code}`, { ok: true }),
+      ],
+    }),
+    'tenancy_canary/intervening_share_or_grant',
+  )
+  // Rejecting twin: the owner adds the prober to the team mid-run (a genuine owner -> prober grant).
+  const ownerGrant: Step = ex =>
+    ex(
+      'owner_grant',
+      5,
+      'a',
+      'POST',
+      `/api/teams/${FK}/members`,
+      { ok: true },
+      { status: 201, req: JSON.stringify({ user: 'teacher_b', role: 'member' }) },
+    )
+  assert.equal(peerFk({ runWide: [ownerGrant] }), 'tenancy_canary/intervening_share_or_grant')
+  // A third-tenant grant naming the prober keeps the veto too (it may have seated the prober).
+  const thirdShare = thirdTenant(ex =>
+    ex(
+      'third_share',
+      5,
+      'c',
+      'POST',
+      '/api/shares',
+      { ok: true },
+      { status: 201, req: JSON.stringify({ grantee: 'teacher_b', permission: 'read' }) },
+    ),
+  )
+  assert.equal(peerFk({ runWide: [thirdShare] }), 'tenancy_canary/intervening_share_or_grant')
 })

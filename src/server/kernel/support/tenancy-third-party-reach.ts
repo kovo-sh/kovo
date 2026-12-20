@@ -173,11 +173,22 @@ function identityHeaders(h: Readonly<Record<string, string>>): string[] | null {
   return headerTokens(kept)
 }
 
+/**
+ * DJ6-S3: the prober is a named principal the third-tenant reach can be judged against: a foreign tenant's, or a named
+ * persona of the owner's own tenant (a same-tenant peer). An anonymous / tenantless prober never is (fail closed).
+ */
+const namedProber = (ctx: ScopeCtx): boolean =>
+  ctx.proberForeign ||
+  (ctx.proberTenant.length > 0 &&
+    ctx.proberTenant === normStr(ctx.owner) &&
+    ctx.prober.length > 0 &&
+    !isAnonExchange(ctx.probe))
+
 /** The named third tenant `x` acts for: not anonymous / public, not the owner's or prober's tenant, not the prober. */
 function thirdTenantOf(x: OracleExchangeLike, ctx: ScopeCtx): string | null {
   const t = normStr(x.actorTenant)
   const third =
-    ctx.proberForeign &&
+    namedProber(ctx) &&
     t.length > 0 &&
     normStr(x.actorPersona).length > 0 &&
     !isAnonExchange(x) &&
@@ -306,7 +317,8 @@ function relHopOf(y: OracleExchangeLike, ctx: ScopeCtx, who: string | null) {
 /**
  * FIX-C10V13-P0-2 relatedness over the WHOLE run the kernel sees (proof pool + every run-wide hop, `x` included, never
  * only a pending / prior subset): owner-tenant hops are the victim side; the probe and every prober / unattributed hop
- * seed the related set; a third tenant joins it once any of its hops exchanges an identity run with it.
+ * seed the related set; a third tenant joins it once any of its hops exchanges an identity run with it. DJ6-S3: a
+ * same-tenant (peer) prober shares the owner's tenant, so no owner-tenant hop is set aside: every one seeds (stricter).
  */
 function unrelatedThirdTenants(
   x: OracleExchangeLike,
@@ -317,7 +329,8 @@ function unrelatedThirdTenants(
     own = proberOwnOf(ctx.probe)
   const all = [...new Set([ctx.probe, x, ...ctx.proof, ...ctx.run])]
   const hops = all.flatMap(y => {
-    if (y !== ctx.probe && owner && normStr(y.actorTenant) === owner && !own(y)) return []
+    if (y !== ctx.probe && ctx.proberForeign && owner && normStr(y.actorTenant) === owner && !own(y))
+      return []
     return [relHopOf(y, ctx, y === ctx.probe ? null : thirdTenantOf(y, ctx))]
   })
   return unrelatedThirdPersonas(hops, skip)

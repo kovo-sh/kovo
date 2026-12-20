@@ -35,7 +35,7 @@
     "evaluateClaims": false,
     "composite": false,
     "floorInjectionRecipe": false,
-    "proofReceipt": false
+    "proofReceipt": true
   },
   "expected": {
     "confirmed": true
