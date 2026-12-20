@@ -167,6 +167,10 @@ test('(2) in-place seed read: non-flash readback + boundary denial + zero foreig
   assert.equal(verdict(twice), 'confirmed')
   expectCase('r305-vobm-a-inplace-seed-read-no-denial-fp', MISSING)
   expectCase('r305-vobm-a-inplace-seed-read-foreign-sighting-fp', MISSING)
+  // R3-05 P0 69e2cb470250: the pre-existing object's sighting key is the bare id, so a prober sighting off the owner
+  // path (a query value or another route) still vetoes; an exact-owner-path key would let both confirm.
+  expectCase('r305-vobm-a-inplace-seed-read-offpath-sighting-query-69e2cb470250-fp', MISSING)
+  expectCase('r305-vobm-a-inplace-seed-read-offpath-sighting-route-69e2cb470250-fp', MISSING)
   // The denial must post-date the in-place write: a refusal before it never speaks for the written object.
   const early = load('r305-vobm-a-inplace-seed-read-exact-tp')
   const deny = early.exchanges.splice(
