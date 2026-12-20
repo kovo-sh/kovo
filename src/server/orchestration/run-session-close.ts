@@ -22,6 +22,8 @@ import {
 } from '../core/ports/post-worker-adjudicator.ts'
 import { settleRunSessionLeads } from './run-session-leads.ts'
 import { sessionOwnsRun, supersededRevisionDetail } from './run-revision-ownership.ts'
+import { isSqliteBusyError } from '../core/result/stage-result.ts'
+import { assertNever } from '../../shared/run-status.ts'
 
 /** Every fallible close step, named so a failure is attributable in `seam.close.step_failed`. */
 type CloseStep =
@@ -46,8 +48,60 @@ type CloseStep =
   | 'close_unsettled_run'
 
 /**
- * Report a failed close step as a secret-free `seam.close.step_failed` run event. When the store itself is closed the
- * failure surfaces as one `process.emitWarning` (code `KOVO_SESSION_CLOSE`) instead of vanishing.
+ * Structured failure class of a close step: a SQLite lock (`SQLITE_BUSY` / `SQLITE_LOCKED`) on the run store, or any
+ * other throw. `code` names node:sqlite's primary result code (`errcode`), else the error's own string `code`, else
+ * `null`.
+ */
+type CloseStepFailureClass =
+  | { readonly kind: 'sqlite_lock'; readonly code: string }
+  | { readonly kind: 'exception'; readonly code: string | null }
+
+function sqliteResultCodeName(errcode: number): string {
+  switch (errcode & 0xff) {
+    case 5:
+      return 'SQLITE_BUSY'
+    case 6:
+      return 'SQLITE_LOCKED'
+    default:
+      return `SQLITE_ERRCODE_${errcode}`
+  }
+}
+
+function classifyCloseStepFailure(err: unknown): CloseStepFailureClass {
+  const rec = err !== null && typeof err === 'object' ? (err as { code?: unknown; errcode?: unknown }) : {}
+  const code =
+    typeof rec.errcode === 'number'
+      ? sqliteResultCodeName(rec.errcode)
+      : typeof rec.code === 'string'
+        ? rec.code
+        : null
+  return isSqliteBusyError(err)
+    ? { kind: 'sqlite_lock', code: code ?? 'SQLITE_BUSY' }
+    : { kind: 'exception', code }
+}
+
+/** One `KOVO_SESSION_CLOSE` process warning carrying the secret-free step / run / error-code detail as JSON. */
+function emitCloseStepWarning(
+  runId: string,
+  step: CloseStep,
+  errorName: string,
+  failure: CloseStepFailureClass,
+  sink: string,
+): void {
+  process.emitWarning(
+    `Run session close step ${step} failed (${errorName}, ${failure.kind}${failure.code ? ` ${failure.code}` : ''}); ${sink}.`,
+    {
+      code: 'KOVO_SESSION_CLOSE',
+      detail: JSON.stringify({ runId, step, errorName, failureKind: failure.kind, errorCode: failure.code, sink }),
+    },
+  )
+}
+
+/**
+ * Report a failed close step as a secret-free `seam.close.step_failed` run event. A SQLite lock fails fast: the run
+ * store that just refused the step is locked, so re-entering it for the event would stall another busy-timeout per
+ * step; the failure surfaces as one `process.emitWarning` (code `KOVO_SESSION_CLOSE`) instead and close continues.
+ * When the event write itself throws (closed or locked store), the same structured warning is emitted.
  */
 function reportCloseStepFailure(
   storage: LiveRunGraph['storage'],
@@ -57,18 +111,33 @@ function reportCloseStepFailure(
   err: unknown,
 ): void {
   const errorName = err instanceof Error ? err.name : typeof err
-  try {
-    storage.event(runId, 'seam.close.step_failed', `Run session close step ${step} failed.`, {
-      ...(assignmentId !== null ? { assignmentId } : {}),
-      step,
-      errorName,
-    })
-  } catch (eventErr) {
-    const sinkError = eventErr instanceof Error ? eventErr.name : typeof eventErr
-    process.emitWarning(
-      `Run session close step ${step} failed (${errorName}); run event sink unavailable (${sinkError}).`,
-      { code: 'KOVO_SESSION_CLOSE' },
-    )
+  const failure = classifyCloseStepFailure(err)
+  switch (failure.kind) {
+    case 'sqlite_lock':
+      emitCloseStepWarning(runId, step, errorName, failure, 'run event sink skipped (store locked)')
+      return
+    case 'exception':
+      try {
+        storage.event(runId, 'seam.close.step_failed', `Run session close step ${step} failed.`, {
+          ...(assignmentId !== null ? { assignmentId } : {}),
+          step,
+          errorName,
+          ...(failure.code !== null ? { errorCode: failure.code } : {}),
+        })
+      } catch (eventErr) {
+        const sink = classifyCloseStepFailure(eventErr)
+        const sinkError = eventErr instanceof Error ? eventErr.name : typeof eventErr
+        emitCloseStepWarning(
+          runId,
+          step,
+          errorName,
+          failure,
+          `run event sink unavailable (${sinkError}, ${sink.kind}${sink.code ? ` ${sink.code}` : ''})`,
+        )
+      }
+      return
+    default:
+      assertNever(failure)
   }
 }
 
