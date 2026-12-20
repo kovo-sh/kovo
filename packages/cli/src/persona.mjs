@@ -8,6 +8,7 @@ import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { personaCoverage, personaView, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand, labForCwd } from './runs.mjs'
+import { shellQuote, userKovoCommand } from './user-command.mjs'
 import { CliError, table } from './util.mjs'
 
 /**
@@ -126,20 +127,16 @@ export function cmdPersonaList(ctx, flags, positionals) {
   })
 }
 
-/** Quote one argument for the user's shell only when it needs it. */
-const arg = value => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`)
-
 /** The same `persona add` the agent ran, with `--secret-prompt`, for the user to run in their own terminal. */
 function userPromptCommand(ctx, flags, project) {
-  const bin = ctx.platform === 'win32' ? '& "$HOME\\.kovo\\bin\\kovo.cmd"' : '~/.kovo/bin/kovo'
-  const parts = [bin, 'persona', 'add', '--project', project.projectId]
+  const parts = ['persona', 'add', '--project', project.projectId]
   for (const name of ['handle', 'kind', 'email', 'login-url', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
     'verify-path']) {
-    if (flags[name] !== undefined) parts.push(`--${name}`, arg(String(flags[name])))
+    if (flags[name] !== undefined) parts.push(`--${name}`, shellQuote(String(flags[name])))
   }
-  for (const origin of flags.origin ?? []) parts.push('--origin', arg(origin))
+  for (const origin of flags.origin ?? []) parts.push('--origin', shellQuote(origin))
   parts.push('--secret-prompt')
-  return parts.join(' ')
+  return userKovoCommand(ctx, parts.join(' ')).command
 }
 
 /**
