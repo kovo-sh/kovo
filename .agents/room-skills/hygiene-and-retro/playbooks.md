@@ -121,13 +121,15 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 
    ```xml
    <pino-action tag="RETRO-2026-12-04" question="06:00 retro: flakes 15.6%, p90/p50 2.8x, exit42 5%. Apply?" supersedes="RETRO-2026-12-03">
-     <option key="a" recommended>Merge the 2 flake fixes + adopt the 1 proposed pacing rule</option>
-     <option key="b">Merge the flake fixes only</option>
-     <option key="c">Hold everything until the P0 wave lands</option>
+     <evidence>flakes 15.6% (target < 2%) · p90/p50 2.8x (target < 2.5x) · exit42 5% (target < 5%)
+     2 flake fixes ready on agents/fix-gate-flake-* · 1 pacing rule proposed by the coord lens</evidence>
+     <option key="a" title="Merge flake fixes + adopt pacing rule" recommended>Merge the 2 flake fixes + adopt the 1 proposed pacing rule</option>
+     <option key="b" title="Merge flake fixes only">Merge the flake fixes only</option>
+     <option key="c" title="Hold until the P0 wave lands">Hold everything until the P0 wave lands</option>
    </pino-action>
    ```
 
-## Playbook B — 6-slice vestigial code & dead-path sweep
+## Playbook B — Vestigial code & dead-path sweep
 
 Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, last merge-gate PASS).
 
@@ -153,7 +155,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
 1. **C1 — Top-5 slowest fast tests (`>10s`):**
 
    ```bash
-   node -e 'const fs=require("fs"),os=require("os");const p=process.env.FAST_TEST_TIMINGS_PATH||os.homedir()+"/.cache/kovo/fast-test-timings.json";
+   node -e 'const fs=require("fs"),os=require("os");const p=process.env.KOVO_FAST_TEST_TIMINGS||os.homedir()+"/.cache/kovo/fast-test-timings-live.json";
    const f=JSON.parse(fs.readFileSync(fs.existsSync(p)?p:"scripts/fast-test-timings.json","utf8")).files;
    console.log(JSON.stringify(Object.entries(f).filter(([,ms])=>ms>1e4).sort((a,b)=>b[1]-a[1]).slice(0,5)))'
    ```
@@ -221,7 +223,7 @@ Dry-run first, print counts only, then delete (never touch live work):
 Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 * * *`):
 `node scripts/single-read-diet-gate.mjs --json`.
 
-- **`YIELD`** (any `reason`: red main, active P0 wave, unreadable registry/pool, low headroom, Claude quota >= 90%, truncated lease scan): **100% silent** — no card, no dispatch.
+- **`YIELD`** (any `reason`): **100% silent** — no card, no dispatch.
 - **`DISPATCH`:** dispatch disjoint Opus modularization splits (one candidate per stream, never overlapping active leases) bringing each hot `> 800L / > 46,080B` file — `src/server/kernel/**` included — under both `read_file` boundaries.
 - **Kernel candidates (`isKernel: true`)** ALWAYS run with `--allow-kernel --kernel-review` (R3-05 lane unchanged: [rules 2 and 6](../../rules/r3-05-kernel-review.md), async post-merge review by default) or an AST-verified `Kernel-cosmetic:` trailer when purely mechanical.
 
@@ -241,7 +243,7 @@ Runs daily at **06:37 local** in `@qa-bug-hunt-hygiene-ops`.
 - [ ] Step 0 ran first; heavy work deferred if P0 or release was busy.
 - [ ] Nightly `$0` checks ran for ALL of A–G, busy or not: silent only when all seven green, else one card + Opus fix workers. Metrics from A1 only — no raw logs.
 - [ ] Sweep (if due): 8–16 slices with grep proof, ledger updated, Tier-A batches bounded & proposed (not auto-merged); deep sweeps fanned out via `kovo-dispatch.mjs --dag` across guardian, foundry, and test/CI.
-- [ ] C3 new-flake check ran; weekly C1/C2/C4; zero kernel or `0`-FP assertions weakened.
+- [ ] C: nightly `$0` C1–C4 checks ran (lens passes weekly/red); zero kernel or `0`-FP assertions weakened.
 - [ ] D: baselines only moved down. E (if due): drift rows carry runtime proof; `sys-contract-canary` green.
 - [ ] F: GC dry-run counted first; nothing live, unmerged, dirty, or merge-slot touched across local and remote nodes.
 - [ ] G: farm, `kovo:local-dev` freshness, and cassette playback logged.
