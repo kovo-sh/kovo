@@ -145,7 +145,10 @@ test('the case-file timeline keeps the recorded query that selects the executed 
   for (const row of docOf(withSecret).timeline) {
     assert.ok(row.path.startsWith('/api/adjusters?region=west&ref='), row.path)
     assert.ok(row.path.includes('[SECRET]'), row.path)
-    assert.ok(!row.path.includes(secret) && !row.path.includes(encodeURIComponent(secret)), row.path)
+    assert.ok(
+      !row.path.includes(secret) && !row.path.includes(encodeURIComponent(secret)),
+      row.path,
+    )
     assert.ok(!row.path.includes('tok'), row.path)
   }
 })
