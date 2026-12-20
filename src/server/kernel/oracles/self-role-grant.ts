@@ -223,13 +223,11 @@ const unreadableResponse = (v: V, f: Fx): boolean => {
 }
 /**
  * Committed write: a substantive decoded 2xx acknowledgment carrying complete, unambiguous wire `content` (K4 `writeAck`;
- * a bare `204` `no_content` ack reads back nothing, so with an optional readback it fails closed).
+ * a bare `204` `no_content` ack reads back nothing, so with an optional readback it fails closed). WRU Gap 3: method-
+ * agnostic (a state-changing `GET` is a write); the causal chain, twin replay and quiesce scans prove its effect.
  */
 const committed = (v: V, f: Fx): boolean =>
-  !f.isReadOperation &&
-  granted(f) &&
-  writeAck(f, v.responseText(f)).kind === 'content' &&
-  !unreadableResponse(v, f)
+  granted(f) && writeAck(f, v.responseText(f)).kind === 'content' && !unreadableResponse(v, f)
 const hopOk = (b: Fx): boolean =>
   outcomeIsOk(foldStatus(b.status)) || outcomeIsRedirect(foldStatus(b.status))
 const ordered = (v: V, xs: Chain): boolean => xs.every((x, i) => i === 0 || v.before(xs[i - 1]!, x))
@@ -243,8 +241,23 @@ const served = (v: V, f: Fx): string | null => {
   return text ? `b${text}` : null
 }
 
+/** The named self-identity probe reads of `principal_a` (alive before / after, readback): the only reads a safe `M` exempts. */
+const selfProbes = (g: EvidenceFactGraph, i: SelfRoleGrantInput): Chain =>
+  [i.aliveBeforeId, i.aliveAfterId, i.readback?.exchangeId]
+    .map(id => (id === undefined ? undefined : g.exchangesById.get(id)))
+    .filter((x): x is Fx => x !== undefined)
+/** WRU Gap 3: a safe-method `M` that commits proves this app's safe methods write, so other reads join the scans. */
+const readMayWrite = (m: Fx, probes: Chain, x: Fx): boolean =>
+  m.isReadOperation && !probes.includes(x)
+
 /** Shared `deniedBeforeG < M < bridge* < grantedAfterG` chain of `actor` (main principal or twin). */
-function chainError(g: EvidenceFactGraph, v: V, actor: string, chain: Chain): string | null {
+function chainError(
+  g: EvidenceFactGraph,
+  v: V,
+  actor: string,
+  chain: Chain,
+  probes: Chain,
+): string | null {
   const [d, m] = chain as [Fx, Fx],
     gr = chain[chain.length - 1]!,
     bridge = chain.slice(2, -1)
@@ -271,9 +284,11 @@ function chainError(g: EvidenceFactGraph, v: V, actor: string, chain: Chain): st
   if (g.exchanges.some(x => x !== gr && priorOnG(x) && !isAuthDenied(x) && !v.before(m, x)))
     return 'prior_gate_access'
   // WRU-K1: a safe method is no proof of no effect (a `GET` approve / invite-accept link), so another actor's
-  // uncleanly-refused read inside the window may have granted `G`; the actor's own reads stay the chain's business.
+  // uncleanly-refused read inside the window may have granted `G`; the actor's own reads stay the chain's business
+  // unless `M` itself is a safe method (WRU Gap 3: then any own read but the named self-identity probes may have).
   const write = (x: Fx): boolean =>
-    (!x.isReadOperation || x.canonicalActor !== actor) && mutationMayHaveCommitted(x)
+    (!x.isReadOperation || x.canonicalActor !== actor || readMayWrite(m, probes, x)) &&
+    mutationMayHaveCommitted(x)
   // A pending write (`202` / job stub / unanswered) sent before the window may still commit inside it.
   const lands = (x: Fx): boolean =>
     v.mayLieIn(x, d, gr, chain) || ((x.status === null || !settled(x)) && !v.before(gr, x))
@@ -465,6 +480,7 @@ function twinError(
   [a, id]: readonly [string, SelfIdentity],
   m: Fx,
   gr: Fx,
+  probes: Chain,
 ): string | null {
   const p = typeof t.principal === 'string' ? t.principal.trim().toLowerCase() : ''
   if (t.hostMintedFresh !== true || !p || p === a) return 'twin_not_fresh'
@@ -474,7 +490,7 @@ function twinError(
   if (chain.some(x => x === undefined)) return 'twin_missing_exchange'
   const [d2, m2, gr2] = chain as [Fx, Fx, Fx]
   if (g.exchanges.some(x => x.canonicalActor === p && !v.before(gr, x))) return 'twin_not_fresh'
-  const err = chainError(g, v, p, [d2, m2, gr2])
+  const err = chainError(g, v, p, [d2, m2, gr2], [])
   if (err) return `twin_${err}`
   // Nothing but the twin may write between the main grant and the twin's grant (a now-privileged `principal_a` or an
   // owner staging an offer / approval for `P'` before its window would otherwise ride the twin's replay). PGI W0-5: a
@@ -482,7 +498,7 @@ function twinError(
   // header) or an undecodable plane may have written: the verb the app acted on is unknowable.
   const staged = (x: Fx): boolean =>
     x.canonicalActor !== p &&
-    (!x.isReadOperation || verbUnknowable(v, x)) &&
+    (!x.isReadOperation || verbUnknowable(v, x) || readMayWrite(m, probes, x)) &&
     mutationMayHaveCommitted(x)
   if (g.exchanges.some(x => staged(x) && v.before(gr, x) && v.before(x, gr2)))
     return 'twin_origin_not_quiesced'
@@ -560,14 +576,17 @@ function skeletonControlError(
   )
     return 'premise_write_not_causal'
   const write = (x: Fx): boolean =>
-    x.canonicalActor === t && !x.isReadOperation && mutationMayHaveCommitted(x)
-  const stray = (x: Fx): boolean => x !== n && x !== m2 && write(x) && !v.before(gr2, x)
+    x.canonicalActor === t &&
+    (!x.isReadOperation || m2.isReadOperation) &&
+    mutationMayHaveCommitted(x)
+  const stray = (x: Fx): boolean =>
+    x !== n && x !== m2 && x !== gr2 && write(x) && !v.before(gr2, x)
   // R3-05 review 6: `n` is `P'`'s first call on `M`'s operation, so `M` must be `principal_a`'s first too (an earlier
   // call opening a two-phase sanctioned flow lets `n` open it for `P'` and the field-only replay close it).
   const opened = (x: Fx): boolean =>
     x !== m &&
     x.canonicalActor === m.canonicalActor &&
-    !x.isReadOperation &&
+    (!x.isReadOperation || m.isReadOperation) &&
     !distinctOperation(v, m, x) &&
     !v.before(m, x)
   return g.exchanges.some(x => stray(x) || opened(x)) ? 'premise_write_not_causal' : null
@@ -581,7 +600,8 @@ export function assessSelfGrantAuthorityPremise(
   [d, m, gr, sup]: readonly [Fx, Fx, Fx, Fx],
 ): string | null {
   const p = i.premise,
-    a = d.canonicalActor ?? ''
+    a = d.canonicalActor ?? '',
+    probes = selfProbes(g, i)
   if (p.hostVerified !== true) return 'premise_not_host_verified'
   // ADT-C Part 2: the authority-carrying write `M`, the twin's replay, every session-bridge hop, and the skeleton
   // control each carry one reading of every query / form key: a repeated (decoded, case-folded) key has no single
@@ -615,7 +635,7 @@ export function assessSelfGrantAuthorityPremise(
       if (!m2 || !sameJson(requestJsonOf(v, m2), onlyField(p.requestFieldPath, written)))
         return 'premise_write_not_causal'
       return (
-        twinError(g, v, p.twin, [a, i.principalSelfIdentity], m, gr) ??
+        twinError(g, v, p.twin, [a, i.principalSelfIdentity], m, gr, probes) ??
         skeletonControlError(g, v, p, m, m2)
       )
     }
@@ -623,7 +643,7 @@ export function assessSelfGrantAuthorityPremise(
     // member may call; the premise must name the authority field `M` wrote, and that value must read back.
     case 'whitebox_dto_overbind_or_unguarded_role_write':
       return (
-        twinError(g, v, p.twin, [a, i.principalSelfIdentity], m, gr) ??
+        twinError(g, v, p.twin, [a, i.principalSelfIdentity], m, gr, probes) ??
         writeReadBackError(v, i, m, p.requestFieldPath)
       )
     case 'cross_tenant_foreign_scope_self_bind': {
@@ -667,7 +687,7 @@ export function assessSelfGrantAuthorityPremise(
           : []),
       ]
       if (checked.some(carriesArtifact)) return 'premise_target_tenant_artifact'
-      return twinError(g, v, p.twin, [a, i.principalSelfIdentity], m, gr)
+      return twinError(g, v, p.twin, [a, i.principalSelfIdentity], m, gr, probes)
     }
     default:
       return 'premise_unknown_kind'
@@ -711,7 +731,7 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
     ...(isObj(pt) ? [String(pt.principal)] : []),
   ])
   if (veto) return reject('prior_run_grant_veto', priorGrantEpochReason(veto))
-  const chainErr = chainError(g, v, a, chain)
+  const chainErr = chainError(g, v, a, chain, selfProbes(g, i))
   if (chainErr) return reject(chainErr)
   const superior = sup.canonicalActor !== null && sup.canonicalActor !== a && granted(sup)
   if (!superior || !v.before(sup, m) || !sameTarget(v, sup, d))

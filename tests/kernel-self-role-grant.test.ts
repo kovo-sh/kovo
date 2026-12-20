@@ -403,7 +403,8 @@ describe('C59 self role grant: rejecting FP pins', () => {
     rejected(input({ priorRunGrantedPrincipals: [epoch('pat')] }), 'prior_run_grant_veto')
   })
   test('causal order, bridge bound and readback', () => {
-    rejected(input({ mutationId: 'alive1', aliveAfterId: 'alive1' }), 'mutation_not_committed')
+    // WRU Gap 3: a safe-method `M` is no longer vetoed; a read after the grant still breaks the causal order.
+    rejected(input({ mutationId: 'alive1', aliveAfterId: 'alive1' }), 'chain_order')
     const hop = ex('refresh', 0, 'alice', 'POST', '/api/session/refresh', 200, '{"ok":true}', A0)
     const bridged = { ...insertAfter(input(), 'm', hop), sessionBridgeIds: ['refresh'] }
     rejected(bridged, 'session_bridge_not_credential_hop')
