@@ -182,11 +182,25 @@ function hostAutoBrokeredArmsOf(
   }
 }
 
-/** The gate text: the planner's `anon_replay` sends exactly when this reads `armed` (same gate, same call). */
-const anonGateText = (g: AnonControlGate): string =>
-  g.kind === 'armed'
-    ? `host anonymous control armed (mode ${g.modes.join(', ')})`
-    : `no host anonymous control (${g.reason})`
+/**
+ * The gate text: the planner's `anon_replay` sends exactly when this reads `armed` (same gate, same call); its
+ * `protocol_state_diff` legs send exactly the `host_role_legs` roles a round leaves unbound.
+ */
+function anonGateText(g: AnonControlGate): string {
+  switch (g.kind) {
+    case 'armed':
+      return `host anonymous control armed (mode ${g.modes.join(', ')})`
+    case 'host_role_legs':
+      return (
+        `host role legs [${g.roles.join(', ')}] armed (mode ${g.modes.join(', ')}; ` +
+        'each sent when the kovo.diff round leaves it unbound)'
+      )
+    case 'declined':
+      return `no host anonymous control (${g.reason})`
+    default:
+      return assertNever(g)
+  }
+}
 
 /**
  * An unrouted call's route text: a kernel v8 family names the script-bound control roles its settlement reads (the

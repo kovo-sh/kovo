@@ -7,7 +7,9 @@
  *    for an HTTP open-redirect variant's benign `'/'` twin). A settlement's own same-operation anonymous replay
  *    (`anon_replay`) is planned only off its declared call's armed gate (`hostAnonControlGateOf`, the gate the
  *    resolved auto-armer plan and the dry run advertise): a declined call plans no arm, so nothing is ever sent that
- *    the plan does not arm;
+ *    the plan does not arm. A tag-free `kovo.diff` round's host role leg (`protocol_state_diff`) is planned only when
+ *    its mode contract declares that role a host role (`hostRoles`, the registry field the dry-run checklist prints as
+ *    `host [...]` and the auto-armer gate as `host_role_legs`);
  *  - `armNegControls`: sends the arms strictly in plan order (each one awaited before the next, so the plan order IS
  *    the host order the kernel reads), over an exhaustive arm switch.
  *
@@ -23,17 +25,40 @@ import {
   planTenancyNegControls,
   type TenancyNegControlRequest,
 } from './oracles/tenancy/neg-controls.obligation.ts'
+import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan } from './prove-arm-plan.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import {
+  dispatchPreparedExchange,
+  prepareExchange,
+  sendRoleAnonControl,
+} from './prove-host-dispatch.ts'
 import { armRedirectBenignTwin } from './prove-redirect-benign-twin.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { ProveHttpTransportError } from './prove-transport-error.ts'
 import {
   armSmallIntFkControl,
   type SmallIntFkControlPremise,
 } from './prove-secondary-fk-int-control.ts'
 import { armOwnFkControl, type OwnFkControlPremise } from './prove-secondary-fk-own-control.ts'
 import type { ArmerCounterSink } from './support/prove-armer-helpers.ts'
+
+/** How a `kovo.diff` host role leg is sent (closed). */
+export type HostRoleSend =
+  | {
+      /** The isolated anonymous replay of `anchor` under `plan`, its first send bound to the role. */
+      readonly kind: 'anon_replay'
+      readonly anchor: RecordedProveExchange
+      readonly plan: AnonControlPlan
+    }
+  | {
+      /** `request` sent as `persona` on the round jar (`disableAutoReauth`: a re-minted session never answers it). */
+      readonly kind: 'persona_replay'
+      readonly persona: string
+      readonly request: Parameters<typeof prepareExchange>[3]
+      readonly disableAutoReauth: boolean
+    }
 
 /** One host-synthesized negative control (closed). */
 export type NegControlArm =
@@ -61,6 +86,12 @@ export type NegControlArm =
       readonly variant: RecordedProveExchange
       readonly canaryOrigin: string
     }
+  | {
+      /** A `kovo.diff` round's unbound host role (`hostRoles`), recorded under that role tag. */
+      readonly kind: 'host_role_leg'
+      readonly role: string
+      readonly send: HostRoleSend
+    }
 
 /** A settlement path's negative-control request (closed: one variant per path that brokers host controls). */
 export type NegControlRequest =
@@ -86,6 +117,16 @@ export type NegControlRequest =
       readonly probe: RecordedProveExchange
       readonly plan: AnonControlPlan
     }
+  | {
+      /**
+       * A tag-free `kovo.diff` `protocol_state` round's host leg of `role`, planned only when `contract` declares it a
+       * host role (`hostRoles`): the one gate the dry-run checklist and the auto-armer plan line advertise.
+       */
+      readonly family: 'protocol_state_diff'
+      readonly contract: OracleModeSpec
+      readonly role: string
+      readonly send: HostRoleSend
+    }
 
 export type NegControlFamily = NegControlRequest['family']
 
@@ -110,6 +151,10 @@ export function planNegControls(req: NegControlRequest): readonly NegControlArm[
       return hostAnonControlGateOf(req.call).kind === 'armed'
         ? [anonReplayArm(req.probe, req.plan)]
         : []
+    case 'protocol_state_diff':
+      return req.contract.hostRoles.includes(req.role)
+        ? [Object.freeze({ kind: 'host_role_leg', role: req.role, send: req.send })]
+        : []
     default:
       return assertNever(req)
   }
@@ -125,6 +170,46 @@ export interface NegControlPorts {
   ) => Promise<void>
   readonly ownFk: (probe: RecordedProveExchange, premise: OwnFkControlPremise) => Promise<void>
   readonly redirectTwin: (variant: RecordedProveExchange, canaryOrigin: string) => Promise<void>
+  readonly hostRoleLeg: (role: string, send: HostRoleSend) => Promise<void>
+}
+
+/**
+ * Sends one host role leg: the anonymous replay through the isolated anonymous-control primitive, a persona replay as
+ * one prepared exchange. A persona replay's transport failure sends nothing (counted): the kernel judges the missing
+ * arm fail closed.
+ */
+async function sendHostRoleLeg(
+  core: ProveHostCore,
+  state: RoundState,
+  role: string,
+  send: HostRoleSend,
+): Promise<void> {
+  switch (send.kind) {
+    case 'anon_replay':
+      return sendRoleAnonControl(core, state, send.anchor, send.plan, role)
+    case 'persona_replay':
+      try {
+        const prepared = await prepareExchange(
+          core,
+          state,
+          send.persona,
+          { ...send.request, role },
+          false,
+        )
+        await dispatchPreparedExchange(core, state, {
+          ...prepared,
+          ...(send.disableAutoReauth ? { disableAutoReauth: true } : {}),
+        })
+      } catch (err) {
+        if (!(err instanceof ProveHttpTransportError)) throw err
+        core.onCounter?.(
+          `coding_prove.neg_control.protocol_state_diff.${role}_failed.${err.reasonCode}`,
+        )
+      }
+      return
+    default:
+      return assertNever(send)
+  }
 }
 
 /** The production ports over `state` (every control joins the round's transcript). */
@@ -136,6 +221,7 @@ export function negControlPortsOf(core: ProveHostCore, state: RoundState): NegCo
     ownFk: (probe, premise) => armOwnFkControl(core, state, probe, premise),
     redirectTwin: (variant, canaryOrigin) =>
       armRedirectBenignTwin(core, state, variant, canaryOrigin),
+    hostRoleLeg: (role, send) => sendHostRoleLeg(core, state, role, send),
   }
 }
 
@@ -161,6 +247,9 @@ export async function armNegControls(
         break
       case 'redirect_benign_twin':
         await ports.redirectTwin(arm.variant, arm.canaryOrigin)
+        break
+      case 'host_role_leg':
+        await ports.hostRoleLeg(arm.role, arm.send)
         break
       default:
         assertNever(arm)

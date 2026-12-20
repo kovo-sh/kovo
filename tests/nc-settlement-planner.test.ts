@@ -88,6 +88,7 @@ function recordingPorts(): { readonly ports: NegControlPorts; readonly log: stri
       slow({ kind: 'own', persona: probe.actorPersona, detail: premise.kind })(),
     redirectTwin: (variant, canaryOrigin) =>
       slow({ kind: 'twin', persona: variant.actorPersona, detail: canaryOrigin })(),
+    hostRoleLeg: (role, send) => slow({ kind: 'role', persona: role, detail: send.kind })(),
   }
   return { ports, log }
 }
@@ -268,6 +269,9 @@ describe('armNegControls', () => {
       },
       redirectTwin: async () => {
         sent.push('twin')
+      },
+      hostRoleLeg: async () => {
+        sent.push('role')
       },
     }
     const arms = planNegControls({

@@ -43,11 +43,19 @@ export type AnonControlDeclineReason =
 
 /**
  * Whether the host brokers an anonymous control for the call: `armed` names the `+anon` registry modes of the
- * (oracle, mode) contract its host-replay arm settles; `declined` names why none is ever brokered. The planner reads
- * this same gate before every anonymous replay, so the dry run's advertised gate IS the runtime send decision.
+ * (oracle, mode) contract its host-replay arm settles; `host_role_legs` names the `+anon` modes outside
+ * {@link HOST_ANON_REPLAY_ARMS} whose `kovo.diff` round leaves registry host roles (`hostRoles`) to the host (the
+ * planner's `protocol_state_diff` legs, sent per unbound role, never a same-operation `anon_replay`); `declined`
+ * names why none is ever brokered. The planner reads this same gate before every anonymous replay, so the dry run's
+ * advertised gate IS the runtime send decision.
  */
 export type AnonControlGate =
   | { readonly kind: 'armed'; readonly modes: readonly string[] }
+  | {
+      readonly kind: 'host_role_legs'
+      readonly modes: readonly string[]
+      readonly roles: readonly string[]
+    }
   | { readonly kind: 'declined'; readonly reason: AnonControlDeclineReason }
 
 /** A proof call's resolved arm plan (`unrouted`: no canonical route; the terminal / v8 fallback settles it). */

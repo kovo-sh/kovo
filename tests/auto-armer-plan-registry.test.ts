@@ -70,12 +70,19 @@ test('anon gate parity: armed iff a same-kernel +anon contract settles on a host
           kind: 'declined',
           reason: 'kernel_consumes_no_anon_control',
         })
-      else if (!hostReplays.includes(r.settlement))
-        assert.deepEqual(plan.anonControl, {
-          kind: 'declined',
-          reason: 'script_binds_anon_control',
-        })
-      else assert.deepEqual(plan.anonControl, { kind: 'armed', modes: anon.map(m => m.mode) })
+      else if (!hostReplays.includes(r.settlement)) {
+        const legs = anon.filter(m => m.hostRoles.length > 0)
+        assert.deepEqual(
+          plan.anonControl,
+          legs.length === 0
+            ? { kind: 'declined', reason: 'script_binds_anon_control' }
+            : {
+                kind: 'host_role_legs',
+                modes: legs.map(m => m.mode),
+                roles: [...new Set(legs.flatMap(m => m.hostRoles))],
+              },
+        )
+      } else assert.deepEqual(plan.anonControl, { kind: 'armed', modes: anon.map(m => m.mode) })
     }
   }
 })
@@ -98,16 +105,8 @@ test('anon gate 1-to-1: the plan advertises armed iff the planner sends the anon
 })
 
 test('anon gate: script-bound and unrouted controls are never advertised as host-armed', () => {
-  for (const [oracle, mode] of [
-    ['protocol_state', 'csrf_bypass'],
-    ['protocol_state', 'step_up_bypass'],
-    ['protocol_state', 'jwt_oauth_bypass'],
-    ['credential_redemption', undefined],
-    ['auth_state_machine', undefined],
-  ] as const) {
-    const gate = resolveAutoArmerPlan({ oracle, mode }, () => {}).anonControl
-    assert.deepEqual(gate, { kind: 'declined', reason: 'script_binds_anon_control' }, oracle)
-  }
+  const gate = resolveAutoArmerPlan({ oracle: 'auth_state_machine' }, () => {}).anonControl
+  assert.deepEqual(gate, { kind: 'declined', reason: 'script_binds_anon_control' })
   const temporal = resolveAutoArmerPlan({ oracle: 'temporal_revocation' }, () => {})
   assert.equal(temporal.kind, 'unrouted')
   assert.deepEqual(temporal.anonControl, {
