@@ -16,7 +16,6 @@
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { isEffectiveGrant } from '../oracles/tenancy-visibility.ts'
 import { idSeg, segsOf } from './tenancy-grant-scope-helpers.ts'
 import { foldStatus, outcomeIsClientRejection, outcomeIsOk } from './typed-outcome.ts'
 
@@ -77,12 +76,11 @@ export function bareObjectActionGet(
 }
 
 /**
- * The shared in-window grant veto every oracle window scan calls (never `isEffectiveGrant` alone): an effective share /
- * grant, or an undeclared bare `GET` / `HEAD` action on the proof route whose response is read through `f`'s own custody
- * seal (a statusless fact seals as `0`; an unsealable or cut response is `null`, which fails closed as an action).
+ * {@link bareObjectActionGet} with `f`'s response read through its own custody seal (a statusless fact seals as `0`; an
+ * unsealable or cut response is `null`, which fails closed as an action). Every oracle in-window grant scan ORs this
+ * with its `isEffectiveGrant` check (never `isEffectiveGrant` alone).
  */
-export function inWindowGrantVetoes(ex: OracleExchangeLike, f: FactExchange, probePath: string): boolean {
-  if (isEffectiveGrant(f, ex.isShareOrGrantMutation)) return true
+export function sealedBareGet(ex: OracleExchangeLike, f: FactExchange, probePath: string): boolean {
   const sealedResponse = (): string | null =>
     sealFactCustodyView([{ ...f, status: f.status ?? 0 }])?.responseText(f) ?? null
   return bareObjectActionGet(ex, f, probePath, sealedResponse)

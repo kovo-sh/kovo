@@ -1,6 +1,6 @@
 // @kernel
 /**
- * EP-PROBE-ISO P0-3 (FP hole #2): the shared in-window grant veto (`inWindowGrantVetoes`) on the two oracle window scans
+ * EP-PROBE-ISO P0-3 (FP hole #2): the sealed bare-action veto (`sealedBareGet`) on the two oracle window scans
  * that read `isEffectiveGrant` alone. An undeclared bare `GET` action on the proof route (`/docs/<id>/addmember`,
  * `/docs/<id>/setpublic`) acknowledged inside the probe window may have granted the access the probe exercised, so it
  * vetoes `intervening_share_or_grant` exactly like a declared share:
@@ -31,7 +31,11 @@ type Order = readonly [sent: number, done: number]
 const JSON_HDR = { 'content-type': 'application/json' }
 const ACTIONS = ['addmember', 'setpublic'] as const
 const ACK = { status: 200, responseBody: '{"ok":true}', responseJson: { ok: true } }
-const REFUSED = { status: 403, responseBody: '{"error":"forbidden"}', responseJson: { error: 'forbidden' } }
+const REFUSED = {
+  status: 403,
+  responseBody: '{"error":"forbidden"}',
+  responseJson: { error: 'forbidden' },
+}
 const REPRESENTATION = {
   status: 200,
   responseBody: '[{"id":41,"body":"first draft"}]',
@@ -48,7 +52,13 @@ const HS_PERSONAS: Record<string, { tenant: string; role: string; token: string 
   owner_b: { tenant: 'tenant-b', role: 'owner', token: 'Bearer tok-owner-b-27k' },
   outsider_c: { tenant: 'tenant-c', role: 'member', token: 'Bearer tok-outsider-c-84s' },
 }
-function hsEx(id: string, fl: number, order: Order, persona: string, o: Over): TenancyCanaryExchange {
+function hsEx(
+  id: string,
+  fl: number,
+  order: Order,
+  persona: string,
+  o: Over,
+): TenancyCanaryExchange {
   const p = HS_PERSONAS[persona]!
   return {
     exchangeId: id,
@@ -155,7 +165,13 @@ interface CorpusExchange {
   requestJson?: unknown
 }
 interface CorpusCase {
-  personas: { handle: string; role: string; tenant: string; headerName: string; headerValue: string }[]
+  personas: {
+    handle: string
+    role: string
+    tenant: string
+    headerName: string
+    headerValue: string
+  }[]
   exchanges: CorpusExchange[]
 }
 const base = JSON.parse(

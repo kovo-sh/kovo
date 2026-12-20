@@ -171,7 +171,10 @@ export function frameResponseWireBody(
   const wireBytes = Buffer.byteLength(text, 'utf8')
   // RFC 9110 15.2: a `1xx` (incl. `101 Switching Protocols`) is interim; the content that follows it (the final
   // response, or the upgraded stream's frames) is outside this record's custody, so it never reads as complete.
-  const interim = !(frame.status >= HTTP_FIRST_FINAL_STATUS)
+  const interim =
+    Number.isInteger(frame.status) &&
+    frame.status >= HTTP_FIRST_INTERIM_STATUS &&
+    frame.status < HTTP_FIRST_FINAL_STATUS
   const captureTruncated =
     interim ||
     captureFlagged ||
@@ -330,6 +333,7 @@ function sameJar(a: SealInputCarriedExchange, b: SealInputCarriedExchange): bool
 }
 
 /** RFC 9110 status codes the framing rules name exactly (a 2xx / 3xx class fold would admit `206` / `303`). */
+const HTTP_FIRST_INTERIM_STATUS = 100 // 15.2: 1xx Informational
 const HTTP_FIRST_FINAL_STATUS = 200 // 15.2: every 1xx (incl. 101 Switching Protocols) is interim
 const HTTP_OK = 200 // 15.3.1: the only status whose content a 304 can stand for here
 const HTTP_NO_CONTENT = 204 // 15.3.5

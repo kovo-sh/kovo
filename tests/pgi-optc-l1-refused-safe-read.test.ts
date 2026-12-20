@@ -221,7 +221,10 @@ describe('tenancy handle veto: a refused cookieless prober safe read redeems not
   it('rejecting twins: a bodiless HEAD -> 403 carrying Set-Cookie or Location still vetoes', () => {
     const head: Over = { method: 'HEAD', responseBody: undefined, responseJson: undefined }
     const twins: Over[] = [
-      { ...head, responseHeaders: { ...CUT, 'set-cookie': 'sid=s_8Hd3Qp6Wn1Zr; Path=/; HttpOnly' } },
+      {
+        ...head,
+        responseHeaders: { ...CUT, 'set-cookie': 'sid=s_8Hd3Qp6Wn1Zr; Path=/; HttpOnly' },
+      },
       { ...head, responseHeaders: { ...CUT, 'set-cookie': 'grant=g_5Tk9Lx2Rb7Vm; Path=/' } },
       { ...head, responseHeaders: { ...CUT, location: '/login' } },
       { ...head, responseHeaders: { ...JSON_HDR, location: `/docs/${DOC_ID}` } },
