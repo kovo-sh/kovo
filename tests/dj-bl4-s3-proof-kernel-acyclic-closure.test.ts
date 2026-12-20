@@ -52,11 +52,16 @@ describe('DJ-BL4 S3: zero proof-kernel SCCs on the live tree', () => {
   test('F1 over every value and type-only edge: no SCC holds a proof-kernel file', () => {
     const config = loadResolverConfig(REPO_ROOT)
     const files = collectSourceFiles(REPO_ROOT, false).filter(f => f.startsWith('src/'))
-    assert.ok(files.some(f => f.startsWith(PK_PREFIX)), 'the proof kernel is in scope')
+    assert.ok(
+      files.some(f => f.startsWith(PK_PREFIX)),
+      'the proof kernel is in scope',
+    )
     const edges = files.flatMap(from =>
       extractResolvedImports(from, config, readFileSync(join(REPO_ROOT, from), 'utf8')).flatMap(
         ({ isLocal, resolved, kind, line }) =>
-          isLocal && resolved && files.includes(resolved) ? [{ from, to: resolved, kind, line }] : [],
+          isLocal && resolved && files.includes(resolved)
+            ? [{ from, to: resolved, kind, line }]
+            : [],
       ),
     )
     assert.ok(edges.some(e => e.kind === 'typeOnly' && e.from.startsWith(PK_PREFIX)))
@@ -79,7 +84,9 @@ describe('F3: real scripts/check-layer-boundaries.ts never baselines a proof-ker
   function fixtureRepo(baselineScc: readonly string[]): string {
     const root = mkdtempSync(join(tmpdir(), 'kovo-pk-s3-'))
     roots.push(root)
-    const { seams } = JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/layer-map.json'), 'utf8')) as {
+    const { seams } = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'scripts/layer-map.json'), 'utf8'),
+    ) as {
       seams: unknown
     }
     put(
@@ -99,7 +106,10 @@ describe('F3: real scripts/check-layer-boundaries.ts never baselines a proof-ker
           kernel: { value: ['kernel'], typeOnly: [] },
           worker: { value: ['worker'], typeOnly: [] },
         },
-        workerProtocol: { file: 'worker/protocol.ts', typeOnlyImporters: ['src/server/runtime/sandbox/**'] },
+        workerProtocol: {
+          file: 'worker/protocol.ts',
+          typeOnlyImporters: ['src/server/runtime/sandbox/**'],
+        },
         legacyAssign: {},
         entrypoints: ['worker/**'],
         seams,
@@ -107,35 +117,55 @@ describe('F3: real scripts/check-layer-boundaries.ts never baselines a proof-ker
         maxFlatServerFiles: 1,
       }),
     )
-    put(root, 'scripts/layer-baseline.json', JSON.stringify({ version: 1, forbiddenEdges: [], layerCycles: [] }))
+    put(
+      root,
+      'scripts/layer-baseline.json',
+      JSON.stringify({ version: 1, forbiddenEdges: [], layerCycles: [] }),
+    )
     put(
       root,
       'scripts/kernel-cycle-baseline.json',
       JSON.stringify({
         version: 1,
         fileSccs: [baselineScc],
-        exceptions: { 'upward-sublayer-import': {}, 'peer-oracle-import': {}, 'declare-module': {} },
+        exceptions: {
+          'upward-sublayer-import': {},
+          'peer-oracle-import': {},
+          'declare-module': {},
+        },
       }),
     )
     put(root, 'worker/protocol.ts', 'export interface Msg { id: string }\n')
     put(root, 'src/server/kernel/support/leaf.ts', 'export const y = 2\n')
-    put(root, 'src/server/proof-kernel/a.ts', "import { y } from '../kernel/support/leaf.ts'\nexport const a = y\n")
+    put(
+      root,
+      'src/server/proof-kernel/a.ts',
+      "import { y } from '../kernel/support/leaf.ts'\nexport const a = y\n",
+    )
     return root
   }
   const runCheck = (root: string) =>
-    spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/check-layer-boundaries.ts'), '--root', root], {
-      encoding: 'utf8',
-      timeout: 30_000,
-    })
+    spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/check-layer-boundaries.ts'), '--root', root],
+      {
+        encoding: 'utf8',
+        timeout: 30_000,
+      },
+    )
 
   test('a baseline SCC naming a proof-kernel file fails PROOF_KERNEL_CYCLE_FORBIDDEN', () => {
-    const r = runCheck(fixtureRepo(['src/server/kernel/support/leaf.ts', 'src/server/proof-kernel/a.ts']))
+    const r = runCheck(
+      fixtureRepo(['src/server/kernel/support/leaf.ts', 'src/server/proof-kernel/a.ts']),
+    )
     assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`)
     assert.match(r.stderr, /PROOF_KERNEL_CYCLE_FORBIDDEN: .*src\/server\/proof-kernel\/a\.ts/)
   })
 
   test('the twin baseline naming only non-proof-kernel files parses and passes', () => {
-    const r = runCheck(fixtureRepo(['src/server/kernel/support/leaf.ts', 'src/server/kernel/support/other.ts']))
+    const r = runCheck(
+      fixtureRepo(['src/server/kernel/support/leaf.ts', 'src/server/kernel/support/other.ts']),
+    )
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
     assert.doesNotMatch(`${r.stdout}${r.stderr}`, /PROOF_KERNEL_CYCLE_FORBIDDEN/)
   })
@@ -171,9 +201,16 @@ describe('@kernel parity: sealLiveEvidenceView over hydratable entries binds the
       custody: 'legacy_host_window',
       entries: [entry('claim', 1, '/api/items/item-1'), entry('cite', 2, citeTarget)],
     })
-    const bound = view.bind(refOf(view, 'claim'), refOf(view, 'cite'), ['object'], { baseline: null })
+    const bound = view.bind(refOf(view, 'claim'), refOf(view, 'cite'), ['object'], {
+      baseline: null,
+    })
     return 'kind' in bound
-      ? { confirmed: false, dimension: bound.dimension, fact: bound.fact.kind, reasonCode: bound.fact.suffix }
+      ? {
+          confirmed: false,
+          dimension: bound.dimension,
+          fact: bound.fact.kind,
+          reasonCode: bound.fact.suffix,
+        }
       : { confirmed: true, dimension: 'object', fact: null, reasonCode: null }
   }
 
