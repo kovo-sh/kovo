@@ -11,13 +11,13 @@ import type { PersonaPlantedRow } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   createDbPlant,
-  listOtherPostgresDatabases,
   type DbConnection,
   type DbPlant,
   type DbPlantExecutor,
   type DbSchemaGraph,
 } from './db-plant.ts'
 import { labDbConnections } from './lab-db-plant-startup.ts'
+import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
 import {
   adoptInDatabase,
   partitionReachableDatabases,
@@ -99,21 +99,9 @@ async function adoptionDatabases(
   readonly databases: readonly { readonly plant: DbPlant; readonly graph: DbSchemaGraph }[]
   readonly skipped: readonly DatabaseReachabilityWarning[]
 }> {
-  const all: DbConnection[] = [...conns]
-  for (const conn of conns) {
-    if (conn.engine !== 'postgres') continue
-    try {
-      const others = await listOtherPostgresDatabases({ ...conn, engine: 'postgres' }, exec, signal)
-      for (const database of others)
-        // psql reads a `--dbname` holding `=` or a URI scheme as a connection string: never checked, so recorded.
-        if (database.includes('=') || database.includes('://'))
-          discoveryGaps.push(`postgres@${conn.container}: database name ${database} is not plain`)
-        else all.push({ ...conn, database })
-    } catch (err) {
-      signal.throwIfAborted()
-      discoveryGaps.push(`postgres@${conn.container} databases: ${(err as Error).message}`)
-    }
-  }
+  const expanded = await expandPostgresSiblingDatabases(conns, exec, signal)
+  discoveryGaps.push(...expanded.gaps)
+  const all = expanded.conns
   const candidates: CandidateDatabase[] = []
   const failed = new Map<string, string>()
   for (const conn of all) {

@@ -1,6 +1,7 @@
 /**
  * DJ-DBDIFF S2: the run's lab DB row snapshot port (`layer: runtime`). `bindLabDbSnapshotPort` resolves the run's lab
- * databases once (`connections`: `discoverKovoLabDbConnections` in production), introspects each candidate through a
+ * databases once (`connections`: `discoverKovoLabDbConnections` in production, expanded to every PostgreSQL server's
+ * sibling databases by `expandPostgresSiblingDatabases`), introspects each candidate through a
  * `DbPlant`, and reads every capture through `captureDbRowSnapshot` on the ONE plant whose catalog holds every target
  * table (several or none: a `refused` capture naming why, never a guess). A failed discovery is not cached: the next
  * capture retries it. The port never throws: every failure is a typed `refused` / `truncated` capture.
@@ -11,6 +12,7 @@ import {
   type DbSnapshotPort,
   type DbSnapshotReadOutcome,
 } from './db-row-snapshot.ts'
+import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
 
 /** The run's lab DB discovery plus the sandbox-ruled engine executor its reads ride. */
 export interface LabDbSnapshotBindingArgs {
@@ -33,7 +35,11 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     resolving ??= (async () => {
       const plants: Resolved['plants'][number][] = []
       const skipped: string[] = []
-      for (const conn of await args.connections(signal)) {
+      // Every PostgreSQL server's sibling databases too (an app schema outside `POSTGRES_DB`); a server whose
+      // databases cannot all be read is a failed discovery, so a table there can never hide an ambiguous match.
+      const expanded = await expandPostgresSiblingDatabases(await args.connections(signal), args.exec, signal)
+      if (expanded.gaps.length > 0) throw new Error(expanded.gaps.join('; '))
+      for (const conn of expanded.conns) {
         const plant = createDbPlant(conn, args.exec)
         try {
           const graph = await plant.introspect(signal)

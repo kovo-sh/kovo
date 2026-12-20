@@ -141,6 +141,26 @@ const pgConstraintColumns = (contype: 'p' | 'f', object: string): string =>
  */
 const pgBinaryText = (column: string): string => `CAST(${column} AS text) COLLATE "C"`
 
+/**
+ * PostgreSQL's `FUNC_MAX_ARGS` (compiled default 100): `json_build_object` takes one argument per key and per value,
+ * so a call holds at most 50 pairs (a wide table's row of >= 50 columns otherwise errors "cannot pass more than 100
+ * arguments to a function").
+ */
+const PG_FUNC_MAX_ARGS = 100
+const PG_PAIRS_PER_CALL = PG_FUNC_MAX_ARGS / 2
+
+/**
+ * One JSON object over `pairs` for ANY pair count: a single `json_build_object` while the pairs fit one call, else
+ * one call per 50-pair chunk merged by jsonb `||` (one binary operator per merge, never a wider call) and cast back to
+ * `json`. Keys are unique per object, so the merge only concatenates; values keep their json rendering.
+ */
+function pgJsonObject(pairs: readonly (readonly [string, string])[]): string {
+  const calls: string[] = []
+  for (let at = 0; at < pairs.length || at === 0; at += PG_PAIRS_PER_CALL)
+    calls.push(`json_build_object(${pairList(pairs.slice(at, at + PG_PAIRS_PER_CALL))})`)
+  return calls.length === 1 ? calls[0]! : `(${calls.map(c => `${c}::jsonb`).join(' || ')})::json`
+}
+
 const POSTGRES: Dialect = {
   ident: doubleQuoted,
   text: v => `convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
@@ -153,7 +173,7 @@ const POSTGRES: Dialect = {
   contains: (c, v) =>
     `strpos(${pgBinaryText(c)}, convert_from(decode('${hex(v)}', 'hex'), 'UTF8')) > 0`,
   jsonRows: (pairs, from) =>
-    `SELECT COALESCE(json_agg(json_build_object(${pairList(pairs)})), '[]'::json) FROM ${from}`,
+    `SELECT COALESCE(json_agg(${pgJsonObject(pairs)}), '[]'::json) FROM ${from}`,
   typed: (type, v) => `CAST(convert_from(decode('${hex(v)}', 'hex'), 'UTF8') AS ${type})`,
   introspection: {
     columns:
