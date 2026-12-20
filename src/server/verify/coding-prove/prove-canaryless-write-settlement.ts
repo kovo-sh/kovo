@@ -26,7 +26,9 @@
  * only), for a probe that carries ONE 128-bit host delta mint or none (a mint-free write arms K6's small-domain
  * transition): the kernel's `host_planted` entity custody then judges the owner's earliest read as the entity anchor,
  * so the owner needs a SECOND (baseline) read before the probe (`planted_row_reread_missing`), and a small-domain
- * write a third (the stability re-read).
+ * write a third (the stability re-read). DJ2-S5: when the anchor is the owner's only tagged read, the baseline is the
+ * owner's latest pre-probe re-read of the anchor's exact request (the host's CONTROL_FIRST `post_control_reread`), so a
+ * compact script never repeats the owner GET by hand; none stays `planted_row_reread_missing`.
  * A round that minted an owner canary which never bound still settles here on such a planted anchor (the planted row,
  * not the unbound mint, is the owner object), and only then.
  * Here a typed-delta arm confirms ALONE (no legacy canary kernel behind it), so it must bind the entity's own tenant:
@@ -126,10 +128,15 @@ export async function settleCanarylessCausalWrite(
     beforeRead: reads.beforeRead,
     afterRead: reads.afterRead,
   })
-  const [baseline, readback] = [reads.beforeRead, brokered.afterRead ?? reads.afterRead]
-  if (baseline === undefined || readback === undefined) return unarmed('owner_readback_missing')
-  if (planted && baseline.exchangeId === create.exchangeId)
-    return unarmed('planted_row_reread_missing')
+  const readback = brokered.afterRead ?? reads.afterRead
+  const baseline =
+    planted && reads.beforeRead?.exchangeId === create.exchangeId
+      ? plantedReReadOf(state.exchanges, create, probe)
+      : reads.beforeRead
+  if (reads.beforeRead === undefined || readback === undefined)
+    return unarmed('owner_readback_missing')
+  if (baseline === undefined) return unarmed('planted_row_reread_missing')
+  if (baseline !== reads.beforeRead) core.onCounter?.('coding_prove.causal_write.planted_row_reread_rebased')
   const claim = { probe, create, baseline, readback }
   const arming = await armCausalTenancyDelta(core, state, claim, { kind: 'standalone' })
   if (arming.kind === 'armed' && arming.request.entityTenant === undefined)
@@ -169,6 +176,29 @@ export async function settleCanarylessCausalWrite(
       throw new TypeError(`unknown causal write arming ${JSON.stringify(unreachable)}`)
     }
   }
+}
+
+/**
+ * DJ2-S5: the baseline of a planted anchor that is the owner's only tagged read: the owner's latest pre-probe re-read
+ * of the anchor's exact request (the host's CONTROL_FIRST `post_control_reread`, or an untagged script re-read), so a
+ * compact script never repeats the owner GET by hand. None: `undefined` (`planted_row_reread_missing`, fail closed).
+ * The host only cites the recorded hop; the kernel's `host_planted` custody judges the anchor < baseline order.
+ */
+function plantedReReadOf(
+  exchanges: readonly RecordedProveExchange[],
+  anchor: RecordedProveExchange,
+  probe: RecordedProveExchange,
+): RecordedProveExchange | undefined {
+  return exchanges.findLast(
+    e =>
+      e.seq > anchor.seq &&
+      e.seq < probe.seq &&
+      e.actorPersona === anchor.actorPersona &&
+      e.method.toUpperCase() === anchor.method.toUpperCase() &&
+      e.origin === anchor.origin &&
+      e.pathAndQuery === anchor.pathAndQuery &&
+      (e.requestBody ?? '') === (anchor.requestBody ?? ''),
+  )
 }
 
 /** A round's entity anchor: the owner's setup, a seeded / planted owner read (`planted`: host DB custody only). */
