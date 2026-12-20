@@ -49,33 +49,49 @@ test('zsh reloads ~/.zshrc, or the ZDOTDIR .zshrc the installer wrote to', t => 
   )
   write(join(home, '.config', 'zsh', '.zshrc'), BLOCK)
   assert.deepEqual(
-    userKovoCommand(ctxFor(home, { SHELL: '/bin/zsh', ZDOTDIR: join(home, '.config', 'zsh') }), 'setup --key-prompt'),
-    { kind: 'reload', shell: 'zsh', command: 'source ~/.config/zsh/.zshrc && kovo setup --key-prompt' },
+    userKovoCommand(
+      ctxFor(home, { SHELL: '/bin/zsh', ZDOTDIR: join(home, '.config', 'zsh') }),
+      'setup --key-prompt',
+    ),
+    {
+      kind: 'reload',
+      shell: 'zsh',
+      command: 'source ~/.config/zsh/.zshrc && kovo setup --key-prompt',
+    },
   )
   // ZDOTDIR is set but its .zshrc lacks the block: the ~/.zshrc block is not what a new zsh reads.
   const other = tempHome(t)
   write(join(other, '.zshrc'), BLOCK)
   assert.deepEqual(
-    userKovoCommand(ctxFor(other, { SHELL: '/bin/zsh', ZDOTDIR: join(other, 'zdot') }), 'setup --key-prompt'),
+    userKovoCommand(
+      ctxFor(other, { SHELL: '/bin/zsh', ZDOTDIR: join(other, 'zdot') }),
+      'setup --key-prompt',
+    ),
     ABSOLUTE,
   )
 })
 
 test('fish sources the conf.d snippet with fish syntax', t => {
   const home = tempHome(t)
-  write(join(home, '.config', 'fish', 'conf.d', 'kovo.fish'),
-    '# >>> kovo >>>\nfish_add_path -g "$HOME/.kovo/bin"\n# <<< kovo <<<\n')
-  assert.deepEqual(userKovoCommand(ctxFor(home, { SHELL: '/usr/local/bin/fish' }), 'setup --key-prompt'), {
-    kind: 'reload',
-    shell: 'fish',
-    command: 'source ~/.config/fish/conf.d/kovo.fish; and kovo setup --key-prompt',
-  })
+  write(
+    join(home, '.config', 'fish', 'conf.d', 'kovo.fish'),
+    '# >>> kovo >>>\nfish_add_path -g "$HOME/.kovo/bin"\n# <<< kovo <<<\n',
+  )
+  assert.deepEqual(
+    userKovoCommand(ctxFor(home, { SHELL: '/usr/local/bin/fish' }), 'setup --key-prompt'),
+    {
+      kind: 'reload',
+      shell: 'fish',
+      command: 'source ~/.config/fish/conf.d/kovo.fish; and kovo setup --key-prompt',
+    },
+  )
 })
 
 test('unknown, POSIX-only or unset SHELL keeps the absolute path', t => {
   const home = tempHome(t)
   write(join(home, '.bashrc'), BLOCK)
-  for (const env of [{ SHELL: '/bin/sh' }, { SHELL: '/bin/dash' }, { SHELL: '/opt/nu' }, {}]) {
+  const envs: Record<string, string>[] = [{ SHELL: '/bin/sh' }, { SHELL: '/bin/dash' }, { SHELL: '/opt/nu' }, {}]
+  for (const env of envs) {
     assert.deepEqual(userKovoCommand(ctxFor(home, env), 'setup --key-prompt'), ABSOLUTE)
   }
 })
@@ -89,16 +105,22 @@ test('a missing rc file, one without the block, or an unterminated block keeps t
   write(join(home, '.bashrc'), '# >>> kovo >>>\nexport PATH="$HOME/.kovo/bin:$PATH"\n')
   assert.deepEqual(userKovoCommand(ctx, 'setup --key-prompt'), ABSOLUTE)
   write(join(home, '.config', 'fish', 'conf.d', 'other.fish'), BLOCK)
-  assert.deepEqual(userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/fish' }), 'setup --key-prompt'), ABSOLUTE)
+  assert.deepEqual(
+    userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/fish' }), 'setup --key-prompt'),
+    ABSOLUTE,
+  )
 })
 
 test('win32 always uses the PowerShell absolute path, even with a bash SHELL and block', t => {
   const home = tempHome(t)
   write(join(home, '.bashrc'), BLOCK)
-  assert.deepEqual(userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/bash' }, 'win32'), 'setup --key-prompt'), {
-    kind: 'absolute',
-    command: '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt',
-  })
+  assert.deepEqual(
+    userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/bash' }, 'win32'), 'setup --key-prompt'),
+    {
+      kind: 'absolute',
+      command: '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt',
+    },
+  )
 })
 
 test('the remote key-prompt line and steps carry the shell-fitted command', t => {
@@ -106,7 +128,11 @@ test('the remote key-prompt line and steps carry the shell-fitted command', t =>
   write(join(home, '.zshrc'), BLOCK)
   const ctx = ctxFor(home, { SHELL: '/bin/zsh' })
   assert.equal(auth.keyPromptCommand(ctx), 'source ~/.zshrc && kovo setup --key-prompt')
-  assert.ok(auth.remoteKeySteps(ctx).includes('(not through the agent): source ~/.zshrc && kovo setup --key-prompt'))
+  assert.ok(
+    auth
+      .remoteKeySteps(ctx)
+      .includes('(not through the agent): source ~/.zshrc && kovo setup --key-prompt'),
+  )
 })
 
 test('shellQuote leaves plain words bare and single-quotes the rest', () => {
