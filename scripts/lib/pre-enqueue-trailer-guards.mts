@@ -7,11 +7,15 @@
  *
  * A guard whose script the merged tree does not ship is not run here: this is the early check, and the merge
  * gate (which registers the guards unconditionally) still fails a deleted guard closed.
+ *
+ * Each guard runs base-pinned (scripts/lib/base-pinned-grader.mts): main's copy of the guard grades the merged
+ * tree's commits through `--root`, so a branch that rewrites a guard to exit 0 never grades itself.
  */
 
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { runBasePinnedGrader } from './base-pinned-grader.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
@@ -82,18 +86,20 @@ export function runCommitTrailerGuards(
       const { NODE_TEST_CONTEXT: _parent, ...env } = ensureKovoTmpEnv(runEnv)
       const failed: { guard: CommitTrailerReason; lines: string[]; first: string }[] = []
       for (const g of COMMIT_TRAILER_GUARDS) {
-        // `--root wt` = the guards' default root in a real checkout; explicit (and the script's realpath, which
-        // its is-main check compares) so a symlinked `scripts/` still runs and reads THIS tree's commits.
-        const script = join(wt, g.script)
-        if (!existsSync(script)) continue
-        const args = [realpathSync(script), '--base', main, '--root', wt]
-        const r = spawn(process.execPath, args, {
+        if (!existsSync(join(wt, g.script))) continue
+        // main's guard (never the branch's) reads THIS tree's commits through `--root wt`.
+        const grader = {
+          base: main,
+          entry: g.script,
+          args: ['--base', main, '--root', wt],
+          subject: [],
+        }
+        const r = runBasePinnedGrader(grader, {
           cwd: wt,
           env,
-          encoding: 'utf8',
-          timeout: GUARD_TIMEOUT_MS,
-          killSignal: 'SIGKILL',
-          maxBuffer: 16 << 20,
+          timeoutMs: GUARD_TIMEOUT_MS,
+          maxBufferBytes: 16 << 20,
+          spawn,
         })
         const verdict = syncGateVerdict(r, g.label, g.exits)
         if (verdict.kind === 'inconclusive') return verdict

@@ -14,6 +14,14 @@
  * a gate-verdict caller that names a scripts module (a `'scripts/x.mts'` / `'../x.mts'` path literal) declaring one
  * must import that declaration from it.
  *
+ * `childVerdict(shellExit(rc), label, parse)` grades a gate's shell status (a worker-gate rc token, a relayed gate
+ * exit) and keeps a free `parse` only to read the run's own output: a gate-exit predicate in that slot is the same
+ * catch-all (QA 9bbe1d4c0: the static-lane classifier's `code => code === 0` graded a check's usage exit 2 as a branch
+ * FAIL). A gate-exit predicate is a closed function (its body reads only its own bindings and literals) that never
+ * returns null, so it names a verdict for EVERY exit; `code => (code === 0 ? out : null)` (reads the run) and
+ * `() => null` (never a verdict) stay legal. Tool probes (`childVerdict(closeExit(...))` of git / systemctl) relay
+ * a tool's own exit, not a gate's, and are out of scope.
+ *
  * Auto-discovered over every `scripts/**` module (`.mts` / `.ts` / `.mjs` / `.js`: the untyped `.mjs` callers are
  * covered here, and at runtime by gateVerdict's brand check). AST check: a call to one of the gate-verdict functions
  * whose exit-mapping argument (the third) is an arrow function or function expression, or is missing; a non-exported
@@ -33,6 +41,11 @@ const GATE_VERDICT_FNS: ReadonlyMap<string, number> = new Map([
   ['execVerdict', 2],
 ])
 
+/** childVerdict's parse slot: a closed, total function there is a gate-exit predicate. */
+const CHILD_VERDICT = 'childVerdict'
+const CHILD_VERDICT_PARSE_AT = 2
+const SHELL_EXIT = 'shellExit'
+
 const calleeName = (call: ts.CallExpression): string | null => {
   const callee = call.expression
   if (ts.isIdentifier(callee)) return callee.text
@@ -46,10 +59,81 @@ const isFunctionLiteral = (node: ts.Expression): boolean => {
   return ts.isArrowFunction(inner) || ts.isFunctionExpression(inner)
 }
 
+/** Names a function literal binds itself (parameters and local declarations, destructured too). */
+function boundNames(fn: ts.ArrowFunction | ts.FunctionExpression): Set<string> {
+  const names = new Set<string>()
+  const bind = (name: ts.BindingName): void => {
+    if (ts.isIdentifier(name)) names.add(name.text)
+    else for (const e of name.elements) if (!ts.isOmittedExpression(e)) bind(e.name)
+  }
+  for (const p of fn.parameters) bind(p.name)
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) || ts.isParameter(node)) bind(node.name)
+    if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name)
+      names.add(node.name.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(fn.body)
+  return names
+}
+
+/** An identifier in a value position (not a property name / key / label). */
+function isReference(id: ts.Identifier): boolean {
+  const p = id.parent
+  if (ts.isPropertyAccessExpression(p) && p.name === id) return false
+  if (
+    (ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isPropertyDeclaration(p)) &&
+    p.name === id
+  )
+    return false
+  return !(ts.isLabeledStatement(p) || ts.isBreakOrContinueStatement(p))
+}
+
+/**
+ * A gate-exit predicate: a function literal whose body reads nothing but its own bindings and literals (it never
+ * looks at the run's output) and that never yields null, so it names a verdict for every exit
+ * (`code => code`, `c => c === 0`, `() => true`).
+ */
+/** The exit argument is a gate's shell status: `shellExit(rc)`, directly or through a local `const`. */
+function isGateShellExit(arg: ts.Expression | undefined): boolean {
+  if (arg === undefined) return false
+  const inner = unwrapExpression(arg)
+  if (ts.isCallExpression(inner)) return calleeName(inner) === SHELL_EXIT
+  if (!ts.isIdentifier(inner)) return false
+  for (let scope: ts.Node | undefined = inner.parent; scope; scope = scope.parent) {
+    if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) continue
+    for (const st of scope.statements) {
+      if (!ts.isVariableStatement(st)) continue
+      for (const d of st.declarationList.declarations)
+        if (ts.isIdentifier(d.name) && d.name.text === inner.text && d.initializer)
+          return isGateShellExit(d.initializer)
+    }
+  }
+  return false
+}
+
+function isGateExitPredicate(node: ts.Expression): boolean {
+  const fn = unwrapExpression(node)
+  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return false
+  const bound = boundNames(fn)
+  let open = false
+  let nullable = false
+  const visit = (n: ts.Node): void => {
+    if (n.kind === ts.SyntaxKind.NullKeyword) nullable = true
+    else if (ts.isIdentifier(n)) {
+      if (n.text === 'undefined') nullable = true
+      else if (isReference(n) && !bound.has(n.text)) open = true
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(fn.body)
+  return !open && !nullable
+}
+
 /** Every scripts module that names a gate-verdict function or gateExits (one text read each; parse only those). */
 function candidates(ctx: RepoInvariantContext): string[] {
   if (!ctx.exists(ROOT)) return []
-  const names = [...GATE_VERDICT_FNS.keys(), 'gateExits']
+  const names = [...GATE_VERDICT_FNS.keys(), 'gateExits', CHILD_VERDICT]
   return ctx
     .files(ROOT)
     .filter(f => EXTS.some(e => f.endsWith(e)))
@@ -148,6 +232,15 @@ function violations(file: string, sf: ts.SourceFile): string[] {
         `${file}:${lineOf(sf, node)}: \`gateExits\` outside an exported top-level declaration; a gate declares its ` +
           'exit vocabulary once next to its main() (`export const X_EXITS = gateExits(...)`) and callers import it',
       )
+    if (ts.isCallExpression(node) && calleeName(node) === CHILD_VERDICT) {
+      const parse = node.arguments[CHILD_VERDICT_PARSE_AT]
+      if (parse !== undefined && isGateShellExit(node.arguments[0]) && isGateExitPredicate(parse))
+        out.push(
+          `${file}:${lineOf(sf, node)}: \`childVerdict\` grades a gate exit with a predicate that names a verdict ` +
+            "for every exit; grade it through the gate's declared exits (gateVerdict(rc, label, X_EXITS)) so an exit " +
+            'outside its contract (2: usage / a top-level catch) is inconclusive, never a verdict',
+        )
+    }
     if (ts.isCallExpression(node)) {
       const name = calleeName(node)
       const at = name === null ? undefined : GATE_VERDICT_FNS.get(name)
@@ -173,6 +266,8 @@ const CLEAN_FILE = `${ROOT}/lib/pre-enqueue-fixture-gate.mts`
 const VIOLATING_FILE = `${ROOT}/lib/fixture-replay-gate.mts`
 const CALLEE_FILE = `${ROOT}/fixture-replay.mts`
 const GUESSING_CALLER_FILE = `${ROOT}/lib/fixture-replay-guess.mts`
+const CHILD_VERDICT_CLEAN_FILE = `${ROOT}/lib/fixture-child-parse.mts`
+const CHILD_VERDICT_VIOLATING_FILE = `${ROOT}/lib/fixture-child-predicate.mts`
 
 /** A gate declaring its exit vocabulary next to its main(). */
 const CALLEE = [
@@ -228,6 +323,44 @@ const CLEAN = [
   '',
 ].join('\n')
 
+/** childVerdict parses that read the run's output, or never name a verdict: not gate-exit predicates. */
+const CHILD_VERDICT_CLEAN = [
+  "import { childVerdict, closeExit, shellExit } from './merge-infra-verdict.mts'",
+  'export function read(rc, run) {',
+  "  return childVerdict(shellExit(rc), 'plan', code => (code === 0 ? run.stdout : null))",
+  '}',
+  'export function nothing(rc) {',
+  "  return childVerdict(shellExit(rc), 'probe', () => null)",
+  '}',
+  'export function gitOk(r) {',
+  "  return childVerdict(closeExit(r.status, r.signal, ''), 'git', code => code === 0)",
+  '}',
+  'export function summary(rc, out) {',
+  '  const exit = shellExit(rc)',
+  "  return childVerdict(exit, 'suite', code => {",
+  '    const parsed = JSON.parse(out)',
+  '    return parsed.ok === (code === 0) ? parsed : null',
+  '  })',
+  '}',
+  '',
+].join('\n')
+
+/** The bug: childVerdict graded by an exit predicate, so a usage exit 2 is a FAIL verdict. */
+const CHILD_VERDICT_VIOLATING = [
+  "import { childVerdict, shellExit } from './merge-infra-verdict.mts'",
+  'export function lane(rc) {',
+  "  return childVerdict(shellExit(rc), 'static lane', code => code === 0)",
+  '}',
+  'export function relay(rc) {',
+  "  return childVerdict(shellExit(rc), 'relay', code => code)",
+  '}',
+  'export function always(rc) {',
+  '  const exit = shellExit(rc)',
+  "  return childVerdict(exit, 'always', () => true)",
+  '}',
+  '',
+].join('\n')
+
 const VIOLATING = [
   "import { gateVerdict } from './merge-infra-verdict.mts'",
   "import { syncGateVerdict } from './merge-infra-spawn-sync.mts'",
@@ -243,7 +376,7 @@ const VIOLATING = [
 export const invariant: RepoInvariant = {
   id: 'gate-exit-verdict-allowlist',
   description:
-    'every gateVerdict / syncGateVerdict / execVerdict call under scripts/ maps exits through an explicit verdict-exit allow-list (verdictExits / verdictExitsReading), never an identity or catch-all function; a gate declares its exits once (exported gateExits) and callers naming it import that declaration',
+    'every gateVerdict / syncGateVerdict / execVerdict call under scripts/ maps exits through an explicit verdict-exit allow-list (verdictExits / verdictExitsReading), never an identity or catch-all function, and no childVerdict grades a gate shell status (shellExit) with a closed total predicate; a gate declares its exits once (exported gateExits) and callers naming it import that declaration',
   check(ctx) {
     return candidates(ctx).flatMap(file => {
       const sf = ctx.sourceFile(file)
@@ -258,12 +391,15 @@ export const invariant: RepoInvariant = {
       [CLEAN_FILE]: CLEAN,
       [CALLEE_FILE]: CALLEE,
       [`${ROOT}/lib/fixture-replay-caller.mts`]: IMPORTING_CALLER,
+      [CHILD_VERDICT_CLEAN_FILE]: CHILD_VERDICT_CLEAN,
     },
     violating: {
       [CLEAN_FILE]: CLEAN,
       [VIOLATING_FILE]: VIOLATING,
       [CALLEE_FILE]: CALLEE,
       [GUESSING_CALLER_FILE]: GUESSING_CALLER,
+      [CHILD_VERDICT_CLEAN_FILE]: CHILD_VERDICT_CLEAN,
+      [CHILD_VERDICT_VIOLATING_FILE]: CHILD_VERDICT_VIOLATING,
     },
   },
 }

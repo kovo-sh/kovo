@@ -11,21 +11,16 @@
  * `kernel-review` is only ever returned for a branch whose own diff touches a kernel-manifest file
  * (`KernelScope`); a pre-enqueue bounce is classified from its structured reason (`preEnqueueVerdict`).
  *
- * CLI `static-rc <rc>...` is worker-gate.sh's static-lane rc classifier (one status per line), built on the shared
- * merge-infra-verdict rc table (`INFRA_FAULT_EXIT` + `shellExit`): PASS / FAIL (a branch verdict; 126 / 127 too, a
- * branch can drop a check's binary), INFRA (75, 124 timeout, > 128 signal, or `CRASHED`: the lane died without any
- * rc), ABORTED (killed by fail-fast after another failure; secondary).
+ * CLI `static-rc <rc>...` is worker-gate.sh's static-lane rc classifier (one status per line), graded through the
+ * static checks' declared exit contract (`STATIC_CHECK_EXITS` via `gateVerdict`): PASS (0) / FAIL (1, a branch
+ * verdict), INFRA (every exit outside the contract: 2 usage / a top-level catch, 75, 126 / 127 spawn, 124 timeout,
+ * > 128 signal, or `CRASHED`: the lane died without any rc), ABORTED (killed by fail-fast after another failure;
+ * secondary).
  */
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import {
-  INFRA_FAULT_EXIT,
-  childVerdict,
-  foldInfraVerdict,
-  inconclusive,
-  shellExit,
-} from './merge-infra-verdict.mts'
+import { STATIC_CHECK_EXITS, foldInfraVerdict, gateVerdict } from './merge-infra-verdict.mts'
 
 export type GatePhaseStatus = 'FAIL' | 'ABORTED' | 'KILLED' | 'INFRA'
 export interface GatePhase {
@@ -195,13 +190,10 @@ function staticLaneStatus(token: string): StaticLaneStatus {
   if (token === 'CRASHED') return 'INFRA'
   if (!/^\d+$/.test(token))
     throw new Error(`merge-gate-phases static-rc: not an rc token: ${JSON.stringify(token)}`)
-  const rc = Number(token)
-  const verdict =
-    rc === INFRA_FAULT_EXIT
-      ? inconclusive('setup', `static lane: exit ${rc}`)
-      : childVerdict(shellExit(rc), 'static lane', code => code === 0)
-  return foldInfraVerdict<boolean, StaticLaneStatus>(verdict, {
-    conclusive: passed => (passed ? 'PASS' : 'FAIL'),
+  // An exit outside the static-check contract (2: usage / a top-level catch) names no verdict on the branch.
+  const verdict = gateVerdict(Number(token), 'static lane', STATIC_CHECK_EXITS)
+  return foldInfraVerdict<'pass' | 'fail', StaticLaneStatus>(verdict, {
+    conclusive: v => (v === 'pass' ? 'PASS' : 'FAIL'),
     inconclusive: () => 'INFRA',
   })
 }
