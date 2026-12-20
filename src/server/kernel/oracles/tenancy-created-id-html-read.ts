@@ -122,7 +122,6 @@ export const isIdSegment = (s: string): boolean =>
 const free = (s: string, chars: string): boolean => [...chars].every(ch => !s.includes(ch))
 
 const CREATE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH'])
-const isPage = (f: FactExchange): boolean => (responseLeaf(f) ?? null) === null
 /**
  * The ONE object the owner's canary pages address, else null. A page is a substantive 2xx non-JSON read on the create's
  * origin echoing the canary whose request never carries it, at a fragment / escape free path whose decoded template has
@@ -149,7 +148,7 @@ function ownerPageObject(
       f.origin !== mf.origin ||
       !f.isReadOperation ||
       !isSubstantiveSuccess(f) ||
-      !isPage(f) ||
+      !isNonJsonCreate(f) ||
       !exchangeMentions(f, canary, 'response') ||
       requestContainsLiteral(f, canary) ||
       !free(f.pathAndQuery, '%#') ||
@@ -232,8 +231,9 @@ function ownerAnchoredPageId(
     !(isHttp2xx(mf.status) || exchangeIsPostRedirectGet(mf)) ||
     mf.hasTypedDenialError ||
     !requestContainsLiteral(mf, c) ||
+    writeNamesProber(mf, pf) ||
     !pf.isReadOperation ||
-    !isPage(pf) ||
+    !isNonJsonCreate(pf) ||
     pf.origin !== mf.origin ||
     ambiguousTarget(path) ||
     path.includes('%')
@@ -251,6 +251,11 @@ function ownerAnchoredPageId(
   )
   return pages && addressed ? { id, anchorPaths: [segs, ...pages.map(p => p.own)] } : null
 }
+/** R3-05 P0 a48e71ab86: write `mf` may name prober `pf`'s tenant ref / persona (a reassignment: audience change). */
+const writeNamesProber = (mf: FactExchange, pf: FactExchange): boolean =>
+  [pf.tenant, pf.actorPersona, pf.canonicalActor]
+    .map(normStr)
+    .some(t => !!t && exchangeMentions(mf, t, 'request', boundedContains))
 /** A non-owner sent canary `c`, or an anonymous exchange was served a 2xx on an anchor path or naming the id. */
 const anchorLeaked = (
   mf: FactExchange,
@@ -268,10 +273,10 @@ const anchorLeaked = (
   )
 /**
  * DJ-WIRE-ANCHOR S3: the read-mode HTML anchor of a host-planted (`DbPlant`) row the owner updated in place, else null.
- * Host custody replaces {@link htmlAnchorReadId}'s freshness floor: `plantedCustodyPk` (the victim mint's `custody` slot
+ * Host custody replaces {@link htmlAnchorReadId}'s freshness floor: `pk` (`plantedCustodyPk`: the victim mint's `custody` slot
  * pk) is the ONE owner page object the cross-tenant probe reads ({@link ownerAnchoredPageId}); the write may change the
  * row's audience, so a named third tenant was refused the probe's exact request between write and probe (pk- / canary-free,
- * exempt from the `seen` veto); no canary / anonymous leak ({@link anchorLeaked}).
+ * exempt from the `seen` veto); no canary / anonymous leak ({@link anchorLeaked}); no prober in the write ({@link writeNamesProber}).
  */
 export function dbPlantedInPlaceHtmlReadId(
   mf: FactExchange,
@@ -279,12 +284,11 @@ export function dbPlantedInPlaceHtmlReadId(
   w: AnchorReadInput,
   graph: EvidenceFactGraph,
   reads: readonly FactExchange[],
-  plantedCustodyPk: string | null,
+  pk: string | null,
   seen: (id: string, denials: ReadonlySet<FactExchange>) => boolean,
 ): string | null {
   const [ownT, prbT] = [normStr(mf.tenant), normStr(pf.tenant)],
-    before = hostOrder(graph),
-    pk = plantedCustodyPk
+    before = hostOrder(graph)
   if (pk === null || !isNamedTenant(ownT) || !isNamedTenant(prbT) || ownT === prbT) return null
   const denials = new Set(
     graph.exchanges.filter(
@@ -624,7 +628,7 @@ export function htmlSeedReadBinding(
     path.includes('%')
   )
     return null
-  const obj = inPlaceObject(mf, c)
+  const obj = writeNamesProber(mf, pf) ? null : inPlaceObject(mf, c) // naming no prober identity
   if (!obj || graph.exchanges.some(e => !sameOwner(e, mf) && requestContainsLiteral(e, c)))
     return null
   const raw = [...(w.victimSetupExchange ? [w.victimSetupExchange] : []), ...(w.transcript ?? [])]
@@ -684,7 +688,7 @@ export function collectionPageBinding(
     f.method.toUpperCase() === 'GET' &&
     f.isReadOperation &&
     isSubstantiveSuccess(f) &&
-    isPage(f) &&
+    isNonJsonCreate(f) &&
     free(f.pathAndQuery, '?#%;')
   if (
     !isNamedTenant(ownT) ||
@@ -718,8 +722,6 @@ export function collectionPageBinding(
     )
   )
     return null
-  // The owner's page: exactly the probe's segments (no prober `tenant_ref` swap, R3-05 review).
-  const ownerAt = (own: readonly string[]): boolean => sameSegments(own, segs)
   const raw = [w.victimSetupExchange, w.beforeReadExchange, ...(w.transcript ?? [])].filter(
     (x): x is OracleExchangeLike => x !== undefined,
   )
@@ -732,7 +734,7 @@ export function collectionPageBinding(
       page(o) &&
       before(o, pf) &&
       exchangeShowsMention(o, c, 'response') &&
-      ownerAt(pathSegments(o.pathAndQuery)) &&
+      sameSegments(pathSegments(o.pathAndQuery), segs) && // the probe's own segments (no prober `tenant_ref` swap, R3-05 review)
       bindEvidence([operationRequirement(pf, o)]).bound,
   )
   if (!anchored) return null
