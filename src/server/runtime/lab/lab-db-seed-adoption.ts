@@ -755,7 +755,9 @@ export async function runLabSeedAdoption(
     signal,
   )
   const coverage: LabCoverage =
-    found.unreachable.length > 0 || skipped.length > 0 ? { kind: 'unchecked' } : { kind: 'complete' }
+    found.unreachable.length > 0 || skipped.length > 0
+      ? { kind: 'unchecked' }
+      : { kind: 'complete' }
   for (const w of skipped) found.unreachable.push(`${w.databaseId}: ${w.reason}`)
   const perDb: DbVerdict[][] = []
   for (const db of databases)
