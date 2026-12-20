@@ -34,8 +34,8 @@ import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.t
 import {
   PASSIVE_SUBRESOURCE_PIN_BYTES,
   PASSIVE_SUBRESOURCE_PIN_ENTRIES,
-  subresourcePinsFor,
   type PinnedSubresource,
+  type SubresourcePinStore,
   type SubresourcePins,
 } from './scoped-browser-subresource-pins.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
@@ -147,6 +147,8 @@ export interface IsolatedBrowserHost {
   createVisitLoopbackProxy(params: VisitLoopbackProxyParams): Promise<EgressLoopbackProxy>
   /** A brand-new hardened, isolated context on the run's warm pooled Chromium (`PooledChromium`); caller closes it. */
   newContext(options: HardenedBrowserContextOptions): Promise<PlaywrightContext>
+  /** The instance's run-scoped passive subresource pins (evicted by `ScopedBrowser.releaseRun`). */
+  readonly subresourcePins: SubresourcePinStore
 }
 
 /** Hardened BrowserContext options shared by every scoped context (pooled and isolated). */
@@ -461,7 +463,7 @@ export async function runIsolatedVisit(
     origin =>
       attested &&
       isUnscopedSubresourceOrigin(origin, grant, host.assetScopeFor(req), allowLocalLab),
-    subresourcePinsFor(grant, req.runId),
+    host.subresourcePins.pinsFor(grant, req.runId),
     origin => {
       grant.audit('denied', origin)
       onDenied(origin)

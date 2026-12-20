@@ -142,7 +142,9 @@ export class ContextSlotSemaphore {
 
   constructor(capacity: number) {
     if (!Number.isInteger(capacity) || capacity < 1)
-      throw new RangeError(`ContextSlotSemaphore capacity must be a positive integer, got ${capacity}`)
+      throw new RangeError(
+        `ContextSlotSemaphore capacity must be a positive integer, got ${capacity}`,
+      )
     this.capacity = capacity
   }
 

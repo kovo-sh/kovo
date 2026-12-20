@@ -27,27 +27,30 @@ export interface SubresourcePins {
 /**
  * Host read-through pin cache keyed by the visit grant (one bound grant spans a round's probe AND control visits) and
  * the exact subresource URL: both arms execute byte-identical (SHA-256 pinned) third-party code, and a re-visit never
- * re-fetches it (offline / no-egress benches stay deterministic). A run-scoped grant's pins sit under its run key and
- * are evicted at run disposal ({@link releaseRunSubresourcePins} via `ScopedBrowser.releaseRun`); a run-less grant's
- * pins are collected with the grant.
+ * re-fetches it (offline / no-egress benches stay deterministic). One store per `ScopedBrowser`: a run-scoped grant's
+ * pins sit under its run key and are evicted at run disposal (`ScopedBrowser.releaseRun`); a run-less grant's pins are
+ * collected with the grant.
  */
-const runSubresourcePins = new Map<string, WeakMap<Grant, SubresourcePins>>()
-const runlessSubresourcePins = new WeakMap<Grant, SubresourcePins>()
+export class SubresourcePinStore {
+  private readonly pinsByRun = new Map<string, WeakMap<Grant, SubresourcePins>>()
+  private readonly runlessPins = new WeakMap<Grant, SubresourcePins>()
 
-export function subresourcePinsFor(grant: Grant, runId: string | undefined): SubresourcePins {
-  const run = grant.scopePolicy?.runId ?? runId
-  let byGrant = runlessSubresourcePins
-  if (run) {
-    const known = runSubresourcePins.get(run)
-    if (known) byGrant = known
-    else runSubresourcePins.set(run, (byGrant = new WeakMap()))
+  /** The grant's pin cache, keyed by its scope-policy run (else the visit's `runId`). */
+  pinsFor(grant: Grant, runId: string | undefined): SubresourcePins {
+    const run = grant.scopePolicy?.runId ?? runId
+    let byGrant = this.runlessPins
+    if (run) {
+      const known = this.pinsByRun.get(run)
+      if (known) byGrant = known
+      else this.pinsByRun.set(run, (byGrant = new WeakMap()))
+    }
+    let pins = byGrant.get(grant)
+    if (!pins) byGrant.set(grant, (pins = { entries: new Map(), bytes: 0 }))
+    return pins
   }
-  let pins = byGrant.get(grant)
-  if (!pins) byGrant.set(grant, (pins = { entries: new Map(), bytes: 0 }))
-  return pins
-}
 
-/** Evict every subresource pin of `runId` (run disposal); `true` when the run had a pin cache. */
-export function releaseRunSubresourcePins(runId: string): boolean {
-  return runSubresourcePins.delete(runId)
+  /** Evict every subresource pin of `runId` (run disposal); `true` when the run had a pin cache. */
+  releaseRun(runId: string): boolean {
+    return this.pinsByRun.delete(runId)
+  }
 }

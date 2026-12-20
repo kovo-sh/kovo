@@ -14,7 +14,6 @@ import {
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
 import { scopedContextOptions } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
-import { subresourcePinsFor } from '../src/server/boundary/browser/scoped-browser-subresource-pins.ts'
 import type {
   BrowserVisitRequest,
   PlaywrightBrowserLike,
@@ -60,7 +59,10 @@ function fakeLauncher(opts: { wedgeClose?: boolean } = {}) {
 }
 
 const optionsFor = (port: number) =>
-  scopedContextOptions({ server: `http://127.0.0.1:${port}`, username: 'u', password: 'p' }, 'Kovo/3 test')
+  scopedContextOptions(
+    { server: `http://127.0.0.1:${port}`, username: 'u', password: 'p' },
+    'Kovo/3 test',
+  )
 
 const grantFor = (runId: string | null): Grant =>
   ({
@@ -69,16 +71,33 @@ const grantFor = (runId: string | null): Grant =>
     ...(runId !== null ? { scopePolicy: { mode: 'prod_readonly', targetOrigins: [], runId } } : {}),
   }) as unknown as Grant
 
-const pin = { status: 200, headers: undefined, contentType: 'text/javascript', bytes: Buffer.from('x'), sha256: 'h' }
+const pin = {
+  status: 200,
+  headers: undefined,
+  contentType: 'text/javascript',
+  bytes: Buffer.from('x'),
+  sha256: 'h',
+}
 
 describe('resolveMaxPooledBrowserContexts', () => {
   test('2 per core by default, env override, clamped to [1, MAX_POOLED_BROWSER_CONTEXTS_HARD]', () => {
     assert.equal(resolveMaxPooledBrowserContexts(4, {}), 8)
-    assert.equal(resolveMaxPooledBrowserContexts(0, {}), 2, 'a non-positive core count counts as one core')
+    assert.equal(
+      resolveMaxPooledBrowserContexts(0, {}),
+      2,
+      'a non-positive core count counts as one core',
+    )
     assert.equal(resolveMaxPooledBrowserContexts(128, {}), MAX_POOLED_BROWSER_CONTEXTS_HARD)
     assert.equal(resolveMaxPooledBrowserContexts(4, { [ENV_KEY]: '3' }), 3)
-    assert.equal(resolveMaxPooledBrowserContexts(4, { [ENV_KEY]: '999' }), MAX_POOLED_BROWSER_CONTEXTS_HARD)
-    assert.equal(resolveMaxPooledBrowserContexts(4, { [ENV_KEY]: 'nope' }), 8, 'a malformed override is ignored')
+    assert.equal(
+      resolveMaxPooledBrowserContexts(4, { [ENV_KEY]: '999' }),
+      MAX_POOLED_BROWSER_CONTEXTS_HARD,
+    )
+    assert.equal(
+      resolveMaxPooledBrowserContexts(4, { [ENV_KEY]: 'nope' }),
+      8,
+      'a malformed override is ignored',
+    )
   })
 })
 
@@ -87,25 +106,38 @@ describe('ScopedBrowser pooled custody', () => {
     const { launched, launch } = fakeLauncher()
     const scoped = new ScopedBrowser({} as RequestBroker, { launchBrowser: launch })
     const host = (scoped as unknown as { isolatedHost(): IsolatedBrowserHost }).isolatedHost()
-    const contexts = await Promise.all([7001, 7002, 7003].map(port => host.newContext(optionsFor(port))))
+    const contexts = await Promise.all(
+      [7001, 7002, 7003].map(port => host.newContext(optionsFor(port))),
+    )
     assert.equal(launched.length, 1, 'one warm process serves every context')
     assert.equal(new Set(contexts).size, 3, 'each call gets its own isolated BrowserContext')
-    assert.ok(contexts.every(c => launched[0]?.contexts.includes(c)), 'every context lives on the pooled process')
+    assert.ok(
+      contexts.every(c => launched[0]?.contexts.includes(c)),
+      'every context lives on the pooled process',
+    )
     await scoped.close()
     assert.equal(launched[0]?.closeCalls, 1)
   })
 
-  test('releaseRun(runId) evicts only that run\'s subresource pins', () => {
+  test("releaseRun(runId) evicts only that run's subresource pins", () => {
     const scoped = new ScopedBrowser({} as RequestBroker, { launchBrowser: fakeLauncher().launch })
+    // The pins the isolated visit reads are the instance store the host hands it.
+    const store = (scoped as unknown as { isolatedHost(): IsolatedBrowserHost }).isolatedHost().subresourcePins
+    const subresourcePinsFor = store.pinsFor.bind(store)
     const [a, b, runless] = [grantFor('djb-run-a'), grantFor('djb-run-b'), grantFor(null)]
-    for (const grant of [a, b, runless]) subresourcePinsFor(grant, undefined).entries.set('https://cdn/x.js', pin)
+    for (const grant of [a, b, runless])
+      subresourcePinsFor(grant, undefined).entries.set('https://cdn/x.js', pin)
     const keptB = subresourcePinsFor(b, undefined)
     const keptRunless = subresourcePinsFor(runless, undefined)
     scoped.releaseRun('djb-run-a')
     assert.equal(subresourcePinsFor(a, undefined).entries.size, 0, 'run a pins evicted')
     assert.equal(subresourcePinsFor(b, undefined), keptB, 'run b untouched')
     assert.equal(keptB.entries.size, 1)
-    assert.equal(subresourcePinsFor(runless, undefined), keptRunless, 'run-less pins stay grant-collected')
+    assert.equal(
+      subresourcePinsFor(runless, undefined),
+      keptRunless,
+      'run-less pins stay grant-collected',
+    )
     // A grant without scopePolicy keys on the visit's own runId.
     const visitScoped = grantFor(null)
     subresourcePinsFor(visitScoped, 'djb-run-c').entries.set('https://cdn/y.js', pin)
@@ -138,7 +170,10 @@ describe('PooledChromium.close is bounded', () => {
       await pool.close() // idempotent: the same bounded teardown
       await new Promise(resolve => setImmediate(resolve))
       assert.equal(launched[0]?.closeCalls, 1)
-      assert.ok(warnings.includes('KOVO_BROWSER_TEARDOWN_TIMEOUT'), `warnings: ${warnings.join(',')}`)
+      assert.ok(
+        warnings.includes('KOVO_BROWSER_TEARDOWN_TIMEOUT'),
+        `warnings: ${warnings.join(',')}`,
+      )
       await assert.rejects(pool.newContext(optionsFor(7102)), /pool was closed/)
     } finally {
       process.off('warning', onWarning)
@@ -189,10 +224,17 @@ describe('ScopedBrowser global context semaphore', () => {
     const scoped = new ScopedBrowser({} as RequestBroker, { launchBrowser: launch })
     const held = await scoped.acquireContextSlot(new AbortController().signal)
     const grant = grantFor('djb-run-sem')
-    const [visitAbort, liveAbort, crossAbort] = [new AbortController(), new AbortController(), new AbortController()]
+    const [visitAbort, liveAbort, crossAbort] = [
+      new AbortController(),
+      new AbortController(),
+      new AbortController(),
+    ]
     const visit = scoped.visitPage({} as BrowserVisitRequest, grant, visitAbort.signal)
     const live = scoped.openLivePage({} as LivePageRequest, grant, liveAbort.signal)
-    const cross = scoped.openCrossSiteOrigin({ signal: crossAbort.signal } as CrossSiteLiveOriginRequest, grant)
+    const cross = scoped.openCrossSiteOrigin(
+      { signal: crossAbort.signal } as CrossSiteLiveOriginRequest,
+      grant,
+    )
     await new Promise(resolve => setImmediate(resolve))
     const slots = (scoped as unknown as { contextSlots: ContextSlotSemaphore }).contextSlots
     assert.equal(slots.capacity, 1)
@@ -214,7 +256,11 @@ describe('ScopedBrowser global context semaphore', () => {
   test('close() aborts a queued visit', async () => {
     const scoped = new ScopedBrowser({} as RequestBroker, { launchBrowser: fakeLauncher().launch })
     const held = await scoped.acquireContextSlot(new AbortController().signal)
-    const visit = scoped.visitPage({} as BrowserVisitRequest, grantFor('djb-run-close'), new AbortController().signal)
+    const visit = scoped.visitPage(
+      {} as BrowserVisitRequest,
+      grantFor('djb-run-close'),
+      new AbortController().signal,
+    )
     await new Promise(resolve => setImmediate(resolve))
     await scoped.close()
     await assert.rejects(visit, /closed during an in-flight visit/)

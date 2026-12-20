@@ -32,7 +32,7 @@ import { isBrowserConnectPortAllowed, launchChromium } from './scoped-browser-la
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
 import { ContextSlotSemaphore, PooledChromium } from './scoped-browser-chromium-pool.ts'
-import { releaseRunSubresourcePins } from './scoped-browser-subresource-pins.ts'
+import { SubresourcePinStore } from './scoped-browser-subresource-pins.ts'
 import {
   openCrossSiteLiveOrigin,
   runCrossSiteRead,
@@ -191,6 +191,8 @@ export class ScopedBrowser {
   private readonly chromium: PooledChromium
   /** Global bound on contexts open at once across every visit kind this instance runs. */
   private readonly contextSlots = new ContextSlotSemaphore(resolveMaxPooledBrowserContexts(availableParallelism()))
+  /** Run-scoped passive subresource pins of this instance's isolated visits (evicted by `releaseRun`). */
+  private readonly subresourcePins = new SubresourcePinStore()
 
   constructor(broker: RequestBroker, options: ScopedBrowserOptions = {}) {
     this.broker = broker
@@ -211,7 +213,7 @@ export class ScopedBrowser {
    * pins). The warm pooled Chromium and other runs' state stay untouched.
    */
   releaseRun(runId: string): void {
-    releaseRunSubresourcePins(runId)
+    this.subresourcePins.releaseRun(runId)
   }
 
   private assetScopeFor(req: Pick<BrowserVisitRequest, 'assetOrigins'>): AssetOriginScope | undefined {
@@ -295,6 +297,7 @@ export class ScopedBrowser {
       assetScopeFor: req => this.assetScopeFor(req),
       createVisitLoopbackProxy: params => this.createVisitLoopbackProxy(params),
       newContext: options => this.chromium.newContext(options),
+      subresourcePins: this.subresourcePins,
     }
   }
 
