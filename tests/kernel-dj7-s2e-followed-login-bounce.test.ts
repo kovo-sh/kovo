@@ -438,7 +438,19 @@ describe('DJ-7 S2f custom-element form wrapper under the credential gate', () =>
   it('isCustomElementName: the HTML Standard 4.13.2 ASCII grammar, never a tag-name list', () => {
     for (const ok of ['v-form', 'auth-box', 'x-1', 'a-b.c_d', 'my-el-2'])
       assert.equal(isCustomElementName(ok), true, ok)
-    for (const bad of ['div', 'form', 'v-', '-ab', '1-ab', 'V-form', 'a-B', 'ab', 'a-b c', 'a-b:c', ''])
+    for (const bad of [
+      'div',
+      'form',
+      'v-',
+      '-ab',
+      '1-ab',
+      'V-form',
+      'a-B',
+      'ab',
+      'a-b c',
+      'a-b:c',
+      '',
+    ])
       assert.equal(isCustomElementName(bad), false, bad)
   })
 
@@ -524,7 +536,6 @@ describe('DJ-7 S2f custom-element form wrapper under the credential gate', () =>
     )
   })
 })
-
 
 describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
   const armOf = (w: World, withGraph: boolean): AnonReplayArm =>
