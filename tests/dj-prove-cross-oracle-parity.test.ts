@@ -273,20 +273,37 @@ test('every universal variant admits only route rows of the generated candidate 
       assert.ok(Object.hasOwn(GENERATED_ROUTE_CAN_SETTLE, oracle), oracle)
 })
 
+/**
+ * Replay `chunkCount()` chunks under `variant` with at most `workerFanout()` chunks in flight (the pool spawns one
+ * worker per concurrent request, so the bound is what keeps the thread count, and so memory, at the fan-out).
+ */
+async function replayVariant(
+  pool: ModuleWorkerPool<ChunkRequest, readonly RoundRow[]>,
+  variant: number,
+  signal: AbortSignal,
+): Promise<readonly RoundRow[]> {
+  const out: (readonly RoundRow[])[] = []
+  let next = 0
+  const lane = async (): Promise<void> => {
+    while (next < chunkCount()) {
+      const chunk = next++
+      out[chunk] = await pool.run({ variant, chunk }, signal)
+    }
+  }
+  await Promise.all(Array.from({ length: workerFanout() }, lane))
+  return out.flat()
+}
+
 if (isMainThread) {
   const pool = new ModuleWorkerPool<ChunkRequest, readonly RoundRow[]>(
     import.meta.url,
     'replayCrossOracleChunk',
   )
   after(() => pool.close())
-  describe('DJ-PROVE S4: every FP corpus fixture x every applicable universal candidate: 0 / N FP', { concurrency: workerFanout() }, () => {
+  describe('DJ-PROVE S4: every FP corpus fixture x every applicable universal candidate: 0 / N FP', () => {
     VARIANTS.forEach((v, variant) => {
       test(`${variantName(v)}: 0 confirmed rounds, 0 confirming candidates`, async t => {
-        const rows = (
-          await Promise.all(
-            Array.from({ length: chunkCount() }, (_, chunk) => pool.run({ variant, chunk }, t.signal)),
-          )
-        ).flat()
+        const rows = await replayVariant(pool, variant, t.signal)
         assert.equal(rows.length, fixtures().length)
         const fp = rows.filter(r => r.confirmed || candidateConfirmed(r))
         assert.deepEqual(
@@ -296,11 +313,12 @@ if (isMainThread) {
         )
         // Non-vacuity: every candidate this variant admits settled (and rejected) on at least one fixture.
         const settled = new Set(rows.flatMap(r => r.settledCandidates))
-        const reachable = admittedCandidates(v).filter(o => !settled.has(o))
-        assert.deepEqual(reachable, [], `${variantName(v)}: admitted candidates never settled`)
+        const unsettled = admittedCandidates(v).filter(o => !settled.has(o))
+        assert.deepEqual(unsettled, [], `${variantName(v)}: admitted candidates never settled`)
+        const reached = rows.filter(r => r.settledCandidates.length > 0).length
         t.diagnostic(
-          `${variantName(v)}: 0 / ${rows.length} FP; ${rows.filter(r => r.settledCandidates.length > 0).length} ` +
-            `rounds settled candidates [${[...settled].sort().join(', ')}]`,
+          `${variantName(v)}: 0 / ${rows.length} FP; ${reached} rounds settled candidates ` +
+            `[${[...settled].sort().join(', ')}]`,
         )
       })
     })
