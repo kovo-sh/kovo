@@ -26,7 +26,8 @@
  *     refused (400 / 403 / 404 / 422), so the endpoint resolves the reference rather than storing any integer. A `5xx`
  *     control (it may have committed) counts only with a no-persist listing witness (`noPersistWitness`);
  *   - (d) `perTenantCollision`: no 2xx response to the prober's tenant ever shows the integer as a token (the prober's
- *     own same-id object), unreadable bodies counting as shown; `ownerAwareCollision` exempts a peer owner's own reads;
+ *     own same-id object), unreadable bodies counting as shown; `ownerAwareCollision` exempts a peer owner's read only
+ *     when one record alone shows the integer (`soleRecordShows`): a second same-id record is the prober's;
  *   - (e) `ownerMutationReadback`: the owner's post-probe read of the object carries the prober's unique mutation
  *     canary verbatim (also the `write_lands` proof of every write).
  * A refusal whose only candidate is a 401 denial or a 5xx control lacking that extra proof is `unproven`.
@@ -271,10 +272,52 @@ export const sameAddressTemplate = (a: ScopedAddress, b: ScopedAddress): boolean
 export function responseShowsKey(view: BindingView, x: BindingExchange, key: string): Presence {
   const body = responseTextOf(view, x)
   if (body.kind !== 'text') return body.kind === 'absent' ? 'absent' : 'unreadable'
-  const shown = isDecimalIntKey(key)
-    ? responseShowsIntKey(body.text, key)
-    : carriesCanaryBytes(body.text, key)
-  return shown ? 'present' : 'absent'
+  return textShowsKey(body.text, key) ? 'present' : 'absent'
+}
+
+const textShowsKey = (text: string, key: string): boolean =>
+  isDecimalIntKey(key) ? responseShowsIntKey(text, key) : carriesCanaryBytes(text, key)
+
+/** A JSON scalar's text: a string, or a safe integer's decimal spelling (no other leaf can show an object key). */
+const leafText = (v: unknown): string | null =>
+  typeof v === 'string' ? v : Number.isSafeInteger(v) ? String(v) : null
+
+/**
+ * `x` is complete lossless JSON in which exactly one object holds `key` as a direct value and no leaf or member name
+ * outside that object shows it: a read naming a second same-id record (the prober's own) is never exempt.
+ */
+function soleRecordShows(view: BindingView, x: BindingExchange, key: string): boolean {
+  const body = responseTextOf(view, x)
+  if (body.kind !== 'text') return false
+  const wire = parseWireJsonText(body.text)
+  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0) return false
+  const holders: object[] = []
+  const holds = (o: Readonly<Record<string, unknown>>): boolean =>
+    Object.values(o).some(v => {
+      const t = leafText(v)
+      return t !== null && foldIdentityText(t) === key
+    })
+  const onObjectEnd = (o: Readonly<Record<string, unknown>>): void => {
+    if (holds(o)) holders.push(o)
+  }
+  const found = walkJsonBounded(
+    wire.value,
+    leafVisitor(() => undefined, { onObjectEnd }),
+  )
+  const sole = holders.length === 1 ? holders[0] : undefined
+  if (found.kind !== 'complete' || sole === undefined) return false
+  let elsewhere = false
+  const rest = walkJsonBounded(
+    wire.value,
+    leafVisitor(v => (elsewhere ||= textShowsKey(leafText(v) ?? '', key)), {
+      skipObject: o => o === sole,
+      onEntry: k => {
+        elsewhere ||= textShowsKey(k, key)
+        return 'descend'
+      },
+    }),
+  )
+  return rest.kind === 'complete' && !elsewhere
 }
 
 type CollisionQuery = [
@@ -287,7 +330,7 @@ type CollisionQuery = [
 /** (d): the prober's tenant never received a 2xx response showing the integer (its own same-id object). */
 export const perTenantCollision = (...q: CollisionQuery) => servedInteger(null, ...q)
 
-/** (d) beside a known owner: a same-tenant peer pair exempts only the owner's own reads (the prober and teammates count). */
+/** (d) beside a known owner: a same-tenant peer pair exempts only owner reads one record alone shows it in (`soleRecordShows`). */
 export const ownerAwareCollision = (
   owner: PrincipalCustodyKey,
   ownerTenant: TenantHandle,
@@ -299,7 +342,8 @@ function servedInteger(
   ...[view, ledger, probe, key]: CollisionQuery
 ): BindingRejection | null {
   for (const x of ledger) {
-    if (x === probe || x.principal === null || x.principal === exempt) continue
+    if (x === probe || x.principal === null) continue
+    if (x.principal === exempt && soleRecordShows(view, x, key)) continue
     if (sameAttestedTenant(x.tenant, probe.tenant) === 'distinct') continue
     if (!isSuccess(statusOf(view, x))) continue
     if (responseShowsKey(view, x, key) !== 'absent')
