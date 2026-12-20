@@ -276,11 +276,7 @@ test('(b) two same-signature failures: one UNOWNED repeat-signature line, never 
 test('(c) a different signature on attempt 2 keeps retrying under the backoff', async () => {
   const f = fixture()
   attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), false)
-  attempt(
-    f,
-    preEnqueueFail(f.stream, SIG_FILES, 'AssertionError: a different first line'),
-    true,
-  )
+  attempt(f, preEnqueueFail(f.stream, SIG_FILES, 'AssertionError: a different first line'), true)
   assert.ok(!p0Log(f).some(l => l.startsWith('POST_MERGE_P0_UNOWNED')))
   assert.equal(records(f).filter(r => r.kind === 'p0_attempt_failed').length, 2)
   const now = Date.now()
