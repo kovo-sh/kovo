@@ -8,7 +8,7 @@
  *     names (`attestedAuthHeaders`), the same two fields a round fact input carries (`roundFactExchanges`), so a
  *     `priorRunGrants` entry and a causal-ledger prior input seal with the same credential plane as the round.
  *   The immutable historical credential identity is the fact's frozen atom set itself: the kernel derives its
- *   `(carrier, name, hmac)` fingerprint from it (`run-grant-isolation.ts` `custodyOf`). The host never writes a digest
+ *   `(carrier, name, hmac)` fingerprint from it. The host never writes a digest
  *   of it into `credentialFingerprint`: that slot holds broker wire fingerprints, and a value in another namespace
  *   would read as a distinct principal in every kernel `fp !== other.fp` gate.
  *   - {@link preRunVaultCustodyOf} / {@link proberIdentityAttestationOf}: the per-persona `pre_run_vault` atom custody
@@ -124,8 +124,8 @@ export function runGrantIsolationCustodyOf(
 /**
  * Wave 0 seam telemetry (E1 / E2) of the probe-scoped custody the causal run-grant isolation kernel reads beside
  * `priorRunGrants`: bumps `pre_run_atoms_attested` (delta = atoms) and the prober identity edge for one settling probe.
- * Telemetry only, never a verdict input (the Wave 2 cutover hands both values to `evaluateRunGrantIsolation`); the
- * same pair rides into the settlement's KIS capsule (`kernel-input-custody-codec.ts`, seam edge E5).
+ * Telemetry only, never a verdict input; the same pair rides into the settlement's KIS capsule
+ * (`kernel-input-custody-codec.ts`, seam edge E5).
  */
 export function noteRunGrantIsolationCustody(
   custody: RunGrantIsolationCustody,

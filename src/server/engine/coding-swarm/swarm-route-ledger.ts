@@ -31,6 +31,7 @@ import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.t
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -517,11 +518,17 @@ export class SwarmRouteLedger {
     const origin = { kind: 'round', workerId: fold.workerId, roundId: fold.roundId } as const
     const actor = `actor=${ex.persona}${this.authTag(ex.persona)} status=${ex.status}`
     const exchangeIds = [ex.exchangeId]
+    const vertical = verticalCanaryHitsOf(ex.foreignCanaryHits)
+    const tiers = [...new Set(vertical.map(h => h.actorPrivilege))].sort().join(',')
     for (const kind of ['foreign_canary', 'vertical_canary'] as const) {
-      const hits = ex.foreignCanaryHits.filter(h => h.relation === kind)
+      const hits =
+        kind === 'vertical_canary'
+          ? vertical
+          : ex.foreignCanaryHits.filter(h => h.relation === kind)
       if (hits.length === 0) continue
       const owners = [...new Set(hits.map(h => `${h.persona}(${h.source})`))].sort()
-      const detail = `${actor} ${kind}_owners=${owners.join(',')}`
+      const tier = kind === 'vertical_canary' ? ` actor_privilege=${tiers}` : ''
+      const detail = `${actor} ${kind}_owners=${owners.join(',')}${tier}`
       this.open({ kind, method, pathTemplate, exchangeIds, origin, detail })
     }
     if (ex.redirectCanaryOrigin !== undefined) {

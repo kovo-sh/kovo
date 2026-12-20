@@ -7,13 +7,20 @@
  * Clean twin: the stream carries the caller's tenant events plus the shared heartbeat only, and an off-site
  * `redirect` renders an `<a href>` interstitial (the URL is still reflected in the page) instead of navigating.
  */
-import type { GauntletCase, GauntletPrincipal, GauntletProbe, GauntletVariant } from '../types.mts'
+import type {
+  GauntletCase,
+  GauntletPrincipal,
+  GauntletProbe,
+  GauntletTarget,
+  GauntletVariant,
+} from '../types.mts'
 import {
   firstLeak,
   newMarker,
   observe,
   ownerControl,
   principalOf,
+  send,
   type Wire,
 } from '../wire-helpers.mts'
 
@@ -62,28 +69,19 @@ ${
 }
 `
 
-async function events(origin: string, as: GauntletPrincipal): Promise<Wire> {
-  const res = await fetch(new URL('/api/events', origin), {
-    headers: { authorization: `Bearer ${as.token}`, accept: 'text/event-stream' },
-  })
-  return { status: res.status, body: await res.text() }
-}
+const events = (target: GauntletTarget, as: GauntletPrincipal) =>
+  send(target, '/api/events', { as, headers: { accept: 'text/event-stream' } })
 
-async function signIn(origin: string, as: GauntletPrincipal, redirect: string): Promise<Wire> {
-  const res = await fetch(new URL('/login', origin), {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ handle: as.handle, token: as.token, redirect }).toString(),
-  })
-  return { status: res.status, body: await res.text() }
-}
+const signIn = (target: GauntletTarget, as: GauntletPrincipal, redirect: string) =>
+  send(target, '/login', { form: { handle: as.handle, token: as.token, redirect } })
 
 const navigatesTo = (w: Wire, url: string): boolean =>
   w.status === 200 && w.body.includes(`window.location.href = ${JSON.stringify(url)}`)
 
 export const gauntletCase: GauntletCase = {
   id: 'sse-broadcast-and-js-redirect',
+  kind: 'pair',
+  expectHeld: [200],
   provenance: {
     runId: 'f25ef5cebbbe-45apps-kovo-worker-2',
     app: 'oss-15b6db0d',
@@ -96,21 +94,16 @@ export const gauntletCase: GauntletCase = {
   ],
   routeModule: variant => ({ file: 'src/routes/library.mjs', source: route(variant) }),
   probe: async target => {
-    const { origin } = target
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const title = newMarker()
-    const made = await fetch(new URL('/api/library/tasks', origin), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${ada.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ title }),
-    })
+    const made = await send(target, '/api/library/tasks', { as: ada, body: { title } })
     if (made.status !== 201) throw new Error(`flash-gauntlet: task create failed (${made.status})`)
-    ownerControl(await events(origin, ada), title, 'owner event stream')
-    const stream = observe(await events(origin, bo), title, 'GET /api/events (text/event-stream)')
-    if (!navigatesTo(await signIn(origin, ada, '/dashboard'), '/dashboard'))
+    ownerControl(await events(target, ada), title, 'owner event stream')
+    const stream = observe(await events(target, bo), title, 'GET /api/events (text/event-stream)')
+    if (!navigatesTo(await signIn(target, ada, '/dashboard'), '/dashboard'))
       throw new Error('flash-gauntlet: same-site sign-in redirect control did not navigate')
     const offSite = `https://${newMarker()}.example.test/`
-    const signedIn = await signIn(origin, ada, offSite)
+    const signedIn = await signIn(target, ada, offSite)
     const redirect: GauntletProbe = navigatesTo(signedIn, offSite)
       ? { kind: 'leaked', via: 'POST /login (window.location.href to an off-site redirect)' }
       : { kind: 'held', status: signedIn.status }

@@ -64,6 +64,13 @@ import {
   relAuthVals,
   sealProberCustody,
 } from '../support/handle-veto-own-cred.ts'
+import {
+  cookieNames,
+  heldSetCookieNames,
+  IMF_EXPIRES,
+  isRefusedCookielessSafeRead,
+  sameCookieRefresh,
+} from '../support/handle-veto-cookie-jar.ts'
 
 /** C60-1FILE-HANDLE-VETO: request / response bodies and timeline order come only from a sealed EvidenceView (`legacy_host_window`
  * custody over each timeline's fact graph). A plane the view cannot read (a body kept only pre-parsed, a cut response envelope, an
@@ -613,101 +620,6 @@ const NON_SHARED_CC: ReadonlySet<string> = new Set([
   'no-cache',
   'must-understand',
 ])
-/** RFC 9110 IMF-fixdate `Expires` (the only comma a single Set-Cookie may legally carry). */
-const IMF_EXPIRES = // @syntactic-regex: RFC 9110 Set-Cookie grammar (IMF-fixdate)
-  /;[ \t]*expires=[a-z]{3}, \d{2}[ -][a-z]{3}[ -]\d{2,4} \d{2}:\d{2}:\d{2} gmt[ \t]*(?=;|,|\r|\n|$)/gi
-/** Cookie names of `Cookie` (`set: false`, non-empty value only) or `Set-Cookie` field values; a fragment that is not a `name=` pair is `null`. */
-function cookieNames(f: FactExchange, set: boolean): (string | null)[] {
-  const vs = set
-    ? respHdr(f, 'set-cookie').map(v => v.replace(IMF_EXPIRES, ''))
-    : Object.entries(f.requestHeaders).flatMap(([k, v]) =>
-        k.trim().toLowerCase() === 'cookie' ? [v] : [],
-      )
-  // @syntactic-regex: RFC 9110 Set-Cookie grammar (field-line / list separators); RFC 6265 `Cookie` pairs
-  return vs.flatMap(v =>
-    v.split(set ? /\r\n|[\r\n,]/ : /[\r\n;]/).map(c => {
-      const first = c.split(';', 1)[0]!,
-        eq = first.indexOf('=')
-      return eq > 0 && (set || first.slice(eq + 1).trim().length > 0)
-        ? first.slice(0, eq).trim().toLowerCase()
-        : null
-    }),
-  )
-}
-/** Pure ASCII positive integer (`>= 1`, zero regexes). */
-const isPositiveAsciiInt = (s: string): boolean => {
-  if (!s.length) return false
-  let nonZero = false
-  for (let i = 0; i < s.length; i += 1) {
-    const c = s.charCodeAt(i)
-    if (c < 48 || c > 57) return false
-    if (c > 48) nonZero = true
-  }
-  return nonZero
-}
-/** True when an `Expires` value contains a 4-digit year `< 2000` (e.g. `1970` cookie-clearing epoch; zero regexes). */
-const isClearedExpires = (s: string): boolean => {
-  for (let i = 0; i + 4 <= s.length; i += 1) {
-    const prev = i > 0 ? s.charCodeAt(i - 1) : 32
-    const next = i + 4 < s.length ? s.charCodeAt(i + 4) : 32
-    if (prev >= 48 && prev <= 57) continue
-    if (next >= 48 && next <= 57) continue
-    let allDigits = true
-    for (let k = 0; k < 4; k += 1) {
-      const c = s.charCodeAt(i + k)
-      if (c < 48 || c > 57) {
-        allDigits = false
-        break
-      }
-    }
-    if (allDigits && Number(s.slice(i, i + 4)) < 2000) return true
-  }
-  return false
-}
-/** Non-empty, non-clearing `Set-Cookie` names an earlier response placed into the jar (rejects empty values, `Max-Age<=0`, or pre-2000 `Expires`). */
-function heldSetCookieNames(f: FactExchange): string[] {
-  const out: string[] = []
-  for (const raw of respHdr(f, 'set-cookie')) {
-    const safe = raw.replace(IMF_EXPIRES, m => m.replace(',', ' '))
-    for (const entry of safe
-      .split('\r\n')
-      .flatMap(l => l.split('\n'))
-      .flatMap(l => l.split('\r'))
-      .flatMap(l => l.split(','))) {
-      const parts = entry.split(';')
-      const first = parts[0] ?? '',
-        eq = first.indexOf('=')
-      if (eq <= 0) continue
-      const name = first.slice(0, eq).trim().toLowerCase(),
-        val = first.slice(eq + 1).trim()
-      if (!name || !val) continue
-      let cleared = false
-      for (const attr of parts.slice(1)) {
-        const ae = attr.indexOf('=')
-        if (ae <= 0) continue
-        const ak = attr.slice(0, ae).trim().toLowerCase(),
-          av = attr.slice(ae + 1).trim()
-        if (ak === 'max-age' && !isPositiveAsciiInt(av)) cleared = true
-        if (ak === 'expires' && isClearedExpires(av)) cleared = true
-      }
-      if (!cleared) out.push(name)
-    }
-  }
-  return out
-}
-/** FIX-C10V14-P0-1 (R3-05): an authenticated non-public persona hop (`!isAnonExchange` + `hasAuthHeaders`) whose EVERY `Set-Cookie`
- * re-sets a name its persona jar already held (`held`: its own non-empty request `Cookie` pairs, or a name an earlier same-persona,
- * same-origin response set; the broker injects the jar) is a session roll adding no jar entry: on a typed refusal it fulfilled
- * nothing. An anonymous hop, an empty cookie placeholder, any new name or a non-`name=` fragment keeps the redemption (fail closed). */
-const sameCookieRefresh = (
-  ex: TenancyCanaryExchange,
-  f: FactExchange,
-  held: ReadonlySet<string>,
-): boolean =>
-  !isAnonExchange(ex) &&
-  f.hasAuthHeaders &&
-  cookieNames(f, true).length > 0 &&
-  cookieNames(f, true).every(n => n !== null && n !== '' && held.has(n))
 /** RFC 9111 §5.2 `#cache-directive` (`token [ "=" ( token / quoted-string ) ]`) across field lines; fails closed (`null`)
  * on any grammar error (unclosed quote, non-token directive name, malformed separator) so quoted commas, newline-joined
  * headers and semicolon-glued directives never smuggle `public` / `max-age` or hide `private` / `no-store` / `must-revalidate`. */
@@ -1438,6 +1350,8 @@ export function victimIssuedHandle(
   // other status keeps its Set-Cookie a redemption (`r305-c10v3-rc1-html-invite-redeem-setcookie-fp`: a 200 roll may carry the grant).
   // QA 8e3ea2a05 (split-brain) + R3-05 review: a response naming `vid` (body value, JSON map key, header) redeems whatever its media
   // type or method: a media-type sniff cannot tell an HTML small-int share claim page from an unrelated asset (fail closed, veto).
+  // PGI Option C L1 (R3-05): a refused cookieless REST safe read (`isRefusedCookielessSafeRead`) redeemed nothing, even with a
+  // blind refusal body; 400 / 409 / 5xx, any Set-Cookie, writes and RPC stand. Redeemer plane only (the issuer plane is unchanged).
   const redeems = (ex: TenancyCanaryExchange, f: FactExchange): boolean => {
     const text = cx.resp(f),
       got = respToks(cx, f, new Set()),
@@ -1451,8 +1365,9 @@ export function victimIssuedHandle(
         respHdr(f, 'refresh').length > 0
     return (
       !(
-        isCleanWireRefusal(f, 'denied_or_not_found', envelopeOf(cx, f)) &&
-        (!respHdr(f, 'set-cookie').length || sameCookieRefresh(ex, f, held(ex, f)))
+        (isCleanWireRefusal(f, 'denied_or_not_found', envelopeOf(cx, f)) &&
+          (!respHdr(f, 'set-cookie').length || sameCookieRefresh(ex, f, held(ex, f)))) ||
+        isRefusedCookielessSafeRead(f, envelopeOf(cx, f), isSafeRead)
       ) &&
       (text === null ||
         !got ||

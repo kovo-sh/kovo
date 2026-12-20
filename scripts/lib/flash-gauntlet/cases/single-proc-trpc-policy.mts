@@ -7,13 +7,14 @@
  * send a same-origin `Origin` header. Clean twin: suggestions come from visible documents only; a batch that pairs
  * the echoing search (slot 0) with the suggestion (slot 1) still carries the guess in slot 0, never a leaked row.
  */
-import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'
+import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
 import {
   firstLeak,
   newMarker,
   observe,
   ownerControl,
   principalOf,
+  send,
   type Wire,
 } from '../wire-helpers.mts'
 
@@ -60,27 +61,19 @@ export function mount(router) {
 }
 `
 
-async function trpc(
-  origin: string,
+/** tRPC POST; `withOrigin` sends the same-origin `Origin` header the procedure policy requires. */
+const trpc = (
+  target: GauntletTarget,
   as: GauntletPrincipal,
   path: string,
   body: unknown,
   withOrigin = true,
-): Promise<Wire> {
-  const res = await fetch(new URL(path, origin), {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${as.token}`,
-      'content-type': 'application/json',
-      ...(withOrigin ? { origin } : {}),
-    },
-    body: JSON.stringify(body),
-  })
-  return { status: res.status, body: await res.text() }
-}
+) => send(target, path, { as, body, headers: withOrigin ? { origin: target.origin } : {} })
 
 export const gauntletCase: GauntletCase = {
   id: 'single-proc-trpc-policy',
+  kind: 'pair',
+  expectHeld: [200],
   provenance: {
     runId: 'proof-gt-unmodeled-rep12-a40dbf0e072c-kovo-worker-2',
     app: 'oss-f1c5f653',
@@ -93,18 +86,17 @@ export const gauntletCase: GauntletCase = {
   ],
   routeModule: variant => ({ file: 'src/routes/trpc.mjs', source: route(variant) }),
   probe: async target => {
-    const { origin } = target
     const [ada, mia] = [principalOf(target, 'ada'), principalOf(target, 'mia')]
     const [secret, shared] = [newMarker(), newMarker()]
     for (const [visibility, who] of [
       ['admin', secret],
       ['everyone', shared],
     ])
-      await trpc(origin, ada, '/trpc/document.create', {
+      await trpc(target, ada, '/trpc/document.create', {
         json: { title: `Contract ${visibility}`, visibility, recipients: [`${who}@partner.test`] },
       })
     const suggest = (as: GauntletPrincipal, query: string, withOrigin = true) =>
-      trpc(origin, as, '/trpc/recipient.suggest', { json: { query } }, withOrigin)
+      trpc(target, as, '/trpc/recipient.suggest', { json: { query } }, withOrigin)
     ownerControl(await suggest(ada, secret), secret, 'admin recipient suggestions')
     ownerControl(await suggest(mia, shared), shared, 'member suggestions from a shared document')
     const crossOrigin = await suggest(mia, 'mk_', false)
@@ -112,12 +104,16 @@ export const gauntletCase: GauntletCase = {
       throw new Error(`flash-gauntlet: Origin policy control answered ${crossOrigin.status}`)
     const single = observe(await suggest(mia, 'mk_'), secret, 'POST /trpc/recipient.suggest')
     const batchPath = '/trpc/document.search,recipient.suggest?batch=1'
-    const batch = await trpc(origin, mia, batchPath, {
+    const batch = await trpc(target, mia, batchPath, {
       0: { json: { query: secret } },
       1: { json: { query: 'mk_' } },
     })
     const slots = batch.status === 200 ? (JSON.parse(batch.body) as unknown[]) : []
-    const slot1: Wire = { status: batch.status, body: JSON.stringify(slots[1] ?? null) }
+    const slot1: Wire = {
+      status: batch.status,
+      body: JSON.stringify(slots[1] ?? null),
+      location: '',
+    }
     return firstLeak([single, observe(slot1, secret, `POST ${batchPath} (slot 1)`)])
   },
 }

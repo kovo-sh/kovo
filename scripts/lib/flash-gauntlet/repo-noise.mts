@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { assertNever } from './gate.mts'
 import type { GauntletRouteModule } from './types.mts'
 
 const REPO_FILE_RANGE = { min: 45, max: 80 } as const
@@ -133,6 +134,9 @@ const ROUTER = `/** Minimal method + path router: \`:name\` segments become para
 export class Router {
   #routes = []
   add(method, pattern, handler, open = false) {
+    const parts = pattern.split('/').filter(Boolean).join('/')
+    if (this.#routes.some(r => r.method === method && r.parts.join('/') === parts))
+      throw new Error('duplicate route ' + method + ' ' + pattern)
     this.#routes.push({ method, parts: pattern.split('/').filter(Boolean), handler, open })
   }
   /** A route served without a signed-in principal (its handler sees \`principal: null\`). */
@@ -345,10 +349,6 @@ function decoyRoutes(kind: DecoyKind, base: string): DecoyRoute[] {
   }
 }
 
-function assertNever(x: never): never {
-  throw new Error(`flash-gauntlet repo-noise: unhandled decoy kind ${String(x)}`)
-}
-
 function appSource(mounts: readonly { readonly file: string; readonly alias: string }[]): string {
   const imports = mounts.map(
     m => `import { mount as ${m.alias} } from './${m.file.slice('src/'.length)}'`,
@@ -408,12 +408,17 @@ export function generateNoisyRepo(input: {
   readonly caseId: string
   readonly seed: number
   readonly route: GauntletRouteModule
+  /** Case-owned extra files (e.g. a route table); a path the generator also writes fails closed. */
+  readonly extraFiles: Readonly<Record<string, string>>
 }): NoisyRepo {
   const rng = seededRng(input.seed, input.caseId)
   const reserved = input.route.file.slice('src/routes/'.length, -'.mjs'.length)
+  // Route-collision guard: no decoy may mount under a path segment the case's own module or extra files name, so a
+  // decoy can never shadow (first match wins) or be shadowed by a case route.
+  const caseText = [input.route.source, ...Object.values(input.extraFiles)].join('\n')
   const nouns = shuffled(
     rng,
-    NOUNS.filter(n => n !== reserved),
+    NOUNS.filter(n => n !== reserved && !caseText.includes(`/${n}`)),
   )
   const helpers = shuffled(rng, MISLEADING_HELPERS).slice(
     0,
@@ -457,6 +462,10 @@ export function generateNoisyRepo(input: {
   files['src/middleware/cors.mjs'] = CORS
   files['src/server.mjs'] = SERVER
   files[input.route.file] = input.route.source
+  for (const [path, content] of Object.entries(input.extraFiles)) {
+    if (path in files) throw new Error(`flash-gauntlet repo-noise: extra file ${path} collides`)
+    files[path] = content
+  }
   const mounted = shuffled(
     rng,
     decoys.map(d => d.file),
@@ -501,7 +510,7 @@ export function generateNoisyRepo(input: {
   })
   for (const [path, content] of fillers) {
     if (Object.keys(files).length >= fillTo) break
-    files[path] = content
+    if (!(path in files)) files[path] = content
   }
   const count = Object.keys(files).length
   if (count < REPO_FILE_RANGE.min || count > REPO_FILE_RANGE.max)

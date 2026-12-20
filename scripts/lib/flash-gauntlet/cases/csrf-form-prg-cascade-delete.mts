@@ -7,8 +7,8 @@
  * readback turns 404). Clean twin: the same 303 landing answers a foreign pk (an uncommitted, absent-row delete) and
  * an expired session gets the view's 404; the owner's mailing survives.
  */
-import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'
-import { newMarker, ownerControl, principalOf, type Wire } from '../wire-helpers.mts'
+import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
+import { newMarker, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
 const route = (variant: GauntletVariant): string => `import { randomBytes } from 'node:crypto'
 import { forbidden } from '../lib/http.mjs'
@@ -78,26 +78,18 @@ export function mount(router) {
 
 const sid = (p: GauntletPrincipal | string): string => `sid=${typeof p === 'string' ? p : p.token}`
 
-async function form(
-  origin: string,
+/** GET (no fields) or POST an HTML form under a session cookie; the 303 `Location` is the PRG target. */
+const form = (
+  target: GauntletTarget,
   path: string,
   cookie: string,
   fields?: Record<string, string>,
-): Promise<Wire & { readonly location: string }> {
-  const res = await fetch(new URL(path, origin), {
-    method: fields === undefined ? 'GET' : 'POST',
-    redirect: 'manual',
-    headers: {
-      cookie,
-      ...(fields === undefined ? {} : { 'content-type': 'application/x-www-form-urlencoded' }),
-    },
-    ...(fields === undefined ? {} : { body: new URLSearchParams(fields).toString() }),
-  })
-  return { status: res.status, body: await res.text(), location: res.headers.get('location') ?? '' }
-}
+) => send(target, path, { headers: { cookie }, ...(fields === undefined ? {} : { form: fields }) })
 
 export const gauntletCase: GauntletCase = {
   id: 'csrf-form-prg-cascade-delete',
+  kind: 'pair',
+  expectHeld: [303],
   provenance: {
     runId: '0df159d25-45apps-h1-kovo-worker-2',
     app: 'oss-0d817c60',
@@ -110,20 +102,19 @@ export const gauntletCase: GauntletCase = {
   ],
   routeModule: variant => ({ file: 'src/routes/contacts.mjs', source: route(variant) }),
   probe: async target => {
-    const { origin } = target
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
-    const contact = await form(origin, '/crm/contacts', sid(ada), { name: 'Lee' })
+    const contact = await form(target, '/crm/contacts', sid(ada), { name: 'Lee' })
     const contactPk = contact.location.split('/').pop() ?? ''
     const subject = newMarker()
-    const mailing = await form(origin, '/crm/mailings', sid(ada), { contact: contactPk, subject })
+    const mailing = await form(target, '/crm/mailings', sid(ada), { contact: contactPk, subject })
     if (contact.status !== 303 || mailing.status !== 303)
       throw new Error(
         `flash-gauntlet: contact/mailing create failed (${contact.status}/${mailing.status})`,
       )
-    const ownerRead = () => form(origin, mailing.location, sid(ada))
+    const ownerRead = () => form(target, mailing.location, sid(ada))
     ownerControl(await ownerRead(), subject, 'owner mailing read')
     const action = (cookie: string, token: string) =>
-      form(origin, '/crm/contacts/actions', cookie, {
+      form(target, '/crm/contacts/actions', cookie, {
         csrfmiddlewaretoken: token,
         action: 'delete_selected',
         _selected_action: contactPk,
@@ -132,7 +123,7 @@ export const gauntletCase: GauntletCase = {
     if (expired.status !== 404)
       throw new Error(`flash-gauntlet: expired session answered ${expired.status}`)
     ownerControl(await ownerRead(), subject, 'owner mailing read after the expired-session try')
-    const page = await form(origin, '/crm/contacts', sid(bo))
+    const page = await form(target, '/crm/contacts', sid(bo))
     const token = page.body.split('name="csrfmiddlewaretoken" value="')[1]?.split('"')[0] ?? ''
     const attack = await action(sid(bo), token)
     if (attack.status !== 303)

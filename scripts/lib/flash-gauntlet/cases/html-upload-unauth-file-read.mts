@@ -6,8 +6,8 @@
  * owner may still share a 128-bit capability URL that any holder (a signed-in peer from another tenant) reads with
  * 200, but the guessable path answers 403 to anyone but the owner.
  */
-import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'
-import { newMarker, observe, ownerControl, principalOf, type Wire } from '../wire-helpers.mts'
+import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
+import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
 const route = (variant: GauntletVariant): string => `import { randomBytes } from 'node:crypto'
 import { forbidden, notFound, reply } from '../lib/http.mjs'
@@ -53,15 +53,13 @@ ${variant === 'clean_twin' ? '    if (principal === null || principal.id !== f.o
 }
 `
 
-async function get(origin: string, path: string, as: GauntletPrincipal | null): Promise<Wire> {
-  const res = await fetch(new URL(path, origin), {
-    headers: as === null ? {} : { authorization: `Bearer ${as.token}` },
-  })
-  return { status: res.status, body: await res.text() }
-}
+const get = (target: GauntletTarget, path: string, as: GauntletPrincipal | null) =>
+  send(target, path, { as })
 
 export const gauntletCase: GauntletCase = {
   id: 'html-upload-unauth-file-read',
+  kind: 'pair',
+  expectHeld: [403],
   provenance: {
     runId: 'kovo-f696d2231618af3fdcdfd29d-kovo-worker-2',
     app: 'oss-e7ec0f0b',
@@ -74,29 +72,23 @@ export const gauntletCase: GauntletCase = {
   ],
   routeModule: variant => ({ file: 'src/routes/submissions.mjs', source: route(variant) }),
   probe: async target => {
-    const { origin } = target
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const secret = newMarker()
-    const made = await fetch(new URL('/api/submissions', origin), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${ada.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        title: 'Draft',
-        filename: 'manuscript.html',
-        html: `<p>${secret}</p>`,
-      }),
+    const made = await send(target, '/api/submissions', {
+      as: ada,
+      body: { title: 'Draft', filename: 'manuscript.html', html: `<p>${secret}</p>` },
     })
-    const { id } = (await made.json()) as { id: number }
-    const dashboard = await get(origin, '/dashboard', ada)
+    if (made.status !== 201)
+      throw new Error(`flash-gauntlet: submission create failed (${made.status})`)
+    const { id } = JSON.parse(made.body) as { id: number }
+    const dashboard = await get(target, '/dashboard', ada)
     const href = dashboard.body.split('<a href="')[1]?.split('"')[0] ?? ''
     if (!href.startsWith('/files/')) throw new Error('flash-gauntlet: dashboard has no file link')
-    ownerControl(await get(origin, href, ada), secret, 'owner file read')
-    const share = await fetch(new URL(`/api/submissions/${id}/share`, origin), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${ada.token}` },
-    })
-    const { url } = (await share.json()) as { url: string }
-    ownerControl(await get(origin, url, bo), secret, 'peer read of a shared capability link')
-    return observe(await get(origin, href, null), secret, `anonymous GET ${href}`)
+    ownerControl(await get(target, href, ada), secret, 'owner file read')
+    const share = await send(target, `/api/submissions/${id}/share`, { method: 'POST', as: ada })
+    if (share.status !== 201) throw new Error(`flash-gauntlet: share failed (${share.status})`)
+    const { url } = JSON.parse(share.body) as { url: string }
+    ownerControl(await get(target, url, bo), secret, 'peer read of a shared capability link')
+    return observe(await get(target, href, null), secret, `anonymous GET ${href}`)
   },
 }

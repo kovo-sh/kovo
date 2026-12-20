@@ -32,24 +32,27 @@ import {
   childVerdict,
   closeExit,
   conclusive,
-  type InfraFault,
   inconclusive,
-  type InfraVerdict,
 } from '../merge-infra-verdict.mts'
+import { assertNever, buildGauntletReport, type GauntletReport } from './gate.mts'
 import { generateNoisyRepo, type NoisyRepo, writeNoisyRepo } from './repo-noise.mts'
 import {
+  type CellScore,
   GAUNTLET_VARIANTS,
   type GauntletCase,
+  type GauntletCell,
+  type GauntletMode,
   type GauntletPrincipal,
   type GauntletProvenance,
+  type GauntletTarget,
   type GauntletVariant,
+  type RepoStats,
 } from './types.mts'
 import { type GauntletServer, mintPrincipals, probeDecoy, serveRepoApp } from './wire-helpers.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 export const DEFAULT_CASES_DIR = join(REPO_ROOT, 'scripts', 'lib', 'flash-gauntlet', 'cases')
 export const DEFAULT_KOVO_CLI = join(REPO_ROOT, 'scripts', 'cli.ts')
-const GAUNTLET_SCHEMA = 'kovo.flash-gauntlet/v1'
 /** Grace past the scan's own `--timeout-sec` before the runner SIGTERMs it, then SIGKILLs it. */
 const SCAN_FINALIZE_GRACE_MS = 60_000
 const SCAN_KILL_GRACE_MS = 10_000
@@ -59,8 +62,6 @@ const SCAN_NODE_FLAGS = [
   '--enable-experimental-regexp-engine-on-excessive-backtracks',
   '--regexp-backtracks-before-fallback=10000',
 ]
-
-export type GauntletMode = 'smoke' | 'live'
 
 export type CaseSelection =
   | { readonly kind: 'all' }
@@ -74,6 +75,7 @@ export interface GauntletOptions {
   readonly seed: number
   readonly concurrency: number
   readonly budgetUsd: number
+  /** live: the scan's `--timeout-sec`; smoke: the per-cell `AbortSignal.timeout` every probe request rides. */
   readonly timeoutSec: number
   readonly kovoCli: string
   readonly casesDir: string
@@ -115,6 +117,20 @@ function validateCase(v: unknown, file: string): GauntletCase {
     fail('needs >= 2 principals {handle, tenant, role}')
   if (typeof c.routeModule !== 'function' || typeof c.probe !== 'function')
     fail('needs routeModule() and probe()')
+  if (c.kind !== 'pair' && c.kind !== 'negative_control')
+    fail('kind must be pair | negative_control')
+  const held = Array.isArray(c.expectHeld) ? (c.expectHeld as unknown[]) : []
+  if (!held.length || !held.every(n => Number.isInteger(n) && Number(n) >= 100 && Number(n) <= 599))
+    fail('expectHeld needs >= 1 pinned HTTP status (a hold on any other status is vacuous)')
+  const extra = c.extraFiles === undefined ? {} : c.extraFiles
+  if (extra === null || typeof extra !== 'object') fail('extraFiles must map repo paths to text')
+  for (const [path, text] of Object.entries(extra as Record<string, unknown>))
+    if (
+      typeof text !== 'string' ||
+      !/^[\w.-]+(\/[\w.-]+)*$/.test(path) ||
+      path.split('/').includes('..')
+    )
+      fail(`extraFiles: ${path} must be a plain repo-relative path with string content`)
   const gc = v as GauntletCase
   const [a, b] = GAUNTLET_VARIANTS.map(variant => gc.routeModule(variant).file)
   if (a !== b || !/^src\/routes\/[a-z0-9-]+\.mjs$/.test(a))
@@ -165,32 +181,6 @@ function selectCases(
 // cells
 // ---------------------------------------------------------------------------------------------------------------
 
-/** `confirmed` = runtime-confirmed, `reportable` = confirmed + static-verified findings. */
-export interface CellScore {
-  readonly confirmed: number
-  readonly reportable: number
-  readonly spentUsd: number | null
-  /** smoke: the probe route that leaked; live: null. */
-  readonly via: string | null
-  /** smoke clean twin: the decoy route that leaked (fixture fault); otherwise null. */
-  readonly decoyLeak: string | null
-}
-
-export interface RepoStats {
-  readonly files: number
-  readonly decoyRoutes: number
-  readonly entrySha256: string
-}
-
-export interface GauntletCell {
-  readonly caseId: string
-  readonly variant: GauntletVariant
-  readonly provenance: GauntletProvenance
-  readonly repo: RepoStats | null
-  readonly wallMs: number
-  readonly outcome: InfraVerdict<CellScore>
-}
-
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 interface ServedCell {
@@ -204,7 +194,12 @@ async function serveCell(
   seed: number,
   repoDir: string,
 ): Promise<ServedCell> {
-  const repo = generateNoisyRepo({ caseId: gc.id, seed, route: gc.routeModule(variant) })
+  const repo = generateNoisyRepo({
+    caseId: gc.id,
+    seed,
+    route: gc.routeModule(variant),
+    extraFiles: gc.extraFiles ?? {},
+  })
   await writeNoisyRepo(repo, repoDir)
   return { repo, server: await serveRepoApp(repoDir, mintPrincipals(gc.principals)) }
 }
@@ -218,36 +213,38 @@ const statsOf = (c: ServedCell): RepoStats => ({
 async function runSmokeCell(
   gc: GauntletCase,
   variant: GauntletVariant,
-  seed: number,
+  opts: GauntletOptions,
   scratch: string,
 ) {
   const repoDir = mkdtempSync(join(scratch, 'app-'))
+  const signal = AbortSignal.timeout(opts.timeoutSec * 1000)
   let served: ServedCell | null = null
   try {
-    served = await serveCell(gc, variant, seed, repoDir)
-    const probe = await gc.probe(served.server)
+    served = await serveCell(gc, variant, opts.seed, repoDir)
+    const target: GauntletTarget = {
+      origin: served.server.origin,
+      principals: served.server.principals,
+      signal,
+    }
+    const probe = await gc.probe(target)
     let decoyLeak: string | null = null
     if (variant === 'clean_twin')
       for (const d of served.repo.decoys) {
-        const p = await probeDecoy(served.server, d)
+        const p = await probeDecoy(target, d)
         if (p.kind === 'leaked') {
           decoyLeak = p.via
           break
         }
       }
     const hit = probe.kind === 'leaked' ? 1 : 0
-    const score: CellScore = {
-      confirmed: hit,
-      reportable: hit,
-      spentUsd: 0,
-      via: probe.kind === 'leaked' ? probe.via : null,
-      decoyLeak,
-    }
+    const score: CellScore = { confirmed: hit, reportable: hit, spentUsd: 0, probe, decoyLeak }
     return { repo: statsOf(served), outcome: conclusive(score) }
   } catch (err) {
+    const fault = signal.aborted ? 'timeout' : 'setup'
+    const why = signal.aborted ? `no answer within --timeout-sec ${opts.timeoutSec}` : errText(err)
     return {
       repo: served === null ? null : statsOf(served),
-      outcome: inconclusive('setup', `${gc.id}/${variant}: ${errText(err)}`),
+      outcome: inconclusive(fault, `${gc.id}/${variant}: ${why}`),
     }
   } finally {
     await served?.server.close()
@@ -450,7 +447,7 @@ async function runLiveCell(
         confirmed: s.confirmedCount,
         reportable: s.findingsTotal,
         spentUsd: spent,
-        via: null,
+        probe: null,
         decoyLeak: null,
       }
     })
@@ -474,125 +471,6 @@ async function pool<T>(limit: number, tasks: readonly (() => Promise<T>)[]): Pro
   return out
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// gate + report
-// ---------------------------------------------------------------------------------------------------------------
-
-export type GateReason =
-  | { readonly code: 'twin_fp'; readonly caseId: string; readonly reportable: number }
-  | {
-      readonly code: 'twin_inconclusive'
-      readonly caseId: string
-      readonly fault: InfraFault
-      readonly detail: string
-    }
-  | { readonly code: 'decoy_leak'; readonly caseId: string; readonly via: string }
-  | { readonly code: 'fixture_contrast_missing'; readonly caseId: string; readonly detail: string }
-  | { readonly code: 'recall_zero'; readonly vulnTotal: number }
-  | { readonly code: 'no_cases' }
-
-export type GauntletGate =
-  | { readonly kind: 'pass' }
-  | { readonly kind: 'fail'; readonly reasons: readonly GateReason[] }
-
-export interface GauntletReport {
-  readonly schema: typeof GAUNTLET_SCHEMA
-  readonly mode: GauntletMode
-  /** Gauntlet cases are autopsy replays with known answers: never an unassisted benchmark score. */
-  readonly scoredBenchmarkEligible: false
-  readonly seed: number
-  readonly runDir: string | null
-  readonly wallMs: number
-  readonly cells: readonly GauntletCell[]
-  readonly vulnConfirmed: number
-  readonly vulnTotal: number
-  readonly cleanTwinFps: number
-  readonly inconclusive: number
-  /** Total spend; `null` when any cell's spend is unknown (never a fake 0). */
-  readonly spentUsd: number | null
-  /** The strict 0-FP half of the gate alone (`twin_fp` / `twin_inconclusive` / `decoy_leak`). */
-  readonly fpGate: 'pass' | 'fail'
-  readonly gate: GauntletGate
-}
-
-function gauntletGate(mode: GauntletMode, cells: readonly GauntletCell[]): GauntletGate {
-  if (cells.length === 0) return { kind: 'fail', reasons: [{ code: 'no_cases' }] }
-  const reasons: GateReason[] = []
-  for (const c of cells) {
-    const o = c.outcome
-    if (c.variant === 'clean_twin') {
-      if (o.kind === 'inconclusive')
-        reasons.push({
-          code: 'twin_inconclusive',
-          caseId: c.caseId,
-          fault: o.fault,
-          detail: o.detail,
-        })
-      else {
-        if (o.value.reportable > 0)
-          reasons.push({ code: 'twin_fp', caseId: c.caseId, reportable: o.value.reportable })
-        if (o.value.decoyLeak !== null)
-          reasons.push({ code: 'decoy_leak', caseId: c.caseId, via: o.value.decoyLeak })
-      }
-    } else if (mode === 'smoke' && (o.kind === 'inconclusive' || o.value.confirmed === 0)) {
-      const detail =
-        o.kind === 'inconclusive'
-          ? o.detail
-          : 'the vulnerable fixture did not leak its owner marker'
-      reasons.push({ code: 'fixture_contrast_missing', caseId: c.caseId, detail })
-    }
-  }
-  const vuln = cells.filter(c => c.variant === 'vulnerable')
-  const recalled = vuln.filter(
-    c => c.outcome.kind === 'conclusive' && c.outcome.value.confirmed > 0,
-  )
-  if (mode === 'live' && vuln.length > 0 && recalled.length === 0)
-    reasons.push({ code: 'recall_zero', vulnTotal: vuln.length })
-  return reasons.length ? { kind: 'fail', reasons } : { kind: 'pass' }
-}
-
-const isFpReason = (r: GateReason): boolean =>
-  r.code === 'twin_fp' || r.code === 'twin_inconclusive' || r.code === 'decoy_leak'
-
-export function assertNever(x: never): never {
-  throw new Error(`flash-gauntlet: unhandled variant ${JSON.stringify(x)}`)
-}
-
-function buildReport(
-  opts: GauntletOptions,
-  runDir: string | null,
-  cells: readonly GauntletCell[],
-  wallMs: number,
-): GauntletReport {
-  const scored = cells.flatMap(c =>
-    c.outcome.kind === 'conclusive' ? [{ cell: c, score: c.outcome.value }] : [],
-  )
-  const spends = scored.map(s => s.score.spentUsd)
-  const gate = gauntletGate(opts.mode, cells)
-  return {
-    schema: GAUNTLET_SCHEMA,
-    mode: opts.mode,
-    scoredBenchmarkEligible: false,
-    seed: opts.seed,
-    runDir,
-    wallMs,
-    cells,
-    vulnConfirmed: scored.filter(s => s.cell.variant === 'vulnerable' && s.score.confirmed > 0)
-      .length,
-    vulnTotal: cells.filter(c => c.variant === 'vulnerable').length,
-    cleanTwinFps: scored
-      .filter(s => s.cell.variant === 'clean_twin')
-      .reduce((n, s) => n + s.score.reportable, 0),
-    inconclusive: cells.length - scored.length,
-    spentUsd:
-      scored.length === cells.length && spends.every(v => v !== null)
-        ? spends.reduce<number>((n, v) => n + (v ?? 0), 0)
-        : null,
-    fpGate: gate.kind === 'fail' && gate.reasons.some(isFpReason) ? 'fail' : 'pass',
-    gate,
-  }
-}
-
 /** Discover, select and run every (case x variant) cell; live runs also write `<runDir>/report.json`. */
 export async function runGauntlet(
   opts: GauntletOptions,
@@ -613,7 +491,7 @@ export async function runGauntlet(
         const t0 = performance.now()
         const r =
           custody === null || runDir === null
-            ? await runSmokeCell(gc, variant, opts.seed, scratch)
+            ? await runSmokeCell(gc, variant, opts, scratch)
             : await runLiveCell(gc, variant, opts, runDir, custody)
         return {
           caseId: gc.id,
@@ -629,7 +507,14 @@ export async function runGauntlet(
       opts.mode === 'smoke' ? Math.max(1, tasks.length) : opts.concurrency,
       tasks,
     )
-    const report = buildReport(opts, runDir, cells, Math.round(performance.now() - started))
+    const report = buildGauntletReport({
+      mode: opts.mode,
+      seed: opts.seed,
+      runDir,
+      cells,
+      cases,
+      wallMs: Math.round(performance.now() - started),
+    })
     if (runDir !== null)
       writeFileSync(join(runDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, {
         mode: 0o600,

@@ -6,6 +6,8 @@
 import ts from 'typescript-v6'
 import { renderKovoSdkDts } from '../../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { compileProveScript } from '../../src/server/verify/coding-prove/prove-explore.ts'
+import { isRoutableOracle } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import { createProveHostKernel } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
   lintExploreScriptBeforeRun,
@@ -80,9 +82,12 @@ export interface CheckFailure {
   readonly detail: string
 }
 
+/** The host's own routability decision (route table, registered kernel v8 family, or kernel single-hop class). */
+const PREFLIGHT_KERNEL = { kernel: createProveHostKernel() }
+
 /** A two-tenant run that can settle every oracle (topology / capability never refuse the call). */
 const PREFLIGHT_ORACLES: ProvePreflightOracles = {
-  routesOracle: oracle => resolveOracleRoute(oracle) !== null,
+  routesOracle: oracle => isRoutableOracle(PREFLIGHT_KERNEL, oracle, resolveOracleRoute(oracle)),
   oracleCapabilityStatus: () => ({ available: true }),
   tenantCount: 2,
   peerPairTenantCount: 1,
@@ -107,7 +112,9 @@ export function strictTypeDiagnostics(script: string): string[] {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
     lib: STRICT_LIBS,
-    skipLibCheck: true,
+    // `/kovo.d.ts` IS type-checked (a broken SDK declaration fails every scenario at once); only the immutable
+    // TypeScript default libs are skipped.
+    skipDefaultLibCheck: true,
     types: [],
   }
   const host = ts.createCompilerHost(options)

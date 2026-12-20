@@ -46,12 +46,9 @@
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
-    "src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts",
     "src/server/kernel/causal/anon-create-entitlement.ts",
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
     "src/server/kernel/causal/anon-read-entitlement.ts",
-    "src/server/kernel/causal/authority-edge-links.ts",
-    "src/server/kernel/causal/authority-edge.ts",
     "src/server/kernel/causal/calibrated-probe-intent.ts",
     "src/server/kernel/causal/calibrated-submitter-custody.ts",
     "src/server/kernel/causal/count-dose.ts",
@@ -73,11 +70,6 @@
     "src/server/kernel/causal/evaluator.ts",
     "src/server/kernel/causal/form-request-body.ts",
     "src/server/kernel/causal/grant-window.ts",
-    "src/server/kernel/causal/handle-flow-cone.ts",
-    "src/server/kernel/causal/handle-flow-discharges.ts",
-    "src/server/kernel/causal/handle-flow-issuer-args.ts",
-    "src/server/kernel/causal/handle-flow-types.ts",
-    "src/server/kernel/causal/handle-flow.ts",
     "src/server/kernel/causal/html-form-document.ts",
     "src/server/kernel/causal/linked-existence.ts",
     "src/server/kernel/causal/neg-control.ts",
@@ -90,7 +82,6 @@
     "src/server/kernel/causal/role-entitlement.ts",
     "src/server/kernel/causal/role-order-witness.ts",
     "src/server/kernel/causal/run-grant-custody-input.ts",
-    "src/server/kernel/causal/run-grant-isolation.ts",
     "src/server/kernel/causal/sealed-owner-read.ts",
     "src/server/kernel/causal/small-domain-diff.ts",
     "src/server/kernel/causal/state-transition-stage.ts",
@@ -298,6 +289,7 @@
     "src/server/kernel/support/frame-ancestors-policy.ts",
     "src/server/kernel/support/fresh-login-mint.ts",
     "src/server/kernel/support/grant-ablation-witness.ts",
+    "src/server/kernel/support/handle-veto-cookie-jar.ts",
     "src/server/kernel/support/handle-veto-own-cred.ts",
     "src/server/kernel/support/host-csrf-placeholder.ts",
     "src/server/kernel/support/host-exchange-witness.ts",
@@ -727,7 +719,6 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -1395,14 +1386,6 @@
       "reachableFrom": []
     },
     {
-      "file": "src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
-    },
-    {
       "file": "src/server/kernel/causal/anon-create-entitlement.ts",
       "reasons": [
         "call_graph_reachable",
@@ -1432,22 +1415,6 @@
       "reachableFrom": [
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
-    },
-    {
-      "file": "src/server/kernel/causal/authority-edge-links.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/causal/authority-edge.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/calibrated-probe-intent.ts",
@@ -1631,54 +1598,6 @@
       "reachableFrom": []
     },
     {
-      "file": "src/server/kernel/causal/handle-flow-cone.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
-      ]
-    },
-    {
-      "file": "src/server/kernel/causal/handle-flow-discharges.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
-      ]
-    },
-    {
-      "file": "src/server/kernel/causal/handle-flow-issuer-args.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
-      ]
-    },
-    {
-      "file": "src/server/kernel/causal/handle-flow-types.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/causal/handle-flow.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
-      ]
-    },
-    {
       "file": "src/server/kernel/causal/html-form-document.ts",
       "reasons": [
         "kernel_directory"
@@ -1774,14 +1693,6 @@
     },
     {
       "file": "src/server/kernel/causal/run-grant-custody-input.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/causal/run-grant-isolation.ts",
       "reasons": [
         "kernel_directory"
       ],
@@ -4865,6 +4776,16 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/handle-veto-cookie-jar.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {

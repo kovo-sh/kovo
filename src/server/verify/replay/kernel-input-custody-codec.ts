@@ -1,7 +1,7 @@
 /**
  * PGI seam edge E5 (layer `verify/replay`, leaf): the Kernel-Input Snapshot codec of a settlement's run-grant custody
  * plane, the two probe-scoped host attestations the causal run-grant isolation kernel reads beside `priorRunGrants`
- * (`kernel/causal/run-grant-isolation.ts`):
+ * (`kernel/causal/run-grant-custody-input.ts`):
  *   - `wireAuthCustody`: every persona's `pre_run_vault` atom HMACs over the whole run fact log (`PreRunVaultCustody`);
  *   - `proberIdentity`: the probe persona's host-attested identity values (`ProberIdentityAttestation`).
  * Both ride one optional capsule field (`runGrantCustody`), additive under the existing `KIS_SCHEMA_VERSION = 1` /

@@ -76,7 +76,7 @@ import {
   runLabDbPlantStartup,
   settleLabDbPlant,
 } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
-import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption.ts'
+import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption-run.ts'
 import {
   loadPersonaBundleFile,
   type PersonaBundleEntry,

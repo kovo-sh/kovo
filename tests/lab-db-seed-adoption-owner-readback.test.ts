@@ -19,7 +19,7 @@ import { after, describe, test, type TestContext } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import type { DbPlantExecutor, DbRowRef } from '../src/server/runtime/lab/db-plant.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
-import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption.ts'
+import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption-run.ts'
 import type {
   OwnerReadbackPort,
   OwnerReadbackVerdict,

@@ -16,7 +16,7 @@ import {
   positionedLeaves,
   toCodecDocument,
 } from '../../prove-causal-codec-paths.ts'
-import { sealedOf } from '../../prove-causal-authz-settlement.ts'
+import { sealedOf } from '../../prove-causal-seed-anchor.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 
 /** The rejected claim's custody facts the note reads. */

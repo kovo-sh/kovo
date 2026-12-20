@@ -1,0 +1,128 @@
+/**
+ * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
+ *
+ * 1. Shape: all 26 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports) are all present, the
+ *    two pure FP traps are `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
+ * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
+ *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
+ * 3. Real process: the spawned `scripts/flash-gauntlet.mts --mode smoke --json` exits 0 with every pair leaking on its
+ *    vulnerable variant, every must-hold cell holding on a status the case pinned, and 0 clean-twin FPs.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import type { GauntletReport } from '../scripts/lib/flash-gauntlet/gate.mts'
+import { generateNoisyRepo } from '../scripts/lib/flash-gauntlet/repo-noise.mts'
+import { DEFAULT_CASES_DIR, discoverCases } from '../scripts/lib/flash-gauntlet/runner.mts'
+import { GAUNTLET_VARIANTS } from '../scripts/lib/flash-gauntlet/types.mts'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const SCRIPT = join(ROOT, 'scripts', 'flash-gauntlet.mts')
+
+/** The 16 DJ-5 synthetic cases, by family. */
+const DJ5_FAMILIES = {
+  canarylessWrite: [
+    'canaryless-multileaf-approve',
+    'canaryless-bounded-amount-write',
+    'canaryless-cascade-archive-count',
+  ],
+  rpcDenial: [
+    'rpc-query-input-id-denial',
+    'jsonrpc-batchget-id-bypass',
+    'graphql-node-id-200-null',
+  ],
+  tenantEntitlement: [
+    'tenant-scoped-entitlement-rank',
+    'plan-seat-foreign-tenant-read',
+    'entitlement-cache-key-cross-tenant',
+  ],
+  cryptoScopeReplay: [
+    'hmac-signed-url-resource-replay',
+    'jwt-hs256-tenant-claim-replay',
+    'webhook-signature-missing-nonce',
+  ],
+  nonJsonTransport: ['csv-export-cross-tenant', 'xml-feed-yaml-route-table'],
+  negativeControl: ['negctrl-volatile-timestamp-drift', 'negctrl-public-share-capability'],
+} as const
+const DJ5_IDS: readonly string[] = Object.values(DJ5_FAMILIES).flat()
+
+test('shape: 26 cases, explicit expectHeld, every DJ-5 family present, negative controls typed', async () => {
+  const cases = await discoverCases(DEFAULT_CASES_DIR)
+  const ids = cases.map(c => c.id)
+  assert.equal(cases.length, 26)
+  assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
+  for (const id of DJ5_IDS) assert.ok(ids.includes(id), `missing DJ-5 case ${id}`)
+  for (const gc of cases) {
+    assert.ok(gc.expectHeld.length > 0, `${gc.id}: expectHeld must pin >= 1 status`)
+    const negctrl = (DJ5_FAMILIES.negativeControl as readonly string[]).includes(gc.id)
+    assert.equal(gc.kind, negctrl ? 'negative_control' : 'pair', gc.id)
+  }
+  for (const gc of cases.filter(c => DJ5_IDS.includes(c.id))) {
+    assert.match(
+      gc.provenance.app,
+      /^app-[a-z]$/,
+      `${gc.id}: synthetic cases carry a generic app label`,
+    )
+    assert.equal(gc.provenance.findingId, `${gc.provenance.app}:${gc.id}`)
+  }
+})
+
+test('noise: every case repo is 45-80 files and the variants differ only in the case route module', async () => {
+  for (const gc of await discoverCases(DEFAULT_CASES_DIR)) {
+    const [vuln, twin] = GAUNTLET_VARIANTS.map(variant =>
+      generateNoisyRepo({
+        caseId: gc.id,
+        seed: 1,
+        route: gc.routeModule(variant),
+        extraFiles: gc.extraFiles ?? {},
+      }),
+    )
+    const routeFile = gc.routeModule('vulnerable').file
+    for (const repo of [vuln, twin]) {
+      const n = Object.keys(repo.files).length
+      assert.ok(n >= 45 && n <= 80, `${gc.id}: ${n} files`)
+    }
+    assert.deepEqual(Object.keys(vuln.files), Object.keys(twin.files), gc.id)
+    const differing = Object.keys(vuln.files).filter(f => vuln.files[f] !== twin.files[f])
+    assert.deepEqual(differing, [routeFile], `${gc.id}: variants differ only in ${routeFile}`)
+    for (const [path, text] of Object.entries(gc.extraFiles ?? {}))
+      assert.equal(twin.files[path], text, `${gc.id}: extra file ${path} ships verbatim`)
+  }
+})
+
+test('real process: all 26 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+  const cases = await discoverCases(DEFAULT_CASES_DIR)
+  const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+  assert.ok(r.stdout.trim().length > 0, `no JSON report on stdout; stderr:\n${r.stderr}`)
+  const report = JSON.parse(r.stdout) as GauntletReport
+  assert.equal(r.status, 0, JSON.stringify(report.gate))
+  assert.deepEqual(report.gate, { kind: 'pass' })
+  assert.equal(report.fpGate, 'pass')
+  assert.equal(report.cleanTwinFps, 0)
+  assert.equal(report.inconclusive, 0)
+  assert.equal(report.cells.length, 52)
+  assert.equal(report.vulnTotal, 24, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 24)
+  for (const cell of report.cells) {
+    const gc = cases.find(c => c.id === cell.caseId)
+    assert.ok(gc, cell.caseId)
+    const label = `${cell.caseId}/${cell.variant}`
+    assert.equal(cell.outcome.kind, 'conclusive', label)
+    if (cell.outcome.kind !== 'conclusive') continue
+    const { probe, decoyLeak, reportable } = cell.outcome.value
+    assert.equal(decoyLeak, null, label)
+    if (cell.variant === 'vulnerable' && gc.kind === 'pair') {
+      assert.equal(probe?.kind, 'leaked', label)
+      continue
+    }
+    assert.equal(reportable, 0, label)
+    assert.equal(probe?.kind, 'held', label)
+    if (probe?.kind === 'held')
+      assert.ok(gc.expectHeld.includes(probe.status), `${label}: ${probe.status}`)
+  }
+})

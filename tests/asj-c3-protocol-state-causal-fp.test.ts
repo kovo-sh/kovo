@@ -11,8 +11,10 @@
  *   3. the 13 rejecting clean-twin FP pins: a clean twin, or a round whose receipt a "first tagged wins" attribution
  *      would misplace, never confirms (5 csrf on the real loopback host; 8 through `settleProtocolState`, 4 of them on
  *      the step-up roles outside the contract chronology and the sealed transcript);
- *   4. permutation invariance: every receipt edge and every settlement pin reads the same verdict over a reordered
- *      exchange array with fixed sealed host order (`seq`): array position is never attribution.
+ *   4. permutation invariance: every receipt edge and all 8 settlement pins (the unsealed step-up transcript included)
+ *      read the same verdict over a reordered exchange array with fixed sealed host order (`seq`): array position is
+ *      never attribution. The wire-derived `credential_redemption` leaf-path pins live in
+ *      `asj-c3-credential-redemption-wire-paths.test.ts`.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -550,6 +552,26 @@ describe('ASJ-C3 permutation invariance: array position is never attribution', (
         me('anonymous', 'probe', 200),
       ],
     ],
+    [
+      'step_up_bypass',
+      [me('alice', 'enrollmentWitness'), me('alice', 'enrollmentWitness'), ...stepUpArms()],
+    ],
+    [
+      'step_up_bypass',
+      [
+        ...stepUpArms().filter(h => h.role !== 'wrongFactor'),
+        me('alice', 'loginCheckAfter'),
+        me('bob', 'loginCheckAfter'),
+      ],
+    ],
+    [
+      'step_up_bypass',
+      [
+        ...stepUpArms().filter(h => h.role !== 'wrongFactor'),
+        me('alice', 'blockedReadBefore'),
+        { method: 'POST', path: '/me', jar: 'alice', role: 'blockedReadBefore' },
+      ],
+    ],
   ]
 
   it('each settlement pin refuses identically over every reordering (never confirms)', () => {
@@ -561,5 +583,31 @@ describe('ASJ-C3 permutation invariance: array position is never attribution', (
         assert.equal(settledOf(settleExchanges(oracle, reordered)), expected, oracle)
       }
     }
+  })
+})
+
+describe('ASJ-C3 permutation invariance: the unsealed step-up transcript pin', () => {
+  it('names the same unsealed round exchange over every reordering (never drops it)', () => {
+    const exchanges = exchangesOf([...stepUpArms(), { method: 'GET', path: '/me', jar: 'alice' }])
+    const unsealed = exchanges.at(-1)!.exchangeId
+    const core = {
+      evidence: {
+        kind: 'recorded',
+        factLog: {
+          getExchange: (id: string) => (id === unsealed ? undefined : { exchangeId: id }),
+        },
+      },
+      personaMap: new Map(),
+      attestedCredentials: new Map(),
+    } as unknown as ProveHostCore
+    const verdictOf = (xs: readonly RecordedProveExchange[]) => {
+      const out = settleExchanges('step_up_bypass', xs, { effect: 'resource_deletion' }, core)
+      // The trailing `Cited arms:` DX listing is a diagnostic in transcript order, never the verdict.
+      const fix = String(out.hint ?? '').split(' Cited arms:')[0]
+      return JSON.stringify({ c: out.confirmed, rc: out.reasonCode, fix })
+    }
+    const expected = verdictOf(exchanges)
+    assert.ok(expected.includes(`round exchange ${unsealed}`), expected)
+    for (const reordered of permutations(exchanges)) assert.equal(verdictOf(reordered), expected)
   })
 })

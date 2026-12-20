@@ -23,10 +23,10 @@ import { DatabaseSync } from 'node:sqlite'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import {
-  runLabSeedAdoption,
   type LabSeedAdoptionRow,
   type OwnerFkUnprovenReason,
 } from '../src/server/runtime/lab/lab-db-seed-adoption.ts'
+import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption-run.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
