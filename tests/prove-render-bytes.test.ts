@@ -4,10 +4,9 @@
  *       fill: 24 recorded exchanges, settlement + host-fact hint lines, console output in both rounds) renders as
  *       compact plain text strictly below `DEFAULT_SHELL_INLINE_BYTES` (inline, never spilled), header line 1, and
  *       `--json` prints its canonical v2 document;
- *   (2) the first hit of a witness family auto-includes its `/kovo-sdk/errors/<kind>.md` card directly below the
- *       `docs:` pointer; a repeat hit prints the 1-line pointer only;
- *   (3) a `WorkerSession` checkpoint reset re-cards: the fresh conversation gets the full error card again (the old
- *       one left context), while the run-wide repeat counter survives;
+ *   (2) a typed witness family renders as its raw typed fact (`why: fact <kind> key=value ...`), never a
+ *       `/kovo-sdk/errors` card or `docs:` pointer (text and `--json`);
+ *   (3) a `WorkerSession` checkpoint reset starts a fresh recipe-card set, while the run-wide repeat counter survives;
  *   (4) zero `CLEAN_TWIN_ENFORCED` / `'pivot:'` / `DENIED_STATUSES` literals remain in `src/`.
  */
 import assert from 'node:assert/strict'
@@ -25,7 +24,6 @@ import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.t
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { WorkerSession } from '../src/server/engine/coding-swarm/worker-checkpoint.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { KOVO_SDK_ERROR_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-error-cards/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
@@ -142,44 +140,33 @@ const roleSlotRejection: ProofScriptOutcome = {
   },
 }
 
-describe('(2) first-hit error card auto-include vs repeat docs pointer', () => {
-  it('appends the full card below docs: on the first hit only', () => {
-    const cards = new KovoRunRecipeCards()
+describe('(2) a typed witness family renders as its raw fact, never an error card', () => {
+  it('projects the typed fact verbatim on one why: line; no docs: pointer or card in text or --json', () => {
     const req = proveReq('open_redirect')
-    const card = KOVO_SDK_ERROR_DOCS['errors/role_slot_gap.md']!().trimEnd()
-    const first = renderProveRun(req, roleSlotRejection, cards)
-    assert.deepEqual(first.errorCard, {
-      kind: 'first_hit',
-      card: 'role_slot_gap',
-      text: `${card}\n`,
-    })
-    const docsLine = 'docs: /kovo-sdk/errors/role_slot_gap.md'
-    assert.ok(first.text.includes(`\n${docsLine}\n${card}\nsaved: `), first.text)
-
-    const repeat = renderProveRun(req, roleSlotRejection, cards)
-    assert.deepEqual(repeat.errorCard, { kind: 'repeat', card: 'role_slot_gap' })
-    const lines = repeat.text.split('\n')
-    assert.equal(lines.at(-2), docsLine, 'a repeat hit is the 1-line pointer')
-    assert.equal(repeat.text.includes(card.split('\n')[0]!), false)
-    assert.ok(bytes(repeat.text) < bytes(first.text))
-
+    const first = renderProveRun(req, roleSlotRejection, new KovoRunRecipeCards())
+    const why = first.text.split('\n').filter(l => l.startsWith('why: fact '))
+    assert.equal(why.length, 1, first.text)
+    assert.ok(why[0]!.startsWith('why: fact role_slot_gap origin=role_tag '), why[0])
+    assert.ok(why[0]!.includes('missing=["probe"]'), why[0])
+    assert.equal(first.text.includes('docs: '), false, first.text)
+    assert.equal(first.text.includes('/kovo-sdk/errors/'), false, first.text)
     const doc = JSON.parse(
-      renderProveRun({ ...req, output: 'json' }, roleSlotRejection, cards).text,
+      renderProveRun({ ...req, output: 'json' }, roleSlotRejection, new KovoRunRecipeCards()).text,
     )
-    assert.equal(doc.docs, '/kovo-sdk/errors/role_slot_gap.md')
-    assert.equal(doc.card, null)
+    assert.equal(Object.hasOwn(doc, 'docs'), false)
+    assert.equal(Object.hasOwn(doc, 'card'), false)
+    assert.deepEqual(doc.why.slice(1), [why[0]!.slice('why: '.length)])
   })
 
-  it('a rejection with no typed witness family points at no card', () => {
+  it('a rejection with no typed witness family prints no fact line', () => {
     const untyped = { ...roleSlotRejection, rejectionFacts: undefined }
     const r = renderProveRun(proveReq('open_redirect'), untyped, new KovoRunRecipeCards())
-    assert.deepEqual(r.errorCard, { kind: 'none' })
-    assert.equal(r.text.includes('\ndocs: '), false)
+    assert.equal(r.text.includes('why: fact '), false, r.text)
   })
 })
 
 function session() {
-  const scratchDir = mkdtempSync(join(tmpdir(), 'kovo-error-cards-'))
+  const scratchDir = mkdtempSync(join(tmpdir(), 'kovo-recipe-cards-'))
   dirs.push(scratchDir)
   const count = (): void => {}
   const rt = {
@@ -210,26 +197,15 @@ function session() {
   })
 }
 
-describe('(3) error cards reset with the conversation', () => {
-  it('a checkpoint reset re-shows the full card; the repeat counter survives', async () => {
+describe('(3) recipe cards reset with the conversation', () => {
+  it('a checkpoint reset starts a fresh recipe set; the repeat counter survives', async () => {
     const s = session()
     await s.open()
     const before = s.recipeCards
-    assert.equal(before.errorCardOf(roleSlotRejection).kind, 'first_hit')
-    assert.deepEqual(before.errorCardOf(roleSlotRejection), {
-      kind: 'repeat',
-      card: 'role_slot_gap',
-    })
     await s.checkpointAndReset()
     const restored = s.recipeCards
     assert.notEqual(restored, before, 'a reset starts a fresh render-card set')
     assert.equal(restored.repeats, before.repeats, 'the run-wide repeat counter survives the reset')
-    const again = restored.errorCardOf(roleSlotRejection)
-    assert.equal(again.kind, 'first_hit', 'the fresh conversation never saw the card')
-    assert.deepEqual(restored.errorCardOf(roleSlotRejection), {
-      kind: 'repeat',
-      card: 'role_slot_gap',
-    })
   })
 })
 

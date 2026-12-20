@@ -21,7 +21,6 @@
  * template) is appended to the run-shared `har.wireIndex` (`/kovo-shared/wire-index.jsonl`,
  * `browser.wiretap_ops_indexed`) and rides its exchange, so multiplexed RPC calls never collapse into `POST /page`.
  */
-import ts from 'typescript-v6'
 import { types } from 'node:util'
 import type {
   RuntimeBrowserAttestation,
@@ -46,7 +45,6 @@ import type { BrowserAttestationRecord } from './prove-round-state.ts'
 import { BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
-import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import { htmlTokens } from '../../core/http/html-wire-codec.ts'
 import { browserInputFilesOf, inputFilesCarry } from './prove-form-carriers.ts'
 
@@ -209,44 +207,6 @@ function roundBoundedTimeout(
     return asRequested
   emitCounter('coding_prove.browser.timeout_clamped')
   return { timeoutMs: remainingMs }
-}
-
-/** A `kind: 'domSnapshot'` property (identifier or string key, string-literal value) of an object literal. */
-const isDomSnapshotKind = (p: ts.ObjectLiteralElementLike): boolean =>
-  ts.isPropertyAssignment(p) &&
-  (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
-  p.name.text === 'kind' &&
-  ts.isStringLiteralLike(p.initializer) &&
-  p.initializer.text === 'domSnapshot'
-
-/** A literal `{ kind: 'domSnapshot', ... }` element of an array literal (a `kovo.browser.session` step list). */
-export const isDomSnapshotStepLiteral = (node: ts.Node): boolean =>
-  ts.isObjectLiteralExpression(node) &&
-  ts.isArrayLiteralExpression(node.parent) &&
-  node.properties.some(isDomSnapshotKind)
-
-/**
- * `--prove` preflight refusal of literal browser `domSnapshot` steps: proof rounds bind no scratch dir, so such a
- * step can never run (`validateSteps` refuses it with `browser_scratch_unavailable` after Round 1 already opened).
- * `lines` = 1-based script lines of every `isDomSnapshotStepLiteral` node the single-pass preflight scan
- * (`prove-script-preflight.ts`) found; `null` when there is none. Explore scripts keep the step.
- */
-export function domSnapshotStepDiagnostic(lines: readonly number[]): ProveDiagnostic | null {
-  if (lines.length === 0) return null
-  return {
-    code: 'browser_scratch_unavailable',
-    observed:
-      `preflight: kovo.browser.session step { kind: 'domSnapshot' } at line(s) ${lines.join(', ')}; ` +
-      '--prove rounds bind no scratch dir, so the step can never run; no request sent',
-    expected:
-      '--prove session steps: fill | selectOption | click | hover | waitForSelector | waitForXhr | navigate',
-    fix: [
-      'drop the domSnapshot step: every kovo.browser visit / session result already returns the rendered DOM as ' +
-        'domHtml (domHtmlTruncated when a size ceiling clipped it)',
-      'need the rendered DOM on disk? snapshot it from an explore script (its scratch dir is /kovo-scratch), then prove',
-    ],
-    errorLine: lines[0]!,
-  }
 }
 
 function optionalTimeout(s: Record<string, unknown>, i: number): { timeoutMs?: number } {

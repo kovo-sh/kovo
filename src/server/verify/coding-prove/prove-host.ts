@@ -65,10 +65,9 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import {
-  lintExploreScriptBeforeRun,
   lintProofScriptBeforeRun,
   ORACLE_CAPABILITY_UNAVAILABLE,
-  proofContractChecklist,
+  proofRegistryContractOf,
   tenantCountOf,
 } from './prove-script-preflight.ts'
 import { peerPairTenantCountOf } from './prove-peer-tier-topology.ts'
@@ -136,7 +135,7 @@ export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 
 export type { CodingProveRejection, CodingProveHostOptions, CodingProvePersonaInfo }
 
-/** Per-call `runProofScript` options: `dryRun` runs the static preflight + contract checklist only (0 sends). */
+/** Per-call `runProofScript` options: `dryRun` runs the static preflight + registry contract listing only (0 sends). */
 export interface ProveRunOptions {
   readonly dryRun: boolean
 }
@@ -427,9 +426,9 @@ export class CodingProveHost {
   }
 
   /**
-   * Validate args, routability and the static script lint (`lintProofScriptBeforeRun`) BEFORE any round runs, the
-   * broker or a quiesce lease is touched; apply the route's default `mode`. `scriptOptional` (a `--dry-run` only)
-   * admits an empty script: the checklist then lists the whole contract a proof script must carry.
+   * Validate args, routability and the V8 compile (`lintProofScriptBeforeRun`) BEFORE any round runs, the broker or
+   * a quiesce lease is touched; apply the route's default `mode`. `scriptOptional` (a `--dry-run` only) admits an
+   * empty script: the dry run lists the registry contract either way.
    */
   private preflightProofScript(
     input: ProofScriptInput,
@@ -500,11 +499,6 @@ export class CodingProveHost {
    * its admitted planted owner readbacks are only listed (`autoMatrix`) for the run seam's two-round proof path.
    */
   async runExploreScript(input: ProveExploreInput): Promise<ProveExploreOutcome> {
-    const refused = lintExploreScriptBeforeRun(input?.script)
-    if (refused !== null) {
-      this.core.onCounter?.(`coding_prove.explore.preflight_refused.${refused.error?.reasonCode}`)
-      return refused
-    }
     if (await promiseHooksActive()) {
       this.core.onCounter?.(`coding_prove.explore.failed.${HOST_PROMISE_HOOKS_ACTIVE}`)
       return {
@@ -598,7 +592,7 @@ export class CodingProveHost {
   /**
    * Execute a verification script in two strictly isolated rounds.
    * Confirmed ONLY when BOTH Round 1 and Round 2 independently confirm via the confirmation kernel.
-   * `{ dryRun: true }` stops after the static preflight and returns the oracle contract checklist instead.
+   * `{ dryRun: true }` stops after the static preflight and returns the oracle's registry contract instead.
    */
   async runProofScript(
     rawInput: ProofScriptInput,
@@ -611,30 +605,29 @@ export class CodingProveHost {
   }
 
   /**
-   * Dry run: the same preflight a real call runs, then the `ORACLE_SPEC_REGISTRY` contract checklist of the
-   * (oracle, mode) call. No round, sandbox, mint, broker session, quiesce lease or request; never a verdict
-   * (always `confirmed: false`, never tapped to `onOutcome`).
+   * Dry run: the same preflight a real call runs, then the `ORACLE_SPEC_REGISTRY` mode contracts of the
+   * (oracle, mode) call, verbatim (never checked against the script text). No round, sandbox, mint, broker session,
+   * quiesce lease or request; never a verdict (always `confirmed: false`, never tapped to `onOutcome`).
    */
   private dryRunProofScript(rawInput: ProofScriptInput): ProofScriptOutcome {
     this.core.onCounter?.('coding_prove.dry_run')
     const preflight = this.preflightProofScript(rawInput, true)
     if ('rejected' in preflight) return preflight.rejected
     const { input } = preflight
-    const checklist = proofContractChecklist(input, (n, d) => this.core.onCounter?.(n, d))
+    const contract = proofRegistryContractOf(input)
     const capabilities = this.capabilityLines(input.oracle)
-    const reasonCode = checklist.ready ? 'dry_run_ready' : 'dry_run_contract_gaps'
+    const reasonCode = contract.ready ? 'dry_run_ready' : 'dry_run_contract_gaps'
     const lead =
       input.script === ''
-        ? 'dry run (no script): call shape passed; the contract below is what a proof script must carry'
-        : 'dry run: preflight passed; no round ran, no request sent'
+        ? 'dry run (no script): call shape passed; the registry contract below is what a proof round settles on'
+        : 'dry run: call shape and compile passed; no round ran, no request sent; registry contract (unchecked):'
     return {
       confirmed: false,
       oracle: input.oracle,
       round: 1,
       failedStage: PROVE_DRY_RUN_STAGE,
       reasonCode,
-      hint: [lead, ...checklist.lines, ...capabilities].join('\n'),
-      ...(checklist.expectedRoles ? { expectedRoles: checklist.expectedRoles } : {}),
+      hint: [lead, ...contract.lines, ...capabilities].join('\n'),
     }
   }
 

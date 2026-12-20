@@ -82,7 +82,7 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
   },
   'dry-run': {
     arg: null,
-    help: 'static contract checklist only (no round, no request); never a required step: --prove preflights first',
+    help: 'registry contract only (no round, no request); never a required step: --prove preflights first',
     modes: ['prove'],
   },
   json: {

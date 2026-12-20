@@ -7,16 +7,15 @@
  *   - line 1 is the single-line header grammar ({@link formatProveHeader} / {@link parseProveHeader}, exact round trip):
  *     `REJECTED [<ProveDispositionKind>] <reasonCode> <oracle>[/<mode>] r<round>` or `CONFIRMED <oracle>[/<mode>] r<round>`;
  *     the bracketed kind is the `proveDispositionOf` kind verbatim (never a second classifier);
- *   - `why:` / `fix:` host facts only, front-loaded from line 2 (ahead of every evidence block) so a `head` preview
- *     carries the diagnosis;
+ *   - `why:` the stage / reason line, then the rejection's typed `RoundRejectFacts` projected verbatim as one
+ *     `fact <kind> key=value ...` line (no per-family prose); `fix:` only the preflight's own compile fix lines; both
+ *     front-loaded from line 2 (ahead of every evidence block) so a `head` preview carries the diagnosis;
  *   - `kernel:` the raw obligation fields (`code`, `cause.kind`, `unmet`) the host attached, verbatim;
  *   - `timeline:` one row per recorded exchange (`#<step> <exchangeId> <status> <METHOD> <path>`), the Round-2 diverged
  *     step marked with its raw `r1=` / `r2=` statuses;
  *   - `frame:` the untrimmed, token-wide caret code frame (`scriptCodeFrameOf`; no caret on a sanitized line);
  *   - `hint:` / `console:` / `escalation:` the outcome's own host lines, `recipe:` the session's first-miss registry
- *     recipe;
- *   - `docs:` the witness family's `/kovo-sdk/errors/<kind>.md` pointer, its card text auto-included below it on the
- *     session's first hit only (`KovoRunRecipeCards.errorCardOf`), and `saved:` the staged `p<N>.{js,out,json}` files.
+ *     recipe, and `saved:` the staged `p<N>.{js,out,json}` files.
  * `afterEach` cleanup failures ride directly under the diagnosis (line 1 stays the header grammar).
  * Every script- or target-derived string crosses the one `diagTextSanitizerOf` privacy boundary.
  */
@@ -27,9 +26,7 @@ import type {
   ProveRejectionFactsWire,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { MOUNTS } from '../../runtime/sandbox/mount-manifest.ts'
-import type { ErrorCardKind } from '../../verify/coding-prove/kovo-sdk-error-cards/card.ts'
 import type { KovoRunProveOutput } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import { rejectGuidanceOfWire } from '../../verify/coding-prove/prove-reject-guidance.ts'
 import type { RejectRepeatCount } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { scriptCodeFrameOf } from '../../verify/coding-prove/prove-ts-typecheck.ts'
 import {
@@ -138,15 +135,6 @@ export function formatProveHeader(h: ProveHeader): string {
 /** One recorded exchange of the settled round (host exchange id, wire method / path / status). */
 export type ProveTimelineExchange = ProofScriptTimelineExchange
 
-/**
- * The witness family's `/kovo-sdk/errors/<card>.md` card of one verdict: `none` (no typed witness family with a card),
- * its full text on the session's `first_hit`, or a `repeat` (the `docs:` pointer alone).
- */
-export type ProveErrorCardRef =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'first_hit'; readonly card: ErrorCardKind; readonly text: string }
-  | { readonly kind: 'repeat'; readonly card: ErrorCardKind }
-
 /** The raw kernel obligation fields of the host witness, verbatim (`null` leaves: the witness carries none). */
 export interface ProveKernelFields {
   readonly witness: string
@@ -166,7 +154,6 @@ export interface ProveTextView {
   readonly exchanges: readonly ProveTimelineExchange[]
   /** `N` of the staged `exchanges/p<N>.{js,out,json}` files. */
   readonly savedSeq: number
-  readonly errorCard: ProveErrorCardRef
   /** The session's first-miss one-line registry recipe (`KovoRunRecipeCards.firstMiss`); `null`: none. */
   readonly recipe: string | null
   /** The run's identical-rejection counts of this rejection (`ProveRejectRepeatCounter`); `null` on a confirmation. */
@@ -195,8 +182,6 @@ export interface ProveJsonV2 {
   readonly escalation: ProofConfirmEscalation | null
   readonly repeatCount: RejectRepeatCount | null
   readonly recipe: string | null
-  readonly docs: string | null
-  readonly card: string | null
   readonly saved: string
   readonly truncation: TruncationState
 }
@@ -224,6 +209,25 @@ function kernelFieldsOf(facts: ProveRejectionFactsWire | undefined): ProveKernel
     unmet: stringsOf(w['unmet']),
     gaps,
   }
+}
+
+/** One typed-fact field as `key=value`: a scalar verbatim, an array / object as compact JSON. */
+const factFieldOf = (key: string, v: unknown): string =>
+  `${key}=${v === null || typeof v !== 'object' ? String(v) : JSON.stringify(v)}`
+
+/**
+ * The rejection's typed `RoundRejectFacts` (a `typed_fact` witness, or the settlement fact an `obligation` witness
+ * carries) as one `fact <kind> key=value ...` line: every field the settlement recorded, verbatim (leaves were
+ * scrubbed, redacted and clipped at the rejection boundary). `[]` when the witness carries no typed fact.
+ */
+function factLinesOf(facts: ProveRejectionFactsWire | undefined): string[] {
+  const w: unknown = facts?.witness
+  const fact = isRecord(w) ? w['fact'] : null
+  if (!isRecord(fact) || typeof fact['kind'] !== 'string') return []
+  const fields = Object.entries(fact).flatMap(([k, v]) =>
+    k === 'kind' || v === undefined ? [] : [factFieldOf(k, v)],
+  )
+  return [[`fact ${fact['kind']}`, ...fields].join(' ')]
 }
 
 function timelineOf(view: ProveTextView, s: DiagTextSanitizer): ProveTimelineRow[] {
@@ -272,9 +276,6 @@ const consoleLinesOf = (o: ProofScriptOutcome): readonly string[] =>
     ? []
     : [...o.console.round1.map(l => `r1> ${l}`), ...o.console.round2.map(l => `r2> ${l}`)]
 
-const docsOf = (ref: ProveErrorCardRef): string | null =>
-  ref.kind === 'none' ? null : `${MOUNTS.sdk.target}/errors/${ref.card}.md`
-
 /** `--json` v2: every field of the verdict (the plain text renders exactly this document). */
 export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
   const d = view.disposition
@@ -287,7 +288,6 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
       : { kind: d.kind, reasonCode: d.reasonCode, ...route }
   const timeline = timelineOf(view, s)
   const codeFrame = codeFrameOf(view, s)
-  const guidance = rejectGuidanceOfWire(o.rejectionFacts)
   return {
     version: 2,
     header: formatProveHeader(header),
@@ -298,8 +298,8 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     kernel: d.kind === 'confirmed' ? null : kernelFieldsOf(o.rejectionFacts),
     timeline,
     codeFrame,
-    why: whyOf(view, guidance.why.map(s.text)),
-    fix: d.kind === 'confirmed' ? [] : [...(o.typeError?.next ?? []), ...guidance.fix.map(s.text)],
+    why: whyOf(view, factLinesOf(o.rejectionFacts).map(s.text)),
+    fix: d.kind === 'confirmed' ? [] : [...(o.typeError?.next ?? [])],
     cleanup: (o.cleanupWarnings ?? []).map(w => s.text(renderCleanupWarningLine(w))),
     // A type error's own headline / frame / next lines already are its preflight hint.
     hint: o.hint === undefined || o.typeError !== undefined ? [] : o.hint.split('\n').map(s.text),
@@ -307,9 +307,6 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     escalation: o.escalation ?? null,
     repeatCount: d.kind === 'confirmed' ? null : view.repeatCount,
     recipe: view.recipe,
-    docs: d.kind === 'confirmed' ? null : docsOf(view.errorCard),
-    card:
-      d.kind === 'confirmed' || view.errorCard.kind !== 'first_hit' ? null : view.errorCard.text,
     saved: `${MOUNTS.scratch.target}/exchanges/p${view.savedSeq}.{js,out,json}`,
     truncation: s.truncation(),
   }
@@ -353,8 +350,6 @@ export function renderProveRunPlainText(view: ProveTextView): string {
       ? [`truncated: ${doc.truncation.bytes} bytes past ${doc.truncation.ceiling}`]
       : []),
     ...(doc.recipe === null ? [] : [`recipe: ${doc.recipe}`]),
-    ...(doc.docs === null ? [] : [`docs: ${doc.docs}`]),
-    ...(doc.card === null ? [] : [doc.card.trimEnd()]),
     `saved: ${doc.saved}`,
   ].join('\n')
 }

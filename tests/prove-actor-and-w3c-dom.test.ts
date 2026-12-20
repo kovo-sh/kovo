@@ -24,10 +24,8 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { userSlotsOf } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
 import { BURST_ARM_CEILING } from '../src/server/verify/coding-prove/prove-burst.ts'
 import type { SandboxPersonaView } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import {
-  buildProveSandboxGlobals,
-  INERT_PROVE_SCRIPT_GLOBALS,
-} from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 import {
   ProveRoundClock,
   settleFromRealm,

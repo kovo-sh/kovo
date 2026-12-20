@@ -1,25 +1,17 @@
 /**
  * The run's `kovo.targetLogs` seam binding (`seam.v9TargetLogs`, a required seam member): the ONE live seam builder
- * (`buildV9LiveSeam`, behind prod, `--no-llm` and the in-process arena cell alike) binds `sessionTargetLogs`; an
- * in-process cell may inject its own (`InProcessExecutionSeamOptions.targetLogs`). A run with neither a lab target
- * nor a loopback primary origin is the typed `unavailable` (`no_lab_target`): every explore read answers
- * `available: false`, never raw text or an empty success.
+ * (`buildV9LiveSeam`, behind prod, `--no-llm` and the in-process arena cell alike) binds `sessionTargetLogs`, the shared
+ * LabRunner's sanitized reader; the in-process cell keeps that binding verbatim (no per-cell override).
+ * No readable target (neither a lab nor a loopback origin) is the typed `unavailable` (`no_lab_target`): every explore
+ * read answers `available: false` and the explore output renders no log hint, never raw text or an empty success.
  */
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { peekSharedLabRunner } from '../../lab-runner.ts'
-import { createTargetLogSanitizer } from '../../runtime/lab/log-sanitizer.ts'
+import { bindTargetLogReader } from '../../runtime/lab/target-log-discovery.ts'
 import {
-  cacheLabLogContext,
-  isLoopbackOrigin,
-  resolveLiveLabLogContext,
-  type LabLogScope,
-  type TargetLogSessionSecrets,
-} from '../../runtime/lab/target-log-discovery.ts'
-import {
-  createTargetLogReader,
-  engineExecutor,
+  isAttachableOrigin,
   labTargetLogEngine,
-  type TargetLogEngine,
+  type RunLogSecretSources,
   type TargetLogReaderPort,
 } from '../../runtime/lab/target-log-reader.ts'
 import type { ProveLogsPort } from '../../verify/coding-prove/prove-logs.ts'
@@ -33,13 +25,10 @@ declare module '../index.ts' {
   }
 }
 
-type TargetLogsSession = Pick<
-  LiveRunSession,
-  'graph' | 'run' | 'secrets' | 'personas' | 'primaryOrigin'
->
+type TargetLogsSession = Pick<LiveRunSession, 'graph' | 'run' | 'secrets' | 'personas' | 'primaryOrigin'>
 
 /** The session secrets every target log line is redacted of: persona / custody, broker and planted-canary values. */
-function sessionLogSecrets(session: TargetLogsSession): TargetLogSessionSecrets {
+function sessionLogSecrets(session: TargetLogsSession): RunLogSecretSources {
   const runId = session.run.id
   return {
     runSecrets: () => session.secrets,
@@ -53,41 +42,29 @@ function sessionLogSecrets(session: TargetLogsSession): TargetLogSessionSecrets 
 }
 
 /**
- * The sanitized reader of `scope`: the live lab context (`resolveLiveLabLogContext`) is resolved before every read and
- * its DB passwords + container env values join the session `secrets` in the reader's log-only sanitizer.
- */
-function liveLabTargetLogReader(
-  secrets: TargetLogSessionSecrets,
-  scope: LabLogScope,
-  engine: TargetLogEngine,
-): TargetLogReaderPort {
-  const exec = engineExecutor(engine)
-  const context = cacheLabLogContext(scope, signal => resolveLiveLabLogContext(exec, scope, signal))
-  const sanitizer = createTargetLogSanitizer({
-    ...secrets,
-    dbConnections: () => context.current().dbConnections,
-    containerEnvValues: () => context.current().containerEnvValues,
-  })
-  return createTargetLogReader({ sanitizer, scope: context.resolve, engine })
-}
-
-/**
- * The session's target log port: the lab the shared LabRunner booted (or adopted) for this run, else the compose
- * project publishing the run's LOOPBACK primary origin (a CLI-booted lab, a warm-farm arena target attached with no
- * LabRunner in the process); a public non-loopback origin is `no_lab_target` even when a LabRunner exists. The lab's
- * DB logins and container env are discovered live (`target-log-discovery.ts`) and redacted next to the session
- * secrets. The run graph scope disposes the reader on session teardown (DB query-log restore).
+ * The session's target log port: the shared LabRunner's reader of the lab it booted (or adopted) for this run, else of
+ * the one compose project publishing the run's loopback primary origin (a CLI-booted lab, an arena target). With no
+ * LabRunner in the process (a warm-farm arena target) the loopback origin is still attached, through the live env's
+ * engine as a default LabRunner's would be. Neither a lab nor a loopback origin is the typed `unavailable`
+ * (`no_lab_target`): never a bound port that can only refuse. The reader's log-only sanitizer redacts the session
+ * secrets plus the target's own container env values and DB login passwords (`target-log-discovery.ts`, fail closed).
+ * The run graph scope disposes it on session teardown (DB query-log restore).
  */
 export function sessionTargetLogs(session: TargetLogsSession): ProveLogsPort {
   const labRunner = peekSharedLabRunner()
+  const secrets = sessionLogSecrets(session)
   const origin = session.primaryOrigin
-  const scope: LabLogScope | null =
-    labRunner?.labLogScopeFor(session.run.id) ??
-    (isLoopbackOrigin(origin) ? { kind: 'attach', origin } : null)
-  if (scope === null) return { kind: 'unavailable', reason: 'no_lab_target' }
-  // No LabRunner in the process (warm-farm attach): the live env names the engine, as a default LabRunner's does.
-  const engine = labRunner?.targetLogEngine() ?? labTargetLogEngine(runtimeConfigEnv())
-  const reader = liveLabTargetLogReader(sessionLogSecrets(session), scope, engine)
+  const reader: TargetLogReaderPort | null =
+    labRunner !== undefined
+      ? labRunner.targetLogReaderFor(session.run.id, { secrets, attachOrigin: origin })
+      : isAttachableOrigin(origin)
+        ? bindTargetLogReader({
+            secrets,
+            target: { kind: 'attach', origin },
+            engine: labTargetLogEngine(runtimeConfigEnv()),
+          })
+        : null
+  if (reader === null) return { kind: 'unavailable', reason: 'no_lab_target' }
   session.graph.scope.defer('target-log-reader', () => reader.dispose())
   return { kind: 'bound', reader }
 }

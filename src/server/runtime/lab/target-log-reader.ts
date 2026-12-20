@@ -5,7 +5,11 @@
  *   - server: `docker logs --timestamps --tail <n> <ctr>` through a bounded tail-keep ring, host-side RFC 3339
  *     filtering (`sinceEpochMs` / cursor) and a case-insensitive literal `grep` matched on the SANITIZED line (so a
  *     grep can never probe a redacted value); a `none` log driver is the typed `log_driver_none`;
- *   - SQL: the run's live lab DB logins (`target-log-discovery.ts`) upgraded to admin (`resolveAdminDbConnection`) arm the engine's
+ *   - secrets: before any line leaves, the reader resolves the target's facts (`discoverTargetLogFacts`): its server
+ *     container, its compose project's DB logins (`labDbConnections`) and the env values of every lab / DB container
+ *     (`labContainerEnvValues`); its sanitizer registers them beside the run's own secrets. A fact the engine cannot
+ *     answer withholds every line (`read_error`), never a weaker redaction;
+ *   - SQL: those lab DB logins upgraded to admin (`resolveAdminDbConnection`) arm the engine's
  *     own statement log on the first SQL read and restore it on `dispose()`:
  *       Postgres `ALTER SYSTEM SET log_statement = 'all'` + `pg_reload_conf()` (two execs), read from the DB
  *       container's stderr; Kovo's own sessions run `PGAPPNAME=kovo` with `log_statement = 'none'`;
@@ -16,6 +20,8 @@
  * Fail closed: no sanitizer is `sanitizer_unavailable`, no resolvable target `no_lab_target`, a timed-out engine call
  * `read_timeout`, any other engine failure `read_error`; a caller abort propagates.
  */
+import ipaddr from 'ipaddr.js'
+import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type {
   LogSanitizerPort,
   TargetLogCursor,
@@ -35,11 +41,16 @@ import {
 import { runEngineArgvTail, type EngineArgvTail } from './container-engine-runner.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { resolveAdminDbConnection } from './lab-db-anchor.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
+import { composeProjectLabels, labDbConnections } from './lab-db-plant-startup.ts'
 import {
   createLogLineStream,
+  createTargetLogSanitizer,
+  labContainerEnvValues,
   serverLineSanitize,
   sqlLineSanitize,
   type LogLineSanitize,
+  type TargetLogSecretSources,
 } from './log-sanitizer.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
@@ -55,47 +66,59 @@ export function labTargetLogEngine(env: NodeJS.ProcessEnv): TargetLogEngine {
   return { run: (argv, signal, maxBytes) => runEngineArgvTail(argv, signal, 'lab', env, maxBytes) }
 }
 
-/** `engine` as a `DbPlantExecutor` (stdout text); an output past the spill bound fails closed, never cut silently. */
-export function engineExecutor(engine: TargetLogEngine): DbPlantExecutor {
-  return {
-    run: async (argv, signal) => {
-      const out = await engine.run(argv, signal, TARGET_LOG_SPILL_MAX_BYTES)
-      if (out.truncated) throw new Error(`engine output past ${TARGET_LOG_SPILL_MAX_BYTES} bytes`)
-      return out.bytes.toString('utf8')
-    },
-  }
+/**
+ * `lab`: a target this runner booted (its server and every lab container). `attach`: a running compose project resolved
+ * from the target's loopback origin.
+ */
+export type TargetLogTarget =
+  | {
+      readonly kind: 'lab'
+      readonly serverContainer: string
+      readonly containers: readonly string[]
+    }
+  | { readonly kind: 'attach'; readonly origin: string }
+
+/** The run's own secret sources; the target's own (container env values, DB logins) are discovered by the reader. */
+export type RunLogSecretSources = Pick<
+  TargetLogSecretSources,
+  'runSecrets' | 'brokerSecrets' | 'canaryValues'
+>
+
+/** What a run hands the reader; `secrets` undefined fails every read closed (`sanitizer_unavailable`). */
+export interface TargetLogReaderOptions {
+  readonly secrets: RunLogSecretSources | undefined
+  /** The run's target origin, attached (a running compose project) when no lab runner booted it. */
+  readonly attachOrigin: string
 }
 
-/**
- * The live target of one read (`target-log-discovery.ts`): the server container and the lab DB logins discovered
- * now, or `unresolved` (the typed `no_lab_target`, never guessed).
- */
-export type TargetLogScope =
-  | {
-      readonly kind: 'resolved'
-      readonly serverContainer: string
-      readonly dbConnections: readonly DbConnection[]
-    }
-  | { readonly kind: 'unresolved'; readonly detail: string }
+/** What one target's logs are read from, and what its lines must never carry; resolved before any line leaves. */
+export interface TargetLogFacts {
+  readonly serverContainer: string
+  /** The target's lab DB logins (`labDbConnections`): their passwords are secrets and their engines the SQL log. */
+  readonly dbConnections: readonly DbConnection[]
+  /** Env values of the server, lab and DB containers (`labContainerEnvValues`). */
+  readonly containerEnvValues: readonly string[]
+}
 
-/** What a run hands the reader; `sanitizer` undefined fails every read closed (`sanitizer_unavailable`). */
 export interface TargetLogReaderInput {
-  readonly sanitizer: LogSanitizerPort | undefined
-  /** Resolved before every read, BEFORE any line is sanitized (the sanitizer's lab secrets come from it too). */
-  readonly scope: (signal: AbortSignal) => Promise<TargetLogScope>
+  readonly secrets: RunLogSecretSources | undefined
+  /** Resolves the target's facts once per reader (live: `discoverTargetLogFacts`); a throw withholds every line. */
+  readonly facts: (exec: DbPlantExecutor, signal: AbortSignal) => Promise<TargetLogFacts>
   readonly engine: TargetLogEngine
 }
 
-type Channel = 'server' | 'sql'
+/** A log channel: the server's stdout / stderr or the DB engine's statement log. */
+export type TargetLogChannel = 'server' | 'sql'
+type Channel = TargetLogChannel
 
 /** One sanitized line and its stamp (ns since epoch; an unstamped line inherits its predecessor's). */
-interface TimedLine {
+export interface TimedLine {
   readonly channel: Channel
   readonly ns: bigint
   readonly text: string
 }
 
-type SqlStatus =
+export type SqlStatus =
   | {
       readonly status: 'live' | 'armed_now'
       readonly lines: readonly TimedLine[]
@@ -116,7 +139,7 @@ class TargetLogUnavailable extends Error {
 
 // ------------------------------------------------------------------------------------------------ cursor + time
 
-interface CursorState {
+export interface CursorState {
   readonly server: bigint | null
   readonly sql: bigint | null
 }
@@ -129,7 +152,7 @@ function encodeCursor(c: CursorState): TargetLogCursor {
 const NO_CURSOR: CursorState = { server: null, sql: null }
 
 /** A cursor this module minted; anything else is a `read_error` (never a silent full re-read). */
-function decodeCursor(cursor: TargetLogCursor | undefined): CursorState {
+export function decodeCursor(cursor: TargetLogCursor | undefined): CursorState {
   if (cursor === undefined) return NO_CURSOR
   const raw = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown
   const field = (v: unknown): bigint | null => {
@@ -200,7 +223,7 @@ function spillOf(lines: readonly string[]): { readonly text: string; readonly cu
   return { text: kept.reverse().join('\n'), cut: false }
 }
 
-interface AssembleInput {
+export interface AssembleInput {
   readonly source: TargetLogSource
   readonly query: TargetLogQuery
   readonly cursor: CursorState
@@ -210,7 +233,7 @@ interface AssembleInput {
 }
 
 /** Since / cursor / grep filtering, time-ordered merge, inline window and spill: shared by every reader. */
-function assemble(input: AssembleInput): TargetLogReadResult {
+export function assemble(input: AssembleInput): TargetLogReadResult {
   const { query, cursor } = input
   const since =
     query.sinceEpochMs === undefined ? null : BigInt(Math.floor(query.sinceEpochMs)) * NS_PER_MS
@@ -257,12 +280,134 @@ function assemble(input: AssembleInput): TargetLogReadResult {
   }
 }
 
-// ------------------------------------------------------------------------------------------------ SQL query logs
+// ------------------------------------------------------------------------------------------------ attach resolver
+
+/** A published-port `HostIp` the host's loopback reaches: unset, the unspecified address, or a loopback address. */
+function bindReachesLoopback(hostIp: string): boolean {
+  if (hostIp === '' || isLoopbackLiteral(hostIp)) return true
+  return ipaddr.isValid(hostIp) && ipaddr.process(hostIp).range() === 'unspecified'
+}
+
+export type AttachResolution =
+  | { readonly kind: 'resolved'; readonly server: string; readonly project: string | null }
+  | { readonly kind: 'unresolved'; readonly detail: string }
 
 const run = (exec: DbPlantExecutor, argv: string[], signal: AbortSignal): Promise<string> => {
   assertSandboxRuleArgv(argv, 'lab')
   return exec.run(argv, signal)
 }
+
+/**
+ * The ONE running container publishing a loopback `origin`'s port, and its compose project (`com.docker.compose.project`
+ * or podman's `io.podman.compose.project`). Podman-safe: lists every running container and matches the published
+ * port bindings host-side (`inspect`), never through an engine `ps --filter publish=` that a compat API may ignore.
+ * No holder, several holders, or a holder in several projects is `unresolved` (fail closed, never guessed).
+ */
+export async function resolveAttachContainersByOrigin(
+  exec: DbPlantExecutor,
+  origin: string,
+  signal: AbortSignal,
+): Promise<AttachResolution> {
+  const url = URL.parse(origin)
+  if (url === null) return { kind: 'unresolved', detail: 'origin is not a URL' }
+  if (!isLoopbackLiteral(url.hostname))
+    return { kind: 'unresolved', detail: 'origin host is not loopback' }
+  const port = url.port || (url.protocol === 'https:' ? '443' : '80')
+  const ids = (await run(exec, ['ps', '-q', '--no-trunc'], signal))
+    .split('\n')
+    .map(id => id.trim())
+    .filter(id => id.length > 0)
+  if (ids.length === 0) return { kind: 'unresolved', detail: 'no running container' }
+  const format = '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}}]'
+  const holders: { readonly id: string; readonly labels: Record<string, unknown> }[] = []
+  for (const line of (await run(exec, ['inspect', '--format', format, ...ids], signal)).split(
+    '\n',
+  )) {
+    if (line.trim().length === 0) continue
+    const [id, ports, labels] = JSON.parse(line) as [unknown, unknown, unknown]
+    if (typeof id !== 'string')
+      throw new Error('container engine: an inspected container has no Id')
+    const bindings = Object.values((ports ?? {}) as Record<string, unknown>).flatMap(b =>
+      Array.isArray(b) ? (b as { HostIp?: unknown; HostPort?: unknown }[]) : [],
+    )
+    if (bindings.some(b => b.HostPort === port && bindReachesLoopback(String(b.HostIp ?? ''))))
+      holders.push({ id, labels: (labels ?? {}) as Record<string, unknown> })
+  }
+  if (holders.length !== 1)
+    return {
+      kind: 'unresolved',
+      detail: `${holders.length} running containers publish port ${port}`,
+    }
+  const holder = holders[0]!
+  const projects = new Set(
+    composeProjectLabels('podman')
+      .map(label => holder.labels[label])
+      .filter((v): v is string => typeof v === 'string' && v.length > 0),
+  )
+  if (projects.size > 1)
+    return { kind: 'unresolved', detail: 'the port holder names several compose projects' }
+  return { kind: 'resolved', server: holder.id, project: [...projects][0] ?? null }
+}
+
+/** Whether `origin` can name an attached target at all: a URL whose host is a loopback literal (else never resolvable). */
+export function isAttachableOrigin(origin: string): boolean {
+  const url = URL.parse(origin)
+  return url !== null && isLoopbackLiteral(url.hostname)
+}
+
+/**
+ * The live facts of `target`: its server container, its compose project's DB logins (`labDbConnections`; a lab this
+ * runner booted is no compose project and has none) and the env values of every lab / DB container. Fail closed: an
+ * unresolvable attach origin is `no_lab_target`; a skipped DB discovery or an unreadable env throws (the reader
+ * withholds every line rather than redact with fewer needles).
+ */
+export async function discoverTargetLogFacts(
+  exec: DbPlantExecutor,
+  target: TargetLogTarget,
+  signal: AbortSignal,
+): Promise<TargetLogFacts> {
+  let server: string
+  let project: string | null
+  let containers: readonly string[]
+  switch (target.kind) {
+    case 'lab':
+      server = target.serverContainer
+      project = null
+      containers = target.containers
+      break
+    case 'attach': {
+      const resolved = await resolveAttachContainersByOrigin(exec, target.origin, signal)
+      if (resolved.kind === 'unresolved') throw new TargetLogUnavailable('no_lab_target')
+      server = resolved.server
+      project = resolved.project
+      containers = []
+      break
+    }
+    default:
+      return assertNever(target)
+  }
+  let dbConnections: readonly DbConnection[] = []
+  if (project !== null) {
+    // `podman` names both compose project labels (the attach resolver reads the same pair).
+    const scope = { kind: 'compose_project', project, runtime: 'podman' } as const
+    const found = await labDbConnections(exec, scope, signal)
+    if (found.kind === 'skipped')
+      throw new Error(`target log reader: lab DB discovery skipped (${found.reason})`)
+    dbConnections = found.conns
+  }
+  const docker: DockerRunner = (args, s) => run(exec, args, s ?? signal)
+  const envOf = new Set([server, ...containers, ...dbConnections.map(c => c.container)])
+  const containerEnvValues: string[] = []
+  for (const container of envOf)
+    containerEnvValues.push(...(await labContainerEnvValues(docker, container, signal)))
+  return { serverContainer: server, dbConnections, containerEnvValues }
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled target log target ${JSON.stringify(value)}`)
+}
+
+// ------------------------------------------------------------------------------------------------ SQL query logs
 
 type ServerConn = Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }>
 
@@ -331,11 +476,38 @@ function isLogOutputValue(value: string): boolean {
  * surface as one `AggregateError`).
  */
 export function createTargetLogReader(input: TargetLogReaderInput): TargetLogReaderPort {
-  const { engine, sanitizer } = input
+  const { engine, secrets } = input
   const armed = new Map<string, ArmedSqlLog>()
   /** DB containers whose arm statement failed: their SQL channel stays unavailable (a restore may still be owed). */
   const failedArms = new Set<string>()
-  const exec = engineExecutor(engine)
+  const exec: DbPlantExecutor = {
+    run: async (argv, signal) => {
+      const out = await engine.run(argv, signal, TARGET_LOG_SPILL_MAX_BYTES)
+      if (out.truncated) throw new Error(`engine output past ${TARGET_LOG_SPILL_MAX_BYTES} bytes`)
+      return out.bytes.toString('utf8')
+    },
+  }
+  /** The resolved facts and the sanitizer over them plus the run's secrets; a failed resolution is retried. */
+  let resolved: Promise<{ facts: TargetLogFacts; sanitizer: LogSanitizerPort }> | null = null
+  const resolve = async (
+    runSources: RunLogSecretSources,
+    signal: AbortSignal,
+  ): Promise<{ facts: TargetLogFacts; sanitizer: LogSanitizerPort }> => {
+    resolved ??= input.facts(exec, signal).then(facts => ({
+      facts,
+      sanitizer: createTargetLogSanitizer({
+        ...runSources,
+        dbConnections: () => facts.dbConnections,
+        containerEnvValues: () => facts.containerEnvValues,
+      }),
+    }))
+    try {
+      return await resolved
+    } catch (err) {
+      resolved = null
+      throw err
+    }
+  }
 
   /** `logs --timestamps --tail <n>` of `container`, sanitized per line through `sanitize`. */
   const containerLines = async (
@@ -418,6 +590,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
 
   const readMysql = async (
     log: Extract<ArmedSqlLog, { kind: 'mysql' }>,
+    sanitizer: LogSanitizerPort,
     tail: number,
     signal: AbortSignal,
   ): Promise<{ readonly lines: TimedLine[]; readonly truncated: boolean }> => {
@@ -447,7 +620,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       return {
         channel: 'sql' as const,
         ns,
-        text: `${at} ${sanitizer!.sanitizeSqlStatement(statement)}`,
+        text: `${at} ${sanitizer.sanitizeSqlStatement(statement)}`,
       }
     })
     return { lines, truncated: out.truncated || whole.length > rows }
@@ -455,6 +628,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
 
   const readSql = async (
     conns: readonly DbConnection[],
+    sanitizer: LogSanitizerPort,
     tail: number,
     signal: AbortSignal,
   ): Promise<SqlStatus> => {
@@ -490,8 +664,8 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       const log = armed.get(conn.container)!
       const read =
         log.kind === 'postgres'
-          ? await containerLines(conn.container, tail, 'sql', sqlLineSanitize(sanitizer!), signal)
-          : await readMysql(log, tail, signal)
+          ? await containerLines(conn.container, tail, 'sql', sqlLineSanitize(sanitizer), signal)
+          : await readMysql(log, sanitizer, tail, signal)
       lines.push(...read.lines.filter(l => l.ns >= log.armedAtNs))
       truncated ||= read.truncated
     }
@@ -503,20 +677,18 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     signal?: AbortSignal,
   ): Promise<TargetLogReadResult> => {
     const source = query.source ?? 'server'
-    if (sanitizer === undefined)
-      return { available: false, source, reason: 'sanitizer_unavailable' }
+    if (secrets === undefined) return { available: false, source, reason: 'sanitizer_unavailable' }
     const timeout = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
     const sig = signal ? AbortSignal.any([signal, timeout]) : timeout
     try {
       const cursor = decodeCursor(query.cursor)
       const tail = positiveTail(query.tail)
-      const scope = await input.scope(sig)
-      if (scope.kind === 'unresolved') throw new TargetLogUnavailable('no_lab_target')
+      const { facts, sanitizer } = await resolve(secrets, sig)
       const lines: TimedLine[] = []
       let truncated = false
       if (source !== 'sql') {
         const server = await containerLines(
-          scope.serverContainer,
+          facts.serverContainer,
           tail,
           'server',
           serverLineSanitize(sanitizer),
@@ -527,7 +699,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       }
       let sql: SqlStatus | null = null
       if (source !== 'server') {
-        sql = await readSql(scope.dbConnections, tail, sig)
+        sql = await readSql(facts.dbConnections, sanitizer, tail, sig)
         if (sql.status === 'unavailable' && source === 'sql')
           return { available: false, source, reason: 'sql_log_unavailable' }
         if (sql.status !== 'unavailable') {

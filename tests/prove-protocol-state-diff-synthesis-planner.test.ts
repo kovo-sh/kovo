@@ -9,7 +9,6 @@ import { join, relative, sep } from 'node:path'
 import { describe, test } from 'node:test'
 import ts from 'typescript-v6'
 import { hostAnonControlGateOf } from '../src/server/verify/coding-prove/auto-armer/plan.ts'
-import { autoArmerPreflightLines } from '../src/server/verify/coding-prove/auto-armer/preflight.ts'
 import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
 import { planNegControls } from '../src/server/verify/coding-prove/prove-neg-control-planner.ts'
 import { oracleModeContractsOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -79,7 +78,7 @@ describe('protocol_state kovo.diff host legs: one planner path', () => {
     }
   })
 
-  test('the dry-run gate line advertises the same host roles the checklist and planner arm', () => {
+  test('the anon-control gate advertises the same host roles the mode contract declares and the planner arms', () => {
     for (const [oracle, mode] of DIFF_CALLS) {
       const contracts = oracleModeContractsOf(oracle, mode).filter(m => m.requiresAnonControl)
       const roles = [...new Set(contracts.flatMap(m => m.hostRoles))]
@@ -87,9 +86,6 @@ describe('protocol_state kovo.diff host legs: one planner path', () => {
       const gate = hostAnonControlGateOf({ oracle, mode })
       assert.equal(gate.kind, 'host_role_legs', `${oracle} ${mode ?? ''}`)
       if (gate.kind === 'host_role_legs') assert.deepEqual(gate.roles, roles)
-      const [line] = autoArmerPreflightLines({ oracle, mode }, () => {})
-      assert.doesNotMatch(line!, /no host anonymous control/, `${oracle} ${mode ?? ''}`)
-      assert.match(line!, new RegExp(`host role legs \\[${roles.join(', ')}\\] armed`))
       // The same-operation anon replay stays unarmed: the role legs are the only anonymous sends.
       const replay = planNegControls({
         family: 'anon_replay',

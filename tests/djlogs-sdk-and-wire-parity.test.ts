@@ -1,11 +1,11 @@
 /**
  * DJ-LOGS S2: `kovo.targetLogs(opts?)` end to end over a real 127.0.0.1 target whose handlers append their own server
- * and SQL lines to a hermetic container engine (`appLogs`: `docker logs` of its `web` / Postgres `db` containers), read
- * through the real target log reader (`createTargetLogReader`), prove host, sandbox and log-only sanitizer:
+ * and SQL lines to a zero-Docker loopback log ring (`tests/helpers/loopback-log-ring.ts`, the production reader's
+ * windowing over an in-process target), read through the real prove host, sandbox and log-only sanitizer:
  *   (a) an opaque 0-byte 422 / bare 500 surfaces the redacted server error via `since: res`, and the explore output
  *       carries the opaque-failure hint exactly once (never on a clean round or an unbound port);
- *   (b) `source: 'sql'` (armed by a first read, as a live Postgres statement log is) shows the vulnerable unscoped
- *       `WHERE id = ?` beside its clean twin's `WHERE id = ? AND office_id = ?`, every literal and canary redacted;
+ *   (b) `source: 'sql'` shows the vulnerable unscoped `WHERE id = ?` beside its clean twin's
+ *       `WHERE id = ? AND office_id = ?`, with every literal and the principal_b canary redacted;
  *   (c) a `--prove` round answers `{ available: false, reason: 'proof_round' }` and never touches the reader;
  *   (d) a read past the inline window spills every redacted line to `/kovo-scratch/logs/r<N>-<k>.log`.
  * Negative controls: a foreign cursor fails closed (`read_error`), an unknown option is `sandbox_api_misuse`, an
@@ -21,18 +21,14 @@ import { after, before, describe, test } from 'node:test'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { TargetLogReaderPort } from '../src/server/core/ports/kovo-scan-runtime-logs.ts'
 import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
-import {
-  seamLogsPort,
-  sessionTargetLogs,
-} from '../src/server/engine/coding-swarm/seam-logs-port.ts'
+import { seamLogsPort, sessionTargetLogs } from '../src/server/engine/coding-swarm/seam-logs-port.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { getSharedLabRunner, peekSharedLabRunner } from '../src/server/lab-runner.ts'
 import { createTargetLogSanitizer } from '../src/server/runtime/lab/log-sanitizer.ts'
-import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { createTargetLogReader } from '../src/server/runtime/lab/target-log-reader.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ProveLogsPort } from '../src/server/verify/coding-prove/prove-logs.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
+import { createLoopbackLogRing, type LoopbackLogRing } from './helpers/loopback-log-ring.ts'
 import {
   attestedPersonas,
   proveHostTestPorts,
@@ -59,58 +55,10 @@ const sanitizer = () =>
     containerEnvValues: () => [],
   })
 
-/** The stamp-less text of a reader line (`<RFC 3339> <text>`). */
-const textOf = (line: string): string => line.slice(line.indexOf(' ') + 1)
-
-/**
- * A hermetic container engine over an app's own log lines: `docker logs --tail <n>` of `web` (server) / `db` (a
- * Postgres statement log, whose arm execs answer `logging_collector = off`), every argv admitted by SANDBOX-RULE.
- */
-function appLogs() {
-  const lines = { server: [] as string[], sql: [] as string[] }
-  const log = (channel: 'server' | 'sql', line: string, atMs = Date.now()): void =>
-    void lines[channel].push(`${new Date(atMs).toISOString()} ${line}`)
-  const reader = createTargetLogReader({
-    sanitizer: sanitizer(),
-    scope: async () => ({
-      kind: 'resolved',
-      serverContainer: 'web',
-      dbConnections: [
-        {
-          engine: 'postgres',
-          container: 'db',
-          user: 'app',
-          database: 'app',
-          auth: { kind: 'container_local' },
-        },
-      ],
-    }),
-    engine: {
-      run: async argv => {
-        assertSandboxRuleArgv(argv, 'lab')
-        const out = (text: string) => {
-          const bytes = Buffer.from(text, 'utf8')
-          return { bytes, truncated: false, totalBytes: bytes.length }
-        }
-        if (argv[0] === 'inspect') return out('json-file\n')
-        if (argv[0] === 'logs') {
-          const tail = Number(argv[argv.indexOf('--tail') + 1])
-          const all = argv.at(-1) === 'db' ? lines.sql : lines.server
-          return out(`${all.slice(Math.max(0, all.length - tail)).join('\n')}\n`)
-        }
-        return out(argv.includes('--command=SHOW logging_collector') ? 'off\n' : '')
-      },
-    },
-  })
-  return { log, reader }
-}
-
-type AppLogs = ReturnType<typeof appLogs>
-
-/** A loopback target app (app-a) that writes its own server / SQL log lines into `logs` as it serves. */
-function startTarget(logs: AppLogs, variant: Variant): Promise<Server> {
+/** A loopback target app (app-a) that writes its own server / SQL log lines into `ring` as it serves. */
+function startTarget(ring: LoopbackLogRing, variant: Variant): Promise<Server> {
   const server = createServer((req, res) => {
-    const log = (channel: 'server' | 'sql', line: string) => logs.log(channel, line)
+    const log = (channel: 'server' | 'sql', line: string) => ring.append(channel, line, Date.now())
     const path = new URL(req.url ?? '/', 'http://x').pathname
     req.resume()
     req.on('end', () => {
@@ -237,20 +185,17 @@ interface LogRead {
 
 describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-shot hint', () => {
   let server: Server
-  let logs: AppLogs
+  let ring: LoopbackLogRing
   before(async () => {
-    logs = appLogs()
-    server = await startTarget(logs, 'vulnerable')
+    ring = createLoopbackLogRing(sanitizer())
+    server = await startTarget(ring, 'vulnerable')
   })
   after(() => stopTarget(server))
 
   test('the 0-byte 422 and the bare 500 read their own redacted server lines; the hint renders once', async () => {
-    logs.log('server', '[server] stale line from before the round', Date.now() - 60_000)
+    ring.append('server', '[server] stale line from before the round', Date.now() - 60_000)
     const dir = scratch()
-    const out = await hostFor(originOf(server), {
-      kind: 'bound',
-      reader: logs.reader,
-    }).runExploreScript({
+    const out = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript({
       script: `
         const share = await kovo.http('alice', 'POST /api/v2/notes/${NOTE_ID}/share', { json: { recipients: 'b@example.test' } })
         const shareLog = await kovo.targetLogs({ since: share })
@@ -270,7 +215,7 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
       !shareText.includes('stale line'),
       'a line from before the send is outside its window',
     )
-    assert.deepEqual(doc.pdfLog.lines?.map(textOf), [
+    assert.deepEqual(doc.pdfLog.lines, [
       "[server] TypeError: Cannot read properties of undefined (reading 'lineItems')",
     ])
     const raw = JSON.stringify(out)
@@ -289,13 +234,12 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
 
   test('negative controls: a clean round and an unbound port carry no hint', async () => {
     const dir = scratch()
-    const clean = await hostFor(originOf(server), {
-      kind: 'bound',
-      reader: logs.reader,
-    }).runExploreScript({
-      script: `await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')`,
-      archive: archiveOf(dir, 'r4'),
-    })
+    const clean = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript(
+      {
+        script: `await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')`,
+        archive: archiveOf(dir, 'r4'),
+      },
+    )
     assert.equal(clean.ok, true, JSON.stringify(clean.error))
     assert.equal(countOf(rendered('r4', clean, dir), 'hint:'), 0)
 
@@ -315,10 +259,7 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
   })
 
   test('fail closed: a foreign cursor is read_error, an unknown option is sandbox_api_misuse', async () => {
-    const out = await hostFor(originOf(server), {
-      kind: 'bound',
-      reader: logs.reader,
-    }).runExploreScript({
+    const out = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript({
       script: `
         const foreign = await kovo.targetLogs({ since: 'not-a-cursor-this-reader-minted' })
         let misuse = null
@@ -335,22 +276,20 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
 
 describe('(b) source: sql shows the unscoped query beside its clean twin, literals and canaries redacted', () => {
   const sqlOf = async (variant: Variant): Promise<readonly string[]> => {
-    const logs = appLogs()
-    const server = await startTarget(logs, variant)
+    const ring = createLoopbackLogRing(sanitizer())
+    const server = await startTarget(ring, variant)
     try {
-      const out = await hostFor(originOf(server), {
-        kind: 'bound',
-        reader: logs.reader,
-      }).runExploreScript({
-        script: `
-          await kovo.targetLogs({ source: 'sql' })
+      const out = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript(
+        {
+          script: `
           await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')
           console.log(JSON.stringify(await kovo.targetLogs({ source: 'sql' })))
         `,
-      })
+        },
+      )
       const read = printed<LogRead>(out)
       assert.equal(read.available, true, JSON.stringify(read))
-      return read.lines!.map(textOf)
+      return read.lines!
     } finally {
       stopTarget(server)
     }
@@ -374,10 +313,10 @@ describe('(b) source: sql shows the unscoped query beside its clean twin, litera
 
 describe('(c) a --prove round never reads target logs', () => {
   test('kovo.targetLogs answers proof_round and the reader is never called', async () => {
-    const logs = appLogs()
-    const server = await startTarget(logs, 'vulnerable')
+    const ring = createLoopbackLogRing(sanitizer())
+    const server = await startTarget(ring, 'vulnerable')
     try {
-      const reader = countingReader(logs.reader)
+      const reader = countingReader(ring)
       const out = await hostFor(originOf(server), { kind: 'bound', reader }).runProofScript({
         oracle: 'tenancy_canary',
         script: `
@@ -401,14 +340,14 @@ describe('(c) a --prove round never reads target logs', () => {
 
 describe('(d) an oversized read spills every redacted line to /kovo-scratch/logs/', () => {
   test('the inline tail is bounded and r<N>-<k>.log holds the full redacted read', async () => {
-    const logs = appLogs()
-    const server = await startTarget(logs, 'vulnerable')
+    const ring = createLoopbackLogRing(sanitizer())
+    const server = await startTarget(ring, 'vulnerable')
     const counters: string[] = []
     try {
       const dir = scratch()
       const out = await hostFor(
         originOf(server),
-        { kind: 'bound', reader: logs.reader },
+        { kind: 'bound', reader: ring },
         counters,
       ).runExploreScript({
         script: `
@@ -446,7 +385,8 @@ describe('(d) an oversized read spills every redacted line to /kovo-scratch/logs
 
 test('seamLogsPort: the required seam binding passes through counted by kind; a cast seam without it fails closed', () => {
   const bumps: string[] = []
-  const bound: ProveLogsPort = { kind: 'bound', reader: appLogs().reader }
+  const ring = createLoopbackLogRing(sanitizer())
+  const bound: ProveLogsPort = { kind: 'bound', reader: ring }
   assert.equal(
     seamLogsPort({ v9TargetLogs: bound }, n => void bumps.push(n)),
     bound,
@@ -542,6 +482,7 @@ if (a[0] === 'inspect') {
   const fmt = a[a.indexOf('--format') + 1]
   const ids = a.slice(a.indexOf('--format') + 2)
   if (fmt.includes('LogConfig')) out('json-file\\n')
+  if (fmt === '{{json .Config.Env}}') out(JSON.stringify(ctr(ids[0]).env) + '\\n')
   if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
     out(ids.map(id => JSON.stringify([id, ctr(id).ports, { 'com.docker.compose.project': sc.project }])).join('\\n') + '\\n')
   if (fmt.startsWith('[{{json .Name}}')) out(JSON.stringify(['/' + ids[0], ctr(ids[0]).env, '/', [], null]) + '\\n')
@@ -657,10 +598,8 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
 
   test('LabRunner mode: the CLI boot lab adopted by the scan run is read directly (its own server container)', async t => {
     const runner = getSharedLabRunner()
-    const state = {
-      handle: { containerName: 'web-1-lab' },
-      containerIds: ['web-1-lab', 'db-pg', 'db-my'],
-    }
+    const containerNames = ['web-1-lab', 'db-pg', 'db-my']
+    const state = { handle: { containerName: 'web-1-lab', containerNames }, containerIds: containerNames }
     t.mock.method(runner.supervisor, 'getActiveRun', (id: string) =>
       id === 'boot-1' ? state : undefined,
     )

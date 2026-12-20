@@ -1,9 +1,9 @@
 /**
  * Rung-1 guard for the kernel v8 family contracts of `ORACLE_SPEC_REGISTRY`: `dual_tenant_abac`,
  * `temporal_revocation`, `cryptographic_scope_replay` and `parser_cache_differential` carry explicit role-field
- * contracts whose synonyms the kernel actually reads, the host `--dry-run` checklist rejects a script missing
- * the v8 control / probe role fields and passes a complete one, a family without registry rows is never ready (fail
- * closed), and the control-legitimacy hint names the registry role fields.
+ * contracts whose synonyms the kernel actually reads, the host `--dry-run` lists each family's registry mode contracts
+ * verbatim (never a script scan), a family without registry rows is never ready (fail closed), and the
+ * control-legitimacy hint names the registry role fields.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -85,27 +85,21 @@ describe('v8 family registry contracts', () => {
   })
 })
 
-describe('--dry-run checklist on v8 families', () => {
-  it('rejects a generic control/probe script that binds no v8 role field', async () => {
+describe('--dry-run registry contract on v8 families', () => {
+  it('lists every registry mode contract of the family verbatim, whatever the script binds', async () => {
     for (const family of FAMILIES) {
       const out = await dryRunContract({
         oracle: family,
         script: `${get('control')}\n${get('probe')}`,
       })
-      assert.equal(out.ready, false, `${family} not ready`)
-      assert.ok(out.expectedRoles, `${family} expectedRoles`)
-      assert.equal(out.expectedRoles.settlement, 'v8_family')
-      assert.ok(out.expectedRoles.missing.length > 0, `${family} names missing roles`)
+      assert.equal(out.ready, true, `${family}: ${out.lines.join(' | ')}`)
+      assert.equal(out.expectedRoles, null, 'a dry run never scans the script for roles')
+      for (const m of specOf(family).modes)
+        assert.ok(
+          out.lines.some(l => l.startsWith(`mode ${m.mode} (`)),
+          `${family}/${m.mode}: ${out.lines.join(' | ')}`,
+        )
     }
-  })
-
-  it('rejects a v8 script missing only its denied control role field', async () => {
-    const out = await dryRunContract({
-      oracle: 'temporal_revocation',
-      script: [get('revocationEvent'), get('secondarySuccess')].join('\n'),
-    })
-    assert.equal(out.ready, false)
-    assert.deepEqual(out.expectedRoles?.missing, ['primaryDeniedCheck'])
   })
 
   it('passes every registry example script and a kernel-synonym-tagged script', async () => {

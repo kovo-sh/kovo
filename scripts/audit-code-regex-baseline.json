@@ -12,7 +12,6 @@
     "src/server/discovery/audit/guard-body-liveness.ts": 3,
     "src/server/discovery/audit/openapi-yaml-reader.ts": 5,
     "src/server/discovery/audit/orm-adapters/php-laravel-eloquent.ts": 32,
-    "src/server/discovery/audit/orm-adapters/polyglot-ruby-go-java.ts": 38,
     "src/server/discovery/audit/orm-adapters/python-django-sqla.ts": 19,
     "src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts": 21,
     "src/server/discovery/audit/policy-builder-guards.ts": 12,

@@ -29,7 +29,6 @@ import { TerminalOracleRegistry } from '../src/server/terminal-oracle-registry.t
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { proofContractChecklist } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 
@@ -521,43 +520,7 @@ describe('v8 revoked_credential_reuse: PRG revocation acknowledgement', () => {
   })
 })
 
-describe('settlement + --dry-run reject unknown revocation kinds fail closed', () => {
-  const dryRun = (script: string, args?: Record<string, unknown>) =>
-    proofContractChecklist(
-      {
-        oracle: 'temporal_revocation',
-        mode: 'same_surface_reuse',
-        script,
-        ...(args ? { args } : {}),
-      },
-      () => {},
-    )
-  const roles = [
-    'baselineAuthRead',
-    'effectBefore',
-    'revocationEvent',
-    'effectAfter',
-    'anonControl',
-    'postRevokeReplay',
-  ]
-  const body = roles
-    .map(r => `kovo.bind({ ${r}: await kovo.http(a.id, '/fixture-a/x') })`)
-    .join('\n')
-
-  it('--dry-run: an unknown literal or --args kind is a contract gap; known kinds stay ready', () => {
-    const literal = dryRun(`kovo.bind({ params: { revocationKind: 'role_downgrade' } })\n${body}`)
-    assert.equal(literal.ready, false)
-    assert.match(literal.lines.join('\n'), /unknown_revocation_kind/)
-    const viaArgs = dryRun(body, { revocationKind: 'session_expire' })
-    assert.equal(viaArgs.ready, false)
-    assert.match(viaArgs.lines.join('\n'), /unknown_revocation_kind/)
-    for (const kind of ['logout', 'account_disable', 'grant_revoke', 'share_revoke']) {
-      const ok = dryRun(`kovo.bind({ params: { revocationKind: '${kind}' } })\n${body}`)
-      assert.doesNotMatch(ok.lines.join('\n'), /unknown_revocation_kind/, kind)
-      assert.equal(ok.ready, true, `${kind}: ${ok.lines.join(' | ')}`)
-    }
-  })
-
+describe('settlement rejects unknown revocation kinds fail closed', () => {
   /** One recorded settlement round: [role, persona|null, method, path, status, body, cookie]. */
   type ArmRow = readonly [string, string | null, string, string, number, string, string | null]
   function settle(rows: readonly ArmRow[], revocationKind: string) {

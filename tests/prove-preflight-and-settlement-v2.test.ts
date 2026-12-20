@@ -1,9 +1,9 @@
 /**
  * Rung-1 (<5s, $0) agent-devex v2 preflight + settlement contracts through the real `createSeamScanRuntime` ->
  * `CodingProveHost` -> untouched confirmation kernel, against one 127.0.0.1 app with a vulnerable and a clean twin:
- *   - semantic preflight: `kovo.args` writes reject with 0 sends; dynamic scripts (computed `kovo.bind` slots, kept
- *     promises) and bare unawaited `kovo.*` requests (drained) always pass;
- *   - `runProofScript(input, { dryRun: true })`: preflight + registry contract checklist, 0 sends;
+ *   - preflight: only a V8 compile error rejects with 0 sends; `kovo.args` writes (a runtime fact), dynamic scripts
+ *     (computed `kovo.bind` slots, kept promises) and bare unawaited `kovo.*` requests (drained) always pass;
+ *   - `runProofScript(input, { dryRun: true })`: preflight + registry contract listing, 0 sends;
  *   - `xss_*` oracles route to the attested `browser_exec` settlement (never a weaker single-hop one);
  *   - protocol-state settlement reads `--args` merged with `kovo.bind({ params })` through `parseProveJsonPath`
  *     (`'/a/b'`, `'a.b'`, `['a', 'b']`), decodes form-urlencoded CSRF probes, binds a race twin's fresh state via
@@ -232,19 +232,14 @@ function countingHost() {
 
 const median = (xs: number[]): number => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!
 
-describe('semantic preflight (static, 0 sends)', () => {
-  it('rejects kovo.args writes; never rejects unawaited kovo.* requests (scope.drain records them)', () => {
+describe('preflight (static, 0 sends)', () => {
+  it('never statically refuses kovo.args writes (a frozen-object runtime fact) or unawaited kovo.* requests', () => {
     for (const script of [
       `kovo.args.statePath = '/coupon/balance'`,
       `kovo.args['effect'] = 'payout'`,
       `delete kovo.args.tamperKind`,
       `kovo.args.n++`,
-    ]) {
-      const out = lint(script)
-      assert.equal(out?.diagnostic.code, 'preflight_readonly_args_write', script)
-      assert.match(out!.diagnostic.fix.join('\n'), /kovo\.bind\(\{ params:/, script)
-    }
-    for (const script of [
+
       `kovo.http('alice', '/x', { method: 'POST', json: {} })`,
       `kovo.http('alice', 'GET /x')`,
       `kovo.browser.visit('alice', '/x')`,
@@ -283,13 +278,13 @@ describe('semantic preflight (static, 0 sends)', () => {
     assert.match((out.trace ?? []).join('\n'), /#1 alice \[probe\] POST \/profile -> 200/)
   })
 
-  it('the host rejects before any round and stays under the preflight budget', async () => {
+  it('the host refuses a compile error before any round and stays under the preflight budget', async () => {
     const { host, sent } = countingHost()
     const out = await host.runProofScript({
       oracle: 'csrf_bypass',
-      script: `kovo.args.statePath = '/x'\nawait kovo.diff({ probe: () => kovo.http('alice', '/profile', { method: 'POST', json: {} }) })`,
+      script: `const = '/x'\nawait kovo.diff({ probe: () => kovo.http('alice', '/profile', { method: 'POST', json: {} }) })`,
     })
-    assert.equal(out.reasonCode, 'preflight_readonly_args_write')
+    assert.equal(out.reasonCode, 'script_error')
     assert.equal(out.errorClass, 'script_error')
     assert.deepEqual(sent, [])
     const script = Array.from(
@@ -307,53 +302,28 @@ describe('semantic preflight (static, 0 sends)', () => {
   })
 })
 
-describe('dryRun: preflight + registry contract checklist, 0 sends', () => {
+describe('dryRun: preflight + registry contract listing, 0 sends', () => {
   const RACE = `
     const r = await kovo.http('alice', '/coupons', { method: 'POST', json: {} })
     kovo.bind({ freshState: r })
-    kovo.bind({ beforeRead: await kovo.http('alice', '/coupon') })
-    await Promise.all([1, 2].map(() => kovo.http('alice', '/redeem', { method: 'POST', json: {} }).then(x => (kovo.bind({ parallel: [x] }), x))))
-    kovo.bind({ serial: [await kovo.http('alice', '/redeem', { method: 'POST', json: {} })] })
   `
-  it('names the missing roles / mints / params; a complete script is ready', async () => {
+  it('lists the registry roles / mints / params verbatim; a compile error is still refused', async () => {
     const { host, sent } = countingHost()
-    const gaps = await host.runProofScript(
+    const listed = await host.runProofScript(
       { oracle: 'serial_twin_race', script: RACE },
       { dryRun: true },
     )
-    assert.equal(gaps.confirmed, false)
-    assert.equal(gaps.reasonCode, 'dry_run_contract_gaps')
-    assert.deepEqual(gaps.expectedRoles?.missing, ['afterRead'])
-    assert.match(
-      gaps.hint ?? '',
-      /roles ok \[freshState, beforeRead, parallel, serial\] missing \[afterRead\]/,
-    )
-    assert.match(gaps.hint ?? '', /mints missing \[mutationCanary\]; params missing \[statePath\]/)
-    const ready = await host.runProofScript(
-      {
-        oracle: 'serial_twin_race',
-        script: `${RACE}\nkovo.mint('mutationCanary')\nkovo.bind({ params: { statePath: '/coupon/balance' } })
-          kovo.bind({ afterRead: await kovo.http('alice', '/coupon') })`,
-      },
+    assert.equal(listed.confirmed, false)
+    assert.equal(listed.reasonCode, 'dry_run_ready', listed.hint ?? '')
+    assert.equal(listed.expectedRoles, undefined, 'a dry run never scans the script for roles')
+    assert.match(listed.hint ?? '', /roles \[freshState, beforeRead, parallel, serial, afterRead\]/)
+    assert.match(listed.hint ?? '', /mints \[mutationCanary\]; params \[statePath\]/)
+    const compileFail = await host.runProofScript(
+      { oracle: 'serial_twin_race', script: `const = 'x'` },
       { dryRun: true },
     )
-    assert.equal(ready.reasonCode, 'dry_run_ready', ready.hint ?? '')
-    const dynamic = await host.runProofScript(
-      {
-        oracle: 'serial_twin_race',
-        script: `for (const role of kovo.args.roles) kovo.bind({ [role]: await kovo.http('alice', '/x') })`,
-      },
-      { dryRun: true },
-    )
-    assert.match(
-      dynamic.hint ?? '',
-      /roles unknown \[freshState, beforeRead, parallel, serial, afterRead\]/,
-    )
-    const lintFail = await host.runProofScript(
-      { oracle: 'serial_twin_race', script: `kovo.args.statePath = 'x'` },
-      { dryRun: true },
-    )
-    assert.equal(lintFail.reasonCode, 'preflight_readonly_args_write')
+    assert.equal(compileFail.reasonCode, 'script_error')
+    assert.equal(compileFail.preflightRefused, true)
     const ms = Array.from({ length: 10 }, () => {
       const t0 = performance.now()
       void host.runProofScript({ oracle: 'serial_twin_race', script: RACE }, { dryRun: true })
