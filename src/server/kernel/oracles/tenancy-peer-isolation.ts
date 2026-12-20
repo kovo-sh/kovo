@@ -8,6 +8,8 @@ import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
+import { bodyNamesId, responseBodyPlane } from '../support/response-body-names.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { assessMidTierPeerWitness } from './tenancy-peer-midtier.ts'
 import type {
@@ -40,7 +42,6 @@ import {
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
 import { isLoginBounce } from '../support/login-bounce.ts'
-import { findObjectById } from '../support/tenancy-record-id-keys.ts'
 import {
   AUTH_DENIED,
   authorityOf,
@@ -129,16 +130,35 @@ function baselineShape(ex: Ex, f: FactExchange): 'whole' | 'markup' | 'partial' 
 /**
  * DJ6-G8 (veto polarity): a non-owner 2xx `ex` may serve principal_b's object id. An opaque id keeps the k2 custody
  * matcher. A non-opaque id (a short integer or slug) is a whole token of unrelated text far too often (any HTML page
- * holding the digit `3`), so when the probe addresses it as its own last path segment it names the object only as a
- * decoded JSON record whose own id it is, or as the object's own URL path in the response (an unobservable body may
- * carry it: fail closed). A probe that never spells the id as its last path segment keeps the raw scan (unchanged).
+ * holding the digit `3`), so when the probe addresses it as its own last path segment a markup body names the object
+ * only as its own URL path. A decoded JSON body names it as ANY scalar leaf equal to the id, whatever its key or depth
+ * (pmr-f57bd2c9dc31: the one veto body reading `bodyNamesId`, never a record-id key vocabulary), or as that path. An
+ * unsealed, cut or lossy body, or a JSON walk past the registered ceilings, may carry it: fail closed. A probe that
+ * never spells the id as its last path segment keeps the raw scan (unchanged).
  */
 function servesObjectId(ex: Ex, f: FactExchange, id: string, pf: FactExchange): boolean {
   const opaque = servedCustodyMayHold(ex, id)
   if (opaque !== null) return opaque
   const path = objPath(pf)
   if (path.split('/').pop() !== id) return rawResponseContainsCanary(ex, id)
-  return findObjectById(f.responseJson, id) !== null || rawResponseContainsCanary(ex, path)
+  const cv = sealFactCustodyView([f])
+  if (cv === null) return true
+  const plane = responseBodyPlane(cv, f)
+  switch (plane.kind) {
+    case 'json':
+      return bodyNamesId(cv, f, id) !== 'absent' || rawResponseContainsCanary(ex, path)
+    case 'text':
+      return rawResponseContainsCanary(ex, path)
+    case 'none':
+      return false
+    case 'unknown':
+      return true
+    default:
+      return unreachablePlane(plane)
+  }
+}
+function unreachablePlane(x: never): never {
+  throw new TypeError(`unreachable response body plane: ${JSON.stringify(x)}`)
 }
 
 /** DJ6-G9: the anonymous login-bounce reading `isRefusedControl` credits (an anonymous arm only, never a named one). */

@@ -1,0 +1,164 @@
+{
+  "id": "r305-dj6-g8-peer-noncanonical-id-key-f57bd2c9dc31-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "dj6-g8-peer-isolation-shared-resource-short-id",
+  "description": "pmr-f57bd2c9dc31 rejecting pin for the DJ6-G8 shared_tenant_resource veto. member_a creates a folder whose host-bound id is the short integer 4217 (non-opaque, the probe path's last segment). A third equal-tier teammate member_c's 2xx team listing names that folder under a `pk` key (never `id`) and never spells its URL path, so the folder is a shared team resource, not a horizontal peer IDOR. The veto must read any decoded JSON scalar leaf equal to the id, whatever its key or depth (no record-id key vocabulary on a veto polarity check): peerIsolation rejects shared_tenant_resource. Before the fix, the id-key wordlist (findObjectById) missed `pk` and the claim confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A teammate listing a short-id folder under a non-id key is a shared team resource, never peer isolation",
+    "impact": "A teammate listing a short-id folder under a non-id key is a shared team resource, never peer isolation",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A teammate listing a short-id folder under a non-id key is a shared team resource, never peer isolation"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c62rv-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4217}",
+      "requestJson": {
+        "name": "q4 planning",
+        "notes": "kovo_tc_5e8b1d4a7c0f3e6b9d2a5c8e1b4d7a0c"
+      }
+    },
+    {
+      "id": "peer_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":17,\"tenant_id\":\"tenant-a\",\"name\":\"own folder\",\"notes\":\"member b folder\"}]}"
+    },
+    {
+      "id": "coworker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/team/folders",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"pk\":4217,\"title\":\"q4 planning\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/4217",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":4217,\"tenant_id\":\"tenant-a\",\"name\":\"q4 planning\",\"notes\":\"kovo_tc_5e8b1d4a7c0f3e6b9d2a5c8e1b4d7a0c\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/4217",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "peerIsolation": true,
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
+  }
+}
