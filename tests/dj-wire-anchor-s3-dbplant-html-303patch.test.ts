@@ -21,7 +21,10 @@ import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts
 import { hostTenantHandle } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { ownerRecordHolds } from '../src/server/kernel/support/object-binding-id-plane.ts'
-import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import type {
+  BindingExchange,
+  ColumnName,
+} from '../src/server/kernel/support/object-binding-types.ts'
 import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
@@ -33,10 +36,11 @@ const MISSING = 'tenancy_canary/victim_object_binding_missing'
 
 // ---- ownerRecordHolds: HTML record custody of a host-planted row ----
 const MARK = 'kovo_tc_4c8e2a6f1b9d3e5072a4c6e8f0b2d4a6'
-const COLUMNS = { pkCol: 'id', markerCol: 'bio' } as const
-const LEGACY = { pkCol: '', markerCol: '' } as const
+const col = (name: string): ColumnName => name as ColumnName
+const COLUMNS = { pkCol: col('id'), markerCol: col('bio') }
+const LEGACY = { pkCol: col(''), markerCol: col('') }
 
-function holds(target: string, inner: string, columns: typeof COLUMNS | typeof LEGACY | null) {
+function holds(target: string, inner: string, columns: typeof COLUMNS | null) {
   const headers = { authorization: 'Bearer owner-credential' }
   const text = `<!doctype html><html><head><title>t</title></head><body>${inner}</body></html>`
   const view = sealLiveEvidenceView([

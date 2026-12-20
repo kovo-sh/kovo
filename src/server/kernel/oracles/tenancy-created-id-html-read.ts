@@ -10,14 +10,11 @@
  * OB-B2: every server-rendered PRG `read` / `write` binds through the k2 PRG leg alone (`object-binding-prg-arms.ts`).
  */
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import {
-  isHttp2xx,
-  isHttpDeniedOrNotFound,
-  isSubstantiveSuccess,
-} from '../fact-graph/predicates.ts'
+import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import { isAttestedRefusal } from '../support/canonical-refusal.ts'
 import {
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
@@ -294,7 +291,7 @@ export function dbPlantedInPlaceHtmlReadId(
       e =>
         isNamedTenant(normStr(e.tenant)) &&
         ![ownT, prbT].includes(normStr(e.tenant)) &&
-        isHttpDeniedOrNotFound(e.status) &&
+        isAttestedRefusal(e) &&
         foldStatus(e.status).kind !== 'unauthenticated' &&
         before(mf, e) &&
         before(e, pf) &&
