@@ -151,7 +151,7 @@ declare module '../index.ts' {
 }
 
 /** The prove host's DB snapshot port for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
-export function seamDbSnapshotPort(
+function seamDbSnapshotPort(
   port: ProveDbSnapshotPort | undefined,
   bump: (name: string) => void,
 ): ProveDbSnapshotPort {

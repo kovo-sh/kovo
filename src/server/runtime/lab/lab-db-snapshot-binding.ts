@@ -25,7 +25,7 @@ export interface LabDbSnapshotBindingArgs {
 }
 
 /** Env var of the child-process scope handoff (module doc). */
-export const LAB_DB_SNAPSHOT_MAP_ENV = 'KOVO_LAB_DB_SNAPSHOT_MAP'
+const LAB_DB_SNAPSHOT_MAP_ENV = 'KOVO_LAB_DB_SNAPSHOT_MAP'
 
 const scopeSchema = z.union([
   z.object({ kind: z.literal('kovo_lab'), runId: z.string().min(1) }).strict(),

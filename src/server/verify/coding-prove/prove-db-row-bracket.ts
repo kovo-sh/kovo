@@ -352,6 +352,19 @@ export async function armDbRowDiffRequest(
   const roundLedger = roundFactExchanges(core, state)
   const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger)
   if (run.kind === 'round_unstamped') return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
+  // The run's fact-log sequence (sealed beside the prior run), on the round's own host ticks: the bracket's snapshot
+  // spans and these exchanges share one counter (prior-run arms are never ordered against a snapshot).
+  // Each hop also carries its host persona custody (tenant / role): the kernel credits only an attested actor.
+  const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
+  const ledger = (run.kind === 'run_window' ? run.ledger : roundLedger).map(raw => {
+    const ex = byId.get(raw.exchangeId)
+    return {
+      ...raw,
+      ...roundHostOrder(state, raw.exchangeId),
+      tenant: ex?.actorTenant ?? null,
+      role: ex?.actorRole ?? null,
+    }
+  })
   const first = Math.min(probe.seq, ...controls.map(e => e.seq))
   const judged = state.exchanges.filter(e => e.seq >= first)
   const bracket = buildDbRowDiffBracket(
@@ -364,8 +377,7 @@ export async function armDbRowDiffRequest(
   if (bracket === null) return { kind: 'unarmed', reason: 'db_bracket_incomplete' }
   const request: CrossTenantDeltaRequest = {
     family: 'tenancy_canary',
-    // The round's own host axis: the bracket's snapshot spans and these exchanges share one counter.
-    ledger: roundLedger,
+    ledger,
     probe: probe.exchangeId,
     // The typed-delta members are unread on the DB row-diff path (`settleDbRowDiff` judges `dbRowDiff` alone).
     create: probe.exchangeId,

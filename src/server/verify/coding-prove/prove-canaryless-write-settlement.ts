@@ -32,6 +32,9 @@
  * none stays `planted_row_reread_missing`.
  * A round that minted an owner canary which never bound still settles here on such a planted anchor (the planted row,
  * not the unbound mint, is the owner object), and only then.
+ * DJ-DBDIFF S2: where no owner anchor exists (a blind write) or no owner readback does, a probe the host bracketed with
+ * signed lab DB row snapshots (`prove-db-row-bracket.ts`) settles on the kernel's DB row-diff plane instead; with an
+ * `unavailable` snapshot port (or no bracket) both exits stand exactly as before.
  * Here a typed-delta arm confirms ALONE (no legacy canary kernel behind it), so it must bind the entity's own tenant:
  * principal tenancy alone cannot rule out an entry the owner filed into the actor's tenant, and the kernel keeps that
  * veto optional on the typed-delta arm (it was veto-only). Unbound: `causal_write_unarmed` (`entity_tenant_unbound`).
