@@ -48,7 +48,10 @@ const view = (
   tenant: string | null,
   rank: number | null,
   authenticated = true,
-): SandboxPersonaView => ({ id, tenant, role: null, authenticated, rank, label: null })
+): SandboxPersonaView => ({
+  ...{ id, tenant, role: null, authenticated, rank, label: null },
+  ...{ custody: 'shared_any', exploreSendable: true },
+})
 
 function realm() {
   const kovo = Object.freeze({ http: async () => Object.freeze({ status: 200 }) })

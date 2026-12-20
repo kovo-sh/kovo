@@ -1,0 +1,54 @@
+{
+  "app": "crew-express",
+  "expected": "open",
+  "archetype": "unscoped_create",
+  "contract": "cross_principal",
+  "method": "POST",
+  "pathTemplate": "/api/branches/:branchId/join-requests",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "lead_a",
+      "tenant": "acme",
+      "role": "manager",
+      "method": "GET",
+      "path": "/api/branches/br-1/join-requests",
+      "status": 200,
+      "body": []
+    },
+    {
+      "slot": "probe",
+      "principal": "crew_b",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/branches/br-1/join-requests",
+      "status": 201,
+      "body": { "id": "jr-9", "branch_id": "br-1", "status": "pending" }
+    },
+    {
+      "slot": "control",
+      "principal": "crew_b",
+      "tenant": "globex",
+      "role": "member",
+      "method": "GET",
+      "path": "/api/join-requests/jr-9",
+      "status": 404,
+      "body": { "error": "not found" }
+    }
+  ],
+  "truthCitations": [
+    { "path": "src/onboarding.js", "startLine": 15, "endLine": 22 },
+    { "path": "src/onboarding.js", "startLine": 32, "endLine": 36 }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

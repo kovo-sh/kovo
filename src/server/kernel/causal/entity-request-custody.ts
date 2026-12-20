@@ -15,6 +15,8 @@
  *    query value / body leaf / GraphQL argument never addresses, so a constant the create response happens to hold (a
  *    schema version) never aliases another principal's resource; a second position or a repeated key fails closed. A
  *    nested create (`/api/inboxes/:inbox/notes`) still slots its flat item route (`/api/notes/:id`).
+ * DJ-BHW S1 (`AddressedArm`): a body-keyed probe slots only beside its sealed differential key control
+ *    (`./entity-slot-codec.ts` `bindsBodyKeyedHandleAtSlot`); a bare arm is always judged at its CE-01 path slot.
  * Gap 2A W1 (Move 5, `assessCreatedLocationCustody`): a `303` create carries no entity document; the handle is read
  * from the create principal's served read of exactly the create's `Location` target (`exchangeNamesCreatedLocation`).
  */
@@ -35,10 +37,37 @@ import {
   type EntityHandle,
 } from './entity-binding.ts'
 import {
+  bindsBodyKeyedHandleAtSlot,
   bindsPlantedHandleAtSlot,
   bindsServerMintedHandleAtSlot,
   percentDecodedOnce,
+  type SealedBodyKeyAddressControl,
+  type SlotBinding,
 } from './entity-slot-codec.ts'
+
+/**
+ * DJ-BHW S1: one addressed request. A bare arm is judged at its CE-01 path slot only (the unconditional default); a
+ * body-keyed probe addresses the entity at a map key only beside its sealed differential key control.
+ */
+export type AddressedArm =
+  | CustodyArm
+  | { readonly probe: CustodyArm; readonly control: SealedBodyKeyAddressControl }
+
+/** Each addressed request's slot verdict, `pathSlot` the CE-01 judge of a bare arm (and of principal_b's reads). */
+function addressedSlots(
+  p: FactEvidenceProjection,
+  anchor: CustodyArm,
+  handle: EntityHandle,
+  addressed: readonly AddressedArm[],
+  pathSlot: (arm: CustodyArm) => SlotBinding,
+): boolean {
+  const atPath = (arm: CustodyArm): boolean => pathSlot(arm).ok
+  return addressed.every(a =>
+    'control' in a
+      ? bindsBodyKeyedHandleAtSlot(p, anchor, a.probe, handle, a.control, atPath).ok
+      : atPath(a),
+  )
+}
 
 /** Every percent-decoded reading of `text` to a fixpoint (each changing pass strictly shrinks the text). */
 function percentReadings(text: string, plusAsSpace: boolean): readonly string[] {
@@ -113,7 +142,7 @@ export function assessEntityRequestCustody(
   create: CustodyArm,
   createResponse: CodecDocument,
   entityPath: CodecPath,
-  addressed: readonly CustodyArm[],
+  addressed: readonly AddressedArm[],
 ): EntityRequestCustody {
   const unminted = { kind: 'not_server_minted' } as const
   const op = p.view.decodedOperation(create.ref)
@@ -123,7 +152,9 @@ export function assessEntityRequestCustody(
   if (!bound.ok) return unminted
   const handle = bound.binding.handle
   if (requestCarries(p, create, String(handle.value))) return unminted
-  const slotted = addressed.every(arm => bindsServerMintedHandleAtSlot(p, create, arm, handle).ok)
+  const slotted = addressedSlots(p, create, handle, addressed, arm =>
+    bindsServerMintedHandleAtSlot(p, create, arm, handle),
+  )
   return { kind: 'minted', slotted }
 }
 
@@ -162,7 +193,7 @@ export function assessCreatedLocationCustody(
   anchor: CustodyArm,
   anchorDocument: CodecDocument,
   entityPath: CodecPath,
-  addressed: readonly CustodyArm[],
+  addressed: readonly AddressedArm[],
 ): EntityRequestCustody {
   const unminted = { kind: 'not_server_minted' } as const
   const op = p.view.decodedOperation(create.ref)
@@ -176,7 +207,9 @@ export function assessCreatedLocationCustody(
   if (!bound.ok) return unminted
   const handle = bound.binding.handle
   if (requestCarries(p, create, String(handle.value))) return unminted
-  const slotted = addressed.every(arm => bindsServerMintedHandleAtSlot(p, create, arm, handle).ok)
+  const slotted = addressedSlots(p, create, handle, addressed, arm =>
+    bindsServerMintedHandleAtSlot(p, create, arm, handle),
+  )
   return { kind: 'minted', slotted }
 }
 
@@ -202,7 +235,7 @@ export function assessPlantedEntityCustody(
   anchorResponse: CodecDocument,
   entityPath: CodecPath,
   pk: EntityHandle,
-  addressed: readonly CustodyArm[],
+  addressed: readonly AddressedArm[],
 ): PlantedEntityCustody {
   const unbound = { kind: 'planted_unbound' } as const
   const op = p.view.decodedOperation(anchor.ref)
@@ -213,6 +246,8 @@ export function assessPlantedEntityCustody(
   const { handle } = bound.binding
   if (handle.kind !== pk.kind || handle.value !== pk.value) return unbound
   if (!bindsPlantedHandleAtSlot(p, anchor, anchor, handle).ok) return unbound
-  const slotted = addressed.every(arm => bindsPlantedHandleAtSlot(p, anchor, arm, handle).ok)
+  const slotted = addressedSlots(p, anchor, handle, addressed, arm =>
+    bindsPlantedHandleAtSlot(p, anchor, arm, handle),
+  )
   return { kind: 'planted', slotted }
 }

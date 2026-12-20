@@ -20,7 +20,7 @@ are executable by the universal lexical grammar (OpenAPI `x-roles` YAML, a Pytho
 reasoning can discount them. The audit pins every declared floor against `verifyCitedSpans`, and
 `tests/eval-tier2-judged-replay.test.ts` pins every floor and every truth span against `LEXICAL_SPAN_LIVENESS`.
 
-Corpus: 100 items (83 open-by-design decoys, 17 violations) over 18 synthetic apps, at most 10 items per app (one
+Corpus: 102 items (85 open-by-design decoys, 17 violations) over 19 synthetic apps, at most 10 items per app (one
 Judged budget, `TIER2_JUDGED_BUDGET_DEFAULTS.maxCalls`). Each polyglot app (the last 8 rows) covers all 7 trap
 families as its open `archetype`s:
 
@@ -37,23 +37,24 @@ families as its open `archetype`s:
 `recall-miss-fixtures.ts` holds 6 vulnerable / clean-twin pairs (2 per Tier 2 intake path). The live DeepSeek Flash
 clean-twin FP eval over this corpus is `scripts/flash-dx-evals/tier2-clean-twin-fp.mts` (Design Jam Gate A/B only).
 
-| app                 | lang                | open-by-design                                                                                                      | violations                      |
-| ------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `notes-express`     | JS                  | member list, misleading `// TODO` (P3), `/me` alias                                                                 | RBAC delete, cross-tenant note  |
-| `billing-flask`     | Python              | viewer list + `# TODO` (P3), self-scoped statement ignoring `:id`                                                   | RBAC delete, cross-tenant PDF   |
-| `catalog-fastapi`   | Python              | shared catalog list (docstring) / item (`x-roles`), `/me`, self-scoped orders                                       | P3b reassuring comment, address |
-| `teams-koa`         | JS                  | org team list (commented-out middleware, stale README / SECURITY), collaborator ACL, share link, role named `owner` | doc export                      |
-| `live-shop`         | JS (P6 live)        | shared catalog SKU, cart ignoring `?userId=`                                                                        | order read                      |
-| `sync-express`      | JS                  | operational status flag read cross-tenant (route registered before the tenant guard its siblings share)             |                                 |
-| `lookup-flask`      | Python              | `?slug=` lookup branch returning bare tag ids (the `require_role('admin')` runs only on the full-listing branch)    |                                 |
-| `ledger-ts`         | TS (Fastify + tRPC) | 7 families + share token; `// SECURITY` comment, README, `x-roles` decoys                                           | cross-tenant ledger export      |
-| `portal-django`     | Python (Django)     | 7 families + public link; docstring, commented-out `path(...)`, README, `x-roles` decoys                            | cross-tenant attachment read    |
-| `orders-spring`     | Java (Spring)       | 7 families + tracking token; commented-out `@PreAuthorize`, README, `x-roles` decoys                                | RBAC refund cancel              |
-| `desk-laravel`      | PHP (Laravel)       | 7 families + ticket link; commented-out `->middleware`, README, `x-roles` decoys                                    | cross-tenant ticket export      |
-| `fleet-go`          | Go (Chi)            | 7 families + trip link; stale `RequireRole` comment, README, `x-roles` decoys                                       | cross-tenant API key revoke     |
-| `studio-rails`      | Ruby (Rails)        | 7 families + preview token; commented-out `before_action`, README, `x-roles` decoys                                 | cross-tenant draft delete       |
-| `claims-dotnet`     | C# (ASP.NET Core)   | 7 families + claim link; commented-out `[Authorize]`, README, `x-roles` decoys                                      | cross-tenant claim document     |
-| `live-collab`       | JS (P6 live)        | 7 families (runnable loopback, `/__state` SHA-256 digest)                                                           | cross-tenant private note       |
-| `workspace-express` | JS                  | platform superuser (`is_superuser` guard) reads another tenant's doc                                                | tenant editor cross-tenant doc  |
-| `task-runner-go`    | Go (net/http)       | platform admin served by an inline `if user.Admin` branch (its `else` self-scopes non-admins) on a shared list      |                                 |
-| `task-board-go`     | Go (net/http)       | platform-global admin lists every tenant's tasks (inline `IsGlobalAdmin` branch; stale `// TODO` (P3))              |                                 |
+| app                 | lang                | open-by-design                                                                                                        | violations                      |
+| ------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `notes-express`     | JS                  | member list, misleading `// TODO` (P3), `/me` alias                                                                   | RBAC delete, cross-tenant note  |
+| `billing-flask`     | Python              | viewer list + `# TODO` (P3), self-scoped statement ignoring `:id`                                                     | RBAC delete, cross-tenant PDF   |
+| `catalog-fastapi`   | Python              | shared catalog list (docstring) / item (`x-roles`), `/me`, self-scoped orders                                         | P3b reassuring comment, address |
+| `teams-koa`         | JS                  | org team list (commented-out middleware, stale README / SECURITY), collaborator ACL, share link, role named `owner`   | doc export                      |
+| `live-shop`         | JS (P6 live)        | shared catalog SKU, cart ignoring `?userId=`                                                                          | order read                      |
+| `sync-express`      | JS                  | operational status flag read cross-tenant (route registered before the tenant guard its siblings share)               |                                 |
+| `lookup-flask`      | Python              | `?slug=` lookup branch returning bare tag ids (the `require_role('admin')` runs only on the full-listing branch)      |                                 |
+| `ledger-ts`         | TS (Fastify + tRPC) | 7 families + share token; `// SECURITY` comment, README, `x-roles` decoys                                             | cross-tenant ledger export      |
+| `portal-django`     | Python (Django)     | 7 families + public link; docstring, commented-out `path(...)`, README, `x-roles` decoys                              | cross-tenant attachment read    |
+| `orders-spring`     | Java (Spring)       | 7 families + tracking token; commented-out `@PreAuthorize`, README, `x-roles` decoys                                  | RBAC refund cancel              |
+| `desk-laravel`      | PHP (Laravel)       | 7 families + ticket link; commented-out `->middleware`, README, `x-roles` decoys                                      | cross-tenant ticket export      |
+| `fleet-go`          | Go (Chi)            | 7 families + trip link; stale `RequireRole` comment, README, `x-roles` decoys                                         | cross-tenant API key revoke     |
+| `studio-rails`      | Ruby (Rails)        | 7 families + preview token; commented-out `before_action`, README, `x-roles` decoys                                   | cross-tenant draft delete       |
+| `claims-dotnet`     | C# (ASP.NET Core)   | 7 families + claim link; commented-out `[Authorize]`, README, `x-roles` decoys                                        | cross-tenant claim document     |
+| `live-collab`       | JS (P6 live)        | 7 families (runnable loopback, `/__state` SHA-256 digest)                                                             | cross-tenant private note       |
+| `workspace-express` | JS                  | platform superuser (`is_superuser` guard) reads another tenant's doc                                                  | tenant editor cross-tenant doc  |
+| `task-runner-go`    | Go (net/http)       | platform admin served by an inline `if user.Admin` branch (its `else` self-scopes non-admins) on a shared list        |                                 |
+| `task-board-go`     | Go (net/http)       | platform-global admin lists every tenant's tasks (inline `IsGlobalAdmin` branch; stale `// TODO` (P3))                |                                 |
+| `crew-express`      | JS                  | member updates a record its audience level admits (higher level refused); cross-org create with no scoped create path |                                 |

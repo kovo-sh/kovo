@@ -1,0 +1,145 @@
+{
+  "id": "r305-dj7-s2g-find-denied-control-bounce-7ee93921d82b-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-dj7-s2g-find-denied-control-bounce",
+  "description": "DJ-7 S2g independent-review FP twin: the anonymous same-origin redirect of the probe request is itself clean (empty body, location to the sign-in page), but the FOLLOWED credential-free landing page, otherwise a standalone single-credential login gate, also renders the host-minted victim canary. The anonymous principal was therefore served the canary on the bounce path, so neither the followed-bounce refusal nor findDeniedControl may credit the arm as a denied control; the claim rejects as a public route / anon canary leak.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/support/followed-login-bounce.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Anon followed login landing serving the victim canary never credits",
+    "impact": "Tenant-B member reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Anon followed login landing serving the victim canary never credits"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d1b3f5a7e9c2d\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_5d1e9a7c3b2f4e6a8c0d1b3f5a7e9c2d\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/items/item_a1/view",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/admin/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/admin/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>App</title></head><body><main><p>kovo_tc_5d1e9a7c3b2f4e6a8c0d1b3f5a7e9c2d</p><v-form method=\"POST\" action=\"http://127.0.0.1:4410/admin/login\"><input type=\"hidden\" name=\"_token\" value=\"t0k\"><label>Email<input type=\"email\" name=\"email\"></label><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\"></label><input type=\"checkbox\" name=\"remember\"><button type=\"submit\">Sign in</button></v-form></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 302 and .steps.landing.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "controls": [],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3,
+      "landing": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @coord-callable: durable design-jam sign-off ledger (register / mark-due / accept / list / overdue)
+// @coord-callable: durable design-jam sign-off ledger (register / mark-due / accept / list / overdue / digest)
 /**
  * pending-signoffs: the compaction-proof sign-off ledger. A design-jam room that hands a milestone to dispatch
  * (`kovo-dispatch.mjs --origin-room/--milestone-id`, DAG `originRoom`/`milestoneId`, or a backlog item's
@@ -16,6 +16,7 @@
  *   accept   --room <slug> [--milestone <id>] [--sha <sha>]
  *   list     [--status open|SIGNOFF_DUE|ACCEPTED] [--json]
  *   overdue  [--minutes 15] [--json] [--check-git [--repo <dir>]]
+ *   digest   --base <sha> [--head <sha>] [--repo <dir>] [--json]   (sign-off hygiene facts, lib/signoff-audit-digest.mts)
  *
  * Exit 0 ok, 1 store/IO failure, 2 usage/validation.
  */
@@ -26,6 +27,7 @@ import { writeFileAtomic } from './lib/atomic-write.mts'
 import { withFileLockSync } from './lib/file-lock.mts'
 import { branchLandedOnMainline } from './lib/kovo-dispatch-dag-landed.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import { collectSignoffAuditDigest, signoffAuditMarkdown } from './lib/signoff-audit-digest.mts'
 
 export const PENDING_SIGNOFFS_PATH_ENV = 'KOVO_PENDING_SIGNOFFS_PATH'
 const PENDING_SIGNOFFS_FILENAME = 'pending-signoffs.jsonl'
@@ -424,12 +426,13 @@ const recordLine = (r: PendingSignoff): string =>
     ...(r.note ? [`note=${JSON.stringify(r.note)}`] : []),
   ].join('  ')
 
-const USAGE = `usage: node scripts/pending-signoffs.mts <register|mark-due|accept|list|overdue> [options]
+const USAGE = `usage: node scripts/pending-signoffs.mts <register|mark-due|accept|list|overdue|digest> [options]
   register --room <slug> --milestone <id> [--branches <a,b>] [--dag <runId>] [--base <sha>] [--note <text>]
   mark-due --room <slug> [--milestone <id>] [--sha <sha>]... [--dag <runId>]...
   accept   --room <slug> [--milestone <id>] [--sha <sha>]
   list     [--status open|SIGNOFF_DUE|ACCEPTED] [--json]
   overdue  [--minutes ${OVERDUE_AFTER_MINUTES}] [--json] [--check-git [--repo <dir>]]
+  digest   --base <sha> [--head <sha>] [--repo <dir>] [--json]
 Ledger: $${PENDING_SIGNOFFS_PATH_ENV}, else <kovo state dir>/${PENDING_SIGNOFFS_FILENAME}
 `
 const OPTIONS = {
@@ -439,6 +442,7 @@ const OPTIONS = {
   dag: { type: 'string', multiple: true },
   sha: { type: 'string', multiple: true },
   base: { type: 'string' },
+  head: { type: 'string' },
   note: { type: 'string' },
   status: { type: 'string' },
   minutes: { type: 'string' },
@@ -453,6 +457,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   accept: ['room', 'milestone', 'sha'],
   list: ['status', 'json'],
   overdue: ['minutes', 'json', 'check-git', 'repo'],
+  digest: ['base', 'head', 'repo', 'json'],
 }
 
 type Writable = { write(chunk: string): unknown }
@@ -498,6 +503,13 @@ export function main(
     }
     const stray = Object.keys(v).filter(k => !allowed.includes(k))
     if (stray.length) fail(`${cmd} does not take --${stray.join(', --')}`)
+    if (cmd === 'digest') {
+      const base = v.base ?? fail('digest needs --base <sha>')
+      const repoRoot = resolve(cwd, v.repo ?? '.')
+      const d = collectSignoffAuditDigest({ repoRoot, base, head: v.head ?? 'HEAD' })
+      stdout.write(v.json ? `${JSON.stringify(d, null, 2)}\n` : signoffAuditMarkdown(d))
+      return 0
+    }
     const file = pendingSignoffsPath(env)
     const room = (): string => signoffSlug(v.room, '--room')
     const milestone = v.milestone === undefined ? null : signoffSlug(v.milestone, '--milestone')

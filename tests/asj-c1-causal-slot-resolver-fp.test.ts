@@ -181,6 +181,8 @@ describe('kovo.user(id)', () => {
     authenticated,
     rank: null,
     label: null,
+    custody: 'shared_any',
+    exploreSendable: true,
   })
   const deps: KovoUsersDeps = {
     personas: [view('alice', true, 't1'), view('bob', true, 't2'), view('anonymous', false, null)],
@@ -195,7 +197,7 @@ describe('kovo.user(id)', () => {
 
   it('looks a user up by its kovo.personas id and fails fast on an unknown id', () => {
     const users = kovoUsersApi(deps)
-    const user = kovoUserApi(users)
+    const user = kovoUserApi(users, new Set())
     assert.equal(user('bob'), users.outsider)
     assert.equal(user('anonymous'), users.anon)
     assert.throws(

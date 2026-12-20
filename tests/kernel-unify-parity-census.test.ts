@@ -175,6 +175,7 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r3-11-cross-tenant-read-tp/entitled/prb',
     'r3-13-oracle-spec-canonical-authz-tp/ctl_owner_a/prb_owner_b',
     'r305-cfvc-slug-mutation-canary-write-tp/before/prb',
+    'r305-dj-bhw-s1-body-key-control-tp/entitled/prb',
     'r305-dj-rg-s1-guest-jar-deferred-login-tp/entitled/prb',
     'r305-ep-p03-owner-get-subcollection-listing-tp/entitled/prb',
     'r305-ep-probe-iso-m5-third-party-clean-twin-tp/entitled/prb',

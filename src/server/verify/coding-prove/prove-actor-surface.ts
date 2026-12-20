@@ -10,7 +10,8 @@
  *   - `owner`    — the first authenticated persona;
  *   - `outsider` — the first authenticated persona in a different (configured) tenant than `owner`;
  *   - `peer`     — another authenticated persona of `owner`'s tenant with the same declared rank;
- *   - `admin`    — an authenticated persona of `owner`'s tenant whose declared rank outranks `owner`'s;
+ *   - `admin`    — an authenticated persona of `owner`'s tenant whose declared rank outranks `owner`'s AND sits at the
+ *                  administrative tier (`>= ADMIN_RANK`): a mid-tier lead is never bound as `admin`;
  *   - `anon`     — the unauthenticated `kovo.personas` entry: ALWAYS present (`sandboxPersonaViews` appends it to
  *                  every run), so it is typed non-optional; a persona list without one fails closed.
  * Any other slot the topology cannot fill is `undefined` (so `kovo.users.admin ?? owner` reads cleanly); `all`
@@ -21,7 +22,8 @@
 persona): a full `kovo.users` entry no other round ever holds (round 2 rotates to the next pool user, a rate-limit proof
 keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when the pool is empty or none is configured.
  * `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for a topology the slots do not name); an
- * unknown id fails fast with the known ids. Every user also drives live Playwright pages bound to its host-custodied jar
+ * unknown id fails fast with the known ids, and a roster id an explore round reserves for prove rounds fails fast as
+ * `persona_reserved_for_prove`. Every user also drives live Playwright pages bound to its host-custodied jar
  * (`prove-playwright-page.ts`): `newPage(options?)`, `pages()` and `waitForEvent('page', options?)`.
  *
  * `user.loginAs(target | externalFlow)` — a fresh host sign-in, resolved as a NEW user bound to the persona the host
@@ -42,6 +44,7 @@ keeps round 1's), never in `kovo.personas` / `all` / the slots; `undefined` when
  * `Promise.all` stays the untouched language intrinsic.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { ADMIN_RANK } from '../../core/auth/declared-role-rank.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { SandboxPersonaView } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -126,6 +129,9 @@ const LOGIN_AS_USAGE =
 const sameRank = (a: SandboxPersonaView, b: SandboxPersonaView): boolean => a.rank === b.rank
 const outranks = (a: SandboxPersonaView, b: SandboxPersonaView): boolean =>
   a.rank !== null && b.rank !== null && a.rank > b.rank
+/** `admin` slot: outranks `owner` at the administrative tier (a mid-tier lead outranks a member but is no admin). */
+const adminOver = (a: SandboxPersonaView, owner: SandboxPersonaView): boolean =>
+  outranks(a, owner) && a.rank !== null && a.rank >= ADMIN_RANK
 
 /** The structural slot assignment over `kovo.personas` (see the module doc). */
 export function userSlotsOf<P extends SandboxPersonaView>(
@@ -150,7 +156,7 @@ export function userSlotsOf<P extends SandboxPersonaView>(
     outsider:
       tenant === null ? undefined : authed.find(p => p.tenant !== null && p.tenant !== tenant),
     peer: owner === undefined ? undefined : tenantMates.find(p => sameRank(p, owner)),
-    admin: owner === undefined ? undefined : tenantMates.find(p => outranks(p, owner)),
+    admin: owner === undefined ? undefined : tenantMates.find(p => adminOver(p, owner)),
     anon,
   }
 }
@@ -303,6 +309,8 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
       authenticated: view.authenticated,
       rank: view.rank,
       label: view.label,
+      custody: view.custody,
+      exploreSendable: view.exploreSendable,
       fetch: (url: unknown, init?: unknown) => userFetch(deps, view.id, url, init),
       secret: (slot: unknown) => deps.secret(view.id, slot),
       newPage: async (options?: unknown) =>
@@ -353,12 +361,27 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
 const USER_USAGE =
   "const user = kovo.user(kovo.personas[i].id) (a kovo.personas id, 'anonymous' included)"
 
-/** `kovo.user(id)`: the `kovo.users` entry of a `kovo.personas` id; an unknown id fails fast with the known ids. */
-export function kovoUserApi(users: KovoUsers): (id: unknown) => SandboxUser {
+/**
+ * `kovo.user(id)`: the `kovo.users` entry of a `kovo.personas` id. A `reserved` id (a configured roster persona this
+ * explore round withholds for prove rounds; empty in a proof round) fails fast as `persona_reserved_for_prove` naming
+ * the sendable ids; any other unknown id fails fast with the known ids.
+ */
+export function kovoUserApi(
+  users: KovoUsers,
+  reserved: ReadonlySet<string>,
+): (id: unknown) => SandboxUser {
   const byId = new Map(users.all.map(u => [u.id, u]))
   return id => {
     const user = typeof id === 'string' ? byId.get(id) : undefined
     if (user !== undefined) return user
+    if (typeof id === 'string' && reserved.has(id)) {
+      throw new ProveSandboxApiMisuseError(
+        `kovo.user: persona ${id} is reserved for prove rounds (excluded in explore); use a sendable explore ` +
+          `persona: ${[...byId.keys()].join(', ')}`,
+        `${USER_USAGE}; send as ${JSON.stringify(id)} inside a --prove script`,
+        'persona_reserved_for_prove',
+      )
+    }
     // `kovo.user('anon')`: a slot name, not a persona id; name the slot's persona id.
     const slotUser: unknown =
       typeof id === 'string' && Object.hasOwn(users, id) ? Reflect.get(users, id) : undefined

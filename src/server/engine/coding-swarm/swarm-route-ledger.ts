@@ -22,7 +22,7 @@
  * (`route_ledger.status_split_role_partitioned`): same-role / cross-tenant splits, anonymous 2xx and unproved 2xx
  * writes keep the board.
  */
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { extractRouteFamily, normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
@@ -142,7 +142,7 @@ export interface ServedSpecFold {
   readonly exchanges: readonly ProveExploreExchange[]
   /** Host directory the round's exchange bodies are archived in (`<scratchDir>/exchanges`). */
   readonly exchangesDir: string
-  /** Host directory of the run-shared plane (`/kovo-shared`): its `openapi-routes.jsonl`, when published, grows. */
+  /** Host directory of the run-shared plane (`/kovo-shared`): its `openapi-routes.jsonl` always grows. */
   readonly plane: string
 }
 
@@ -321,8 +321,8 @@ export class SwarmRouteLedger {
   /**
    * Live wire OpenAPI feedback: every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x
    * document seeds `discovered` with its operations (`servers[0].url` pathname / `basePath` mounted) and appends their
-   * rows to the plane's `openapi-routes.jsonl` when published. Raw `unprobedRoutes` telemetry only; any other body is
-   * ignored, an unarchived or clipped body is never parsed (`route_ledger.served_body_*`, fail closed).
+   * rows to the plane's `openapi-routes.jsonl` (created when not yet published). Raw `unprobedRoutes` telemetry only; any
+   * other body is ignored, an unarchived or clipped body is never parsed (`route_ledger.served_body_*`, fail closed).
    */
   foldServedSpecs(f: ServedSpecFold): void {
     const rows: OpenapiRouteRow[] = []
@@ -358,8 +358,8 @@ export class SwarmRouteLedger {
     }
     if (rows.length === 0) return
     this.counter('route_ledger.served_spec_ops', rows.length)
-    const doc = join(f.plane, OPENAPI_ROUTES_DOC)
-    if (existsSync(doc)) appendLineShared(doc, rows.map(r => JSON.stringify(r)).join('\n'))
+    mkdirShared(f.plane) // a live-captured spec always persists, published or not
+    appendLineShared(join(f.plane, OPENAPI_ROUTES_DOC), rows.map(r => JSON.stringify(r)).join('\n'))
   }
 
   /** Fold the complete wire-index lines appended since the previous fold (a missing file has no frames yet). */
@@ -497,6 +497,8 @@ export class SwarmRouteLedger {
         out.push({ kind: 'missing_strata', op, missing })
       if (entry.method !== 'GET' || entry.pathTemplate.split('/').pop()?.startsWith(':') !== false)
         continue
+      // Only a collection the wire answered `2xx` is live: an only-404 / only-denied GET has no write sibling to miss.
+      if (![...entry.sightings.values()].some(s => statusBucketOf(s.status) === '2xx')) continue
       const item = `${entry.pathTemplate === '/' ? '' : entry.pathTemplate}/:id`
       const sent = WRITE_SIBLING_METHODS.some(
         m => this.routes.has(`${m} ${entry.pathTemplate}`) || this.routes.has(`${m} ${item}`),

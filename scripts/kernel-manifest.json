@@ -322,6 +322,7 @@
     "src/server/kernel/support/int-key-plane.ts",
     "src/server/kernel/support/json-leaves.ts",
     "src/server/kernel/support/kernel-citations.ts",
+    "src/server/kernel/support/key-address-planes.ts",
     "src/server/kernel/support/lattice-role-order.ts",
     "src/server/kernel/support/login-bounce.ts",
     "src/server/kernel/support/missing-authentication-anon-carriers.ts",
@@ -5411,6 +5412,17 @@
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/key-address-planes.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/support/object-address-planes.ts::re-export"
       ]
     },
     {

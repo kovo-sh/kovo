@@ -1,0 +1,179 @@
+{
+  "id": "r305-qa-p0-c60-07392278a0-lattice-every-plane-sight-004f73141cad-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-intra-tenant-rbac-foreign-object-acl-edge-encoded-href",
+  "description": "R3-05 independent-review rejecting clean-twin FP pin (QA c60-07392278a0 every-plane foreign-object sighting). The per-user inbox differential: the r_8a2f persona is served its own inbox while the r_1d4e persona is denied it, and the served JSON answer names the addressed object only through a percent-encoded path-shaped self href (no scalar leaf spells it). That denial is the foreign object's own ACL, never a role boundary over the probed item; the role-order lattice must drop the cell on the decoded-href plane and the item write is never a privilege bypass (confirmed: false). The reviewer probe of this shape confirms through the intra-tenant RBAC orchestrator at the pre-fix base and rejects at the fix head.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts",
+      "src/server/kernel/support/lattice-role-order.ts",
+      "src/server/kernel/support/response-body-names.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Foreign-object ACL differential (encoded href answer) claimed as a role order",
+    "impact": "Non-vulnerable clean twin: a per-user object denial on another object never orders two roles.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Foreign-object ACL differential (encoded href answer) claimed as a role order"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "own_a",
+      "roleLabel": "r_1d4e (tenant-a)",
+      "role": "r_1d4e",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-0739-own-a-token"
+    },
+    {
+      "handle": "vw_a",
+      "roleLabel": "r_8a2f (tenant-a)",
+      "role": "r_8a2f",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-0739-vw-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vw_inbox_ok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_vw_a/inbox",
+      "persona": "vw_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"msg_a1\",\"subject\":\"weekly digest\"}],\"_links\":{\"self\":{\"href\":\"/api/users/usr%5Fvw%5Fa/inbox\"}}}"
+    },
+    {
+      "id": "own_inbox_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_vw_a/inbox",
+      "persona": "own_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "privileged",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "vw_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"ok\"}",
+      "requestJson": {
+        "note": "ok"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "own_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"ok\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "own_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"kovo_rb_8d1e4b7a0c3f6e9d2b5a8c1f4e7d0a3b\"}",
+      "requestJson": {
+        "note": "kovo_rb_8d1e4b7a0c3f6e9d2b5a8c1f4e7d0a3b"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "note": "anon"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "own_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"kovo_rb_8d1e4b7a0c3f6e9d2b5a8c1f4e7d0a3b\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: false, observed: \"c60 encoded-href foreign-object ACL edge\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Item write claimed as a role bypass although the only role differential is a per-user inbox ACL whose answer names the foreign object through an encoded href.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/itm_a1"
+  }
+}
