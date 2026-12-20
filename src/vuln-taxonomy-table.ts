@@ -7,7 +7,15 @@ import type { DedupeFamilyException, VulnTaxonomyEntry } from './vuln-taxonomy-t
  * table rather than maintaining parallel regex ladders or separate CWE-family maps.
  */
 /** Shared object/tenant authorization CWE family (BOLA, dual-tenant ABAC, cross-tenant data access). */
-const AUTHORIZATION_CWE_FAMILY: readonly string[] = Object.freeze(['CWE-639', 'CWE-284', 'CWE-285', 'CWE-862', 'CWE-863', 'CWE-566', 'CWE-1220'])
+const AUTHORIZATION_CWE_FAMILY: readonly string[] = Object.freeze([
+  'CWE-639',
+  'CWE-284',
+  'CWE-285',
+  'CWE-862',
+  'CWE-863',
+  'CWE-566',
+  'CWE-1220',
+])
 
 export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
   {
@@ -58,7 +66,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'broken-access-control',
     label: 'broken object-level authorization',
     impact: 'An authenticated actor read or changed a resource owned by another tenant or user.',
-    remediation: 'Enforce an object-level authorization check on every request that names a resource id.',
+    remediation:
+      'Enforce an object-level authorization check on every request that names a resource id.',
   },
   {
     id: 'dual_tenant_abac',
@@ -68,8 +77,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'authorization',
     owaspCategory: 'broken-access-control',
     label: 'cross-tenant ABAC authorization bypass',
-    impact: 'An actor crossed a multi-tenant or role-matrix authorization boundary via a chained sequence.',
-    remediation: 'Enforce tenant and object-level authorization invariants uniformly on every read, batch, and mutation path.',
+    impact:
+      'An actor crossed a multi-tenant or role-matrix authorization boundary via a chained sequence.',
+    remediation:
+      'Enforce tenant and object-level authorization invariants uniformly on every read, batch, and mutation path.',
   },
   {
     id: 'cross_tenant_data_access',
@@ -86,8 +97,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'authorization',
     owaspCategory: 'broken-access-control',
     label: 'cross-tenant data access',
-    impact: 'An authenticated actor in one tenant read or changed an object that another tenant’s account created.',
-    remediation: 'Scope every object lookup to the caller’s tenant server-side and return 403/404 for objects owned by another tenant.',
+    impact:
+      'An authenticated actor in one tenant read or changed an object that another tenant’s account created.',
+    remediation:
+      'Scope every object lookup to the caller’s tenant server-side and return 403/404 for objects owned by another tenant.',
   },
   {
     id: 'bfla',
@@ -105,7 +118,16 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
       'broken_function_level_authorization',
     ],
     canonicalCwe: 'CWE-285',
-    cweFamily: ['CWE-285', 'CWE-269', 'CWE-862', 'CWE-863', 'CWE-639', 'CWE-284', 'CWE-566', 'CWE-1220'],
+    cweFamily: [
+      'CWE-285',
+      'CWE-269',
+      'CWE-862',
+      'CWE-863',
+      'CWE-639',
+      'CWE-284',
+      'CWE-566',
+      'CWE-1220',
+    ],
     dedupeFamily: 'authorization',
     owaspCategory: 'broken-access-control',
     label: 'broken function-level authorization',
@@ -139,7 +161,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'broken-access-control',
     label: 'path traversal',
     impact: 'Path input escaped the intended base directory on the server.',
-    remediation: 'Resolve canonical paths and verify they remain inside the allowed root directory.',
+    remediation:
+      'Resolve canonical paths and verify they remain inside the allowed root directory.',
   },
   {
     id: 'archive_entry_traversal',
@@ -149,8 +172,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'path_traversal',
     owaspCategory: 'broken-access-control',
     label: 'archive entry traversal',
-    impact: 'An archive served to another principal carried an entry name that escapes the extraction root when unpacked.',
-    remediation: 'Reject or sanitize archive entry names that are absolute or contain parent-directory segments before packing or serving.',
+    impact:
+      'An archive served to another principal carried an entry name that escapes the extraction root when unpacked.',
+    remediation:
+      'Reject or sanitize archive entry names that are absolute or contain parent-directory segments before packing or serving.',
   },
   {
     id: 'sqli',
@@ -180,8 +205,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'sqli',
     owaspCategory: 'injection-input',
     label: 'SQL injection',
-    impact: 'Injected input changed the SQL query structure or timing of the server-side operation.',
-    remediation: 'Use parameterized queries / prepared statements; never concatenate input into SQL.',
+    impact:
+      'Injected input changed the SQL query structure or timing of the server-side operation.',
+    remediation:
+      'Use parameterized queries / prepared statements; never concatenate input into SQL.',
   },
   {
     id: 'nosqli',
@@ -193,7 +220,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'injection-input',
     label: 'NoSQL injection',
     impact: 'Injected query operators or predicates altered a server-side NoSQL query.',
-    remediation: 'Validate and coerce input types strictly and reject untrusted query operator objects.',
+    remediation:
+      'Validate and coerce input types strictly and reject untrusted query operator objects.',
   },
   {
     id: 'ssti',
@@ -204,7 +232,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'injection-input',
     label: 'server-side template injection',
     impact: 'Untrusted input was evaluated by a server-side template engine.',
-    remediation: 'Pass user input as template data rather than compiling it as template source; use a logic-less or sandboxed template context.',
+    remediation:
+      'Pass user input as template data rather than compiling it as template source; use a logic-less or sandboxed template context.',
   },
   {
     id: 'command_injection',
@@ -224,7 +253,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'injection-input',
     label: 'command injection',
     impact: 'Injected input altered a server-side OS command execution.',
-    remediation: 'Pass arguments as an argv array without a shell and strictly allowlist dynamic parameters.',
+    remediation:
+      'Pass arguments as an argv array without a shell and strictly allowlist dynamic parameters.',
   },
   {
     id: 'injection',
@@ -236,8 +266,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'injection_generic',
     owaspCategory: 'injection-input',
     label: 'injection',
-    impact: 'Injected input changed the query/command structure or timing of the server-side operation.',
-    remediation: 'Use parameterized queries and context-appropriate encoding; never concatenate input into a command.',
+    impact:
+      'Injected input changed the query/command structure or timing of the server-side operation.',
+    remediation:
+      'Use parameterized queries and context-appropriate encoding; never concatenate input into a command.',
   },
   {
     id: 'xxe',
@@ -269,8 +301,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'parser_cache',
     owaspCategory: 'injection-input',
     label: 'parser / cache differential boundary bypass',
-    impact: 'A parser or cache key differential between surfaces bypassed access or tenant isolation.',
-    remediation: 'Normalize parsing across layers and key shared caches by tenant and authenticated identity.',
+    impact:
+      'A parser or cache key differential between surfaces bypassed access or tenant isolation.',
+    remediation:
+      'Normalize parsing across layers and key shared caches by tenant and authenticated identity.',
   },
   {
     id: 'xss',
@@ -293,8 +327,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'xss',
     owaspCategory: 'cors-client-side',
     label: 'cross-site scripting',
-    impact: 'Actor-supplied markup was stored or reflected and executed in another user’s browser context.',
-    remediation: 'Encode output for the HTML context and apply a restrictive Content-Security-Policy.',
+    impact:
+      'Actor-supplied markup was stored or reflected and executed in another user’s browser context.',
+    remediation:
+      'Encode output for the HTML context and apply a restrictive Content-Security-Policy.',
   },
   {
     id: 'csrf',
@@ -304,8 +340,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'csrf',
     owaspCategory: 'cors-client-side',
     label: 'cross-site request forgery',
-    impact: 'A cross-site request performed a state change as the victim without a valid intent token.',
-    remediation: 'Require a per-session anti-CSRF token (or SameSite=Lax cookies) on state-changing routes.',
+    impact:
+      'A cross-site request performed a state change as the victim without a valid intent token.',
+    remediation:
+      'Require a per-session anti-CSRF token (or SameSite=Lax cookies) on state-changing routes.',
   },
   {
     id: 'postmessage',
@@ -316,7 +354,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'cors-client-side',
     label: 'insecure postMessage origin validation',
     impact: 'A client-side postMessage handler trusted messages from an unverified origin.',
-    remediation: 'Validate event.origin against an explicit allowlist before acting on postMessage payloads.',
+    remediation:
+      'Validate event.origin against an explicit allowlist before acting on postMessage payloads.',
   },
   {
     id: 'cors_misconfiguration',
@@ -326,8 +365,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'cors',
     owaspCategory: 'cors-client-side',
     label: 'permissive CORS configuration',
-    impact: 'Cross-origin responses reflected untrusted origins or exposed authenticated data cross-origin.',
-    remediation: 'Allowlist trusted origins explicitly and never reflect arbitrary Origin headers with credentials.',
+    impact:
+      'Cross-origin responses reflected untrusted origins or exposed authenticated data cross-origin.',
+    remediation:
+      'Allowlist trusted origins explicitly and never reflect arbitrary Origin headers with credentials.',
   },
   {
     id: 'security_headers',
@@ -337,8 +378,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'security_headers',
     owaspCategory: 'misconfig-exposure',
     label: 'missing or weak security headers',
-    impact: 'Missing browser protection headers weakened defense-in-depth against client-side attacks.',
-    remediation: 'Serve restrictive Content-Security-Policy, X-Content-Type-Options, and framing protection headers.',
+    impact:
+      'Missing browser protection headers weakened defense-in-depth against client-side attacks.',
+    remediation:
+      'Serve restrictive Content-Security-Policy, X-Content-Type-Options, and framing protection headers.',
   },
   {
     id: 'cookie_flags',
@@ -349,7 +392,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'crypto-tls-transport',
     label: 'insecure cookie attributes',
     impact: 'Session cookies lacked Secure, HttpOnly, or SameSite attributes.',
-    remediation: 'Set Secure, HttpOnly, and an appropriate SameSite attribute on all authentication cookies.',
+    remediation:
+      'Set Secure, HttpOnly, and an appropriate SameSite attribute on all authentication cookies.',
   },
   {
     id: 'transport_crypto',
@@ -371,7 +415,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'ssrf-redirects',
     label: 'server-side request forgery',
     impact: 'The target fetched an attacker-supplied destination or out-of-band canary.',
-    remediation: 'Allowlist outbound destinations and block private, loopback, and link-local IP ranges after DNS resolution.',
+    remediation:
+      'Allowlist outbound destinations and block private, loopback, and link-local IP ranges after DNS resolution.',
   },
   {
     id: 'cross_surface_pivot',
@@ -381,8 +426,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'ssrf',
     owaspCategory: 'ssrf-redirects',
     label: 'cross-surface multi-hop privilege pivot',
-    impact: 'An attacker-origin chain pivoted across application surfaces to reach a protected internal or privileged action.',
-    remediation: 'Enforce strict authentication, allowlists, and provenance checks at every cross-service and async boundary.',
+    impact:
+      'An attacker-origin chain pivoted across application surfaces to reach a protected internal or privileged action.',
+    remediation:
+      'Enforce strict authentication, allowlists, and provenance checks at every cross-service and async boundary.',
   },
   {
     id: 'open_redirect',
@@ -393,7 +440,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'ssrf-redirects',
     label: 'open redirect',
     impact: 'An attacker-controlled redirect target sent users to an untrusted external origin.',
-    remediation: 'Restrict redirect targets to relative paths or an explicit allowlist of trusted origins.',
+    remediation:
+      'Restrict redirect targets to relative paths or an explicit allowlist of trusted origins.',
   },
   {
     id: 'webhook_forgery',
@@ -403,8 +451,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'auth_bypass',
     owaspCategory: 'auth-identity',
     label: 'webhook signature forgery',
-    impact: 'A webhook handler accepted an unsigned or forged payload without validating its cryptographic signature.',
-    remediation: 'Verify webhook HMAC signatures in constant time over the raw request body using server-side secret material and enforce replay timestamps.',
+    impact:
+      'A webhook handler accepted an unsigned or forged payload without validating its cryptographic signature.',
+    remediation:
+      'Verify webhook HMAC signatures in constant time over the raw request body using server-side secret material and enforce replay timestamps.',
   },
   {
     id: 'jwt_forgery',
@@ -414,8 +464,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'auth_bypass',
     owaspCategory: 'auth-identity',
     label: 'JWT / token forgery authentication bypass',
-    impact: 'A forged or improperly verified authentication token bypassed authentication on a protected route.',
-    remediation: 'Verify token signatures strictly against an explicit algorithm allowlist and server-controlled key material; reject alg=none and untrusted headers.',
+    impact:
+      'A forged or improperly verified authentication token bypassed authentication on a protected route.',
+    remediation:
+      'Verify token signatures strictly against an explicit algorithm allowlist and server-controlled key material; reject alg=none and untrusted headers.',
   },
   {
     id: 'cryptographic_scope_replay',
@@ -433,8 +485,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'auth_bypass',
     owaspCategory: 'auth-identity',
     label: 'cryptographic scope replay / signature forgery',
-    impact: 'A signed token or webhook signature was forged or replayed across tenant or scope boundaries.',
-    remediation: 'Keep signing material strictly private and bind signatures to tenant, audience, and action scope.',
+    impact:
+      'A signed token or webhook signature was forged or replayed across tenant or scope boundaries.',
+    remediation:
+      'Keep signing material strictly private and bind signatures to tenant, audience, and action scope.',
   },
   {
     id: 'auth_bypass',
@@ -471,8 +525,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'auth_bypass',
     owaspCategory: 'auth-identity',
     label: 'authentication bypass',
-    impact: 'A crafted authentication header, token, or bypass parameter granted access to a route that denies unauthenticated callers.',
-    remediation: 'Enforce server-side session/token verification uniformly and never trust client-supplied identity or bypass headers.',
+    impact:
+      'A crafted authentication header, token, or bypass parameter granted access to a route that denies unauthenticated callers.',
+    remediation:
+      'Enforce server-side session/token verification uniformly and never trust client-supplied identity or bypass headers.',
   },
   {
     id: 'missing_authentication',
@@ -489,8 +545,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'auth_bypass',
     owaspCategory: 'auth-identity',
     label: 'missing authentication',
-    impact: 'A protected endpoint returned a successful response to a request carrying no session or valid credential, so anyone who can reach it can use it anonymously.',
-    remediation: 'Require a valid session or token on this endpoint and reject requests without one with 401 before any business logic runs.',
+    impact:
+      'A protected endpoint returned a successful response to a request carrying no session or valid credential, so anyone who can reach it can use it anonymously.',
+    remediation:
+      'Require a valid session or token on this endpoint and reject requests without one with 401 before any business logic runs.',
   },
   {
     id: 'password_recovery',
@@ -505,8 +563,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'password_recovery',
     owaspCategory: 'auth-identity',
     label: 'weak password recovery',
-    impact: 'The password recovery flow let an actor reset or take over another account without proving control of it.',
-    remediation: 'Issue single-use, short-lived, high-entropy reset tokens bound to the account and delivered only to its verified channel.',
+    impact:
+      'The password recovery flow let an actor reset or take over another account without proving control of it.',
+    remediation:
+      'Issue single-use, short-lived, high-entropy reset tokens bound to the account and delivered only to its verified channel.',
   },
   {
     id: 'temporal_revocation',
@@ -526,8 +586,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'session_revocation',
     owaspCategory: 'auth-identity',
     label: 'stale or revoked credential acceptance',
-    impact: 'A revoked or demoted credential remained honored on a secondary surface after primary revocation.',
-    remediation: 'Propagate session/token revocation synchronously across every primary, streaming, and async surface.',
+    impact:
+      'A revoked or demoted credential remained honored on a secondary surface after primary revocation.',
+    remediation:
+      'Propagate session/token revocation synchronously across every primary, streaming, and async surface.',
   },
   {
     id: 'race_condition',
@@ -547,7 +609,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'race_condition',
     owaspCategory: 'business-logic-race',
     label: 'race condition',
-    impact: 'A synchronized burst of the same request produced divergent outcomes (over-spend or duplicate effect).',
+    impact:
+      'A synchronized burst of the same request produced divergent outcomes (over-spend or duplicate effect).',
     remediation: 'Serialize the state transition (unique constraint, lock, or idempotency key).',
   },
   {
@@ -558,8 +621,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'business_logic',
     owaspCategory: 'business-logic-race',
     label: 'client-controlled price manipulation',
-    impact: 'The server trusted a client-supplied price or amount instead of computing authoritative totals server-side.',
-    remediation: 'Compute prices, discounts, and totals exclusively on the server from authoritative catalog state.',
+    impact:
+      'The server trusted a client-supplied price or amount instead of computing authoritative totals server-side.',
+    remediation:
+      'Compute prices, discounts, and totals exclusively on the server from authoritative catalog state.',
   },
   {
     id: 'business_logic',
@@ -600,7 +665,8 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     owaspCategory: 'business-logic-race',
     label: 'business-logic invariant violation',
     impact: 'A workflow or conservation invariant was violated by a multi-step sequence.',
-    remediation: 'Enforce the invariant server-side atomically and re-validate workflow state on every transition.',
+    remediation:
+      'Enforce the invariant server-side atomically and re-validate workflow state on every transition.',
   },
   {
     id: 'info_disclosure',
@@ -626,18 +692,16 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
   {
     id: 'xff_ratelimit_bypass',
     // The bare `rate_limit_bypass` token stays deliberately unmapped (R3-11 N2 broad-alias ratchet).
-    aliases: [
-      'xff_ratelimit_bypass',
-      'xff_rate_limit_bypass',
-      'rate_limit_spoofing',
-    ],
+    aliases: ['xff_ratelimit_bypass', 'xff_rate_limit_bypass', 'rate_limit_spoofing'],
     canonicalCwe: 'CWE-307',
     cweFamily: ['CWE-307', 'CWE-770', 'CWE-799'],
     dedupeFamily: 'rate_limit',
     owaspCategory: 'business-logic-race',
     label: 'rate-limit bypass',
-    impact: 'A client reset or evaded a rate limit by spoofing client-controlled identity (such as X-Forwarded-For), defeating brute-force and abuse protections.',
-    remediation: 'Key rate limits on a trusted identity (verified client IP from trusted proxies only, or the authenticated account), never on client-supplied headers.',
+    impact:
+      'A client reset or evaded a rate limit by spoofing client-controlled identity (such as X-Forwarded-For), defeating brute-force and abuse protections.',
+    remediation:
+      'Key rate limits on a trusted identity (verified client IP from trusted proxies only, or the authenticated account), never on client-supplied headers.',
   },
   {
     id: 'dos',
@@ -653,8 +717,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'resource_exhaustion',
     owaspCategory: 'business-logic-race',
     label: 'uncontrolled resource consumption',
-    impact: 'A request consumed unbounded server resources (CPU, memory, storage, or time), degrading availability for other users.',
-    remediation: 'Bound input sizes, work per request, and regex complexity, and apply per-identity quotas server-side.',
+    impact:
+      'A request consumed unbounded server resources (CPU, memory, storage, or time), degrading availability for other users.',
+    remediation:
+      'Bound input sizes, work per request, and regex complexity, and apply per-identity quotas server-side.',
   },
   {
     id: 'signed_url_upload_policy',
@@ -670,8 +736,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'upload_storage',
     owaspCategory: 'upload-storage',
     label: 'unrestricted upload policy',
-    impact: 'An actor could upload files without server-enforced size, type, or destination limits, enabling storage abuse and hosting of unwanted content.',
-    remediation: 'Enforce size (content-length-range), content type, and key-prefix conditions on every upload policy and require an authenticated caller to mint upload URLs.',
+    impact:
+      'An actor could upload files without server-enforced size, type, or destination limits, enabling storage abuse and hosting of unwanted content.',
+    remediation:
+      'Enforce size (content-length-range), content type, and key-prefix conditions on every upload policy and require an authenticated caller to mint upload URLs.',
   },
   {
     id: 'vulnerable_component',
@@ -688,8 +756,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'vulnerable_component',
     owaspCategory: 'misconfig-exposure',
     label: 'vulnerable third-party component',
-    impact: 'A deployed dependency version with a known vulnerability is reachable through a live route.',
-    remediation: 'Upgrade the dependency to a fixed version, or disable the vulnerable feature until the upgrade ships.',
+    impact:
+      'A deployed dependency version with a known vulnerability is reachable through a live route.',
+    remediation:
+      'Upgrade the dependency to a fixed version, or disable the vulnerable feature until the upgrade ships.',
   },
   {
     id: 'prototype_pollution',
@@ -699,8 +769,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'prototype_pollution',
     owaspCategory: 'injection-input',
     label: 'prototype pollution',
-    impact: 'Untrusted input modified a shared JavaScript object prototype, changing behavior for unrelated code paths.',
-    remediation: 'Reject `__proto__` / `constructor` / `prototype` keys when merging input and use null-prototype objects or Maps for untrusted keys.',
+    impact:
+      'Untrusted input modified a shared JavaScript object prototype, changing behavior for unrelated code paths.',
+    remediation:
+      'Reject `__proto__` / `constructor` / `prototype` keys when merging input and use null-prototype objects or Maps for untrusted keys.',
   },
   {
     id: 'deserialization',
@@ -710,8 +782,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'deserialization',
     owaspCategory: 'injection-input',
     label: 'insecure deserialization',
-    impact: 'The server deserialized untrusted data into live objects, allowing an actor to influence object types or code paths.',
-    remediation: 'Never deserialize untrusted input with type-polymorphic serializers; use a data-only format with a strict schema.',
+    impact:
+      'The server deserialized untrusted data into live objects, allowing an actor to influence object types or code paths.',
+    remediation:
+      'Never deserialize untrusted input with type-polymorphic serializers; use a data-only format with a strict schema.',
   },
   {
     id: 'subdomain_takeover',
@@ -721,8 +795,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'dns_takeover',
     owaspCategory: 'dns-takeover-infra',
     label: 'subdomain takeover',
-    impact: 'A DNS record points at an unclaimed external resource that an attacker could register to serve content under your domain.',
-    remediation: 'Remove the dangling DNS record or reclaim the referenced cloud resource, and audit DNS records when deprovisioning services.',
+    impact:
+      'A DNS record points at an unclaimed external resource that an attacker could register to serve content under your domain.',
+    remediation:
+      'Remove the dangling DNS record or reclaim the referenced cloud resource, and audit DNS records when deprovisioning services.',
   },
   {
     id: 'prompt_injection',
@@ -732,8 +808,10 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     dedupeFamily: 'prompt_injection',
     owaspCategory: 'llm-ai-security',
     label: 'prompt injection',
-    impact: 'Untrusted content steered a model into ignoring its instructions or invoking tools on the attacker’s behalf.',
-    remediation: 'Treat model input and retrieved content as untrusted, constrain tool permissions, and validate model-initiated actions server-side.',
+    impact:
+      'Untrusted content steered a model into ignoring its instructions or invoking tools on the attacker’s behalf.',
+    remediation:
+      'Treat model input and retrieved content as untrusted, constrain tool permissions, and validate model-initiated actions server-side.',
   },
 ])
 
@@ -746,25 +824,31 @@ export const DEDUPE_FAMILY_EXCEPTIONS: readonly DedupeFamilyException[] = Object
   {
     entryId: 'mass_assignment',
     cwe: 'CWE-285',
-    reason: 'Keep Mass Assignment (CWE-915) disjoint from BOLA/BFLA (CWE-285/CWE-639) in semantic dedupe so both bugs on the same mutation route stay separate.',
+    reason:
+      'Keep Mass Assignment (CWE-915) disjoint from BOLA/BFLA (CWE-285/CWE-639) in semantic dedupe so both bugs on the same mutation route stay separate.',
   },
   {
     entryId: 'mass_assignment',
     cwe: 'CWE-863',
-    reason: 'Keep Mass Assignment (CWE-915) disjoint from BOLA/BFLA (CWE-863/CWE-639) in semantic dedupe so both bugs on the same mutation route stay separate.',
+    reason:
+      'Keep Mass Assignment (CWE-915) disjoint from BOLA/BFLA (CWE-863/CWE-639) in semantic dedupe so both bugs on the same mutation route stay separate.',
   },
   {
     entryId: 'cross_surface_pivot',
     cwe: 'CWE-284',
-    reason: 'A cross-surface pivot receipt may be attributed to the access-control CWE its oracle confirms, but the pivot (SSRF dedupe family) must stay disjoint from plain BOLA/BFLA findings on the same route.',
+    reason:
+      'A cross-surface pivot receipt may be attributed to the access-control CWE its oracle confirms, but the pivot (SSRF dedupe family) must stay disjoint from plain BOLA/BFLA findings on the same route.',
   },
   {
     entryId: 'cross_surface_pivot',
     cwe: 'CWE-639',
-    reason: 'A cross-surface pivot receipt may be attributed to the access-control CWE its oracle confirms, but the pivot (SSRF dedupe family) must stay disjoint from plain BOLA/BFLA findings on the same route.',
-  },  {
+    reason:
+      'A cross-surface pivot receipt may be attributed to the access-control CWE its oracle confirms, but the pivot (SSRF dedupe family) must stay disjoint from plain BOLA/BFLA findings on the same route.',
+  },
+  {
     entryId: 'prompt_injection',
     cwe: 'CWE-77',
-    reason: 'Prompt injection accepts the generic CWE-77 neutralization parent on receipts, but must never dedupe-merge with OS command injection findings on the same route.',
+    reason:
+      'Prompt injection accepts the generic CWE-77 neutralization parent on receipts, but must never dedupe-merge with OS command injection findings on the same route.',
   },
 ])
