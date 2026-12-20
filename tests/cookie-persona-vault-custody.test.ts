@@ -328,12 +328,27 @@ describe('vault-declared principal of an opaque cookie persona (S3b)', () => {
     const input = cliPersonaCreateInput(ok, randomUUID())
     assert.equal(input.principalIdentifier, MEMBER_PRINCIPAL)
     for (const [name, body] of [
-      ['bearer.json', { authKind: 'bearer', secret: 'opaque', principalIdentifier: MEMBER_PRINCIPAL }],
-      ['login.json', { authKind: 'login', secret: 'pw', loginConfig: { adapter: 'imported' }, principalIdentifier: 'u' }],
+      [
+        'bearer.json',
+        { authKind: 'bearer', secret: 'opaque', principalIdentifier: MEMBER_PRINCIPAL },
+      ],
+      [
+        'login.json',
+        {
+          authKind: 'login',
+          secret: 'pw',
+          loginConfig: { adapter: 'imported' },
+          principalIdentifier: 'u',
+        },
+      ],
       ['empty.json', { authKind: 'cookie', secret: MEMBER_COOKIE, principalIdentifier: ' ' }],
       ['number.json', { authKind: 'cookie', secret: MEMBER_COOKIE, principalIdentifier: 31 }],
     ] as const)
-      assert.throws(() => loadPersonaFile(`member_c:${file(name, body)}`, [origin]), /principalIdentifier/, name)
+      assert.throws(
+        () => loadPersonaFile(`member_c:${file(name, body)}`, [origin]),
+        /principalIdentifier/,
+        name,
+      )
   })
 
   it('round-trips through the vault sidecar; a credential rotation drops the declaration', t => {

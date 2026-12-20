@@ -228,7 +228,11 @@ export function loadPersonaFile(
     } catch (err) {
       throw new Error(`Persona JSON file "${filePath}": ${(err as Error).message}`)
     }
-    const principalIdentifier = parsePrincipalIdentifier(filePath, authKind, parsed.principalIdentifier)
+    const principalIdentifier = parsePrincipalIdentifier(
+      filePath,
+      authKind,
+      parsed.principalIdentifier,
+    )
     if (authKind === 'login') {
       return {
         ...base,
@@ -395,6 +399,8 @@ export function cliPersonaCreateInput(
         ...base,
         authKind: p.authKind,
         headerName: p.headerName,
-        ...(p.principalIdentifier !== undefined ? { principalIdentifier: p.principalIdentifier } : {}),
+        ...(p.principalIdentifier !== undefined
+          ? { principalIdentifier: p.principalIdentifier }
+          : {}),
       }
 }

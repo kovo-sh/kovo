@@ -141,7 +141,9 @@ function vaultCookieValues(p: ResolvedPersona): readonly string[] {
  */
 function declaredCookiePrincipal(p: ResolvedPersona): readonly string[] {
   const id = p.principalIdentifier?.trim()
-  return id && p.authKind === 'cookie' && vaultCookieValues(p).some(v => v.trim() !== '') ? [id] : []
+  return id && p.authKind === 'cookie' && vaultCookieValues(p).some(v => v.trim() !== '')
+    ? [id]
+    : []
 }
 
 /**

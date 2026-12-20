@@ -18,7 +18,10 @@ export function writePersonaPrincipalFile(
   const id = principalIdentifier?.trim()
   if (!id) return
   const path = credentialPath + PERSONA_PRINCIPAL_SUFFIX
-  writeFileSync(path, JSON.stringify({ v: 1, principalIdentifier: id }), { mode: 0o600, flag: 'wx' })
+  writeFileSync(path, JSON.stringify({ v: 1, principalIdentifier: id }), {
+    mode: 0o600,
+    flag: 'wx',
+  })
   chmodSync(path, 0o600)
 }
 
