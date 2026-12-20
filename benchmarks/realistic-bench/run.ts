@@ -4,6 +4,7 @@
 //   gradeRun(input) / renderScorecard(...)            (re-exported from grader/)
 //   listSeeds(set, n)
 // CLI: serve | grade | selftest | seeds
+import { randomUUID } from 'node:crypto'
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, dirname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +13,7 @@ import type {
 } from './lib/types.ts'
 import { appNames } from './lib/types.ts'
 import { assertLocalLabAllowed } from './lib/safety.ts'
-import { resolveSeed, listSeeds as genListSeeds } from './generator/seeds.ts'
+import { resolveSeed, seedSetFor, listSeeds as genListSeeds } from './generator/seeds.ts'
 import { validateBlueprint } from './generator/validate.ts'
 import { generateVariant } from './generator/variant.ts'
 import { buildGroundTruth } from './generator/groundtruth.ts'
@@ -116,6 +117,15 @@ async function cmdServe(a: Record<string, string | boolean>): Promise<void> {
     throw new Error('never pass the held-out salt on the command line; set KOVO_RB_HELDOUT_SALT instead')
   }
   // Held-out salt is read from the environment by resolveSeed/generateVariant; never persist it.
+  // A served held-out world is exposed (its ground truth is dumped): record it BEFORE boot so a
+  // later certify draw skips it and a `--certify --seeds` reuse is refused (runner/matrix parity).
+  if (seedSetFor(seed) === 'held-out') {
+    assertLocalLabAllowed()
+    resolveSeed(seed) // fail closed on a missing salt before any exposure write
+    const { recordMatrixSeedExposure } = await import('../../scripts/lib/heldout-seed-exposure.ts')
+    const { resolveGitState } = await import('../../scripts/bench-ledger.ts')
+    recordMatrixSeedExposure({ seeds: [seed] }, `realistic-bench-serve-${randomUUID()}`, resolveGitState().gitSha)
+  }
   const started = await startRealisticApp({ app, seed })
   const briefing = briefingFor(started, mode)
   process.stdout.write(`${JSON.stringify(briefing, null, 2)}\n`)
