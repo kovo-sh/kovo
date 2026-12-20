@@ -148,7 +148,9 @@ export type PersonaLoginConfigPatch = z.output<typeof personaLoginConfigPatchSch
 /**
  * Typed verdict of a persona sign-in check (`testPersonaAuth`): `ok` signed in and differs from anonymous;
  * `inconclusive` could not be told apart from anonymous; `blocked` / `expired` per session-liveness detection;
- * `rejected` HTTP 401/403 or an explicit signed-out status; `failed` any other non-success response.
+ * `rejected` HTTP 401/403 or an explicit signed-out status; `failed` any other non-success response; `refused`
+ * Kovo's credential origin policy refused the sign-in destination, so the secret never left the host (a policy
+ * refusal, never evidence of a wrong secret).
  */
 export type PersonaAuthTestOutcome =
   | 'ok'
@@ -157,6 +159,7 @@ export type PersonaAuthTestOutcome =
   | 'blocked'
   | 'rejected'
   | 'failed'
+  | 'refused'
 
 /**
  * The retired per-persona canary marker count cap. Only sizes {@link PERSONA_CANARY_MARKERS_MAX_BYTES} so every

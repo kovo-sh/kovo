@@ -21,6 +21,7 @@ import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vaul
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import type { AuthenticateResult } from './persona-auth.ts'
+import type { CredentialPlaintextGrant } from './persona-auth-types.ts'
 
 /** Response evidence from the same protected route before expiry and without a session. */
 export interface AuthLivenessCalibration extends Partial<Omit<BrowserLivenessCalibration, 'url' | 'bodySource'>> {
@@ -38,6 +39,8 @@ export interface CredentialAuthRequest {
   readonly email: string
   readonly password: string
   readonly targetOrigin: string
+  /** `local_lab` only for a local-lab project on a lab-enabled server (see `CredentialPlaintextGrant`). */
+  readonly plaintext: CredentialPlaintextGrant
   readonly signal?: AbortSignal | undefined
   readonly tenantId: string | null
   readonly persist: boolean

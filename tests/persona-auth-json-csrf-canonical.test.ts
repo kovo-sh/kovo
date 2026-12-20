@@ -87,6 +87,7 @@ async function login(prefetch: Prefetch, headers?: Record<string, string>): Prom
     'u@csrf.example',
     'pw-csrf',
     ORIGIN,
+    'https_only',
     undefined,
     null,
     false,

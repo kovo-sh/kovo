@@ -785,6 +785,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     'alice@corp.local',
     'correct-horse-canary',
     origin,
+    'https_only',
     undefined,
     null,
     false,

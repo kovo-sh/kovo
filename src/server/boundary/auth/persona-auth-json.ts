@@ -3,7 +3,12 @@
  * with an optional single-flight bearer refresh. Hosted by `PersonaAuthManager`.
  */
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
+import type {
+  AuthenticateResult,
+  CredentialPlaintextGrant,
+  CredentialTargetScope,
+  PersonaAuthStrategyDeps,
+} from './persona-auth-types.ts'
 import {
   cookieCodec,
   credentialOriginHeaders,
@@ -61,6 +66,7 @@ function rejectUnexpectedRedirect(res: Response, label: string): void {
 interface JsonBearerContext {
   readonly deps: PersonaAuthStrategyDeps
   readonly persona: ResolvedPersona
+  readonly credentialScope: CredentialTargetScope
   readonly config: PersonaLoginConfig
   readonly password: string
   readonly tenantId: string | null | undefined
@@ -89,7 +95,7 @@ function jsonBearerRefresh(
   ctx: JsonBearerContext,
   session: MintedPersonaSession,
 ): Pick<AuthenticateResult, 'refresh' | 'refreshIntervalSec'> {
-  const { deps, persona, config, password, tenantId, runId, refreshToken, refreshUrl } = ctx
+  const { deps, persona, credentialScope, config, password, tenantId, runId, refreshToken, refreshUrl } = ctx
   const { tokenPath, refreshTokenPath, refreshIntervalSec } = ctx
   const flightKey = personaRefreshFlightKey('json', persona)
   recordPersonaRefreshToken(flightKey, refreshToken, runId)
@@ -111,7 +117,7 @@ function jsonBearerRefresh(
               currentRefreshToken = latestPersonaRefreshToken(flightKey, currentRefreshToken)
               const refreshTarget = await deps.assertCredentialTarget(
                 refreshUrl,
-                persona.originAllowlist,
+                credentialScope,
                 'JSON refresh URL',
               )
               // Past this point the single-use refresh token is on the wire: the exchange runs to completion and
@@ -273,11 +279,13 @@ export async function jsonLoginStrategy(
   email: string,
   password: string,
   targetOrigin: string,
+  plaintext: CredentialPlaintextGrant,
   signal?: AbortSignal,
   tenantId?: string | null,
   persist = true,
   runId?: string,
 ): Promise<AuthenticateResult> {
+  const credentialScope = { allowlist: persona.originAllowlist, plaintext }
   const loginUrl = config.loginUrl || `${targetOrigin}/api/auth/login`
   const emailField = config.emailField || 'email'
   const passwordField = config.passwordField || 'password'
@@ -295,7 +303,7 @@ export async function jsonLoginStrategy(
   }
   const loginTarget = await deps.assertCredentialTarget(
     loginUrl,
-    persona.originAllowlist,
+    credentialScope,
     'JSON login URL',
   )
   let csrfCookies: PersonaCookieRecord[] = []
@@ -305,7 +313,7 @@ export async function jsonLoginStrategy(
   if (config.csrfPrefetchUrl) {
     const csrfTarget = await deps.assertCredentialTarget(
       config.csrfPrefetchUrl,
-      persona.originAllowlist,
+      credentialScope,
       'CSRF pre-fetch URL',
     )
     const csrfRes = await deps.credentialFetch(
@@ -410,7 +418,7 @@ export async function jsonLoginStrategy(
   const probe: JsonLoginReplayProbe = async (bearer, cookieBundle) => {
     const probeTarget = await deps.assertCredentialTarget(
       probeUrl,
-      persona.originAllowlist,
+      credentialScope,
       'Token replay probe URL',
     )
     const probeOrigin = probeTarget.url.origin
@@ -480,6 +488,7 @@ export async function jsonLoginStrategy(
       {
         deps,
         persona,
+        credentialScope,
         config,
         password,
         tenantId,

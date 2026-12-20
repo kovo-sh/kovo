@@ -253,6 +253,19 @@ export class RpcError extends CliError {
   }
 }
 
+/**
+ * The server function ran and threw: `serverMessage` is its sanitized message without the `<rpc name>: ` prefix, so
+ * a command that owns the user-facing wording (e.g. `persona test`) can show the server's words alone.
+ */
+export class RpcServerError extends CliError {
+  /** @param {string} name @param {string} serverMessage @param {string | undefined} hint */
+  constructor(name, serverMessage, hint) {
+    super(`${name}: ${serverMessage}`, { hint })
+    this.name = 'RpcServerError'
+    this.serverMessage = serverMessage
+  }
+}
+
 /** Call a Kovo server function by name and return its decoded `result`. */
 export async function rpcCall(ctx, conn, name, data) {
   const cookie = ownerCookie(ctx, conn)
@@ -301,10 +314,10 @@ export async function rpcCall(ctx, conn, name, data) {
       hint: res.status === 404 || res.status === 500 ? 'The server may run a different Kovo version; match the CLI to the image tag.' : undefined,
     })
   }
-  if (decoded instanceof Error) throw new CliError(`${name}: ${sanitizeMessage(decoded.message)}`, { hint: modelHint(decoded.message) })
+  if (decoded instanceof Error) throw new RpcServerError(name, sanitizeMessage(decoded.message), modelHint(decoded.message))
   if (decoded && typeof decoded === 'object' && 'error' in decoded && decoded.error) {
     const message = decoded.error instanceof Error ? decoded.error.message : decoded.error?.message ?? String(decoded.error)
-    throw new CliError(`${name}: ${sanitizeMessage(message)}`, { hint: modelHint(message) })
+    throw new RpcServerError(name, sanitizeMessage(message), modelHint(message))
   }
   if (res.status >= 400) throw new CliError(`${name}: HTTP ${res.status} from Kovo.`)
   return decoded && typeof decoded === 'object' && 'result' in decoded ? decoded.result : decoded

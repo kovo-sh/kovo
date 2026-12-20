@@ -420,6 +420,44 @@ test('persona test maps the server verdict to ok, inconclusive and error', async
   assert.equal(env.remediation[0].command, `kovo persona remove bob --project ${PROJECT_ID} --json`)
 })
 
+test('persona test: a policy refusal never blames the secret; a thrown sign-in error drops the RPC name', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const policy =
+    'Browser login URL must use HTTPS; credentials are never sent over plaintext HTTP. Plaintext sign-in is ' +
+    'allowed only on a local-lab project for a lab origin (localhost, a private IP, or a lab service name such as ' +
+    'http://app:3000); otherwise serve the app over HTTPS.'
+  fake.handlers.testPersonaAuthAction = () => ({
+    ok: false,
+    outcome: 'refused',
+    origin: 'http://app-a.example',
+    path: '/',
+    status: 0,
+    durationMs: 0,
+    authHint: policy,
+  })
+  const refused = await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])
+  assert.equal(refused.code, 1)
+  const env = JSON.parse(refused.stdout)
+  assert.equal(env.status, 'error')
+  assert.equal(env.data.check.outcome, 'refused')
+  assert.match(env.data.message, /secret was never sent and is not the problem/)
+  assert.ok(env.data.message.includes(policy), env.data.message)
+  assert.equal(env.remediation[0].command, null)
+  assert.doesNotMatch(JSON.stringify(env), /persona remove/)
+
+  fake.handlers.testPersonaAuthAction = () => {
+    throw new Error('JSON login failed (401): invalid credentials')
+  }
+  const failed = await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])
+  assert.equal(failed.code, 1)
+  const thrown = JSON.parse(failed.stdout)
+  assert.equal(thrown.data.check.outcome, 'failed')
+  assert.match(thrown.data.message, /^Persona alice did not sign in: JSON login failed \(401\): invalid credentials/)
+  assert.doesNotMatch(JSON.stringify(thrown), /testPersonaAuthAction/)
+  assert.equal(thrown.remediation[0].command, `kovo persona remove alice --project ${PROJECT_ID} --json`)
+})
+
 test('persona remove resolves the handle to its id; an unknown handle is a usage envelope', async t => {
   const { home, repo } = labRepo(t)
   const fake = await fakeKovo(t)

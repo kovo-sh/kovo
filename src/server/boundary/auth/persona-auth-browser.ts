@@ -31,10 +31,11 @@ import {
   launchPlaywrightChromium,
 } from '../browser/launch.ts'
 import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
-import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
+import { isLoopbackLiteral } from '../egress/gateway.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
 import { SessionLivenessError } from './session-liveness.ts'
+import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
@@ -58,22 +59,22 @@ export async function launchDefaultChromium(
 
 /**
  * Resolve form/OIDC browser candidate hosts ONCE and strip any unsafe SSRF/metadata/private/unlisted-loopback
- * addresses before pinning them into Chromium's `--host-resolver-rules` and loopback proxy.
+ * addresses before pinning them into Chromium's `--host-resolver-rules` and loopback proxy. A host keeps loopback
+ * only when an exact policy origin names it as a loopback literal, and loopback/private only when an exact policy
+ * origin on it is a local-lab credential origin (`isLabCredentialOrigin`).
  */
 export async function resolveValidatedFormHosts(
   deps: PersonaAuthStrategyDeps,
   candidates: Iterable<string>,
-  allowedOrigins: ReadonlySet<string>,
+  policy: AuthOriginPolicy,
 ): Promise<Map<string, string[]>> {
   const allowedLoopbackHosts = new Set<string>()
-  for (const origin of allowedOrigins) {
-    try {
-      const parsed = new URL(origin)
-      const norm = normalizeHostname(parsed.hostname)
-      if (norm && isLoopbackLiteral(norm)) allowedLoopbackHosts.add(norm)
-    } catch {
-      // Ignore malformed origins.
-    }
+  const labHosts = new Set<string>()
+  for (const origin of policy.personaOrigins) {
+    if (!URL.canParse(origin)) continue
+    const norm = normalizeHostname(new URL(origin).hostname)
+    if (norm && isLoopbackLiteral(norm)) allowedLoopbackHosts.add(norm)
+    if (norm && isLabCredentialOrigin(policy, origin)) labHosts.add(norm)
   }
   const pinnedHosts = new Map<string, string[]>()
   const uniqueCandidates = new Set<string>()
@@ -86,15 +87,10 @@ export async function resolveValidatedFormHosts(
       try {
         const addresses = await deps.resolveHost(host)
         if (!addresses.length) return
-        const allowLoopback = allowedLoopbackHosts.has(host)
-        const safe: string[] = []
-        for (const addr of addresses) {
-          const kind = classifyDetailedAddress(addr)
-          if (kind === 'public') safe.push(addr)
-          else if (kind === 'loopback' && allowLoopback) safe.push(addr)
-          else return // Fail closed on any mixed/rebound private/metadata/loopback resolution!
-        }
-        if (safe.length > 0) pinnedHosts.set(host, safe)
+        const grant = { exactAllowlisted: allowedLoopbackHosts.has(host), labOrigin: labHosts.has(host) }
+        // Fail closed on any mixed/rebound private/metadata/loopback resolution!
+        if (!addresses.every(addr => isCredentialAddressAdmitted(addr, grant))) return
+        pinnedHosts.set(host, [...addresses])
       } catch {
         // Unresolvable hosts get no MAP rule and therefore cannot connect.
       }
@@ -114,7 +110,7 @@ export async function installFormContextEgressGuards(
     allowPlaintextWebSocket: url => isLoopbackLiteral(url.hostname),
     allowWebSocket: async url =>
       policy.isExactAllowlisted(url.origin) &&
-      (await deps.browserHostSafety(url.origin, policy.targetOrigins)).safe,
+      (await deps.browserHostSafety(url.origin, policy)).safe,
     wsFrames: {
       kind: 'auto_forward',
       reason: 'persona form/OIDC login: auth custody, not a probe visit',
@@ -180,7 +176,7 @@ export async function installFormLoginRouteGuard(
       }
       // Re-check DNS immediately before connect: empty/unknown resolution is refused, and a
       // host pinned at launch must still resolve to the pinned address set.
-      const safety = await deps.browserHostSafety(origin, guard.policy.targetOrigins)
+      const safety = await deps.browserHostSafety(origin, guard.policy)
       if (!safety.safe) {
         await route.abort('blockedbyclient')
         return

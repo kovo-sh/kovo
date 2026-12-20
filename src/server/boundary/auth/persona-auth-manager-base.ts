@@ -13,6 +13,7 @@ import type {
   PlaywrightFormBrowserLike,
   RunRefresherControllerEntry,
   RunRefresherStopScope,
+  CredentialTargetScope,
   ValidatedCredentialTarget,
 } from './persona-auth-types.ts'
 import type { PersonaAuthManagerOptions } from './persona-auth.ts'
@@ -30,7 +31,6 @@ import { defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import {
   EgressDeniedError,
-  classifyAddress,
   defaultResolveHost,
   isLoopbackLiteral,
   warnIfEnvProxyEnabled,
@@ -57,7 +57,12 @@ import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { defaultAuthAdapterRegistry } from './registry.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
-import { createAuthLoopbackProxy, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import {
+  createAuthLoopbackProxy,
+  isCredentialAddressAdmitted,
+  isLabCredentialOrigin,
+  resolveAuthOriginPolicy,
+} from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import { launchDefaultChromium } from './persona-auth-browser.ts'
 
@@ -105,10 +110,7 @@ export abstract class PersonaAuthManagerBase {
   private readonly timeoutMs: number
   private readonly resolveHost: (hostname: string) => Promise<string[]>
   protected readonly killSwitch: GlobalKillSwitch
-  private readonly hostSafety = new Map<
-    string,
-    { at: number; addresses: string[]; safe: boolean }
-  >()
+  private readonly hostSafety = new Map<string, { at: number; addresses: string[] }>()
   private readonly runTimers = new Map<string, NodeJS.Timeout[]>()
   private readonly runControllers = new Map<string, RunRefresherControllerEntry>()
   private readonly sessionPool: PersonaSessionPool
@@ -198,6 +200,7 @@ export abstract class PersonaAuthManagerBase {
       }
       const hostname = normalizeHostname(target.url.hostname.replace(/^\[|\]$/g, ''))
       const allowLoopback = target.exactAllowlisted
+      const labOrigin = target.labOrigin ? target.url.origin : null
       try {
         return await this.egress.fetch(
           url,
@@ -208,8 +211,12 @@ export abstract class PersonaAuthManagerBase {
             timeoutMs,
             maxResponseBytes: MAX_PINNED_RESPONSE_BYTES,
             followRedirects: false,
-            allowHttp: allowLoopback && isLoopbackLiteral(hostname),
+            allowHttp: labOrigin !== null || (allowLoopback && isLoopbackLiteral(hostname)),
             ...(allowLoopback ? { allowedLoopbackOnlyHosts: [hostname] } : {}),
+            // A local-lab credential origin dials its lab-network address (exact origin only, never a sibling).
+            ...(labOrigin !== null
+              ? { allowLocalLab: true, allowLocalLabOrigin: (origin: string) => origin === labOrigin }
+              : {}),
           },
         )
       } catch (err) {
@@ -233,9 +240,10 @@ export abstract class PersonaAuthManagerBase {
    * - the host must be a registrable-domain host (or IP literal): shared/private suffixes
    *   (`github.io`, `vercel.app`, `s3.amazonaws.com`, `com.co`, …) and opaque single-label
    *   hosts can never anchor a credential scope;
-   * - the scheme must be HTTPS (HTTP only for an explicitly allowlisted loopback lab);
-   * - resolution must be non-empty and every address public (loopback only for the exact
-   *   allowlisted origin). The returned list is the *only* address set the transport uses.
+   * - the scheme must be HTTPS (HTTP only for an explicitly allowlisted loopback, or an exactly allowlisted lab
+   *   origin under a `local_lab` grant — `isLabCredentialOrigin`);
+   * - resolution must be non-empty and every address public (loopback only for the exact allowlisted origin,
+   *   private only for a lab origin). The returned list is the *only* address set the transport uses.
    *
    * `requireResolution: false` is used for the form browser, whose Chromium resolver rules
    * pin the validated hosts and fail closed (`MAP * ~NOTFOUND`) for everything else; an
@@ -243,7 +251,7 @@ export abstract class PersonaAuthManagerBase {
    */
   private async assertCredentialTarget(
     rawUrl: string,
-    allowlist: readonly string[],
+    scope: CredentialTargetScope,
     label: string,
     options: { requireResolution?: boolean } = {},
   ): Promise<ValidatedCredentialTarget> {
@@ -256,15 +264,16 @@ export abstract class PersonaAuthManagerBase {
     const policy = resolveAuthOriginPolicy({
       profile: 'credential_fetch',
       targetUrl: parsed,
-      allowlist,
-      allowLocalLab: false,
+      allowlist: scope.allowlist,
+      allowLocalLab: scope.plaintext === 'local_lab',
       idpOrigins: undefined,
       scopePolicy: undefined,
       custodyManifest: undefined,
     })
     const verdict = policy.evaluateEgress({ origin: parsed.origin, method: 'GET', url: parsed })
-    if (!verdict.allowed) throw new PersonaAuthError('AUTH_FAILED', `${label} ${verdict.reason}`)
+    if (!verdict.allowed) throw new PersonaAuthError('ORIGIN_REFUSED', `${label} ${verdict.reason}`)
     const exactAllowlisted = policy.isExactAllowlisted(parsed.origin)
+    const labOrigin = isLabCredentialOrigin(policy, parsed.origin)
     // An injected transport without an injected resolver is an embedding/test seam: Kovo
     // cannot observe or pin that transport's DNS, so resolution is the injector's contract.
     // Production (default EgressGateway) always resolves and pins.
@@ -272,7 +281,7 @@ export abstract class PersonaAuthManagerBase {
       options.requireResolution === false ||
       (this.fetchImplInjected && !this.resolveHostInjected)
     ) {
-      return { url: parsed, addresses: [], exactAllowlisted }
+      return { url: parsed, addresses: [], exactAllowlisted, labOrigin }
     }
     const addresses = await this.resolveHost(parsed.hostname)
     if (addresses.length === 0) {
@@ -282,26 +291,26 @@ export abstract class PersonaAuthManagerBase {
       )
     }
     for (const address of addresses) {
-      const kind = classifyAddress(address)
-      if (kind === 'blocked' || (kind === 'loopback' && !exactAllowlisted)) {
+      if (!isCredentialAddressAdmitted(address, { exactAllowlisted, labOrigin })) {
         throw new PersonaAuthError(
-          'AUTH_FAILED',
+          'ORIGIN_REFUSED',
           `${label} host ${parsed.hostname} resolves to a private, loopback, or metadata address.`,
         )
       }
     }
-    return { url: parsed, addresses, exactAllowlisted }
+    return { url: parsed, addresses, exactAllowlisted, labOrigin }
   }
 
   /**
    * Re-check a browser request origin immediately before Chromium is allowed to connect.
    * Empty/unknown resolution is NOT safe (the old `unknown -> safe` branch allowed an
-   * NXDOMAIN-then-rebind answer), and the verdict cache is short-lived (5 s) and stores the
-   * resolved address set so a rebind between checks is visible.
+   * NXDOMAIN-then-rebind answer), and the resolution cache is short-lived (5 s) so a rebind between checks is
+   * visible. The verdict is recomputed per call under `policy` (loopback: exact allowlisted host; private: an exact
+   * local-lab credential origin).
    */
   private async browserHostSafety(
     origin: string,
-    allowlist: readonly string[],
+    policy: AuthOriginPolicy,
   ): Promise<{ safe: boolean; addresses: string[] }> {
     let host: string
     try {
@@ -311,22 +320,21 @@ export abstract class PersonaAuthManagerBase {
     }
     if (!host) return { safe: false, addresses: [] }
     const cached = this.hostSafety.get(host)
-    if (cached && Date.now() - cached.at < 5_000) {
-      return { safe: cached.safe, addresses: cached.addresses }
-    }
-    const addresses = (await this.resolveHost(host)).map(address => address.replace(/^\[|\]$/g, ''))
-    const exactAllowlisted = allowlist.some(entry => {
+    const addresses =
+      cached && Date.now() - cached.at < 5_000
+        ? cached.addresses
+        : (await this.resolveHost(host)).map(address => address.replace(/^\[|\]$/g, ''))
+    if (cached?.addresses !== addresses) this.hostSafety.set(host, { at: Date.now(), addresses })
+    const exactAllowlisted = policy.targetOrigins.some(entry => {
       try {
         return normalizeHostname(new URL(entry).hostname) === host
       } catch {
         return false
       }
     })
-    const kinds = addresses.map(address => classifyAddress(address))
+    const grant = { exactAllowlisted, labOrigin: isLabCredentialOrigin(policy, origin) }
     const safe =
-      addresses.length > 0 &&
-      kinds.every(kind => kind === 'public' || (kind === 'loopback' && exactAllowlisted))
-    this.hostSafety.set(host, { at: Date.now(), addresses, safe })
+      addresses.length > 0 && addresses.every(address => isCredentialAddressAdmitted(address, grant))
     return { safe, addresses }
   }
 

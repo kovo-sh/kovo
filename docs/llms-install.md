@@ -555,8 +555,12 @@ kovo persona test alice --json
 - `ok`: Kovo signed in.
 - `inconclusive` (exit 7): the page looked the same signed out. Ask the user for a page that only signed-in users can
   open and retry with `--verify-path /<path>`.
-- `error`: the sign-in failed (`data.check.outcome`, `message`). If the secret is wrong or expired, run
-  `kovo persona remove <handle> --json` and add the account again.
+- `error` with `data.check.outcome` `refused`: Kovo would not send the secret to that address, so the secret is fine.
+  Do not remove the account. Plain `http://` sign-in only works on a local-lab project at a lab address (the lab
+  service name such as `http://app:3000`, `localhost`, or a private IP). Anywhere else, the app needs `https://`.
+  `message` says which rule refused it.
+- `error` with any other outcome: the sign-in failed. Read `message`. Only when it shows the app refused the
+  account (wrong or expired secret), run `kovo persona remove <handle> --json` and add the account again.
 
 Scan signed in by passing every account:
 

@@ -10,7 +10,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { resolveAuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
+import {
+  isCredentialAddressAdmitted,
+  isLabCredentialOrigin,
+  resolveAuthOriginPolicy,
+} from '../src/server/boundary/auth/auth-origin-policy.ts'
 import type {
   AuthEgressProfile,
   AuthOriginPolicy,
@@ -288,9 +292,9 @@ describe('clean_twin_negative_control: forbidden origins, methods, and header va
       refusal(fetchPolicy, 'GET', 'https://10.0.0.5/'),
       'host 10.0.0.5 is outside the persona origin allowlist.',
     )
-    assert.equal(
+    assert.match(
       refusal(fetchPolicy, 'POST', 'http://app-a.example/api/login'),
-      'must use HTTPS; credentials are never sent over plaintext HTTP.',
+      /^must use HTTPS; credentials are never sent over plaintext HTTP\. Plaintext sign-in is allowed only on a local-lab/,
     )
     assert.equal(
       refusal(fetchPolicy, 'POST', 'https://u:p@app-a.example/'),
@@ -329,5 +333,80 @@ describe('clean_twin_negative_control: forbidden origins, methods, and header va
     assert.deepEqual([...snap.interceptedBearers], [BEARER.slice('Bearer '.length)])
     assert.deepEqual([...snap.requestOrigins].sort(), [APP, IDP].sort())
     await assert.rejects(observer.settleCustody(), /without custody recording/)
+  })
+})
+
+describe('local-lab plaintext credentials (form_login + credential_fetch)', () => {
+  const LAB = 'http://app:3000'
+  const LOOPBACK = 'http://127.0.0.1:3000'
+  const PUBLIC_HTTP = 'http://app-a.example'
+  const credentialPolicy = (
+    profile: 'form_login' | 'credential_fetch',
+    allowlist: readonly string[],
+    allowLocalLab: boolean,
+  ) =>
+    resolveAuthOriginPolicy({
+      profile,
+      targetUrl: new URL(`${allowlist[0]}/login`),
+      allowlist,
+      allowLocalLab,
+      idpOrigins: undefined,
+      scopePolicy: undefined,
+      custodyManifest: undefined,
+    })
+
+  test('a lab project admits plaintext to its exact lab origin only', () => {
+    for (const profile of ['form_login', 'credential_fetch'] as const) {
+      const lab = credentialPolicy(profile, [LAB], true)
+      assert.deepEqual(egress(lab, 'POST', `${LAB}/login`), { allowed: true }, profile)
+      assert.equal(isLabCredentialOrigin(lab, LAB), true, profile)
+      // A sibling lab name or port that is not allowlisted never inherits the grant.
+      assert.equal(isLabCredentialOrigin(lab, 'http://app:4000'), false, profile)
+      assert.equal(isLabCredentialOrigin(lab, 'http://other:3000'), false, profile)
+    }
+  })
+
+  test('the same lab origin on a non-lab project is refused with the remediation', () => {
+    assert.match(
+      refusal(credentialPolicy('credential_fetch', [LAB], false), 'POST', `${LAB}/login`),
+      /^must use HTTPS; .*local-lab project for a lab origin .*otherwise serve the app over HTTPS\.$/,
+    )
+    assert.match(
+      refusal(credentialPolicy('form_login', [LAB], false), 'POST', `${LAB}/login`),
+      /denied non-allowlisted HTTP origin/,
+    )
+    assert.equal(isLabCredentialOrigin(credentialPolicy('credential_fetch', [LAB], false), LAB), false)
+  })
+
+  test('a public http origin on a lab project is refused', () => {
+    assert.match(
+      refusal(credentialPolicy('credential_fetch', [PUBLIC_HTTP], true), 'POST', `${PUBLIC_HTTP}/login`),
+      /^must use HTTPS; credentials are never sent over plaintext HTTP\./,
+    )
+    assert.match(
+      refusal(credentialPolicy('form_login', [PUBLIC_HTTP], true), 'POST', `${PUBLIC_HTTP}/login`),
+      /denied non-allowlisted HTTP origin/,
+    )
+  })
+
+  test('loopback plaintext is unchanged with or without the lab grant', () => {
+    for (const allowLocalLab of [false, true]) {
+      for (const profile of ['form_login', 'credential_fetch'] as const) {
+        const policy = credentialPolicy(profile, [LOOPBACK], allowLocalLab)
+        assert.deepEqual(egress(policy, 'POST', `${LOOPBACK}/login`), { allowed: true }, profile)
+      }
+    }
+  })
+
+  test('lab-network addresses are admitted only for a lab origin; metadata never', () => {
+    const lab = { exactAllowlisted: true, labOrigin: true }
+    const loopbackOnly = { exactAllowlisted: true, labOrigin: false }
+    const none = { exactAllowlisted: false, labOrigin: false }
+    assert.equal(isCredentialAddressAdmitted('172.18.0.5', lab), true)
+    assert.equal(isCredentialAddressAdmitted('172.18.0.5', loopbackOnly), false)
+    assert.equal(isCredentialAddressAdmitted('127.0.0.1', loopbackOnly), true)
+    assert.equal(isCredentialAddressAdmitted('127.0.0.1', none), false)
+    assert.equal(isCredentialAddressAdmitted('169.254.169.254', lab), false)
+    assert.equal(isCredentialAddressAdmitted('93.184.216.34', none), true)
   })
 })

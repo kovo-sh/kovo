@@ -9,6 +9,7 @@ const PERSONA_TEST_OUTCOME_LABELS: Record<PersonaAuthTestOutcome, string> = {
   blocked: 'Blocked',
   rejected: 'Auth rejected',
   failed: 'Check failed',
+  refused: 'Refused by policy',
 }
 
 /** Concise status chip label; the full server/error message renders in the tooltip and inline callout. */
