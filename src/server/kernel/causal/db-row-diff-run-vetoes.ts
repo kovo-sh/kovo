@@ -142,7 +142,7 @@ export const probeAddresses = (values: ProbeRequestValues, pk: string): boolean 
  * a letter or digit dropped (a case-insensitive collation, a separator-less UUID). A high-entropy key never collides
  * under the fold by chance, so the fold only ever widens a veto (fail closed), never a credit.
  */
-function foldedId(s: string): string {
+export function foldedId(s: string): string {
   let out = ''
   for (const ch of s.toLowerCase())
     if (ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9')) out += ch
@@ -214,7 +214,7 @@ function reProbe(p: FactEvidenceProjection, arm: CustodyArm, probe: CustodyArm):
  * `arm`'s sealed wire mentions one of `ids` under the fold: some request or response value leaf (a path segment, query,
  * header, body field, JSON key, or the raw body text) carries it, or a side is not whole (fail closed).
  */
-function wireMentions(arm: CustodyArm, ids: readonly string[]): boolean {
+export function wireMentions(arm: CustodyArm, ids: readonly string[]): boolean {
   const view = sealFactCustodyView([arm.fact])
   if (view === null) return true
   const planes = exchangeValuePlanes(view, arm.fact)
@@ -290,6 +290,9 @@ export function calibrationWireSound(
  * byte-exact re-probe (`reProbe`) and the stage's sound own-row calibration of the probe's exact request (`calibrated`:
  * `null` when none is cited or it is unsound, and its wire re-checked by `calibrationWireSound`) are exempt. A
  * credential-free exchange (no actor, no tenant) is no actor write; a `tenantless` one is (fail closed).
+ * C2: an anonymous write the application did not cleanly refuse whose wire mentions the judged row's key (a public
+ * invite / share link, a magic-link claim) is no actor write but may equally have opened the row to anyone, the actor
+ * included; it vetoes too, unless it is a cited control or a round exchange strictly after the probe.
  */
 export function actorPriorWrite(
   input: DbRowDiffStageInput,
@@ -304,9 +307,14 @@ export function actorPriorWrite(
     reProbe(input.p, arm, probe) ||
     (calibrated !== null &&
       calibrationWireSound(arm, calibrated, probe, input.bracket.targetPk, owner, roundIds))
+  const cited = new Set(input.controls.map(c => c.fact.exchangeId))
+  const anonReach = (arm: CustodyArm): boolean =>
+    arm.fact.isAnonymous &&
+    !cited.has(arm.fact.exchangeId) &&
+    wireMentions(arm, [input.bracket.targetPk])
   return input.run.some(
     arm =>
-      ridesAs(arm, actor) &&
+      (ridesAs(arm, actor) || anonReach(arm)) &&
       arm.fact.exchangeId !== probe.fact.exchangeId &&
       !(roundIds.has(arm.fact.exchangeId) && before(probeAt, armPlace(arm))) &&
       poisons(input.p, arm) &&

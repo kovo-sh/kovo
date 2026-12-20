@@ -32,6 +32,7 @@ import {
   type DbRowGrantPremise,
 } from '../../kernel/support/tenancy-grant-provenance.ts'
 import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
+import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type {
   DbRowRead,
@@ -60,6 +61,7 @@ import {
   roundQuiesceScopeOf,
 } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { canonicalPersonaId } from './persona-aliases.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { DbBracketPhase, DbBracketScope, RoundState } from './prove-round-state.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
@@ -188,7 +190,28 @@ function plantedRowPremiseOf(core: ProveHostCore, target: DbRowTarget): DbRowGra
   return hostPlantedRowCustodyOf({ ...row, foreignParent })
 }
 
-/** The ONE third-tenant persona (neither the owner's nor the actor's live tenant) a bracket replays the probe as. */
+/** The persona's host-custodied role as the one privilege comparator's identity (no attested tier). */
+const rankOf = (role: string | null) =>
+  ({ handle: null, role: normalizeRole(role), tenant: null, auth: 'unknown', sameSite: null }) as const
+
+/**
+ * DJ-DBDIFF S7: a persona whose denial can discharge the kernel's `canonical_op_denied` control: ranked at least as the
+ * actor (`comparePrivilege`: a lower or unknown rank's denial may be a role gate) and holding a sealed planted row of
+ * the target's table other than the target (the own row its served run of the probe's request is judged on, `s0`).
+ */
+function peerEligible(core: ProveHostCore, target: DbRowTarget, actor: string, id: string): boolean {
+  const custody = (p: string) => core.personaMap.get(p) ?? core.personaMap.get(canonicalPersonaId(p))
+  const [peer, prober] = [custody(id), custody(actor)]
+  if (peer === undefined || prober === undefined || peer.id === prober.id) return false
+  const order = comparePrivilege(rankOf(peer.role), rankOf(prober.role))
+  if (order !== 'above' && order !== 'equal') return false
+  return sealedRowsOf(peer.seedRows).some(r => r.table === target.table && r.pk !== target.pk)
+}
+
+/**
+ * The ONE third-tenant persona (neither the owner's nor the actor's live tenant) a bracket replays the probe as, among
+ * the `peerEligible` personas (the actor stays in the custody map: its role is the equal-rank preference).
+ */
 function bracketPeerOf(core: ProveHostCore, target: DbRowTarget, actor: string): string | null {
   const owner = target.owner
   const ownerPersona =
@@ -198,9 +221,14 @@ function bracketPeerOf(core: ProveHostCore, target: DbRowTarget, actor: string):
   const ownerTenant =
     ownerPersona === undefined ? null : liveTenantOf(core.personaMap, ownerPersona.id)
   const actorTenant = liveTenantOf(core.personaMap, actor)
+  const peers = new Map(
+    [...core.personaMap].filter(
+      ([id]) => id === actor || id === canonicalPersonaId(actor) || peerEligible(core, target, actor, id),
+    ),
+  )
   return ownerTenant === null || actorTenant === null
     ? null
-    : thirdTenantPeerOf(core.personaMap, ownerTenant, actorTenant, actor)
+    : thirdTenantPeerOf(peers, ownerTenant, actorTenant, actor)
 }
 
 const port = (core: ProveHostCore) => (core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null)

@@ -1,0 +1,149 @@
+{
+  "id": "r305-djdbdiff-s7-header-marker-and-cotenant-drift-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF S7 header-marker rejecting twin: the host text marker the probe wrote also rides another exchange's request header, so it is no probe-only marker (db_row_diff_marker_not_probe_only, every wire plane scanned and a lossy side failing closed); a co-tenant of the owner's row drifting between s0 and s1 is ambient drift (db_row_diff_ambient_drift); and a single-cycle actor calibration of a boolean toggle never shows the command obeys it (db_row_diff_calibration_unsound).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A marker in another request header, co-tenant drift, or a one-cycle boolean calibration never credits",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the note was synced from a header-carried reference by a background job."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "h1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/inbox",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "x-ref": "kovo_tc_7e1b3d5f9a2c4e6081b3d5f7a9c2e4f6"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "note": "kovo_tc_7e1b3d5f9a2c4e6081b3d5f7a9c2e4f6"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "note": "kovo_tc_7e1b3d5f9a2c4e6081b3d5f7a9c2e4f6"
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"note\": \"kovo_tc_7e1b3d5f9a2c4e6081b3d5f7a9c2e4f6\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write carried the host marker into the owner record's note.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a header-carried marker, co-tenant drift or a one-cycle boolean calibration never credits\" }"
+  },
+  "source": "independent_review"
+}
