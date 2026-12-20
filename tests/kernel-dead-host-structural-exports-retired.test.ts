@@ -2,15 +2,14 @@
  * Retired prod-dead confirmation-kernel exports stay deleted (BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF): the
  * host-origin / persistence-gate helpers of `kernel/receipts/composite-host.ts` and the worker-digest / single-pair
  * wrappers of `kernel/support/structural-diff.ts` had no production caller (only test-facing re-exports). No module
- * under `src/server/kernel/` may export them again; composite-host keeps exactly its live surface, and the zero-caller
- * structural-diff core itself was deleted by DJ-BL6-S3.
+ * under `src/server/kernel/` may export them again; the zero-caller structural-diff core was deleted by DJ-BL6-S3 and the
+ * zero-caller composite-host module (`normalizeMethodToken`) by DJ-BL6-S3B.
  */
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import test, { describe } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import * as compositeHost from '../src/server/kernel/receipts/composite-host.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const RETIRED_EXPORTS = [
@@ -25,6 +24,7 @@ const RETIRED_EXPORTS = [
   'assessStructuralEquivalence',
   'assessStructuralDifferential',
   'normalizeStructuralTokens',
+  'normalizeMethodToken',
 ] as const
 
 function kernelModules(rel: string): string[] {
@@ -38,8 +38,8 @@ function kernelModules(rel: string): string[] {
 }
 
 describe('retired dead composite-host / structural-diff kernel exports', () => {
-  test('composite-host keeps exactly its live runtime exports and structural-diff stays deleted', () => {
-    assert.deepEqual(Object.keys(compositeHost).sort(), ['normalizeMethodToken'])
+  test('composite-host and structural-diff stay deleted', () => {
+    assert.equal(existsSync(join(root, 'src/server/kernel/receipts/composite-host.ts')), false)
     assert.equal(existsSync(join(root, 'src/server/kernel/support/structural-diff.ts')), false)
   })
 

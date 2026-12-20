@@ -232,7 +232,6 @@
     "src/server/kernel/primitives/obligation-core.ts",
     "src/server/kernel/primitives/obligation-types.ts",
     "src/server/kernel/receipts/composite-clean-replay.ts",
-    "src/server/kernel/receipts/composite-host.ts",
     "src/server/kernel/receipts/composite-receipt-1.ts",
     "src/server/kernel/receipts/composite-receipt-2.ts",
     "src/server/kernel/receipts/composite-receipt-3.ts",
@@ -4029,16 +4028,6 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
-    },
-    {
-      "file": "src/server/kernel/receipts/composite-host.ts",
-      "reasons": [
-        "confirmation_entrypoint"
-      ],
-      "matchedExports": [
-        "normalizeMethodToken"
-      ],
-      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/receipts/composite-receipt-1.ts",

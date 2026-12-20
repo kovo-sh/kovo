@@ -8,9 +8,8 @@
  *   1. Export-signature discovery across `src/server/*.ts`: any module exporting
  *      `assess*`, `verify*Receipt`, `evaluate*Oracle`, or `evaluateV8OracleFamily`
  *      is a kernel root.
- *   2. Explicit confirmation-entry roots: the pure verdict halves of the demoted verification runners —
- *      the W4-A2 core `kernel/receipts/composite-host.ts` (the prod-dead script-replay / composite-script
- *      verdict cores were deleted by BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR).
+ *   2. Explicit confirmation-entry roots: pure kernel oracles / support modules bound outside the
+ *      terminal-oracle registry (e.g. `kernel/support/boolean-pair.ts`), so the call-graph walk cannot find them.
  *      A root whose file or symbol disappears FAILS `--check` (no silent drop on moves).
  *   3. Call-graph walk from pure verdict/oracle root functions (`verifyReceipt`,
  *      `verifyCompositeReceipt`, `evaluateTerminalOracle`,
@@ -124,10 +123,6 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   file: string
   symbols: readonly string[]
 }> = Object.freeze([
-  // W4-A2: the inline verification shell (`src/server/verify/inline/exec-verify.ts`, layer `verify`) left the
-  // kernel; it normalizes verified-terminal method tokens through this pure kernel module (BL-TRIM-COMPOSITE-HOST-
-  // AND-STRUCTURAL-DIFF deleted its prod-dead host-origin / persistence-gate exports).
-  { file: 'src/server/kernel/receipts/composite-host.ts', symbols: ['normalizeMethodToken'] },
   // W4-A3 pure boolean-pair minting/parity guard (zero I/O, zero purity violations).
   { file: 'src/server/kernel/support/boolean-pair.ts', symbols: ['mintHostBooleanPair', 'verifyBooleanArmBaseParity'] },
   // V10-P2: pure host-minted tenancy-canary and intra-tenant RBAC verdict oracles, bound on the `createKernel()`
