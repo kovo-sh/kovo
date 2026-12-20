@@ -24,7 +24,7 @@ import {
   type PersonaAuthHealthEvent,
   personaAuthHealthFeed,
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
-import { bindPersonaAuthNotes } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { bindPersonaAuthNotes } from '../src/server/engine/coding-swarm/persona-auth-notes.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 

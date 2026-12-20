@@ -33,7 +33,6 @@ import type {
   RuntimeSurfaceTemplate,
   RuntimeWireTemplate,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { AST_GUARD_ASYMMETRY_DOC } from '../../discovery/audit/cam-guard-asymmetry-map.ts'
 import {
   renderRepoTree,
   REPO_FILES_DOC,
@@ -59,6 +58,8 @@ import {
   SHARED_PLANE_README_FILE,
 } from './shared-plane-readme.ts'
 import type { SwarmSharedFact } from './swarm-board.ts'
+import { renderRepoMapCardSection } from './repo-map/repo-map-prompt.ts'
+import type { RepoMapOutcome } from './repo-map/repo-map-types.ts'
 
 /** Plane file holding the raw observed runtime surface. */
 export const OBSERVED_SURFACE_FILE = 'observed-surface.jsonl'
@@ -278,6 +279,8 @@ export interface RootOrientationCardInput {
   readonly planeHostDir: string
   readonly observed: readonly ObservedSurfaceLine[]
   readonly floorSummary: string
+  /** The settled Turn-0 repo-map recon (white-box cards render its counts-only line; black-box cards never do). */
+  readonly repoMap: RepoMapOutcome
   /** The registered opening ceiling the card renders within (`resolveSwarmSessionBriefMaxBytes`). */
   readonly maxBytes: number
 }
@@ -291,61 +294,12 @@ export interface RootOrientationCard {
   readonly omittedLines: number
 }
 
-/** `k=n` pairs of a count histogram, sorted by key (deterministic card bytes). */
-const renderHistogram = (h: ReadonlyMap<string, number>): string =>
-  [...h]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([k, n]) => `${k}=${n}`)
-    .join(' ') || '-'
-
-/**
- * Counts-only pointers at the `$0` white-box lead docs (never their rows, so no single verification class anchors the
- * Root's Turn-0 split): the sibling-guard asymmetry map's lead / controller line counts and the entrypoint-sink index's
- * row histogram over its own structural `kind` field plus the `sinkKind` field of its `sink` rows.
- */
-function planeLeadDocsSection(planeHostDir: string): string {
-  const asymHost = join(planeHostDir, AST_GUARD_ASYMMETRY_DOC)
-  const asymLines = existsSync(asymHost) ? readFileSync(asymHost, 'utf8').split('\n') : null
-  const asym =
-    asymLines === null
-      ? 'absent'
-      : `controllers=${asymLines.filter(l => l.startsWith('## ')).length} ` +
-        `handler_rows=${asymLines.filter(l => l.startsWith('  ')).length} ` +
-        `unguarded_rows=${asymLines.filter(l => l.startsWith('  unguarded ')).length}`
-  const indexHost = join(planeHostDir, ENTRYPOINT_SINK_INDEX_DOC)
-  let index = 'absent'
-  if (existsSync(indexHost)) {
-    const kinds = new Map<string, number>()
-    const sinkKinds = new Map<string, number>()
-    const rows = readFileSync(indexHost, 'utf8')
-      .split('\n')
-      .filter(l => l.trim() !== '')
-    for (const line of rows) {
-      const row = JSON.parse(line) as { kind?: unknown; sinkKind?: unknown }
-      const kind = String(row.kind)
-      kinds.set(kind, (kinds.get(kind) ?? 0) + 1)
-      if (kind === 'sink') {
-        const sk = String(row.sinkKind)
-        sinkKinds.set(sk, (sinkKinds.get(sk) ?? 0) + 1)
-      }
-    }
-    index =
-      `rows=${rows.length} kinds: ${renderHistogram(kinds)}; ` +
-      `sink rows by sinkKind: ${renderHistogram(sinkKinds)}`
-  }
-  return [
-    'Plane lead docs (counts only; read the rows on disk):',
-    `  /kovo-shared/${AST_GUARD_ASYMMETRY_DOC} (access-control sibling-guard asymmetry): ${asym}`,
-    `  /kovo-shared/${ENTRYPOINT_SINK_INDEX_DOC} (entrypoint -> guard -> sink, every class): ${index}`,
-  ].join('\n')
-}
-
 /**
  * The Root's Turn-0 orientation card (c90 M3): pure structural facts the Root slices areas from, rendered ONCE at boot
  * into its brief (so every checkpoint reset re-delivers it verbatim): the host floor result, the observed surface by
- * canonical API namespace and (white-box) the plane docs' structural counts (`files`, `declared_routes`,
- * `entrypoint_rows`), the head of the `$0` repo topology digest and counts-only pointers at the `$0` lead docs
- * (`planeLeadDocsSection`: never their rows, so no single class anchors Turn 0). The namespace and digest sections share
+ * canonical API namespace and (white-box) the plane docs' structural counts (`files`, `declared_routes`), the head of
+ * the `$0` repo topology digest and the Turn-0 repo map's counts-only line (`renderRepoMapCardSection`: never its rows,
+ * so no single class anchors Turn 0). The namespace and digest sections share
  * `maxBytes` via `proportionalByteShares`; dropped lines are counted and point at the full doc. `seed-manifest.json`
  * never renders.
  */
@@ -358,9 +312,8 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     i.repoTree === null
       ? ''
       : `Structural counts: files=${renderRows(planeDocRows(i.planeHostDir, REPO_FILES_DOC, null))} ` +
-        `declared_routes=${renderRows(planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route'))} ` +
-        `entrypoint_rows=${renderRows(planeDocRows(i.planeHostDir, ENTRYPOINT_SINK_INDEX_DOC, 'entrypoint'))}`
-  const leads = i.repoTree === null ? '' : planeLeadDocsSection(i.planeHostDir)
+        `declared_routes=${renderRows(planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route'))}`
+  const leads = i.repoTree === null ? '' : renderRepoMapCardSection(i.repoMap)
   const treeTitle = `Repository topology (${REPO_TREE_DOC} head):`
   // The plane's published digest (`publishRepoTree`, entrypoint counts once indexed) is the doc workers read; before
   // publication the walk's own digest is the same tree without entrypoint counts.
