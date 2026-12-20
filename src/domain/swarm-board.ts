@@ -72,12 +72,13 @@ export const specialistHandleByProfile: Record<SpecialistProfile, string> = {
   'protocol-cache-edge-specialist': 'edge',
 }
 
-export const specialistProfileByHandle: Record<string, SpecialistProfile> = Object.fromEntries(
-  Object.entries(specialistHandleByProfile).map(([profile, handle]) => [
-    handle,
-    profile as SpecialistProfile,
-  ]),
-)
+export const specialistProfileByHandle: Record<string, SpecialistProfile> =
+  /* @__PURE__ */ Object.fromEntries(
+    Object.entries(specialistHandleByProfile).map(([profile, handle]) => [
+      handle,
+      profile as SpecialistProfile,
+    ]),
+  )
 
 /** Canonical roster offered by the composer autocomplete and roster strip. */
 export const canonicalBoardHandles = [
