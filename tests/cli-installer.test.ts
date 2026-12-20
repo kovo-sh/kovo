@@ -235,7 +235,11 @@ function cleanEnv(): Record<string, string> {
   return env
 }
 
-function runInstaller(t: TestContext, c: ReturnType<typeof newCase>, extra: Record<string, string> = {}) {
+function runInstaller(
+  t: TestContext,
+  c: ReturnType<typeof newCase>,
+  extra: Record<string, string> = {},
+) {
   const env = {
     ...cleanEnv(),
     HOME: c.home,
@@ -268,7 +272,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     rmSync(fx.dir, { recursive: true, force: true })
   })
 
-  test('default path installs @kovo-sh/cli from the registry at the exact `latest` version, then audits it', async (t) => {
+  test('default path installs @kovo-sh/cli from the registry at the exact `latest` version, then audits it', async t => {
     const c = newCase()
     const res = await runInstaller(t, c)
     assert.equal(res.status, 0, res.stderr)
@@ -329,7 +333,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.equal(version.stdout.trim(), LATEST)
   })
 
-  test('KOVO_INSTALL_REF keeps the GitHub source tarball path and never asks the registry', async (t) => {
+  test('KOVO_INSTALL_REF keeps the GitHub source tarball path and never asks the registry', async t => {
     const c = newCase()
     const res = await runInstaller(t, c, { KOVO_INSTALL_REF: 'test-branch' })
     assert.equal(res.status, 0, res.stderr)
@@ -341,7 +345,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.equal(meta.ref, 'test-branch')
   })
 
-  test('an npm failure (sha512 integrity mismatch) stops with a clear error and never falls back to GitHub', async (t) => {
+  test('an npm failure (sha512 integrity mismatch) stops with a clear error and never falls back to GitHub', async t => {
     const c = newCase({ tamperTarball: true })
     const marker = join(c.home, '.kovo', 'cli', 'previous-install')
     mkdirSync(dirname(marker), { recursive: true })
@@ -358,7 +362,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.equal(readFileSync(marker, 'utf8'), 'keep', 'the previous install is untouched')
   })
 
-  test('an invalid registry signature from `npm audit signatures` fails closed', async (t) => {
+  test('an invalid registry signature from `npm audit signatures` fails closed', async t => {
     const c = newCase()
     const marker = join(c.home, '.kovo', 'cli', 'previous-install')
     mkdirSync(dirname(marker), { recursive: true })
@@ -370,7 +374,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.ok(!c.requests().some(r => r.startsWith('/codeload/')))
   })
 
-  test('a user npm setting that hides the release is named, not bypassed', async (t) => {
+  test('a user npm setting that hides the release is named, not bypassed', async t => {
     const c = newCase()
     writeFileSync(join(c.home, '.npmrc'), 'before=2000-01-01T00:00:00.000Z\n')
     const res = await runInstaller(t, c)
@@ -384,7 +388,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.ok(install && !install.includes('--before'), 'the installer never overrides `before`')
   })
 
-  test('a non-plain `latest` dist-tag is refused before npm runs', async (t) => {
+  test('a non-plain `latest` dist-tag is refused before npm runs', async t => {
     const c = newCase({ latest: '0.0.8-rc.1' })
     const res = await runInstaller(t, c)
     assert.notEqual(res.status, 0)
@@ -392,7 +396,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.equal(c.npmLog(), '')
   })
 
-  test('non-loopback test overrides are refused before any download', async (t) => {
+  test('non-loopback test overrides are refused before any download', async t => {
     for (const key of [
       'KOVO_INSTALL_TEST_NPM_REGISTRY_URL',
       'KOVO_INSTALL_TEST_NODE_BASE_URL',
