@@ -192,7 +192,10 @@ export async function protocolStateDiffAfterControl(
 ): Promise<void> {
   const declared = input.oracle
   if (state.explore || declared === undefined) return
-  const oracle = subOracleOf({ oracle: declared, ...(input.mode === undefined ? {} : { mode: input.mode }) })
+  const oracle = subOracleOf({
+    oracle: declared,
+    ...(input.mode === undefined ? {} : { mode: input.mode }),
+  })
   if (oracle !== null) await VARIANTS[oracle].diffHooks.afterControl(core, state, control)
 }
 
