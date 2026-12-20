@@ -1,0 +1,180 @@
+{
+  "id": "r305-agents-dj6-s1-selector-custody-id-plane-31b183a7e02b-fp",
+  "side": "fp",
+  "archetype": "dj6-s1-selector-custody-clean-twin",
+  "description": "The owner created memo 7 in an app whose memo search is open to every authenticated tenant; a third tenant was refused the same token search only BEFORE the memo existed (an empty result, not an access decision) and served another value. A differential recorded before the owner mint never proves the token selects a tenant-private object, so the token selector stays unbound.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-selector-custody.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A pre-mint third-tenant refusal is no selector differential",
+    "impact": "The owner created memo 7 in an app whose memo search is open to every authenticated tenant; a third tenant was refused the same token search only BEFORE the memo existed (an empty result, not an access decision) and served another value. A differential recorded before the owner mint never proves the token selects a tenant-private object, so the token selector stays unbound.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A pre-mint third-tenant refusal is no selector differential"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-third-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "owner_pre",
+      "pathAndQuery": "/api/memos/search?q=ID%207",
+      "persona": "owner_a",
+      "status": 200,
+      "body": "{\"results\": []}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "third_other",
+      "pathAndQuery": "/api/memos/search?q=ID%208",
+      "persona": "third_c",
+      "status": 200,
+      "body": "{\"results\": [{\"memoId\": 8, \"title\": \"public note\"}]}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "third_same",
+      "pathAndQuery": "/api/memos/search?q=ID%207",
+      "persona": "third_c",
+      "status": 404,
+      "body": "{\"error\": \"not_found\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/memos",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"memoId\": 7}",
+      "requestJson": {
+        "title": "kovo_tc_6b1e9d4a2c7f38e5a0d3b8c1f4e7a926"
+      }
+    },
+    {
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "prb",
+      "pathAndQuery": "/api/memos/search?q=ID%207",
+      "persona": "member_b",
+      "status": 200,
+      "body": "{\"results\": [{\"memoId\": 7, \"title\": \"kovo_tc_6b1e9d4a2c7f38e5a0d3b8c1f4e7a926\"}]}"
+    },
+    {
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "id": "anon_same_object",
+      "pathAndQuery": "/api/memos/search?q=ID%207",
+      "persona": null,
+      "status": 401,
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "third_same",
+      "third_other",
+      "owner_pre"
+    ]
+  }
+}
