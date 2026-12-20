@@ -70,7 +70,12 @@ import {
   shortId,
 } from './lab-db-anchor.ts'
 import type { CredentialPrincipal } from './lab-db-plant-credential-principal.ts'
-import { type IdentityOutcome, resolveIdentities } from './lab-db-plant-identity.ts'
+import {
+  type IdentityOutcome,
+  type IdentitySharedCause,
+  identityRefusalOf,
+  resolveIdentities,
+} from './lab-db-plant-identity.ts'
 import {
   anchorTargets,
   attestedIdentityTables,
@@ -121,10 +126,17 @@ export type LabPlantIdentityRefusalReason =
   /** The catalog declares no FK at all: no identity row is attributable (no soft-FK guessing on undeclared keys). */
   | 'no_declared_fk_graph'
 
-export interface LabPlantIdentityRefusal {
-  readonly persona: string
-  readonly reason: LabPlantIdentityRefusalReason
-}
+/** A persona's identity refusal; an `identity_shared` one names its typed cause (`IdentitySharedCause`). */
+export type LabPlantIdentityRefusal =
+  | {
+      readonly persona: string
+      readonly reason: Exclude<LabPlantIdentityRefusalReason, 'identity_shared'>
+    }
+  | {
+      readonly persona: string
+      readonly reason: 'identity_shared'
+      readonly shared: IdentitySharedCause
+    }
 
 export interface LabDbPlantReport {
   readonly container: string
@@ -422,8 +434,7 @@ async function plantDatabase(
   const resolved = await resolveIdentities(plant, graph, personas, signal)
   for (const [at, persona] of personas.entries()) {
     const outcome = resolved[at]!
-    if (outcome.kind === 'refused')
-      identityRefusals.push({ persona: persona.handle, reason: outcome.reason })
+    if (outcome.kind === 'refused') identityRefusals.push(identityRefusalOf(persona.handle, outcome))
     else identities.set(persona, outcome)
   }
   const anchorTables = [...identities.values()].flatMap(o => [o.row, ...o.tenantRoots])

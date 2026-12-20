@@ -434,9 +434,10 @@ describe('7. role-scoped principal tables', () => {
     const planted = await runLabDbPlantStartup({ exec: lab(file), scope, personas: twins, signal })
     assert.equal(planted.kind, 'planted')
     if (planted.kind !== 'planted') return
+    const shared = { kind: 'cross_tenant_holder_shared', table: 'admins' } as const
     assert.deepEqual(planted.databases[0]!.identityRefusals, [
-      { persona: 'admin', reason: 'identity_shared' },
-      { persona: 'mallory', reason: 'identity_shared' },
+      { persona: 'admin', reason: 'identity_shared', shared },
+      { persona: 'mallory', reason: 'identity_shared', shared },
     ])
     assert.equal(planted.plantedRowsByPersona.size, 0)
     const outcome = await adopt(file, twins, [{ persona: 'admin', plaintext: M.a }])

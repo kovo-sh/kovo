@@ -235,9 +235,10 @@ describe('kovo-db-plant --auto: cookie persona identity from the app current-use
     assert.equal(res.status, 0, res.stderr)
     const report = reportOf(res.stdout)
     const refusals = (report['databases'] as { identityRefusals: unknown[] }[])[0]!.identityRefusals
+    const shared = { kind: 'cross_tenant_holder_shared', table: 'users' }
     assert.deepEqual(refusals, [
-      { persona: 'tenant_a_member', reason: 'identity_shared' },
-      { persona: 'tenant_b_member', reason: 'identity_shared' },
+      { persona: 'tenant_a_member', reason: 'identity_shared', shared },
+      { persona: 'tenant_b_member', reason: 'identity_shared', shared },
     ])
     assert.equal(notes.length, 2)
   })
