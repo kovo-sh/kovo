@@ -300,7 +300,8 @@ describe('real proof round', () => {
   it('exposes crypto + archive and a ZIP rides kovo.http as an uploaded file', async () => {
     const sent: unknown[] = []
     const fn = async (_persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
-      sent.push((req as { multipartParts?: unknown }).multipartParts)
+      // The upload only: the round's unsafe hop also warms its anonymous control jar with a credential-free GET.
+      if (req.method === 'POST') sent.push((req as { multipartParts?: unknown }).multipartParts)
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
     }
     const host = createCodingProveHost({

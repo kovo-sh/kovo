@@ -18,7 +18,10 @@ export interface AttestedRedirectResponse {
 }
 
 /** The fragment-free target of `res`'s single attested `Location` resolved against `sourceUrl`; `null` = not followable. */
-export function attestedRedirectTarget(res: AttestedRedirectResponse, sourceUrl: string): URL | null {
+export function attestedRedirectTarget(
+  res: AttestedRedirectResponse,
+  sourceUrl: string,
+): URL | null {
   if (res.status < 300 || res.status >= 400) return null
   const custody = res.headerCustody
   if (custody === undefined || custody.locationCount !== 1 || custody.headerTruncated) return null

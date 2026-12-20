@@ -70,8 +70,11 @@ async function startFixture(access: Access, root: RootShape, seeded = false) {
         res.writeHead(status, { 'content-type': 'application/json', ...headers })
         res.end(body)
       }
-      const json = (status: number, val: unknown, headers: Record<string, string | string[]> = {}) =>
-        reply(status, JSON.stringify(val), headers)
+      const json = (
+        status: number,
+        val: unknown,
+        headers: Record<string, string | string[]> = {},
+      ) => reply(status, JSON.stringify(val), headers)
       const freshToken = () => `csrf-anon-${++nextToken}-0123456789abcdef`
       const seededPage = () => {
         const token = freshToken()
@@ -117,7 +120,11 @@ async function startFixture(access: Access, root: RootShape, seeded = false) {
         if (!auth) return json(401, { error: 'unauthorized' })
         const parsed = JSON.parse(raw) as { title: string }
         const id = String(++nextId)
-        const doc = { id, tenant: actor === 'victim' ? 'tenant-a' : 'tenant-b', title: parsed.title }
+        const doc = {
+          id,
+          tenant: actor === 'victim' ? 'tenant-a' : 'tenant-b',
+          title: parsed.title,
+        }
         docs.set(id, doc)
         return json(201, doc)
       }
@@ -131,7 +138,8 @@ async function startFixture(access: Access, root: RootShape, seeded = false) {
       if (!doc) return json(404, { error: 'not_found' })
       if (req.method === 'GET') {
         // The direct read is tenant-scoped (only `/search` and the write leak across tenants).
-        if (actor === 'anon' && access === 'auth_required') return json(401, { error: 'unauthorized' })
+        if (actor === 'anon' && access === 'auth_required')
+          return json(401, { error: 'unauthorized' })
         if (actor === 'peer' && doc.tenant !== 'tenant-b') return json(404, { error: 'not_found' })
         return json(200, doc)
       }

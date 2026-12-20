@@ -112,11 +112,7 @@ type RedirectClosure =
   | { readonly kind: 'not_redirect' }
   | {
       readonly kind: 'refused'
-      readonly reason:
-        | 'location_unfollowable'
-        | 'off_scope'
-        | 'send_failed'
-        | 'unarmed_write'
+      readonly reason: 'location_unfollowable' | 'off_scope' | 'send_failed' | 'unarmed_write'
     }
   | { readonly kind: 'reprobed'; readonly outcome: 'public_wall' | 'denied' | 'bounce' | 'other' }
 
@@ -416,7 +412,11 @@ async function closeCredentialFreeRedirect(
 ): Promise<RedirectClosure> {
   if (control.status < 300 || control.status > 399) return { kind: 'not_redirect' }
   const target = attestedRedirectTarget(
-    { status: control.status, headers: control.responseHeaders, headerCustody: control.headerCustody },
+    {
+      status: control.status,
+      headers: control.responseHeaders,
+      headerCustody: control.headerCustody,
+    },
     `${control.origin}${control.pathAndQuery}`,
   )
   if (target === null) return { kind: 'refused', reason: 'location_unfollowable' }
