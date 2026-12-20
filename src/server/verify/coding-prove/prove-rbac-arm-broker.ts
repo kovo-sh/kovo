@@ -266,9 +266,12 @@ export async function completeRbacCausalArms(
       tenant,
       outranks,
     })
-    deps.onCounter(`coding_prove.rbac.soft_denial_corroboration.${corroborationLabel(corroboration)}`)
+    deps.onCounter(
+      `coding_prove.rbac.soft_denial_corroboration.${corroborationLabel(corroboration)}`,
+    )
     if (corroboration.kind === 'sent') {
-      witnesses = ledgerWitnessesOf(deps.roleWitnesses, { origin: probe.origin, tenant })?.list ?? witnesses
+      witnesses =
+        ledgerWitnessesOf(deps.roleWitnesses, { origin: probe.origin, tenant })?.list ?? witnesses
       resolved = resolve()
     }
   }
@@ -384,7 +387,7 @@ function bindLivePremise(
 }
 
 /** Outcome of the one non-adaptive soft-200 corroboration read. */
-export type SoftDenialCorroboration =
+type SoftDenialCorroboration =
   | { readonly kind: 'sent'; readonly exchange: RecordedRequestExchange }
   | { readonly kind: 'skipped'; readonly reason: 'already_corroborated' | 'no_owner_route' }
   | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }

@@ -325,7 +325,9 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     oracle: s.oracle,
     bodyless204WriteNoReadback: isBodyless204WriteNoReadback(s, probe),
     policyPremiseVerified:
-      s.policyPremise !== null && s.policyPremise !== undefined && s.policyPremise.hostVerified === true,
+      s.policyPremise !== null &&
+      s.policyPremise !== undefined &&
+      s.policyPremise.hostVerified === true,
   }
   const space = op.indexOf(' ')
   return {

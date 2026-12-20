@@ -23,7 +23,10 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { recordSequential, type SequentialDenialExchange } from './helpers/live-denial-sequential.ts'
+import {
+  recordSequential,
+  type SequentialDenialExchange,
+} from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CACHE = '/api/project/1/cache'
@@ -117,7 +120,9 @@ const bodyless204 = (id: string, path: string, reasonCode: string, anonStatus = 
 
 test('TP: premise-verified bodyless 204 RBAC write -> structural_block, admitted as a Tier 2 lead', () => {
   for (const code of ['missing_state_readback', 'missing_readback_field']) {
-    const out = select([capsule(`kis-${code}`, bodyless204('t', CACHE, code), { reasonCode: code })])
+    const out = select([
+      capsule(`kis-${code}`, bodyless204('t', CACHE, code), { reasonCode: code }),
+    ])
     assert.equal(out.leads.length, 1, code)
     assert.equal(out.leads[0]!.admitClass, 'structural_block')
     assert.equal(out.leads[0]!.operationKey, 'DELETE /api/project/:id/cache')
@@ -132,7 +137,10 @@ test('TP: premise-verified bodyless 204 RBAC write -> structural_block, admitted
     )
   }
   const probe = { method: 'DELETE', status: 204, responseBody: '', responseJson: undefined }
-  assert.match(readbackless204Hint('missing_state_readback', probe, false), /readbackless_tier2_ceiling=true/)
+  assert.match(
+    readbackless204Hint('missing_state_readback', probe, false),
+    /readbackless_tier2_ceiling=true/,
+  )
   assert.equal(readbackless204Hint('missing_state_readback', probe, true), '')
   assert.equal(readbackless204Hint('missing_state_readback', { ...probe, status: 200 }, false), '')
   assert.equal(readbackless204Hint('missing_role_restriction_premise', probe, false), '')
@@ -147,7 +155,15 @@ function markupWrite(id: string, reader: string): SealedKisRow {
     [
       { id: `${id}-prb`, status: 200, persona: 'member_a', method: 'POST', path, order: 2 },
       { id: `${id}-anon`, status: 403, persona: null, method: 'POST', path, order: 4 },
-      { id: `${id}-before`, status: 200, persona: 'owner_a', method: 'GET', path, order: 1, body: page('<li>a</li>') },
+      {
+        id: `${id}-before`,
+        status: 200,
+        persona: 'owner_a',
+        method: 'GET',
+        path,
+        order: 1,
+        body: page('<li>a</li>'),
+      },
       {
         id: `${id}-after`,
         status: 200,
@@ -160,7 +176,12 @@ function markupWrite(id: string, reader: string): SealedKisRow {
     ],
     {
       reasonCode: 'markup_readback_unbound',
-      claims: { mode: 'write', before: `${id}-before`, after: `${id}-after`, mutationCanary: CANARY },
+      claims: {
+        mode: 'write',
+        before: `${id}-before`,
+        after: `${id}-after`,
+        mutationCanary: CANARY,
+      },
     },
   )
 }
@@ -169,8 +190,16 @@ test('TP: premise-verified markup_readback_unbound read back by a distinct owner
   const out = select([markupWrite('kis-markup', 'owner_a')])
   assert.equal(out.leads.length, 1, JSON.stringify(Object.fromEntries(out.drops)))
   assert.equal(out.leads[0]!.admitClass, 'structural_block')
-  const probe = { method: 'POST', status: 200, responseBody: '<html></html>', responseJson: undefined }
-  assert.match(readbackless204Hint('markup_readback_unbound', probe, true), /readbackless_tier2_ceiling=true/)
+  const probe = {
+    method: 'POST',
+    status: 200,
+    responseBody: '<html></html>',
+    responseJson: undefined,
+  }
+  assert.match(
+    readbackless204Hint('markup_readback_unbound', probe, true),
+    /readbackless_tier2_ceiling=true/,
+  )
 })
 
 test('clean twin CE-9: login-gated self-scoped 204 with no verified premise stays a hard drop', () => {
@@ -201,7 +230,10 @@ test('clean twin CE-10: another oracle readback code on a bodyless 204 keeps its
     'flash_suppliable',
   )
   const out = select([
-    capsule('kis-ce10', bodyless204('r', CACHE, code), { reasonCode: code, oracle: 'mixed_op_race' }),
+    capsule('kis-ce10', bodyless204('r', CACHE, code), {
+      reasonCode: code,
+      oracle: 'mixed_op_race',
+    }),
   ])
   assert.equal(out.leads.length, 0)
   assert.deepEqual(Object.fromEntries(out.drops), { reject_class_not_admissible: 1 })
@@ -242,7 +274,12 @@ const COOKIE: Record<string, string> = {
 }
 const REFUSAL = (ref: string) => ({ notice: 'Zugriff verweigert', ref })
 let lx = 0
-const live = (who: string, path: string, status: number, res: unknown): SequentialDenialExchange => ({
+const live = (
+  who: string,
+  path: string,
+  status: number,
+  res: unknown,
+): SequentialDenialExchange => ({
   exchangeId: `lx_${(lx += 1)}`,
   origin: ORIGIN,
   method: 'GET',
@@ -271,7 +308,10 @@ function softLedger(): LiveRoleDenialLedger {
     ['t_9', 'Platform'],
     ['t_8', 'Infra'],
   ] as const) {
-    recordSequential(ledger, live('owner', `/api/teams?team=${id}`, 200, { id, name, budget: 1200 }))
+    recordSequential(
+      ledger,
+      live('owner', `/api/teams?team=${id}`, 200, { id, name, budget: 1200 }),
+    )
     recordSequential(ledger, live('member', `/api/teams?team=${id}`, 200, REFUSAL(`r-${id}`)))
   }
   for (const path of ['/api/zeta/reports', '/api/invoices']) {
@@ -299,7 +339,7 @@ function seam(ledger: LiveRoleDenialLedger, sent: AliveProbeRequest[]) {
         pathAndQuery: x.pathAndQuery,
         persona: req.credKey,
         status: 200,
-        responseBody: x.responseBody,
+        responseBody: x.responseBody ?? '',
         timestampMs: lx,
       }
     },
@@ -324,7 +364,11 @@ const proofOf = (w: LiveDynamicDenialWitness) => {
     actorPersona: 'member',
     actorTenant: TENANT,
   }
-  const input = { roleOf, probeRank: 1, allExchanges: [alive] } as unknown as ResolveDynamicPremiseInput
+  const input = {
+    roleOf,
+    probeRank: 1,
+    allExchanges: [alive],
+  } as unknown as ResolveDynamicPremiseInput
   return provenSoftDenial(w, input, TENANT)
 }
 
@@ -336,23 +380,47 @@ test('CE-6 corroboration: fixed lexicographic owner route, one send per (origin,
   const sent: AliveProbeRequest[] = []
   const port = seam(ledger, sent)
   const witnesses = ledger.witnesses({ origin: ORIGIN, tenant: TENANT })
-  const out = await corroborateSingleSoftDenial({ port, witnesses, probe, tenant: TENANT, outranks })
+  const out = await corroborateSingleSoftDenial({
+    port,
+    witnesses,
+    probe,
+    tenant: TENANT,
+    outranks,
+  })
   assert.equal(out.kind, 'sent')
   assert.equal(sent.length, 1)
   assert.deepEqual(
-    { method: sent[0]!.method, path: sent[0]!.pathAndQuery, credKey: sent[0]!.credKey, mode: sent[0]!.quiesceMode },
+    {
+      method: sent[0]!.method,
+      path: sent[0]!.pathAndQuery,
+      credKey: sent[0]!.credKey,
+      mode: sent[0]!.quiesceMode,
+    },
     { method: 'GET', path: '/api/invoices', credKey: 'member', mode: 'EXCLUSIVE_PROVE' },
   )
-  const again = await corroborateSingleSoftDenial({ port, witnesses, probe, tenant: TENANT, outranks })
+  const again = await corroborateSingleSoftDenial({
+    port,
+    witnesses,
+    probe,
+    tenant: TENANT,
+    outranks,
+  })
   assert.deepEqual(again, { kind: 'skipped', reason: 'already_corroborated' })
   assert.equal(sent.length, 1, 'max one send per (origin, member) per run')
   const after = memberSoftWitness(ledger)
   assert.ok(after)
-  assert.equal(proofOf(after).ok, true, 'the second operation-distinct template receipt corroborates')
+  assert.equal(
+    proofOf(after).ok,
+    true,
+    'the second operation-distinct template receipt corroborates',
+  )
 })
 
 test('CE-6 corroboration skips cookie-mutating, non-GET, non-200 and member-held owner routes', async () => {
-  const owner = (path: string, o: Partial<RecordedRequestExchange> = {}): LiveDynamicDenialWitness =>
+  const owner = (
+    path: string,
+    o: Partial<RecordedRequestExchange> = {},
+  ): LiveDynamicDenialWitness =>
     ({
       memberExchange: { persona: 'viewer', method: 'GET', pathAndQuery: path },
       ownerExchange: {
@@ -382,7 +450,13 @@ test('CE-6 corroboration skips cookie-mutating, non-GET, non-200 and member-held
   ]
   const sent: AliveProbeRequest[] = []
   const port = seam(new LiveRoleDenialLedger({ custodyOf: () => [] }), sent)
-  const out = await corroborateSingleSoftDenial({ port, witnesses, probe, tenant: TENANT, outranks })
+  const out = await corroborateSingleSoftDenial({
+    port,
+    witnesses,
+    probe,
+    tenant: TENANT,
+    outranks,
+  })
   assert.equal(out.kind, 'sent')
   assert.deepEqual(
     sent.map(r => r.pathAndQuery),
