@@ -665,3 +665,11 @@ test('install.sh and install.ps1 embed the same server-image commit picker and w
   assert.equal(/\$ImageWalkMaxCommits = '(\d+)'/.exec(win)?.[1], String(WALK_MAX))
   assert.ok(!win.includes('Get-ZipCommit'), 'the commit comes from the picker, not the zip comment')
 })
+
+test('install.ps1 reads zip entries through a throwing call and removes a ~\\.kovo it created on failure', () => {
+  const win = readFileSync(INSTALL_PS1, 'utf8')
+  assert.ok(win.includes('@($archive.get_Entries())'), 'a swallowed getter exception must not look like an empty ref')
+  assert.ok(!win.includes('$archive.Entries'), 'no swallowing property read of the zip entries')
+  assert.match(win, /source archive of \$installLabel is unreadable on Windows/)
+  assert.match(win, /if \(-not \$installed -and -not \$kovoExisted/)
+})

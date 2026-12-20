@@ -93,6 +93,9 @@ function Install-Kovo {
   $nodeDir = Join-Path $runtimeDir 'node'
   $cliDir = Join-Path $kovoDir 'cli'
 
+  # A failed first install removes the ~\.kovo it created, so a failed install changes nothing.
+  $kovoExisted = Test-Path -LiteralPath $kovoDir
+  $installed = $false
   New-Item -ItemType Directory -Force -Path $kovoDir | Out-Null
   $stage = Join-Path $kovoDir ".install-tmp.$PID"
   if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
@@ -388,7 +391,12 @@ if (picked === tip) {
       $cliStage = Join-Path $stage 'cli'
       $archive = [System.IO.Compression.ZipFile]::OpenRead($srcZip)
       try {
-        foreach ($entry in $archive.Entries) {
+        # get_Entries() as a method call: a throwing property getter is swallowed by PowerShell, which would turn an
+        # unreadable archive (e.g. a tracked path with a control character) into an empty loop and blame the ref.
+        try { $entries = @($archive.get_Entries()) }
+        catch { throw "kovo-install: the source archive of $installLabel is unreadable on Windows: $($_.Exception.Message)" }
+        if ($entries.Count -eq 0) { throw "kovo-install: the source archive of $installLabel has no entries (download truncated?)." }
+        foreach ($entry in $entries) {
           $name = $entry.FullName -replace '\\', '/'
           $slash = $name.IndexOf('/')
           if ($slash -lt 0) { continue }
@@ -472,8 +480,12 @@ if (picked === tip) {
     if ($systemNode) { Say "installed Kovo CLI ($installLabel) into $kovoDir, running on your Node.js v$systemNodeVersion" }
     else { Say "installed Kovo CLI ($installLabel) with Node.js v$NodeVersion into $kovoDir" }
     Say 'kovo works in this PowerShell session now; other already-open terminals need a restart.'
+    $installed = $true
   } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -Recurse -Force -LiteralPath $stage -ErrorAction SilentlyContinue }
+    if (-not $installed -and -not $kovoExisted -and (Test-Path -LiteralPath $kovoDir)) {
+      Remove-Item -Recurse -Force -LiteralPath $kovoDir -ErrorAction SilentlyContinue
+    }
   }
 
   if (-not $runSetup) {
