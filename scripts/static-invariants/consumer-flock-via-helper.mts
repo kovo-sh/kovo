@@ -219,7 +219,9 @@ function shellLockVars(cmds: readonly string[]): Set<string> {
         grew = true
       }
       const lockPath =
-        value.includes(LOCK_NAME) || (viaHelper && PATH_SUBCOMMAND.test(value)) || expandsAny(value, lockVars)
+        value.includes(LOCK_NAME) ||
+        (viaHelper && PATH_SUBCOMMAND.test(value)) ||
+        expandsAny(value, lockVars)
       if (lockPath && !lockVars.has(name)) {
         lockVars.add(name)
         grew = true
@@ -243,9 +245,13 @@ function rawShellConsumerFlocks(rel: string, src: string): string[] {
   for (const cmd of cmds) {
     const head = cmd.split('\n')[0]
     if (cmd.includes(LOCK_NAME))
-      out.push(`${rel}: ${head} (spell the consumer lock via ${PATH_FN} in ${HELPER}, never in shell)`)
+      out.push(
+        `${rel}: ${head} (spell the consumer lock via ${PATH_FN} in ${HELPER}, never in shell)`,
+      )
     else if (FLOCK_CMD.test(cmd) && (expandsAny(cmd, lockVars) || expandsAny(cmd, lockFds)))
-      out.push(`${rel}: ${head} (take the consumer flock via \`${HELPER} hold\`, never a raw flock)`)
+      out.push(
+        `${rel}: ${head} (take the consumer flock via \`${HELPER} hold\`, never a raw flock)`,
+      )
   }
   return out
 }

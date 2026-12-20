@@ -77,7 +77,12 @@ function ownerPid(lockPath: string): string {
  * locked, `.owner` names `ownerPid` (the merge-stream run) and the flock is held until that pid dies or this process
  * is signalled; it exits 0 without acquiring when `ownerPid` dies first.
  */
-async function hold(stateDir: string, owner: number, ready: string, timeoutSec: number): Promise<number> {
+async function hold(
+  stateDir: string,
+  owner: number,
+  ready: string,
+  timeoutSec: number,
+): Promise<number> {
   const lockPath = consumerFlockPath(stateDir)
   const redLock = join(stateDir, 'main-red.lock')
   const deadline = Date.now() + timeoutSec * 1000
@@ -93,7 +98,10 @@ async function hold(stateDir: string, owner: number, ready: string, timeoutSec: 
           process.exit(0)
         })
       const since = new Date().toISOString()
-      writeFileSync(`${lockPath}.owner`, `pid=${owner}\nsince=${since}\nnonce=${lock.lease.nonce}\n`)
+      writeFileSync(
+        `${lockPath}.owner`,
+        `pid=${owner}\nsince=${since}\nnonce=${lock.lease.nonce}\n`,
+      )
       writeFileSync(ready, 'locked\n')
       while (pidAlive(owner)) await sleep(HOLD_POLL_MS)
       lock.release()
@@ -107,7 +115,13 @@ async function hold(stateDir: string, owner: number, ready: string, timeoutSec: 
   }
 }
 
-async function main([command, stateDir, owner, ready, timeout]: readonly string[]): Promise<number> {
+async function main([
+  command,
+  stateDir,
+  owner,
+  ready,
+  timeout,
+]: readonly string[]): Promise<number> {
   if (!stateDir) throw new Error('usage: merge-train-consumer-flock.mts path|hold <gateStateDir> …')
   if (command === 'path') {
     console.log(consumerFlockPath(stateDir))
@@ -117,7 +131,9 @@ async function main([command, stateDir, owner, ready, timeout]: readonly string[
   const pid = Number(owner)
   const secs = Number(timeout)
   if (!Number.isSafeInteger(pid) || pid <= 0 || !ready || !Number.isSafeInteger(secs) || secs < 0)
-    throw new Error('usage: merge-train-consumer-flock.mts hold <gateStateDir> <ownerPid> <readyFile> <timeoutSec>')
+    throw new Error(
+      'usage: merge-train-consumer-flock.mts hold <gateStateDir> <ownerPid> <readyFile> <timeoutSec>',
+    )
   try {
     return await hold(stateDir, pid, ready, secs)
   } catch (err) {

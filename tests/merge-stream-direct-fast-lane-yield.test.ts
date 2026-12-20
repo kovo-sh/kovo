@@ -48,7 +48,11 @@ test('a live fast-lane marker makes merge-stream yield the consumer flock: no ga
   const r = await s.run()
   const ctx = `exit=${r.code}\nstdout=${r.stdout}\nstderr=${r.stderr}`
   assert.equal(mergeStatus(r.stdout), 'LOCK_TIMEOUT', ctx)
-  assert.match(reason(r.stdout), new RegExp(`YIELD_FAST_LANE pid=${process.pid} branches=agents/fast`), ctx)
+  assert.match(
+    reason(r.stdout),
+    new RegExp(`YIELD_FAST_LANE pid=${process.pid} branches=agents/fast`),
+    ctx,
+  )
   assert.match(`${r.stdout}${r.stderr}`, /left to the waiting fast lane/, ctx)
   assert.equal(gateSaw(s.fx), null, 'the gate never ran')
   assert.equal(landed(s.fx), false, 'main untouched')
@@ -115,10 +119,16 @@ function tree(t: TestContext, files: Readonly<Record<string, string>>): string {
 test('consumer-flock-via-helper rejects a raw shell flock on the consumer lock, accepts the helper route', t => {
   const { violating, clean } = invariant.fixtures
   const bad = runInvariants([invariant], createRepoContext(tree(t, violating))).rules[0]!.violations
-  const shell = bad.filter(v => v.startsWith('scripts/merge-stream.sh') || v.startsWith('scripts/lib/hand-land.sh'))
+  const shell = bad.filter(
+    v => v.startsWith('scripts/merge-stream.sh') || v.startsWith('scripts/lib/hand-land.sh'),
+  )
   assert.equal(shell.filter(v => v.includes('bash -c')).length, 1, bad.join('\n'))
   assert.equal(shell.filter(v => v.includes('flock -w 5 "$qfd"')).length, 1, bad.join('\n'))
-  assert.equal(shell.filter(v => v.startsWith('scripts/lib/hand-land.sh')).length, 1, bad.join('\n'))
+  assert.equal(
+    shell.filter(v => v.startsWith('scripts/lib/hand-land.sh')).length,
+    1,
+    bad.join('\n'),
+  )
   assert.equal(shell.length, 3, bad.join('\n'))
   const good = runInvariants([invariant], createRepoContext(tree(t, clean))).rules[0]!.violations
   assert.deepEqual(good, [])
