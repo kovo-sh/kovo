@@ -9,17 +9,19 @@
  *
  * The script only ever holds the masked `KovoPageRequest` view; the host resolves it (by identity, never by its
  * script-visible fields) to the page's pre-redaction custody (`capturedLiveRequestOf`): the exact method, url, header
- * fields and body bytes Chromium sent (a multipart body re-framed under a fresh boundary, as every browser submit is).
+ * fields and body bytes Chromium sent (a `multipart/form-data` body as structured parts the replaying persona's broker
+ * frames under a fresh boundary, as every browser submit is; each part's bytes exact).
  * Before the replaying persona's broker jar binds its own credentials and its own
  * anti-forgery token (`csrf: 'auto'`), the host strips every value that belonged to the capturing page's custody:
  * credential headers (`CREDENTIAL_HEADERS`, RFC credential names), hop-by-hop / framing and fetch-metadata headers,
  * wire-vault placeholders, cache validators, the capturing page's `Origin` / `Referer`, canonical anti-forgery headers,
- * any header carrying a custody secret, and every url-encoded anti-forgery form field (a canonical anti-forgery name,
- * or a run-attested token value). A custody secret anywhere else in the url or body cannot be removed losslessly, so
- * the replay fails closed. Every refusal is `sandbox_api_misuse` raised before any request is sent (0 wire hops): a
- * forged or copied object, a request another round captured, an origin outside the run's grant, or a body Chromium
- * never exposed losslessly.
+ * any header carrying a custody secret, and every url-encoded or `multipart/form-data` anti-forgery text field (a
+ * canonical anti-forgery name, or a run-attested token value); file parts ride untouched. A custody secret anywhere else
+ * in the url or body cannot be removed losslessly, so the replay fails closed. Every refusal is `sandbox_api_misuse`
+ * raised before any request is sent (0 wire hops): a forged or copied object, a request another round captured, an
+ * origin outside the run's grant, or a body Chromium never exposed losslessly.
  */
+import { isUtf8 } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import type {
   CapturedLiveRequestCustody,
@@ -34,8 +36,9 @@ import {
   ANTI_FORGERY_HEADER_NAMES,
   classifyAntiForgeryFormField,
 } from '../../core/http/credential-headers.ts'
-import { headerCI } from '../../core/http/header-read.ts'
-import { multipartBoundaryOf } from '../../protocol/codecs/rest.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { decodeMultipartEnvelope, multipartBoundaryOf } from '../../protocol/codecs/rest.ts'
+import type { ProveMultipartPart } from './prove-http-body.ts'
 import type { KovoPageRequest } from './prove-playwright-page-wrap.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
@@ -50,7 +53,6 @@ const REPLAY_USAGE =
  * The capturing page's own navigation context: Fetch forbidden request-header names Chromium set for THAT page (its
  * document url and origin). The host derives the replaying persona's own, so the victim page's url never rides.
  */
-// @syntactic-regex: Fetch forbidden request-header names (wire syntax, no vocabulary)
 const CAPTURING_PAGE_CONTEXT_HEADERS: ReadonlySet<string> = new Set(['origin', 'referer'])
 
 /** `init` keys a replay takes: header overrides, the anti-forgery mode and the Fetch redirect mode. */
@@ -177,7 +179,8 @@ function stripFormCsrfFields(body: string, csrf: ReadonlySet<string>): string {
 }
 
 /**
- * RFC 2046 framing of a replayed `multipart/*` body: a user agent mints a fresh boundary for every submission, so each
+ * RFC 2046 framing of a replayed non-form `multipart/*` body (a `multipart/form-data` body replays as structured
+ * parts, `multipartReplayPartsOf`): a user agent mints a fresh boundary for every submission, so each
  * replay does too (two arms = two independent submits, never one shared random token); every part's bytes stay exact.
  * `null`: no header-declared boundary (the body is sent verbatim).
  */
@@ -196,14 +199,85 @@ function reframedMultipart(contentType: string, bytes: Buffer) {
   }
 }
 
+/** The part header fields Chromium writes into a `multipart/form-data` part (any other one has no `multipart` part). */
+const FORM_DATA_PART_HEADERS: ReadonlySet<string> = new Set(['content-disposition', 'content-type'])
+
+/** A `latin1` wire-text view as UTF-8 (`null`: the bytes are not UTF-8, so no text field carries them losslessly). */
+function utf8Of(latin1: string): string | null {
+  const bytes = Buffer.from(latin1, 'latin1')
+  return isUtf8(bytes) ? bytes.toString('utf8') : null
+}
+
+/**
+ * A `multipart/form-data` body as structured `multipart` parts (the replaying persona's broker owns the boundary and
+ * binds its own anti-forgery field), its anti-forgery text fields removed (a canonical anti-forgery name, or a
+ * run-attested token value under any name). Every kept part keeps its name, filename, content type and exact bytes:
+ * UTF-8 bytes ride as a text `value` (byte-identical on the wire), other bytes as `base64`; an unselected file control
+ * (empty `filename`, no bytes) is dropped as a realm `FormData` submit drops it. Fails closed on an envelope that does
+ * not decode under its header-declared boundary, a nameless part, a part header no `multipart` part carries, or a
+ * custody value left in a kept part.
+ */
+function multipartReplayPartsOf(
+  contentType: string,
+  bytes: Buffer,
+  secrets: ReturnType<typeof secretValuesOf>,
+): readonly ProveMultipartPart[] {
+  const env = decodeMultipartEnvelope(contentType, bytes.toString('latin1'))
+  if (env === null || env.boundarySource !== 'header')
+    throw replayMisuse(
+      'the captured multipart/form-data body does not decode under its declared boundary; ' +
+        'rebuild it with user.fetch(url, { body: formData })',
+    )
+  const parts: ProveMultipartPart[] = []
+  for (const part of env.parts) {
+    const headerNames = part.rawHeaders
+      .split('\n')
+      .filter(line => line.trim() !== '')
+      .map(line => line.slice(0, Math.max(line.indexOf(':'), 0)).trim().toLowerCase())
+    const name = part.name === null ? null : utf8Of(part.name)
+    const filename = part.filename === undefined ? undefined : utf8Of(part.filename)
+    if (name === null || filename === null || headerNames.some(h => !FORM_DATA_PART_HEADERS.has(h)))
+      throw replayMisuse(
+        'a captured multipart part has no UTF-8 name, a non-UTF-8 filename or a part header beyond ' +
+          'Content-Disposition / Content-Type; rebuild it with user.fetch(url, { body: formData })',
+      )
+    const text = utf8Of(part.rawBody)
+    if (filename === undefined && text !== null) {
+      if (secrets.csrf.has(text) || classifyAntiForgeryFormField(name, text) === 'canonical') continue
+    }
+    if (filename === '' && part.rawBody.length === 0) continue
+    const view = text ?? Buffer.from(part.rawBody, 'latin1').toString('utf8')
+    if ([name, filename ?? '', view].some(t => carriesAny(t, secrets.all))) throw custodyInBody()
+    const type = part.partContentType === undefined ? {} : { contentType: part.partContentType }
+    const file = filename === undefined ? {} : { filename }
+    parts.push(
+      text === null
+        ? { name, base64: Buffer.from(part.rawBody, 'latin1').toString('base64'), ...file, ...type }
+        : { name, value: text, ...file, ...type },
+    )
+  }
+  if (parts.length === 0)
+    throw replayMisuse(
+      'the captured multipart body carries only anti-forgery fields; send user.fetch(url, init) instead',
+    )
+  return parts
+}
+
+/** A replay body carrier: a text `body`, raw `bodyBase64` bytes or structured `multipart/form-data` parts. */
+type ReplayBodyCarrier = Pick<ProveHttpRequest, 'body' | 'bodyBase64'> & {
+  readonly multipart?: readonly ProveMultipartPart[]
+}
+
+/** The `user.fetch(req)` replay request: a `kovo.http` request object (`multipart` = the structured form carrier). */
+export type PageRequestReplay = ProveHttpRequest & {
+  readonly multipart?: readonly ProveMultipartPart[]
+}
+
 /** The replay body carrier (and its re-framed `content-type`), anti-forgery fields removed; else fails closed. */
 function replayBodyOf(
   custody: CapturedLiveRequestCustody,
   secrets: ReturnType<typeof secretValuesOf>,
-): {
-  readonly carrier: Pick<ProveHttpRequest, 'body' | 'bodyBase64'>
-  readonly contentType?: string
-} {
+): { readonly carrier: ReplayBodyCarrier; readonly contentType?: string } {
   const wire = custody.wireBody
   const contentType = headerCI(custody.rawHeaders, 'content-type')
   switch (wire.kind) {
@@ -214,31 +288,34 @@ function replayBodyOf(
         'Chromium exposed no lossless body for this request (a streamed or file-backed upload); ' +
           'rebuild it with user.fetch(url, { multipart | body })',
       )
-    case 'text': {
-      const form = contentType.toLowerCase().includes('application/x-www-form-urlencoded')
-      const text = form ? stripFormCsrfFields(wire.text, secrets.csrf) : wire.text
-      // An encoded custody value hides in the raw text: a url-encoded body is also screened field by field, decoded.
-      const decoded = form ? formFieldsOf(text).flat() : []
-      if (carriesAny(text, secrets.all) || decoded.some(t => carriesAny(t, secrets.all)))
-        throw custodyInBody()
-      const framed = reframedMultipart(contentType, Buffer.from(text, 'utf8'))
-      return framed === null
-        ? { carrier: { body: text } }
-        : { carrier: { body: framed.bytes.toString('utf8') }, contentType: framed.contentType }
-    }
-    case 'bytes': {
-      if (carriesAny(wire.text, secrets.all)) throw custodyInBody()
-      const framed = reframedMultipart(contentType, Buffer.from(wire.base64, 'base64'))
-      return framed === null
-        ? { carrier: { bodyBase64: wire.base64 } }
-        : {
-            carrier: { bodyBase64: framed.bytes.toString('base64') },
-            contentType: framed.contentType,
-          }
-    }
+    case 'text':
+    case 'bytes':
+      break
     default:
       return wire satisfies never
   }
+  if (hasMediaType(custody.rawHeaders, 'multipart/form-data')) {
+    const bytes =
+      wire.kind === 'text' ? Buffer.from(wire.text, 'utf8') : Buffer.from(wire.base64, 'base64')
+    return { carrier: { multipart: multipartReplayPartsOf(contentType, bytes, secrets) } }
+  }
+  if (wire.kind === 'bytes') {
+    if (carriesAny(wire.text, secrets.all)) throw custodyInBody()
+    const framed = reframedMultipart(contentType, Buffer.from(wire.base64, 'base64'))
+    return framed === null
+      ? { carrier: { bodyBase64: wire.base64 } }
+      : { carrier: { bodyBase64: framed.bytes.toString('base64') }, contentType: framed.contentType }
+  }
+  const form = hasMediaType(custody.rawHeaders, 'application/x-www-form-urlencoded')
+  const text = form ? stripFormCsrfFields(wire.text, secrets.csrf) : wire.text
+  // An encoded custody value hides in the raw text: a url-encoded body is also screened field by field, decoded.
+  const decoded = form ? formFieldsOf(text).flat() : []
+  if (carriesAny(text, secrets.all) || decoded.some(t => carriesAny(t, secrets.all)))
+    throw custodyInBody()
+  const framed = reframedMultipart(contentType, Buffer.from(text, 'utf8'))
+  return framed === null
+    ? { carrier: { body: text } }
+    : { carrier: { body: framed.bytes.toString('utf8') }, contentType: framed.contentType }
 }
 
 const custodyInBody = (): ProveSandboxApiMisuseError =>
@@ -278,7 +355,7 @@ export function resolvePageRequestReplay(
   input: unknown,
   init: unknown,
   ctx: PageRequestReplayContext,
-): ProveHttpRequest {
+): PageRequestReplay {
   if (init !== undefined && !isRecord(init)) throw replayMisuse('init must be an options object')
   const unknownKeys = Object.keys(init ?? {}).filter(k => !REPLAY_INIT_KEYS.has(k))
   if (unknownKeys.length > 0)
