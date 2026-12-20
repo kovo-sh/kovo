@@ -36,7 +36,8 @@
  * reader migration (`await r.json()`, `r.headers.get('location')`) re-pinned every route whose example reads a
  * response body or `Location`; the CSO-R2c Mode 2 `browser_clickjacking` (cross-origin frame
  * embedding) route adds its own row; the NC-R4 host-sent CORS anonymous control (`variant ? control`) re-pinned
- * header_contract; the CSO-R2c2 Mode 2 `browser_sso` (cross-site SSO callback) route adds its own row.
+ * header_contract; the CSO-R2c2 Mode 2 `browser_sso` (cross-site SSO callback) route adds its own row; the WRU Gap 1
+ * `missing_authentication --mode read` row (anonymous private-object read) re-pinned missing_authentication.
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
@@ -69,7 +70,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:file_boundary', '959565be82998e4f'],
   ['route:auth_state_machine', '9c5093c8d29873e6'],
   ['route:header_contract', '21c576bf56c77843'],
-  ['route:missing_authentication', '79aa8834ca4c3d22'],
+  ['route:missing_authentication', 'f59f3302e23f754b'],
   ['route:anti_abuse_parity', '32606dd36e6a82a3'],
   ['route:signed_url_upload_policy', '7353efc070316475'],
   ['route:egress_exfil', '9e50759496157f8e'],
