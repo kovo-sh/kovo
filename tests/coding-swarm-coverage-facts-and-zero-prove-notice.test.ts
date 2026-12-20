@@ -3,7 +3,8 @@
  *
  *   - the Root footer carries `dirs_touched=<X>/<Y>` and `unprobed_route_families=<N>` (raw facts, never a gate);
  *   - `wait_for_workers` appends the untouched tier-0 / unprobed route-family names only while a worker slot is idle;
- *   - the run route ledger's families are a structural `:id` cut, and any settled prove retires its family;
+ *   - the run route ledger keys families by the one shared `extractRouteFamily` (any template-placeholder syntax folds),
+ *     and any settled prove retires its family;
  *   - a `verify` child's FIRST prose-only reply with `prove_calls=0` and runway left earns ONE raw-count notice; a second
  *     prose-only reply ends the session cleanly; the Turn-0 prompt head never carries these facts.
  */
@@ -33,10 +34,7 @@ import {
   buildWorkerSystemPrompt,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import {
-  routeFamilyOf,
-  SwarmRouteLedger,
-} from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
+import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
 import { WorkerActivity } from '../src/server/engine/coding-swarm/worker-activity.ts'
 
 const NOW = 1_000_000
@@ -128,10 +126,7 @@ describe('Root untouched-surface raw facts', () => {
     assert.deepEqual(full.idle, [null], 'every slot busy: no untouched-surface names')
   })
 
-  it('route families are a structural :id cut; any settled prove names its family', () => {
-    assert.equal(routeFamilyOf('/api/users/:id/orders'), '/api/users')
-    assert.equal(routeFamilyOf('/api/users'), '/api/users')
-    assert.equal(routeFamilyOf('/:id'), '/')
+  it('route families use the shared extractRouteFamily key; any settled prove names its family', () => {
     const d = mkdtempSync(join(tmpdir(), 'cov-facts-'))
     dirs.push(d)
     const ledger = new SwarmRouteLedger({
@@ -158,11 +153,15 @@ describe('Root untouched-surface raw facts', () => {
       personaCount: 1,
       plane: d,
     })
-    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders', '/api/users'])
+    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines', '/api/users'])
     // A non-settling (transient) prove still probed its family.
     const input = { oracle: 'cross_tenant_read', opId: 'GET /api/users/12' }
     ledger.settleProve(proveDispositionOf(input, { confirmed: false, errorClass: 'http_error' }))
-    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders'])
+    assert.deepEqual(ledger.unprobedRouteFamilies(), ['/api/orders/lines'])
+    // pmr-d3601acfd455: a prove opId written with a non-`:id` placeholder syntax probes the wire-observed family.
+    const braced = { oracle: 'cross_tenant_read', opId: 'GET /api/orders/{orderId}/lines' }
+    ledger.settleProve(proveDispositionOf(braced, { confirmed: false, errorClass: 'http_error' }))
+    assert.deepEqual(ledger.unprobedRouteFamilies(), [])
   })
 
   it('dirs_touched rides the telemetry overlay and the ledger summary alike', () => {

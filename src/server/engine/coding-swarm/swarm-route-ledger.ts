@@ -21,6 +21,7 @@
  */
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
+import { extractRouteFamily } from '../../core/coverage/obligation-priority.ts'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
@@ -34,17 +35,6 @@ import { operationMatchesLeadRoute } from './swarm-board.ts'
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
-
-/**
- * A path template's route family: its static prefix before the first id-shaped (`:id`) segment, so `/a/b`, `/a/b/:id`
- * and `/a/b/:id/c` share `/a/b` (a structural cut over `normalizePathTemplate`, never a name list).
- */
-export function routeFamilyOf(pathTemplate: string): string {
-  const segments = pathTemplate.split('/')
-  const cut = segments.indexOf(':id')
-  const prefix = (cut < 0 ? segments : segments.slice(0, cut)).join('/')
-  return prefix === '' ? '/' : prefix
-}
 
 /** One first-seen `(persona, status)` sighting of a route: who sent it and which worker round showed it. */
 export interface RouteSighting {
@@ -155,7 +145,7 @@ export class SwarmRouteLedger {
   private readonly anomalies = new Map<string, AnomalyState>()
   /** Run-wide method-exact settled operations (`METHOD /template`, from `proveDispositionOf` only). */
   private readonly settledOps = new Set<string>()
-  /** Route families (`routeFamilyOf`) any settled prove named, whatever its disposition (`unprobedRouteFamilies`). */
+  /** Route families (`extractRouteFamily`, the one family key) any settled prove named, whatever its disposition (`unprobedRouteFamilies`). */
   private readonly probedFamilies = new Set<string>()
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
@@ -178,7 +168,7 @@ export class SwarmRouteLedger {
   settleProve(d: ProveDisposition): void {
     if (d.operationKey === null) return
     const [method, template] = d.operationKey.split(' ', 2) as [string, string]
-    this.probedFamilies.add(routeFamilyOf(template))
+    this.probedFamilies.add(extractRouteFamily(template, undefined)) // a prove opId is `METHOD /path`: no protocol opId
     if (d.kind !== 'confirmed' && d.kind !== 'not_applicable') return
     const op = `${method} ${template}`
     if (this.settledOps.has(op)) return
@@ -332,7 +322,7 @@ export class SwarmRouteLedger {
    * `unprobed_route_families` fact the Root reads. Never a gate.
    */
   unprobedRouteFamilies(): string[] {
-    const observed = new Set([...this.routes.values()].map(r => routeFamilyOf(r.pathTemplate)))
+    const observed = new Set([...this.routes.values()].map(r => extractRouteFamily(r.pathTemplate, undefined)))
     return [...observed].filter(f => !this.probedFamilies.has(f)).sort()
   }
 
