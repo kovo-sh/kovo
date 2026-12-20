@@ -50,7 +50,7 @@ import {
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { innermostCanaryObjectId, objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
 import { hostMinted } from '../support/tenancy-host-minted.ts'
-import { victimIssuedHandle } from './tenancy-handle-veto.ts'
+import { traceCausalHandleFlow, type HandleFlowVeto } from '../causal/handle-flow.ts'
 import { citationOf, type KernelCitations } from '../support/kernel-citations.ts'
 import { windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
@@ -66,6 +66,9 @@ import { exchangeTouch } from '../support/tenancy-wire-primitives.ts'
 
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 const opt = <T>(x: T | undefined): T[] => (x ? [x] : [])
+/** The exchange a handle-flow veto cites: the issuer, or the vetoed hop when the custody seal refused the run. */
+const handleFlowIssuer = (v: HandleFlowVeto, hop: string): string =>
+  v.kind === 'unsealed' ? hop : v.issuer
 /** A decoded record whose own id is `id` (`hasOwnId`, bounded like the sibling id walkers). */
 const namesRecord = (node: unknown, id: string): boolean =>
   findObjectById(stripErrorSubtrees(node), id) !== null
@@ -266,6 +269,15 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     p => addressesObjectForCredit(probe, p, pf) && parentSlot(p),
   )
   const sources = [victimId, ...parents]
+  // OB R5: the one owner create the sealed ledger attests as container `p`'s (else none: the subject stays O_b).
+  const containerCreate = (p: string): FactExchange | undefined => {
+    const edges = (input.bindingLedger?.entries ?? []).flatMap(({ observation: o }) =>
+      o.kind === 'containment_edge' && o.containerId === p ? [o.container] : [],
+    )
+    const hits = pending.filter(x => edges.length === 1 && x.exchangeId === edges[0])
+    const facts = new Set(hits.map(fact))
+    return facts.size === 1 ? [...facts][0] : undefined
+  }
   if (
     mentionsVictim ? !addressesObjectForCredit(probe, victimId, pf) : creditedParents.length === 0
   )
@@ -469,28 +481,6 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   )
   if (anonDeriveOfOb.length === 0)
     return rej('missing_same_operation_anon_control', 'anonymous derivation control required')
-  const handle = [probe, after]
-    .map(x =>
-      victimIssuedHandle(
-        graph,
-        pending,
-        input.priorRunGrants ?? [],
-        x,
-        fact(x),
-        af,
-        victimT,
-        attackerP,
-        [victimId, canary, pf.origin, ...hostMinted(input.hostMintLedger)],
-      ),
-    )
-    .find(h => h !== null)
-  if (handle)
-    return rej(
-      'intervening_share_or_grant',
-      `victim-issued handle ${handle}`,
-      {},
-      citationOf('grant', handle),
-    )
   // anchor -> afterRead window: no effective grant, no other mutation that may have committed.
   const inWin = hostWindowOf(graph, anchor, after, probe),
     seen = new Set([af, pf, rf])
@@ -593,5 +583,51 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     const sub = sanitizedSubsetVeto(vi, { ...ok, mode: 'read' })
     if (!sub.confirmed) return { ...sub, mode: 'derived_copy' }
   }
+  // PGI W1.11-C1: the causal bearer handle-flow cone over the round + run-wide prior grants, the last veto (a conjunction:
+  // earlier vetoes keep their codes). Fail closed: no vault custody subtracts a carrier. Axis (handle-flow R1): one round
+  // timeline, or every exchange's compared raw `seq` IS its unique host fact-log seq (a unique fact-log stamp beside a
+  // foreign raw seq never orders: handle-flow compares the raw seq); else no unstamped pair orders. The derivation is
+  // traced first; the readback then without it (the derivation is its subject hop, already traced at least as strictly
+  // as the probe, never a relay of O_b's own id).
+  const prior = input.priorRunGrants ?? []
+  const fl = [...pending, ...prior].map(x =>
+    Number.isFinite(x.factLogSeq) && x.seq === x.factLogSeq ? x.factLogSeq! : null,
+  )
+  const axis =
+    prior.length === 0 || (fl.every(n => n !== null) && new Set(fl).size === fl.length)
+      ? ('single_timeline' as const)
+      : ('none' as const)
+  // The derivation's subject: O_b at the victim anchor, or (OB R5) the one credited parent at its ledger-attested
+  // container create (unresolvable: O_b at the anchor, so the parent id stays presented and vetoes). The readback reads
+  // O_a, never O_b: its subject stays O_b at the victim anchor (whose wire path is the copy's route).
+  const ownSubject = { anchor: af, probedObjectIds: new Set([victimId]) }
+  const parentAnchor =
+    creditedParents.length === 1 ? containerCreate(creditedParents[0]!) : undefined
+  const subject = parentAnchor
+    ? { anchor: parentAnchor, probedObjectIds: new Set(creditedParents) }
+    : ownSubject
+  const runFacts = [...graph.exchanges, ...buildOracleFactGraph(prior).exchanges]
+  const minted = new Set(hostMinted(input.hostMintLedger))
+  const handle = [[pf, subject] as const, [rf, ownSubject] as const]
+    .map(([h, subject]) =>
+      traceCausalHandleFlow({
+        probe: h,
+        victimTenant: af.tenant ?? victimT,
+        exchanges: runFacts.filter(f => f !== pf && f !== rf),
+        vault: { kind: 'unattested', reason: 'derived_copy_vault_unattested' },
+        unstampedAxis: axis,
+        subject,
+        hostMinted: minted,
+      }),
+    )
+    .map(v => (v.kind === 'veto' ? handleFlowIssuer(v.veto, pf.exchangeId) : null))
+    .find(h => h !== null)
+  if (handle)
+    return rej(
+      'intervening_share_or_grant',
+      `victim-issued handle ${handle}`,
+      {},
+      citationOf('grant', handle),
+    )
   return ok
 }

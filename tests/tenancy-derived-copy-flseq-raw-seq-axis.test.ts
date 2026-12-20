@@ -1,8 +1,8 @@
 /**
- * P0 3944aae8fd67 @kernel: a prior-run issuer the fact log stamps earliest, but whose raw `seq` sits above the unstamped
- * proof round, must never discharge a relay hop presenting its value: unique fact-log stamps alone do not order an
- * unstamped pair on a raw `seq`. PGI Option C: `assessDerivedCopy` reads the owner-issued handle veto
- * (`victimIssuedHandle`) again, and these pins keep holding it to the same 0 FP shape.
+ * P0 3944aae8fd67 @kernel: `assessDerivedCopy` asserts handle-flow's `single_timeline` axis only when every exchange's
+ * compared raw `seq` IS its unique host fact-log sequence. A prior-run issuer the fact log stamps earliest, but whose raw
+ * `seq` sits above the unstamped proof round, must never be discharged as `hop_precedes_issuer`: unique fact-log stamps
+ * alone do not order an unstamped pair on the raw `seq` the cone compares.
  *
  * principal_a presents the invite code on a round relay hop (`join`) before the clone. The transcript keeps only that hop
  * so the slot exchanges carry each fact-log stamp exactly once (the reviewer's shape).

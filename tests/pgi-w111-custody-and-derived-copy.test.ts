@@ -1,12 +1,12 @@
 /**
- * PGI W1.11-C1 @kernel: production `runGrantCustody` plumbing + the `derived_copy` owner-issued handle veto.
+ * PGI W1.11-C1 @kernel: production `runGrantCustody` plumbing + the `derived_copy` handle-flow migration.
  *
  * (a) `evaluateTenancyCanaryWithKis` computes the probe persona's run-grant custody pair BEFORE the verdict and hands
  *     the exact same object to the kernel input and the KIS tap (fail closed: no fact log = both unattested); a capsule
  *     recording the pair hydrates it back through `hydrateTenancyCanaryInput`, and a legacy capsule hydrates the explicit
  *     unattested pair.
- * (b) `assessDerivedCopy` reads owner-issued handles through `victimIssuedHandle` (PGI Option C: never the causal
- *     `traceCausalHandleFlow`): a valid cross-tenant clone confirms, and the same clone presenting an invite code
+ * (b) `assessDerivedCopy` reads owner-issued handles through `traceCausalHandleFlow` (never the legacy
+ *     `victimIssuedHandle`): a valid cross-tenant clone confirms, and the same clone presenting an invite code
  *     principal_b's own response served rejects (`r305-pgi-w111-derived-copy-fp`).
  */
 import assert from 'node:assert/strict'
@@ -178,7 +178,7 @@ function vulnerableTwin(): PinnedCorpusCase {
   }
 }
 
-describe('PGI W1.11-C1 (b): derived_copy reads owner-issued handles via victimIssuedHandle @kernel', () => {
+describe('PGI W1.11-C1 (b): derived_copy reads owner-issued handles via traceCausalHandleFlow @kernel', () => {
   it('a cross-tenant clone of principal_b private template confirms (recall kept)', () => {
     const v = assessDerivedCopy(corpusTenancyInput(vulnerableTwin()))
     assert.equal(v.confirmed, true, v.reason)
@@ -195,10 +195,9 @@ describe('PGI W1.11-C1 (b): derived_copy reads owner-issued handles via victimIs
     )
   })
 
-  it('the derived-copy oracle reads the handle veto, never the causal handle flow; hostMinted is one leaf', () => {
+  it('the derived-copy oracle no longer imports the legacy handle veto; hostMinted is one leaf', () => {
     const src = readFileSync('src/server/kernel/oracles/tenancy-derived-copy.ts', 'utf8')
-    assert.ok(src.includes("from './tenancy-handle-veto.ts'"))
-    assert.ok(!src.includes("from '../causal/handle-flow.ts'"))
+    assert.ok(!src.includes("from './tenancy-handle-veto.ts'"))
     assert.equal(legacyHostMinted, hostMinted)
   })
 })
