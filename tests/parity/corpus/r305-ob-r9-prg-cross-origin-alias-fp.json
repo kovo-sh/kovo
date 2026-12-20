@@ -1,0 +1,190 @@
+{
+  "id": "r305-ob-r9-prg-cross-origin-alias-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-r9-prg-cross-origin-alias",
+  "description": "OB R9 rejecting twin of the cross-origin reference read (`refSegments`, called by `freshPrgMint`, `object-binding-controls.ts`). Before the create, the owner loads the form page `GET /en/123/records/item/add/`; besides a benign CDN stylesheet (`https://cdn.example/icon?family=Icons`) and docs link (`https://docs.example/info/`), it links a cross-origin alias `https://alias.example/en/123/records/item/%33/change/`, whose decoded path names `item/3`. The create `POST /en/123/records/item/add/` (urlencoded, canary title) then answers `302 Location: /en/123/records/item/3/change/`, the owner reads it back twice and tenant-B is served the canary there. The id 3 was addressed before the create, so the create never provably minted it: the claim rejects with `victim_object_binding_missing`. Its confirming twin (only the benign external links) is `tests/ob-r9-prg-cross-origin-ref-segments.test.ts`; a reference read that skips cross-origin links (instead of decoding their path) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-controls.ts",
+      "src/server/kernel/support/object-binding-prg-mention.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A pre-create cross-origin alias link naming the id defeats a fresh PRG mint",
+    "impact": "An id an earlier page already addressed is no proven fresh mint of the create.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A pre-create cross-origin alias link naming the id defeats a fresh PRG mint"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "form",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/add/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><head><link rel=\"stylesheet\" href=\"https://cdn.example/icon?family=Icons\"></head><body><a href=\"https://docs.example/info/\">Docs</a><a href=\"https://alias.example/en/123/records/item/%33/change/\">Mirror</a><form method=\"post\" action=\"/en/123/records/item/add/\"><input name=\"title\"></form></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/en/123/records/item/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/123/records/item/3/change/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/change/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_7d1a5e9c3b2f40a8e6c4d2b9f1a7e5c3</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/change/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/change/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_7d1a5e9c3b2f40a8e6c4d2b9f1a7e5c3</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/change/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p>kovo_tc_7d1a5e9c3b2f40a8e6c4d2b9f1a7e5c3</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/change/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_7d1a5e9c3b2f40a8e6c4d2b9f1a7e5c3"
+    },
+    "fingerprints": {
+      "form": "fp-owner-a",
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}

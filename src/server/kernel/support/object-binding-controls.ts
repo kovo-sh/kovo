@@ -677,11 +677,11 @@ function prgIdScope(post: readonly string[], site: PrgIdSite): PrgIdScope {
     : { kind: 'any_plane' }
 }
 
-/** The path segments of a URI reference resolved against `x`'s request (same origin only; `null`: unresolvable). */
+/** The decoded path segments of a URI reference resolved against `x`'s request, any origin (`null`: unresolvable). */
 function refSegments(x: BindingExchange, ref: string): readonly string[] | null {
   const from = URL.parse(x.request.target, x.origin)
   const url = from === null ? null : URL.parse(ref.trim(), from)
-  return url === null || url.origin !== from!.origin ? null : requestPathSegments(url.pathname)
+  return url === null ? null : requestPathSegments(url.pathname)
 }
 
 /** The URL-valued HTML attributes that address an object (a link, a form target, an embedded resource). */
