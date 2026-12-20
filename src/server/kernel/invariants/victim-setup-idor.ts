@@ -543,7 +543,10 @@ export function isBoundProtocolSemanticDenial(
       tp !== null &&
       nextActionRequestBodiesAgree(cp[0], cp[1], tp[0], tp[1]) &&
       cRes.outcome === 'denied' &&
-      (cRes.denialReason === 'auth_redirect' || cRes.denialReason === 'rsc_auth_denial')
+      // c60-01c1ec334f: a Server Action login bounce (`auth_redirect`) is an authentication refusal only: it controls
+      // an unauthenticated terminal (auth bypass), never an authenticated one's object authorization (IDOR).
+      (cRes.denialReason === 'rsc_auth_denial' ||
+        (cRes.denialReason === 'auth_redirect' && !opts.termAuthd))
     )
   }
   return (

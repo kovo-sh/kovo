@@ -71,6 +71,7 @@ import {
   isCredentialFreeAnon,
   type AnonRefusalScope,
 } from '../support/anon-replay-refusal.ts'
+import { isAttestedRefusal, isRefusedExchange } from '../support/canonical-refusal.ts'
 
 export type BoundaryWitnessCode =
   | 'same_principal_credential_fingerprint'
@@ -288,11 +289,12 @@ const anonReturnToRefusal: typeof exactReplayRefusal400 = (x, f, pf, v) => {
   )
 }
 /**
- * A refused control: denied / not found (HTTP or envelope), {@link exactReplayRefusal400}, or (anonymous control only)
+ * A refused control: a canonical refusal (c60-01c1ec334f: a login / IdP bounce refuses only an anonymous control; a named
+ * control needs {@link isAttestedRefusal}), {@link exactReplayRefusal400}, or (anonymous control only)
  * {@link anonReturnToRefusal}.
  */
 export const isRefusedControl: typeof exactReplayRefusal400 = (x, f, pf, v) =>
-  isDeniedOrNotFoundFact(f) ||
+  (isAnonExchange(x) ? isRefusedExchange(f) : isAttestedRefusal(f)) ||
   exactReplayRefusal400(x, f, pf, v) ||
   anonReturnToRefusal(x, f, pf, v)
 /**
