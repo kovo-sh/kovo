@@ -611,7 +611,11 @@ describe('authority-edge: B4 H2 unattested cross-tenant link (cross_tenant only)
       actor: { grantor: 'outsider', persona: 'principal_c' },
     })
     // H2 reads owner carriers only; W1.7 ties a third tenant carrying a prober-issued value on its own rule.
-    vetoed(run({ candidates: [outsider], proberHops: [got] }), 'authority_outsider_linked', 'w-out-req')
+    vetoed(
+      run({ candidates: [outsider], proberHops: [got] }),
+      'authority_outsider_linked',
+      'w-out-req',
+    )
     const other = hop('h-other', [20, 21], ['grp_3Wd8Kn5'])
     assert.equal(run({ candidates: [outsider], proberHops: [other] }).kind, 'isolated')
   })

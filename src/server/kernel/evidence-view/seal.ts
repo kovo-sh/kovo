@@ -1155,7 +1155,9 @@ function admitSource(source: LiveSealSource): Admitted {
       const { epoch, priorRunExchangeIds: prior } = source
       return admitFactExchanges(
         f =>
-          f.hostOrder === null && prior.has(f.exchangeId) ? { id: `prior-run:${f.exchangeId}` } : epoch,
+          f.hostOrder === null && prior.has(f.exchangeId)
+            ? { id: `prior-run:${f.exchangeId}` }
+            : epoch,
         source.exchanges,
       )
     }

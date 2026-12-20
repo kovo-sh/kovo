@@ -188,7 +188,9 @@ const vetoed = (v: AuthorityEdgeVerdict, code: AuthorityEdgeRejectCode, id?: str
   if (v.kind !== 'vetoed') return
   assert.equal(v.code, code, v.reason)
   if (id !== undefined) assert.equal(v.exchangeId, id)
-  assert.ok(v.reason.startsWith(`${code}: `) && v.reason.endsWith(`: run-wide grant ${v.exchangeId}`))
+  assert.ok(
+    v.reason.startsWith(`${code}: `) && v.reason.endsWith(`: run-wide grant ${v.exchangeId}`),
+  )
 }
 const dischargesOf = (v: AuthorityEdgeVerdict): string[] => {
   assert.equal(v.kind, 'isolated', JSON.stringify(v))
@@ -313,9 +315,18 @@ describe('W1.7 (1) alias first sight: a non-owner first issuer of a probe target
     // Clean twins: the owner's own earlier listing, a listing whose request sent the id, and one the anchor's
     // response surely preceded (the anchor's first sighting), each discharge.
     const own = cand('w-list-owner', { span: [2, 3], issued: [OBJ] })
-    assert.deepEqual(dischargesOf(edge({ candidates: [own] })), ['w-list-owner:residual_heuristic_debt'])
-    const echo = cand('w-list-echo', { span: [2, 3], actor: NULL_ACTOR, sent: [OBJ], issued: [OBJ] })
-    assert.deepEqual(dischargesOf(edge({ candidates: [echo] })), ['w-list-echo:residual_heuristic_debt'])
+    assert.deepEqual(dischargesOf(edge({ candidates: [own] })), [
+      'w-list-owner:residual_heuristic_debt',
+    ])
+    const echo = cand('w-list-echo', {
+      span: [2, 3],
+      actor: NULL_ACTOR,
+      sent: [OBJ],
+      issued: [OBJ],
+    })
+    assert.deepEqual(dischargesOf(edge({ candidates: [echo] })), [
+      'w-list-echo:residual_heuristic_debt',
+    ])
     const later = cand('w-list-later', { span: [20, 21], actor: NULL_ACTOR, issued: [OBJ] })
     assert.deepEqual(dischargesOf(edge({ candidates: [later] })), ['w-list-later:inert_safe_read'])
   })
@@ -364,7 +375,9 @@ describe('W1.7 (2) seal epoch split: an unstamped prior-run `seq` is never compa
   })
 
   it('the composer splits only off the `single_timeline` axis', () => {
-    const run = [anchor(), control(2), probe(3), victim('late', 4, { method: 'PUT' })].map(unstamped)
+    const run = [anchor(), control(2), probe(3), victim('late', 4, { method: 'PUT' })].map(
+      unstamped,
+    )
     const prior = { priorRunExchangeIds: new Set(['late']) }
     assert.deepEqual(verdictOf(isolate(run)), ['control:clean_refusal', 'late:sent_after_probe'])
     assert.deepEqual(verdictOf(isolate(run, prior)), ['authority_undischarged_exchange'])
@@ -456,10 +469,11 @@ describe('W1.7 (4) `prior_round_setup_twin`: a pre-anchor copy of the settling s
 
   it('the same persona, request (but for host mints) and 2xx discharges ahead of the debt filter', () => {
     const twin = isolate(run(earlier()), { grantShapeOf: effective })
-    assert.deepEqual(verdictOf(twin), [
-      'control:clean_refusal',
-      'setup-r1:prior_round_setup_twin',
-    ], JSON.stringify(twin))
+    assert.deepEqual(
+      verdictOf(twin),
+      ['control:clean_refusal', 'setup-r1:prior_round_setup_twin'],
+      JSON.stringify(twin),
+    )
   })
 
   it('a cross-principal body, another persona, a non-2xx, another route or an unminted delta keeps the veto', () => {
@@ -469,7 +483,13 @@ describe('W1.7 (4) `prior_round_setup_twin`: a pre-anchor copy of the settling s
         earlier({ requestBody: `{"text":"${EARLIER_CANARY}","members":"tenant-a-cap"}` }),
       ],
       ['unminted text', earlier({ requestBody: '{"text":"draft","members":"tenant-b-cap"}' })],
-      ['peer persona', earlier({ requestHeaders: { ...createOf('').requestHeaders, cookie: 'sid=bb2' } }, victimPeer)],
+      [
+        'peer persona',
+        earlier(
+          { requestHeaders: { ...createOf('').requestHeaders, cookie: 'sid=bb2' } },
+          victimPeer,
+        ),
+      ],
       ['server error', earlier({ status: 500, responseBody: '{"error":"boom"}' })],
       ['other route', earlier({ pathAndQuery: '/api/folders' })],
     ]
@@ -560,7 +580,11 @@ describe('W1.7 (6) `authority_outsider_linked`: a third tenant tied to the probe
     const cut = at({ ...me, id: 'h-me-cut', issued: null }, [12, 13])
     vetoed(edge({ candidates: [roles], proberHops: [cut] }), 'authority_outsider_linked')
     // Clean twins: no shared value; a replay of the probe's target at the probe's own path index.
-    const other = cand('w-roles-other', { span: [20, 21], actor: OUTSIDER, sent: ['roles', 'usr_1Qz4Hv7Tm'] })
+    const other = cand('w-roles-other', {
+      span: [20, 21],
+      actor: OUTSIDER,
+      sent: ['roles', 'usr_1Qz4Hv7Tm'],
+    })
     assert.deepEqual(dischargesOf(edge({ candidates: [other], proberHops: [me] })), [
       'w-roles-other:inert_safe_read',
     ])
@@ -584,7 +608,11 @@ describe('W1.7 (6) `authority_outsider_linked`: a third tenant tied to the probe
   it('issuing a value the prober side presents vetoes, but never a 1-3 digit decimal nor one presented before it', () => {
     const roles = cand('w-hand', { span: [20, 21], actor: OUTSIDER, issued: [TOKEN, '1'] })
     const redeem = hop('h-redeem', [30, 31], [], ['settings', TOKEN])
-    vetoed(edge({ candidates: [roles], proberHops: [redeem] }), 'authority_outsider_linked', 'w-hand')
+    vetoed(
+      edge({ candidates: [roles], proberHops: [redeem] }),
+      'authority_outsider_linked',
+      'w-hand',
+    )
     const short = hop('h-short', [30, 31], [], ['settings', '1'])
     assert.deepEqual(dischargesOf(edge({ candidates: [roles], proberHops: [short] })), [
       'w-hand:inert_safe_read',
@@ -644,7 +672,11 @@ describe('W1.7 (7) `reReadTarget`: a post-probe re-read is exempt only when no c
   it('an owner share sent after the probe but still in flight over the re-read keeps the link veto', () => {
     assert.equal(edge({ ...base, proberHops: [reread] }).kind, 'isolated')
     const straddle = cand('w-share', { span: [55, 130], readSafety: 'may_change_state' })
-    vetoed(edge({ ...base, candidates: [straddle], proberHops: [reread] }), 'authority_unattested_link', 'h-reread')
+    vetoed(
+      edge({ ...base, candidates: [straddle], proberHops: [reread] }),
+      'authority_unattested_link',
+      'h-reread',
+    )
     // Clean twins: surely after the re-read, or cleanly refused.
     const after = cand('w-share-after', { span: [70, 71], readSafety: 'may_change_state' })
     assert.equal(edge({ ...base, candidates: [after], proberHops: [reread] }).kind, 'isolated')

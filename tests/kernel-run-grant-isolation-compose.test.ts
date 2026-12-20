@@ -847,7 +847,9 @@ describe('evaluateRunGrantIsolation: PGI W1.6 ruling 2', () => {
     assert.equal(codeOf(isolate(run, prior)), 'authority_undischarged_exchange')
     assert.deepEqual(discharges(isolate(run, { ...prior, unstampedAxis: 'single_timeline' })), both)
     // A host-stamped prior-run exchange keeps the run epoch; against an unstamped round it compares mixed (unordered).
-    const stamped = run.map(r => (r.exchangeId === 'late' ? { ...r, sentOrder: 16, doneOrder: 17 } : r))
+    const stamped = run.map(r =>
+      r.exchangeId === 'late' ? { ...r, sentOrder: 16, doneOrder: 17 } : r,
+    )
     assert.equal(codeOf(isolate(stamped, prior)), 'authority_undischarged_exchange')
   })
 

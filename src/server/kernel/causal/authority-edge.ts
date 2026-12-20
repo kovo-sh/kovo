@@ -609,8 +609,12 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
     // W1.7 alias first sight: a non-owner first issued a probe target id it never sent (never the owner's own mint).
     const aliased = (v: string): boolean => issued.has(v) && !sent.has(v) && !sightedBefore(v, w)
     if (w.actor.grantor !== 'owner' && [...input.probedObjectIds].some(aliased))
-      return cite('authority_minted_value_redeemed', 'a non-owner exchange first issued a probe target id')
-    const linked = w.actor.grantor === 'outsider' ? outsiderLink(input, w, { sent, issued }, before) : null
+      return cite(
+        'authority_minted_value_redeemed',
+        'a non-owner exchange first issued a probe target id',
+      )
+    const linked =
+      w.actor.grantor === 'outsider' ? outsiderLink(input, w, { sent, issued }, before) : null
     if (linked !== null) return cite('authority_outsider_linked', linked)
     clear(w, discharge)
   }
@@ -806,9 +810,7 @@ function unattestedLink(
     // W1.7: no undischarged candidate straddles the hop (each is refused, surely before the probe or surely after `h`).
     const afterProbe =
       before(probe, h) &&
-      input.candidates.every(
-        w => w.refusal === 'clean_refusal' || before(w, probe) || before(h, w),
-      )
+      input.candidates.every(w => w.refusal === 'clean_refusal' || before(w, probe) || before(h, w))
     const reReadTarget = (v: string): boolean =>
       afterProbe && input.probedObjectIds.has(v) && probeHeld.has(v)
     const volunteered = folded(
