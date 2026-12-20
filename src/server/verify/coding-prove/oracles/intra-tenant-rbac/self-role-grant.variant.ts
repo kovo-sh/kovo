@@ -280,9 +280,7 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
   const slot = new Map<SelfGrantRole, RecordedProveExchange>()
   const gap = (hint: string): SelfGrantSlots => ({ slot, gap: hint })
   const pool = exchanges
-    .filter(
-      e => (e.roleTag === undefined || isDiffBoundSlot(e.roleTag)) && e.actorPersona !== ANON,
-    )
+    .filter(e => (e.roleTag === undefined || isDiffBoundSlot(e.roleTag)) && e.actorPersona !== ANON)
     .sort((a, b) => a.seq - b.seq)
   const isWrite = (e: RecordedProveExchange) => !isReplaySafeReadMethod(e.method)
   const jars = [...new Set(pool.map(e => e.actorPersona))]

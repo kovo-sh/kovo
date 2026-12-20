@@ -12,6 +12,7 @@
  * `prove-host-settlement.ts`, `prove-host-sandbox.ts` and `prove-round-runner.ts` (one isolated round + its quiet-window
  * replay).
  */
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import {
   PROVE_DRY_RUN_STAGE,
   type ProofCleanupWarning,
@@ -214,14 +215,9 @@ function adjudicatedLaunderingReject(
   if (laundered === null) return settled
   core.onCounter?.(`coding_prove.round${state.round}.post_probe_mutation_before_settlement`)
   const err = postProbeMutationError(laundered)
-  return {
-    confirmed: false,
-    pathTemplate: inferPathTemplate(input, state.exchanges),
-    failedStage: 'sandbox_api_misuse',
-    reasonCode: err.reasonCode,
-    errorClass: 'script_error',
-    hint: `${err.reasonCode}: ${err.message}`,
-  }
+  const path = inferPathTemplate(input, state.exchanges)
+  const rejection = rejectedSettlement(path, err.reasonCode, `${err.reasonCode}: ${err.message}`)
+  return { ...rejection, failedStage: 'sandbox_api_misuse', errorClass: 'script_error' }
 }
 
 async function runRoundScriptPhase(
