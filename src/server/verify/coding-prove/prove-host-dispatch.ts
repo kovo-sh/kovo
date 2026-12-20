@@ -80,7 +80,7 @@ import {
   type RoundEphemeralJarClass,
 } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
 import { runIsolatedAnonControl, withoutForeignAntiForgery } from './auto-armer/anon-control.ts'
-import { acquireSurfaceCsrfPreWindow } from './auto-armer/csrf-surface.ts'
+import { acquireSurfaceCsrfPreWindow, anonControlJarOf } from './auto-armer/csrf-surface.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan, type CausalArm } from './prove-arm-plan.ts'
 import { custodyMintsOf, hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
 import { retryAfterWireOf } from './prove-rate-limit-probe.ts'
@@ -623,17 +623,22 @@ function hostRideAutoReauthOf(core: ProveHostCore, persona: string): 'broker' | 
 /**
  * One host-synthesized control send (anonymous control or brokered causal arm). An origin-down gateway flap (502–504,
  * edge 52x) is no control verdict, so it earns the registered resend budget (`HOST_CONTROL_ORIGIN_DOWN_RESENDS`;
- * never a loop; 2xx / 4xx / 500 stand).
+ * never a loop; 2xx / 4xx / 500 stand). An anonymous send on the `control` jar rides the jar its origin's warm-up
+ * left it ({@link anonControlJarOf}: the round's `unarmed` jar once that warm-up armed no anti-forgery pair).
  */
-function sendHostControl(
+async function sendHostControl(
   core: ProveHostCore,
   state: RoundState,
   persona: string,
   req: ProveHttpRequest,
   jar: 'round' | RoundEphemeralJarClass,
 ): Promise<RecordedRoundExchange> {
+  const rides =
+    jar === 'control' && persona === ANONYMOUS_PERSONA && URL.canParse(req.url)
+      ? await anonControlJarOf(state, new URL(req.url).origin)
+      : jar
   const sessionKey =
-    jar === 'round' ? state.session : roundEphemeralJarSessionKey(state.session, jar)
+    rides === 'round' ? state.session : roundEphemeralJarSessionKey(state.session, rides)
   return sendWithOriginDownResend(
     async () =>
       dispatchPreparedExchange(core, state, {

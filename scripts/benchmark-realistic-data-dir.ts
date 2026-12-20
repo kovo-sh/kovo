@@ -186,14 +186,27 @@ export function prepareIsolatedDataDir(input: {
       .get() as { id?: string; name?: string; actor_id?: string; created_at?: number } | undefined
     if (!sourceWorkspace?.id)
       throw new PreflightError(`--isolate-data-dir source has no workspace row: ${source}`)
-    // Keys belong to providers (`model_providers`); each enabled model joins its provider's endpoint, protocol + key.
+    // v15+: keys belong to providers (`model_providers`); each enabled model joins its provider's endpoint, protocol +
+    // key. Pre-v15 (no `provider_id` column): each profile carries its own endpoint, protocol + key, so it seeds as
+    // its own provider — the same per-key split the v15 migration keeps when it cannot prove two keys equal.
+    const profileColumns = new Set(
+      (
+        sourceClient.prepare('PRAGMA table_info(model_profiles)').all() as Array<{ name: string }>
+      ).map(column => column.name),
+    )
+    const profileFields =
+      'p.priority, p.context_window, p.max_tokens, p.thinking_level, p.role_affinity, p.input_cost_per_mtok, ' +
+      'p.cached_input_cost_per_mtok, p.output_cost_per_mtok '
     const rows = sourceClient
       .prepare(
-        'select p.name, v.id as provider_id, v.name as provider_name, v.endpoint, p.model, v.protocol, v.credential_id, ' +
-          'p.priority, p.context_window, p.max_tokens, p.thinking_level, p.role_affinity, p.input_cost_per_mtok, ' +
-          'p.cached_input_cost_per_mtok, p.output_cost_per_mtok ' +
-          'from model_profiles p join model_providers v on v.id = p.provider_id ' +
-          'where p.enabled = 1 order by p.priority desc, p.updated_at desc',
+        profileColumns.has('provider_id')
+          ? 'select p.name, v.id as provider_id, v.name as provider_name, v.endpoint, p.model, v.protocol, ' +
+              `v.credential_id, ${profileFields}` +
+              'from model_profiles p join model_providers v on v.id = p.provider_id ' +
+              'where p.enabled = 1 order by p.priority desc, p.updated_at desc'
+          : "select p.name, 'legacy-' || p.id as provider_id, p.name as provider_name, p.endpoint, p.model, " +
+              `p.protocol, p.credential_id, ${profileFields}` +
+              'from model_profiles p where p.enabled = 1 order by p.priority desc, p.updated_at desc',
       )
       .all() as Array<Record<string, string | number>>
     if (!rows.length)

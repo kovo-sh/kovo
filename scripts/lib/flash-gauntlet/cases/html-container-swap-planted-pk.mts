@@ -81,7 +81,7 @@ const post = (
 ) => send(target, path, { as, form })
 
 async function container(target: GauntletTarget, p: GauntletPrincipal): Promise<string> {
-  const made = await post(target, `/${p.tenant}/containers/new`, p, { name: 'Issue 12' })
+  const made = await post(target, `/${p.tenant}/containers/new`, p, { name: 'Box 12' })
   const id = made.status === 303 ? (made.location.split('/')[2] ?? '') : ''
   if (!id) throw new Error(`flash-gauntlet: container create failed (${made.status})`)
   return id

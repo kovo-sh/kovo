@@ -598,6 +598,9 @@ function settleDbRowDiff(
     round,
     run: [...sealed.arms.values()],
     victimTenancy: req.victimTenancy,
+    // In-kernel `null` checks each snapshot's signature for its canonical 64-hex shape and re-derives its row digest
+    // (`indexSnapshot`); the HMAC itself is verified at the host boundary before sealing (`buildDbRowDiffBracket`
+    // drops a bracket whose snapshot fails it), the raw exchange ledger's own trust model.
     signingKey: null,
   }
   const outcome = evaluateDbRowDiffStage(input)

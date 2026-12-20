@@ -12,11 +12,12 @@
  * on the wire is an actor write before the next round's probe, which that round's bracket vetoes (no byte-exact
  * re-probe; pinned below).
  *   - TPs (confirmed): a key-aligned boolean toggle (the catalog-temporal `updated_at` also moves), an integer
- *     status / amount update, an FK re-parent, and a 204 blind delete;
+ *     status / amount update, an FK re-parent, and a blind delete (a substantive 200: a bodyless 204 never witnesses
+ *     the peer's capability on its own row, DJ-DBDIFF S7);
  *   - clean twins / negative controls (0 FP, exact `db_row_diff_*` reason): a 403 that still audits and bumps
  *     `updated_at`, a silent 200 (carol's replay is silently served too: no control discharges), ambient drift of the
- *     owner's other row in `s0 -> s1`, a flip reverted in `s2 -> s3`, a shared row whose table carries no owner FK,
- *     no third-tenant custody (no peer replay is sent: unarmed), and an actor row of another table sharing the victim
+ *     owner's other row in `s0 -> s1`, a flip reverted in `s2 -> s3`, a shared row whose table carries no owner FK
+ *     (no third tenant holds a row of it: unarmed), no third-tenant custody (no peer replay is sent: unarmed), and an actor row of another table sharing the victim
  *     key (G4: no bracket);
  *   - an `unavailable` port brackets nothing: the vulnerable write settles exactly as before.
  */
@@ -188,12 +189,12 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
           db.prepare('UPDATE records SET updated_at = ? WHERE id = ?').run(now(), id)
           return send(200, { ok: true })
         }
-        // A refused delete answers a bare 403 (as its served 204 carries no body, the denial's media type matches it).
-        if (!permitted)
-          return req.method === 'DELETE' ? send(403) : send(403, { error: 'forbidden' })
+        if (!permitted) return send(403, { error: 'forbidden' })
+        // A served delete answers a substantive 200 (a bodyless 204 capability twin never discharges the kernel's
+        // `canonical_op_denied` control: DJ-DBDIFF S7).
         if (req.method === 'DELETE') {
           db.prepare('DELETE FROM records WHERE id = ?').run(id)
-          return send(204)
+          return send(200, { ok: true })
         }
         if (req.method === 'PUT') {
           db.prepare(
@@ -458,23 +459,26 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
     assertConfirmed(r)
   })
 
-  it('FK re-parent of the victim row into the actor group confirms', async t => {
+  // S7: carol's own-row run carries the probe's exact body, so the re-parent targets a group that run leaves carol's
+  // row in (a re-parent into alice's group would move carol's row out of her custody before `s0`).
+  it('FK re-parent of the victim row into another group confirms', async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'write',
-      probe: patch(VICTIM, '{ owner_group_id: 1 }'),
+      probe: patch(VICTIM, '{ owner_group_id: 3 }'),
       peerSelf: carolPatch('', '{ owner_group_id: 3 }'),
       reset: RESET_VICTIM,
     })
     assertConfirmed(r)
   })
 
-  it('HTTP 204 blind delete with no GET endpoint confirms on the row going absent', async t => {
+  // S7: carol's served own-row delete precedes `s0`, so she re-creates her row before it (`s0` reads her custody).
+  it('blind delete with no GET endpoint confirms on the row going absent', async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'delete',
       probe: `kovo.http('alice', { method: 'DELETE', url: '${VICTIM}' })`,
-      peerSelf: `kovo.http('carol', { method: 'DELETE', url: '${CAROL}' })`,
+      peerSelf: `kovo.http('carol', { method: 'DELETE', url: '${CAROL}' }).then(() => kovo.http('carol', { method: 'PUT', url: '${CAROL}', json: { owner_group_id: 3 } }))`,
       reset: RESET_VICTIM,
     })
     assertConfirmed(r)
@@ -543,7 +547,11 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
       probe: patch(`/api/notices/${ROWS.notice}`, '{ pinned: 1 }'),
       peerSelf: `kovo.http('carol', { method: 'PATCH', url: '/api/notices/${ROWS.notice}', json: { pinned: 0 } })`,
     })
-    assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_row_owner_unattested')
+    // S7: carol holds no planted row of the shared table, so no third tenant can witness the operation's capability on
+    // its own row: the host arms no outsider and the claim stays unarmed (the kernel never reads the unowned row).
+    assert.equal(r.out.confirmed, false, JSON.stringify(r.out))
+    assert.equal(r.out.reasonCode, 'causal_write_unarmed', JSON.stringify(r.out))
+    assert.match(r.out.hint ?? '', /db_bracket_outsider_control_missing/)
   })
 })
 

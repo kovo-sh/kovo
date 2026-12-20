@@ -21,7 +21,7 @@ import {
   foldStatus,
 } from '../support/typed-outcome.ts'
 import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
-import { factPathSwap, readdressed, swapSightKey } from '../support/object-binding-path-swap.ts'
+import { factPathSwap, readdressed } from '../support/object-binding-path-swap.ts'
 import { responseLeaf } from './tenancy-context-swap.ts'
 import { tenantRefSegmentsMatch } from '../support/tenancy-context-helpers.ts'
 import {
@@ -596,7 +596,10 @@ function inPlaceObject(
  *   - the probe reads that object under ONE {@link factPathSwap} whose pk slot is the object id: at the exact same target
  *     with a named third tenant refused it after the mint, or under a compound tenant-ref (+ parent) swap whose read needs
  *     a boundary denial;
- *   - no named non-owner principal sighted the id before the probe ({@link foreignSighting}, the denial witnesses exempt).
+ *   - no named non-owner principal sighted the id before the probe ({@link foreignSighting}, the denial witnesses exempt),
+ *     keyed on the BARE id on any route or query value: the object pre-exists the mint, so a prior sighting anywhere may
+ *     be an entitlement (never the exact-path G6 key, which only fits a freshly minted object); DJ-WIRE-ANCHOR S3: a short
+ *     id under ANOTHER collection of the mint's own route ({@link collectionScopedForeignSighting}) names that object.
  * `ports(pk)`: the caller's wire predicates for object `pk` (the kernel's evidence-binding and status layers).
  */
 export function htmlSeedReadBinding(
@@ -630,11 +633,13 @@ export function htmlSeedReadBinding(
   )
   const p = ports(obj.id),
     coll = obj.segs[obj.idx - 1] ?? null
-  const sighted = (f: FactExchange, sw: ReadonlySet<FactExchange>): boolean =>
-    collectionScopedForeignSighting(graph, mf, pf, swapSightKey(f, pf, obj.id), coll, sw)
   for (const { f } of anchors) {
     const sw = factPathSwap(graph.exchanges, f, pf, obj.id, 'read', p, mf)
-    if (sw.kind === 'equivalent' && sw.idIdx === obj.idx && !sighted(f, sw.witnesses))
+    if (
+      sw.kind === 'equivalent' &&
+      sw.idIdx === obj.idx &&
+      !collectionScopedForeignSighting(graph, mf, pf, obj.id, coll, sw.witnesses)
+    )
       return { id: obj.id, holds: () => false, collection: false }
   }
   return null

@@ -94,6 +94,7 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_marker_preexisting'
   | 'db_row_diff_marker_not_probe_only'
   | 'db_row_diff_calibration_unsound'
+  | 'db_row_diff_actor_principal_value'
 
 /** Which credit path confirmed the victim row's change. */
 export type DbRowDiffCredit =

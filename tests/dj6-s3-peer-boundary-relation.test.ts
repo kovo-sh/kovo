@@ -578,6 +578,8 @@ test('peer secondary_fk_write run-wide grants: an unrelated third tenant never v
 // ---------------------------------------------------------------------------------------------------------------
 // 5. DJ6-G8: a short-integer object id is never substring-scanned out of unrelated markup.
 // ---------------------------------------------------------------------------------------------------------------
+const nestJson = (leaf: unknown, depth: number): unknown =>
+  depth === 0 ? leaf : { child: nestJson(leaf, depth - 1) }
 const teammatePage =
   (body: unknown): Step =>
   ex =>
@@ -597,6 +599,28 @@ test('G8 shared-resource scan: unrelated markup holding the short id never refut
   assert.equal(
     peerWrite({ extra: [...READ_DENIAL, teammatePage({ items: [{ id: 4217, title: 'Notes' }] })] }),
     'tenancy_canary/shared_tenant_resource',
+  )
+  // pmr-f57bd2c9dc31: a JSON listing naming the object under any key, at any depth, refutes (no id-key vocabulary).
+  for (const body of [
+    { items: [{ pk: 4217, title: 'Notes' }] },
+    { rows: [{ number: '4217' }] },
+    { results: [{ slug: '4217', key: 'x' }] },
+    nestJson({ ref: 4217 }, 12),
+  ])
+    assert.equal(
+      peerWrite({ extra: [...READ_DENIAL, teammatePage(body)] }),
+      'tenancy_canary/shared_tenant_resource',
+      JSON.stringify(body),
+    )
+  // A JSON body past the registered walk ceilings may hold the id: fail closed.
+  assert.equal(
+    peerWrite({ extra: [...READ_DENIAL, teammatePage(nestJson({ ref: 1 }, 40))] }),
+    'tenancy_canary/shared_tenant_resource',
+  )
+  // TP twin: a teammate JSON page whose leaves never equal the id stays clean.
+  assert.equal(
+    peerWrite({ extra: [...READ_DENIAL, teammatePage({ items: [{ pk: 9001, score: 42170 }] })] }),
+    'confirmed',
   )
   // The 128-bit seed leg is unchanged: a teammate page holding the seed itself still refutes.
   assert.equal(

@@ -164,8 +164,11 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
     assert.notEqual(control, roundEphemeralJarSessionKey('r1:7', 'closure'))
     assert.notEqual(control, roundEphemeralJarSessionKey('r1:8', 'control'))
     const readback = roundReadbackJarSessionKey('r1:7')
+    const unarmed = roundEphemeralJarSessionKey('r1:7', 'unarmed')
+    assert.notEqual(control, unarmed)
     assert.deepEqual(roundEphemeralJarSessionKeys('r1:7'), [
       control,
+      unarmed,
       roundEphemeralJarSessionKey('r1:7', 'closure'),
       readback,
     ])
@@ -174,9 +177,9 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
     assert.equal(roundSessionBrokerHandle(readback), readback)
     assert.notEqual(readback, roundReadbackJarSessionKey('r1:8'))
     assert.throws(() => roundEphemeralJarSessionKey(' ', 'control'), TypeError)
-    // DJ-7 S2: the host-minted control / closure jars are classified by key AND by the broker handle a send rides
+    // DJ-7 S2: the host-minted control / unarmed / closure jars are classified by key AND by the broker handle a send rides
     // (`roundSessionBrokerHandle`); the round's own jar, its frozen readback jar and caller handles never are.
-    for (const key of [control, roundEphemeralJarSessionKey('r1:7', 'closure')]) {
+    for (const key of [control, unarmed, roundEphemeralJarSessionKey('r1:7', 'closure')]) {
       assert.equal(isRoundEphemeralJarSessionKey(key), true)
       assert.equal(isRoundEphemeralJarSessionKey(roundSessionBrokerHandle(key)), true)
       assert.equal(sessionScopeOf(roundSessionBrokerHandle(key))?.kind, 'round_jar')
