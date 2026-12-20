@@ -46,4 +46,5 @@ export const rawHdr = (ex: Ex, name: string): string =>
 export const authorityOf = (f: FactExchange, rawHost = ''): string =>
   `${normStr(f.origin)} ${rawHost || normStr(f.requestHeaders['host']) || normStr(URL.parse(f.origin)?.host)}`
 /** Any host `evidenceInvalid` tag (including unknown untyped values) voids positive credit. */
-export const isStale = (ex: Ex): boolean => ex.evidenceInvalid !== undefined && ex.evidenceInvalid !== null
+export const isStale = (ex: Ex): boolean =>
+  ex.evidenceInvalid !== undefined && ex.evidenceInvalid !== null

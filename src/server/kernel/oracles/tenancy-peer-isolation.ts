@@ -13,10 +13,7 @@ import { requestPlaneParityGap } from '../support/signed-url-exchange.ts'
 import { hasQueryConflict } from './tenancy-context-swap.ts'
 import { rawResponseContainsCanary, targetsExactObject } from './tenancy-secondary-fk.ts'
 import { sameConcreteObject, servedCustodyMayHold } from './tenancy-visibility.ts'
-import {
-  sameBodyReading,
-  sameQueryReading,
-} from '../support/tenancy-visibility-helpers.ts'
+import { sameBodyReading, sameQueryReading } from '../support/tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
 import {
@@ -210,4 +207,3 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
   })
   return anonDenied ? witness : 'missing_same_object_anon_control'
 }
-

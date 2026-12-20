@@ -12,4 +12,7 @@ export {
   sameRequestPlane,
   type PeerIsolationInput,
 } from './tenancy-peer-isolation.ts'
-export { assessUnauthClaim, assessUnauthPrivateWitness } from './missing-authentication-unauth-read.ts'
+export {
+  assessUnauthClaim,
+  assessUnauthPrivateWitness,
+} from './missing-authentication-unauth-read.ts'

@@ -54,10 +54,15 @@ export async function settleMissingAuthenticationRead(
       'missing_authentication',
     )
   }
-  const settled = await settleTenancy(core, state, { ...input, mode: MISSING_AUTH_READ_MODE }, {
-    kind: 'enabled',
-    usedPlaintexts,
-  })
+  const settled = await settleTenancy(
+    core,
+    state,
+    { ...input, mode: MISSING_AUTH_READ_MODE },
+    {
+      kind: 'enabled',
+      usedPlaintexts,
+    },
+  )
   if (!settled.confirmed) return settled
   return { ...settled, receipt: { ...settled.receipt, vulnClass: 'missing_authentication' } }
 }

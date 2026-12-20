@@ -65,7 +65,9 @@ async function startFixture(twin: Twin): Promise<string> {
     })
   })
   await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  disposers.push(
+    () => new Promise<void>(resolve => (srv.closeAllConnections(), srv.close(() => resolve()))),
+  )
   return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
 }
 
@@ -130,7 +132,13 @@ function brokeredProveHost(origin: string) {
       }
     },
     personas: attestedPersonas([
-      { id: 'victim', tenant: TENANTS.victim, role: 'member', authenticated: true, routingHeaders: {} },
+      {
+        id: 'victim',
+        tenant: TENANTS.victim,
+        role: 'member',
+        authenticated: true,
+        routingHeaders: {},
+      },
       { id: 'peer', tenant: TENANTS.peer, role: 'member', authenticated: true, routingHeaders: {} },
     ]),
   })
