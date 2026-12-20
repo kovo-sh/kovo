@@ -94,8 +94,9 @@ Runs `opencode run --format json -m opencode-go/deepseek-v4.1-flash --auto --arc
 # ~/.config/guardian-fixtures/*.key all stay local-only — see .agents/skills/pool-onboarding/SKILL.md)
 git -c credential.helper='!gh auth git-credential' push origin main
 
-# Batch merge train (multi-branch wave) — `@merge-ops` only; coordinator rooms never run merge-queue-daemon.mjs
-node scripts/merge-queue-daemon.mjs --once --push --cleanup-worktrees --branches <b1>,<b2>,…
+# Drain the merge train — `@merge-ops` only; coordinator rooms never run merge-queue-daemon.mjs
+node scripts/lib/merge-train-queue.mjs enqueue --branch <b>   # per branch
+node scripts/merge-queue-daemon.mjs --drain --push
 
 # Cluster red merged-tree gate / Opus BLOCKED_OPUS_REVIEW into disjoint leased micro-repairs + serialized ratchet
 node scripts/kovo-dispatch-greening.mjs --gate-log <gate.log> [--opus-json <p0.json>] \
