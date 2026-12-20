@@ -55,6 +55,7 @@ function newState(round: 1 | 2): RoundState {
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: `r${round}:1`,
+    personaSessionOf: () => `r${round}:1`,
     caller: { kind: 'run_session' as const },
     bindings: newProveRoundBindings({}),
     ...newRoundExecLedgers(),

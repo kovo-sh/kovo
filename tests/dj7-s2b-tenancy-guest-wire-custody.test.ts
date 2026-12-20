@@ -34,9 +34,11 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/index.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
   anonArmOf,
   anonIdentityOf,
+  anonReplayRefusal,
   type AnonIdentity,
 } from '../src/server/kernel/support/anon-replay-refusal.ts'
 import { roundKernelView } from '../src/server/verify/coding-prove/prove-derived-copy-plan.ts'
@@ -465,7 +467,10 @@ function anonPost(
 }
 
 /** A run fact log: a guest-only warm-up mints the pair, a persona hop carries its own session. */
-function runLog(): { log: HostFactLog; record: (id: string, cookie: string) => void } {
+function runLog(): {
+  log: HostFactLog
+  record: (id: string, cookie: string, extra?: Record<string, string>) => void
+} {
   const custody = new BrokerWireAuthCustody()
   const log = new HostFactLog({})
   const record = (exchangeId: string, actor: string | null, input: WireAuthCustodyInput) =>
@@ -495,8 +500,12 @@ function runLog(): { log: HostFactLog; record: (id: string, cookie: string) => v
   )
   return {
     log,
-    record: (id, cookie) =>
-      record(id, null, hopInput({ outboundHeaders: { cookie, 'x-xsrf-token': 'guest-x1' } })),
+    record: (id, cookie, extra = {}) =>
+      record(
+        id,
+        null,
+        hopInput({ outboundHeaders: { cookie, 'x-xsrf-token': 'guest-x1', ...extra } }),
+      ),
   }
 }
 
@@ -511,10 +520,39 @@ const LIVE_GUEST_HEADERS = {
 const recorded = (factLog: HostFactLog) =>
   ({ kind: 'recorded', factLog, recordedIds: new Set<string>() }) as const
 
-function identityOf(x: TenancyCanaryExchange): AnonIdentity {
+function factOf(x: TenancyCanaryExchange): FactExchange {
   const f = buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))
   assert.ok(f, 'the tenancy fact graph sealed the exchange')
-  return anonIdentityOf(anonArmOf(x, f))
+  return f
+}
+
+function identityOf(x: TenancyCanaryExchange): AnonIdentity {
+  return anonIdentityOf(anonArmOf(x, factOf(x)))
+}
+
+/** The broker-redacted live request plane (S2d): the jar `cookie` is stripped, its name kept as broker attestation. */
+const REDACTED_GUEST_HEADERS = {
+  'x-requested-with': 'XMLHttpRequest',
+  accept: 'application/json',
+  'content-type': 'application/json',
+}
+const REDACTED_ATTESTED = ['cookie', 'origin', 'referer', 'x-xsrf-token']
+
+/** The anonymous control's tenancy exchange and sealed fact re-read as the broker-redacted live fact (S2d). */
+function redactedArm(
+  cookie: string,
+  attested: readonly string[] = REDACTED_ATTESTED,
+  outbound: Record<string, string> = {},
+) {
+  const { log, record } = runLog()
+  record('anon', cookie, outbound)
+  const ex = {
+    ...anonPost('anon', REDACTED_GUEST_HEADERS),
+    wireRequest: { hostAddedHeaders: attested, csrf: 'host_bound' as const },
+  }
+  const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
+  const f: FactExchange = { ...factOf(x), hasAuthHeaders: true, attestedAuthHeaders: attested }
+  return { x, arm: anonArmOf(x, f) }
 }
 
 describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane', () => {
@@ -584,6 +622,41 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
     const ex = anonPost('anon', LIVE_GUEST_HEADERS)
     const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
     assert.equal(identityOf(x), 'credentialed')
+  })
+
+  it('TP (S2d): a broker-redacted guest cookie (named only in attestedAuthHeaders) -> guest_bound, credits 302 /login', () => {
+    const { x, arm } = redactedArm('app_session=guest-s1; XSRF-TOKEN=guest-x1')
+    assert.equal(x.wireAuthCustody?.kind, 'projected')
+    assert.equal(Object.hasOwn(x.requestHeaders ?? {}, 'cookie'), false)
+    assert.equal(anonIdentityOf(arm), 'guest_bound')
+    assert.equal(identityOf(x), 'guest_bound')
+    assert.deepEqual(anonReplayRefusal(arm, { kind: 'denied_or_not_found' }, false), {
+      kind: 'refused',
+      basis: 'status',
+    })
+  })
+
+  it('clean twin (S2d): a redacted non-cookie credential header beside the redacted guest cookie -> credentialed', () => {
+    const guest = 'app_session=guest-s1; XSRF-TOKEN=guest-x1'
+    for (const name of ['authorization', 'x-custom-auth']) {
+      const { arm } = redactedArm(guest, ['cookie', name, 'origin'])
+      assert.equal(anonIdentityOf(arm), 'credentialed', name)
+      assert.deepEqual(anonReplayRefusal(arm, { kind: 'denied_or_not_found' }, false), {
+        kind: 'not_refused',
+        cause: 'not_credential_free',
+      })
+    }
+    // The broker custody atom of a redacted Authorization vetoes even the tenancy projection's own reading.
+    const { x } = redactedArm(guest, REDACTED_ATTESTED, { authorization: 'Bearer foreign-41' })
+    assert.equal(identityOf(x), 'credentialed')
+  })
+
+  it('clean twin (S2d): an unexplained auth flag or a non-guest redacted cookie -> credentialed', () => {
+    const empty = redactedArm('app_session=guest-s1; XSRF-TOKEN=guest-x1', [])
+    assert.equal(anonIdentityOf(empty.arm), 'credentialed')
+    const foreign = redactedArm('app_session=guest-s1; XSRF-TOKEN=guest-x1; remember=foreign-r7')
+    assert.equal(anonIdentityOf(foreign.arm), 'credentialed')
+    assert.equal(identityOf(foreign.x), 'credentialed')
   })
 
   it('clean twin: an unrecorded hop and an unbound evidence binding stay unprojected (never guest_bound)', () => {

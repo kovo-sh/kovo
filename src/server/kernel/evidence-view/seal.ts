@@ -28,7 +28,7 @@ import type {
 import { observedCustodyText } from '../../core/http/body-observation.ts'
 import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
-import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
+import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import type { HostWireAuthCustody } from '../../core/ports/kernel-host-ports.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'

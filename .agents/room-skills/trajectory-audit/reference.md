@@ -35,10 +35,10 @@ Give every seat the **byte-identical** Step 1 raw-facts brief and this single op
 
 - **Hard constraint:** strict `0.0%` clean-twin FP on the north star, and `100%` read-only execution (zero repo edits).
 
-### 5-Seat, 4-Family Dispatch & Neutral Attempt-1 Framing
+### 5-Seat, 4-Family Dispatch
 
-- **Framing:** per [`council-plan/reference.md` §3](../council-plan/reference.md#3-dual-register-framing-by-model-family) on byte-identical brief + question; Claude/Astra prompts end with _"print your complete strategic response as your final stdout answer"_.
-- **Claude + Astra (`scratch/trajectory-audit-<slug>.jobs.json`):** ONE `node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/trajectory-audit-<slug>.jobs.json" --pool remote --timeout-sec 3600` call; models, cyber fallback, Astra `local` split and retries per [council-plan Step 2a](../council-plan/reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson). Manifest = council-plan Step 2a's three entries with `ta<N>-` streams and `trajectory-audit-<slug>-<seat>.prompt.md` / `.md` names.
+- **Framing:** per [`council-plan/reference.md` §3](../council-plan/reference.md#3-shared-defensive-framing--brief-anonymization) on byte-identical brief + question; Claude/Astra prompts end with _"print your complete strategic response as your final stdout answer"_.
+- **Claude + Astra (`scratch/trajectory-audit-<slug>.jobs.json`):** ONE `node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/trajectory-audit-<slug>.jobs.json" --pool remote --timeout-sec 3600` call; models, cyber fallback, Astra `codexAttested` split and retries per [council-plan Step 2a](../council-plan/reference.md#step-2a--claude--mandatory-astra-batch-manifest-scratchcouncil-slugjobsjson). Manifest = council-plan Step 2a's three entries with `ta<N>-` streams and `trajectory-audit-<slug>-<seat>.prompt.md` / `.md` names.
 
 - **Gemini seats:** spawn `ta<N>-carbon` / `ta<N>-neon` in the same turn per [council-plan Step 2b](../council-plan/reference.md#step-2b--gemini-parallel-spawns-always-seated-regardless-of-quota), writing ONLY `scratch/trajectory-audit-<slug>-{carbon,neon}.md`.
 
@@ -80,5 +80,5 @@ _(Adjust option count `a`..`d` to the actual convergence/splits; never mark any 
 
 **On answer:**
 
-- **Chosen structural bet (`a` / `b` / …):** dispatch the selected falsifier/workstream per `room-manager` cadence (preserving strict `0.0%` clean-twin FP, R3-05 independent review for any kernel changes, and [`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md) arena fairness gating if racing an alternate runtime), hold conflicting `NEXT-COUNCIL-*` cards until the falsifier resolves, then mark `--record-proposal '{"id":"TA<N>","topic":"trajectory-audit","status":"completed"}'`.
+- **Chosen structural bet (`a` / `b` / …):** dispatch the selected falsifier/workstream per `room-manager` cadence (preserving strict `0.0%` clean-twin FP, R3-05 independent review for any kernel changes, and [`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md) arena fairness gating if racing an alternate runtime), close any conflicting open `NEXT-COUNCIL-*` card with `<pino-action-close>` (finished cards are never held; the gate re-proposes after this audit completes), then mark `--record-proposal '{"id":"TA<N>","topic":"trajectory-audit","status":"completed"}'`.
 - **Stay the course / snooze 24h:** `node scripts/next-council-gate.mjs --snooze trajectory-audit --hours 24`, mark `completed` (resets plateau window), and resume [`next-council/SKILL.md`](../next-council/SKILL.md).

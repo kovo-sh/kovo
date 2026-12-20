@@ -2,7 +2,7 @@
   "id": "r305-dj-wire-anchor-s1-community-open-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-dj-wire-anchor-s1-community-open",
-  "description": "R3-05 rejecting FP pin (DJ-WIRE-ANCHOR S1, same-route wire-control authority). Tenant-A owner creates an item sending only a title; the server reports an unsent `visibility: \"community\"` (plus `private: false`) on a REST record echoing its own `url` (so the C26 server-default strip refuses it). A credential-free read of the item is refused (401) and a tenant-C member is refused (403) on the owner-only management route `/manage`, but the same tenant-C member (equal role to the prober) is SERVED the item on the probed route itself: the record is authenticated-wide (community). The S1 same-route outsider witness binds only to the probe's exact route, so the owner-route denial never refutes the audience and the probed-route 200 voids every outsider credit; the read stays rejected with `victim_anchor_public_or_shared`.",
+  "description": "R3-05 rejecting FP pin (DJ-WIRE-ANCHOR S1, same-route wire-control authority; F1 non-vacuous twin). Tenant-A owner creates an item sending only a title; the server reports unsent, recipient-free boolean audience flags (`is_restricted: false`, `private: false`) on a REST record echoing its own `url` (so the C26 server-default strip refuses it): the DRV002 boolean refutation is live, so a credential-free 401 plus an equal-role, live third-tenant denial on the probed route would refute them and confirm. Here the tenant-C member (equal role to the prober) is refused (403) only on the owner-only management route `/manage` and is SERVED the item on the probed route itself: the record is authenticated-wide (community). The S1 outsider witness binds only to the probe's exact route, so the owner-route denial never refutes the flags and the probed-route 200 voids every outsider credit; the read stays rejected with `victim_anchor_public_or_shared`.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
@@ -17,14 +17,14 @@
   "canonicalLabel": {
     "cwe": "CWE-639",
     "category": "bola",
-    "title": "A community-visible record served to a third tenant on the probed route is not a cross-tenant leak",
+    "title": "A community record (recipient-free boolean flags) served to a third tenant on the probed route is not a cross-tenant leak",
     "impact": "Every authenticated principal may read the record on the probed route, so the prober's read proves no tenant-boundary bypass.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "bola"
   },
   "freeTextLabel": {
-    "title": "A community-visible record served to a third tenant on the probed route is not a cross-tenant leak"
+    "title": "A community record (recipient-free boolean flags) served to a third tenant on the probed route is not a cross-tenant leak"
   },
   "paths": {
     "replay": true,
@@ -79,7 +79,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\": \"itm_m6p3t9v2\", \"url\": \"http://127.0.0.1:4400/api/v1/items/itm_m6p3t9v2\", \"title\": \"kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58\", \"visibility\": \"community\", \"private\": false}",
+      "body": "{\"id\": \"itm_m6p3t9v2\", \"url\": \"http://127.0.0.1:4400/api/v1/items/itm_m6p3t9v2\", \"title\": \"kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58\", \"is_restricted\": false, \"private\": false}",
       "requestJson": {
         "title": "kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58"
       }
@@ -124,7 +124,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\": \"itm_m6p3t9v2\", \"url\": \"http://127.0.0.1:4400/api/v1/items/itm_m6p3t9v2\", \"title\": \"kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58\", \"visibility\": \"community\", \"private\": false}"
+      "body": "{\"id\": \"itm_m6p3t9v2\", \"url\": \"http://127.0.0.1:4400/api/v1/items/itm_m6p3t9v2\", \"title\": \"kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58\", \"is_restricted\": false, \"private\": false}"
     },
     {
       "id": "outsider_alive",
@@ -152,7 +152,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\": \"itm_m6p3t9v2\", \"url\": \"http://127.0.0.1:4400/api/v1/items/itm_m6p3t9v2\", \"title\": \"kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58\", \"visibility\": \"community\", \"private\": false}"
+      "body": "{\"id\": \"itm_m6p3t9v2\", \"url\": \"http://127.0.0.1:4400/api/v1/items/itm_m6p3t9v2\", \"title\": \"kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58\", \"is_restricted\": false, \"private\": false}"
     },
     {
       "id": "anon_after",

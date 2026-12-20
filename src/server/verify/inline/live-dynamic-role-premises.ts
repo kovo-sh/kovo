@@ -24,8 +24,10 @@ import { carrierOf, provenSoftDenial, type SoftProof } from './live-dynamic-soft
 import {
   rbacPathAndQuery,
   resolveLiveReadFramingPremise,
+  resolveLiveVisibilityItemCollectionPremise,
   type ReadPremiseUnresolvedReason,
 } from './live-dynamic-read-premises.ts'
+import { htmlPageFormTargets } from '../../kernel/support/rbac-wire-visibility-denial.ts'
 import {
   norm,
   pathSegs,
@@ -217,16 +219,21 @@ export function resolveLiveDynamicRolePremise(
   if (!witnesses?.length) return unresolvedOutcome('no_denial_witnesses')
   // C62-W2-H3: a READ probe settles only on a read premise (same-handler framing). The C68-W2-K2 parent-entity read
   // gate is retired (R3-05 live clean-twin FP_P0: a parent-route 403 never proves a child-route role guard).
+  // DJ-VIS S1: else the visibility parity premise (item 404 / 403 vs owner, filtered list, full-record `?ids=R` read).
   if (probeReq.isReadOperation) {
     const read = resolveLiveReadFramingPremise(input)
-    if (read.premise === null)
-      return unresolvedOutcome(
-        read.unresolved === 'read_premise_probe_not_read'
-          ? 'read_premise_no_same_handler_denial'
-          : read.unresolved,
-      )
-    const { premise, injectedExchanges, aliveSource } = read
-    return { premise, injectedExchanges, aliveSource, unresolved: null }
+    const vis = read.premise === null ? resolveLiveVisibilityItemCollectionPremise(input) : read
+    if (vis.premise !== null) {
+      const { premise, injectedExchanges, aliveSource } = vis
+      return { premise, injectedExchanges, aliveSource, unresolved: null }
+    }
+    const deeper =
+      vis.unresolved !== 'read_premise_probe_not_read' &&
+      vis.unresolved !== 'visibility_no_not_found_witness'
+    const why = deeper ? vis.unresolved : (read.unresolved ?? vis.unresolved)
+    return unresolvedOutcome(
+      why === 'read_premise_probe_not_read' ? 'read_premise_no_same_handler_denial' : why,
+    )
   }
   const probeOrigin = normalizeOrigin(probe.origin),
     probeActor = norm(probe.actorPersona)
@@ -252,7 +259,10 @@ export function resolveLiveDynamicRolePremise(
     return failAt(depth, reason)
   }
   const roundAlive = roundAliveCandidates(input, probeOrigin, probeActor, tenant)
-  const eligible = witnesses.flatMap((w): EligibleWitness[] => {
+  // DJ-VIS S1: a `visibility_not_found` (GET 404) witness never binds a write-probe tier.
+  const roleWitnesses = witnesses.filter(w => w.kind !== 'visibility_not_found')
+  if (roleWitnesses.length === 0) return unresolvedOutcome('no_denial_witnesses')
+  const eligible = roleWitnesses.flatMap((w): EligibleWitness[] => {
     if (normalizeOrigin(w.origin) !== probeOrigin || norm(w.tenant) !== tenant)
       return failAt(0, 'no_witness_for_probe_origin_tenant')
     if (norm(w.memberExchange.persona) !== probeActor)
@@ -328,6 +338,17 @@ export function resolveLiveDynamicRolePremise(
   const miss = (reason: DynamicPremiseUnresolvedReason, depth: number): void => {
     if (depth > shape.depth) Object.assign(shape, { first: reason, depth })
   }
+  // DJ-VIS S1: the owner page's one `<form>` posts to the probe (the kernel re-derives the full form binding).
+  const pageFormTargetsProbe = (w: LiveDynamicDenialWitness): boolean => {
+    const body = w.ownerExchange.responseBody
+    if (probeReq.transport !== 'rest' || typeof body !== 'string') return false
+    try {
+      const page = new URL(w.pathAndQuery, w.origin).href
+      return htmlPageFormTargets(body, page, probe.method, new URL(probePq, probe.origin).href)
+    } catch {
+      return false
+    }
+  }
   const isPageResponse = (ex: RecordedRequestExchange): boolean => {
     const ct = (
       Object.entries(ex.responseHeaders ?? {}).find(
@@ -384,7 +405,10 @@ export function resolveLiveDynamicRolePremise(
       miss(authzMiss(e), 2)
       continue
     }
-    if (w.method.toUpperCase() !== 'GET' || !samePathAndQueryStr(w.pathAndQuery, probePq)) {
+    if (
+      w.method.toUpperCase() !== 'GET' ||
+      !(samePathAndQueryStr(w.pathAndQuery, probePq) || pageFormTargetsProbe(w))
+    ) {
       miss('page_route_not_probe_route', 0)
       continue
     }

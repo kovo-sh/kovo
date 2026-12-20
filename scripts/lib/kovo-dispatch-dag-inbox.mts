@@ -25,18 +25,17 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync
 import { dirname, join } from 'node:path'
 import { assertAgentDocsDispatchLeases } from './agent-docs-dispatch.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
-import { ALLOW_DEEP_DAG_FLAG } from './dag-parallelism-lint.mts'
-import {
-  GEMINI_OPT_IN_KEYS,
-  geminiDispatchRefusal,
-  isGeminiAgentDocsAuthor,
-} from './dispatch-agy.mts'
-import { isLocalCliModel } from './dispatch-agy.mts'
-import { ALLOW_PROACTIVE_CYBER_FLAG, proactiveCyberRefusal } from './dispatch-proactive-cyber.mts'
+import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
+import { geminiDispatchRefusal, isGeminiAgentDocsAuthor, isLocalCliModel } from './dispatch-agy.mts'
+import { proactiveCyberRefusal } from './dispatch-proactive-cyber.mts'
 import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-dag-append-guard.mts'
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
-import { ANY_ROOM_FLAG, dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
-import { rejectAppendSignoffOrigin } from './kovo-dispatch-signoff.mts'
+import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
+import {
+  admitAppendSignoffOrigin,
+  rejectAppendSignoffOrigin,
+  type DispatchSignoffs,
+} from './kovo-dispatch-signoff.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>
@@ -48,6 +47,8 @@ interface DagJob {
   promptFile: string
   model: string
   mode: string
+  originRoom?: string // the job's sign-off origin pair (signoffOriginFields: both or neither)
+  milestoneId?: string
   [key: string]: unknown
 }
 
@@ -73,6 +74,8 @@ interface LiveNode {
   dependsOn: string[]
   leaseWait: string[] // absent in pre-leaseWait descriptors: readDagRunMeta reads it as []
   afterBranches: string[] // cross-DAG `agents/<stream>` waits; absent in older descriptors: read as []
+  originRoom: string | null // the job's design-jam sign-off origin; absent in older descriptors: read as null
+  milestoneId: string | null
 }
 
 interface DagRunMeta {
@@ -140,7 +143,6 @@ const { leaseGlobsOverlap } = (await import(sibling('./kovo-dispatch-greening.mj
   leaseGlobsOverlap(a: string, b: string): boolean
 }
 const brief = (await import(sibling('../check-worker-brief.mjs'))) as {
-  ALLOW_RAW_SECURITY_TERMS_FLAG: string
   lintDispatchJobs(
     jobs: readonly DagJob[],
     o: { allowAll: boolean; isClaudeJob: (j: DagJob) => boolean },
@@ -159,7 +161,7 @@ const { readDispatchManifest } = (await import(sibling('./dispatch-title-why.mjs
   }
 }
 
-export const APPEND_FLAG = '--append'
+export { APPEND_FLAG } from './kovo-dispatch-dag-append-args.mts'
 const DAG_APPEND_NOT_RUNNING = 'DAG_APPEND_NOT_RUNNING'
 const DAG_APPEND_CLOSED = 'DAG_APPEND_CLOSED'
 const DAG_APPEND_DUPLICATE = 'DAG_APPEND_DUPLICATE'
@@ -216,7 +218,8 @@ function isLiveNode(v: unknown): v is LiveNode {
     (n.mode === undefined || n.mode === null || typeof n.mode === 'string') &&
     isStrings(n.dependsOn) &&
     (n.leaseWait === undefined || isStrings(n.leaseWait)) &&
-    (n.afterBranches === undefined || isStrings(n.afterBranches))
+    (n.afterBranches === undefined || isStrings(n.afterBranches)) &&
+    [n.originRoom, n.milestoneId].every(v => v === undefined || v === null || typeof v === 'string')
   )
 }
 
@@ -248,6 +251,8 @@ export function readDagRunMeta(dir: string): MetaRead {
     n.exclusive ??= false
     n.afterBranches ??= []
     n.mode ??= null
+    n.originRoom ??= null
+    n.milestoneId ??= null
   }
   return { ok: true, meta: parsed }
 }
@@ -307,6 +312,7 @@ function planAppend(
     normalizeJob: NormalizeJob
     UsageError: UsageErrorCtor
     companion: CompanionCtx
+    readFile: (path: string) => string
   },
 ): AppendPlan {
   const { baseDir, live, normalizeJob, UsageError } = o
@@ -315,6 +321,7 @@ function planAppend(
   const nodes = entries.map((raw, i) =>
     dag.parseDagEntry(raw, `${APPEND_FLAG}[${i}]`, { baseDir, normalizeJob, UsageError }),
   )
+  admitAppendSignoffOrigin(nodes, live, { readFile: o.readFile, UsageError }) // SIGNOFF_ORIGIN_MISSING
   const ids = new Set(live.map(n => n.id))
   const streams = new Set(live.flatMap(n => (n.stream ? [n.stream] : [])))
   for (const n of nodes) {
@@ -422,6 +429,8 @@ interface OpenDagRunOptions {
   normalizeJob: NormalizeJob
   UsageError: UsageErrorCtor
   say: (line: string) => void
+  /** The launch's sign-off ledger wiring: an admitted append registers its inherited milestone branch. */
+  signoffs: Pick<DispatchSignoffs, 'admit'>
   now?: () => number
   pollMs?: number
 }
@@ -492,6 +501,8 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
       dependsOn: n.dependsOn,
       leaseWait: n.leaseWait ?? [],
       afterBranches: isStrings(n.afterBranches) ? n.afterBranches : [],
+      originRoom: n.job?.originRoom ?? null,
+      milestoneId: n.job?.milestoneId ?? null,
     }))
   const writeMeta = () => {
     meta.nodes = liveNodes()
@@ -530,7 +541,9 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
         normalizeJob,
         UsageError,
         companion: { repoRoot: o.repo, env: o.env, say },
+        readFile: path => readFileSync(path, 'utf8'),
       })
+      o.signoffs.admit(plan.nodes.flatMap(n => (n.job ? [n.job] : []))) // before any appended node spawns
     } catch (err) {
       return (reject(file, errText(err), rec?.entries), 0)
     }
@@ -601,94 +614,6 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
 // ---------------------------------------------------------------------------------------------
 // Appender side (dispatcher CLI `--append ...`)
 // ---------------------------------------------------------------------------------------------
-
-interface AppendArgs {
-  target: string
-  dagFile: string | null
-  single: RawEntry
-  autoChain: boolean
-  anyRoom: boolean
-  dryRun: boolean
-  optIns: string[]
-  allowRawSecurityTerms: boolean
-  allowProactiveCyber: boolean
-  allowDeepDagReason: string | null
-}
-
-const SINGLE_APPEND_FLAGS: Record<string, string> = {
-  '--stream': 'stream',
-  '--prompt-file': 'promptFile',
-  '--title': 'title',
-  '--why': 'why',
-  '--model': 'model',
-  '--effort': 'effort',
-  '--mode': 'mode',
-}
-const LIST_FLAGS: Record<string, string> = {
-  '--lease': 'lease',
-  '--depends-on': 'dependsOn',
-  '--lease-wait': 'leaseWait',
-}
-
-/** Parse `--append` argv (single job flags XOR `--dag <extra.json>`). */
-function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorCtor): AppendArgs {
-  const out: AppendArgs = {
-    target: '',
-    dagFile: null,
-    single: {},
-    autoChain: true,
-    anyRoom: false,
-    dryRun: false,
-    optIns: [],
-    allowRawSecurityTerms: false,
-    allowProactiveCyber: false,
-    allowDeepDagReason: null,
-  }
-  const optInFlags: Record<string, string> = GEMINI_OPT_IN_KEYS
-  for (let i = 0; i < argv.length; i++) {
-    const eq = argv[i].startsWith('--') ? argv[i].indexOf('=') : -1
-    const flag = eq > 0 ? argv[i].slice(0, eq) : argv[i]
-    const take = () => {
-      if (eq > 0) return argv[i].slice(eq + 1)
-      if (i + 1 >= argv.length) throw new UsageError(`${flag} requires a value`)
-      return argv[++i]
-    }
-    if (flag === APPEND_FLAG) out.target = take()
-    else if (flag === '--dag') out.dagFile = take()
-    else if (SINGLE_APPEND_FLAGS[flag]) out.single[SINGLE_APPEND_FLAGS[flag]] = take()
-    else if (LIST_FLAGS[flag]) {
-      const key = LIST_FLAGS[flag]
-      const prev = (out.single[key] as string[] | undefined) ?? []
-      out.single[key] = [
-        ...prev,
-        ...take()
-          .split(',')
-          .map(s => s.trim())
-          .filter(Boolean),
-      ]
-    } else if (flag === '--no-auto-chain') out.autoChain = false
-    else if (flag === ANY_ROOM_FLAG) out.anyRoom = true
-    else if (flag === '--dry-run') out.dryRun = true
-    else if (flag === brief.ALLOW_RAW_SECURITY_TERMS_FLAG) out.allowRawSecurityTerms = true
-    else if (flag === ALLOW_PROACTIVE_CYBER_FLAG) out.allowProactiveCyber = true
-    else if (flag === ALLOW_DEEP_DAG_FLAG) out.allowDeepDagReason = take()
-    else if (Object.hasOwn(optInFlags, flag)) out.optIns.push(optInFlags[flag])
-    else throw new UsageError(`${APPEND_FLAG}: unsupported option ${flag}`)
-  }
-  if (!out.target) throw new UsageError(`${APPEND_FLAG} needs <run-id|latest>`)
-  if (out.target !== 'latest' && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,95}$/.test(out.target))
-    throw new UsageError(`${APPEND_FLAG}: invalid run id ${JSON.stringify(out.target)}`)
-  const singles = Object.keys(out.single)
-  if (out.dagFile && singles.length)
-    throw new UsageError(
-      `${APPEND_FLAG} --dag cannot be combined with ${singles.join(', ')} (put them in the manifest)`,
-    )
-  if (!out.dagFile && (!out.single.stream || !out.single.promptFile))
-    throw new UsageError(
-      `${APPEND_FLAG} needs --stream <slug> --prompt-file <f>, or --dag <extra.json>`,
-    )
-  return out
-}
 
 type RunPick =
   | { ok: true; meta: DagRunMeta; dir: string }
@@ -797,13 +722,13 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
   let entries: RawEntry[]
   let baseDir = cwd
   let ctx: AppendRepoContext
+  const readFile = host.readFile ?? ((p: string) => readFileSync(p, 'utf8'))
   try {
     args = parseAppendArgs(argv, UsageError)
     ctx = host.resolveRepoContext(cwd)
     pick = resolveLiveRun(args, { env, repo: ctx.mainRepo, now: now() })
     if (!pick.ok) return fail(`${pick.code} ${pick.why}`)
     if (args.dagFile) {
-      const readFile = host.readFile ?? ((p: string) => readFileSync(p, 'utf8'))
       const m = readDispatchManifest(args.dagFile, { cwd, readFile, UsageError })
       if (!Array.isArray(m.list))
         throw new UsageError(`${APPEND_FLAG} --dag must be a JSON array or {"jobs": [...]}`)
@@ -822,6 +747,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
       normalizeJob: host.normalizeJob,
       UsageError,
       companion: { repoRoot: ctx.repoRoot, env, say: line => stderr.write(`${line}\n`) },
+      readFile,
     })
   } catch (err) {
     if (!(err instanceof UsageError)) throw err

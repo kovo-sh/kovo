@@ -117,7 +117,7 @@
     },
     {
       "file": "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
-      "maxLines": 760,
+      "maxLines": 757,
       "replacement": "object-binding graph (src/server/kernel/support/tenancy-graph-binding.ts) via ob-non-prg-html-and-echoed-create-cutover",
       "sunsetTicket": "ob-non-prg-html-and-echoed-create-cutover"
     }

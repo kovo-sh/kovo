@@ -7,7 +7,9 @@
  *     probe, never when the id went public, was the prober's own, or sits outside the canary record;
  *   - `wireControlRefutesShareVeto` (object-binding-controls.ts): an ancestor share flag on a cross-tenant read is lifted
  *     only by a same-route credential-free 401 plus a live equal-tier third-tenant 403, with no non-owner served the
- *     probed route; a public, community-wide, org-shared or role-mismatched twin keeps `victim_anchor_public_or_shared`.
+ *     probed route (a query variant or any request naming the node included); a public, community-wide, org-shared or
+ *     role-mismatched twin keeps `victim_anchor_public_or_shared`.
+ * Each clean twin isolates one guard: disabling that guard alone (and no other) flips the twin to bound.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -255,27 +257,53 @@ test('small-int clean twin: an id an anonymous caller was shown before the probe
   )
 })
 
-test('small-int clean twin: the prober’s own same-integer object never binds (observer custody)', () => {
-  const own = (response: unknown) =>
-    arm('own', MALLORY, 'POST', '/api/projects/prj_mbxkqz/items', 201, {
-      body: { title: 'mine' },
-      response,
+// Each small-int clean twin below trips exactly ONE `smallIntCanaryCustody` guard: its paired near miss (the same arm
+// at the same place, differing only in the integer that guard reads) binds, so every other leg passes it.
+
+test('small-int clean twin: the prober tenant’s own same-integer record never binds (tenant custody)', () => {
+  // A replay-safe read AFTER the owner's mint: the mint's two-slot first sight hides it and no grant window opens on
+  // it, so only the prober-tenant custody guard (`perTenantCollision`) refuses.
+  const own = (id: number) =>
+    arm('own', MALLORY, 'GET', `/api/projects/prj_mbxkqz/items/${id}`, 200, {
+      response: { id, category_id: id, title: 'mine' },
     })
-  // The prober's own create AFTER the owner's: the owner's two-slot first sight hides it, its tenant custody does not.
-  const after = insertBefore(smallIntArms(), 'ctl', own({ id: 4, category_id: 4, title: 'mine' }))
-  assertRejectedAt(run(after, '4'), 'victim_anchor_public_or_shared', SMALL_INT, 'own id after')
-  // The prober's own single-slot create BEFORE the owner's: two principals' responses showed it, and it was shown
-  // before the owner's mint, so the mint never first-showed it.
-  const before = insertBefore(smallIntArms(), 'mint', own({ id: 4, title: 'mine' }))
-  assertRejectedAt(run(before, '4'), 'victim_anchor_public_or_shared', SMALL_INT, 'own id before')
+  assertRejectedAt(
+    run(insertBefore(smallIntArms(), 'ctl', own(4)), '4'),
+    'victim_anchor_public_or_shared',
+    SMALL_INT,
+    'prober tenant served the integer',
+  )
+  assertBound(run(insertBefore(smallIntArms(), 'ctl', own(5)), '4'), 'near miss: another integer')
 })
 
-test('small-int clean twin: an integer outside the canary record (count metadata) never binds', () => {
-  const counted = { id: 7, title: CANARY, stats: { count: 4, rank: 4 } }
-  const arms = smallIntArms().map(a =>
-    a.id === 'mint' || a.id === 'prb' ? { ...a, response: counted } : a,
+test('small-int clean twin: an integer shown before the owner’s mint never binds (first sight)', () => {
+  // A third tenant's (never the prober's) list read BEFORE the owner's mint: the mint never first-showed the integer,
+  // and neither tenant custody nor any grant window sees the replay-safe read.
+  const theirs = (id: number) =>
+    arm('theirs', TRENT, 'GET', '/api/projects/prj_tcxqwv/items', 200, {
+      response: [{ id, title: 'theirs' }],
+    })
+  assertRejectedAt(
+    run(insertBefore(smallIntArms(), 'mint', theirs(4)), '4'),
+    'victim_anchor_public_or_shared',
+    SMALL_INT,
+    'shown before the mint',
   )
+  assertBound(
+    run(insertBefore(smallIntArms(), 'mint', theirs(5)), '4'),
+    'near miss: another integer',
+  )
+})
+
+test('small-int clean twin: a probe integer outside the canary record (count metadata) never binds', () => {
+  // The owner's mint co-locates `(4, canary)` (its co-location leg is also `causalAnchor`'s, so only the probe side is
+  // isolable); the probe shows 4 only as count metadata beside another record's canary.
+  const counted = { id: 7, title: CANARY, stats: { count: 4, rank: 4 } }
+  const arms = smallIntArms().map(a => (a.id === 'prb' ? { ...a, response: counted } : a))
   assertRejectedAt(run(arms, '4'), 'victim_anchor_public_or_shared', SMALL_INT, 'count metadata')
+})
+
+test('small-int clean twin: a probe integer in a sibling record of the canary never binds', () => {
   const split = {
     items: [
       { id: 4, category_id: 4 },
@@ -423,7 +451,7 @@ test('share-veto clean twin: a lower-role third-tenant denial never lifts the ve
   )
 })
 
-test('share-veto clean twin: a dead third-tenant session or a later mutation never lifts the veto', () => {
+test('share-veto clean twin: a dead third-tenant session never lifts the veto (aliveAfter)', () => {
   const dead = replace(shareArms(), 'alive-t', null)
   assertRejectedAt(
     run(dead, NOTE, visibilityFlag),
@@ -431,6 +459,11 @@ test('share-veto clean twin: a dead third-tenant session or a later mutation nev
     SHARE,
     'dead session',
   )
+})
+
+test('share-veto clean twin: a mutation inside the grant window never lifts the veto (cleanGrantWindow)', () => {
+  // The lift's window opens at the later denial, after the anchor mints the audience window opens at, so a mutation
+  // it sees is always in the audience window too: the twin isolates the `cleanGrantWindow` guard, not one call site.
   const grant = arm('grant', ALICE, 'POST', `/api/projects/${PROJECT}/members`, 201, {
     body: { role: 'reader' },
     response: { ok: true },
@@ -442,4 +475,33 @@ test('share-veto clean twin: a dead third-tenant session or a later mutation nev
     SHARE,
     'grant window',
   )
+  assertBound(
+    run([...shareArms(), grant], NOTE, visibilityFlag),
+    'near miss: the grant after the probe',
+  )
+})
+
+test('share-veto F2: a non-owner 2xx on a query variant of the probed route keeps the veto', () => {
+  // `?v=2` on the probed base path (and the key in another plane) names the node: the record was served to someone
+  // outside the owner, so the denials never prove the flag closed (`servedAfter` polarity, anonymous included).
+  for (const who of [TINA, null]) {
+    for (const target of [`${NOTE_PATH}?v=2`, `/api/notes?id=${NOTE}`]) {
+      const variant = arm('variant', who, 'GET', target, 200, { response: summary })
+      const arms = insertBefore(shareArms(), 'prb', variant)
+      assertRejectedAt(
+        run(arms, NOTE, visibilityFlag),
+        'victim_anchor_public_or_shared',
+        SHARE,
+        `${who?.principal ?? 'anonymous'} served ${target}`,
+      )
+      // The variant only blocks the lift: its unflagged twin still binds.
+      assertBound(run(arms, NOTE), `unflagged ${target}`)
+    }
+  }
+  // Clean controls: no served variant, or a variant naming another node, still lift the flag.
+  assertBound(run(shareArms(), NOTE, visibilityFlag), 'no served variant')
+  const other = arm('variant', TINA, 'GET', `/api/projects/${PROJECT}/notes/nt_zzkqvx?v=2`, 200, {
+    response: summary,
+  })
+  assertBound(run(insertBefore(shareArms(), 'prb', other), NOTE, visibilityFlag), 'another node')
 })

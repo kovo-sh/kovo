@@ -252,7 +252,7 @@ function memberClassOf(
   if (ex.status === 403 || isWireAuthzDenial(ex, dReq)) return 'forbidden'
   if (ex.status === 401) return 'unauth'
   if (is2xx(ex.status)) return 'soft_2xx'
-  return safe ? undefined : 'other_status'
+  return safe && ex.status === 404 ? 'not_found' : safe ? undefined : 'other_status'
 }
 
 /** Pure entry of one decoded principal exchange; `null` = never indexable (no differential side or session expiry). */

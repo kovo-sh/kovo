@@ -5,7 +5,7 @@
  * A `src/server/kernel/**` file touched by >= `threshold` (default 2) fix commits in the recent history
  * window is a REPEAT-HIT file. A candidate branch that lands another point patch (a fix commit) on such a
  * file must ALSO carry a structural guard, else it is flagged `REPEAT_HIT_REQUIRES_ADT_OR_AST_GATE`:
- *   (a) `ast_gate`    — adds/edits a `scripts/check-*.ts` / `scripts/check-*.mts` AST gate;
+ *   (a) `ast_gate`    — adds/edits a `scripts/static-invariants/<rule>.mts` plugin or legacy `scripts/check-*.{ts,mts}` gate;
  *   (b) `kernel_adt`  — adds a branded / discriminated ADT (`unique symbol`, `Brand<`, `__brand`, `kind: '…'`)
  *                       in `src/server/kernel/support/**`;
  *   (c) `waiver`      — an explicit `Repeat-hit-waiver: <ticket>` commit trailer.
@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url'
 export const REPEAT_HIT_CODE = 'REPEAT_HIT_REQUIRES_ADT_OR_AST_GATE'
 const KERNEL_PREFIX = 'src/server/kernel/'
 const KERNEL_SUPPORT_PREFIX = 'src/server/kernel/support/'
-const AST_GATE_RE = /^scripts\/check-[^/]+\.m?ts$/
+const AST_GATE_RE = /^scripts\/(?:check-[^/]+\.m?ts|static-invariants\/[^/]+\.mts)$/
 const FIX_SUBJECT_RE = /^fix(?:\([^)]*\))?[!:]|\b(?:hotfix|regression)\b/i
 const FIXES_LINE_RE = /^\s*Fixes:\s*(.+)$/gim
 const FIX_ID_TOKEN_RE =
@@ -178,7 +178,7 @@ export function detectStructuralGuards(candidate: Candidate): StructuralGuard[] 
 
 const requiredActionFor = (file: string, priorCount: number): string =>
   `${file} already has ${priorCount} fix commits in the window; pair this point patch with (a) a new/edited ` +
-  `scripts/check-*.ts|mts AST gate, (b) a branded/discriminated ADT in ${KERNEL_SUPPORT_PREFIX}** ` +
+  `scripts/static-invariants/<rule>.mts plugin (or legacy scripts/check-*.ts|mts) AST gate, (b) a branded/discriminated ADT in ${KERNEL_SUPPORT_PREFIX}** ` +
   `(unique symbol / Brand< / kind: discriminant), or (c) a 'Repeat-hit-waiver: <ticket>' trailer`
 
 export function evaluateRepeatHit(input: {

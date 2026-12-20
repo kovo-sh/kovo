@@ -102,6 +102,13 @@ function mintedSlots(c: MintSlotExchange, v: string): readonly MintedSlotLocator
   return out
 }
 
+/**
+ * `c`'s response returned `v` at some slot (a JSON pointer leaf or a `Location`-style path segment), for any id shape
+ * (a short integer too: slot identity needs no id floor); a lossy JSON double never names one object, so never.
+ */
+export const returnsAtSlot = (c: MintSlotExchange, v: string): boolean =>
+  !isLossyDouble(v) && mintedSlots(c, v).length > 0
+
 const locatorKey = (l: MintedSlotLocator): string =>
   l.kind === 'json_key' ? `j${l.key}` : `l${String(l.index)}`
 const sameLocators = (

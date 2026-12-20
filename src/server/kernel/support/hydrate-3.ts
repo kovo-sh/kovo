@@ -7,7 +7,6 @@ import { responseDigestText } from './transcript-host-view.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   sha256Hex,
-  hasBracketingBaselineDelta,
   isBoundReadbackDelta,
   isReadbackBoundToTarget,
   isReadbackOfNewlyCreatedEntity,
@@ -904,8 +903,9 @@ export function hydrateCryptoScope(h: HCtx): void {
             !isEntryStub(rb) &&
             !isMaskedReadPayload(rb.step.json, rb.step.body) &&
             isReadbackBoundToTarget(rb, rE) &&
+            // c60-dcd72edc4a: a thin replay owns the delta only as the sole bound writer in host order (BH38).
             (!replayThin ||
-              hasBracketingBaselineDelta(rb, rE, idx.entriesById) ||
+              isBoundReadbackDelta(rb, rE, idx.entriesById) ||
               isReadbackOfNewlyCreatedEntity(rb, rE, idx.entriesById)),
           ),
         )

@@ -10,13 +10,13 @@ description: >-
 
 # Max-Throughput Skill — Compute Pool, Fast Inner Loop, Continuous AIMD Feeder
 
-Load alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) / [`room-manager/SKILL.md`](../room-manager/SKILL.md) when the operator asks to go faster, parallelize harder, or offload compute. Tells you **where** work runs and **how wide** — never overrides `AGENTS.md`, R3-05, the [5-tier routing ladder](../room-manager/rules/routing-ladder.md), or `0.0%` clean-twin FP.
+Load alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) / [`room-manager/SKILL.md`](../room-manager/SKILL.md). Tells you **where** work runs and **how wide** — never overrides `AGENTS.md`, R3-05, the [5-tier routing ladder](../room-manager/rules/routing-ladder.md), or `0.0%` clean-twin FP.
 
 > Full workload routing matrix, pool reserves/backpressure, transport invariants, velocity primitives, and 4-track gate tables: **[`reference.md`](reference.md)**.
 
 ## 1. General multi-node remote compute pool (`scripts/pool-scheduler.mjs`)
 
-- Treat `local` + headless `kovo-worker-1..3` as one **compute pool** (`kovo-worker-3` admits only merge-gate work: `NODE_ROLE_ASSIGNMENTS` in `scripts/lib/pool-profiles.mjs`); never pick hosts by hand or invent a static `--max-parallel N`.
+- Treat `local` + headless `kovo-worker-1..3` as one **compute pool** (`local` only where `compute-pool.json` enables it; a parked `local` fails closed with `LOCAL_POOL_DISABLED`, so use `--pool remote` plus `--attach`) (`kovo-worker-3` admits only merge-gate work: `NODE_ROLE_ASSIGNMENTS` in `scripts/lib/pool-profiles.mjs`); never pick hosts by hand or invent a static `--max-parallel N`.
 - **Mandatory pre-flight:** run `node scripts/pool-scheduler.mjs status` (`--json`) before heavy batches/scans/gates and place with `--pool auto` / `--remote-gate auto` (live + predicted headroom, `POOL_WAIT` backpressure, `POOL_FLOOR` anti-thrash; [`reference.md` §1](reference.md#1-multi-node-compute-pool-topology--workload-routing)).
 - **Transport invariant:** committed `HEAD` in via SSH-stdin `git bundle` only; ephemeral `0600` credentials via SSH stdin wiped on `EXIT`; secret-free bundles/JSON/SQLite out; merges & `main` ref updates stay local only.
 
@@ -26,7 +26,7 @@ Follow the canonical 4-rung ladder in [`.agents/rules/test-ladder.md`](../../rul
 
 ## 3. Continuous AIMD Feeder & kernel post-review lane
 
-- **Standing policy (locked):** feed continuously via `node scripts/recall-feeder.mjs run` targeting cluster utilization from `pool-scheduler.mjs status`. Never stall on wave barriers — launch the next disjoint stream the instant a lease frees (run `node scripts/recall-feeder.mjs status` (queue: `~/.config/kovo/recall-queue.json`) on EVERY wakeup/post-compaction turn).
+- **Standing policy (locked):** feed continuously via `node scripts/recall-feeder.mjs run` targeting cluster utilization from `pool-scheduler.mjs status`; never stall on wave barriers — launch every disjoint stream at `t=0` ([`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md) item 2), and run `node scripts/recall-feeder.mjs status` on every wakeup/post-compaction turn ([`reference.md` §2](reference.md#2-the-5-standing-velocity-primitives-continuous-aimd-feeder)).
 - **5 standing velocity primitives:** [`reference.md` §2](reference.md#2-the-5-standing-velocity-primitives-continuous-aimd-feeder) (incl. async R3-05 post-merge review).
 
 ## 4. Autonomous Opus bug-hunt & `kovo.sqlite` forensics factory
@@ -47,4 +47,4 @@ Owner specs: [`council-plan/SKILL.md`](../council-plan/SKILL.md) and [`landing-a
 
 ## 7. 4-Track Cluster Saturation
 
-Keep all 4 `$0`-gated lanes full (gates and approval boundary: [`reference.md` §5](reference.md#5-4-track-cluster-saturation)): **1. Orthogonal coding** (up to 3 disjoint councils) · **2. Always-warm deliberation** (up to 2 read-only `--pool remote` councils, headless `>=25%`) · **3. Idle-Docker shadow verification** (`$0` `--no-llm` + 6 clean-twin sweep when idle) · **4. Continuous QA**.
+Keep all 4 `$0`-gated lanes full — orthogonal coding, always-warm deliberation, idle-Docker shadow verification, continuous QA; caps, gates and approval boundary: [`reference.md` §5](reference.md#5-4-track-cluster-saturation).

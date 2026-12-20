@@ -16,7 +16,8 @@ import { carrierOf } from './live-dynamic-soft-denial-proof.ts'
 import { markupCustodyLeaves } from './markup-custody-leaves.ts'
 import { rbacPathAndQuery } from './live-dynamic-read-premises.ts'
 
-export type DynamicDenialWitnessKind = 'operation_denial' | 'page_denial'
+/** `visibility_not_found` (DJ-VIS S1): a member GET 404 vs owner 2xx, read only by the visibility premise resolver. */
+export type DynamicDenialWitnessKind = 'operation_denial' | 'page_denial' | 'visibility_not_found'
 
 export interface LiveDynamicDenialWitness {
   readonly kind: DynamicDenialWitnessKind

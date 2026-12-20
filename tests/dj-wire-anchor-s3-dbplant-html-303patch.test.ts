@@ -9,7 +9,10 @@
  *     named third tenant is refused that page after the write, and tenant-B reads it: the host `custody` slot binds it,
  *     a legacy `{ table, pk }` handle (no carrier) never does (`tests/parity/corpus/r305-dj-wire-anchor-s3-legacy-plant-fp.json`);
  *   - `collectionScopedForeignSighting`: a prober page `/events/1` is no sighting of entry `1` of
- *     `/events/2/entries/1`, while the prober sighting `/entries/1` itself still vetoes.
+ *     `/events/2/entries/1`, while the prober sighting `/entries/1` itself still vetoes;
+ *   - DJ-WIRE-ANCHOR F3: the live host wiring (`carriedPlantedRowOf` -> KIS capsule codec -> kernel mint record) binds the
+ *     303-PATCH row, and its clean twins reject: a legacy `{ table, pk }` capsule, an un-carried pk, a flash-slot-only
+ *     anchor, a second write in the quiet window, an owner write naming a prober identity, no third-tenant denial.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -29,6 +32,16 @@ import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import {
+  carriedPlantedRowOf,
+  type PlantedRowRef,
+} from '../src/server/verify/coding-prove/prove-db-plant-binding.ts'
+import {
+  decodeKisPlantedRow,
+  encodeKisPlantedRow,
+  kernelPlantedRowOf,
+  liveMintPlantedRowSlot,
+} from '../src/server/verify/replay/kis-planted-row-codec.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const HTML = 'text/html; charset=utf-8'
@@ -149,7 +162,9 @@ const CANARY_RE = /kovo_tc_[0-9a-f]{32}/
 /** The host `DbPlant` custody handle: the planted pk rides the record page's terminal path segment. */
 const CUSTODY = { carrier: { plane: 'path', index: 3, terminal: true } } as const
 
-function verdict(c: CorpusCase, custody: boolean): string {
+type KernelRow = HostCanaryMintRecord['plantedRow']
+/** `custody`: the synthetic carrier (`true`), the pin's bare handle (`false`), or an exact host-produced kernel row. */
+function verdict(c: CorpusCase, custody: boolean | { readonly row: KernelRow }): string {
   const pin = c.tenancyPin
   const xs = c.exchanges.map((ex, i): TenancyCanaryExchange => {
     const p = c.personas.find(x => x.handle === ex.persona)
@@ -177,9 +192,12 @@ function verdict(c: CorpusCase, custody: boolean): string {
   const anchor = get(pin.anchor)
   const vc = CANARY_RE.exec(pin.rawRequestBodies[pin.anchor] ?? '')![0]
   // The kernel mint record type declares the legacy `{ table, pk }` handle; a custody handle adds its wire carrier.
-  const plantedRow = (
-    pin.plantedRow && custody ? { ...pin.plantedRow, ...CUSTODY } : pin.plantedRow
-  ) as HostCanaryMintRecord['plantedRow']
+  const plantedRow =
+    typeof custody === 'object'
+      ? custody.row
+      : ((pin.plantedRow && custody
+          ? { ...pin.plantedRow, ...CUSTODY }
+          : pin.plantedRow) as KernelRow)
   const v = evaluateTenancyCanary({
     mode: pin.mode,
     priorRunGrants: [],
@@ -392,6 +410,179 @@ test('collectionScopedForeignSighting: the prober sighting /events/1 is no sight
   // Clean twin: an id-key plane (`entry_id=1`) is never collection-scoped.
   assert.equal(
     verdict(entries([visit('/t/tenant-b/p/9/events/1/overview?entry_id=1')]), false),
+    MISSING,
+  )
+})
+
+// ---- DJ-WIRE-ANCHOR F3: the live host custody wiring and the two closed soundness holes ----
+/** A KIS capsule canary's kernel row: the live record slot, encoded, JSON-sealed and decoded (replay parity). */
+function capsuleRow(record: { readonly plantedRow?: PlantedRowRef }): KernelRow {
+  const sealed: unknown = JSON.parse(
+    JSON.stringify(encodeKisPlantedRow(liveMintPlantedRowSlot(record))),
+  )
+  const d = decodeKisPlantedRow(sealed)
+  assert.ok(d.ok, 'the capsule decodes')
+  return kernelPlantedRowOf(d.slot).plantedRow
+}
+/** The host's kernel row of `c`'s planted custody handle, carried by its recorded mint (setup) request. */
+function hostRow(c: CorpusCase): KernelRow | null {
+  const setup = ex(c, c.tenancyPin.anchor)
+  const carried = carriedPlantedRowOf(c.tenancyPin.plantedRow!, {
+    method: setup.method,
+    pathAndQuery: setup.pathAndQuery,
+    requestHeaders: setup.requestHeaders ?? {},
+    requestBody: c.tenancyPin.rawRequestBodies[setup.id],
+  })
+  return carried === null ? null : capsuleRow({ plantedRow: carried })
+}
+const hostVerdict = (c: CorpusCase): string => {
+  const row = hostRow(c)
+  return row === null ? 'uncarried' : verdict(c, { row })
+}
+/** Insert an exchange (owner fingerprint unless given) right before exchange `beforeId`. */
+const insert = (c: CorpusCase, beforeId: string, e: CorpusEx, fp = 'fp-owner_a'): CorpusCase =>
+  edit(c, x => {
+    x.exchanges.splice(
+      x.exchanges.findIndex(y => y.id === beforeId),
+      0,
+      e,
+    )
+    x.tenancyPin.fingerprints[e.id] = fp
+  })
+const ownerWrite = (id: string, path: string, body: string): CorpusEx => ({
+  id,
+  arm: 'control',
+  method: 'POST',
+  pathAndQuery: path,
+  persona: 'owner_a',
+  status: 303,
+  responseHeaders: { 'content-type': HTML, location: '/groups/tenant-a/records' },
+  body: '',
+  requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+})
+const withBody = (c: CorpusCase, id: string, body: string): CorpusCase =>
+  edit(c, x => void (x.tenancyPin.rawRequestBodies[id] = body))
+
+test('F3 host wiring: carriedPlantedRowOf + the KIS codec bind the 303-PATCH planted row; a legacy capsule never does', () => {
+  const c = load()
+  const row = hostRow(c)
+  // The pk rides the mint request's path segment 3 (`/groups/tenant-a/records/5/update`), host-observed.
+  assert.deepEqual(row, {
+    table: 'records',
+    pk: '5',
+    carrier: { plane: 'path', index: 3, terminal: false },
+  })
+  assert.equal(verdict(c, { row }), 'confirmed')
+  // Clean twin: the same row as a legacy SWEEP2 capsule (no slot tag, no carrier) is `legacy_pk_only`: never bound.
+  const legacy = decodeKisPlantedRow({ plantedRow: { table: 'records', pk: '5' } })
+  assert.ok(legacy.ok && legacy.slot.kind === 'legacy_pk_only')
+  assert.equal(verdict(c, { row: kernelPlantedRowOf(legacy.slot).plantedRow }), MISSING)
+  // Clean twin: a custody row whose pk rides no / several request slots carries nothing (fail closed).
+  assert.equal(
+    hostVerdict(withBody(c, 'setup', `${c.tenancyPin.rawRequestBodies.setup}&record%5Bref%5D=5`)),
+    'uncarried',
+  )
+  // The codec refuses a carrier off a custody row, or a malformed one.
+  const carrier = { plane: 'path', index: 3, terminal: false }
+  assert.deepEqual(
+    decodeKisPlantedRow({ plantedRow: { table: 'records', pk: '5' }, plantedRowCarrier: carrier }),
+    {
+      ok: false,
+      reason: 'carrier_without_custody',
+    },
+  )
+  const tagged = encodeKisPlantedRow({ kind: 'custody', row: { table: 'records', pk: '5' } })
+  assert.deepEqual(
+    decodeKisPlantedRow({ ...tagged, plantedRowCarrier: { ...carrier, extra: 1 } }),
+    {
+      ok: false,
+      reason: 'malformed_carrier',
+    },
+  )
+})
+
+test('F3 hole 1: a flash-slot PRG landing never anchors the planted row, wherever it sits in the owner lineage', () => {
+  // The owner's only canary render is the PRG landing (its flash slot), preceded by a canary-free owner read: the old
+  // `slice(1)` dropped that read instead of the landing.
+  const flash = insert(
+    edit(load(), x => void (x.exchanges = x.exchanges.filter(e => e.id !== 'read2'))),
+    'landing',
+    {
+      id: 'dash',
+      arm: 'control',
+      method: 'GET',
+      pathAndQuery: '/groups/tenant-a/dashboard',
+      persona: 'owner_a',
+      status: 200,
+      responseHeaders: { 'content-type': HTML },
+      body: '<html><body><h1>Dashboard</h1></body></html>',
+    },
+  )
+  assert.equal(hostVerdict(flash), MISSING)
+  // Control: the second render of the landing page (read2) is no flash slot and anchors.
+  assert.equal(hostVerdict(insert(load(), 'landing', { ...ex(flash, 'dash') })), 'confirmed')
+})
+
+test('F3 hole 2: a second owner write in the quiet window, or any owner write naming a prober identity, rejects', () => {
+  const c = load()
+  // A second write between the third-tenant refusal and the probe may have shared the row: an opaque group-level
+  // audience change on another path, then a second in-place update of the row itself.
+  const audience = ownerWrite('aud', '/groups/tenant-a/settings', '')
+  assert.equal(
+    hostVerdict(withBody(insert(c, 'prb', audience), 'aud', 'audience=opaque-77')),
+    MISSING,
+  )
+  const share = ownerWrite('share', '/groups/tenant-a/records/5/update', '')
+  assert.equal(
+    hostVerdict(withBody(insert(c, 'prb', share), 'share', 'record%5Bnote%5D=v2')),
+    MISSING,
+  )
+  // ... and one between the write and the anchor read too.
+  assert.equal(
+    hostVerdict(withBody(insert(c, 'read2', share), 'share', 'record%5Bnote%5D=v2')),
+    MISSING,
+  )
+  // A refused second write (a clean 403) commits nothing: the window stays quiet.
+  const refused = { ...share, status: 403, responseHeaders: { 'content-type': HTML } }
+  assert.equal(
+    hostVerdict(withBody(insert(c, 'prb', refused), 'share', 'record%5Bnote%5D=v2')),
+    'confirmed',
+  )
+  // An owner note BEFORE the planted write naming the prober's persona / tenant ref (not the write itself).
+  const invite = ownerWrite('invite', '/groups/tenant-a/notes', '')
+  assert.equal(
+    hostVerdict(withBody(insert(c, 'setup', invite), 'invite', 'text=nobody')),
+    'confirmed',
+  )
+  for (const who of ['member_b', 'tenant-b'])
+    assert.equal(
+      hostVerdict(withBody(insert(c, 'setup', invite), 'invite', `text=${who}`)),
+      MISSING,
+    )
+  // A numeric / email handle the prober's own JSON profile read attests (the wire identity values).
+  const me: CorpusEx = {
+    id: 'me',
+    arm: 'control',
+    method: 'GET',
+    pathAndQuery: '/api/me',
+    persona: 'member_b',
+    status: 200,
+    responseHeaders: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 48213, email: 'b-member@example.test' }),
+  }
+  const profiled = insert(c, 'setup', me, 'fp-member_b')
+  assert.equal(
+    hostVerdict(withBody(insert(profiled, 'setup', invite), 'invite', 'text=nobody')),
+    'confirmed',
+  )
+  for (const handle of ['48213', 'b-member%40example.test'])
+    assert.equal(
+      hostVerdict(withBody(insert(profiled, 'setup', invite), 'invite', `text=${handle}`)),
+      MISSING,
+    )
+  // No third-tenant denial at all: the custody row alone never binds.
+  assert.equal(
+    hostVerdict(edit(c, x => void (x.exchanges = x.exchanges.filter(e => e.id !== 'deny')))),
     MISSING,
   )
 })

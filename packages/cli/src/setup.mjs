@@ -38,7 +38,7 @@ import {
   SETUP_STEPS,
   statusData,
 } from './setup-state.mjs'
-import { assertSameApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
+import { askApp, assertSameApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { acquireSetupLock, activeSetupRun } from './setup-lock.mjs'
 import { readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps, runtimeFlag, withNote } from './setup-runtime.mjs'
@@ -133,18 +133,7 @@ async function pickApp(ctx, flags, deps, interactive) {
       : []),
     remediation('Choose a folder, a GitHub repository or a running app', 'kovo setup'),
   ]
-  if (!choice && interactive) {
-    const options = current
-      ? '1. This repo\n2. Folder\n3. GitHub repository\n4. Running URL'
-      : '2. Folder\n3. GitHub repository\n4. Running URL'
-    const answer = await deps.ask(
-      `Which app should Kovo test?${current ? ` Current repo: ${current.pick.name}.` : ''}\n${options}\n> `,
-    )
-    if (answer === '1' && current) choice = { kind: 'current' }
-    if (answer === '2') choice = { kind: 'folder', path: await deps.ask('App folder: ') }
-    if (answer === '3') choice = { kind: 'github', url: await deps.ask('GitHub repository URL: ') }
-    if (answer === '4') choice = { kind: 'running_url', url: await deps.ask('Running app URL: ') }
-  }
+  if (!choice && interactive) choice = await askApp(deps, current)
   if (!choice)
     return {
       kind: 'needs_human',
@@ -316,7 +305,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
 
 /** `--key-prompt` gave no key: no TTY (an agent ran it), the user cancelled, or the input was not a key. */
 function emitKeyPromptIssue(ctx, emit, got) {
-  const command = keyPromptCommand(ctx.platform)
+  const command = keyPromptCommand(ctx)
   const relay = remediation('The user (not the agent) runs this in their own terminal', command)
   switch (got.kind) {
     case 'no_tty':
@@ -402,6 +391,8 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       )
     state = advance(home, 'model_key', outcome, ctx.now())
   }
+  // `--key-prompt` runs in the user's own terminal only to take the key: the agent drives every later step.
+  if (flags['key-prompt'] && state.steps.model_key.status === 'done') return emitKeySaved(emit, flags, state)
 
   // Setup was already finished: this call only revived it (engine, server, lab).
   const revivedOnly = nextStep(state) === null
@@ -523,6 +514,7 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
     if (outcome.kind === 'skipped') continue
     if (outcome.kind === 'done') {
       if (step === 'model_key') rmSync(pendingKeyFile(home), { force: true })
+      if (step === 'model_key' && flags['key-prompt']) return emitKeySaved(emit, flags, state)
       continue
     }
     const status =
@@ -554,6 +546,19 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
     ...report.fixes,
     ...skippedFixes(state),
   ])
+}
+
+/**
+ * The OpenRouter key is saved: stop and hand the user back to their coding agent, which resumes setup. The user's
+ * terminal gets one plain line; the `--json` envelope names the agent's next command.
+ */
+function emitKeySaved(emit, flags, state) {
+  return emit(
+    'ok',
+    "OpenRouter key saved. Go back to your coding agent and tell it you're done.",
+    statusData(state),
+    flags.json ? [remediation('The agent continues setup', STEP_COMMAND_RESUME)] : [],
+  )
 }
 
 /** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>} lab */

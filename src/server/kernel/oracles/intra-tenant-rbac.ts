@@ -16,6 +16,7 @@ export {
   type RoleDefiningEffectKind,
 } from './intra-tenant-rbac-primitives.ts'
 export type { DynamicRolePremise } from '../causal/rbac-dynamic-premise-eval.ts'
+export type { VisibilityItemCollectionPremise } from '../support/rbac-wire-visibility-denial.ts'
 export type {
   DynamicEffectRank,
   DynamicSiblingDenialPremise,

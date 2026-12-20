@@ -18,6 +18,7 @@ import { createServer } from 'node:http'
 import { redactText } from './fix-prompt.mjs'
 import { httpRequest } from './http.mjs'
 import { rpcCall } from './rpc.mjs'
+import { userKovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 export const OPENROUTER_ORIGIN = 'https://openrouter.ai'
@@ -83,26 +84,25 @@ const RETRY_KEY = 'Sign in again with `kovo setup --json`, or pipe a different k
 export const isRemoteSession = env => Boolean(String(env.SSH_CONNECTION ?? '').trim() || String(env.SSH_TTY ?? '').trim())
 
 /**
- * The one line a remote user types in their own terminal. Absolute path: a fresh SSH shell may lack `~/.kovo/bin`.
- * @param {string} platform `process.platform` of the Kovo machine
+ * The one line a remote user types in their own terminal, shaped for their shell (see user-command.mjs).
+ * @param {Parameters<typeof userKovoCommand>[0]} ctx
  */
-export const keyPromptCommand = platform =>
-  platform === 'win32' ? '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt' : '~/.kovo/bin/kovo setup --key-prompt'
+export const keyPromptCommand = ctx => userKovoCommand(ctx, 'setup --key-prompt').command
 
-/** Remote key route: the keys page, the hidden-prompt line, then the OPENROUTER_API_KEY fallback. @param {string} platform */
-export const remoteKeySteps = platform =>
+/** Remote key route: the keys page, the hidden-prompt line, then the OPENROUTER_API_KEY fallback. */
+export const remoteKeySteps = ctx =>
   `Create a key at ${OPENROUTER_KEYS_URL}, then run this in your own terminal (not through the agent): `
-  + `${keyPromptCommand(platform)} It asks for the key without showing it and saves it to Kovo. `
+  + `${keyPromptCommand(ctx)} It asks for the key without showing it and saves it to Kovo. `
   + 'Tell the agent when it is done. Fallback: '
-  + (platform === 'win32'
+  + (ctx.platform === 'win32'
     ? 'set an OPENROUTER_API_KEY user environment variable'
     : 'add export OPENROUTER_API_KEY=<key> to your shell profile')
   + ', restart the agent from a new shell, and run setup again.'
 
 /** @returns {ConnectRemote} */
-function rejectedRemoteEnvKey(platform) {
-  const text = `OpenRouter rejected the key in OPENROUTER_API_KEY. ${remoteKeySteps(platform)}`
-  return { kind: 'remote', reason: text, action: text, command: keyPromptCommand(platform) }
+function rejectedRemoteEnvKey(ctx) {
+  const text = `OpenRouter rejected the key in OPENROUTER_API_KEY. ${remoteKeySteps(ctx)}`
+  return { kind: 'remote', reason: text, action: text, command: keyPromptCommand(ctx) }
 }
 
 /** @param {SignInStage} stage @returns {ConnectNeedsHuman} */
@@ -444,7 +444,7 @@ async function checkKey(ctx, { key, source, answer }, origin) {
     return source === 'oauth'
       ? needsHuman('key_check', 'OpenRouter did not accept the new key.', RETRY_OAUTH)
       : source === 'env' && isRemoteSession(ctx.env)
-        ? rejectedRemoteEnvKey(ctx.platform)
+        ? rejectedRemoteEnvKey(ctx)
         : source === 'env'
         ? needsHuman('key_check', 'OpenRouter rejected the key from OPENROUTER_API_KEY.',
           `Unset OPENROUTER_API_KEY, then ${RETRY_KEY[0].toLowerCase()}${RETRY_KEY.slice(1)}`)

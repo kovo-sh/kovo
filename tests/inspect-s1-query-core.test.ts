@@ -7,6 +7,9 @@
  *   3. Sidecar joins: `exchanges/r<N>.call.json` and `browser/<visitId>.meta.json` resolve fully when present and fall
  *      back (`*_sidecar_absent`) when absent; a malformed sidecar is reported, never treated as absent.
  *   4. Read-only opens: no `-wal` / `-shm` creation and no mtime change on either SQLite file.
+ *   5. Writer -> reader round trip: sidecars written by the real producers (`WorkerScratch.stageExploreScript`,
+ *      `summarizeExploreExchange`'s archive, `openBrowserScratchVisit(...).close`) resolve through `SessionQuery`, with
+ *      `visit -> toolCall` derived through the shared exchange ids.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -35,6 +38,12 @@ import {
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
+import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { summarizeExploreExchange } from '../src/server/verify/coding-prove/prove-explore.ts'
+import {
+  browserScratchTargetOf,
+  openBrowserScratchVisit,
+} from '../src/server/boundary/browser/har-scratch-sink.ts'
 import { main as kovoWhyMain, safeOpId, type KovoWhyReport } from '../scripts/kovo-why.ts'
 
 const STORE_ORIGIN = 'https://app.inspect-fixture.example'
@@ -265,7 +274,13 @@ function writeScratch(dir: string): void {
   json(join(ex, 'r3.call.json'), { toolCallId: 'call-2' })
   writeFileSync(join(ex, 'p1.json'), '{}')
   writeFileSync(join(br, 'v1.jsonl'), '{"url":"/a"}\n{"url":"/b"}\n')
-  json(join(br, 'v1.meta.json'), { visitId: 'v1', exchangeIds: ['ex-a'], toolCallId: 'call-1' })
+  // `HarVisitMeta` shape (`har-scratch-sink.ts`): no tool call id; the join derives it through `exchangeIds`.
+  json(join(br, 'v1.meta.json'), {
+    visitId: 'v1',
+    har: '/kovo-scratch/browser/v1.jsonl',
+    frames: 2,
+    exchangeIds: ['ex-a'],
+  })
   writeFileSync(join(br, 'v2.jsonl'), '{"url":"/c"}\n')
   writeFileSync(join(br, 'v2.dom-1.html'), '<html></html>')
 }
@@ -507,7 +522,7 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
     { kind: 'linked', round: 1, toolCallId: 'call-1', exchangeIds: ['ex-a', 'ex-b'] },
   ])
   assert.deepEqual(exA.visits, [
-    { kind: 'linked', visitId: 'v1', frames: 2, exchangeIds: ['ex-a'], toolCallId: 'call-1' },
+    { kind: 'linked', visitId: 'v1', frames: 2, exchangeIds: ['ex-a'] },
   ])
 
   // r2 has no call sidecar: the round still resolves to its archived exchange.
@@ -553,6 +568,72 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
   assert.deepEqual([noCall.rounds, noCall.visits], [[], []])
   const dbOnly = sq.exchange(h.runId, 'ex-a', { kind: 'db_only' })
   assert.deepEqual([dbOnly.record.kind, dbOnly.rounds, dbOnly.visits], ['found', [], []])
+})
+
+test('writer -> reader: real explore + browser sidecar writers resolve through SessionQuery', t => {
+  const h = harness(t)
+  const scratchDir = join(h.dir, 'real-scratch')
+  const scratch = new WorkerScratch(scratchDir, undefined)
+  const origin = { kind: 'tool_call', toolCallId: 'call-1' } as const
+  scratch.stageExploreScript('r1', 'await fetch("/api/notes/n1")', () => {}, origin, h.sessionId)
+  scratch.stageExploreScript('r2', 'await fetch("/x")', () => {}, { kind: 'relayed' }, h.sessionId)
+  const archive = (runTag: string, exchangeId: string) =>
+    summarizeExploreExchange(
+      {
+        exchangeId,
+        actorPersona: 'alice',
+        method: 'GET',
+        pathAndQuery: '/api/notes/n1',
+        status: 200,
+        responseBody: '{"id":"n1"}',
+        requestBody: undefined,
+      },
+      text => text,
+      undefined,
+      {
+        exchangesDir: scratch.exploreDir,
+        containerDir: '/kovo-scratch/exchanges',
+        runTag,
+        index: 1,
+      },
+    )
+  assert.ok(archive('r1', 'ex-a').archive, 'r1-e1 archived')
+  assert.ok(archive('r2', 'ex-b').archive, 'r2-e1 archived')
+  const shared = { dir: join(h.dir, 'shared'), containerDir: '/kovo-shared' }
+  const target = browserScratchTargetOf(scratchDir, '/kovo-scratch', shared)
+  const linkedVisit = openBrowserScratchVisit(target, { scrub: text => text })
+  linkedVisit.close(['ex-a'])
+  const relayedVisit = openBrowserScratchVisit(target, { scrub: text => text })
+  relayedVisit.close(['ex-b'])
+
+  const scope: ScratchScope = { kind: 'scratch', dir: scratchDir }
+  const sq = createSessionQuery(h.dataDir)
+  const ex = sq.exchange(h.runId, 'ex-a', scope)
+  assert.equal(ex.record.kind, 'found')
+  assert.deepEqual(ex.rounds, [
+    { kind: 'linked', round: 1, toolCallId: 'call-1', exchangeIds: ['ex-a'] },
+  ])
+  assert.deepEqual(ex.visits, [
+    { kind: 'linked', visitId: linkedVisit.visitId, frames: 0, exchangeIds: ['ex-a'] },
+  ])
+
+  const call = sq.toolCall(h.sessionId, scope, 'call-1')
+  assert.equal(call.turn.kind === 'found' && call.turn.value.turn, 1)
+  assert.deepEqual(
+    call.rounds.map(r => [r.kind, r.round]),
+    [['linked', 1]],
+  )
+  assert.deepEqual(
+    call.visits.map(v => v.visitId),
+    [linkedVisit.visitId],
+    'visit -> toolCall derives through the shared exchange id, never a visit-sidecar field',
+  )
+  // The relayed round (no provider call id) attributes neither itself nor its visit to any tool call.
+  assert.deepEqual(sq.exchange(h.runId, 'ex-b', scope).rounds, [
+    { kind: 'relayed', round: 2, exchangeIds: ['ex-b'] },
+  ])
+  const unknown = sq.toolCall(h.sessionId, scope, 'call-unknown')
+  assert.deepEqual([unknown.turn.kind, unknown.rounds, unknown.visits], ['not_found', [], []])
 })
 
 test('summary / timeline / diff read the run DB verbatim', t => {

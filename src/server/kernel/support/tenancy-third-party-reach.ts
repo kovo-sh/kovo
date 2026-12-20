@@ -486,14 +486,11 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   // `ctx.proberSide` reads exactly `ctx.proof` + `ctx.proberLike`; a third tenant's side drops `g` alone.
   const exs = [...ctx.proof, ...(third ? ctx.proberLike.filter(y => run.has(y)) : ctx.proberLike)]
   const proberSide = third ? sideOf(exs, ctx.cv, [ctx.prober]) : ctx.proberSide
-  // DJ-RG S1: a short decimal route id links as a WHOLE parsed scalar, never a digit inside a JSON string's prose or
-  // timestamp; the shared prober-id sighting (c60-0a3c5e5a90) also links unparsed keys / non-JSON text
-  // (pmr-8f2580029e5e) and whole segments / query parts of JSON URL strings. A cut side links everything.
-  const sighted = proberIdSighting(proberSide, exs, ctx.cv),
-    proof = ctx.proofSide.leaves
-  return segsOf(g.path).some(
-    s => allDigits(s) && (proof.truncated || proof.vals.has(s) || sighted(s)),
-  )
+  // c60-0a3c5e5a90: a route id links on EVERY plane either side carries it (`proberIdSighting`): a whole parsed scalar, an
+  // unparsed key / non-JSON text, or a whole token of a path-shaped run inside a JSON string (`role_url`, a HAL `href`);
+  // a digit in JSON prose or a timestamp never links. A cut side links everything.
+  const sighted = proberIdSighting([ctx.proofSide, proberSide], exs, ctx.cv)
+  return segsOf(g.path).some(s => allDigits(s) && sighted(s))
 }
 
 /**

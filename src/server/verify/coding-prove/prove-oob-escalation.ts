@@ -27,9 +27,10 @@ import { escalateOobArms } from './auto-armer/families/oob.ts'
 import {
   planStoredSinkArm,
   STORED_SINK_COUNTER,
+  hasCallerAuthHeaders,
   type StoredSinkPersona,
 } from './auto-armer/families/stored-sink.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
+import { plantingWriteCommitOf } from './prove-browser-planting-write.ts'
 import type { InternalSentinelPort, ProveOobCarrier, ProveOobMint } from './prove-host-ports.ts'
 import type { ProveOobRoundAttestation } from './prove-oob-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -185,7 +186,9 @@ const RECORDED_TRIGGER: TriggerPersona = Object.freeze({ kind: 'recorded' })
 
 /**
  * Replay the carriage with `next` swapped in, then (stored flow) each recorded trigger hop in order, swapped alike and
- * sent as `trigger` names; true iff the recorded create carries `next` and no longer the probe token.
+ * sent as `trigger` names; true iff the recorded create carries `next` and no longer the probe token. An override
+ * persona never replays a flow whose script set its own credential header (nothing is sent): the replay would carry
+ * the recorded caller's credential under `principal_b`'s name.
  */
 async function replayWith(
   port: OobHostArmPort,
@@ -193,6 +196,10 @@ async function replayWith(
   next: ProveOobMint,
   trigger: TriggerPersona,
 ): Promise<boolean> {
+  if (trigger.kind === 'override' && [c.exchange, ...c.followUps].some(hasCallerAuthHeaders)) {
+    port.onCounter(`${STORED_SINK_COUNTER}.rejected.write_carries_caller_auth_headers`)
+    return false
+  }
   const from = { value: c.mint.value, handle: port.handleOf(c.mint) }
   const sent = await port.dispatch(
     c.exchange.actorPersona,
@@ -281,12 +288,14 @@ async function retriggerAsPrincipalB(
   rejected: Extract<ProveOobRoundAttestation, { kind: 'rejected' }>,
 ): Promise<ProveOobRoundAttestation> {
   const c = probeCarriage(port)
-  const write = c.kind === 'stored_flow' && isHttp2xx(c.exchange.status) ? c.exchange : null
+  // A committed create: `2xx`, or the kernel's same-origin `302` / `303` Post-Redirect-Get (as a browser planting write).
+  const committed = c.kind === 'stored_flow' && plantingWriteCommitOf(c.exchange) !== null
+  const write = committed ? c.exchange : null
   const plan = planStoredSinkArm({
     rejectCode: rejected.reasonCode,
     write,
     personas: write === null ? [] : port.sinkPersonasOf(write),
-    surface: { kind: 'oob' },
+    surface: { kind: 'oob', triggers: committed ? c.followUps : [] },
   })
   if (plan.kind === 'declined') {
     port.onCounter(`${STORED_SINK_COUNTER}.declined.${plan.reason}`)

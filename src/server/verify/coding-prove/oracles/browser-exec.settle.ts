@@ -42,8 +42,16 @@ export const settle: RouteSettle = async ({ core, state, input }) => {
   const plan = planStoredSinkArm({
     rejectCode: rejected.confirmed ? null : rejected.reasonCode,
     write,
+    // Every run persona's seed markers are read (a cross-round persona's planted state is never replanted); only the
+    // round's own personas are planned as actors.
     personas:
-      write === null ? [] : storedSinkPersonasOf(roundPersonasOf(core, state), write, credentialOf),
+      write === null
+        ? []
+        : storedSinkPersonasOf(
+            { run: [...core.personaMap.values()], round: roundPersonasOf(core, state) },
+            write,
+            credentialOf,
+          ),
     surface: {
       kind: 'browser',
       manualProbe: state.browserAttestations.some(r => r.roleTag === 'probe'),

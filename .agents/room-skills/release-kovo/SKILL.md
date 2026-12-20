@@ -69,25 +69,28 @@ Constants:
    - **When `GREEN_SHA == TIP_SHA`:**
      ```xml
      <pino-action tag="RELEASE" question="Which release should we cut from <TIP_SHA>?">
-       <option key="a" title="v0.0.5-rc.1, :latest after KVM smoke" recommended>Prerelease now; promote to :latest only after the KVM smoke passes.</option>
-       <option key="b" title="v0.0.5 patch + move :latest">Final patch release that moves :latest now.</option>
-       <option key="c" title="v0.0.5 patch, keep :latest">Final patch release; :latest stays where it is.</option>
-       <option key="d" title="v0.1.0 minor + move :latest">Minor release that moves :latest now.</option>
+       <evidence>Lean: take a — the rc stays off :latest until the KVM smoke passes</evidence>
+       <option key="a" title="v0.0.5-rc.1, :latest after KVM smoke" lean="take">Prerelease now; promote to :latest only after the KVM smoke passes.</option>
+       <option key="b" title="v0.0.5 patch + move :latest" lean="hold">Final patch release that moves :latest now.</option>
+       <option key="c" title="v0.0.5 patch, keep :latest" lean="hold">Final patch release; :latest stays where it is.</option>
+       <option key="d" title="v0.1.0 minor + move :latest" lean="hold">Minor release that moves :latest now.</option>
      </pino-action>
      ```
    - **When `GREEN_SHA != TIP_SHA`:**
      ```xml
      <pino-action tag="RELEASE" question="Tip CI is not green yet. Which release should we cut?">
-       <option key="a" title="v0.0.5-rc.1 on green <GREEN_SHA>" recommended>Prerelease on the last green commit now.</option>
-       <option key="b" title="v0.0.5 patch + :latest on <GREEN_SHA>">Final patch release on the last green commit; moves :latest.</option>
-       <option key="c" title="Wait for tip <TIP_SHA> CI, then rc.1">Cut v0.0.5-rc.1 once tip CI is green.</option>
+       <evidence>Lean: take a — the rc stays off :latest until the KVM smoke passes</evidence>
+       <option key="a" title="v0.0.5-rc.1 on green <GREEN_SHA>" lean="take">Prerelease on the last green commit now.</option>
+       <option key="b" title="v0.0.5 patch + :latest on <GREEN_SHA>" lean="hold">Final patch release on the last green commit; moves :latest.</option>
+       <option key="c" title="Wait for tip <TIP_SHA> CI, then rc.1" lean="hold">Cut v0.0.5-rc.1 once tip CI is green.</option>
      </pino-action>
      ```
    - Option `a` (`-rc.1`, `publish_latest=false`) runs the Stage 4 smoke (default `--target` in `scripts/release-smoke-vm.sh`); on `SMOKE: PASS`, Stage 5 offers:
      ```xml
      <pino-action tag="RELEASE-PROMOTE" question="Smoke passed. Cut final v0.0.5 on the same verified SHA?">
-       <option key="yes" title="Promote: final v0.0.5, publish_latest=true">Same SHA and digests as the -rc build.</option>
-       <option key="no" title="Keep the -rc only">Leave :latest unchanged.</option>
+       <evidence>Lean: take yes — same digests as the smoke-tested rc</evidence>
+       <option key="yes" title="Promote: final v0.0.5, publish_latest=true" lean="take">Same SHA and digests as the -rc build.</option>
+       <option key="no" title="Keep the -rc only" lean="hold">Leave :latest unchanged.</option>
      </pino-action>
      ```
 

@@ -236,11 +236,11 @@ export interface RoundState {
   /** Round-isolated transport jar key: a round's `Set-Cookie` rides only that round's later sends. */
   readonly session: string
   /**
-   * A session-ending round's per-persona transport session (`prove-host-sandbox.ts` `scopeSessionEndingLogins`): the
-   * session a persona's script hops rode, so a host replay of that persona presents the same credential binding.
-   * Absent on every other round (every persona rides `session`).
+   * The round's ONE per-persona transport session resolver (`prove-host-sandbox.ts` `roundPersonaSessions`): script
+   * hops and host replays (`prepareExchange`) of one persona key the same session, whichever sends first. A plain
+   * round returns `session` for every persona; a session-ending round keys each persona once, on its first send.
    */
-  personaSessionOf?: (persona: string) => string
+  readonly personaSessionOf: (persona: string) => string
   /** C93 M1: the round's host-stamped caller; every hop and origin lease of the round is attributed to it. */
   readonly caller: RuntimeRoundCaller
   /** `kovo.bind` / `adoptRecordedValue` explicit settlement bindings (round-scoped). */

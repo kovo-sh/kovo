@@ -16,7 +16,8 @@
  * `production_caller` (brief manifests only, never DAG `requires`): `file` exports `export` AND >= 1 non-test file
  * matching `callerGlob` (default `src/**\/*.ts`) imports it and references it (scripts/lib/deliverable-production-caller.mts).
  * `member_caller` (brief manifests only): `container` in `file` declares `name` AND >= 1 non-test `callerGlob` file reads
- * the member through an AST property access (`x.name`, `x?.name`, `x['name']`, `{ name } = x`).
+ * the member through an AST property access (`x.name`, `x?.name`, `x['name']`, `{ name } = x`) whose receiver is bound
+ * to `container` imported from `file` (unresolvable receivers fail closed).
  * Fail closed: a `member` / `call_signature` rule whose anchor (file + container) is gone, or a `call_pattern` glob that
  * matches zero source files, fails as DELIVERABLE_ANCHOR_MISSING — assert a whole-file deletion with `kind: "file"`.
  */
@@ -77,7 +78,7 @@ export type MemberCallerRule = {
   readonly name: string
   readonly callerGlob: string
 }
-const DEFAULT_PRODUCTION_CALLER_GLOB = 'src/**/*.ts'
+export const DEFAULT_PRODUCTION_CALLER_GLOB = 'src/**/*.ts'
 
 /** `must_exist` shapes shared with DAG `requires` (snapshot-evaluable: no repo-wide glob). */
 export type MustExistRule = FileRule | ExportRule | MemberRule
@@ -161,14 +162,26 @@ export function isCutoverStream(stream: string): boolean {
   return /(?:^|-)(?:cutover|delete|retire)(?:-|$)/.test(stream)
 }
 
-/** A markdown heading carrying a backticked Design-Jam authority token: `` `DESIGN-JAM-<ID>: <option>` ``. */
-const DESIGN_JAM_AUTHORITY = /^#{1,6}\s.*`(DESIGN-JAM-[A-Z0-9][A-Z0-9-]*:\s*[^`\s]+)`/
+/** A backticked Design-Jam authority token: `` `DESIGN-JAM-<ID>: <option>` `` (capture group 1). */
+const JAM_TOKEN = /`(DESIGN-JAM-[A-Z0-9][A-Z0-9-]*:\s*[^`\s]+)`/
+/** A markdown heading citing the token (fenced or not, as before). */
+const JAM_HEADING = new RegExp(`^#{1,6}\\s.*${JAM_TOKEN.source}`)
+/** An unfenced line LEADING with an authority label (`**Authority:**`, `**Authority**:`, `Authority:`; list/quote ok). */
+const JAM_AUTHORITY_LINE = new RegExp(
+  `^\\s*(?:[-*+>]\\s+)?(?:\\*\\*Authority:\\*\\*|\\*\\*Authority\\*\\*:|Authority:)\\s*.*?${JAM_TOKEN.source}`,
+)
+const FENCE_MARKER = /^\s*(?:`{3,}|~{3,})/
 
-/** The Design-Jam authority token a brief's heading cites (e.g. `DESIGN-JAM-META-V2: b`), or null. */
+/**
+ * The Design-Jam authority token a brief cites (e.g. `DESIGN-JAM-META-V2: b`), or null: a heading carrying it, or an
+ * unfenced prose line leading with an `Authority:` label (`**Authority:** \`DESIGN-JAM-FOO: a\``).
+ */
 export function designJamAuthority(brief: string): string | null {
+  let fenced = false
   for (const line of String(brief).split(/\r?\n/)) {
-    const m = DESIGN_JAM_AUTHORITY.exec(line)
+    const m = JAM_HEADING.exec(line) ?? (fenced ? null : JAM_AUTHORITY_LINE.exec(line))
     if (m) return m[1]!
+    if (FENCE_MARKER.test(line)) fenced = !fenced
   }
   return null
 }
