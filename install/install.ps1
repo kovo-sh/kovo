@@ -15,8 +15,10 @@
 #      to .kovo\runtime\node;
 #   2. installs the Kovo CLI to .kovo\cli. Default: `@kovo-sh/cli` from https://registry.npmjs.org at the exact version
 #      of its `latest` dist-tag, with that Node's own npm (--ignore-scripts, npm's sha512 integrity check, then
-#      `npm audit signatures`). With KOVO_INSTALL_REF (testers): packages\cli from that GitHub ref's source zip instead
-#      (recording the ref and commit in .kovo\cli\install.json for `kovo --version`). Each case has one path: a failed
+#      `npm audit signatures`). With KOVO_INSTALL_REF (testers): packages\cli from a GitHub source zip instead, at the
+#      commit whose server images (ghcr.io sha-<7 hex>) are published, so CLI and server come from one commit (main and
+#      tags: the newest published first-parent commit; any other branch: its tip, with the nearest published
+#      ancestor's server when the tip has none), recorded in .kovo\cli\install.json. Each case has one path: a failed
 #      install stops, it never falls back to the other;
 #   3. writes the .kovo\bin\kovo.cmd shim and adds .kovo\bin to the *user* PATH (and to this session);
 #   4. runs `kovo setup` unless --no-setup / KOVO_INSTALL_NO_SETUP=1.
@@ -40,6 +42,10 @@ function Install-Kovo {
   $GithubRepo = 'kovo-sh/kovo'
   $NodeBaseUrl = 'https://nodejs.org/dist'
   $CliBaseUrl = 'https://codeload.github.com'
+  $GithubApiUrl = 'https://api.github.com'
+  $GhcrUrl = 'https://ghcr.io'
+  # How many first-parent commits of KOVO_INSTALL_REF to check for published server images before giving up.
+  $ImageWalkMaxCommits = '50'
   $NpmRegistry = 'https://registry.npmjs.org'
   $CliPackage = '@kovo-sh/cli'
   # `npm audit signatures` verifies registry signatures and provenance attestations from npm 9.5.0 on.
@@ -50,43 +56,19 @@ function Install-Kovo {
   $testCliBase = $env:KOVO_INSTALL_TEST_CLI_BASE_URL
   $testRegistry = $env:KOVO_INSTALL_TEST_NPM_REGISTRY_URL
   $testSha = $env:KOVO_INSTALL_TEST_NODE_SHA256
-  foreach ($u in @($testNodeBase, $testCliBase, $testRegistry)) {
+  $testGithubApi = $env:KOVO_INSTALL_TEST_GITHUB_API_URL
+  $testGhcr = $env:KOVO_INSTALL_TEST_GHCR_URL
+  foreach ($u in @($testNodeBase, $testCliBase, $testRegistry, $testGithubApi, $testGhcr)) {
     if ($u -and -not $u.StartsWith('http://127.0.0.1:')) { throw 'kovo-install: KOVO_INSTALL_TEST_* URLs must be http://127.0.0.1 fixtures.' }
   }
   if ($testSha -and -not $testNodeBase) { throw 'kovo-install: KOVO_INSTALL_TEST_NODE_SHA256 requires KOVO_INSTALL_TEST_NODE_BASE_URL.' }
   if ($testNodeBase) { $NodeBaseUrl = $testNodeBase }
   if ($testCliBase) { $CliBaseUrl = $testCliBase }
   if ($testRegistry) { $NpmRegistry = $testRegistry }
+  if ($testGithubApi) { $GithubApiUrl = $testGithubApi }
+  if ($testGhcr) { $GhcrUrl = $testGhcr }
 
   function Say([string]$msg) { Write-Host "kovo-install: $msg" }
-  # GitHub (git archive) zips carry the commit id as the zip file comment (end-of-central-directory record, the
-  # Windows PowerShell 5.1 ZipArchive cannot read it). Returns 40 lowercase hex, or '' when absent.
-  function Get-ZipCommit([string]$zip) {
-    # Only the tail: the record (22 bytes + a comment of at most 65535) ends the file.
-    $stream = [System.IO.File]::OpenRead($zip)
-    try {
-      $size = [int][Math]::Min($stream.Length, 65557)
-      [void]$stream.Seek(-$size, [System.IO.SeekOrigin]::End)
-      $bytes = New-Object byte[] $size
-      $read = 0
-      while ($read -lt $size) {
-        $n = $stream.Read($bytes, $read, $size - $read)
-        if ($n -le 0) { return '' }
-        $read += $n
-      }
-    } finally { $stream.Dispose() }
-    for ($i = $bytes.Length - 22; $i -ge 0; $i--) {
-      if ($bytes[$i] -eq 0x50 -and $bytes[$i + 1] -eq 0x4b -and $bytes[$i + 2] -eq 0x05 -and $bytes[$i + 3] -eq 0x06) {
-        $len = [BitConverter]::ToUInt16($bytes, $i + 20)
-        if ($i + 22 + $len -ne $bytes.Length) { continue }
-        $comment = [System.Text.Encoding]::ASCII.GetString($bytes, $i + 22, $len).Trim()
-        if ($comment -cmatch '^[0-9a-f]{40}$') { return $comment }
-        return ''
-      }
-    }
-    return ''
-  }
-
   $runSetup = -not ($env:KOVO_INSTALL_NO_SETUP -eq '1' -or ($PassThru -contains '--no-setup'))
   $setupArgs = @($PassThru | Where-Object { $_ -ne '--no-setup' })
 
@@ -170,6 +152,7 @@ function Install-Kovo {
     }
 
     # 2. Kovo CLI: @kovo-sh/cli from npm (default) or packages/cli from a GitHub ref (KOVO_INSTALL_REF) ----------
+    $nodeExe = if ($systemNode) { $systemNode } else { Join-Path (Join-Path $nodeExtract $nodeDist) 'node.exe' }
     $ref = $env:KOVO_INSTALL_REF
     $commit = ''
     if (-not $ref) {
@@ -185,7 +168,6 @@ function Install-Kovo {
       $reinstallRef = "v$cliVersion"
 
       # The npm that ships with the chosen Node, run as `node npm-cli.js` so no .cmd quoting or PATH lookup is involved.
-      $nodeExe = if ($systemNode) { $systemNode } else { Join-Path (Join-Path $nodeExtract $nodeDist) 'node.exe' }
       $npmCli = Join-Path (Split-Path -Parent $nodeExe) 'node_modules\npm\bin\npm-cli.js'
       # A private project dir and cache inside the staging dir: nothing is written outside .kovo. The user's own npm
       # config (proxy, min-release-age, before, ...) still applies; only registry, scripts and the install target are set.
@@ -240,12 +222,167 @@ function Install-Kovo {
       if ($ref -notmatch '^[A-Za-z0-9._/-]+$' -or $ref.StartsWith('-') -or $ref.StartsWith('/') -or $ref.EndsWith('/') -or $ref.Contains('..')) {
         throw "kovo-install: KOVO_INSTALL_REF '$ref' is not a valid git ref name."
       }
-      $installLabel = $ref
       $reinstallRef = $ref
-      Say "downloading Kovo CLI at $ref"
+      # The picker (Node's fetch; NODE_USE_ENV_PROXY honors HTTPS_PROXY on Node 24+) is shared verbatim with install.sh.
+      $pickJs = @'
+// Embedded verbatim in install/install.sh and install/install.ps1 (tests/cli-installer.test.ts pins the copies equal).
+// Picks the commit whose server images exist, so a git-ref install runs the server built from its own commit.
+// main and tags install the CLI from the picked commit (exact pair); any other branch keeps its tip CLI and pins the
+// nearest ancestor with images when its tip has none. argv: <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
+// stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON). Notes go to stderr.
+const [ref, repo, apiBase, ghcrBase, walkLimit] = process.argv.slice(2)
+const owner = repo.split('/')[0]
+const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
+const manifestTypes = [
+  'application/vnd.oci.image.index.v1+json',
+  'application/vnd.docker.distribution.manifest.list.v2+json',
+  'application/vnd.oci.image.manifest.v1+json',
+  'application/vnd.docker.distribution.manifest.v2+json',
+].join(', ')
+const say = msg => process.stderr.write(`kovo-install: ${msg}\n`)
+const fail = msg => {
+  process.stderr.write(`kovo-install: error: ${msg}\n`)
+  process.exit(1)
+}
+const short = sha => sha.slice(0, 7)
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+async function request(url, init) {
+  try {
+    return await fetch(url, { redirect: 'error', ...init })
+  } catch (error) {
+    return fail(`could not reach ${url}: ${error?.cause?.message ?? error?.message ?? error}`)
+  }
+}
+async function errorText(res) {
+  const body = await res.text().catch(() => '')
+  try {
+    return JSON.parse(body).message ?? body
+  } catch {
+    return body
+  }
+}
+
+// One page of `git log <sha>` (newest first; GitHub's page maximum is 100), indexed by commit id.
+const commits = new Map()
+async function loadHistory(start) {
+  const url = `${apiBase}/repos/${repo}/commits?sha=${encodeURIComponent(start)}&per_page=100`
+  const res = await request(url, {
+    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
+  })
+  if (!res.ok) {
+    fail(`GitHub could not list the commits of ${start} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+  }
+  const page = await res.json().catch(() => null)
+  if (!Array.isArray(page) || page.length === 0) fail(`GitHub listed no commits for ${start} in ${repo}.`)
+  for (const commit of page) {
+    if (typeof commit?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(commit.sha)) {
+      fail(`GitHub returned a malformed commit for ${start} in ${repo}.`)
+    }
+    commits.set(commit.sha, commit)
+  }
+  return page[0].sha
+}
+
+// Anonymous pull token per image (the public ghcr.io token endpoint), then a HEAD on the tag's manifest.
+const tokens = new Map()
+async function pullToken(image) {
+  if (!tokens.has(image)) {
+    const url = `${ghcrBase}/token?scope=repository:${image}:pull&service=ghcr.io`
+    const res = await request(url, { headers: { 'user-agent': 'kovo-install' } })
+    if (!res.ok) fail(`ghcr.io refused an anonymous pull token for ${image} (HTTP ${res.status}).`)
+    const body = await res.json().catch(() => null)
+    if (typeof body?.token !== 'string' || body.token === '') fail(`ghcr.io sent no pull token for ${image}.`)
+    tokens.set(image, body.token)
+  }
+  return tokens.get(image)
+}
+async function hasImage(image, tag) {
+  const url = `${ghcrBase}/v2/${image}/manifests/${tag}`
+  const headers = { accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}`, 'user-agent': 'kovo-install' }
+  const res = await request(url, { method: 'HEAD', headers })
+  if (res.status === 200) return true
+  if (res.status === 404) return false
+  return fail(`ghcr.io answered HTTP ${res.status} for ghcr.io/${image}:${tag}; cannot tell whether it is published.`)
+}
+const published = async sha => {
+  const found = await Promise.all(images.map(image => hasImage(image, `sha-${short(sha)}`)))
+  return found.every(Boolean)
+}
+
+async function isTag(name) {
+  const url = `${apiBase}/repos/${repo}/git/ref/tags/${name}`
+  const res = await request(url, {
+    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
+  })
+  if (res.status === 404) return false
+  if (!res.ok) fail(`GitHub could not look up tag ${name} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+  return true
+}
+
+// First-parent history, newest first: the commits main was actually at, each of which published its own images.
+const cliFollowsImage = ref === 'main' || (await isTag(ref))
+const tip = await loadHistory(ref)
+let sha = tip
+let picked = null
+let walked = 0
+while (walked < Number(walkLimit)) {
+  if (!commits.has(sha)) await loadHistory(sha)
+  walked += 1
+  if (await published(sha)) {
+    picked = sha
+    break
+  }
+  const parent = commits.get(sha).parents?.[0]?.sha
+  if (typeof parent !== 'string') break
+  sha = parent
+}
+if (picked === null) {
+  fail(
+    `none of the newest ${plural(walked, 'first-parent commit')} of ${ref} has both ghcr.io/${images[0]} and ` +
+      `ghcr.io/${images[1]} sha- images. Images publish about 5 minutes after a push to main: retry then, or ` +
+      'install the latest release (unset KOVO_INSTALL_REF).',
+  )
+}
+
+const imageTag = `sha-${short(picked)}`
+const skipped = walked - 1
+if (picked === tip) {
+  process.stdout.write(`${tip}\n${JSON.stringify({ kind: 'exact', imageTag })}\n`)
+} else if (cliFollowsImage) {
+  say(
+    `skipped ${plural(skipped, 'newer commit')} on ${ref} whose server images are still building; ` +
+      `installing ${short(picked)} (CLI and server from the same commit)`,
+  )
+  process.stdout.write(`${picked}\n${JSON.stringify({ kind: 'exact', imageTag })}\n`)
+} else {
+  say(
+    `warning: ${ref} (${short(tip)}) has no published server image, so the server is older than the CLI: ` +
+      `it runs ${imageTag}, the nearest ancestor with images (${plural(skipped, 'commit')} older).`,
+  )
+  process.stdout.write(`${tip}\n${JSON.stringify({ kind: 'nearest_image', imageTag, imageCommit: picked })}\n`)
+}
+'@
+      $pickPath = Join-Path $stage 'pick-commit.mjs'
+      [System.IO.File]::WriteAllText($pickPath, $pickJs)
+      Say "looking up the newest commit of $ref with published server images"
+      # Native stderr must not become a terminating error under ErrorActionPreference=Stop (Windows PowerShell 5.1).
+      $previous = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      $previousProxyFlag = $env:NODE_USE_ENV_PROXY
+      $env:NODE_USE_ENV_PROXY = '1'
+      try { $pick = @(& $nodeExe $pickPath $ref $GithubRepo $GithubApiUrl $GhcrUrl $ImageWalkMaxCommits); $pickCode = $LASTEXITCODE }
+      finally { $ErrorActionPreference = $previous; $env:NODE_USE_ENV_PROXY = $previousProxyFlag }
+      if ($pickCode -ne 0) { throw "kovo-install: could not pick a commit of $ref with published server images (see above)." }
+      $commit = if ($pick.Count -ge 1) { [string]$pick[0] } else { '' }
+      $serverJson = if ($pick.Count -ge 2) { [string]$pick[1] } else { '' }
+      if ($commit -cnotmatch '^[0-9a-f]{40}$' -or -not $serverJson.StartsWith('{')) {
+        throw "kovo-install: could not pick a commit of $ref (got '$commit')."
+      }
+      $installLabel = "$ref @ $($commit.Substring(0, 12))"
+      Say "downloading Kovo CLI at $installLabel"
       $srcZip = Join-Path $stage 'kovo-src.zip'
-      Invoke-WebRequest -UseBasicParsing -Uri "$CliBaseUrl/$GithubRepo/zip/$ref" -OutFile $srcZip
-      $commit = Get-ZipCommit $srcZip
+      Invoke-WebRequest -UseBasicParsing -Uri "$CliBaseUrl/$GithubRepo/zip/$commit" -OutFile $srcZip
 
       # Extract only <top>/packages/cli/** entry by entry: the full repo has paths that overflow MAX_PATH.
       $cliStage = Join-Path $stage 'cli'
@@ -282,9 +419,10 @@ function Install-Kovo {
     if (-not $systemNode) { Move-Item -LiteralPath (Join-Path $nodeExtract $nodeDist) -Destination $nodeDir }
     Move-Item -LiteralPath $cliStage -Destination $cliDir
     if ($ref) {
-      # Install metadata for `kovo --version`, the same install.json install.sh writes ($ref passed the ref check above,
-      # $commit is 40 hex or empty: no JSON escaping needed). An npm install needs none: its package.json says it all.
-      Set-Content -LiteralPath (Join-Path $cliDir 'install.json') -Value "{`"ref`":`"$ref`",`"commit`":`"$commit`"}" -Encoding ASCII
+      # Install metadata for `kovo --version` and the server image pin, the same install.json install.sh writes ($ref
+      # passed the ref check above, $commit is 40 hex, $serverJson is the picker's own JSON.stringify: no escaping needed).
+      # An npm install needs none: it pins v<version>.
+      Set-Content -LiteralPath (Join-Path $cliDir 'install.json') -Value "{`"ref`":`"$ref`",`"commit`":`"$commit`",`"server`":$serverJson}" -Encoding ASCII
     }
 
     # 3. Shim + user PATH ---------------------------------------------------------------------------------------

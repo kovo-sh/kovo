@@ -2,11 +2,14 @@
  * install/install.sh end to end against loopback fixtures: the default path installs `@kovo-sh/cli` from a fake npm
  * registry at the exact `latest` dist-tag version (real npm, `--ignore-scripts`, sha512 integrity), then runs
  * `npm audit signatures` and fails closed on an invalid signature; KOVO_INSTALL_REF keeps the GitHub source tarball
- * path; an npm failure stops with a clear error and never falls back to GitHub; non-loopback test overrides are refused.
+ * path, at the commit whose two ghcr.io `sha-<7 hex>` server images are published (exact pair for main and tags,
+ * `nearest_image` for a branch tip without images); an npm failure stops with a clear error and never falls back to
+ * GitHub; non-loopback test overrides are refused.
  *
  * Hermetic: a temp HOME, a 127.0.0.1 fixture server, and a fake "pinned Node runtime" tarball whose `node` execs this
  * test's Node and whose `npm` execs the real npm (its `audit` is faked: a real `npm audit signatures` needs the
- * Sigstore TUF repo on the network). Never touches the real registry, GitHub or home dir.
+ * Sigstore TUF repo on the network). The same server fakes the GitHub commits API and the ghcr.io token and manifest
+ * endpoints. Never touches the real registry, GitHub, ghcr.io or home dir.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -35,6 +38,9 @@ const INSTALL_SH = join(ROOT, 'install', 'install.sh')
 const INSTALL_PS1 = join(ROOT, 'install', 'install.ps1')
 const CLI_PKG = join(ROOT, 'packages', 'cli')
 const NODE_VERSION = /^NODE_VERSION='([^']+)'$/m.exec(readFileSync(INSTALL_SH, 'utf8'))?.[1] ?? ''
+const WALK_MAX = Number(
+  /^IMAGE_WALK_MAX_COMMITS='(\d+)'$/m.exec(readFileSync(INSTALL_SH, 'utf8'))?.[1],
+)
 const LATEST = '0.0.7'
 const VERSIONS = ['0.0.6', LATEST, '0.0.8-rc.1']
 
@@ -148,18 +154,91 @@ function buildFixtures(dir: string): Omit<Fixture, 'server' | 'base' | 'requests
   return { dir, runtime, packs, sourceTarball, oldNodeDir }
 }
 
-type Mode = { tamperTarball?: boolean; latest?: string }
+/** One commit of the fake repo; `images` lists the ghcr.io images published as `sha-<7 hex>` for it. */
+type FakeCommit = { sha: string; parents: string[]; images: string[] }
+/** `log` is `git log <ref>` order (newest first, side-branch commits interleaved), as GitHub's commits API lists it. */
+type FakeGit = { ref: string; tag: boolean; log: FakeCommit[] }
+type Mode = { tamperTarball?: boolean; latest?: string; git?: FakeGit }
 const modes = new Map<string, Mode>()
+const BOTH = ['kovo', 'kovo-worker']
+/** Smaller than the installer's per_page=100, so a walk past the first page must ask GitHub again. */
+const FAKE_GITHUB_PAGE = 4
 
-function serve(req: { url?: string }, res: import('node:http').ServerResponse, base: string) {
-  const raw = req.url ?? '/'
-  const [scope, ...restParts] = raw.split('/').filter(Boolean)
+const fakeSha = (label: string) => createHash('sha1').update(label).digest('hex')
+const tag7 = (sha: string) => `sha-${sha.slice(0, 7)}`
+/** A linear first-parent chain, newest first: `images[i]` is what ghcr.io has for commit i. */
+function linear(label: string, images: string[][]): FakeCommit[] {
+  const shas = images.map((_, i) => fakeSha(`${label}-${i}`))
+  return images.map((published, i) => ({
+    sha: shas[i],
+    parents: shas.slice(i + 1, i + 2),
+    images: published,
+  }))
+}
+
+function serveGit(
+  req: import('node:http').IncomingMessage,
+  url: URL,
+  path: string,
+  git: FakeGit | undefined,
+  json: (body: unknown, status?: number) => void,
+): boolean {
+  if (!git) return false
+  const repo = '/github/repos/kovo-sh/kovo'
+  if (path.startsWith(`${repo}/git/ref/tags/`)) {
+    const name = path.slice(`${repo}/git/ref/tags/`.length)
+    if (git.tag && name === git.ref) json({ ref: `refs/tags/${name}` })
+    else json({ message: 'Not Found' }, 404)
+    return true
+  }
+  if (path === `${repo}/commits`) {
+    assert.equal(url.searchParams.get('per_page'), '100')
+    const start = url.searchParams.get('sha')
+    const at = start === git.ref ? 0 : git.log.findIndex(c => c.sha === start)
+    if (at < 0) json({ message: `No commit found for SHA: ${start}` }, 404)
+    else
+      json(
+        git.log
+          .slice(at, at + FAKE_GITHUB_PAGE)
+          .map(c => ({ sha: c.sha, parents: c.parents.map(sha => ({ sha })) })),
+      )
+    return true
+  }
+  if (path === '/ghcr/token') {
+    const scope = /^repository:kovo-sh\/(kovo|kovo-worker):pull$/.exec(
+      url.searchParams.get('scope') ?? '',
+    )
+    if (scope && url.searchParams.get('service') === 'ghcr.io') json({ token: `anon-${scope[1]}` })
+    else json({ errors: [{ code: 'DENIED' }] }, 403)
+    return true
+  }
+  const manifest = /^\/ghcr\/v2\/kovo-sh\/(kovo|kovo-worker)\/manifests\/sha-([0-9a-f]{7})$/.exec(
+    path,
+  )
+  if (manifest) {
+    const [, image, short] = manifest
+    const authorized = req.method === 'HEAD' && req.headers.authorization === `Bearer anon-${image}`
+    const found = git.log.some(c => c.sha.startsWith(short) && c.images.includes(image))
+    json({}, !authorized ? 401 : found ? 200 : 404)
+    return true
+  }
+  return false
+}
+
+function serve(
+  req: import('node:http').IncomingMessage,
+  res: import('node:http').ServerResponse,
+  base: string,
+) {
+  const url = new URL(req.url ?? '/', base)
+  const [scope, ...restParts] = url.pathname.split('/').filter(Boolean)
   const mode = modes.get(scope) ?? {}
   const path = `/${decodeURIComponent(restParts.join('/'))}`
-  const json = (body: unknown) => {
-    res.writeHead(200, { 'content-type': 'application/json' })
+  const json = (body: unknown, status = 200) => {
+    res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(body))
   }
+  if (serveGit(req, url, path, mode.git, json)) return
   const registry = `${base}/${scope}/registry`
   const distTags = { latest: mode.latest ?? LATEST, next: '0.0.8-rc.1' }
   if (path === '/registry/-/package/@kovo-sh/cli/dist-tags') return json(distTags)
@@ -194,7 +273,8 @@ function serve(req: { url?: string }, res: import('node:http').ServerResponse, b
   if (path === `/node/v${NODE_VERSION}/${fx.runtime.name}`) return res.end(fx.runtime.bytes)
   if (path === `/node/v${NODE_VERSION}/SHASUMS256.txt`)
     return res.end(`${fx.runtime.sha256}  ${fx.runtime.name}\n`)
-  if (path === '/codeload/kovo-sh/kovo/tar.gz/test-branch') return res.end(fx.sourceTarball)
+  const source = /^\/codeload\/kovo-sh\/kovo\/tar\.gz\/([0-9a-f]{40})$/.exec(path)
+  if (source && mode.git?.log.some(c => c.sha === source[1])) return res.end(fx.sourceTarball)
   res.writeHead(404, { 'content-type': 'application/json' })
   res.end('{"error":"not found"}')
 }
@@ -216,6 +296,8 @@ function newCase(mode: Mode = {}) {
       KOVO_INSTALL_TEST_NODE_SHA256: fx.runtime.sha256,
       KOVO_INSTALL_TEST_CLI_BASE_URL: `${base}/codeload`,
       KOVO_INSTALL_TEST_NPM_REGISTRY_URL: `${base}/registry`,
+      KOVO_INSTALL_TEST_GITHUB_API_URL: `${base}/github`,
+      KOVO_INSTALL_TEST_GHCR_URL: `${base}/ghcr`,
     },
     requests: () =>
       fx.requests.filter(r => r.startsWith(`/${scope}/`)).map(r => r.slice(scope.length + 1)),
@@ -299,8 +381,8 @@ describe('install.sh', { skip, concurrency: true }, () => {
     )
     assert.ok(reqs.includes('/registry/tarballs/cli-0.0.7.tgz'), reqs.join('\n'))
     assert.ok(
-      !reqs.some(r => r.startsWith('/codeload/')),
-      'never touches the GitHub source tarball',
+      !reqs.some(r => /^\/(codeload|github|ghcr)\//.test(r)),
+      'never touches GitHub or ghcr.io',
     )
     assert.ok(!reqs.some(r => /cli-0\.0\.(6|8)/.test(r)), 'downloads only the exact latest version')
 
@@ -333,16 +415,144 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.equal(version.stdout.trim(), LATEST)
   })
 
-  test('KOVO_INSTALL_REF keeps the GitHub source tarball path and never asks the registry', async t => {
-    const c = newCase()
+  const readMeta = (home: string) =>
+    JSON.parse(readFileSync(join(home, '.kovo', 'cli', 'install.json'), 'utf8'))
+  const sourceRequests = (c: ReturnType<typeof newCase>) =>
+    c.requests().filter(r => r.startsWith('/codeload/'))
+  const manifestRequests = (c: ReturnType<typeof newCase>, image: string) =>
+    c.requests().filter(r => r.startsWith(`/ghcr/v2/kovo-sh/${image}/manifests/`))
+
+  test('KOVO_INSTALL_REF: a branch tip with both images installs that exact commit from GitHub, never the registry', async t => {
+    const log = linear('exact-tip', [BOTH, BOTH])
+    const c = newCase({ git: { ref: 'test-branch', tag: false, log } })
     const res = await runInstaller(t, c, { KOVO_INSTALL_REF: 'test-branch' })
     assert.equal(res.status, 0, res.stderr)
-    const reqs = c.requests()
-    assert.ok(reqs.includes('/codeload/kovo-sh/kovo/tar.gz/test-branch'), reqs.join('\n'))
-    assert.ok(!reqs.some(r => r.startsWith('/registry/')), reqs.join('\n'))
+    const tip = log[0].sha
+    assert.deepEqual(readMeta(c.home), {
+      ref: 'test-branch',
+      commit: tip,
+      server: { kind: 'exact', imageTag: tag7(tip) },
+    })
+    assert.equal(
+      readFileSync(join(c.home, '.kovo', 'cli', '.install-ref'), 'utf8').trim(),
+      'test-branch',
+    )
+    assert.deepEqual(sourceRequests(c), [`/codeload/kovo-sh/kovo/tar.gz/${tip}`])
+    assert.ok(!c.requests().some(r => r.startsWith('/registry/')), c.requests().join('\n'))
     assert.equal(c.npmLog(), '')
-    const meta = JSON.parse(readFileSync(join(c.home, '.kovo', 'cli', 'install.json'), 'utf8'))
-    assert.equal(meta.ref, 'test-branch')
+    assert.doesNotMatch(res.stderr, /skipped|warning/)
+    assert.match(
+      res.stderr,
+      new RegExp(`installed Kovo CLI \\(test-branch @ ${tip.slice(0, 12)}\\)`),
+    )
+  })
+
+  test('KOVO_INSTALL_REF: a tag skips a commit whose worker image is missing and installs the CLI from the published one', async t => {
+    const log = linear('tag', [['kovo'], BOTH, BOTH])
+    const c = newCase({ git: { ref: 'v9.9.9', tag: true, log } })
+    const res = await runInstaller(t, c, { KOVO_INSTALL_REF: 'v9.9.9' })
+    assert.equal(res.status, 0, res.stderr)
+    const picked = log[1].sha
+    assert.deepEqual(readMeta(c.home), {
+      ref: 'v9.9.9',
+      commit: picked,
+      server: { kind: 'exact', imageTag: tag7(picked) },
+    })
+    assert.match(
+      res.stderr,
+      new RegExp(
+        `skipped 1 newer commit on v9\\.9\\.9 whose server images are still building; installing ${picked.slice(0, 7)}`,
+      ),
+    )
+    assert.deepEqual(sourceRequests(c), [`/codeload/kovo-sh/kovo/tar.gz/${picked}`])
+  })
+
+  test('KOVO_INSTALL_REF=main walks first-parent history to an older published commit and installs the CLI from it', async t => {
+    const [m0, side, p1, p2, p3, p4, p5] = ['m0', 'side', 'p1', 'p2', 'p3', 'p4', 'p5'].map(n =>
+      fakeSha(`main-${n}`),
+    )
+    // git log order interleaves a merged side-branch commit; it has images but main was never at it.
+    const log: FakeCommit[] = [
+      { sha: m0, parents: [p1, side], images: [] },
+      { sha: side, parents: [p2], images: BOTH },
+      { sha: p1, parents: [p2], images: ['kovo-worker'] },
+      { sha: p2, parents: [p3], images: [] },
+      { sha: p3, parents: [p4], images: [] },
+      { sha: p4, parents: [p5], images: BOTH },
+      { sha: p5, parents: [], images: BOTH },
+    ]
+    const c = newCase({ git: { ref: 'main', tag: false, log } })
+    const res = await runInstaller(t, c, { KOVO_INSTALL_REF: 'main' })
+    assert.equal(res.status, 0, res.stderr)
+    assert.deepEqual(readMeta(c.home), {
+      ref: 'main',
+      commit: p4,
+      server: { kind: 'exact', imageTag: tag7(p4) },
+    })
+    assert.match(
+      res.stderr,
+      /skipped 4 newer commits on main whose server images are still building/,
+    )
+    assert.deepEqual(sourceRequests(c), [`/codeload/kovo-sh/kovo/tar.gz/${p4}`])
+    assert.ok(
+      !c.requests().some(r => r.includes(tag7(side))),
+      'never considers the side-branch commit',
+    )
+    assert.ok(!c.requests().some(r => r.includes('/git/ref/tags/')), 'main needs no tag lookup')
+    assert.ok(
+      c.requests().some(r => r.startsWith(`/github/repos/kovo-sh/kovo/commits?sha=${p3}&`)),
+      'asks GitHub for the next page once the first-parent chain leaves the first one',
+    )
+  })
+
+  test('KOVO_INSTALL_REF: a branch tip without images keeps its CLI and pins the nearest published ancestor', async t => {
+    const log = linear('feature', [[], ['kovo-worker'], BOTH, BOTH])
+    const c = newCase({ git: { ref: 'feature/x', tag: false, log } })
+    const res = await runInstaller(t, c, { KOVO_INSTALL_REF: 'feature/x' })
+    assert.equal(res.status, 0, res.stderr)
+    const [tip, , nearest] = log.map(l => l.sha)
+    assert.deepEqual(readMeta(c.home), {
+      ref: 'feature/x',
+      commit: tip,
+      server: { kind: 'nearest_image', imageTag: tag7(nearest), imageCommit: nearest },
+    })
+    assert.match(
+      res.stderr,
+      new RegExp(
+        `warning: feature/x \\(${tip.slice(0, 7)}\\) has no published server image, so the server is older than the CLI`,
+      ),
+    )
+    assert.deepEqual(sourceRequests(c), [`/codeload/kovo-sh/kovo/tar.gz/${tip}`])
+  })
+
+  test('KOVO_INSTALL_REF: no published commit within the walk bound fails clearly, naming the ref', async t => {
+    assert.ok(WALK_MAX > 0, 'install.sh names its walk bound')
+    const images = [...Array.from({ length: WALK_MAX }, () => []), BOTH]
+    const log = linear('unpublished', images)
+    const c = newCase({ git: { ref: 'main', tag: false, log } })
+    const res = await runInstaller(t, c, { KOVO_INSTALL_REF: 'main' })
+    assert.equal(res.status, 1, res.stderr)
+    assert.match(
+      res.stderr,
+      new RegExp(
+        `error: none of the newest ${WALK_MAX} first-parent commits of main has both ghcr\\.io/kovo-sh/kovo`,
+      ),
+    )
+    assert.equal(manifestRequests(c, 'kovo').length, WALK_MAX)
+    assert.ok(!c.requests().some(r => r.includes(tag7(log[WALK_MAX].sha))), 'stops at the bound')
+    assert.deepEqual(sourceRequests(c), [])
+    assert.ok(!existsSync(join(c.home, '.kovo', 'cli')))
+  })
+
+  test("KOVO_INSTALL_REF naming no GitHub ref stops with GitHub's answer", async t => {
+    const c = newCase({ git: { ref: 'main', tag: false, log: linear('x', [BOTH]) } })
+    const res = await runInstaller(t, c, { KOVO_INSTALL_REF: 'no-such-branch' })
+    assert.equal(res.status, 1, res.stderr)
+    assert.match(
+      res.stderr,
+      /GitHub could not list the commits of no-such-branch in kovo-sh\/kovo \(HTTP 404: No commit found for SHA: no-such-branch\)/,
+    )
+    assert.deepEqual(sourceRequests(c), [])
   })
 
   test('an npm failure (sha512 integrity mismatch) stops with a clear error and never falls back to GitHub', async t => {
@@ -401,6 +611,8 @@ describe('install.sh', { skip, concurrency: true }, () => {
       'KOVO_INSTALL_TEST_NPM_REGISTRY_URL',
       'KOVO_INSTALL_TEST_NODE_BASE_URL',
       'KOVO_INSTALL_TEST_CLI_BASE_URL',
+      'KOVO_INSTALL_TEST_GITHUB_API_URL',
+      'KOVO_INSTALL_TEST_GHCR_URL',
     ]) {
       const c = newCase()
       const res = await runInstaller(t, c, { [key]: 'https://registry.example.test' })
@@ -437,5 +649,19 @@ test('install.sh and install.ps1 pin the same runtime, registry, package and npm
       assert.ok(text.includes(flag), flag)
     }
     assert.ok(!text.includes('releases/latest'), 'no GitHub release lookup on the default path')
+    for (const key of ['KOVO_INSTALL_TEST_GITHUB_API_URL', 'KOVO_INSTALL_TEST_GHCR_URL']) {
+      assert.ok(text.includes(key), key)
+    }
   }
+})
+
+test('install.sh and install.ps1 embed the same server-image commit picker and walk bound', () => {
+  const posix = readFileSync(INSTALL_SH, 'utf8')
+  const win = readFileSync(INSTALL_PS1, 'utf8').replaceAll('\r\n', '\n')
+  const posixJs = /<<'PICK_JS'\n([\s\S]*?\n)PICK_JS\n/.exec(posix)?.[1]
+  const winJs = /\$pickJs = @'\n([\s\S]*?\n)'@\n/.exec(win)?.[1]
+  assert.ok(posixJs && posixJs.includes('first-parent'), 'install.sh embeds the picker')
+  assert.equal(winJs, posixJs)
+  assert.equal(/\$ImageWalkMaxCommits = '(\d+)'/.exec(win)?.[1], String(WALK_MAX))
+  assert.ok(!win.includes('Get-ZipCommit'), 'the commit comes from the picker, not the zip comment')
 })
