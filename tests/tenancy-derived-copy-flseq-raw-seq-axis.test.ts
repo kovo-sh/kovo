@@ -24,7 +24,7 @@ function input(c: PinnedCorpusCase, inviteSeq?: number): TenancyCanaryInput {
     inviteSeq !== undefined && x.exchangeId === 'invite' ? { ...x, seq: inviteSeq } : x,
   )
   // The relay hop only: every slot exchange stays out of the transcript (one fact-log stamp each).
-  const transcript = base.transcript.filter(x => x.exchangeId === 'join')
+  const transcript = (base.transcript ?? []).filter(x => x.exchangeId === 'join')
   return { ...base, transcript, priorRunGrants: prior }
 }
 
