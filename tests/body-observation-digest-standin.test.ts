@@ -265,10 +265,26 @@ describe('PRG create: an id the client may have sent inside its own hashed uploa
   it('clean twin: the form create confirms (the pins are non-vacuous)', () => {
     assert.equal(verdict([]), 'confirmed')
   })
-  it('clean twin: the same create bodies WITHOUT the file part confirm', () => {
+  it('clean twin: the same create bodies WITHOUT the file part pass the anchor veto (confirm when custody reads them)', () => {
+    // OB-R7-1 P0 b367edaf477f: PRG id custody token-reads only a declared form envelope; a body decoded as JSON is
+    // slotted. Any other body (an octet-stream label, a non-JSON body under a JSON or no label) can spell the id in no
+    // token (a varint), so it stays unreadable: `victim_object_binding_missing`, never the anchor veto's code.
+    const custodyReads = (body: string, ct: string | null): boolean => {
+      if (ct?.startsWith('multipart/form-data')) return true
+      if (ct === 'application/octet-stream') return false
+      try {
+        return typeof JSON.parse(body) === 'object'
+      } catch {
+        return false
+      }
+    }
     for (const [label, body] of createBodies(false))
       for (const ct of CONTENT_TYPES)
-        assert.equal(verdict([], [body, ct]), 'confirmed', `${label} / ${ct}`)
+        assert.equal(
+          verdict([], [body, ct]),
+          custodyReads(body, ct) ? 'confirmed' : UNBOUND,
+          `${label} / ${ct}`,
+        )
   })
   for (const [label, body] of createBodies(true))
     it(`FP twin: a ${label} carrying a hashed file part never binds`, () => {
