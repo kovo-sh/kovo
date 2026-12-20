@@ -15,7 +15,9 @@
  *     reason. After the wrap-up notice, or when the model answered the previous notice
  *     without running a tool, the host grants ONE final write turn (`repo_map.final_write_retry.<kind>`) so the
  *     discovered map is never silently discarded; a reply after it without a valid file ends the recon (fail
- *     closed, no loop). A valid file written before the wall still publishes. A reply whose whole text is a valid map
+ *     closed, no loop). A valid file with dropped refs (`droppedRefs`) settled before the wrap-up notice is answered
+ *     ONCE with the dropped `file:line (reason)` list (`repo_map.ref_repair_retry`, non-terminal: the next reply
+ *     publishes the file as it is then; past the wrap-up notice or at the wall it publishes as is). A valid file written before the wall still publishes. A reply whose whole text is a valid map
  *     with zero dropped refs is persisted to the scratch file and publishes; a tool-less reply cut at the output-token
  *     limit never reaches `settle` (`runToolConversation` continues it), so it never burns the final write turn.
  *   - Publication: the jailed artifact (redacted) is written atomically to `/kovo-shared/repo-map.json` (read-only in
@@ -61,7 +63,11 @@ import {
   type RepoMapOutcome,
   type RepoMapSkipReason,
 } from './repo-map-types.ts'
-import { computeRepoMapCoverageGaps, validateRepoMapArtifact } from './repo-map-validator.ts'
+import {
+  computeRepoMapCoverageGaps,
+  type RepoMapDroppedRef,
+  validateRepoMapArtifact,
+} from './repo-map-validator.ts'
 
 /** The recon's workspace / conversation id suffix (`<runId>:repo-map`). */
 const REPO_MAP_WORKER_ID = 'repo-map'
@@ -123,7 +129,12 @@ function repoIndexOf(plane: RunSharedPlane, repoRoot: string): RepoIndex | null 
 }
 
 type FileCheck =
-  | { readonly kind: 'valid'; readonly artifact: RepoMapArtifact; readonly refsDropped: number }
+  | {
+      readonly kind: 'valid'
+      readonly artifact: RepoMapArtifact
+      readonly refsDropped: number
+      readonly droppedRefs: readonly RepoMapDroppedRef[]
+    }
   | { readonly kind: 'no_file' | 'malformed' | 'empty_routes'; readonly detail: string }
 
 const SCRATCH_DOC = `/kovo-scratch/${REPO_MAP_DOC}`
@@ -149,7 +160,12 @@ function checkRepoMapText(text: string, repo: RepoIndex, where: string): FileChe
         `${where} has 0 valid routes (refs_dropped=${valid.refsDropped}); a map publishes only with >= 1 ` +
         'METHOD /path route whose handler {file, line} is in repo-files.txt',
     }
-  return { kind: 'valid', artifact: valid.artifact, refsDropped: valid.refsDropped }
+  return {
+    kind: 'valid',
+    artifact: valid.artifact,
+    refsDropped: valid.refsDropped,
+    droppedRefs: valid.droppedRefs,
+  }
 }
 
 async function checkRepoMapFile(hostFile: string, repo: RepoIndex): Promise<FileCheck> {
@@ -189,6 +205,31 @@ const finalWriteNotice = (c: Exclude<FileCheck, { kind: 'valid' }>): string =>
   'you already found (auth files and state-changing routes first; a short python3 command, or several small ' +
   'appends, never one huge heredoc), then reply without a tool call. The recon ends at your next reply without a ' +
   'valid file, discarding the map.'
+
+const renderDroppedRef = (d: RepoMapDroppedRef): string => {
+  switch (d.reason) {
+    case 'malformed':
+      return 'a row without string file / integer line (or a route without method / path / stateChanging)'
+    case 'not_in_repo_files':
+      return `${d.file}:${d.line} (not_in_repo_files)`
+    case 'line_out_of_range':
+      return `${d.file}:${d.line} (line_out_of_range, the file has ${d.lineCount ?? 0} lines)`
+    default:
+      return assertNever(d, 'RepoMapDroppedRef')
+  }
+}
+
+/**
+ * The ONE non-terminal ref-repair notice (before the wrap-up notice only): the scratch map is valid but the host
+ * dropped refs, listed verbatim so the model fixes the paths / lines instead of a truncated map publishing silently.
+ * The file stays valid, so the next reply publishes it either way.
+ */
+const refRepairNotice = (c: Extract<FileCheck, { kind: 'valid' }>): string =>
+  `[host notice] ${SCRATCH_DOC} is valid, but ${c.refsDropped} ref(s) were dropped (each file must be a ` +
+  `repo-relative path listed in /kovo-shared/${REPO_FILES_DOC}, each line within that file): ` +
+  `${c.droppedRefs.map(renderDroppedRef).join('; ')}. Fix those paths / lines in ${SCRATCH_DOC} (rows whose ` +
+  'own handler / at ref is dropped are dropped whole), then reply without a tool call; that reply publishes the map ' +
+  'as it is then.'
 
 /** What a launched recon runs on (every member narrowed: the skip arms never reach it). */
 interface ReconBinding {
@@ -287,6 +328,7 @@ async function converseObserved(
   const hostFile = join(ws.scratchDir, REPO_MAP_DOC)
   let noticed = false
   let finalWriteGranted = false
+  let refRepairSent = false
   // The turn the last settle notice went out on: a text-only reply on the very next turn ran no tool, so the scratch
   // file cannot have changed and the same notice would only repeat (a model that declines it hot-loops otherwise).
   let retriedAtTurn: number | null = null
@@ -326,6 +368,12 @@ async function converseObserved(
     counter,
     settle: async t => {
       const check = await checkRepoMapFile(hostFile, repo)
+      if (check.kind === 'valid' && check.refsDropped > 0 && !noticed && !refRepairSent) {
+        refRepairSent = true
+        i.counter('repo_map.ref_repair_retry')
+        retriedAtTurn = t.turn
+        return { kind: 'retry', toolResult: refRepairNotice(check) }
+      }
       if (check.kind === 'valid') return { kind: 'done', value: check }
       const inline = adoptInlineMap(t.text.trim(), hostFile, repo)
       if (inline !== null) {

@@ -6,7 +6,8 @@
  *     `authFiles` / `highValue` arrays; otherwise every `RepoMapRef` must name a repo-relative path (no absolute path,
  *     no `..`, never a secret path: `isSecretWorkspacePath`) listed in `repo-files.txt` at a 1-based line within the
  *     file's line count. An invalid ref is dropped (a route / auth file / high-value row whose own anchor fails is
- *     dropped whole; an invalid guard or `principalFrom` ref alone); every drop counts in `refsDropped`. Enum fields
+ *     dropped whole; an invalid guard or `principalFrom` ref alone); every drop counts in `refsDropped` and is listed
+ *     with its reason in `droppedRefs`. Enum fields
  *     outside their closed set read `unknown`; a route without string `method` / `path` or boolean `stateChanging`
  *     drops (fail closed, never guessed). A document left with zero routes once jailed is `empty_routes` (an empty
  *     `routes: []` skeleton never publishes as a map).
@@ -45,40 +46,61 @@ function isJailedRepoPath(file: string): boolean {
   return !isSecretWorkspacePath(file)
 }
 
+/**
+ * One ref the jail dropped, as the model wrote it (the Turn-0 repair notice lists these so the model fixes its paths /
+ * lines): `not_in_repo_files` (absolute, `..`, secret, or not listed in `repo-files.txt`), `line_out_of_range` (outside
+ * `1..lineCount`), or `malformed` (no string `file` / integer `line`, or a route row missing `method` / `path` /
+ * `stateChanging`).
+ */
+export type RepoMapDroppedRef =
+  | { readonly reason: 'malformed' }
+  | { readonly reason: 'not_in_repo_files'; readonly file: string; readonly line: number }
+  | {
+      readonly reason: 'line_out_of_range'
+      readonly file: string
+      readonly line: number
+      readonly lineCount: number | null
+    }
+
 interface RefChecker {
-  /** The jailed ref, or `null` (counted as one drop). */
+  /** The jailed ref, or `null` (recorded as one drop). */
   ref(raw: unknown): RepoMapRef | null
-  /** Count one malformed row as dropped. */
+  /** Record one malformed row as dropped. */
   drop(): null
-  readonly dropped: number
+  readonly dropped: readonly RepoMapDroppedRef[]
 }
 
 function refChecker(
   repoFiles: ReadonlySet<string>,
   lineCount: (rel: string) => number | null,
 ): RefChecker {
-  let dropped = 0
-  const check = (raw: unknown): RepoMapRef | null => {
-    if (!isRecord(raw)) return null
+  const dropped: RepoMapDroppedRef[] = []
+  const check = (raw: unknown): RepoMapRef | RepoMapDroppedRef => {
+    if (!isRecord(raw)) return { reason: 'malformed' }
     const { file, line } = raw
-    if (typeof file !== 'string' || typeof line !== 'number' || !Number.isInteger(line)) return null
-    if (!isJailedRepoPath(file) || !repoFiles.has(file)) return null
+    if (typeof file !== 'string' || typeof line !== 'number' || !Number.isInteger(line))
+      return { reason: 'malformed' }
+    if (!isJailedRepoPath(file) || !repoFiles.has(file))
+      return { reason: 'not_in_repo_files', file, line }
     const lines = lineCount(file)
-    return lines !== null && line >= 1 && line <= lines ? { file, line } : null
+    return lines !== null && line >= 1 && line <= lines
+      ? { file, line }
+      : { reason: 'line_out_of_range', file, line, lineCount: lines }
   }
   return {
     ref(raw) {
       const r = check(raw)
-      if (r === null) dropped += 1
+      if ('reason' in r) {
+        dropped.push(r)
+        return null
+      }
       return r
     },
     drop() {
-      dropped += 1
+      dropped.push({ reason: 'malformed' })
       return null
     },
-    get dropped() {
-      return dropped
-    },
+    dropped,
   }
 }
 
@@ -130,6 +152,8 @@ type RepoMapValidation = {
   readonly kind: 'valid' | 'empty_routes'
   readonly artifact: RepoMapArtifact
   readonly refsDropped: number
+  /** Every dropped ref in document order (`refsDropped === droppedRefs.length`). */
+  readonly droppedRefs: readonly RepoMapDroppedRef[]
 }
 
 /**
@@ -154,7 +178,7 @@ export function validateRepoMapArtifact(
     highValue: highValue.flatMap(h => highValueOf(h, c) ?? []),
   }
   const kind = artifact.routes.length === 0 ? 'empty_routes' : 'valid'
-  return { kind, artifact, refsDropped: c.dropped }
+  return { kind, artifact, refsDropped: c.dropped.length, droppedRefs: c.dropped }
 }
 
 /** The `METHOD /shape` key of one `METHOD /path` route string (`null` when it has no method / path pair). */

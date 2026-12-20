@@ -57,10 +57,12 @@ import { seededSessionLiveness, type PersonaSendTally } from './persona-auth-401
 import {
   isDisposition,
   noWriteSiblingOpCount,
+  noWriteSiblingOpsOf,
   renderRootFooter,
   splitTotal,
   untestedStrataOpCount,
   unprobedWriteRouteCount,
+  unprobedWriteRoutesOf,
   writeFinishFacts,
   writeRouteCoverage,
   type FinishFacts,
@@ -177,7 +179,8 @@ export type { OracleClassSplit } from './root-finish-telemetry.ts'
 
 /**
  * Untouched-surface names `wait_for_workers` appends while a worker slot is idle (append-only raw facts, complete,
- * never a partition or a gate): open tier-0 obligations as `METHOD /template oracle`, unprobed route families, the
+ * never a partition or a gate): open tier-0 obligations as `METHOD /template oracle`, unprobed write routes by name
+ * (live-`2xx` `no_write_sibling` siblings first) and those GET collections, unprobed route families, the
  * `(route x persona-stratum)` probe coverage (`RouteProbeCoverage`) and the seconds to the run deadline.
  */
 export interface RootIdleSurfaceFacts {
@@ -185,6 +188,10 @@ export interface RootIdleSurfaceFacts {
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly remainingWallSec: number | null
   readonly tier0Open: readonly string[]
+  /** Unprobed non-GET/HEAD/OPTIONS `METHOD /template` rows, live-`2xx` `no_write_sibling` siblings first. */
+  readonly unprobedWriteRoutes: readonly string[]
+  /** Live-`2xx` GET collections no write sibling was sent to (`GET /template`). */
+  readonly noWriteSiblingOps: readonly string[]
   readonly unprobedRouteFamilies: readonly string[]
   readonly unprobedRoutes: readonly string[]
   readonly notFoundOnlyRoutes: readonly NotFoundOnlyRoute[]
@@ -507,13 +514,16 @@ export class RootOrchestrator {
     const { host } = this.o
     const idleWorkerSlots = this.liveMaxChildren().maxChildren - host.activeChildren()
     if (idleWorkerSlots <= 0) return null
-    const { unprobedRoutes, notFoundOnlyRoutes, thrashRoutes } = host.routeCoverage()
+    const routes = host.routeCoverage()
+    const { unprobedRoutes, notFoundOnlyRoutes, thrashRoutes } = routes
     return {
       idleWorkerSlots,
       remainingWallSec: this.secondsLeft(),
       tier0Open: host
         .openFrontier()
         .tier0Open.map(o => `${o.method} ${o.pathTemplate} ${o.oracleFamily}`),
+      unprobedWriteRoutes: unprobedWriteRoutesOf(routes),
+      noWriteSiblingOps: noWriteSiblingOpsOf(routes),
       unprobedRouteFamilies: host.unprobedRouteFamilies(),
       unprobedRoutes,
       notFoundOnlyRoutes,

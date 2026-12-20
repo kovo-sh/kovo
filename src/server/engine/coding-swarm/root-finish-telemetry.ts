@@ -16,6 +16,7 @@ import {
   SHARED_FILE_MODE,
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
+import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import { ROOT_FOOTER_KEYS, type RootFooterKey } from './host-facts.ts'
@@ -197,9 +198,31 @@ const routeCoverageOpen = (f: RootFooterFacts): boolean =>
     f.noWriteSiblingOps >
     0 || f.topThrash !== null
 
+const isWriteOp = (op: string): boolean => !isReplaySafeReadMethod(op.split(' ', 1)[0])
+
 /** `METHOD /template` rows whose method is not a replay-safe read (GET / HEAD / OPTIONS): `unprobed_write_routes`. */
 export const unprobedWriteRouteCount = (routes: readonly string[]): number =>
-  routes.filter(op => !isReplaySafeReadMethod(op.split(' ', 1)[0])).length
+  routes.filter(isWriteOp).length
+
+/** The `/shape` (`normalizeRouteShape`) of one `METHOD /template` op. */
+const opShape = (op: string): string => normalizeRouteShape(op.slice(op.indexOf(' ') + 1))
+
+/**
+ * The `unprobed_write_routes` rows by name (`METHOD /template`, complete): the write siblings of a live-`2xx`
+ * `no_write_sibling` GET collection first (the collection itself or its `/{id}` item, shape-keyed), then every other
+ * unprobed write route, each group in ledger order. An ordering only, never a filter or a gate.
+ */
+export function unprobedWriteRoutesOf(f: RouteLedgerCoverage): string[] {
+  const liveShapes = new Set(
+    noWriteSiblingOpsOf(f).flatMap(op => {
+      const coll = opShape(op)
+      return [coll, `${coll === '/' ? '' : coll}/{id}`]
+    }),
+  )
+  const writes = f.unprobedRoutes.filter(isWriteOp)
+  const live = writes.filter(op => liveShapes.has(opShape(op)))
+  return [...live, ...writes.filter(op => !liveShapes.has(opShape(op)))]
+}
 
 /** One rendered footer segment: its key and its exact text (`key=value`, `key(...)` or the runway). */
 interface RootFooterSegment {
@@ -385,16 +408,24 @@ export interface RouteCoverageFacts extends RouteLedgerCoverage {
 }
 
 /** Distinct operations carrying a `kind` strata gap row (raw: complete, never a gate). */
+const strataGapOps = (f: RouteLedgerCoverage, kind: RouteStrataGap['kind']): string[] => [
+  ...new Set(f.routeStrataGaps.filter(g => g.kind === kind).map(g => g.op)),
+]
+
 const strataGapOpCount = (f: RouteLedgerCoverage, kind: RouteStrataGap['kind']): number =>
-  new Set(f.routeStrataGaps.filter(g => g.kind === kind).map(g => g.op)).size
+  strataGapOps(f, kind).length
 
 /** Distinct operations missing a configured stratum (the footer's `untested_strata_ops`). */
 export const untestedStrataOpCount = (f: RouteLedgerCoverage): number =>
   strataGapOpCount(f, 'missing_strata')
 
+/** Distinct live-`2xx` GET collections with no write sibling sent, by name (`GET /template`). */
+export const noWriteSiblingOpsOf = (f: RouteLedgerCoverage): string[] =>
+  strataGapOps(f, 'no_write_sibling')
+
 /** Distinct GET collections with no write sibling sent (the footer's `no_write_sibling`). */
 export const noWriteSiblingOpCount = (f: RouteLedgerCoverage): number =>
-  strataGapOpCount(f, 'no_write_sibling')
+  noWriteSiblingOpsOf(f).length
 
 /** Atomically (re)write `route-coverage.json`; returns the path commands read it at. */
 export function writeRouteCoverage(plane: RunSharedPlane, facts: RouteCoverageFacts): string {
