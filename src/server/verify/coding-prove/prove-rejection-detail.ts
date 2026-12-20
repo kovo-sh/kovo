@@ -10,7 +10,8 @@
  *     (else last) line: the grant seats the shared persona pair run-wide, so a fresh-resource re-anchor repeats the
  *     veto (`witness.citation.scope` of `ProveRejectionDiff` v1);
  *   - `guard_anchor_*` binding stages: the probe operation's nearest host-VERIFIED route guard (`relPath:line`, symbol,
- *     required role) from the mounted guard-anchor port, else the resolver's unresolved reason;
+ *     required role) from a mounted guard-anchor port plus the live wire-premise route, else the resolver's unresolved
+ *     reason (production mounts the port `unavailable`: no guard line);
  *   - `true_not_baseline_equivalent` (query differential): baseline vs true-arm status / body length / JSON key shape;
  *   - a `file_boundary` stage reject: every registry arm's method, masked path and status (non-2xx with a masked,
  *     `redact()`ed body snippet), so an arm-method mismatch or a non-2xx variant is read off one line;
@@ -39,6 +40,7 @@ import { findHandleSpans } from './prove-handle-subst.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { ProveGuardAnchorPort } from './prove-host-core.ts'
+import { LIVE_PREMISE_ADVICE } from './prove-rbac-premise-source.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import {
   probeExchangeOf,
@@ -423,7 +425,7 @@ function nearestVerifiedGuardLines(
   const { symbol, requiredRole } = res.verdict
   return [
     `guard anchor: nearest host-verified guard ${res.anchor} (symbol ${symbol}, requiredRole ${requiredRole}); ` +
-      `cite it via --guard-anchor ${res.anchor} or kovo.bind({ guardAnchor: '${res.anchor}' })`,
+      LIVE_PREMISE_ADVICE,
   ]
 }
 

@@ -747,9 +747,6 @@ type KovoBindSlot = Exclude<KovoExchangeRole, ${unionOf(NON_SLOT_ROLES)}>
 interface KovoBindSlots extends KovoBindParamKeys, Partial<Record<KovoBindSlot, KovoExchangeRef>> {
   control?: KovoExchangeRef
 ${KOVO_BIND_ARRAY_LINES}
-  /** \`'relPath:line'\` of the white-box guard. */
-  guardAnchor?: string
-  guardScope?: 'target' | 'sibling'
   params?: KovoBindParams
 }
 `

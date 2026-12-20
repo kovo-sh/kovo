@@ -23,8 +23,6 @@ export const KOVO_RUN_FLAGS = [
   'op',
   'path',
   'hypothesis',
-  'guard-anchor',
-  'guard-scope',
   'parent-receipt',
   'args',
   'dry-run',
@@ -60,16 +58,6 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
   op: { arg: '<opId>', help: 'operation id the proof targets', modes: ['prove'] },
   path: { arg: '<targetPath>', help: 'target path the proof targets', modes: ['prove'] },
   hypothesis: { arg: '<text>', help: 'claimed impact recorded with the verdict', modes: ['prove'] },
-  'guard-anchor': {
-    arg: '<relPath:line>',
-    help: 'intra_tenant_rbac: source role guard (decorator / middleware / role check) the host AST-verifies',
-    modes: ['prove', 'premise'],
-  },
-  'guard-scope': {
-    arg: '<target|sibling>',
-    help: 'the anchored guard protects the probed route (target) or a non-self sibling resource router (sibling)',
-    modes: ['prove', 'premise'],
-  },
   'parent-receipt': {
     arg: '<id[,id]>',
     help: 'lineage: confirmed receipt id(s) of this run the proof chains from (host-validated; never a premise)',
@@ -93,8 +81,8 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
   premise: {
     arg: "'<METHOD> <path>'",
     help:
-      'zero-send intra_tenant_rbac premise query of one operation (witnesses, guard anchors, declared policy); ' +
-      'argument-less: list every verified route guard anchor; sends no request',
+      'zero-send intra_tenant_rbac premise query of one operation (live role-denial witnesses, declared policy); ' +
+      'sends no request',
     modes: ['premise'],
   },
   as: {
