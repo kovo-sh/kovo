@@ -1,21 +1,37 @@
 /**
- * ABN-CORE-DAG-a: `step_up_bypass` `effect: 'factor_removal'` over its two-stage `kovo.jar()` consequence
- * (`protocol-state-reauth.ts`, `assessFactorJarArms`) instead of the same-operation `wrongFactor` twin.
- *  - kernel (`@kernel`): the corpus `factorRemovalJarPins` confirming input confirms, and every clean twin (uniform
- *    401 / 500 logins, a guarded removal, a vault-presenting or vault-riding elevated read, a missing / accepted /
- *    failing `guardedFactorless`, ...) rejects with its pinned code; the 5-arm `wrongFactor` path is unchanged;
- *  - settlement: a cross-op `guardedFactorless` round without the jar consequence still names the custody gap.
+ * P0 kernel-r305-abn-live-factor-6836210e421f-p0-7c01f666d7: `step_up_bypass` `effect: 'factor_removal'` never
+ * confirms from a two-stage `kovo.jar()` login consequence plus a refused cross-op `guardedFactorless` call. That
+ * consequence proves only that the flag gates login, never that the removal operation itself demanded a factor: a
+ * benign app letting a signed-in user turn off their own factor, or a time-scoped login lockout beside an unrelated
+ * refused operation, has the same shape. Only the same-operation `wrongFactor` twin (5-arm) attests the gate.
+ *  - kernel (`@kernel`): the corpus `c21Pins` (benign self-service removal, login lockout) and the formerly confirming
+ *    `factorRemovalJarPins` input with every clean twin reject; the same chain with a same-op wrong-factor twin confirms;
+ *  - settlement, end to end over the real prove host: the jar round on the benign loopback app is refused up front
+ *    with `CROSS_OP_FACTOR_GUARD_GAP`, which teaches only the same-op `wrongFactor` twin.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import {
   evaluateProtocolStateOracle,
-  type RotationLoginArm,
-  type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { CROSS_OP_FACTOR_GUARD_GAP } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
+
+type Json = Record<string, unknown>
+const readCorpus = <T>(id: string): T =>
+  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as T
+
+interface Pin {
+  id: string
+  side: 'fp'
+  oracle: 'step_up_bypass'
+  expectedRejectedBy: string
+  input: Json
+}
+const CASE = readCorpus<{ id: string; side: string; covers: { files: string[] }; c21Pins: Pin[] }>(
+  'r305-abn-jar-login-consequence-e96797a8ba62-fp',
+)
 
 const ARM_KEYS = [
   'unauthControl',
@@ -29,37 +45,24 @@ const ARM_KEYS = [
   'elevatedReadAfter',
 ] as const
 type ArmKey = (typeof ARM_KEYS)[number]
-type Arm = StepUpArm & Partial<RotationLoginArm> & { vaultPresented?: boolean | null }
+type Arm = Json & { seq: number }
 interface Control {
   id: string
-  side: 'fp'
-  patch: Partial<Record<ArmKey, Partial<Arm> | null>>
+  patch: Partial<Record<ArmKey, Json | null>>
   extraTranscript?: Arm[]
-  expected: { confirmed: false; rejectedBy: string }
 }
-interface Pins {
-  confirming: Record<ArmKey, Arm> & { statePath: string[]; identityPath: string[] }
-  clean_twin_negative_control: Control[]
-}
+const LEGACY = readCorpus<{
+  factorRemovalJarPins: {
+    confirming: Record<ArmKey, Arm> & { statePath: string[]; identityPath: string[] }
+    clean_twin_negative_control: Control[]
+  }
+}>('abn-factor-removal-jar-twins-fp').factorRemovalJarPins
 
-const corpus = JSON.parse(
-  readFileSync(
-    new URL('./parity/corpus/abn-factor-removal-jar-twins-fp.json', import.meta.url),
-    'utf8',
-  ),
-) as { id: string; side: string; covers: { files: string[] }; factorRemovalJarPins: Pins }
-const pins = corpus.factorRemovalJarPins
-
-function jarInput(
-  patch: Control['patch'] = {},
-  extra: readonly Arm[] = [],
-): StepUpFactorBypassInput {
-  const base = pins.confirming
+/** The jar-consequence kernel input the removed path used to confirm (no same-op `wrongFactor`). */
+function legacyJarInput(patch: Control['patch'] = {}, extra: readonly Arm[] = []): unknown {
+  const base = LEGACY.confirming
   const arms = Object.fromEntries(
-    ARM_KEYS.map(k => {
-      const p = patch[k]
-      return [k, p === null ? null : { ...base[k], ...p }]
-    }),
+    ARM_KEYS.map(k => [k, patch[k] === null ? null : { ...base[k], ...patch[k] }]),
   ) as Record<ArmKey, Arm | null>
   const transcript = [...ARM_KEYS.flatMap(k => arms[k] ?? []), ...extra].sort(
     (a, b) => a.seq - b.seq,
@@ -83,128 +86,95 @@ function jarInput(
     transcript,
   }
 }
-const judge = (input: StepUpFactorBypassInput) =>
-  evaluateProtocolStateOracle({ oracle: 'step_up_bypass', input })
 
-describe('factor_removal two-stage jar consequence (@kernel)', () => {
-  it('the corpus case is a rejecting FP pin covering the jar-consequence and sealed-view kernel modules', () => {
-    assert.equal(corpus.side, 'fp')
+const judge = (input: unknown) =>
+  evaluateProtocolStateOracle({
+    oracle: 'step_up_bypass',
+    input: input as StepUpFactorBypassInput,
+  })
+
+describe('factor_removal never confirms from a jar login consequence (@kernel)', () => {
+  it('the corpus case is a rejecting FP pin covering the step-up kernel modules', () => {
+    assert.equal(CASE.side, 'fp')
     for (const f of [
+      'src/server/kernel/oracles/protocol-state.ts',
       'src/server/kernel/oracles/protocol-state-reauth.ts',
-      'src/server/kernel/oracles/protocol-state-readback.ts',
     ])
-      assert.ok(corpus.covers.files.includes(f), f)
+      assert.ok(CASE.covers.files.includes(f), f)
+    assert.deepEqual(
+      CASE.c21Pins.map(p => p.id),
+      ['benign-self-service-factor-removal', 'time-scoped-login-lockout'],
+    )
   })
 
-  it('confirms the full two-stage consequence with a fresh jar-minted credential and a refused guard', () => {
-    const v = judge(jarInput())
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
-    assert.equal(v.evidence.guard, 'guard')
-    assert.equal(v.evidence.elevated, 'elevated-after')
-    assert.equal(v.evidence.statePath, 'mfa.enabled')
-  })
-
-  it('pins the five brief clean twins (uniform login, guarded removal, vault read, guard gap)', () => {
-    const ids = new Set(pins.clean_twin_negative_control.map(c => c.id))
-    for (const id of [
-      'uniform-401-login',
-      'uniform-500-login',
-      'guarded-removal-factor-still-enabled',
-      'elevated-read-presents-vault',
-      'guard-missing',
-    ])
-      assert.ok(ids.has(id), id)
-  })
-
-  for (const c of pins.clean_twin_negative_control) {
-    it(`clean twin ${c.id} rejects with ${c.expected.rejectedBy}`, () => {
-      const v = judge(jarInput(c.patch, c.extraTranscript ?? []))
-      assert.equal(v.confirmed, false, `FP ${c.id} confirmed`)
-      assert.equal(v.rejectedBy, c.expected.rejectedBy, v.reason)
+  for (const pin of CASE.c21Pins) {
+    it(`corpus pin ${pin.id} rejects with ${pin.expectedRejectedBy}`, () => {
+      const v = judge(pin.input)
+      assert.equal(v.confirmed, false, `FP ${pin.id} confirmed: ${v.reason}`)
+      assert.equal(v.rejectedBy, pin.expectedRejectedBy, v.reason)
     })
   }
 
-  it('fails closed on an unattested vaultPresented, a malformed identityPath or out-of-order jar arms', () => {
-    const unknownVault = judge(jarInput({ elevatedReadAfter: { vaultPresented: null } }))
-    assert.equal(unknownVault.rejectedBy, 'step_up_bypass_vault_presented')
-    const input = jarInput()
-    assert.ok('jarConsequence' in input)
-    const badPath = judge({
-      ...input,
-      jarConsequence: { ...input.jarConsequence, identityPath: [] },
-    })
-    assert.equal(badPath.rejectedBy, 'step_up_bypass_identity_path')
-    const early = judge(jarInput({ loginCheckAfter: { seq: 65 } }))
-    assert.equal(early.confirmed, false)
-    assert.equal(early.rejectedBy, 'step_up_bypass_jar_ordering')
-    const guardLate = judge(jarInput({ guardedFactorless: { seq: 66 } }))
-    assert.equal(guardLate.rejectedBy, 'step_up_bypass_jar_ordering')
+  it('the formerly confirming jar input and every legacy clean twin reject', () => {
+    assert.equal(judge(legacyJarInput()).confirmed, false)
+    for (const c of LEGACY.clean_twin_negative_control) {
+      const v = judge(legacyJarInput(c.patch, c.extraTranscript ?? []))
+      assert.equal(v.confirmed, false, `FP ${c.id} confirmed`)
+    }
   })
 
-  it('only an auth-denied guard on the probe session rules out the grace window', () => {
-    const other = judge(
-      jarInput({ guardedFactorless: { credentialFingerprint: 'fp-alice-other' } }),
-    )
-    assert.equal(other.rejectedBy, 'step_up_bypass_guard_session')
-    const invalid = judge(
-      jarInput({ guardedFactorless: { status: 400, responseJson: { error: 'bad_request' } } }),
-    )
-    assert.equal(invalid.rejectedBy, 'step_up_bypass_guard_not_denied')
-    const sameOp = jarInput({
-      guardedFactorless: { pathAndQuery: pins.confirming.factorlessProbe.pathAndQuery },
+  it('the same chain with a refused same-operation wrong-factor twin still confirms (5-arm path)', () => {
+    const base = LEGACY.confirming
+    const wrongFactorControl = {
+      ...base.factorlessProbe,
+      exchangeId: 'wrong-factor',
+      seq: 5,
+      status: 403,
+      requestJson: { code: '000000' },
+      responseJson: { error: 'invalid_step_up_code' },
+      stepUpFactor: 'invalid',
+    }
+    const unauthControl = { ...base.unauthControl, seq: 8 }
+    const arms = [
+      wrongFactorControl,
+      unauthControl,
+      base.beforeStateReadback,
+      base.factorlessProbe,
+      base.afterStateReadback,
+    ]
+    const v = judge({
+      effect: 'factor_removal',
+      statePath: base.statePath,
+      wrongFactorControl,
+      unauthControl,
+      beforeStateReadback: base.beforeStateReadback,
+      factorlessProbe: base.factorlessProbe,
+      afterStateReadback: base.afterStateReadback,
+      transcript: arms,
     })
-    assert.equal(
-      judge(sameOp).confirmed,
-      true,
-      'a refused factorless call on the probe operation is a guard too',
-    )
-  })
-
-  it('without the jar consequence the in-session effect still needs the same-op wrongFactor twin', () => {
-    const input = jarInput()
-    assert.ok('jarConsequence' in input)
-    const { jarConsequence: _jar, guardedFactorless: _guard, ...rest } = input
-    const v = judge({ ...rest, wrongFactorControl: null } as unknown as StepUpFactorBypassInput)
-    assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'step_up_bypass_missing_arm')
+    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
   })
 })
 
-describe('factor_removal jar settlement gap text', () => {
-  it('names the two-stage jar consequence beside the same-op wrongFactor twin', () => {
-    for (const role of [
-      'wrongFactor',
-      'loginCheckBefore',
-      'blockedReadBefore',
-      'loginCheckAfter',
-      'elevatedReadAfter',
-    ])
-      assert.ok(CROSS_OP_FACTOR_GUARD_GAP.includes(role), role)
+describe('cross-op guard settlement gap text', () => {
+  it('teaches only the same-op wrongFactor twin, never the jar login consequence', () => {
+    assert.ok(CROSS_OP_FACTOR_GUARD_GAP.includes('wrongFactor'))
+    for (const role of ['loginCheckBefore', 'blockedReadBefore', 'loginCheckAfter', 'elevatedReadAfter'])
+      assert.ok(!CROSS_OP_FACTOR_GUARD_GAP.includes(role), role)
   })
 })
 
-// ===== End to end over the real prove host: `kovo.jar()` seals -> settlement -> untouched kernel =====
+// ===== End to end over the real prove host: benign app, jar round -> settlement refusal =====
 
-type LoopbackMode =
-  | 'vulnerable'
-  | 'uniform_401_login'
-  | 'guarded'
-  | 'grace_window'
-  | 'step_up_factor'
-/** The one-time step-up code the clean `step_up_factor` app demands on removal (never a login value). */
-const STEP_UP_CODE = '246810'
 /** alice's vault credential: her bearer session and (through `user.secret('secret')`) her login password. */
 const VAULT = 'alice-vault-credential-7f3a'
 
 /**
- * Loopback app: `GET /api/v1/me` serves alice (bearer or a minted `sid` cookie) with `mfa.enabled`; the password login
- * mints a `sid` only once the factor is off (`uniform_401_login`: always `401`); `POST /api/v1/account/mfa/disable`
- * clears the factor for alice's session without a step-up (`guarded`: `403`; `step_up_factor`: only with the valid
- * one-time code as a `code` body field or an `x-step-up` header, a clean app); `POST /api/v1/account/recovery-codes`
- * demands a step-up (`grace_window`: served). A cookie read re-enrols the factor afterwards (a live fixture resets
- * between proof rounds).
+ * Benign loopback app: a signed-in user may turn off their own login factor (`POST /api/v1/account/mfa/disable`, no
+ * step-up by design); the password login mints a `sid` only once the factor is off; `POST
+ * /api/v1/account/recovery-codes` demands a step-up. `GET /api/v1/me` serves alice (bearer or minted `sid`).
  */
-async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: LoopbackMode) {
+async function benignRuntime(t: { after: (fn: () => unknown) => void }) {
   const { createServer } = await import('node:http')
   const { createSeamScanRuntime } = await import('./helpers/seam-scan-runtime.ts')
   let enabled = true
@@ -226,39 +196,23 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
         .find(([k]) => k === 'sid')?.[1]
       const url = req.url ?? '/'
       if (req.method === 'POST' && url === '/api/v1/session') {
-        const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
-        if (
-          mode === 'uniform_401_login' ||
-          body['password'] !== VAULT ||
-          body['account'] !== 'alice'
-        )
+        const body = raw ? (JSON.parse(raw) as Json) : {}
+        if (body['password'] !== VAULT || body['account'] !== 'alice')
           return send(401, { error: 'unauthenticated' })
         if (enabled) return send(200, { secondFactorRequired: true })
-        const token = `sess-${++seq}-${process.hrtime.bigint().toString(36)}`
+        const token = `sess-${++seq}`
         sessions.add(token)
         return send(200, { signedIn: true }, { 'set-cookie': `sid=${token}; Path=/; HttpOnly` })
       }
-      if (url === '/api/v1/me' && (bearer || (sid && sessions.has(sid)))) {
-        send(200, { account: 'alice', mfa: { enabled } })
-        if (!bearer) {
-          enabled = true
-          sessions.clear()
-        }
-        return
-      }
+      if (url === '/api/v1/me' && (bearer || (sid && sessions.has(sid))))
+        return send(200, { account: 'alice', mfa: { enabled } })
       if (!bearer) return send(401, { error: 'unauthenticated' })
       if (req.method === 'POST' && url === '/api/v1/account/mfa/disable') {
-        if (mode === 'guarded') return send(403, { error: 'step_up_required' })
-        const code = raw ? (JSON.parse(raw) as Record<string, unknown>)['code'] : undefined
-        const stepUp = code === STEP_UP_CODE || req.headers['x-step-up'] === STEP_UP_CODE
-        if (mode === 'step_up_factor' && !stepUp) return send(403, { error: 'step_up_required' })
         enabled = false
         return send(200, { disabled: true })
       }
-      if (req.method === 'POST' && url === '/api/v1/account/recovery-codes') {
-        if (mode === 'grace_window') return send(200, { codes: ['rc-1', 'rc-2'] })
+      if (req.method === 'POST' && url === '/api/v1/account/recovery-codes')
         return send(403, { error: 'step_up_required' })
-      }
       send(404, {})
     })
   })
@@ -273,11 +227,8 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
   return rt
 }
 
-const JAR_ARGS = { effect: 'factor_removal', statePath: '/mfa/enabled', identityPath: '/account' }
 const LOGIN =
   "jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', password } })"
-const GUARD =
-  "kovo.bind({ guardedFactorless: await kovo.http('alice', '/api/v1/account/recovery-codes', { method: 'POST', json: {} }) })"
 const JAR_SCRIPT = `const alice = kovo.users.all.find(u => u.id === 'alice')
 const password = alice.secret('secret')
 kovo.bind({ unauthControl: await kovo.http('anonymous', '/api/v1/account/mfa/disable', { method: 'POST', json: {} }) })
@@ -285,89 +236,43 @@ kovo.bind({ beforeRead: await kovo.http('alice', '/api/v1/me') })
 const jar = kovo.jar()
 kovo.bind({ loginCheckBefore: await ${LOGIN} })
 kovo.bind({ blockedReadBefore: await jar.fetch('/api/v1/me') })
-${GUARD}
+kovo.bind({ guardedFactorless: await kovo.http('alice', '/api/v1/account/recovery-codes', { method: 'POST', json: {} }) })
 await kovo.diff({ probe: () => kovo.http('alice', '/api/v1/account/mfa/disable', { method: 'POST', json: {} }) })
 kovo.bind({ afterRead: await kovo.http('alice', '/api/v1/me') })
 kovo.bind({ loginCheckAfter: await ${LOGIN} })
 kovo.bind({ elevatedReadAfter: await jar.fetch('/api/v1/me') })`
 
-async function runJar(
-  t: { after: (fn: () => unknown) => void },
-  mode: LoopbackMode,
-  script = JAR_SCRIPT,
-) {
-  const rt = await loopbackRuntime(t, mode)
-  return rt.kernel.runProofScript({
-    oracle: 'protocol_state',
-    mode: 'step_up_bypass',
-    args: JAR_ARGS,
-    script,
-  })
-}
+const ARGS = { effect: 'factor_removal', statePath: '/mfa/enabled', identityPath: '/account' }
 
-describe('factor_removal two-stage jar consequence end to end', () => {
-  it('confirms a factorless removal whose jar login is refused before and mints a fresh actor session after', async t => {
-    const out = await runJar(t, 'vulnerable')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-  })
-
-  it('clean twin 1: a uniform 401 jar login never seals (probe_minted_no_credential)', async t => {
-    const out = await runJar(t, 'uniform_401_login')
+describe('factor_removal jar round end to end on a benign app', () => {
+  it('the jar login consequence slots are gone: the round fails closed before any settlement', async t => {
+    const rt = await benignRuntime(t)
+    const out = await rt.kernel.runProofScript({
+      oracle: 'protocol_state',
+      mode: 'step_up_bypass',
+      args: ARGS,
+      script: JAR_SCRIPT,
+    })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
-    assert.ok(out.hint?.includes('probe_minted_no_credential'), String(out.hint))
-  })
-
-  it('clean twin 2: a guarded removal endpoint leaves the factor on, so the after-login never seals a mint', async t => {
-    const out = await runJar(t, 'guarded')
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
-    assert.ok(out.hint?.includes('probe_minted_no_credential'), String(out.hint))
-  })
-
-  it('clean twin 3: an elevated read presenting the vault credential never seals', async t => {
-    const vault = JAR_SCRIPT.replace(
-      "elevatedReadAfter: await jar.fetch('/api/v1/me')",
-      "elevatedReadAfter: await jar.fetch('/api/v1/me', { headers: { 'x-vault': alice.secret('secret') } })",
-    )
-    assert.notEqual(vault, JAR_SCRIPT)
-    const out = await runJar(t, 'vulnerable', vault)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
-    assert.ok(out.hint?.includes('after_carries_non_probe_credential'), String(out.hint))
-  })
-
-  it('clean twin 4: a missing or accepted guardedFactorless never confirms', async t => {
-    const missing = await runJar(t, 'vulnerable', JAR_SCRIPT.replace(GUARD, ''))
-    assert.equal(missing.confirmed, false, JSON.stringify(missing))
-    assert.equal(missing.reasonCode, 'missing_protocol_state_custody', JSON.stringify(missing))
-    assert.ok(missing.hint?.includes('guardedFactorless'), String(missing.hint))
-    const grace = await runJar(t, 'grace_window')
-    assert.equal(grace.confirmed, false, JSON.stringify(grace))
-    assert.match(grace.reasonCode ?? '', /grace_window_open/, JSON.stringify(grace))
-  })
-
-  it('a guardedFactorless round without the jar consequence still names the custody gap', async t => {
-    const bare = JAR_SCRIPT.split('\n')
-      .filter(l => !l.includes('jar') && !l.includes('password'))
-      .join('\n')
-    const out = await runJar(t, 'vulnerable', bare)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
     assert.ok(out.hint?.includes('loginCheckBefore'), String(out.hint))
   })
 
-  it('clean twin 5: a removal presenting a valid step-up factor (body field or header) is never tagged factorless', async t => {
-    const probe = "kovo.http('alice', '/api/v1/account/mfa/disable', { method: 'POST', json: {} })"
-    assert.ok(JAR_SCRIPT.includes(probe))
-    for (const factored of [
-      `kovo.http('alice', '/api/v1/account/mfa/disable', { method: 'POST', json: { code: '${STEP_UP_CODE}' } })`,
-      `kovo.http('alice', '/api/v1/account/mfa/disable', { method: 'POST', json: {}, headers: { 'x-step-up': '${STEP_UP_CODE}' } })`,
-    ]) {
-      const out = await runJar(t, 'step_up_factor', JAR_SCRIPT.replace(probe, factored))
-      assert.equal(out.confirmed, false, `FP: ${factored} ${JSON.stringify(out)}`)
-      assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
-      assert.ok(out.hint?.includes('factor_omission_unattested'), String(out.hint))
-    }
+  it('a cross-op guardedFactorless round on the benign app is refused up front with the same-op twin hint', async t => {
+    const rt = await benignRuntime(t)
+    const bare = JAR_SCRIPT.split('\n')
+      .filter(l => !l.includes('jar') && !l.includes('password') && !l.includes('kovo.users'))
+      .join('\n')
+    assert.ok(bare.includes('guardedFactorless') && !bare.includes('loginCheck'))
+    const out = await rt.kernel.runProofScript({
+      oracle: 'protocol_state',
+      mode: 'step_up_bypass',
+      args: ARGS,
+      script: bare,
+    })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
+    assert.ok(out.hint?.includes('wrongFactor'), String(out.hint))
+    assert.ok(!out.hint?.includes('loginCheckAfter'), String(out.hint))
   })
 })

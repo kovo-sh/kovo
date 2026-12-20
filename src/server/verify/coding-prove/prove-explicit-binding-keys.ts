@@ -52,8 +52,8 @@ export const CROSS_SITE_CDP_TAG = 'crossSiteCdp'
  * Host-read single slots no registry mode names: the tenancy caller baseline, the generic readback, the step-up
  * capability pair, `self_role_grant`'s `switchDenied` (principal_a's denied switch into the `superiorControl`
  * tenant on a foreign-scope self bind, `oracles/intra-tenant-rbac/self-role-grant.variant.ts`), the
- * `session_elevation` step-up witness / wrong-factor readback (`prove-protocol-step-up-settlement.ts`), the
- * cross-op factorless guard (`CROSS_OP_GUARD_ROLE`) and the `factor_removal` two-stage `kovo.jar()` consequence slots.
+ * `session_elevation` step-up witness / wrong-factor readback (`prove-protocol-step-up-settlement.ts`) and the
+ * cross-op factorless guard that settlement refuses up front (`CROSS_OP_GUARD_ROLE`).
  */
 const HOST_SINGLE_SLOTS = [
   'attackerBaseline',
@@ -64,10 +64,6 @@ const HOST_SINGLE_SLOTS = [
   'enrollmentWitness',
   'wrongFactorReadback',
   'guardedFactorless',
-  'loginCheckBefore',
-  'blockedReadBefore',
-  'loginCheckAfter',
-  'elevatedReadAfter',
 ] as const
 
 /**
