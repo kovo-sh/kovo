@@ -134,7 +134,9 @@ function settleReplayStops(
     })),
   )
   for (const s of fresh)
-    deps.say(`POST_MERGE_REVIEW_REPLAY_STOPPED id=${s.reviewId} trigger=${deps.trigger} ${replayStopNote(s)}`)
+    deps.say(
+      `POST_MERGE_REVIEW_REPLAY_STOPPED id=${s.reviewId} trigger=${deps.trigger} ${replayStopNote(s)}`,
+    )
   return new Set(due.flatMap(r => (stops.has(r.reviewId) ? [r.reviewId] : [])))
 }
 

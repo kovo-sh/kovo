@@ -27,7 +27,8 @@ const BASE = 'a'.repeat(40)
 const HEAD = 'b'.repeat(40)
 const ID = reviewIdFor(BASE, HEAD)
 const NOW = Date.parse('2026-12-19T12:00:00.000Z')
-const OUTAGE = 'reviewer_outage: every reviewer route is out of quota or unavailable (local: http=503)'
+const OUTAGE =
+  'reviewer_outage: every reviewer route is out of quota or unavailable (local: http=503)'
 
 type Outcome = { errorClass: ReviewErrorClass; reason: string }
 
@@ -61,7 +62,11 @@ function pass(t: TestContext, attempts: readonly Outcome[]) {
         ...{ trigger: 'landing', env: { ...process.env, KOVO_GATE_STATE_DIR: dir }, nowMs: NOW },
         ...{ backstopSec: 60, preflight: () => ({ kind: 'ready' }), spawnChild },
         say: (m: string) => void said.push(m),
-        scopeProbe: { env: {}, run: () => ({ status: 1, stdout: '', stderr: '' }), platform: 'darwin' },
+        scopeProbe: {
+          env: {},
+          run: () => ({ status: 1, stdout: '', stderr: '' }),
+          platform: 'darwin',
+        },
       },
     )
   const rows = (kind: LedgerRecord['kind']) =>
@@ -91,7 +96,10 @@ test('same signature twice: one terminal line + row, no third replay, listed as 
     )
   const list = cli('--list-open')
   assert.equal(list.status, 0, list.stderr)
-  assert.match(list.stdout, new RegExp(`^REPLAY_STOPPED ${ID} auto_replay=stopped needs_owner`, 'm'))
+  assert.match(
+    list.stdout,
+    new RegExp(`^REPLAY_STOPPED ${ID} auto_replay=stopped needs_owner`, 'm'),
+  )
   const gate = cli('--fail-on-open', '--json')
   assert.equal(gate.status, 1, 'a stopped range still blocks --fail-on-open')
   const scan = JSON.parse(gate.stdout) as { replayStopped: Array<{ reviewId: string }> }
@@ -132,6 +140,10 @@ test('an outage window records no attempt, and outage-typed replay errors spend 
   assert.equal(f.spawned.length, 0)
 
   const g = pass(t, [landing, crash, outage, outage])
-  assert.deepEqual(await g.run(), { kind: 'replayed', reviewIds: [ID] }, 'outage errors never repeat a signature')
+  assert.deepEqual(
+    await g.run(),
+    { kind: 'replayed', reviewIds: [ID] },
+    'outage errors never repeat a signature',
+  )
   assert.equal(g.rows('review_replay_stopped').length, 0)
 })

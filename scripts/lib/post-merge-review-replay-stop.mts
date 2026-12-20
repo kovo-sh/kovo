@@ -57,7 +57,8 @@ export function replayStops(records: readonly LedgerRecord[]): Map<string, Repla
   const runs = new Map<string, Run>()
   const runOf = (id: string): Run => {
     let run = runs.get(id)
-    if (!run) runs.set(id, (run = { starts: 0, signatures: [], errorAt: '', ledgeredAt: new Set() }))
+    if (!run)
+      runs.set(id, (run = { starts: 0, signatures: [], errorAt: '', ledgeredAt: new Set() }))
     return run
   }
   for (const r of records) {
