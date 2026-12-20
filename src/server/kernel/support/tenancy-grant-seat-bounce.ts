@@ -246,6 +246,17 @@ export function freshSeat(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
     )
   )
     return false
+  // R3-05 review (P0 3a9f21633e): an all-digit body leaf that is a WHOLE leaf on the prober side (the prober's own numeric
+  // principal id in a share / delegate field) may seat the prober beside the fresh login. An owner-tenant hop is never
+  // prober-like, so `ctx.proberSide` never holds its own leaves; a third tenant IS folded in, so its side drops `g` alone.
+  // A cut side links everything (fail closed).
+  const proberSide = own
+    ? ctx.proberSide
+    : sideOf([...ctx.proof, ...ctx.proberLike.filter(y => y !== g)], ctx.cv, [ctx.prober])
+  if (
+    [...r].some(v => allDigits(v) && (proberSide.leaves.truncated || proberSide.leaves.vals.has(v)))
+  )
+    return false
   const mineOf = proberOwnOf(ctx.probe),
     mine = [ctx.probe, ...ctx.proberLike].filter(
       x => mineOf(x) || normStr(x.actorTenant) === ctx.proberTenant,
