@@ -11,11 +11,11 @@
  *   - `files`: every changed path with its line count at `head` (null: deleted), and `largeFiles` (> LARGE_FILE_LINES).
  *
  * `signoffAuditDigest` / `signoffAuditMarkdown` are pure; `collectSignoffAuditDigest` gathers the facts (one
- * `git diff`, one `git cat-file --batch`, one checker spawn). A failed git read throws (the CLI exits 1).
+ * `git diff`, one `git show` per changed file, one checker spawn; light
+ * imports only: `kovo-dispatch.mjs` loads this module through pending-signoffs.mts, including inside worker threads). A failed git read throws (the CLI exits 1).
  */
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { catFileBlobs } from './kernel-post-review-scan.ts'
 import { gateGitRead } from './gate-git.mts'
 
 /** Both verdict modules a sign-off audit must see untouched (the brief's kernel path and its tracked successor). */
@@ -154,19 +154,15 @@ export function collectSignoffAuditDigest(o: {
   const entries: { status: string; path: string }[] = []
   for (let i = 0; i + 1 < parts.length; i += 2)
     entries.push({ status: parts[i]!, path: parts[i + 1]! })
-  const live = entries.filter(e => e.status !== 'D')
-  const blobs = catFileBlobs(
-    o.repoRoot,
-    live.map(e => `${head}:${e.path}`),
+  const files = entries.map((e): ChangedFile =>
+    e.status === 'D'
+      ? { path: e.path, status: 'deleted', lines: null }
+      : {
+          path: e.path,
+          status: 'changed',
+          lines: countLines(gateGitRead(o.repoRoot, ['show', `${head}:${e.path}`])),
+        },
   )
-  const lines = new Map(live.map((e, k) => [e.path, blobs[k] ?? null]))
-  const files = entries.map((e): ChangedFile => {
-    const text = lines.get(e.path)
-    if (e.status === 'D') return { path: e.path, status: 'deleted', lines: null }
-    if (text === undefined || text === null)
-      throw new Error(`git cat-file: ${head}:${e.path} is not a blob`)
-    return { path: e.path, status: 'changed', lines: countLines(text) }
-  })
   const ossScan: OssScanStatus =
     head === checkout
       ? runOssScan(o.repoRoot, base)
