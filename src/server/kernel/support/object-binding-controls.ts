@@ -34,6 +34,7 @@ import { extractRequestAddressSurface, requestPathSegments } from './object-addr
 import { htmlAttrAddressSlots } from './object-address-planes.ts'
 import {
   clientSentMentionsId,
+  locationReissuesId,
   refAddresses,
   requestRawMentionsId,
   stripOriginAuthority,
@@ -707,9 +708,10 @@ export interface FreshMintCase {
 
 /**
  * OB-W2A prep 8 (legacy `idSeenBefore` + the reissue veto of `extractPrgRedirectId`): the PRG create minted its id. Its
- * own request names the id in no address slot; no other exchange was issued the id in a `Location` its request did not
- * name; and no exchange not surely after the create (the create aside) mentions it under the id's custody scope (every
- * site must agree on one scope, else `any_plane`):
+ * own request provably names the id in no address slot; no other exchange was issued the id in a `Location` its request
+ * did not name in a decoded slot (`locationReissuesId`: a verbatim echo of its own query parameter is no reissue); and
+ * no exchange not surely after the create (the create aside) mentions it under the id's custody scope (every site
+ * must agree on one scope, else `any_plane`):
  *   - `post_child` (the id directly below the request path): a served URI reference or request target addressing it,
  *     the id as a URL path segment in any plane, or the id in a request query / body slot or a JSON response leaf
  *     (markup values, CSS and header noise on earlier pages are not the object);
@@ -759,23 +761,23 @@ export function freshPrgMint(c: FreshMintCase): boolean {
     // A reference whose path carries a character reference is read under every decoding of it.
     const addresses = (r: string) => refAddresses(r, id, d => member(refSegments(x, d)))
     if (refs === null || [req.target, ...refs].some(addresses)) return true
-    const sent = clientSentMentionsId(x, id)
+    const sent = clientSentMentionsId(x, id) !== 'absent'
     const json = text.trim() !== '' && parseWireJsonText(text).kind !== 'invalid_or_truncated'
     return (
       sent ||
       (json && jsonNames(text, id)) ||
       (scope.kind === 'any_plane' &&
-        (requestRawMentionsId(x, id) || responseNamesHandle(c.view, x, id, headers)))
+        (requestRawMentionsId(x, id) !== 'absent' || responseNamesHandle(c.view, x, id, headers)))
     )
   }
+  // OB R8: only a decoded slot naming the id exempts its exchange (an unreadable request never does).
   const reissued = c.ledger.some(x => {
-    if (x.ref === c.mint.ref || requestRawMentionsId(x, id)) return false
+    if (x.ref === c.mint.ref || requestRawMentionsId(x, id) === 'mentioned') return false
     const locations = c.view.wireHeaders(x.ref, 'response', 'location')
-    const named = (l: string) => carriesToken(stripOriginAuthority(l, x), id)
-    return 'kind' in locations || locations.some(l => named(c.view.read(l)))
+    return 'kind' in locations || locations.some(l => locationReissuesId(x, c.view.read(l), id))
   })
   return (
-    !requestRawMentionsId(c.mint, id) &&
+    requestRawMentionsId(c.mint, id) === 'absent' &&
     !reissued &&
     c.ledger.every(x => x.ref === c.mint.ref || surelyBefore(c.view, c.mint, x) || !mentions(x))
   )

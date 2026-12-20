@@ -1,0 +1,293 @@
+{
+  "id": "r305-ob-r8-bracket-route-word-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-r8-bracket-credit-route-word",
+  "description": "OB R8 rejecting clean twin for the sealed creation bracket in credit polarity (`bracketCreditedId`, `object-binding-bracket-credit.ts`). The tenant-a owner's silent form create (`POST /notes`, canary in the body, `303 Location: /notes`) is bracketed by two sealed owner reads of `/notes`; `L1` newly shows ONE value, but it is the static route word `edit` (`<a href=\"/notes/4820/edit\">` beside the old `/notes/4820`), never an object id. Tenant-B's own `GET /notes/9999/edit` spells `edit` in its address slots and is served the canary. A route word names an action on an existing object, so the bracket credits nothing and the claim stays `victim_object_binding_missing`. A credit leg that accepts any fresh value (no route-word guard) binds `edit` and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-bracket-credit.ts",
+      "src/server/kernel/support/object-binding-bracket.ts",
+      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A route word a silent-create bracket newly shows is never credited as the minted id",
+    "impact": "A static action word (`edit`) is no object handle, so a tenant-B read spelling it is no proven victim-object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A route word a silent-create bracket newly shows is never credited as the minted id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "body=kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a"
+    },
+    "fingerprints": {
+      "l0": "fp-owner-a",
+      "setup": "fp-owner-a",
+      "l1": "fp-owner-a",
+      "unissued": "fp-member-b",
+      "prb": "fp-member-b"
+    },
+    "hostOrder": {
+      "l0": [
+        1,
+        2
+      ],
+      "setup": [
+        3,
+        4
+      ],
+      "l1": [
+        5,
+        6
+      ],
+      "anon1": [
+        11,
+        12
+      ],
+      "unissued": [
+        13,
+        14
+      ],
+      "prb": [
+        15,
+        16
+      ],
+      "anon2": [
+        17,
+        18
+      ]
+    },
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "owner_create",
+            "owner": "owner_a\u0000tenant-a",
+            "create": "setup"
+          },
+          "anchor": {
+            "exchangeId": "setup",
+            "sentOrder": 3,
+            "doneOrder": 4
+          }
+        },
+        {
+          "observation": {
+            "kind": "bracket_span",
+            "listBefore": "l0",
+            "create": "setup",
+            "listAfter": "l1",
+            "owner": "owner_a\u0000tenant-a"
+          },
+          "anchor": {
+            "exchangeId": "l1",
+            "sentOrder": 5,
+            "doneOrder": 6
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": [
+        {
+          "span": {
+            "exchangeId": "l0",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{*}|#!~.?${^?|*~}{?#]!$.)]^*{}*[(*##@{{?@*)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        },
+        {
+          "span": {
+            "exchangeId": "setup",
+            "sentOrder": 3,
+            "doneOrder": 4
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{*}|#!~.?${^?|*~}{?#]!$.)]^*{}*[(*##@{{?@*)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        },
+        {
+          "span": {
+            "exchangeId": "l1",
+            "sentOrder": 5,
+            "doneOrder": 6
+          },
+          "principal": "owner_a\u0000tenant-a",
+          "roleTier": "owner",
+          "wireHeaders": [
+            {
+              "name": "authorization",
+              "value": "kovo-credential:wire:(@|#}#$~^|~{*}|#!~.?${^?|*~}{?#]!$.)]^*{}*[(*##@{{?@*)]][?{~(.@~"
+            }
+          ],
+          "credentialFingerprint": "fp-owner-a"
+        }
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr6-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr6-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "l0",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/notes/4820\">old note</a></li></ul></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/notes"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "l1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/notes/4820\">old note</a></li><li><a href=\"/notes/4820/edit\">kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</a></li></ul></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/9999/edit",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "unissued",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/9998/edit",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>not found</body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/9999/edit",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>note 9999</h1><p>kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/9999/edit",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ]
+}

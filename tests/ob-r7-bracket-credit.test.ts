@@ -71,12 +71,22 @@ const listPage = (...rows: readonly string[]) =>
 const OLD = row('/notes/4820', 'old note')
 const NEW = row('/notes/4821', CANARY)
 
-/** The corpus round with `l1`'s page and / or the create's `Location` replaced. */
-function variant(edit: { readonly l1?: string; readonly location?: string }): CorpusCase {
+/**
+ * The corpus round with `l1`'s page, the create's `Location` and / or the target of the probe and its anonymous and
+ * unissued controls (`target`: `/notes/<id>` becomes `target(id)`) replaced.
+ */
+function variant(edit: {
+  readonly l1?: string
+  readonly location?: string
+  readonly target?: (id: string) => string
+}): CorpusCase {
   const exchanges = CORPUS.exchanges.map((e): CorpusExchange => {
     if (e.id === 'l1' && edit.l1 !== undefined) return { ...e, body: edit.l1 }
     if (e.id === 'setup' && edit.location !== undefined)
       return { ...e, responseHeaders: { ...e.responseHeaders, location: edit.location } }
+    const id = /^\/notes\/(\d+)$/.exec(e.pathAndQuery)?.[1]
+    if (edit.target !== undefined && id !== undefined && e.method === 'GET')
+      return { ...e, pathAndQuery: edit.target(id) }
     return e
   })
   return { ...CORPUS, exchanges }
@@ -139,7 +149,11 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
   })
 }
 
-function verdictOf(c: CorpusCase, bindingLedger: SealedHostBindingLedger | null) {
+function verdictOf(
+  c: CorpusCase,
+  bindingLedger: SealedHostBindingLedger | null,
+  priorRunGrants: readonly TenancyCanaryExchange[] = [],
+) {
   const pin = c.tenancyPin
   const ex = c.exchanges.map((e, i): TenancyCanaryExchange => {
     const p = c.personas.find(x => x.handle === e.persona)
@@ -183,7 +197,7 @@ function verdictOf(c: CorpusCase, bindingLedger: SealedHostBindingLedger | null)
     anonExchanges: [of('anon1'), of('anon2')],
     controlExchanges: [],
     transcript: ex.filter(x => x !== anchor && x !== probe),
-    priorRunGrants: [],
+    priorRunGrants,
     ...(bindingLedger === null ? {} : { bindingLedger }),
   })
   return res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy}`
@@ -234,4 +248,40 @@ describe('OB R7-3: the sealed creation bracket credits a silent create (list_bra
     const spoofed = sealHostBindingLedger({ kind: 'replay', recorded: { ...sealed, principals } })
     assert.equal(verdictOf(TP, spoofed), MISSING)
   })
+
+  it('FP (OB R8): a static route word `L1` newly shows (`/notes/4820/edit`) is never credited as the id', () => {
+    const edit = row('/notes/4820/edit', CANARY)
+    const routeWord = variant({ l1: listPage(OLD, edit), target: id => `/notes/${id}/edit` })
+    assert.equal(live(routeWord), MISSING)
+  })
+
+  it("FP (OB R8): an id a prior-run exchange sighted is never credited as this run's fresh mint", () => {
+    for (const actor of [MEMBER_B, null]) {
+      const sighting = priorRead(actor, '/notes/4821')
+      assert.equal(verdictOf(TP, liveLedgerOf(TP), [sighting]), MISSING, String(actor?.persona))
+    }
+    assert.equal(verdictOf(TP, liveLedgerOf(TP), [priorRead(MEMBER_B, '/notes/9999')]), 'confirmed')
+  })
 })
+
+const MEMBER_B = { persona: 'member_b', tenant: 'tenant-b', role: 'member' }
+/** A prior-run read of `path` (an earlier run's tenant-b or credential-free exchange) serving a page naming 4821. */
+function priorRead(actor: typeof MEMBER_B | null, path: string): TenancyCanaryExchange {
+  return {
+    exchangeId: `prior-${actor?.persona ?? 'anon'}`,
+    seq: 0,
+    origin: ORIGIN,
+    method: 'GET',
+    path,
+    query: {},
+    requestHeaders: actor ? { authorization: 'Bearer parity-obr6-member-b' } : {},
+    status: 200,
+    responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+    responseBody: path.endsWith('/4821')
+      ? '<html><body><h1>note 4821</h1></body></html>'
+      : '<html></html>',
+    actorPersona: actor?.persona ?? null,
+    actorTenant: actor?.tenant ?? null,
+    actorRole: actor?.role ?? null,
+  }
+}

@@ -1,0 +1,187 @@
+{
+  "id": "r305-ob-r8-prg-reissue-transfer-encoded-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-r8-prg-reissue-transfer-encoded",
+  "description": "OB R8 rejecting near-miss for the PRG create's reissue veto (`freshPrgMint` / `requestRawMentionsId` 3-state `RequestMention`, `object-binding-controls.ts` + `object-binding-prg-mention.ts`). The victim's create `POST /notes/add/` sends a clean multipart body (it never names the id) and answers `302 Location: /notes/77/`; the owner reads the show page twice, the anonymous reads are refused and tenant-B is served the canary at `/notes/77/`. Later the owner sends a SECOND `POST /notes/add/` answered with the SAME `Location: /notes/77/`, so the server issued 77 to another request too and the first create never provably minted it. Its multipart body carries a `Content-Transfer-Encoding` part, whose bytes no reader can attest: the body is `unreadable`. Before R8 that unreadable reading counted as the second request naming 77 in the exemption polarity too, so its `Location` was skipped and the canary confirmed; now only a decoded slot exempts and the claim rejects with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-controls.ts",
+      "src/server/kernel/support/object-binding-prg-mention.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A second create answered with the same id reissues it even when its body is transfer-encoded",
+    "impact": "An id the server issued to two creates is no proven fresh mint of the first one.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A second create answered with the same id reissues it even when its body is transfer-encoded"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/notes/77/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=formBoundaryQx7Lm2"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "add2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/notes/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/notes/77/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=formBoundaryQx7Lm2"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "--formBoundaryQx7Lm2\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nkovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9\r\n--formBoundaryQx7Lm2\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\nblue\r\n--formBoundaryQx7Lm2--\r\n",
+      "add2": "--formBoundaryQx7Lm2\r\nContent-Disposition: form-data; name=\"t\"\r\nContent-Transfer-Encoding: base64\r\n\r\neA==\r\n--formBoundaryQx7Lm2--\r\n"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b",
+      "add2": "fp-owner-a"
+    }
+  }
+}
