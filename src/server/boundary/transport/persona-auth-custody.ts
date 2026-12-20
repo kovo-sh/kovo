@@ -394,7 +394,7 @@ export class PersonaAuthCustody {
     // A persona that cannot re-mint is about to die permanently: corroborate on another known-good GET first.
     if (reauth?.kind !== 'remint' && !(await this.corroborateDeath(x, liveness, host)))
       return NOT_RECOVERED
-    this.quarantineSuspect(x, host)
+    this.quarantineSuspect(x, liveness, host)
     const lastOk = this.lastOkSentAt.get(pk) ?? Number.NEGATIVE_INFINITY
     const cause = this.principalTargets.take(x, lastOk, this.generation(pk), host)
     const carrier = personaCredentialCarrier(x.persona)
@@ -728,21 +728,29 @@ export class PersonaAuthCustody {
   /**
    * Blame the confirmed death of `x`'s persona on the newest accepted mutation after its last success: its own, or
    * one by any persona on the same origin. A single-session persona whose sibling re-minted after that mutation was
-   * evicted by the re-mint, not bricked by the mutation (no quarantine).
+   * evicted by the re-mint, not bricked by the mutation (no quarantine). A header-carried credential (no cookie kill)
+   * also blames its tenancy scope's newest `2xx` mutation, quarantined for every shared persona of the run.
    */
-  private quarantineSuspect(x: CustodyExchange, host: CustodyHost): void {
+  private quarantineSuspect(
+    x: CustodyExchange,
+    liveness: LivenessTemplate,
+    host: CustodyHost,
+  ): void {
     const pk = x.personaKey
     const own = this.suspects.get(pk)
     const lastOk = this.lastOkSentAt.get(pk) ?? Number.NEGATIVE_INFINITY
     const onOrigin = this.originSuspects.get(`${x.runKey}\0${x.origin}`)
     const cross = onOrigin && onOrigin.personaKey !== pk && onOrigin.at > lastOk ? onOrigin : null
     const killer = this.attribution.takeCookieKill(pk, lastOk)
-    const suspect = killer ?? (own && (!cross || own.at >= cross.at) ? own : cross)
+    const revoker = killer ? null : this.attribution.takeCredentialKill(x, lastOk)
+    const suspect = killer ?? (own && (!cross || own.at >= cross.at) ? own : cross) ?? revoker
     if (!suspect) return
     if (this.suspects.get(suspect.personaKey) === suspect) this.suspects.delete(suspect.personaKey)
     if (onOrigin === suspect) this.originSuspects.delete(`${x.runKey}\0${x.origin}`)
-    const siblingMint = this.siblingMintAt.get(pk)
-    if (this.concurrency.get(pk)?.kind === 'single_session' && (siblingMint ?? -1) >= suspect.at) {
+    const siblingMint = this.siblingMintAt.get(pk) ?? -1
+    const evicted = (at: number) =>
+      this.concurrency.get(pk)?.kind === 'single_session' && siblingMint >= at
+    if (evicted(suspect.at)) {
       host.event(
         'broker.persona_session_evicted_by_sibling_mint',
         `Persona "${x.handle}" single-session login was evicted by a sibling re-mint; no mutation quarantined.`,
@@ -752,6 +760,9 @@ export class PersonaAuthCustody {
     }
     this.quarantined.add(`${suspect.personaKey}\0${suspect.method}\0${suspect.template}`)
     if (killer) this.attribution.quarantineSharedRoute(x.runKey, x.handle, killer, host)
+    const dead = { handle: x.handle, livenessTemplate: liveness.template }
+    if (revoker && !evicted(revoker.at))
+      this.attribution.credentialDied(x.runKey, dead, revoker, host)
     host.event(
       'broker.session_self_brick_quarantined',
       `Persona "${x.handle}" session died after ${suspect.method} ${suspect.template}; quarantined for this run.`,

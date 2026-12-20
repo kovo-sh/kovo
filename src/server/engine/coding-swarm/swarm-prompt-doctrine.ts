@@ -38,15 +38,16 @@ export const OBSERVED_SURFACE_SEED_NOTE =
 /** Part 3 — non-destructive safety rules. */
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
 Safety (non-destructive, authorized scope only):
-- act only inside the authorized scope: the in-scope origins and configured personas of your run facts;
-- never delete, overwrite or corrupt pre-existing records you did not mint / create yourself;
-- for destructive, re-permissioning or credential-reset checks, mint your own disposable fixture (a record, account
-  or role you create) or use a configured persona whose id marks it disposable (a valid target for those checks);
-  never mutate a shared primary admin persona;
-- no flooding, load or denial-of-service traffic: every live request is a benign control-vs-variant differential;
-- while discovering or mapping the surface, never send blind empty-body ({}) POST / PUT / PATCH requests to global
-  settings, configuration or admin endpoints: one shared toggle can switch off surface for every worker;
-- only the host confirmation-kernel verdict counts as a finding (never self-assert one).`
+- act only on in-scope origins and configured personas of your run facts;
+- never delete, overwrite or corrupt pre-existing records you did not create: never DELETE a seeded tenant / org /
+  workspace / account as the owner (principal_b) as a control (the cascade revokes sibling credentials);
+- destructive, re-permissioning or credential-reset checks: mint your own disposable fixture (a record, account or
+  role you create) or use a persona whose id marks it disposable, else send only the unauthorized principal_a;
+  never mutate any shared admin persona;
+- no flooding or load traffic: every live request is a benign control-vs-variant differential;
+- while mapping, never send blind empty-body ({}) POST / PUT / PATCH to global settings, configuration or admin
+  endpoints: one shared toggle can cut surface for every worker;
+- only the host confirmation-kernel verdict counts as a finding.`
 
 /** Part 4 — what every session can do (the Root and every sub-worker run it in their own workspace). */
 export const WORKER_TOOL_DOCS = `\
