@@ -9,7 +9,11 @@
       "src/server/kernel/support/object-binding-selector-custody.ts",
       "src/server/kernel/support/object-binding-id-plane.ts",
       "src/server/kernel/support/tenancy-prg-node-binding.ts",
-      "src/server/kernel/support/tenancy-sealed-run.ts"
+      "src/server/kernel/support/tenancy-sealed-run.ts",
+      "src/server/kernel/support/tenancy-form-write-leg.ts",
+      "src/server/kernel/support/planted-row-read-binding.ts",
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "src/server/kernel/support/object-binding-path-swap.ts"
     ],
     "classes": [
       "bola",
