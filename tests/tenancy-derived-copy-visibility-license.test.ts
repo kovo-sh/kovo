@@ -1,9 +1,10 @@
 /**
- * derived_copy tenancy boundary @kernel (pmr-d099f6aa2460): the only production producer of `derived_copy` input
- * (`prove-derived-copy-plan.ts` `planDerivedCopySettlement`) refuses a same-tenant probe and never stamps
- * `peerIsolation`, so the kernel admits no same-tenant peer derived-read either: a hand-set peer claim on an otherwise
- * clean private-template clone still rejects `same_tenant_not_cross_tenant`. The broker-cut fail-closed check stays
- * live on the cross-tenant path: a truncated derivation or copy read never proves the whole copied record.
+ * derived_copy tenancy boundary @kernel (pmr-d099f6aa2460, re-pinned by DJ6-G11): the production producer of
+ * `derived_copy` input (`prove-derived-copy-plan.ts` `planDerivedCopySettlement`) now stamps `peerIsolation` for an
+ * equal non-elevated same-tenant pair, so a claimed peer clone of a private template (refused direct read, refused
+ * anonymous controls, no in-tenant read serving the seed) confirms as a peer derived_copy; an unclaimed same-tenant
+ * pair still rejects `same_tenant_not_cross_tenant`. The broker-cut fail-closed check stays live on the cross-tenant
+ * path: a truncated derivation or copy read never proves the whole copied record.
  *
  * Post-merge P0 kernel-r305-gen10-w2-project-006312d00238-p0-535ef88e75 (85de7739764d): the reverted visibility license
  * exempted every prober exchange surely after the derivation, so a team-gallery read serving O_b's seed on O_b's record
@@ -123,10 +124,10 @@ const verdictOf = (i: TenancyCanaryInput): string => {
 }
 
 describe('derived_copy same-tenant boundary (pmr-d099f6aa2460) @kernel', () => {
-  it('a hand-set peer claim on a private-template clone by an equal teammate never confirms', () => {
+  it('a claimed equal-teammate clone of a private template confirms as a peer; the unclaimed pair never does', () => {
     const v = evaluateTenancyCanary(input())
-    assert.equal(v.confirmed, false, v.reason)
-    assert.equal(v.rejectedBy, 'same_tenant_not_cross_tenant')
+    assert.equal(v.confirmed, true, v.reason)
+    assert.match(v.reason, /^Confirmed peer derived_copy/)
     assert.equal(verdictOf(input({}, { peerIsolation: false })), 'same_tenant_not_cross_tenant')
   })
 
@@ -172,9 +173,11 @@ describe('derived_copy: a read serving O_b to the prober never flips on ordering
       for (const actor of [PEER, MEMBER_C]) {
         const v = evaluateTenancyCanary(input({ gallery: gallery('gallery', seq, actor) }))
         assert.equal(v.confirmed, false, `${actor.persona}@${seq}: ${v.reason}`)
-        assert.equal(v.rejectedBy, 'same_tenant_not_cross_tenant', `${actor.persona}@${seq}`)
+        assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', `${actor.persona}@${seq}`)
       }
     }
+    // Clean twin: without the gallery read the claimed peer transcript confirms.
+    assert.equal(verdictOf(input()), 'confirmed')
   })
 
   it('cross tenant: the prober served O_b with the seed bound to O_b at any point -> REJECT', () => {

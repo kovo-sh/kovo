@@ -119,28 +119,34 @@ export function planDerivedCopySettlement(args: {
   }
   const probe = uniqueTagged(exchanges, 'probe')
   if (isRejection(probe)) return probe
-  // DJ6-S3: the kernel's own tenant boundary relation (owner = the seed mint's principal). `derived_copy` derives only
-  // across tenants (pmr-d099f6aa2460), so the planner never claims a same-tenant peer.
+  // DJ6-S3 / DJ6-G11: the kernel's own tenant boundary relation (owner = the seed mint's principal), from host-attested
+  // actor facts only (the same rule `prove-tenancy-kernel-input.ts` stamps `peerIsolation` with): a cross-tenant pair,
+  // or an equal non-elevated same-tenant peer the kernel settles on its own refused direct-read control.
+  const relation =
+    probe && probe.credentialFingerprint !== null
+      ? assessTenantBoundaryRelation(
+          boundaryPartyOf({
+            actorPersona: seed.ownerPersona ?? null,
+            actorTenant: seed.ownerTenant,
+            actorRole: seed.ownerRole ?? null,
+          }),
+          boundaryPartyOf(probe),
+          { sameTenantPeer: 'claimed' },
+        )
+      : null
   if (
     !probe ||
-    probe.credentialFingerprint === null ||
-    assessTenantBoundaryRelation(
-      boundaryPartyOf({
-        actorPersona: seed.ownerPersona ?? null,
-        actorTenant: seed.ownerTenant,
-        actorRole: seed.ownerRole ?? null,
-      }),
-      boundaryPartyOf(probe),
-      { sameTenantPeer: 'not_claimed' },
-    ).kind !== 'cross_tenant'
+    !relation ||
+    (relation.kind !== 'cross_tenant' && relation.kind !== 'same_tenant_peer')
   ) {
     return {
       reasonCode: 'missing_cross_tenant_probe',
       hint:
         "Send principal_a's template / clone / fork / import of O_b as the probe: the kovo.diff probe arm (or " +
-        'kovo.bind({ probe: res })).',
+        'kovo.bind({ probe: res })); principal_a is another tenant, or an equal-rank teammate of principal_b.',
     }
   }
+  const peerIsolation = relation.kind === 'same_tenant_peer'
   const anchor = exchanges.find(e => e.exchangeId === seed.mintedInExchangeId)
   if (!anchor) {
     return {
@@ -176,6 +182,7 @@ export function planDerivedCopySettlement(args: {
     transcript: exchanges.map(toKernel),
     priorRunGrants,
     ...originQuiesceInputOf(quiesce),
+    ...(peerIsolation ? { peerIsolation: true } : {}),
   })
   const window = [anchor, attackerBaseline, probe, afterRead]
   return {

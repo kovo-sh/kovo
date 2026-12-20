@@ -742,9 +742,26 @@ describe('derived_copy settlement plan (role tags -> kernel input)', () => {
   it('unbound hops fail closed before the kernel', () => {
     const code = (p: ReturnType<typeof planned>) => ('probe' in p ? 'plan' : p.reasonCode)
     assert.equal(code(planned({ after: null })), 'missing_derived_readback')
+    // DJ6-G11: an asymmetric same-tenant pair is no peer (and no cross-tenant probe); an equal-rank teammate plans as
+    // a claimed peer the kernel settles on its own refused direct-read control.
     assert.equal(
-      code(planned({ probe: { ...derivedSlots().probe!, actorTenant: OWNER.tenant } })),
+      code(
+        planned({
+          probe: { ...derivedSlots().probe!, actorTenant: OWNER.tenant, actorRole: 'admin' },
+        }),
+      ),
       'missing_cross_tenant_probe',
+    )
+    const peer = planned({ probe: { ...derivedSlots().probe!, actorTenant: OWNER.tenant } })
+    assert.ok('probe' in peer, JSON.stringify(peer))
+    assert.equal(peer.kernelInput([], SINGLE_WORKER).peerIsolation, true)
+    assert.ok('probe' in planned())
+    assert.equal(
+      (planned() as Extract<ReturnType<typeof planned>, { probe: unknown }>).kernelInput(
+        [],
+        SINGLE_WORKER,
+      ).peerIsolation,
+      undefined,
     )
     const exchanges = [recorded(derivedSlots().setup!)]
     const none = planDerivedCopySettlement({

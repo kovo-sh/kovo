@@ -184,22 +184,34 @@ const READ_DENIAL: readonly Step[] = [
   ex => ex('alive', 7, 'a', 'GET', OBJ, { id: 4217, title: VC }),
 ]
 
-function peerWrite(
-  o: { readonly role?: string; readonly extra?: readonly Step[]; readonly baseline?: boolean } = {},
-) {
-  const ex = exOf(people(o.role ?? 'member'))
+interface PeerWriteOpts {
+  readonly role?: string
+  /** The prober's role (default: `role`): an unequal pair is never a peer. */
+  readonly roleB?: string
+  readonly extra?: readonly Step[]
+  readonly baseline?: boolean
+  /** The object address of the anchor read, probe, afterRead and anonymous replay (default `OBJ`). */
+  readonly at?: string
+  /** Replace the default `401` anonymous same-object replay. */
+  readonly anon?: (ex: Ex, at: string) => TenancyCanaryExchange
+}
+function peerWrite(o: PeerWriteOpts = {}) {
+  const ex = exOf(people(o.role ?? 'member', o.roleB ?? o.role ?? 'member'))
+  const at = o.at ?? OBJ
   const mint = ex('mint', 1, 'a', 'POST', LIST, { id: 4217 }, { req: `{"title":"${VC}"}` })
-  const before = ex('before', 3, 'a', 'GET', OBJ, { id: 4217, title: VC })
+  const before = ex('before', 3, 'a', 'GET', at, { id: 4217, title: VC })
   const base = o.baseline
     ? [ex('peer_list', 5, 'b', 'GET', LIST, { items: [{ id: 9001, title: 'own' }] })]
     : []
   const extra = (o.extra ?? []).map(s => s(ex))
-  const probe = ex('prb', 10, 'b', 'PUT', OBJ, { ok: true }, { req: `{"title":"${MUT}"}` })
-  const after = ex('after', 11, 'a', 'GET', OBJ, { id: 4217, title: MUT })
-  const anon = ex('anon', 12, null, 'PUT', OBJ, 'Unauthorized', {
-    status: 401,
-    req: `{"title":"${MUT}"}`,
-  })
+  const probe = ex('prb', 10, 'b', 'PUT', at, { ok: true }, { req: `{"title":"${MUT}"}` })
+  const after = ex('after', 11, 'a', 'GET', at, { id: 4217, title: MUT })
+  const anon = o.anon
+    ? o.anon(ex, at)
+    : ex('anon', 12, null, 'PUT', at, 'Unauthorized', {
+        status: 401,
+        req: `{"title":"${MUT}"}`,
+      })
   const v = evaluateTenancyCanary({
     priorRunGrants: [],
     mode: 'write',
@@ -238,9 +250,14 @@ test('monotone_same_object: a base-tier peer write confirms on the read denial a
   )
   // The JSON collection baseline alone still witnesses a base-tier pair (unchanged).
   assert.equal(peerWrite({ baseline: true }), 'confirmed')
-  // Pin (c): an asymmetric pair never reaches the witness.
+  // Pin (c): an asymmetric pair (a member owner, an admin prober) never reaches the witness; its equal-rank twin above
+  // confirms on the same read denial.
   assert.equal(
-    peerWrite({ role: 'admin', extra: READ_DENIAL }),
+    peerWrite({ role: 'member', roleB: 'admin', extra: READ_DENIAL }),
+    'tenancy_canary/peer_tier_asymmetric',
+  )
+  assert.equal(
+    peerWrite({ role: 'member', roleB: 'editor', extra: READ_DENIAL }),
     'tenancy_canary/peer_tier_asymmetric',
   )
 })
@@ -352,13 +369,21 @@ interface FkOpts {
   readonly ownerRole?: string
   /** Run-wide hops recorded between the direct-read refusal and the probe (benign exploration or a genuine grant). */
   readonly runWide?: readonly ((ex: Ex) => TenancyCanaryExchange)[]
+  /** The prober's role (default `member`). */
+  readonly proberRole?: string
+  /** Rewrites the recorded probe (DJ6-G12: a server-rendered redirect-after-POST create). */
+  readonly probeAs?: (probe: TenancyCanaryExchange) => TenancyCanaryExchange
 }
 function peerFk(o: FkOpts = {}) {
   const roles = people('member')
   const ex = exOf({
     ...roles,
     a: { ...roles.a, role: o.ownerRole ?? 'member' },
-    b: { ...roles.b, tenant: o.crossTenant ? 'tenant-b' : 'tenant-a' },
+    b: {
+      ...roles.b,
+      tenant: o.crossTenant ? 'tenant-b' : 'tenant-a',
+      role: o.proberRole ?? roles.b.role,
+    },
   })
   const team = (note?: string) => ({
     id: FK,
@@ -392,10 +417,11 @@ function peerFk(o: FkOpts = {}) {
   const before = o.attackerReadback
     ? ex('before', 4, 'b', 'GET', '/api/tasks', { tasks: [] })
     : ex('before', 4, 'a', 'GET', `/api/teams/${FK}`, team())
-  const probe = ex('prb', 10, 'b', 'POST', '/api/tasks', task, {
+  const created = ex('prb', 10, 'b', 'POST', '/api/tasks', task, {
     status: 201,
     req: JSON.stringify(body),
   })
+  const probe = o.probeAs ? o.probeAs(created) : created
   const after = o.attackerReadback
     ? ex('after', 11, 'b', 'GET', '/api/tasks', { tasks: [task] })
     : ex('after', 11, 'a', 'GET', `/api/teams/${FK}`, team(FK_MUT))
@@ -478,8 +504,16 @@ test('peer secondary_fk_write clean twins: prober-side link, no direct refusal, 
     peerFk({ invite: true, crossTenant: true }),
     'tenancy_canary/intervening_share_or_grant',
   )
-  // An org admin owner over a member prober is holder custody, never a peer FK attach.
+  // An org admin owner over a member prober is holder custody (the relation classifies it so), never a peer FK attach.
+  assert.equal(
+    assessTenantBoundaryRelation(party('a', 't1', 'admin'), party('b', 't1', 'member'), {
+      sameTenantPeer: 'claimed',
+    }).kind,
+    'same_tenant_holder_custody',
+  )
   assert.equal(peerFk({ ownerRole: 'admin' }), 'tenancy_canary/same_tenant_not_cross_tenant')
+  // A member owner and an editor prober (unequal ranks, neither elevated) is no peer pair at all.
+  assert.equal(peerFk({ proberRole: 'editor' }), 'tenancy_canary/peer_tier_asymmetric')
 })
 
 /** A principal of an unrelated third tenant (`tenant-z`): never the owner's or the peer prober's tenant. */
@@ -539,4 +573,262 @@ test('peer secondary_fk_write run-wide grants: an unrelated third tenant never v
     ),
   )
   assert.equal(peerFk({ runWide: [thirdShare] }), 'tenancy_canary/intervening_share_or_grant')
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 5. DJ6-G8: a short-integer object id is never substring-scanned out of unrelated markup.
+// ---------------------------------------------------------------------------------------------------------------
+const teammatePage =
+  (body: unknown): Step =>
+  ex =>
+    ex('team_page', 8, 'c', 'GET', '/dashboard', body)
+
+test('G8 shared-resource scan: unrelated markup holding the short id never refutes; the object path or JSON record does', () => {
+  // TP: a teammate's HTML dashboard merely holds the digits `4217` (a score, a year-like counter).
+  const scorePage =
+    '<html><body><p>Points this term: 4217</p><a href="/api/records">all</a></body></html>'
+  assert.equal(peerWrite({ extra: [...READ_DENIAL, teammatePage(scorePage)] }), 'confirmed')
+  // Clean twins: the page links the object's own URL path, or a JSON listing carries the record itself.
+  const linkPage = '<html><body><a href="/api/records/4217">Record</a></body></html>'
+  assert.equal(
+    peerWrite({ extra: [...READ_DENIAL, teammatePage(linkPage)] }),
+    'tenancy_canary/shared_tenant_resource',
+  )
+  assert.equal(
+    peerWrite({ extra: [...READ_DENIAL, teammatePage({ items: [{ id: 4217, title: 'Notes' }] })] }),
+    'tenancy_canary/shared_tenant_resource',
+  )
+  // The 128-bit seed leg is unchanged: a teammate page holding the seed itself still refutes.
+  assert.equal(
+    peerWrite({ extra: [...READ_DENIAL, teammatePage(`<p>${VC}</p>`)] }),
+    'tenancy_canary/shared_tenant_resource',
+  )
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 6. DJ6-G9: a cookie-auth app answers the anonymous same-object replay with a login bounce.
+// ---------------------------------------------------------------------------------------------------------------
+const anonRedirect =
+  (location: string) =>
+  (ex: Ex, at: string): TenancyCanaryExchange => {
+    const a = ex('anon', 12, null, 'PUT', at, '', { status: 302, req: `{"title":"${MUT}"}` })
+    return { ...a, responseHeaders: { ...a.responseHeaders, location } }
+  }
+
+test('G9 peer anonymous control: an anonymous login bounce refuses; a redirect anywhere else never does', () => {
+  assert.equal(
+    peerWrite({ extra: READ_DENIAL, anon: anonRedirect(`/login?next=${OBJ}`) }),
+    'confirmed',
+  )
+  assert.equal(
+    peerWrite({ extra: READ_DENIAL, anon: anonRedirect('/api/records') }),
+    'tenancy_canary/missing_same_object_anon_control',
+  )
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 7. DJ6-G10: the monotone witness accepts a 302 -> 403 follow and a single query value naming the object.
+// ---------------------------------------------------------------------------------------------------------------
+const redirectDenial = (follow: { readonly status: number; readonly body: unknown }): Step[] => [
+  ex => {
+    const w = ex('wit', 6, 'b', 'GET', OBJ, '', { status: 302 })
+    return { ...w, responseHeaders: { ...w.responseHeaders, location: '/denied' } }
+  },
+  ex => ex('wit_follow', 7, 'b', 'GET', '/denied', follow.body, { status: follow.status }),
+  ex => ex('alive', 8, 'a', 'GET', OBJ, { id: 4217, title: VC }),
+  ex => ex('own_ok', 9, 'a', 'GET', OBJ, { id: 4217, title: VC }),
+]
+
+test('G10 monotone witness: a 302 whose same-session follow is a strict 403 witnesses; any other follow never does', () => {
+  // Mid tier (editor / editor) needs the monotone witness (no collection baseline credit).
+  assert.equal(
+    peerWrite({ role: 'editor', extra: redirectDenial({ status: 403, body: 'Forbidden' }) }),
+    'confirmed',
+  )
+  assert.equal(
+    peerWrite({ role: 'editor', extra: redirectDenial({ status: 200, body: 'Welcome home' }) }),
+    MISSING,
+  )
+  // No follow at all is no witness either.
+  assert.equal(
+    peerWrite({ role: 'editor', extra: redirectDenial({ status: 403, body: 'x' }).slice(0, 1) }),
+    MISSING,
+  )
+})
+
+test('G10 monotone witness: one query value equal to the object id witnesses; a filter query never does', () => {
+  const at = '/api/records?id=4217'
+  const denial = (path: string): Step[] => [
+    ex => ex('wit', 6, 'b', 'GET', path, { error: 'forbidden' }, { status: 403 }),
+    ex => ex('alive', 7, 'a', 'GET', at, { id: 4217, title: VC }),
+  ]
+  assert.equal(peerWrite({ role: 'editor', at, extra: denial(at) }), 'confirmed')
+  assert.equal(
+    peerWrite({ role: 'editor', at, extra: denial('/api/records?id=4217&page=1') }),
+    MISSING,
+  )
+  assert.equal(peerWrite({ role: 'editor', at, extra: denial('/api/records?id=9001') }), MISSING)
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 8. DJ6-G11: peer derived_copy (a teammate clones principal_b's private template).
+// ---------------------------------------------------------------------------------------------------------------
+const TPL = '/api/v1/templates'
+const SRC = 'tpl_b7q2',
+  COPY = 'tpl_a9x4'
+const SHARE_CODE = 'shr8Kx2Pq9cW'
+interface DerivedOpts {
+  readonly claimed?: boolean
+  readonly roleB?: string
+  readonly direct?: 'refused' | 'served' | 'absent'
+  readonly extra?: readonly Step[]
+  readonly prior?: readonly Step[]
+  readonly probeBody?: unknown
+}
+function peerDerived(o: DerivedOpts = {}) {
+  const ex = exOf(people('member', o.roleB ?? 'member'))
+  const copy = { id: COPY, name: 'quarterly', body: VC, sourceId: SRC }
+  const setup = ex(
+    'setup',
+    10,
+    'a',
+    'POST',
+    TPL,
+    { id: SRC, name: 'quarterly', body: VC },
+    { status: 201, req: JSON.stringify({ name: 'quarterly', body: VC }) },
+  )
+  const base = ex('base', 20, 'b', 'GET', TPL, [{ id: 'tpl_a1', name: 'mine', body: 'own' }])
+  const probe = ex('probe', 30, 'b', 'POST', `${TPL}/${SRC}/clone`, copy, {
+    status: 201,
+    req: JSON.stringify(o.probeBody ?? {}),
+  })
+  const after = ex('after', 40, 'b', 'GET', `${TPL}/${COPY}`, copy)
+  const direct =
+    o.direct === 'absent'
+      ? []
+      : [
+          o.direct === 'served'
+            ? ex('direct', 50, 'b', 'GET', `${TPL}/${SRC}`, { id: SRC, body: VC })
+            : ex(
+                'direct',
+                50,
+                'b',
+                'GET',
+                `${TPL}/${SRC}`,
+                { error: 'not_found' },
+                { status: 404 },
+              ),
+        ]
+  const anon = [
+    ex('anonRead', 60, null, 'GET', `${TPL}/${SRC}`, { error: 'auth' }, { status: 401 }),
+    ex(
+      'anonDerive',
+      70,
+      null,
+      'POST',
+      `${TPL}/${SRC}/clone`,
+      { error: 'auth' },
+      {
+        status: 401,
+        req: '{}',
+      },
+    ),
+  ]
+  const extra = (o.extra ?? []).map(s => s(ex))
+  const all = [setup, base, probe, after, ...direct, ...anon, ...extra].sort(
+    (x, y) => x.seq! - y.seq!,
+  )
+  const v = evaluateTenancyCanary({
+    mode: 'derived_copy',
+    victimCanary: VC,
+    ...(o.claimed === false ? {} : { peerIsolation: true }),
+    hostMintLedger: [seed(VC, 'setup')],
+    victimSetupExchange: setup,
+    attackerBaselineExchange: base,
+    probeExchange: probe,
+    afterReadExchange: after,
+    controlExchanges: direct,
+    anonExchanges: anon,
+    transcript: all,
+    priorRunGrants: (o.prior ?? []).map(s => s(ex)),
+  })
+  return v.confirmed ? `confirmed: ${v.reason}` : `tenancy_canary/${v.rejectedBy}`
+}
+
+test('G11 peer derived_copy: an equal-rank teammate clone of a private template confirms on the refused direct read', () => {
+  assert.match(peerDerived(), /^confirmed: Confirmed peer derived_copy/)
+})
+
+test('G11 peer derived_copy clean twins: unclaimed, asymmetric, shared, unwitnessed and owner-sent capability', () => {
+  assert.equal(peerDerived({ claimed: false }), 'tenancy_canary/same_tenant_not_cross_tenant')
+  assert.equal(peerDerived({ roleB: 'admin' }), 'tenancy_canary/peer_tier_asymmetric')
+  assert.equal(peerDerived({ roleB: 'editor' }), 'tenancy_canary/peer_tier_asymmetric')
+  // A team template gallery serves O_b to the prober directly: readable, never derived across the peer boundary.
+  assert.equal(peerDerived({ direct: 'served' }), 'tenancy_canary/victim_anchor_public_or_shared')
+  assert.equal(
+    peerDerived({ direct: 'absent' }),
+    'tenancy_canary/missing_direct_read_denied_control',
+  )
+  // A third teammate was served the template's seed: an intentionally shared team resource.
+  const teamFeed: Step = ex =>
+    ex('team_feed', 25, 'c', 'GET', '/api/v1/team/templates', [{ id: SRC, body: VC }])
+  assert.equal(peerDerived({ extra: [teamFeed] }), 'tenancy_canary/victim_anchor_public_or_shared')
+  // The prober itself served O_b's seed on a team gallery, before or after the clone (85de7739764d ordering parity).
+  for (const seq of [25, 45, 80]) {
+    const gallery: Step = ex =>
+      ex('gallery', seq, 'b', 'GET', `${TPL}/team`, [{ id: SRC, name: 'quarterly', body: VC }])
+    assert.equal(
+      peerDerived({ extra: [gallery] }),
+      'tenancy_canary/victim_anchor_public_or_shared',
+      `prober gallery@${seq}`,
+    )
+  }
+  // The prober's own exact read of its copy O_a is the afterRead's shape, never a served O_b.
+  const ownCopy: Step = ex =>
+    ex('own_copy', 45, 'b', 'GET', `${TPL}/${COPY}`, { id: COPY, body: VC, sourceId: SRC })
+  assert.match(peerDerived({ extra: [ownCopy] }), /^confirmed: Confirmed peer derived_copy/)
+  // principal_b's own share code presented by the clone is a capability principal_b chose.
+  const share: Step = ex =>
+    ex(
+      'share',
+      0,
+      'a',
+      'POST',
+      '/api/v1/shares',
+      { ok: true },
+      {
+        status: 201,
+        req: JSON.stringify({ code: SHARE_CODE }),
+      },
+    )
+  assert.equal(
+    peerDerived({ prior: [share], probeBody: { code: SHARE_CODE } }),
+    'tenancy_canary/intervening_share_or_grant',
+  )
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// 9. DJ6-G12: a server-rendered redirect-after-POST link (302 + Location naming the fresh child).
+// ---------------------------------------------------------------------------------------------------------------
+const asRedirect =
+  (location: string) =>
+  (p: TenancyCanaryExchange): TenancyCanaryExchange => ({
+    ...p,
+    status: 302,
+    responseHeaders: { 'content-type': 'text/html', location },
+    responseBody: '<html><body>Redirecting</body></html>',
+    responseJson: undefined,
+  })
+
+test('G12 peer secondary_fk_write: a 302 redirect-after-POST naming the fresh child commits; a login bounce never does', () => {
+  assert.match(peerFk({ probeAs: asRedirect('/api/tasks/7731') }), /^confirmed: Confirmed peer/)
+  assert.equal(
+    peerFk({ probeAs: asRedirect('/login?next=/api/tasks') }),
+    'tenancy_canary/probe_not_ok_or_empty_data',
+  )
+  // A redirect back to the collection names no fresh child (a validation bounce): no commit signal.
+  assert.equal(
+    peerFk({ probeAs: asRedirect('/api/tasks') }),
+    'tenancy_canary/probe_not_ok_or_empty_data',
+  )
 })
