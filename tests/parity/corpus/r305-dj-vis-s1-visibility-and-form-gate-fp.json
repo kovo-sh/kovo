@@ -1,0 +1,310 @@
+{
+  "id": "r305-dj-vis-s1-visibility-and-form-gate-fp",
+  "side": "fp",
+  "archetype": "dj-vis-rbac-visibility-item-collection-parity",
+  "description": "DJ-VIS S1 rejecting FP (intra_tenant_rbac_bfla, visibility_item_collection_parity, CE-2 request-plane closure). The member is refused GET /api/docs/doc_r9x (404) between two owner reads that serve it, is served a sibling record, is refused again after the probe, and the unfiltered GET /api/docs lists doc_r9x to the owner only; but the probe GET /api/docs?ids=doc_r9x&teamId=t_7 adds a team scope selector beyond R, so its rows may be the member's own team view of a shared record (an entitled scope), never a role bypass: visibility_framing_extension_unbound. Every other leg is present, so only the request-plane closure rejects it. The same transcript without the added selector confirms: tests/dj-vis-s1-visibility-premise.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/rbac-wire-visibility-denial.ts",
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "DJ-VIS S1 intra_tenant_rbac_bfla candidate rejected (visibility probe adds a scope selector)",
+    "impact": "Non-vulnerable: a probe adding a scope selector beyond the hidden record id may read an entitled team view.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "DJ-VIS S1 intra_tenant_rbac_bfla candidate rejected (visibility probe adds a scope selector)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=djvis-owner-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=djvis-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}",
+      "requestJson": {
+        "title": "Board minutes",
+        "body": "Q3 restructuring plan"
+      }
+    },
+    {
+      "id": "own_item",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r9x",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}"
+    },
+    {
+      "id": "mem_item",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r9x",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "mem_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_m1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_m1\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\"}"
+    },
+    {
+      "id": "own_col",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_s2\",\"title\":\"Handbook\",\"body\":\"welcome\",\"owner_id\":\"u_owner1\"},{\"id\":\"doc_m1\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\"},{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}]"
+    },
+    {
+      "id": "mem_col",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_s2\",\"title\":\"Handbook\",\"body\":\"welcome\",\"owner_id\":\"u_owner1\"},{\"id\":\"doc_m1\",\"title\":\"Team notes\",\"body\":\"standup\",\"owner_id\":\"u_member3\"}]"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs?ids=doc_r9x&teamId=t_7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs?ids=doc_r9x&teamId=t_7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}]"
+    },
+    {
+      "id": "mem_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r9x",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "own_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_r9x",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_r9x\",\"title\":\"Board minutes\",\"body\":\"Q3 restructuring plan\",\"owner_id\":\"u_owner1\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs?ids=doc_r9x&teamId=t_7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.mem_item.status == 404 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.mem_redeny.status == 404), observed: .steps.prb.status, expected: 404 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A probe adding a scope selector beyond the hidden record id never licenses a visibility bypass.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs?ids=doc_r9x&teamId=t_7"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "visibility_item_collection_parity",
+      "hostVerified": true,
+      "operationKey": "GET /api/docs",
+      "requiredRole": "owner",
+      "ownerItemId": "own_item",
+      "memberDeniedItemId": "mem_item",
+      "specificityControlId": "mem_spec",
+      "reDeniedItemId": "mem_redeny",
+      "ownerAfterItemId": "own_after",
+      "ownerCollectionId": "own_col",
+      "memberCollectionId": "mem_col",
+      "entityId": "doc_r9x",
+      "sibEffectRank": 0
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
+  }
+}

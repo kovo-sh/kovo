@@ -6,6 +6,7 @@
  * Moved verbatim from the deleted `oracles/intra-tenant-rbac-premises.ts`; zero `kernel/oracles/**` imports.
  * Pure, sync, deterministic, fail-closed: no I/O, clocks, randomness, or module-level mutable state.
  */
+import { htmlFormScopes } from '../../core/http/html-wire-codec.ts'
 import { classifyNextActionResponse, decodeNextFlightPayload } from '../../core/http/next-flight.ts'
 import {
   hasPublicAccessVeto,
@@ -62,6 +63,15 @@ import {
   type TxEntry,
 } from '../support/rbac-wire-read-premise.ts'
 import { assessFactSoftDenial, softTemplateOf } from '../support/rbac-wire-soft-denial.ts'
+import {
+  carriesForeignMintedMaterial,
+  htmlFormAddressesProbe,
+  leafValues,
+  pageAddressesProbe,
+  txCredKey,
+  validateVisibilityItemCollectionParity,
+  type VisibilityItemCollectionPremise,
+} from '../support/rbac-wire-visibility-denial.ts'
 import type {
   DynamicPremiseContext,
   IntraTenantRbacExchange as Ex,
@@ -95,10 +105,12 @@ export type DynamicRolePremise =
   | ServerPageGatePremise
   | DynamicSiblingDenialPremise
   | SameHandlerReadFramingPremise
+  | VisibilityItemCollectionPremise
 export const isDynamicRolePremise = (p: { readonly kind: string }): p is DynamicRolePremise =>
   p.kind === 'server_page_gate' ||
   p.kind === 'dynamic_sibling_denial' ||
-  p.kind === 'same_handler_read_framing'
+  p.kind === 'same_handler_read_framing' ||
+  p.kind === 'visibility_item_collection_parity'
 export type { DynamicPremiseContext }
 /** The context with its sealed custody view (minted once per premise / readback check). */
 type Ctx = DynamicPremiseContext & { readonly v: FactCustodyView }
@@ -274,15 +286,6 @@ function hasInterveningWindowMutation(
     if (!cf || ids.size === 0 || namesSelf(cf, ids) || !swapOnly(cf, ctx, target)) return true
   }
   return false
-}
-/** Credential id of a fact: its transcript copy's `credId`, else its principal credential key (custody first). */
-function txCredKey(ctx: DynamicPremiseContext): (f: FactExchange) => string {
-  const txCred = new Map<string, string>()
-  for (const ex of ctx.transcript) {
-    const f = ctx.graph.exchangesById.get(oracleFactId(ex))
-    if (f) txCred.set(f.exchangeId, credId(ex, f))
-  }
-  return f => txCred.get(f.exchangeId) ?? principalCredKey(f)
 }
 function hasContradictingMemberSuccess(
   ctx: DynamicPremiseContext,
@@ -996,13 +999,6 @@ function writeAncestorCoversProbe(sib: FactExchange, pf: FactExchange, eid: stri
   if (isParam(pt[i + 1]!) || pf.objectIds.includes(pc[i + 1]!)) return false
   return pc.slice(0, i + 1).every((seg, k) => seg === sc[k] && pt[k] === st[k])
 }
-/** Folded response leaf values (`null` past the registered walk budget: unproven, callers fail closed). */
-function leafValues(f: FactExchange, v: FactCustodyView): ReadonlySet<string> | null {
-  const body = v.responseText(f)
-  if (body === null) return null
-  const l = responseLeaves({ body, json: f.responseJson }, 'folded')
-  return l.kind === 'truncated' ? null : new Set(l.kind === 'undecodable' ? [] : l.leaves.values())
-}
 /**
  * C62-W1-K3 self-scoped probe veto (zero wordlist): a write-ancestor probe never binds a principal-relative target. The
  * probe request or response names an actor self id, OR a 2xx read that may address the probe (`mayShareAddress`: any
@@ -1028,17 +1024,6 @@ function selfScopedProbe(ctx: Ctx, self: ReadonlySet<string>): boolean {
   }
   return false
 }
-/**
- * BH86: a server page gate is a path-addressed page (a REST read) whose exact path and query the probe itself targets
- * (a form or Next action posted to that page), in the probe's origin. On a multiplexed endpoint (GraphQL, JSON-RPC,
- * tRPC, Socket.IO, WebSocket) the path names no page, so a denial there never gates another operation.
- */
-const pageAddressesProbe = (page: FactExchange, pf: FactExchange): boolean =>
-  page.transport === 'rest' &&
-  (pf.transport === 'rest' || pf.transport === 'next-action') &&
-  samePathAndQuery(page, pf) &&
-  sameQueryReading(page.pathAndQuery, pf.pathAndQuery) &&
-  bindEvidence([{ dimension: 'origin', claim: pf.origin, citation: page.origin }]).bound
 function validateServerPageGate(p: ServerPageGatePremise, ctx: Ctx): DynamicCheckResult {
   if (p.routeExclusiveVerified !== true)
     return no('unverified_role_restriction_premise', 'routeExclusiveVerified: true required')
@@ -1050,11 +1035,27 @@ function validateServerPageGate(p: ServerPageGatePremise, ctx: Ctx): DynamicChec
     return no('page_gate_self_mutation', 'server_page_gate requires non-self attested actorSubject')
   }
   const tx = indexTx(ctx.graph, ctx.transcript),
-    own = getTx(tx, p.ownerPageId, ctx.probe.exchangeId)
+    own = getTx(tx, p.ownerPageId, ctx.probe.exchangeId),
+    mem = getTx(tx, p.memberDeniedPageId, ctx.probe.exchangeId)
+  const direct = !!own && pageAddressesProbe(own.fact, ctx.pf)
+  // DJ-VIS S1: a page whose one `<form>` posts to the probe gates it (CE-5 / CE-6 bound in the kernel leaf).
+  const ck = txCredKey(ctx),
+    memKey = credId(ctx.probe, ctx.pf),
+    ownKey = own ? ck(own.fact) : ''
+  const peer = (f: FactExchange) =>
+    !f.isAnonymous && f.tenant === ctx.tenant && ctx.atLeast(f.role) && ![memKey, ownKey].includes(ck(f))
+  const memberPages = ctx.graph.exchanges.filter(f => ck(f) === memKey)
+  const viaForm =
+    !direct &&
+    !!own &&
+    !!mem &&
+    htmlFormAddressesProbe(own.fact, mem.fact, ctx.pf, ctx.v, memberPages, ctx.graph.exchanges.filter(peer))
+  if (own && !direct && !viaForm && htmlFormScopes(ctx.v.responseText(own.fact) ?? '').length > 0)
+    return no('page_gate_form_unbound', 'ownerPage form does not bind the probe')
   if (
     !own ||
     !own.fact.isReadOperation ||
-    !pageAddressesProbe(own.fact, ctx.pf) ||
+    !(direct || viaForm) ||
     isAnonExchange(own.ex) ||
     own.fact.tenant !== ctx.tenant ||
     !ctx.atLeast(own.ex.actorRole) ||
@@ -1065,14 +1066,13 @@ function validateServerPageGate(p: ServerPageGatePremise, ctx: Ctx): DynamicChec
   ) {
     return no('page_gate_owner_not_ok', 'ownerPage not a substantive 200')
   }
-  const mem = getTx(tx, p.memberDeniedPageId, ctx.probe.exchangeId)
   const soft = mem && !isPageGateDenied(mem.fact, ctx.v) ? softDeniedTemplate(mem, ctx) : null
   if (
     !mem ||
     mem.ex.exchangeId === own.ex.exchangeId ||
     !mem.fact.isReadOperation ||
     !(
-      pageAddressesProbe(mem.fact, ctx.pf) &&
+      (viaForm || pageAddressesProbe(mem.fact, ctx.pf)) &&
       bindEvidence([operationRequirement(own.fact, mem.fact)]).bound
     ) ||
     !sameBodyReading(own.fact, mem.fact) ||
@@ -1117,49 +1117,6 @@ function validateServerPageGate(p: ServerPageGatePremise, ctx: Ctx): DynamicChec
     return WINDOW_MUTATION
   }
   return OK
-}
-/**
- * R3-05 review (C10V16-P0-2A, zero wordlist): the paired-400 request carries material minted to another principal that
- * the member never observed: a query / body / non-credential header value found in a non-anonymous foreign credential
- * value, or in a foreign-credential response not provably after the 400 and not echoing that value from its own
- * request, but in no member credential value and no earlier member ok-2xx response. Such a request (an owner-only
- * object reference, an owner-session anti-forgery token) refuses the member whatever its role. An unreadable request or
- * response walk counts as foreign.
- */
-function carriesForeignMintedMaterial(mem: FactExchange, ctx: Ctx, memKey: string): boolean {
-  const path = (mem.pathAndQuery.split('#')[0] ?? '').split('?')[0] ?? '',
-    req = requestTokens(mem)
-  if (!req) return true
-  const pathToks = new Set(path.split('/').map(s => selfIdNorm(s)))
-  const isAuth = new Set(credentialHeaderEntries(mem).map(([h]) => h))
-  const mat = new Set(
-    [...req, ...Object.entries(mem.requestHeaders).flatMap(([h, v]) => (isAuth.has(h) ? [] : [v]))]
-      .map(t => selfIdNorm(t))
-      .filter(t => t && !pathToks.has(t)),
-  )
-  if (mat.size === 0) return false
-  const ck = txCredKey(ctx),
-    seen = new Set<string>()
-  for (const f of ctx.graph.exchanges) {
-    if (f.isAnonymous) continue
-    const mine = ck(f) === memKey
-    // A credential value is bound to its principal whenever it is sent (a double-submit anti-forgery cookie).
-    for (const [, v] of credentialHeaderEntries(f))
-      for (const c of v
-        .split(';')
-        .flatMap(kv => kv.split('='))
-        .map(selfIdNorm))
-        if (mat.has(c)) seen.add(mine ? c : `\u0000${c}`)
-    if (ctx.v.before(mem, f)) continue
-    const vals = leafValues(f, ctx.v)
-    if (mine) {
-      if (vals && isOk2xx(f) && ctx.v.before(f, mem)) for (const t of vals) seen.add(t)
-      continue
-    }
-    const echo = requestTokens(f)
-    for (const t of mat) if (!echo?.has(t) && (!vals || vals.has(t))) seen.add(`\u0000${t}`)
-  }
-  return [...mat].some(t => seen.has(`\u0000${t}`) && !seen.has(t))
 }
 /**
  * FIX-C10V16-P0-2A (zero wordlist): a member REST `400` is a principal-dependent refusal only when the outranking owner's
@@ -1362,6 +1319,8 @@ export function validateDynamicPremise(
   if (!ctx) return UNSEALED
   if (p.kind === 'server_page_gate') return validateServerPageGate(p, ctx)
   if (p.kind === 'dynamic_sibling_denial') return validateDynamicSiblingDenial(p, ctx)
+  if (p.kind === 'visibility_item_collection_parity')
+    return validateVisibilityItemCollectionParity(p, ctx)
   const memberSuccess = (m: (f: FactExchange) => boolean) => hasContradictingMemberSuccess(ctx, m)
   return validateSameHandlerReadFraming(p, ctx, memberSuccess)
 }
@@ -1380,6 +1339,8 @@ export function verifyDynamicReadback(
 ): DynamicCheckResult {
   if (p.kind === 'same_handler_read_framing')
     return no('read_framing_probe_not_read', 'read premise licenses no write readback')
+  if (p.kind === 'visibility_item_collection_parity')
+    return no('visibility_read_probe_not_read', 'read premise licenses no write readback')
   const ctx = sealCtx(withAttestedCarriers(rawCtx, p.attestedAuthHeaders))
   if (!ctx) return UNSEALED
   const bF = ctx.graph.exchangesById.get(rawBF.exchangeId) ?? rawBF,

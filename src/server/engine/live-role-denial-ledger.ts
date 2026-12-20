@@ -74,7 +74,8 @@ export interface LiveRoleDenialExchange {
   /** C62: host fact-log monotonic `seq` (every production feed stamps it; fixtures: arrival order). */
   readonly factLogSeq?: number
 }
-export type LiveRoleDenialKind = 'operation_denial' | 'page_denial'
+/** `visibility_not_found` (DJ-VIS S1): a member `GET` 404 vs an owner 2xx; it feeds only the visibility premise. */
+export type LiveRoleDenialKind = 'operation_denial' | 'page_denial' | 'visibility_not_found'
 export interface LiveRoleDenialPair {
   readonly kind: LiveRoleDenialKind
   readonly origin: string
@@ -384,8 +385,8 @@ export class LiveRoleDenialLedger {
       generation,
       attested,
     })
-    if (c?.member && c.member !== 'soft_2xx' && c.member !== 'other_status')
-      this.windows.noteDenial(credKey, generation, seq)
+    const windowed = c?.member && !['soft_2xx', 'other_status', 'not_found'].includes(c.member)
+    if (windowed) this.windows.noteDenial(credKey, generation, seq)
     return c
   }
 
@@ -404,9 +405,14 @@ export class LiveRoleDenialLedger {
       o.status === 200 &&
       o.jsonResponse &&
       (m.member === 'forbidden' || m.member === 'unauth')
+    // DJ-VIS S1: a GET 404 is a visibility witness only (never an operation / page denial).
     const kind: LiveRoleDenialKind | null = jsonGetDenial
       ? 'operation_denial'
-      : m.method === 'GET' && o.status === 200 && PAGE_DENIAL_CLASSES.has(m.member)
+      : m.member === 'not_found'
+        ? m.method === 'GET' && o.status >= 200 && o.status < 300
+          ? 'visibility_not_found'
+          : null
+        : m.method === 'GET' && o.status === 200 && PAGE_DENIAL_CLASSES.has(m.member)
         ? 'page_denial'
         : OPERATION_DENIAL_CLASSES.has(m.member)
           ? 'operation_denial'

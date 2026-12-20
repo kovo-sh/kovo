@@ -70,6 +70,20 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     // R3-05 live clean-twin FP_P0: the retired gate's terminal reject. A parent-route 403 never proves a child-route role
     // guard (a member-readable child is wire-identical to an unguarded one): a premise gap, never a refutation.
     parent_read_gate_unproven_child_guard: 'premise_gap',
+    // DJ-VIS S1 visibility_item_collection_parity: a mis-kinded / off-collection / extended-framing citation, a mutated
+    // record or an unfiltered list is a premise gap; a missing first-touch owner bracket, specificity control or
+    // post-probe re-denial is host-resuppliable (re-read the item / sibling in order).
+    visibility_read_probe_not_read: 'premise_gap',
+    visibility_read_not_parent_collection: 'premise_gap',
+    visibility_framing_extension_unbound: 'premise_gap',
+    visibility_entity_mutated: 'premise_gap',
+    visibility_collection_not_filtered: 'premise_gap',
+    visibility_existence_unproven: 'flash_suppliable',
+    visibility_no_specificity_control: 'flash_suppliable',
+    visibility_no_post_probe_denial: 'flash_suppliable',
+    // DJ-VIS S1 server_page_gate: an owner-page form that does not bind the probe (ambiguous markup, off-router action,
+    // fixed-control mismatch, member-rendered or principal-relative form) never proves the page gates the probe.
+    page_gate_form_unbound: 'premise_gap',
     // C59-M2 resource_scoped_rbac: a missing / mis-ordered superior privileged control, anonymous denial, post-denial
     // alive read or an unquiesced window is host-resuppliable evidence (mirrors self_role_grant).
     priv_control_unbound: 'flash_suppliable',
@@ -140,6 +154,9 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     probe_resource_unbound: true,
     public_operation_veto: true,
     read_only_response_mismatch: true,
+    // DJ-VIS S1: the probe's R row is not the owner's whole record, or an anonymous caller is served R / the list.
+    visibility_read_record_mismatch: true,
+    visibility_public_operation_veto: true,
     readback_field_not_premise_effect: true,
     readback_marker_missing_or_weak: true,
     readback_marker_not_observed: true,
