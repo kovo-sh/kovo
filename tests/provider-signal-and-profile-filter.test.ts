@@ -19,11 +19,16 @@ import {
   defaultExplicitProviderTimeouts,
   providerPool,
 } from '../src/server/runtime/llm/provider.ts'
-import { SseResponseSignalTracker } from '../src/server/runtime/llm/provider-stream-inbound.ts'
+import {
+  prepareDeltas,
+  SseResponseSignalTracker,
+  type Frame,
+} from '../src/server/runtime/llm/provider-stream-inbound.ts'
 import {
   disposeRunTokenTelemetry,
   type RunTokenTelemetrySummary,
 } from '../src/server/runtime/llm/token-telemetry.ts'
+import type { NamedSecret } from '../src/server/redact.ts'
 import { measuredRunTelemetry, nonZeroRunLlmCounters } from './helpers/run-telemetry.ts'
 
 const runIds: string[] = []
@@ -282,6 +287,72 @@ describe('C45-S01 provider signal telemetry', () => {
       { finish: 'length', refused: false, empty: false },
     )
   })
+})
+
+describe('c60 inbound tool-call argument fragments', () => {
+  // Reassembles every argument fragment exactly as the stream consumer would after scrubbing.
+  const reassemble = (
+    owners: Record<string, unknown>[],
+    field: string,
+    secrets: NamedSecret[] = [],
+  ) => {
+    const frames: Frame[] = owners.map(owner => ({ lines: [], data: owner }))
+    return { prepared: prepareDeltas(frames, 'provider-key', secrets), frames }
+  }
+  const malformed = ['{"url":"https://app-a.test/x","bo', 'dy":{"a":1}']
+  const cases: [
+    string,
+    (text: string) => Record<string, unknown>,
+    (f: Record<string, unknown>) => Record<string, unknown>,
+    string,
+  ][] = [
+    [
+      'chat-completions function.arguments',
+      text => ({
+        choices: [
+          { index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: text } }] } },
+        ],
+      }),
+      f => (f.choices as any)[0].delta.tool_calls[0].function,
+      'arguments',
+    ],
+    [
+      'Responses function_call_arguments.delta',
+      text => ({ type: 'response.function_call_arguments.delta', output_index: 0, delta: text }),
+      f => f,
+      'delta',
+    ],
+    [
+      'Messages input_json_delta',
+      text => ({
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'input_json_delta', partial_json: text },
+      }),
+      f => f.delta as Record<string, unknown>,
+      'partial_json',
+    ],
+  ]
+  for (const [label, frame, ownerOf, field] of cases) {
+    test(`${label}: malformed / truncated JSON keeps its bytes instead of collapsing to {}`, () => {
+      const owners = malformed.map(frame)
+      const { prepared } = reassemble(owners, field)
+      const joined = owners.map(o => prepared.get(ownerOf(o) as never)?.get(field) ?? '').join('')
+      assert.equal(joined, malformed.join(''))
+      assert.notEqual(joined, '{}')
+    })
+    test(`${label}: malformed JSON still scrubs exact registered secrets`, () => {
+      const secret = 'sk-canary-0123456789abcdef'
+      const parts = ['{"token":"' + secret.slice(0, 8), secret.slice(8) + '","x":']
+      const owners = parts.map(frame)
+      const { prepared } = reassemble(owners, field, [{ value: secret, placeholder: '[CANARY]' }])
+      const joined = owners.map(o => prepared.get(ownerOf(o) as never)?.get(field) ?? '').join('')
+      assert.ok(!joined.includes(secret), joined)
+      assert.ok(joined.includes('[CANARY]'), joined)
+      assert.ok(joined.startsWith('{"token":"'), joined)
+      assert.notEqual(joined, '{}')
+    })
+  }
 })
 
 describe('C45-S01 selectProfilePool', () => {

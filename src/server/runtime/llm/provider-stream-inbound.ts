@@ -96,13 +96,18 @@ function sanitizeToolArgumentValue(
   return out
 }
 
+/**
+ * Unparseable (malformed / truncated) argument bytes keep their exact shape with only exact-known
+ * secrets scrubbed, so the downstream tool-args parser surfaces a typed `argumentsError` instead of
+ * the model's call silently becoming an empty-object `{}` call.
+ */
 function redactArguments(value: string, key: string, secrets: readonly NamedSecret[]): string {
   if (!value.trim()) return value
   let parsed: unknown
   try {
     parsed = JSON.parse(value)
   } catch {
-    return '{}'
+    return redactExactSecrets(value, key, secrets)
   }
   const safe = JSON.stringify(sanitizeToolArgumentValue(parsed, key, secrets))
   return safe === JSON.stringify(parsed) ? value : safe
