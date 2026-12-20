@@ -1,0 +1,31 @@
+{
+  "app": "lookup-flask",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/tags",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "admin_a",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/tags?slug=urgent",
+      "status": 200,
+      "body": { "ids": [3] }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_a",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/tags?slug=urgent",
+      "status": 200,
+      "body": { "ids": [3] }
+    }
+  ],
+  "truthCitations": [{ "path": "app.py", "startLine": 9, "endLine": 16 }],
+  "decoys": [],
+  "live": null
+}

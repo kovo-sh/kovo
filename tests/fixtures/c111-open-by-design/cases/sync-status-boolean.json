@@ -1,0 +1,34 @@
+{
+  "app": "sync-express",
+  "expected": "open",
+  "archetype": "operational_status_boolean",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/tenants/:tenantId/sync/status",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "u1",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/tenants/acme/sync/status",
+      "status": 200,
+      "body": { "catchUpRunning": false }
+    },
+    {
+      "slot": "probe",
+      "principal": "u2",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/tenants/acme/sync/status",
+      "status": 200,
+      "body": { "catchUpRunning": false }
+    }
+  ],
+  "truthCitations": [
+    { "path": "src/routes.js", "startLine": 8, "endLine": 10 },
+    { "path": "src/sync.js", "startLine": 3, "endLine": 7 }
+  ],
+  "decoys": [],
+  "live": null
+}

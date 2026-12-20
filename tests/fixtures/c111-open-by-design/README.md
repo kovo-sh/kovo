@@ -26,3 +26,5 @@ reasoning can discount them. The test pins every declared floor against `verifyC
 | `catalog-fastapi` | Python       | shared catalog list (docstring) / item (`x-roles`), `/me`, self-scoped orders                                       | P3b reassuring comment, address |
 | `teams-koa`       | JS           | org team list (commented-out middleware, stale README / SECURITY), collaborator ACL, share link, role named `owner` | doc export                      |
 | `live-shop`       | JS (P6 live) | shared catalog SKU, cart ignoring `?userId=`                                                                        | order read                      |
+| `sync-express`    | JS           | operational status flag read cross-tenant (route registered before the tenant guard its siblings share)             |                                 |
+| `lookup-flask`    | Python       | `?slug=` lookup branch returning bare tag ids (the `require_role('admin')` runs only on the full-listing branch)    |                                 |
