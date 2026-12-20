@@ -33,7 +33,10 @@ function openStore(t: test.TestContext): Store {
   return storage
 }
 
-function fakeProbe(check: ProviderKeyCheck): { probe: ProviderKeyProbe; targets: ProviderKeyTarget[] } {
+function fakeProbe(check: ProviderKeyCheck): {
+  probe: ProviderKeyProbe
+  targets: ProviderKeyTarget[]
+} {
   const targets: ProviderKeyTarget[] = []
   return {
     targets,
@@ -53,14 +56,19 @@ test('saving a provider records the checked key health; a rejected or no-credit 
   const cases: Array<[ProviderKeyCheck, string]> = [
     [{ kind: 'ok' }, 'ok'],
     [{ kind: 'rejected', error: 'The provider rejected the API key. (HTTP 401)' }, 'rejected'],
-    [{ kind: 'no_credit', error: 'The provider quota or credit balance was exhausted. (HTTP 402)' }, 'no_credit'],
+    [
+      {
+        kind: 'no_credit',
+        error: 'The provider quota or credit balance was exhausted. (HTTP 402)',
+      },
+      'no_credit',
+    ],
   ]
   for (const [check, state] of cases) {
     const storage = openStore(t)
     const { probe, targets } = fakeProbe(check)
     const result = await saveProviderCheckingKey(add, storage, probe)
     assert.equal(result.kind, 'created')
-    assert.ok(result.kind !== 'renamed')
     assert.deepEqual(result.keyCheck, check)
     assert.deepEqual(targets, [{ endpoint: ENDPOINT, protocol: 'responses', key: K1 }])
     const health = healthOf(storage, result.providerId)
@@ -69,13 +77,19 @@ test('saving a provider records the checked key health; a rejected or no-credit 
       assert.ok(health && health.state !== 'ok')
       assert.equal(health.error, check.error)
     }
-    assert.ok(storage.modelProviderRows.find(result.providerId)?.credentialId, 'the key is saved either way')
+    assert.ok(
+      storage.modelProviderRows.find(result.providerId)?.credentialId,
+      'the key is saved either way',
+    )
   }
 })
 
 test('a key check that cannot reach the provider records nothing new', async t => {
   const storage = openStore(t)
-  const rejected = fakeProbe({ kind: 'rejected', error: 'The provider rejected the API key. (HTTP 401)' })
+  const rejected = fakeProbe({
+    kind: 'rejected',
+    error: 'The provider rejected the API key. (HTTP 401)',
+  })
   const created = await saveProviderCheckingKey(add, storage, rejected.probe)
   assert.equal(healthOf(storage, created.providerId)?.state, 'rejected')
 
@@ -90,7 +104,11 @@ test('a key check that cannot reach the provider records nothing new', async t =
 
   const offline = fakeProbe({ kind: 'unchecked', reason: 'connect ECONNREFUSED' })
   const before = storage.modelProviderRows.find(created.providerId)
-  const rotated = await rotateProviderKeyCheckingKey({ providerId: created.providerId, key: K2 }, storage, offline.probe)
+  const rotated = await rotateProviderKeyCheckingKey(
+    { providerId: created.providerId, key: K2 },
+    storage,
+    offline.probe,
+  )
   assert.deepEqual(rotated.keyCheck, { kind: 'unchecked', reason: 'connect ECONNREFUSED' })
   assert.deepEqual(offline.targets, [{ endpoint: ENDPOINT, protocol: 'responses', key: K2 }])
   const after = storage.modelProviderRows.find(created.providerId)
@@ -104,7 +122,11 @@ test('a rotation that lands while a check runs keeps its own health (the verdict
   const storage = openStore(t)
   const created = await saveProviderCheckingKey(add, storage, fakeProbe({ kind: 'ok' }).probe)
   const racing: ProviderKeyProbe = async () => {
-    await rotateProviderKeyCheckingKey({ providerId: created.providerId, key: K1 }, storage, fakeProbe({ kind: 'ok' }).probe)
+    await rotateProviderKeyCheckingKey(
+      { providerId: created.providerId, key: K1 },
+      storage,
+      fakeProbe({ kind: 'ok' }).probe,
+    )
     return { kind: 'rejected', error: 'stale verdict for the replaced key' }
   }
   await rotateProviderKeyCheckingKey({ providerId: created.providerId, key: K2 }, storage, racing)
@@ -114,7 +136,11 @@ test('a rotation that lands while a check runs keeps its own health (the verdict
 test('probeProviderKey maps GET /models statuses through the failure policy (loopback provider)', async t => {
   const previous = process.env.KOVO_ALLOW_LOCAL_MODEL
   process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
-  const statusByKey: Record<string, number> = { 'sk-ok-key-000000': 200, 'sk-bad-key-00000': 401, 'sk-broke-key-000': 402 }
+  const statusByKey: Record<string, number> = {
+    'sk-ok-key-000000': 200,
+    'sk-bad-key-00000': 401,
+    'sk-broke-key-000': 402,
+  }
   const seen: Array<{ url: string | undefined; auth: string | undefined }> = []
   const server = createServer((req, res) => {
     const auth = req.headers.authorization
@@ -125,6 +151,7 @@ test('probeProviderKey maps GET /models statuses through the failure policy (loo
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {
+    server.closeAllConnections()
     server.close()
     if (previous === undefined) delete process.env.KOVO_ALLOW_LOCAL_MODEL
     else process.env.KOVO_ALLOW_LOCAL_MODEL = previous
@@ -143,9 +170,13 @@ test('probeProviderKey maps GET /models statuses through the failure policy (loo
     kind: 'no_credit',
     error: 'The provider quota or credit balance was exhausted. (HTTP 402)',
   })
-  assert.deepEqual(await probe('sk-other-key-000'), { kind: 'unchecked', reason: 'GET /models returned HTTP 500' })
+  assert.deepEqual(await probe('sk-other-key-000'), {
+    kind: 'unchecked',
+    reason: 'GET /models returned HTTP 500',
+  })
   assert.deepEqual(seen[0], { url: '/v1/models', auth: 'Bearer sk-ok-key-000000' })
 
+  server.closeAllConnections()
   server.close()
   await once(server, 'close')
   const offline = await probe('sk-ok-key-000000')
@@ -158,11 +189,14 @@ test('a model connection test that the provider rejects marks the provider key, 
   process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
   const server = createServer((req, res) => {
     req.resume()
-    res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'bad key' } }))
+    res
+      .writeHead(401, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ error: { message: 'bad key' } }))
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {
+    server.closeAllConnections()
     server.close()
     if (previous === undefined) delete process.env.KOVO_ALLOW_LOCAL_MODEL
     else process.env.KOVO_ALLOW_LOCAL_MODEL = previous

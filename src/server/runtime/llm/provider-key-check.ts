@@ -46,10 +46,14 @@ function keyCheckFromStatus(status: number): ProviderKeyCheck {
 }
 
 export async function probeProviderKey(target: ProviderKeyTarget): Promise<ProviderKeyCheck> {
-  const url = target.endpoint.replace(/\/+$/, '') + '/models'
+  const url = new URL('models', target.endpoint.endsWith('/') ? target.endpoint : `${target.endpoint}/`).href
   let status: number
   try {
-    const response = await providerEgressGet(url, catalogAuthHeaders(target), MODEL_CATALOG_PROBE_BOUNDS)
+    const response = await providerEgressGet(
+      url,
+      catalogAuthHeaders(target),
+      MODEL_CATALOG_PROBE_BOUNDS,
+    )
     status = response.status
     await response.body?.cancel()
   } catch (error) {
@@ -70,7 +74,8 @@ async function checkSavedKey(
   probe: ProviderKeyProbe,
 ): Promise<ProviderKeyCheck> {
   const saved = storage.modelProviderRows.find(providerId)
-  if (!saved) throw new Error('That model provider no longer exists. Reload settings and try again.')
+  if (!saved)
+    throw new Error('That model provider no longer exists. Reload settings and try again.')
   const check = await probe({ endpoint: saved.endpoint, protocol: saved.protocol, key })
   // Pinned to the checked key file: a rotation that lands while the check runs keeps its own (reset) health.
   recordProviderKeyCheck(storage, providerId, saved.credentialId, check)

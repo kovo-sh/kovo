@@ -400,7 +400,11 @@ function setProviderKeyHealth(
     providerId,
     health.state === 'ok'
       ? { keyHealth: 'ok', keyError: null, keyHealthAt: Date.now() }
-      : { keyHealth: health.state, keyError: redact(health.error).slice(0, 300), keyHealthAt: Date.now() },
+      : {
+          keyHealth: health.state,
+          keyError: redact(health.error).slice(0, 300),
+          keyHealthAt: Date.now(),
+        },
   )
 }
 

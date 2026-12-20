@@ -448,7 +448,9 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
       .locator('tbody tr')
       .filter({ hasText: 'Bad key provider' })
     await row.getByText('Key rejected').waitFor({ state: 'visible' })
-    await row.getByText('The provider rejected the API key. (HTTP 401)').waitFor({ state: 'visible' })
+    await row
+      .getByText('The provider rejected the API key. (HTTP 401)')
+      .waitFor({ state: 'visible' })
     await assertNoKeyInDom(page)
 
     await row.getByRole('button', { name: 'Remove Bad key provider' }).click()
