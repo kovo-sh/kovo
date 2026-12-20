@@ -37,7 +37,7 @@ import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
 import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
-import { ADJUDICATOR_READ_ONLY_METHODS } from '../../core/ports/post-worker-adjudicator.ts'
+import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9EngineHttpRequest, V9QuiesceHold } from '../live-egress.ts'
 import { projectExactScrubbedWireView } from '../live-wire-body.ts'
@@ -276,10 +276,7 @@ export function createSeamSend(
     const url = new URL(req.url)
     if (req.skipOrigin) refuse(new SeamBrokerRefusal('SKIP_ORIGIN_UNSUPPORTED', url.origin, null))
     // The post-worker adjudicator is read-only: any other method is refused before the wire (never sent, never recorded).
-    if (
-      req.caller?.kind === 'post_worker_adjudicator' &&
-      !ADJUDICATOR_READ_ONLY_METHODS.has(req.method.toUpperCase())
-    )
+    if (req.caller?.kind === 'post_worker_adjudicator' && !isBodilessReadMethod(req.method))
       refuse(new SeamBrokerRefusal('ADJUDICATOR_READ_ONLY', url.origin, req.method.toUpperCase()))
     // Prove-host hops are single-hop unless an explore hop opts in; a custody-stamped (proof) exchange never follows.
     const follow = proveHop && req.followRedirects === true

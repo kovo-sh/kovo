@@ -117,7 +117,13 @@ const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): Atto
 
 const boundBinder =
   (port: AttorneyPort): Tier2AttorneyBinder =>
-  () => ({ kind: 'bound', network: { kind: 'offline' }, port, close: async () => undefined, spendUsd: () => 0 })
+  () => ({
+    kind: 'bound',
+    network: { kind: 'offline' },
+    port,
+    close: async () => undefined,
+    spendUsd: () => 0,
+  })
 
 async function storeWithLead(t: TestContext) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })

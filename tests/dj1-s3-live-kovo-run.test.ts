@@ -62,14 +62,18 @@ before(async () => {
       res.end(req.method === 'HEAD' ? undefined : JSON.stringify(body))
     }
     if (path === '/api/status') return json(200, { ok: true })
-    if (path === '/api/projects/1' && persona === 'alice') return json(200, { id: 1, name: 'alpha' })
+    if (path === '/api/projects/1' && persona === 'alice')
+      return json(200, { id: 1, name: 'alpha' })
     if (path.startsWith('/api/projects/')) return json(404, { error: 'not found' })
     return json(404, { error: 'no route' })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
-after(() => server.close())
+after(() => {
+  server.closeAllConnections()
+  server.close()
+})
 
 const dirs: string[] = []
 after(() => {
@@ -178,9 +182,15 @@ describe('1. live loopback: the handle outlives engine.run and serves the attorn
     const ok = await runCodingSwarmOnSeam(seam, { id: 'dj1-s3-run' } as never, idleEngine)
     assert.equal(ok, true)
     const adjudicator = handed as PostWorkerAdjudicator | null
-    assert.ok(adjudicator !== null && adjudicator.kind === 'live', 'a completed scan hands a live handle')
+    assert.ok(
+      adjudicator !== null && adjudicator.kind === 'live',
+      'a completed scan hands a live handle',
+    )
     const completedAt = events.findIndex(e => e.kind === 'v9.option7.completed')
-    assert.ok(completedAt >= 0, 'the bridge closed and completion was reported before the attorney ran')
+    assert.ok(
+      completedAt >= 0,
+      'the bridge closed and completion was reported before the attorney ran',
+    )
     hits.length = 0
     const out = await attorneyKovoRun(
       adjudicator,
@@ -205,7 +215,10 @@ describe('1. live loopback: the handle outlives engine.run and serves the attorn
 
   test('a seam without a completion receiver disposes the handle itself (never leaked)', async () => {
     const { events, seam } = loopbackSeam(undefined)
-    assert.equal(await runCodingSwarmOnSeam(seam, { id: 'dj1-s3-run-2' } as never, idleEngine), true)
+    assert.equal(
+      await runCodingSwarmOnSeam(seam, { id: 'dj1-s3-run-2' } as never, idleEngine),
+      true,
+    )
     assert.equal(events.filter(e => e.kind === ADJUDICATOR_CLOSED_EVENT).length, 1)
   })
 
@@ -231,7 +244,9 @@ describe('2. clean twin: mutations never reach the wire; an open resource stays 
       seam,
       runId: 'dj1-s3-clean',
       allowedOrigins: [origin],
-      personas: [{ id: 'alice', tenant: 'tenant-a', role: 'member', authenticated: true }],
+      personas: [
+        { id: 'alice', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} },
+      ],
     })
     assert.equal(adjudicator.kind, 'live')
     if (adjudicator.kind !== 'live') return
@@ -249,11 +264,16 @@ describe('2. clean twin: mutations never reach the wire; an open resource stays 
     assert.deepEqual(hits, [], 'the target never saw a mutating request')
     const open = await attorneyKovoRun(
       adjudicator,
-      heredoc("const r = await kovo.http('anonymous', '/api/status')\nconsole.log('open', r.status)"),
+      heredoc(
+        "const r = await kovo.http('anonymous', '/api/status')\nconsole.log('open', r.status)",
+      ),
     )
     assert.match(open, /open 200/, open)
     assert.deepEqual(hits, [{ method: 'GET', path: '/api/status', persona: 'anonymous' }])
-    const proved = await attorneyKovoRun(adjudicator, `kovo-run --prove tenant_isolation <<'EOF'\n1\nEOF`)
+    const proved = await attorneyKovoRun(
+      adjudicator,
+      `kovo-run --prove tenant_isolation <<'EOF'\n1\nEOF`,
+    )
     assert.match(proved, /read-only/)
     adjudicator.dispose()
     // Zero FP: no verdict / finding / receipt event was emitted by any adjudicator round.
@@ -352,7 +372,13 @@ describe('3. closeRunSession disposes the handle after the Judged pass, before t
   test('no pass: the handle is disposed at once with the synchronous teardown', async t => {
     const { session } = await sessionFixture(t)
     const { log, adjudicator } = spy()
-    const pending = closeRunSession(session, closeInput(adjudicator), () => log.push('clones'), null, () => null)
+    const pending = closeRunSession(
+      session,
+      closeInput(adjudicator),
+      () => log.push('clones'),
+      null,
+      () => null,
+    )
     assert.equal(pending, null)
     assert.deepEqual(log, ['disposed', 'clones'])
   })

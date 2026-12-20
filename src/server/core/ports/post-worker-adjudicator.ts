@@ -3,13 +3,10 @@
  * Defense-Attorney (`run-session-judged.ts`). `runCodingSwarmOnSeam` opens it once every worker settled, hands it to
  * the run session's close (`LiveRunSessionClose.adjudicator`), and `closeRunSession` disposes it in `finally` once the
  * Judged pass settled (or at once when no pass runs). Every explore round it runs is stamped with the
- * `post_worker_adjudicator` caller, so the seam send refuses any method but `GET` / `HEAD` before the wire; the round
- * never settles, never persists a finding and never feeds the scan's coverage ledger.
+ * `post_worker_adjudicator` caller, so the seam send refuses any method but `GET` / `HEAD` (`isBodilessReadMethod`)
+ * before the wire; the round never settles, never persists a finding and never feeds the scan's coverage ledger.
  */
 import type { ExploreScriptOutcome } from './kovo-scan-runtime-proof.ts'
-
-/** The only methods an adjudicator hop may put on the wire. */
-export const ADJUDICATOR_READ_ONLY_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
 
 /** One attorney `kovo-run` explore round: the script, its `--args`, the lead it argues, and its own bounds. */
 export interface AdjudicatorExploreRequest {

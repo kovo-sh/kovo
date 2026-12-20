@@ -137,7 +137,13 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
       }
     },
   }
-  return () => ({ kind: 'bound', network: { kind: 'offline' }, port, close: async () => undefined, spendUsd: () => 0 })
+  return () => ({
+    kind: 'bound',
+    network: { kind: 'offline' },
+    port,
+    close: async () => undefined,
+    spendUsd: () => 0,
+  })
 }
 
 const sarif = (storage: Store, runId: string) => {
@@ -250,7 +256,13 @@ const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2At
       return rejected ?? { kind: 'failed', detail: 'ended_without_submit_verdict' }
     },
   }
-  return () => ({ kind: 'bound', network: { kind: 'offline' }, port, close: async () => undefined, spendUsd: () => 0 })
+  return () => ({
+    kind: 'bound',
+    network: { kind: 'offline' },
+    port,
+    close: async () => undefined,
+    spendUsd: () => 0,
+  })
 }
 
 const CITE = { path: 'src/keys.js', startLine: 3, endLine: 3 }
@@ -418,14 +430,17 @@ test('skips are recorded synchronously; the live binder never binds without LLM,
 test('a stale pinned attorney profile skips fail-closed with self-diagnosing detail', async t => {
   const { session, events } = await fixture(t)
   const withBackend = { ...session, graph: { ...session.graph, backend: {} as never } }
-  const stale = bindLiveAttorney({
-    session: withBackend,
-    config: { kind: 'profile', profileId: 'stale-uuid' },
-    leadCount: 1,
-    signal: new AbortController().signal,
-    deadlineMs: 0,
-    maxWallMs: 1,
-  }, OFFLINE_ADJUDICATOR)
+  const stale = bindLiveAttorney(
+    {
+      session: withBackend,
+      config: { kind: 'profile', profileId: 'stale-uuid' },
+      leadCount: 1,
+      signal: new AbortController().signal,
+      deadlineMs: 0,
+      maxWallMs: 1,
+    },
+    OFFLINE_ADJUDICATOR,
+  )
   assert.deepEqual(stale, {
     kind: 'unavailable',
     reason: 'attorney_profile_unavailable',

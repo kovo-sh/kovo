@@ -42,7 +42,9 @@ export interface PostWorkerAdjudicatorInput {
 }
 
 /** Open the read-only handle over the seam's live broker (the caller owns it until `dispose`). */
-export function createPostWorkerAdjudicator(input: PostWorkerAdjudicatorInput): PostWorkerAdjudicator {
+export function createPostWorkerAdjudicator(
+  input: PostWorkerAdjudicatorInput,
+): PostWorkerAdjudicator {
   const { seam, runId, allowedOrigins, personas } = input
   const lifetime = new AbortController()
   const counters = new Map<string, number>()
