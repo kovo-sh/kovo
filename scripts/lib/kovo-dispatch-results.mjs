@@ -293,9 +293,7 @@ export function mergeFailureDetail(merge) {
   if (status === MERGE_STATUS.STILL_QUEUED) return STILL_QUEUED
   if (status === MERGE_STATUS.DROPPED) return DROPPED
   if (redMainVerdict(merge).red) return BLOCKED_RED_MAIN
-  // The merge child's own exit: 75 / 76 / 124 / 126 / 127 / 128+n named no verdict (merge-stream.sh relays its gates'
-  // verdict exits, so only the fault table decides here; the merge-failed row is the merge's own verdict).
-  const rc = merge?.exit
+  const rc = merge?.exit // the merge child's own exit: 75 / 76 / 124 / 126 / 127 / 128+n named no verdict
   const childFault = Number.isInteger(rc) && exitFault(rc, 'merge') !== null
   return childFault || isNoVerdictRecord(merge) ? MERGE_UNSETTLED : MERGE_FAILED
 }
@@ -785,8 +783,7 @@ export async function runJobDone(argv, deps = {}) {
     const attest = review => {
       if (review.ok && typeof review.head === 'string') result.attestedHead = review.head
     }
-    // Proof-GT enqueue gates (cutover deferral, prove-flip) fail closed BEFORE R3-05 and the pre-enqueue check: a
-    // `fail` verdict is the merge-failed row; a `fault` (no verdict) is never one: not landed, not auto-repaired.
+    // Proof-GT gates fail closed BEFORE R3-05 + pre-enqueue; a fault (no verdict) never lands, never a merge-failed row.
     const proofGt = job.autoMerge
       ? (deps.proofGtEnqueueGates ?? runProofGtEnqueueGates)(job, preDeps)
       : { kind: 'pass' }
@@ -795,10 +792,8 @@ export async function runJobDone(argv, deps = {}) {
     // The ~seconds post-merge lane (R305-POST-MERGE-POLICY a) runs serially: only a synchronous reviewer overlaps.
     const overlap = formatFirst && kernelReviewModeOf(job) === 'sync'
     if (proofGt.kind === 'fail') mergeFailedRow(proofGt.failure)
-    else if (proofGt.kind === 'fault')
-      Object.assign(result, { exit: 1, detail: PROVE_FLIP_INFRA_FAULT })
     else if (proofGt.kind !== 'pass')
-      throw new Error(`job-done: unknown Proof-GT outcome ${JSON.stringify(proofGt)}`)
+      Object.assign(result, { exit: 1, detail: PROVE_FLIP_INFRA_FAULT })
     else if (job.kernelReview && overlap) {
       const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
       const both = await runKernelReviewOverlap(job, {
