@@ -1,7 +1,7 @@
 /**
  * DJ-LOGS S2: `kovo.targetLogs(opts?)` end to end over a real 127.0.0.1 target whose handlers append their own server
- * and SQL lines to the zero-Docker loopback log ring (`createLoopbackLogRing`, the reader `LabRunner` hands a target
- * nothing else attached), read through the real prove host, sandbox and log-only sanitizer:
+ * and SQL lines to a zero-Docker loopback log ring (`tests/helpers/loopback-log-ring.ts`, the production reader's
+ * windowing over an in-process target), read through the real prove host, sandbox and log-only sanitizer:
  *   (a) an opaque 0-byte 422 / bare 500 surfaces the redacted server error via `since: res`, and the explore output
  *       carries the opaque-failure hint exactly once (never on a clean round or an unbound port);
  *   (b) `source: 'sql'` shows the vulnerable unscoped `WHERE id = ?` beside its clean twin's
@@ -24,13 +24,10 @@ import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-
 import { seamLogsPort } from '../src/server/engine/coding-swarm/seam-logs-port.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createTargetLogSanitizer } from '../src/server/runtime/lab/log-sanitizer.ts'
-import {
-  createLoopbackLogRing,
-  type LoopbackLogRing,
-} from '../src/server/runtime/lab/target-log-reader.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ProveLogsPort } from '../src/server/verify/coding-prove/prove-logs.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
+import { createLoopbackLogRing, type LoopbackLogRing } from './helpers/loopback-log-ring.ts'
 import {
   attestedPersonas,
   proveHostTestPorts,

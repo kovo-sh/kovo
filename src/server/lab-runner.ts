@@ -273,14 +273,20 @@ export class LabRunner extends LabRunnerBase {
   }
   /**
    * Sanitized server / SQL log reader of the run's target (`target-log-reader.ts`): the lab this runner booted, else the
-   * compose project publishing `attachOrigin`, else the zero-Docker loopback ring. The caller disposes it (DB log restore).
+   * compose project publishing a loopback `attachOrigin`; any other origin can never be read (`null`: unbound). The
+   * reader discovers the target's own secrets (container env, DB logins). The caller disposes it (DB log restore).
    */
-  targetLogReaderFor(runId: string, opts: targetLogs.TargetLogReaderOptions): targetLogs.TargetLogReaderPort {
+  targetLogReaderFor(runId: string, opts: targetLogs.TargetLogReaderOptions): targetLogs.TargetLogReaderPort | null {
     const lab = this.getTarget(runId)
-    const target: targetLogs.TargetLogTarget | null = lab ? { kind: 'lab', serverContainer: lab.containerName }
-      : opts.attachOrigin !== null ? { kind: 'attach', origin: opts.attachOrigin } : null
-    if (target === null) return targetLogs.createLoopbackLogRing(opts.sanitizer)
-    return targetLogs.createTargetLogReader({ ...opts, target, engine: targetLogs.labTargetLogEngine(this.env) })
+    const target: targetLogs.TargetLogTarget | null = lab
+      ? { kind: 'lab', serverContainer: lab.containerName, containers: lab.containerNames }
+      : targetLogs.isAttachableOrigin(opts.attachOrigin) ? { kind: 'attach', origin: opts.attachOrigin } : null
+    if (target === null) return null
+    return targetLogs.createTargetLogReader({
+      secrets: opts.secrets,
+      facts: (exec, signal) => targetLogs.discoverTargetLogFacts(exec, target, signal),
+      engine: targetLogs.labTargetLogEngine(this.env),
+    })
   }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {

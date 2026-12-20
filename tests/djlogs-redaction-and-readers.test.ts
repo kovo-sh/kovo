@@ -1,6 +1,6 @@
 /**
  * DJ-LOGS S1 Wave-0: the log-only sanitizer, the SQL literal tokenizer, the target log readers (server / Postgres /
- * MySQL / SQLite / attach / loopback ring), the bounded engine tail and the SANDBOX-RULE `logs` grammar. Every redaction
+ * MySQL / SQLite / attach / loopback ring helper), the bounded engine tail and the SANDBOX-RULE `logs` grammar. Every redaction
  * pin is paired with a positive control (the benign text survives) and every fail-closed pin names its typed reason.
  */
 import assert from 'node:assert/strict'
@@ -31,11 +31,12 @@ import {
 } from '../src/server/runtime/lab/log-sanitizer.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
-  createLoopbackLogRing,
   createTargetLogReader,
   resolveAttachContainersByOrigin,
   type TargetLogEngine,
+  type TargetLogFacts,
 } from '../src/server/runtime/lab/target-log-reader.ts'
+import { createLoopbackLogRing } from './helpers/loopback-log-ring.ts'
 
 const PASSWORD = "Pa'ss-w0rd-Alpha-9137"
 const COOKIE = 'sid-s3cr3tCookieValue-8812xq'
@@ -76,6 +77,11 @@ function sources(overrides: Partial<TargetLogSecretSources> = {}): TargetLogSecr
     ...overrides,
   }
 }
+
+/** Fixed facts of a lab target whose server container is `web` (the live path discovers them). */
+const labFacts =
+  (dbConnections: readonly DbConnection[], containerEnvValues: readonly string[] = []) =>
+  async (): Promise<TargetLogFacts> => ({ serverContainer: 'web', dbConnections, containerEnvValues })
 
 const SECRET_FORMS = (value: string): string[] => [
   value,
@@ -359,9 +365,8 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
   it('negative control: a reader without a sanitizer is sanitizer_unavailable and never touches the engine', async () => {
     const { engine, calls } = mockEngine(() => `${stamp(0)} hello`)
     const reader = createTargetLogReader({
-      sanitizer: undefined,
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
+      secrets: undefined,
+      facts: labFacts([]),
       engine,
     })
     assert.deepEqual(await reader.read({ source: 'all' }), {
@@ -378,9 +383,8 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
       reason: 'sanitizer_unavailable',
     })
     const twin = createTargetLogReader({
-      sanitizer: createTargetLogSanitizer(sources()),
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
+      secrets: sources(),
+      facts: labFacts([]),
       engine,
     })
     const ok = await twin.read({})
@@ -404,9 +408,8 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       return `${lines.join('\n')}\n`
     })
     const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
+      secrets: sources(),
+      facts: labFacts([]),
       engine,
     })
     const first = await reader.read({ source: 'server' })
@@ -453,9 +456,8 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       return ''
     })
     const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [pgConn],
-      target: { kind: 'lab', serverContainer: 'web' },
+      secrets: sources(),
+      facts: labFacts([pgConn]),
       engine,
     })
     const first = await reader.read({ source: 'sql' })
@@ -515,9 +517,8 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       return ''
     })
     const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [mysqlConn],
-      target: { kind: 'lab', serverContainer: 'web' },
+      secrets: sources(),
+      facts: labFacts([mysqlConn]),
       engine,
     })
     const first = await reader.read({ source: 'sql' })
@@ -557,9 +558,8 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       argv[0] === 'inspect' ? 'json-file' : `${stamp(0)} up\n`,
     )
     const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [{ engine: 'sqlite', container: 'web', file: '/data/app.db' }],
-      target: { kind: 'lab', serverContainer: 'web' },
+      secrets: sources(),
+      facts: labFacts([{ engine: 'sqlite', container: 'web', file: '/data/app.db' }]),
       engine,
     })
     assert.deepEqual(await reader.read({ source: 'sql' }), {
@@ -579,9 +579,8 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       throw new Error(`Docker command failed (logs): ${PASSWORD}`)
     })
     const reader = createTargetLogReader({
-      sanitizer,
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
+      secrets: sources(),
+      facts: labFacts([]),
       engine,
     })
     assert.deepEqual(await reader.read({}), {
