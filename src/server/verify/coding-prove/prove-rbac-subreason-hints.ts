@@ -112,7 +112,9 @@ function isReadbacklessCeiling(
     probe.status === 204 &&
     !isReplaySafeReadMethod(probe.method) &&
     !carriesBrokerCutMark(probe.responseHeaders) &&
-    (probe.responseBody === undefined || probe.responseBody === null || probe.responseBody === '') &&
+    (probe.responseBody === undefined ||
+      probe.responseBody === null ||
+      probe.responseBody === '') &&
     (probe.responseJson === undefined || probe.responseJson === null)
   )
 }

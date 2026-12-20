@@ -553,9 +553,17 @@ test('CE-6 corroboration is run-scoped: a fresh per-round send closure never re-
   const first = await round()
   assert.equal(first.kind, 'sent')
   const second = await round()
-  assert.notEqual(seam(ledger, []).send, seam(ledger, []).send, 'each round owns a fresh send closure')
+  assert.notEqual(
+    seam(ledger, []).send,
+    seam(ledger, []).send,
+    'each round owns a fresh send closure',
+  )
   assert.deepEqual(second, { kind: 'skipped', reason: 'already_corroborated' })
-  assert.equal(sent.length, 1, 'max one corroboration send per (origin, member) per run, across rounds')
+  assert.equal(
+    sent.length,
+    1,
+    'max one corroboration send per (origin, member) per run, across rounds',
+  )
   // A different run (fresh scope) corroborates independently.
   const otherRun = await corroborateSingleSoftDenial({
     runScope: {},
