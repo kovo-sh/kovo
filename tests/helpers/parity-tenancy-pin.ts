@@ -73,7 +73,8 @@ export interface TenancyPin {
   ownFkWitness?: OwnFkWitnessPin
   /**
    * OB R6: the round's recorded sealed host binding ledger (`TenancyCanaryInput.bindingLedger`, re-sealed on replay).
-   * Only `containment_edge` (R6-1 `derived_copy`) and `owner_create` / `bracket_span` (R6-2 creation bracket)
+   * Only `containment_edge` (R6-1 `derived_copy`), `owner_create` / `bracket_span` (R6-2 creation bracket) and DJ6 G4
+   * `planted_row_custody` (an exact-shape sealed `owned` row)
    * observations with exact keys, host order spans, exact-shape principals and empty refusals validate.
    */
   bindingLedger?: SealedHostBindingLedger
@@ -254,7 +255,30 @@ const PINNED_OBSERVATION_KEYS: Readonly<Record<string, readonly string[]>> = {
   bracket_span: ['owner', 'listBefore', 'create', 'listAfter'],
 }
 
+/** One sealed `owned` planted row (`sealPlantedRow`): exact keys, string columns, exact-shape FK parent edges. */
+function isPinnedPlantedRow(r: unknown): boolean {
+  const cols = ['plaintext', 'table', 'pkCol', 'markerCol', 'pk'] as const
+  const edge = ['fkCol', 'parentTable', 'parentPkCol', 'parentPk'] as const
+  return (
+    isPlainObject(r) &&
+    hasExactKeys(r, [...cols, 'fkParents', 'ownerFkWalk']) &&
+    cols.every(k => typeof r[k] === 'string') &&
+    r.ownerFkWalk === 'owned' &&
+    Array.isArray(r.fkParents) &&
+    r.fkParents.every(
+      e => isPlainObject(e) && hasExactKeys(e, edge) && edge.every(k => typeof e[k] === 'string'),
+    )
+  )
+}
+
 function isPinnedObservation(o: unknown): boolean {
+  if (isPlainObject(o) && o.kind === 'planted_row_custody')
+    return (
+      hasExactKeys(o, ['kind', 'holders', 'row', 'readback']) &&
+      isStringArray(o.holders) &&
+      typeof o.readback === 'string' &&
+      isPinnedPlantedRow(o.row)
+    )
   if (
     !isPlainObject(o) ||
     typeof o.kind !== 'string' ||
