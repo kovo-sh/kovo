@@ -152,9 +152,15 @@ declare module '../index.ts' {
 
 /** The prove host's DB snapshot port for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
 function seamDbSnapshotPort(
-  port: ProveDbSnapshotPort,
+  seam: Pick<V9Option7ExecutionSeam, 'v9DbSnapshot'>,
   bump: (name: string) => void,
 ): ProveDbSnapshotPort {
+  // A required member: only an untyped (cast) seam omits it, which fails closed like `seamLogsPort`.
+  const port: ProveDbSnapshotPort | undefined = seam.v9DbSnapshot
+  if (port === undefined) {
+    bump('kernel.db_snapshot_undeclared')
+    return { kind: 'unavailable', reason: 'seam_db_snapshot_undeclared' }
+  }
   bump(`kernel.db_snapshot_${port.kind}`)
   return port
 }
@@ -301,7 +307,7 @@ export function createSeamKernelPort(
     fsSentinels: seamFsSentinelPort(st.seam.v9FsSentinel, name => st.bump(name)),
     credentialVault: seamCredentialVaultPort(st.seam, st.runId, allowedOrigins, n => st.bump(n)),
     targetLogs: seamLogsPort(st.seam, name => st.bump(name)),
-    dbSnapshots: seamDbSnapshotPort(st.seam.v9DbSnapshot, name => st.bump(name)),
+    dbSnapshots: seamDbSnapshotPort(st.seam, name => st.bump(name)),
     getRoleDenialWitnesses: createRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),

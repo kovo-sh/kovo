@@ -114,8 +114,9 @@ function addressedValues(url: URL, body: string | undefined): ReadonlySet<string
   const walk = (v: JsonNode): void => {
     if (typeof v === 'string') values.add(v)
     // A number names a row only as an exact integer (a fraction / unsafe magnitude is no key spelling: fail closed).
-    else if (typeof v === 'number' && Number.isSafeInteger(v)) values.add(String(v))
-    else if (Array.isArray(v)) v.forEach(walk)
+    else if (typeof v === 'number') {
+      if (Number.isSafeInteger(v)) values.add(String(v))
+    } else if (Array.isArray(v)) v.forEach(walk)
     else if (isObjectNode(v)) v.members.forEach(([, m]) => walk(m))
   }
   if (body !== undefined && body.length > 0) {
