@@ -280,10 +280,15 @@ describe('Turn-0 repo map: NT-1 (hallucinated / secret refs drop fail-closed)', 
     doc.authFiles!.push({
       at: { file: 'java-spring/src/main/java/com/acme/security/TenantFilter.java', line: 9999 },
     })
-    const llm = scriptedLlm(h, fromList([bashTurn(writeMap(doc)), textTurn('done')]))
+    // The one ref-repair notice is answered without a fix: the valid file publishes as it is then.
+    const llm = scriptedLlm(
+      h,
+      fromList([bashTurn(writeMap(doc)), textTurn('done'), textTurn('done')]),
+    )
     const o = await launch(h, llm)
     assert.equal(o.kind, 'published', JSON.stringify(o))
     if (o.kind !== 'published') return
+    assert.equal(h.counts.get('repo_map.ref_repair_retry'), 1)
     assert.equal(o.refsDropped, 3)
     assert.equal(h.counts.get('repo_map.ref_dropped'), 3)
     const published = readFileSync(join(h.plane, 'repo-map.json'), 'utf8')
