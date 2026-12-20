@@ -322,7 +322,7 @@ function serverCatalog(sql: string): string {
   if (/pg_index|information_schema\.STATISTICS/.test(sql)) return '[]'
   if (sql.includes("'rt'")) return '[]'
   if (sql.includes("'cls'"))
-    return '[{"t":"accounts","c":"id","ty":"int","len":null,"cls":"other","req":false}]'
+    return '[{"t":"accounts","c":"id","ty":"int","len":null,"cls":"other","fill":"engine_filled"}]'
   if (sql.includes("'seq'")) return '[{"t":"accounts","c":"id","seq":1}]'
   return '[]'
 }

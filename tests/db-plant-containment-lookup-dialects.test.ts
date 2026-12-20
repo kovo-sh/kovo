@@ -48,8 +48,8 @@ describe('containment lookup dialects', () => {
             return JSON.stringify([{ t: 'submissions', c: 'id', seq: 1 }])
           if (sql.includes('information_schema.columns'))
             return JSON.stringify([
-              { t: 'submissions', c: 'id', ty: 'integer', len: null, cls: 'other', req: false },
-              { t: 'submissions', c: 'file_path', ty: 'text', len: null, cls: 'text', req: false },
+              { t: 'submissions', c: 'id', ty: 'integer', len: null, cls: 'other', fill: 'engine_filled' },
+              { t: 'submissions', c: 'file_path', ty: 'text', len: null, cls: 'text', fill: 'nullable' },
             ])
           return JSON.stringify([{ q: 0, c0: '8101' }])
         },

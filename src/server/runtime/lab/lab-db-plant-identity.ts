@@ -133,7 +133,7 @@ function oneToOneFks(graph: DbSchemaGraph, t: DbTableSchema, to: string): DbFore
       fk.refTable === to &&
       singlePkOf(graph, to) === fk.refColumn &&
       ((t.primaryKey.length === 1 && t.primaryKey[0] === fk.column) ||
-        (t.columns.get(fk.column)?.required === true &&
+        (t.columns.get(fk.column)?.fill === 'required' &&
           t.uniqueKeys.some(k => k.length === 1 && k[0] === fk.column))),
   )
 }

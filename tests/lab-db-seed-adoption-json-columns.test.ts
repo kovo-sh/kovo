@@ -130,14 +130,14 @@ function scriptedJsonPlant(conn: DbConnection, log: string[]) {
         return JSON.stringify([{ t: 'documents', c: 'id', seq: 1 }])
       if (catalog('information_schema.columns', 'information_schema.COLUMNS'))
         return JSON.stringify([
-          { t: 'documents', c: 'id', ty: 'integer', len: null, cls: 'signed_int', req: false },
+          { t: 'documents', c: 'id', ty: 'integer', len: null, cls: 'signed_int', fill: 'engine_filled' },
           {
             t: 'documents',
             c: 'data',
             ty: pg ? 'jsonb' : 'json',
             len: null,
             cls: 'json',
-            req: true,
+            fill: 'required',
           },
         ])
       return JSON.stringify([{ q: 0, c0: '8101' }])

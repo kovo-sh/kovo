@@ -105,8 +105,8 @@ describe('DbPlant.lookupKeys (the startup plant attribution primitive)', () => {
     }
     const catalog = {
       columns: [
-        { t: 'users', c: 'id', ty: 'integer', len: null, cls: 'other', req: false },
-        { t: 'users', c: 'email', ty: 'text', len: null, cls: 'text', req: false },
+        { t: 'users', c: 'id', ty: 'integer', len: null, cls: 'other', fill: 'engine_filled' },
+        { t: 'users', c: 'email', ty: 'text', len: null, cls: 'text', fill: 'nullable' },
       ],
       primaryKeys: [{ t: 'users', c: 'id', seq: 1 }],
     }
