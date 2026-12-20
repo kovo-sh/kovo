@@ -12,13 +12,19 @@ const PROFILE_TAIL =
   'cached_input_cost_per_mtok REAL NOT NULL, output_cost_per_mtok REAL NOT NULL, updated_at INTEGER NOT NULL'
 const PROFILE_VALUES = "100, 1, 1048576, 16384, 'medium', 'any', 0.15, 0.003, 0.6, 1"
 
-function sourceDir(build: (db: DatabaseSync) => void): { root: string; source: string; target: string } {
+function sourceDir(build: (db: DatabaseSync) => void): {
+  root: string
+  source: string
+  target: string
+} {
   const root = mkdtempSync(join(tmpdir(), 'kovo-pre-v15-'))
   const source = join(root, 'source')
   mkdirSync(join(source, 'credentials'), { recursive: true, mode: 0o700 })
   writeFileSync(join(source, 'credentials', 'cred-a'), 'k', { mode: 0o600 })
   const db = new DatabaseSync(join(source, 'kovo.sqlite'))
-  db.exec('CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, actor_id TEXT, created_at INTEGER)')
+  db.exec(
+    'CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, actor_id TEXT, created_at INTEGER)',
+  )
   db.exec("INSERT INTO workspaces VALUES ('ws-1', 'Lab', 'actor-1', 1)")
   build(db)
   db.close()
@@ -83,7 +89,9 @@ test('v15 source DB keeps the model_providers join', () => {
       'CREATE TABLE model_profiles (id TEXT PRIMARY KEY, workspace_id TEXT, provider_id TEXT, name TEXT, model TEXT, ' +
         `${PROFILE_TAIL})`,
     )
-    db.exec(`INSERT INTO model_profiles VALUES ('p-1', 'ws-1', 'prov-1', 'flash', 'model-x', ${PROFILE_VALUES})`)
+    db.exec(
+      `INSERT INTO model_profiles VALUES ('p-1', 'ws-1', 'prov-1', 'flash', 'model-x', ${PROFILE_VALUES})`,
+    )
   })
   try {
     prepareIsolatedDataDir({ sourceDataDir: dirs.source, targetDir: dirs.target })

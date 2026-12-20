@@ -190,9 +190,9 @@ export function prepareIsolatedDataDir(input: {
     // key. Pre-v15 (no `provider_id` column): each profile carries its own endpoint, protocol + key, so it seeds as
     // its own provider — the same per-key split the v15 migration keeps when it cannot prove two keys equal.
     const profileColumns = new Set(
-      (sourceClient.prepare('PRAGMA table_info(model_profiles)').all() as Array<{ name: string }>).map(
-        column => column.name,
-      ),
+      (
+        sourceClient.prepare('PRAGMA table_info(model_profiles)').all() as Array<{ name: string }>
+      ).map(column => column.name),
     )
     const profileFields =
       'p.priority, p.context_window, p.max_tokens, p.thinking_level, p.role_affinity, p.input_cost_per_mtok, ' +
