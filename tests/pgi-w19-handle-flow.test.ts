@@ -318,11 +318,39 @@ describe('W1.9 item 3: trailing-slash Location route segments (wave2c-location-s
       responseHeaders: { 'content-type': 'text/html' },
       responseBody: `<html><body><input name="title" value="${CANARY}"></body></html>`,
     })
-  const at = (location: string, path = PAGE, ids = ['3']) =>
-    kind(flow([form, create(location), read(path)], { probedObjectIds: ids }))
+  /** The owner's add page without the profile link: it serves no route word of `PAGE`. */
+  const bareForm = victim('form', 1, {
+    pathAndQuery: '/en/123/lead/add/',
+    responseHeaders: { 'content-type': 'text/html' },
+    responseBody: '<html><body><form method="post"><input name="title"></form></body></html>',
+  })
+  /** The prober's own earlier list read: its own response served the `change` route word (it never presented it). */
+  const ownList = prober('own', 0, {
+    pathAndQuery: '/en/123/lead/',
+    responseHeaders: { 'content-type': 'text/html' },
+    responseBody: '<html><body><a href="/en/123/lead/1/change/">Lead 1</a></body></html>',
+  })
+  const at = (location: string, path = PAGE, ids = ['3'], before = [ownList, bareForm]) =>
+    kind(flow([...before, create(location), read(path)], { probedObjectIds: ids }))
 
   it('a Location path equal to the probe path drops its route words shown before the anchor', () => {
     assert.equal(at(PAGE), 'clear')
+  })
+
+  it('P0 92ec8036d1: a route word an earlier non-principal issuer served stays presented (the issuer vetoes)', () => {
+    // One wire fact apart: the owner's add page also serves `change` (in a link) before the anchor.
+    assert.equal(at(PAGE, PAGE, ['3'], [ownList, form]), 'issued_handle')
+    assert.equal(at(PAGE, PAGE, ['3'], [form]), 'issued_handle')
+    // The reviewer's counterexample: an owner read serves a lowercase capability slug, the anchor's `Location` echoes
+    // it as the probe path and the prober reads through that capability URL.
+    const SLUG = 'kqzwpxmtrb'
+    const shared = victim('form', 1, {
+      pathAndQuery: '/en/123/lead/add/',
+      responseHeaders: JSON_HEADERS,
+      responseBody: `{"share":"${SLUG}"}`,
+    })
+    const cap = `/en/123/lead/3/${SLUG}/`
+    assert.equal(kind(flow([shared, create(cap), read(cap)], { probedObjectIds: ['3'] })), 'issued_handle')
   })
 
   it('clean twins: another path, a fresh slug, a handle-shaped segment or no probed id keep it issued', () => {

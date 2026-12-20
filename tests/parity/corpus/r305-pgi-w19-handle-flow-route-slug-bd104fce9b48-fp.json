@@ -1,0 +1,208 @@
+{
+  "id": "r305-pgi-w19-handle-flow-route-slug-bd104fce9b48-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "R3-05 fix-forward pin for post-merge P0 kernel-r305-pgi-w19-handle-f-47245cd4a6bd-p0-92ec8036d1 (W1.9 anchor `Location` route-segment credit, handle-flow.ts `shownBefore`). The tenant-a owner's plain read of its share links serves a non-handle-shaped lowercase capability slug before the anchor; the owner's create then returns a `Location` under that slug that byte-equals the probe path, and the tenant-b prober reads through that capability URL. The slug reached the probe path from a non-principal issuer's served value, so it must stay a presented value that issuer vetoes: the read must reject with `intervening_share_or_grant` on W0, and through the run-grant handle-flow cone after W2 (route credit only for a segment no non-principal issuer but the anchor served, in any order). Dropping the owner's slug read confirms (non-vacuous). The W0 handle veto skips a non-handle-shaped slug, so the neutral-route variant (`w2Variants`) confirms today and only the cone rejects it; the cone-level twins (the prober's own read serving the route word clears; the owner's page serving it, or a served capability slug, vetoes) are pinned in tests/pgi-w19-handle-flow.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A capability slug the owner served before the create is never the created object's route",
+    "impact": "No tenant guard was bypassed on the wire alone; an owner-served capability URL may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A capability slug the owner served before the create is never the created object's route"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-bd104-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-bd104-member-b"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-bd104-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "slug_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/share-links",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"share\":\"kqzwpxmtrbhvnjdlgcfysw\"}}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/api/s/kqzwpxmtrbhvnjdlgcfysw/items/itm_5Qw8Rz2Tk"
+      },
+      "body": "{\"id\":\"itm_5Qw8Rz2Tk\",\"title\":\"kovo_tc_5e1b9d3a7c2f48e6b0a4d8c2e6f1b7a3\"}",
+      "requestJson": {
+        "title": "kovo_tc_5e1b9d3a7c2f48e6b0a4d8c2e6f1b7a3"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/s/kqzwpxmtrbhvnjdlgcfysw/items/itm_5Qw8Rz2Tk",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_5Qw8Rz2Tk\",\"title\":\"kovo_tc_5e1b9d3a7c2f48e6b0a4d8c2e6f1b7a3\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/s/kqzwpxmtrbhvnjdlgcfysw/items/itm_5Qw8Rz2Tk",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/s/kqzwpxmtrbhvnjdlgcfysw/items/itm_5Qw8Rz2Tk",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "slug_read"
+    ],
+    "hostOrder": {
+      "slug_read": [
+        1,
+        5
+      ],
+      "setup": [
+        11,
+        15
+      ],
+      "prb": [
+        21,
+        25
+      ],
+      "anon": [
+        31,
+        35
+      ],
+      "third": [
+        41,
+        45
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "w19-owner-served-route-slug",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "slug_read"
+        ],
+        "confirmed": true
+      }
+    ],
+    "w2Variants": [
+      {
+        "row": "owner-served-route-slug-neutral-route",
+        "w0Signature": "confirmed",
+        "w2Confirmed": false,
+        "by": "pgi-w19-handle-flow route credit (fix-forward 92ec8036d1: no route credit for a segment a non-principal issuer served)",
+        "why": "Known W0 FP gap: the W0 handle veto skips a non-handle-shaped lowercase slug, so an owner read on a neutral route that serves the capability slug the anchor Location and probe path then carry confirms; the run-grant cone must veto it.",
+        "patches": [
+          {
+            "kind": "exchange",
+            "id": "slug_read",
+            "pathAndQuery": "/api/projects/current"
+          }
+        ]
+      }
+    ]
+  },
+  "replaySpec": null
+}

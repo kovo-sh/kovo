@@ -582,21 +582,24 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
   // W1.7 alias first sight: a bound id another non-principal exchange not provably after the anchor served (case-folded),
   // or may have served (a blind response), is not the anchor's own first-sight mint: it stays a presented value.
   // W1.9: or spelled it only in a decoded view (a base64-wrapped state blob; a decode ceiling sights).
+  const servedBy = (e: FactExchange, v: string): boolean => {
+    const hay = run.hay(e)
+    const needle = v.toLowerCase()
+    return (
+      hay.blind ||
+      occursHandle(needle, hay.all.toLowerCase()) ||
+      decodedSighting(run.planes(e).response, needle)
+    )
+  }
   const sightedElsewhere = (v: string, a: FactExchange): boolean =>
-    issuers.some(e => {
-      if (e === a || run.follows(a, e)) return false
-      const hay = run.hay(e)
-      const needle = v.toLowerCase()
-      return (
-        hay.blind ||
-        occursHandle(needle, hay.all.toLowerCase()) ||
-        decodedSighting(run.planes(e).response, needle)
-      )
-    })
+    issuers.some(e => e !== a && !run.follows(a, e) && servedBy(e, v))
   const sealed = [probe, ...others]
   // W1.9 route segment: one the wire showed before the anchor was sent (a request token or a whole response value), so
   // never the anchor's fresh mint (a lowercase capability slug in the created object's `Location` stays presented).
+  // P0 92ec8036d1: and one no non-principal issuer but the anchor served (case-folded, decoded or blind; in any order),
+  // so an earlier issuer's capability slug the anchor's `Location` echoes stays presented for that issuer to veto.
   const shownBefore = (seg: string, a: FactExchange): boolean =>
+    !issuers.some(e => e !== a && servedBy(e, seg)) &&
     sealed.some(e => {
       if (e === a || !run.follows(e, a)) return false
       const hay = run.hay(e)
