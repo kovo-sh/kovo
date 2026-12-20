@@ -16,7 +16,10 @@ import {
 } from './tenancy-secondary-fk.ts'
 import { findObjectById } from '../support/tenancy-record-id-keys.ts'
 import { isShareOrGrantFact, serverDefaultedEnums } from './tenancy-visibility.ts'
-import { anchorPublicOrShared } from './tenancy-visibility-wire-control.ts'
+import {
+  anchorPublicOrShared,
+  wireRefutedVisibilityPairs,
+} from './tenancy-visibility-wire-control.ts'
 import {
   attackerCarrierVeto,
   deleteParentFk,
@@ -124,13 +127,12 @@ function isBoundAttackerBaseline(
 const anyAnchorPublicOrShared = (
   vq: Omit<Parameters<typeof anchorPublicOrShared>[0], 'victimId'>,
   ids: readonly string[],
-  wire: Parameters<typeof anchorPublicOrShared>[1],
-  team: ReadonlySet<string> | null,
+  refuted: ReadonlySet<string> | null,
   peer: boolean,
   explicit: boolean | undefined,
 ): boolean =>
   (ids.length > 0 ? ids : [null]).some(victimId =>
-    anchorPublicOrShared({ ...vq, victimId }, wire, team, peer, explicit),
+    anchorPublicOrShared({ ...vq, victimId }, refuted, peer, explicit),
   )
 /**
  * BH4-03: canonical unfiltered collection read binding the seed canary to the victim object, or an HTML PRG tenant-selector /
@@ -238,9 +240,10 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
     probe: probeFact,
     victimTenant,
   }
-  const wire = wireControlMode(mode) && !isBaseline && !unauth ? mode : null // wire controls first
+  const wire = wireControlMode(mode) && !unauth ? mode : null // wire controls first (S1: baseline too)
   const vq = { ...aq, victimPersona: c.victimMint.ownerPersona, canary: input.victimCanary }
-  if (anyAnchorPublicOrShared(vq, bind.vetoIds, wire, team, peer, anchor.isShareOrGrantMutation))
+  const refuted = wireRefutedVisibilityPairs(vq, bind.vetoIds, wire, team) // anchor + probe strip
+  if (anyAnchorPublicOrShared(vq, bind.vetoIds, refuted, peer, anchor.isShareOrGrantMutation))
     return no('victim_anchor_public_or_shared', 'anchor public/shared', ev)
   const carrier = attackerCarrierVeto(c.custody)
   if (carrier) return no(carrier, 'victim canary carried by an attacker-tenant record', ev)
@@ -342,11 +345,11 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
       'intervening_share_or_grant',
       ...handleVetoReject(graph, handle, { ...evRefl, interveningShareFree: false }),
     )
-  if ((seedCollection || unauth) && probePublicOrShared(probeFact, bind.vetoIds, team)) {
+  if ((seedCollection || unauth) && probePublicOrShared(probeFact, bind.vetoIds, refuted)) {
     return no('victim_anchor_public_or_shared', 'listed object is public/shared', ev)
   }
   if (isBaseline) {
-    if (isShareOrGrantFact(probeFact, false, true, victimId, team))
+    if (isShareOrGrantFact(probeFact, false, true, victimId, refuted))
       return no('victim_anchor_public_or_shared', 'probed object is public/shared', ev)
     const attPool = [...opt(input.attackerBaselineExchange), ...ctl, ...transcript]
     const seen = new Set<string>(),

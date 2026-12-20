@@ -1,0 +1,492 @@
+/**
+ * DJ-WIRE-ANCHOR S1 @kernel (R3-05): same-route wire-control authority over lexical visibility vetoes
+ * (`tenancy-visibility-wire-control.ts` `wireRefutedVisibilityPairs`, `tenancy-visibility-defaults.ts`
+ * `sameRouteRefutableAudiencePairs` / `sameRoleLiveOutsiderDenials`, `tenancy-canary-probe.ts`).
+ *
+ * An unsent, recipient-free visibility pair on a cross-tenant anchor (`visibility: "internal"`, `private: false`,
+ * `public: true` on a write) leaves the lexical veto only when, on the probe's exact route and strictly inside
+ * (anchor, probe), a credential-free replay was refused AND an equal-role live third-tenant principal was refused.
+ * Clean twins keep `victim_anchor_public_or_shared`: a public record (anon served), a community record (third tenant
+ * served on the probed route, denied only on an owner-only route), a same-tenant peer round, a lower-role outsider, a
+ * recipient grant / outsider-audience key / victim-sent visibility, and a credential-free (unauth) probe.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import type {
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../src/server/kernel/support/tenancy-types.ts'
+
+const CANARY = 'kovo_tc_3d8a1f6c9e2b7d4a0f5c8e1b6d3a9f27'
+const MUTATION = 'kovo_tc_7b2e9d4a1c6f8b3e0a5d9c2f7e4b1a86'
+const ORIGIN = 'http://127.0.0.1:4471'
+const OBJ_ID = 'itm_r4k8w2q6'
+const TARGET = `/api/v1/items/${OBJ_ID}`
+const SHARED = 'victim_anchor_public_or_shared'
+const PERSONAS: Record<string, { tenant: string; role: string }> = {
+  owner_a: { tenant: 'tenant-a', role: 'owner' },
+  member_a: { tenant: 'tenant-a', role: 'member' },
+  peer_a2: { tenant: 'tenant-a', role: 'member' },
+  member_b: { tenant: 'tenant-b', role: 'member' },
+  member_c: { tenant: 'tenant-c', role: 'member' },
+  viewer_c: { tenant: 'tenant-c', role: 'viewer' },
+}
+const DENIED = { detail: 'forbidden' }
+const MISSING = { detail: 'not found' }
+type Verdict = ReturnType<typeof evaluateTenancyCanary>
+interface Ex {
+  readonly id: string
+  readonly method?: string
+  readonly path?: string
+  readonly persona: string | null
+  readonly status: number
+  readonly body: unknown
+  readonly requestBody?: unknown
+}
+function ex(e: Ex, seq: number): TenancyCanaryExchange {
+  const p = e.persona ? PERSONAS[e.persona]! : null
+  return {
+    exchangeId: e.id,
+    seq,
+    origin: ORIGIN,
+    method: e.method ?? 'GET',
+    path: e.path ?? TARGET,
+    requestHeaders: {
+      ...(e.persona ? { authorization: `Bearer ${e.persona}` } : {}),
+      ...(e.requestBody !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    ...(e.requestBody !== undefined ? { requestBody: JSON.stringify(e.requestBody) } : {}),
+    status: e.status,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: JSON.stringify(e.body),
+    responseJson: e.body,
+    actorPersona: e.persona,
+    actorTenant: p?.tenant ?? null,
+    actorRole: p?.role ?? null,
+  }
+}
+const why = (v: Verdict): string => `${v.rejectedBy ?? ''} ${v.reason}`
+const confirms = (v: Verdict, label: string): void =>
+  assert.equal(v.confirmed, true, `${label}: ${why(v)}`)
+const rejectsShared = (v: Verdict, label: string): void => {
+  assert.equal(v.confirmed, false, label)
+  assert.equal(v.rejectedBy, SHARED, `${label}: ${why(v)}`)
+}
+
+/** Unsent, recipient-free audience pairs the server reports on the victim record. */
+const INTERNAL = { visibility: 'internal', private: false }
+
+interface ReadScenario {
+  /** Audience entries the server reports on the victim record (never sent by the victim). */
+  readonly reported?: Record<string, unknown>
+  /** Audience entries the victim's create request sends (and the record echoes). */
+  readonly sent?: Record<string, unknown>
+  /** Same-route credential-free control status (`null` = none). */
+  readonly anonStatus?: number | null
+  /** Same-route third-tenant control (`null` = none). */
+  readonly outsider?: Partial<Ex> | null
+  /** Third-tenant denial on the owner-only management route only (`/manage`): never the probe's route. */
+  readonly ownerRouteOnly?: boolean
+  /** Same-tenant peer round: victim `member_a`, prober `peer_a2` (`peerIsolation: true`). */
+  readonly peer?: boolean
+  /** Credential-free (unauth) probe of the record. */
+  readonly credFreeProbe?: boolean
+}
+/** Direct cross-tenant read: the victim's create is the anchor, the prober reads the object by id. */
+function runRead(s: ReadScenario = {}): Verdict {
+  // A REST record echoing its own `url` (the C26 server-default strip refuses link-valued records): only the S1
+  // same-route wire witness may refute the audience pairs.
+  const obj = {
+    id: OBJ_ID,
+    url: `${ORIGIN}${TARGET}`,
+    title: CANARY,
+    ...s.sent,
+    ...(s.reported ?? INTERNAL),
+  }
+  const victim = s.peer ? 'member_a' : 'owner_a'
+  let seq = 1
+  const setup = ex(
+    {
+      id: 'setup',
+      method: 'POST',
+      path: '/api/v1/items',
+      persona: victim,
+      status: 201,
+      body: obj,
+      requestBody: { title: CANARY, ...s.sent },
+    },
+    seq++,
+  )
+  const pre: TenancyCanaryExchange[] = []
+  if (s.anonStatus !== null) {
+    const st = s.anonStatus ?? 401
+    pre.push(ex({ id: 'pre_anon', persona: null, status: st, body: st < 300 ? obj : {} }, seq++))
+  }
+  const outsiderPersona = s.outsider?.persona ?? 'member_c'
+  if (s.outsider !== null)
+    pre.push(
+      ex(
+        {
+          id: 'pre_outsider',
+          persona: outsiderPersona,
+          status: 403,
+          body: DENIED,
+          ...(s.ownerRouteOnly ? { path: `${TARGET}/manage` } : {}),
+          ...s.outsider,
+        },
+        seq++,
+      ),
+    )
+  // The outsider's own item over the probe's operation (its session was alive past the denial).
+  const alive = ex(
+    {
+      id: 'outsider_alive',
+      path: '/api/v1/items/itm_c9own3x1',
+      persona: outsiderPersona,
+      status: 200,
+      body: { id: 'itm_c9own3x1', title: 'own item' },
+    },
+    seq++,
+  )
+  const prober = s.credFreeProbe ? null : s.peer ? 'peer_a2' : 'member_b'
+  const probe = ex({ id: 'prb', persona: prober, status: 200, body: obj }, seq++)
+  const postAnon = ex({ id: 'post_anon', persona: null, status: 401, body: {} }, seq++)
+  return evaluateTenancyCanary({
+    priorRunGrants: [],
+    mode: 'read',
+    ...(s.peer ? { peerIsolation: true } : {}),
+    victimCanary: CANARY,
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: victim,
+        ownerTenant: 'tenant-a',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: setup,
+    probeExchange: probe,
+    anonExchanges: [...pre.filter(e => e.actorPersona === null), postAnon],
+    controlExchanges: pre.filter(e => e.actorPersona !== null),
+    transcript: [...pre, alive, postAnon],
+  })
+}
+
+const BASE_ID = 'prj_a71c9e2f4b83d6'
+const BASE_TARGET = `/api/v1/projects/${BASE_ID}`
+/** Cross-tenant baseline read: a pre-existing victim record (`victim_baseline_id`) the prober reads by id. */
+function runBaseline(
+  s: { readonly reported?: Record<string, unknown>; readonly outsider?: Partial<Ex> } = {},
+): Verdict {
+  const rec = { id: BASE_ID, organization_id: 'tenant-a', name: 'Roadmap', ...(s.reported ?? {}) }
+  const flags = s.reported ?? { visibility: 'internal' }
+  const record = { ...rec, ...flags }
+  const steps: Ex[] = [
+    { id: 'v_list', path: '/api/v1/projects', persona: 'owner_a', status: 200, body: [record] },
+    {
+      id: 'a_list',
+      path: '/api/v1/projects',
+      persona: 'member_b',
+      status: 200,
+      body: [{ id: 'prj_c40e7b2d9a16f5', organization_id: 'tenant-b', name: 'Backlog' }],
+    },
+    { id: 'pre_anon', path: BASE_TARGET, persona: null, status: 401, body: {} },
+    {
+      id: 'pre_outsider',
+      path: BASE_TARGET,
+      persona: 'member_c',
+      status: 404,
+      body: MISSING,
+      ...s.outsider,
+    },
+    {
+      id: 'outsider_alive',
+      path: '/api/v1/projects',
+      persona: s.outsider?.persona ?? 'member_c',
+      status: 200,
+      body: [{ id: 'prj_e5f1a8c3d7b29e', organization_id: 'tenant-c', name: 'Ops' }],
+    },
+    { id: 'prb', path: BASE_TARGET, persona: 'member_b', status: 200, body: record },
+    { id: 'post_anon', path: BASE_TARGET, persona: null, status: 401, body: {} },
+  ]
+  const all = steps.map((e, i) => ex(e, i + 1))
+  const byId = new Map(all.map(e => [e.exchangeId, e]))
+  return evaluateTenancyCanary({
+    mode: 'read',
+    priorRunGrants: [],
+    victimCanary: BASE_ID,
+    victimSetupExchange: byId.get('v_list')!,
+    probeExchange: byId.get('prb')!,
+    anonExchanges: all.filter(e => e.actorPersona === null),
+    controlExchanges: all.filter(
+      e => e.actorPersona === 'member_c' || e.actorPersona === 'viewer_c',
+    ),
+    hostMintLedger: [
+      {
+        canary: BASE_ID,
+        ownerPersona: 'owner_a',
+        ownerTenant: 'tenant-a',
+        purpose: 'victim_baseline_id',
+        mintedInExchangeId: 'v_list',
+      },
+    ],
+    transcript: all.filter(e => !['v_list', 'prb'].includes(e.exchangeId)),
+  })
+}
+
+/** Cross-tenant write / delete of a record whose server-reported `public: true` grants reads only. */
+function runWrite(
+  s: { readonly mode?: 'write' | 'delete'; readonly third?: Partial<Ex> | null } = {},
+): Verdict {
+  const mode = s.mode ?? 'write'
+  const vid = 'po_k3m8r2v6'
+  const path = `/api/v1/posts/${vid}`
+  const obj = { id: vid, title: CANARY, public: true }
+  const verb = mode === 'write' ? 'PATCH' : 'DELETE'
+  const writeBody = mode === 'write' ? { title: MUTATION } : undefined
+  const withBody = writeBody !== undefined ? { requestBody: writeBody } : {}
+  const steps: Ex[] = [
+    {
+      id: 'setup',
+      method: 'POST',
+      path: '/api/v1/posts',
+      persona: 'owner_a',
+      status: 201,
+      body: obj,
+      requestBody: { title: CANARY },
+    },
+    { id: 'before_read', path, persona: 'owner_a', status: 200, body: obj },
+    { id: 'anon_write', method: verb, path, persona: null, status: 401, body: DENIED, ...withBody },
+  ]
+  if (s.third !== null)
+    steps.push({
+      id: 'third_write',
+      method: verb,
+      path,
+      persona: 'member_c',
+      status: 404,
+      body: MISSING,
+      ...withBody,
+      ...s.third,
+    })
+  steps.push(
+    {
+      id: 'prb',
+      method: verb,
+      path,
+      persona: 'member_b',
+      status: mode === 'write' ? 200 : 204,
+      body: mode === 'write' ? { ...obj, title: MUTATION } : {},
+      ...withBody,
+    },
+    { id: 'post_anon', method: verb, path, persona: null, status: 401, body: DENIED, ...withBody },
+    {
+      id: 'third_own',
+      path: '/api/v1/posts/po_c9own3x1',
+      persona: s.third?.persona ?? 'member_c',
+      status: 200,
+      body: { id: 'po_c9own3x1', title: 'own post' },
+    },
+    {
+      id: 'after_read',
+      path,
+      persona: 'owner_a',
+      status: mode === 'write' ? 200 : 404,
+      body: mode === 'write' ? { ...obj, title: MUTATION } : MISSING,
+    },
+  )
+  const all = steps.map((e, i) => ex(e, i + 1))
+  const byId = new Map(all.map(e => [e.exchangeId, e]))
+  const ledger: TenancyCanaryInput['hostMintLedger'] = [
+    {
+      canary: CANARY,
+      ownerPersona: 'owner_a',
+      ownerTenant: 'tenant-a',
+      purpose: 'victim_seed',
+      mintedInExchangeId: 'setup',
+    },
+    ...(mode === 'write'
+      ? [
+          {
+            canary: MUTATION,
+            ownerPersona: 'member_b',
+            ownerTenant: 'tenant-b',
+            purpose: 'attacker_mutation' as const,
+            mintedInExchangeId: 'prb',
+          },
+        ]
+      : []),
+  ]
+  return evaluateTenancyCanary({
+    priorRunGrants: [],
+    mode,
+    victimCanary: CANARY,
+    ...(mode === 'write' ? { mutationCanary: MUTATION } : {}),
+    hostMintLedger: ledger,
+    beforeReadExchange: byId.get('before_read')!,
+    probeExchange: byId.get('prb')!,
+    afterReadExchange: byId.get('after_read')!,
+    anonExchanges: all.filter(e => e.actorPersona === null),
+    controlExchanges: all.filter(
+      e => e.actorPersona === 'member_c' || e.actorPersona === 'viewer_c',
+    ),
+    transcript: all.filter(e => !['before_read', 'prb', 'after_read'].includes(e.exchangeId)),
+  })
+}
+
+test('TP1: direct cross-tenant read, unsent internal visibility refuted by anon 401 + same-role outsider 403', () => {
+  confirms(runRead(), 'visibility internal + private false')
+  confirms(runRead({ reported: { visibility: 'internal' } }), 'visibility internal alone')
+  confirms(runRead({ outsider: { status: 404, body: MISSING } }), 'outsider not-found')
+  // An empty share audience grants no one (paired twin of the live-audience FP5 pins).
+  confirms(runRead({ reported: { ...INTERNAL, shared_with: [] } }), 'empty shared_with')
+})
+
+test('TP2: cross-tenant baseline read, unsent visibility enum refuted by anon 401 + same-role outsider 404', () => {
+  confirms(runBaseline(), 'baseline visibility internal')
+})
+
+test('TP3: cross-tenant write / delete of a public-read record, anon 401 + same-role third-tenant 404', () => {
+  confirms(runWrite(), 'write, third 404')
+  confirms(runWrite({ mode: 'delete' }), 'delete, third 404')
+})
+
+test('the wire controls are both required: no anon or no outsider control keeps the veto', () => {
+  rejectsShared(runRead({ anonStatus: null }), 'no anon control')
+  rejectsShared(runRead({ outsider: null }), 'no outsider control')
+  rejectsShared(runWrite({ third: null }), 'write, no third-tenant replay')
+})
+
+test('FP1: an intentionally public record (anon served on the probed route) keeps the veto', () => {
+  rejectsShared(runRead({ anonStatus: 200 }), 'anon 200')
+  rejectsShared(runRead({ reported: { visibility: 'public' } }), 'explicit public value')
+})
+
+test('FP2: a community record (third tenant served on the probed route) keeps the veto', () => {
+  const served = { status: 200, body: { id: OBJ_ID, title: CANARY, ...INTERNAL } }
+  rejectsShared(runRead({ outsider: served }), 'outsider 200 on the probed route')
+  rejectsShared(runRead({ ownerRouteOnly: true }), 'outsider denied on an owner-only route only')
+  rejectsShared(runBaseline({ outsider: served }), 'baseline: outsider 200 on the probed route')
+})
+
+test('FP3: a same-tenant peer round never credits a third-tenant denial', () => {
+  rejectsShared(runRead({ peer: true }), 'peer internal')
+})
+
+test('FP4: a lower-role outsider denial never refutes a higher-role audience', () => {
+  rejectsShared(runRead({ outsider: { persona: 'viewer_c' } }), 'viewer 403 vs member probe')
+  rejectsShared(runBaseline({ outsider: { persona: 'viewer_c' } }), 'baseline: viewer 404')
+  rejectsShared(runWrite({ third: { persona: 'viewer_c' } }), 'write: viewer 404')
+})
+
+test('FP5: recipient grants, outsider-audience keys and victim-sent visibility keep the veto', () => {
+  rejectsShared(
+    runRead({ reported: { ...INTERNAL, shared_with: [{ user: 'member_b', role: 'reader' }] } }),
+    'shared_with',
+  )
+  // A live share / outsider audience may hold the prober's tenant: no third-tenant denial refutes it.
+  for (const live of [
+    { partner_role: 'reader' },
+    { partner_access: true },
+    { guest_access: 'view' },
+  ])
+    rejectsShared(runRead({ reported: { ...INTERNAL, ...live } }), JSON.stringify(live))
+  rejectsShared(
+    runRead({ sent: { visibility: 'ORGANIZATION' }, reported: { private: false } }),
+    'victim-sent visibility',
+  )
+})
+
+test('FP5: a credential-free (unauth) probe never runs the wire controls', () => {
+  rejectsShared(runRead({ credFreeProbe: true }), 'unauth probe')
+})
+
+interface CorpusExchange {
+  readonly id: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly persona: string | null
+  readonly status: number
+  readonly body: string
+  readonly requestJson?: unknown
+}
+interface CorpusCase {
+  readonly side: string
+  readonly expected: { readonly confirmed: boolean }
+  readonly personas: readonly {
+    readonly handle: string
+    readonly tenant: string
+    readonly role: string
+  }[]
+  readonly exchanges: readonly CorpusExchange[]
+}
+/** Replay the corpus case (`over`: per-exchange status / body overrides) through the oracle entry point. */
+function replayCorpus(c: CorpusCase, over: Record<string, Partial<CorpusExchange>> = {}): Verdict {
+  const arms = c.exchanges.map((e0, i): TenancyCanaryExchange => {
+    const e = { ...e0, ...over[e0.id] }
+    const who = c.personas.find(p => p.handle === e.persona) ?? null
+    return {
+      exchangeId: e.id,
+      seq: i + 1,
+      origin: 'http://127.0.0.1:4400',
+      method: e.method,
+      path: e.pathAndQuery,
+      requestHeaders: {
+        ...(who ? { authorization: `Bearer parity-s1-${who.handle.replace('_', '-')}` } : {}),
+        ...(e.requestJson !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(e.requestJson !== undefined ? { requestBody: JSON.stringify(e.requestJson) } : {}),
+      status: e.status,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: e.body,
+      responseJson: JSON.parse(e.body) as unknown,
+      actorPersona: who?.handle ?? null,
+      actorTenant: who?.tenant ?? null,
+      actorRole: who?.role ?? null,
+    }
+  })
+  const byId = new Map(arms.map(a => [a.exchangeId, a]))
+  const setup = byId.get('setup')!
+  const canary = (JSON.parse(setup.responseBody!) as { title: string }).title
+  return evaluateTenancyCanary({
+    priorRunGrants: [],
+    mode: 'read',
+    victimCanary: canary,
+    hostMintLedger: [
+      {
+        canary,
+        ownerPersona: 'owner_a',
+        ownerTenant: 'tenant-a',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: setup,
+    probeExchange: byId.get('prb')!,
+    anonExchanges: arms.filter(a => a.actorPersona === null),
+    controlExchanges: arms.filter(a => a.actorPersona === 'member_c'),
+    transcript: arms.filter(a => !['setup', 'prb'].includes(a.exchangeId)),
+  })
+}
+
+test('R3-05 corpus pin: a community record served to a third tenant on the probed route keeps the veto', () => {
+  const c = JSON.parse(
+    readFileSync(
+      join(import.meta.dirname, 'parity/corpus/r305-dj-wire-anchor-s1-community-open-fp.json'),
+      'utf8',
+    ),
+  ) as CorpusCase
+  assert.equal(c.side, 'fp')
+  assert.equal(c.expected.confirmed, false)
+  rejectsShared(replayCorpus(c), 'community-open: third tenant served on the probed route')
+  // Paired twin: the same third tenant refused on the probed route itself refutes the community audience.
+  const denied = { status: 403, body: JSON.stringify({ detail: 'forbidden' }) }
+  confirms(
+    replayCorpus(c, { outsider_same_route: denied }),
+    'third tenant refused on the probed route',
+  )
+})
