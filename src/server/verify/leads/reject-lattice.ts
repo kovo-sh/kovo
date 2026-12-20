@@ -142,12 +142,6 @@ export interface RejectCodeWitnessContext {
   readonly policyPremiseVerified?: boolean
 }
 
-/** Oracles whose readback-less write ceiling routes to Tier 2 (never another family's readback code). */
-const READBACKLESS_CEILING_ORACLES: ReadonlySet<string> = new Set([
-  'intra_tenant_rbac',
-  'intra_tenant_rbac_bfla',
-])
-
 /**
  * DJ-VIS S3: a premise-verified RBAC write the app answers with no HTTP-readable state delta (a bodyless `204` with no
  * readback, or a markup readback that binds no record) is a Tier 1 ceiling, not a missing control: it routes to Tier 2
@@ -158,7 +152,7 @@ function readbacklessCeilingClass(
   c: string,
   witness: RejectCodeWitnessContext,
 ): LeadRejectClass | null {
-  if (witness.oracle === undefined || !READBACKLESS_CEILING_ORACLES.has(witness.oracle)) return null
+  if (witness.oracle !== 'intra_tenant_rbac' && witness.oracle !== 'intra_tenant_rbac_bfla') return null
   if (witness.policyPremiseVerified !== true || witness.anonDeniedOnSameObject !== true) return null
   const readbackGap = c === 'missing_state_readback' || c === 'missing_readback_field'
   if (readbackGap && witness.bodyless204WriteNoReadback === true) return 'structural_block'

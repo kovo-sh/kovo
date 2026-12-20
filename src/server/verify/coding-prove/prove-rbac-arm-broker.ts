@@ -401,7 +401,11 @@ const corroborationLabel = (c: SoftDenialCorroboration): string =>
  */
 const CORROBORATED = new WeakMap<object, Set<string>>()
 
-const pathOf = (pathAndQuery: string): string => pathAndQuery.split(/[?#]/, 1)[0] ?? pathAndQuery
+/** The pathname of a recorded `pathAndQuery` (cut at the first `?` or `#`). */
+function pathOf(pathAndQuery: string): string {
+  const cuts = [pathAndQuery.indexOf('?'), pathAndQuery.indexOf('#')].filter(i => i >= 0)
+  return cuts.length === 0 ? pathAndQuery : pathAndQuery.slice(0, Math.min(...cuts))
+}
 const opKeyOf = (method: string, pathAndQuery: string): string =>
   canonicalLeadOperationKey(method, pathOf(pathAndQuery))
 const setsCookie = (ex: RecordedRequestExchange): boolean =>
@@ -428,7 +432,7 @@ export async function corroborateSingleSoftDenial(input: {
   const member = norm(probe.actorPersona)
   const done = CORROBORATED.get(port.send) ?? new Set<string>()
   CORROBORATED.set(port.send, done)
-  const pairKey = JSON.stringify([norm(probe.origin).replace(/\/+$/, ''), member])
+  const pairKey = JSON.stringify([norm(probe.origin), member])
   if (done.has(pairKey)) return { kind: 'skipped', reason: 'already_corroborated' }
   const held = new Set([
     opKeyOf(probe.method, probe.path),
