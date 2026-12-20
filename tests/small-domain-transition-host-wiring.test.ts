@@ -401,7 +401,7 @@ describe('selectMultiLeafJsonTarget (baseline vs readback)', () => {
     base: ReturnType<typeof doc>,
     after: ReturnType<typeof doc>,
     again: ReturnType<typeof doc>,
-  ) => selectMultiLeafJsonTarget(base, after, again, probe, [])
+  ) => selectMultiLeafJsonTarget(base, after, again, probe, [], () => false)
 
   test('a nested boolean flip derives its exact position', () => {
     const base = doc({ data: { id: 1, flags: [false, true] } })

@@ -19,10 +19,17 @@
  *    (no `C0`: the cycle is cited without one and the kernel refuses it `calibration_command_unserved`).
  * Every cited exchange is a host-recorded fact selected by host persona custody (never a script-named id). `null`: the
  * probe names the field, or the cycle is incomplete (the probe keeps its `body_field` intent, unchanged).
+ * DJ-3 S1b: the cycle is target-free (`commandCycleOf`), so the producer cites it BEFORE target selection and admits a
+ * multi-leaf tie or a string `enum` leaf only through `commandCycleAdmits` (the kernel's `judgeJsonCommandCalibration`).
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { readCodecPath, type CodecDocument } from '../../kernel/causal/entity-binding.ts'
-import { jsonDocument } from '../../kernel/causal/small-domain-diff.ts'
+import {
+  jsonDocument,
+  judgeJsonCommandCalibration,
+  type JsonCommandLine,
+} from '../../kernel/causal/small-domain-diff.ts'
+import type { JsonCommandBody } from '../../kernel/causal/terminal-command-calibration.ts'
 import { latestRecorded } from './prove-causal-disclosure-producer.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
@@ -99,10 +106,18 @@ export function commandCalibrationOf(
   target: SmallDomainFieldTarget,
   decode: (exchange: RecordedProveExchange) => CodecDocument,
 ): CommandCalibrationCustody | null {
+  return namesNoField(claim.probe, target) ? commandCycleOf(exchanges, claim, decode) : null
+}
+
+/** The owner's recorded command cycle of the claim, whatever field it sets (`null`: incomplete or not the owner's). */
+export function commandCycleOf(
+  exchanges: readonly RecordedProveExchange[],
+  claim: CommandClaim,
+  decode: (exchange: RecordedProveExchange) => CodecDocument,
+): CommandCalibrationCustody | null {
   const { probe, baseline } = claim
   const owner = claim.create.actorPersona
   if (owner === probe.actorPersona || decode(baseline).kind !== 'json') return null
-  if (!namesNoField(probe, target)) return null
   const ownerBefore = (e: RecordedProveExchange, seq: number) =>
     e.actorPersona === owner && e.seq < seq && e.exchangeId !== probe.exchangeId
   const cmd2 = latestRecorded(
@@ -146,6 +161,74 @@ export function commandCalibrationOf(
   const settle: CommandSettleCustody =
     control === null ? { kind: 'repeat_served' } : { kind: 'terminal_refused', control }
   return { kind: 'calibrated_command', calibration: { create, before, cycles, settle }, afterAgain }
+}
+
+/**
+ * DJ-3 S1b: the cited cycle calibrates `target` (the producer's selection oracle), fail closed:
+ *  - the probe names no value at the field (`namesNoField`, the `calibrated_command` plane);
+ *  - every calibration write (the cycle's creates precede its reads, which precede `cmd1 < cmd2`) sits strictly before
+ *    the claim's create, so none ever lands in the victim's create-to-probe quiet window;
+ *  - the kernel's own `judgeJsonCommandCalibration` admits the field on the decoded reads (command congruence, the
+ *    `P_cal` direction, the `P_cal2` / toggle bar, calibrated side effects, `after'` persistence).
+ * The host knows no canonical actor ids, so `actor_principal_value` is the kernel's alone (`actorIds: []`); the handle
+ * of each line is its one path segment the other line swaps (`oneSegmentSwap`); the kernel rebinds both.
+ */
+export function commandCycleAdmits(
+  custody: CommandCalibrationCustody,
+  claim: CommandClaim & { readonly reRead: RecordedProveExchange },
+  target: SmallDomainFieldTarget,
+  decode: (exchange: RecordedProveExchange) => CodecDocument,
+): boolean {
+  const { probe } = claim
+  const [first, second] = custody.calibration.cycles
+  if (!namesNoField(probe, target) || second.submission.seq >= claim.create.seq) return false
+  const [line, firstLine, secondLine] = [
+    commandLineOf(probe, first.submission),
+    commandLineOf(first.submission, probe),
+    commandLineOf(second.submission, probe),
+  ]
+  if (line === null || firstLine === null || secondLine === null) return false
+  const miss = judgeJsonCommandCalibration({
+    fieldPath: target.fieldPath,
+    actorIds: [],
+    target: {
+      ...line,
+      before: decode(claim.baseline),
+      reRead: decode(claim.reRead),
+      after: decode(claim.readback),
+      afterAgain: decode(custody.afterAgain),
+    },
+    calibration: {
+      before: decode(custody.calibration.before),
+      first: { ...firstLine, after: decode(first.after) },
+      second: { ...secondLine, after: decode(second.after) },
+    },
+  })
+  return miss === null
+}
+
+/** `e`'s command line against `other` (one swapped segment: `e`'s is its handle); `null`: a non-JSON body. */
+function commandLineOf(
+  e: RecordedProveExchange,
+  other: RecordedProveExchange,
+): JsonCommandLine | null {
+  const text = bodyOf(e)
+  const body: JsonCommandBody | null =
+    text.length === 0
+      ? { kind: 'bodyless' }
+      : jsonDocument(text).kind === 'json'
+        ? { kind: 'json', text }
+        : null
+  const [se, so] = [e, other].map(x => (x.pathAndQuery.split('?')[0] ?? '').split('/'))
+  const swapped = se!.filter((seg, i) => seg !== so![i])
+  const [handle] = swapped
+  if (body === null || handle === undefined || swapped.length !== 1) return null
+  const submission = {
+    origin: e.origin,
+    method: e.method.trim().toUpperCase(),
+    pathAndQuery: e.pathAndQuery,
+  }
+  return { submission, body, handle }
 }
 
 /**
