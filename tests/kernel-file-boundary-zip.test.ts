@@ -349,12 +349,10 @@ describe('file_boundary archive_entry_traversal: inline adversarial variants', (
       JSON.stringify({ title: ESCAPING, blob: gzipSync(zip).toString('base64') }),
       JSON.stringify({ title: ESCAPING, sha: createHash('sha256').update(zip).digest('hex') }),
     ]
-    // c60-9eb05ce9a4: raw archive bytes recorded as text carry NUL bytes, so the sealed request is lossy (unread) and
-    // rejects before the echo scan; every text-encoded echo still reaches it.
-    for (const [i, body] of bodies.entries()) {
+    for (const body of bodies) {
       const raw = tp(zip)
       arm(raw, 'upload').requestBody = body
-      expectReject(raw, i === 0 ? 'request_unrecorded' : 'archive_uploaded_echo')
+      expectReject(raw, 'archive_uploaded_echo')
     }
     const spanned = tp(zip)
     arm(spanned, 'upload').requestBody = `${ESCAPING}${zip.subarray(0, 2).toString('latin1')}`
@@ -373,7 +371,7 @@ describe('file_boundary archive_entry_traversal: inline adversarial variants', (
     )
     Object.assign(arm(spanned, 'benignControl'), { seq: 5 })
     Object.assign(arm(spanned, 'variant'), { seq: 6 })
-    expectReject(spanned, 'request_unrecorded') // the LFH-tail chunk holds NUL bytes: lossy, never read as text
+    expectReject(spanned, 'archive_uploaded_echo')
   })
 
   it('rejects a downloader-supplied canary and an anonymous uploader', () => {

@@ -13,7 +13,8 @@
  * {@link decodeRecordedBody}, which also accepts every legacy stand-in spelling a persisted snapshot may carry
  * (`[binary sha256:<hex> bytes:<n>]`, `[binary body sha256:<hex> bytes:<n>]`, a bare `sha256:<hex> bytes:<n>` part
  * content). Decoding never turns an unobserved leaf into text: a text body that merely spells a stand-in decodes as a
- * digest leaf (unobserved, fail closed). No other module may spell or match the stand-in grammar
+ * digest leaf (unobserved, fail closed). Wire readers (the EvidenceView seal, the impact-step binders) read the custody
+ * text through {@link observedCustodyText}: recorded bytes are observed, only a digest stand-in is unread. No other module may spell or match the stand-in grammar
  * (`scripts/static-invariants/no-binary-body-standin-regex.mts`).
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
@@ -112,6 +113,25 @@ const TRANSFER_ENCODED: BodyObservation = Object.freeze({
 export function decodeRecordedBody(text: string): BodyObservation {
   if (text.includes('\0')) return NUL_BYTE
   if (text.toLowerCase().includes('content-transfer-encoding')) return TRANSFER_ENCODED
+  return splitStandIns(text)
+}
+
+/**
+ * c60-9eb05ce9a4: the recorded body as custody text the host observed byte for byte, or `null` when any leaf is a
+ * digest stand-in (any spelling, anywhere: bytes the host only hashed, never read). Host-recorded bytes stay observed
+ * even when {@link decodeRecordedBody} reads their tokens as `lossy` (a NUL byte of raw archive bytes, a transfer-encoded
+ * part): the text IS the recorded wire, so a wire reader (the EvidenceView seal, the impact-step binders) reads it
+ * verbatim; a stand-in is never read as the hashed bytes, whatever surrounds it.
+ */
+export function observedCustodyText(text: string): string | null {
+  return hasDigestLeaf(splitStandIns(text)) ? null : text
+}
+
+const hasDigestLeaf = (obs: BodyObservation): boolean =>
+  obs.kind === 'digest' || (obs.kind === 'parts' && obs.parts.some(hasDigestLeaf))
+
+/** `text` split into its digest stand-ins (every spelling, anywhere) and the text leaves around them. */
+function splitStandIns(text: string): BodyObservation {
   const parts: BodyObservation[] = []
   let from = 0
   for (

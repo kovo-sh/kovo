@@ -14,7 +14,7 @@
  * S1d: the production adapters (`LiveSealSource`: witnessed wire exchanges, fact-graph exchanges, hydratable transcript
  * entries) and the request-plane accessors live here because this is the one module that may read raw custody
  * fields. A body kept only pre-parsed stays `pre_parsed_lossy` (never re-serialized into wire text), as does a body
- * with a digest-only / lossy leaf (`observedRequest`: its stand-in spelling is never read as wire text).
+ * with a digest-only leaf (`observedRequest`: its stand-in spelling is never read as wire text; recorded bytes are).
  */
 import { createHash } from 'node:crypto'
 import type {
@@ -25,7 +25,7 @@ import type {
   ExhaustiveWalkProof,
   RegisteredWireCheck,
 } from '../../../shared/brands.ts'
-import { decodeRecordedBody } from '../../core/http/body-observation.ts'
+import { observedCustodyText } from '../../core/http/body-observation.ts'
 import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
@@ -822,13 +822,13 @@ function custodyResponseBody(custody: WireBodyCustody | null, frame: ResponseFra
 }
 
 /**
- * c60-9eb05ce9a4: the request as the host observed it. A sealed body text that does not decode as wholly observed text
- * (`decodeRecordedBody`: any digest-only or lossy leaf, bytes the host hashed but never read) seals as
- * `pre_parsed_lossy`, so no reader of this view (raw text, decode, walk, operation / object binding, event custody)
- * ever reads its stand-in spelling as wire text.
+ * c60-9eb05ce9a4: the request as the host observed it. A sealed body text holding any digest-only leaf
+ * (`observedCustodyText`: bytes the host hashed but never read) seals as `pre_parsed_lossy`, so no reader of this view
+ * (raw text, decode, walk, operation / object binding, event custody) ever reads its stand-in spelling as wire text.
+ * Host-recorded bytes (raw archive bytes with NUL bytes, a transfer-encoded part) are the recorded wire: observed.
  */
 const observedRequest = (r: SealInputRequest): SealInputRequest =>
-  typeof r.body === 'string' && decodeRecordedBody(r.body).kind !== 'text'
+  typeof r.body === 'string' && observedCustodyText(r.body) === null
     ? { ...r, body: LOSSY_BODY }
     : r
 

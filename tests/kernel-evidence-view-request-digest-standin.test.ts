@@ -10,8 +10,9 @@
  * two requests on their stand-in spellings (`sameImpactTarget`).
  *
  * After: the seal admits such a request as `pre_parsed_lossy` (`observedRequest`), and both binders read the body
- * through `sealedBodyText` (no single reading: binds nothing; may name every id). Every clean twin (the same request
- * with text-only parts) still reads, decodes, walks and binds, so each pin is non-vacuous.
+ * through `observedCustodyText` (no single reading: binds nothing; may name every id). Every clean twin (the same
+ * request with text-only parts) still reads, decodes, walks and binds, so each pin is non-vacuous. Host-recorded raw
+ * bytes (NUL bytes) are observed wire and read verbatim; only a digest stand-in, wherever it sits, is unread.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -51,6 +52,14 @@ const WHOLE_DIGEST = recordedRequestBody({ bodyBase64: PNG.toString('base64') })
 const DIGEST = renderRecordedBody({ kind: 'digest', sha256: 'ab'.repeat(32), bytes: PNG.length })
 const JSON_DIGEST = JSON.stringify({ title: 'scan', file: DIGEST })
 const JSON_TEXT = JSON.stringify({ title: 'scan', file: 'ok' })
+/**
+ * Host-recorded raw archive bytes (latin1 text with NUL bytes, the id `7741` stored in the clear): observed wire, read
+ * verbatim. The same bytes beside a digest stand-in stay unread (the stand-in is never read as the bytes it hashed).
+ */
+const RAW_BYTES = Buffer.from([
+  0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x37, 0x37, 0x34, 0x31, 0x00,
+]).toString('latin1')
+const RAW_BESIDE_DIGEST = `${RAW_BYTES}${DIGEST}`
 
 const EPOCH = { id: 'c60-9eb05ce9a4' }
 const exchange = (id: string, seq: number, body: string): SealInput => ({
@@ -94,6 +103,18 @@ describe('EvidenceView seal: a digest stand-in request body is never wire text',
     const raw = view.rawBodyText(ref, 'request')
     assert.ok(!isUnobserved(raw))
     assert.equal(view.read(raw as never), LIVE_TEXT)
+  })
+
+  it('host-recorded raw bytes (NUL bytes) stay observed; the same bytes beside a digest stand-in are unread', () => {
+    const [view, ref] = sealOne(RAW_BYTES)
+    const raw = view.rawBodyText(ref, 'request')
+    assert.ok(!isUnobserved(raw), 'recorded bytes are the wire, never pre_parsed_lossy')
+    assert.equal(view.read(raw as never), RAW_BYTES)
+    const [hashed, hashedRef] = sealOne(RAW_BESIDE_DIGEST)
+    assert.deepEqual(hashed.rawBodyText(hashedRef, 'request'), {
+      kind: 'unobserved',
+      suffix: 'pre_parsed_lossy',
+    })
   })
 
   it('walkPayload over a live part list with a digest part is unwalked: the presence veto fires, never credits', () => {
@@ -146,6 +167,9 @@ describe('impact-step binding: a digest stand-in body has no single reading', ()
       assert.equal(requestMayNameId(step(body), ID, ids), true, body.slice(0, 40))
     assert.equal(requestMayNameId(step(LIVE_TEXT), ID, ids), false)
     assert.equal(requestMayNameId(step(JSON.stringify({ id: ID })), ID, ids), true)
+    // Recorded bytes are read: raw bytes not holding the id never name it; beside a stand-in they may.
+    assert.equal(requestMayNameId(step(RAW_BYTES.replace(ID, '0000')), ID, ids), false)
+    assert.equal(requestMayNameId(step(`${RAW_BYTES.replace(ID, '0000')}${DIGEST}`), ID, ids), true)
   })
 
   it('sameImpactTarget (wireRequest): two stand-in bodies bind nothing; identical text bodies bind', () => {

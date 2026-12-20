@@ -6,10 +6,10 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
+import { observedCustodyText } from '../../core/http/body-observation.ts'
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { decodeRawWireJson, parseQueryPairs } from '../evidence-view/wire-completeness.ts'
-import { sealedBodyText } from '../support/body-presence.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { repeatsJsonKey, stableCanonicalJson } from '../support/json-leaves.ts'
 import { exactResourceKey } from '../support/resource-identity.ts'
@@ -84,17 +84,22 @@ function canonicalPayload(raw: string): string {
   }
 }
 
+/** The step's custody body text as observed (`null`: unread, or any digest-only leaf: `observedCustodyText`). */
+const custodyBody = (text: string | null): string | null =>
+  text === null ? null : observedCustodyText(text)
+
 /**
  * C60: the step's request as the wire carried it, or `null` when it has no single reading. The body is the seal's
  * custody text (`stepRequestBody`: raw text always wins over a pre-parsed `requestJson` record, so a key the record
- * folded stays visible; a lossy record is unread). c60-9eb05ce9a4: so is a body with a digest-only / lossy leaf
- * (`sealedBodyText`): its stand-in spelling is no reading of the hashed bytes. A raw JSON body repeating a key, or a
- * target that is not one lossless query (`parseQueryPairs`: undecodable part, second `?`, repeated key) is
- * contradicted, exactly as `EvidenceView.decodedOperation` reads it: the server may act on a reading the fold hid.
+ * folded stays visible; a lossy record is unread). c60-9eb05ce9a4: so is a body with a digest-only leaf
+ * (`observedCustodyText`): its stand-in spelling is no reading of the hashed bytes (recorded bytes are read). A raw
+ * JSON body repeating a key, or a target that is not one lossless query (`parseQueryPairs`: undecodable part, second
+ * `?`, repeated key) is contradicted, exactly as `EvidenceView.decodedOperation` reads it: the server may act on a
+ * reading the fold hid.
  */
 function wireRequest(s: BindingStep): WireRequest | null {
   const path = s.pathAndQuery ?? s.route ?? '/'
-  const body = sealedBodyText(stepRequestBody({ step: s }))
+  const body = custodyBody(stepRequestBody({ step: s }))
   if (body === null || repeatsJsonKey(body)) return null
   const query = parseQueryPairs(path)
   if (query.kind === 'undecodable' || query.secondQuestionMark) return null
@@ -526,8 +531,8 @@ function headersMayNameId(
  * whenever a plane may name `id`, so a created object is never called fresh on an ambiguous reading). QA-A306F7B55 /
  * R3-05: `s`'s request may name `id`: its path, a request header, a decoded query pair (including `;`-delimited and
  * leading-`?` / trimmed spellings), its wire body text (`stepRequestBody`), decoded form body pairs, or decoded JSON
- * keys/leaves. An undecodable query, a lossy/unreadable body (c60-9eb05ce9a4: any digest-only / lossy leaf,
- * `sealedBodyText`: the hashed bytes may hold `id`), a body repeating a JSON key (folded reading), an
+ * keys/leaves. An undecodable query, a lossy/unreadable body (c60-9eb05ce9a4: any digest-only leaf,
+ * `observedCustodyText`: the hashed bytes may hold `id`), a body repeating a JSON key (folded reading), an
  * undecodable declared form body, or an over-ceiling JSON body fails closed (names every id). An all-digit id names a
  * query value only under a key the caller's `idsOf` reads as a resource id (`?page=1` never names created id `1`;
  * `?id=1` / `??id=1` do).
@@ -540,7 +545,7 @@ export function requestMayNameId(s: BindingStep, id: string, idsOf: IdsOf): bool
     headersMayNameId(s.requestHeaders, id, idsOf)
   )
     return true
-  const body = sealedBodyText(stepRequestBody({ step: s }))
+  const body = custodyBody(stepRequestBody({ step: s }))
   if (body === null || repeatsJsonKey(body)) return true
   if (body.includes(id)) return true
   if (!body) return false

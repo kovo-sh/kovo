@@ -833,8 +833,9 @@ function carrierBodyless(carrier: string | undefined, headers: HeaderMap): boole
  * text beside `requestJson` (BH67). `null` (never binds): a body recorded only in the host carrier (no decoded field
  * to compare here), or decoded JSON that may have lost wire identity (an integer past 2^53 or a non-finite number
  * re-serializes to another object's bytes). The text is custody, verbatim: a digest-only leaf keeps its sealed
- * stand-in spelling, so a reader of its CONTENT (a token search, a decode, a walk) reads it through `sealedBodyText`
- * (`body-presence.ts`, c60-9eb05ce9a4: `null` when any leaf was only hashed), never the stand-in as sent text.
+ * stand-in spelling, so a reader of its CONTENT (a token search, a decode, a walk) reads it through
+ * `observedCustodyText` (`body-observation.ts`, c60-9eb05ce9a4: `null` when any leaf was only hashed; recorded bytes
+ * read verbatim), never the stand-in as sent text.
  */
 export function stepRequestBody(e: {
   readonly carrierText?: string
