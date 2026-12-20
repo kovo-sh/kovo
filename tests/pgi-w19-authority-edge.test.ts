@@ -7,8 +7,9 @@
  *     or an owner candidate's request held before any response surely issued it. The R3-05
  *     `r305-rsr-final-w1-outside-grant-setup-exempt-a7641460fd54-fp` duplicate-key body stays blind only when the adapter
  *     preserves `rawRequestBodies` (pinned here);
- *  2. the `outsiderLink` identity-token floor: a JSON boolean or a plain field word is no tie, `1234` still is, and H2
- *     reading 1 stays unfiltered;
+ *  2. `outsiderLink` ties on host provenance only (pmr-d637d6dce2e9 reverted a value-shape floor): an alphabetic handle,
+ *     slug or plain word issued to the prober side ties a third tenant exactly like `1234` (R3-05 pin
+ *     `r305-pgi-w19-outsider-alpha-handle-d637d6dce2e9-fp` replays here), and H2 reading 1 stays unfiltered;
  *  3. the unified `GrantShape` read clearance (`inertGrantObjectRead`, prior-run `unreaching_third_party`) read identically
  *     by `readSafety` and the pre-anchor / unstamped residual filter; a bare action `GET` and a prober `selfGrant` keep
  *     vetoing, and a nested grant read that hands over a value the probe presents still rejects (R3-05 pin
@@ -474,52 +475,75 @@ describe('W1.9 (1) one shared in-run seed predicate: link readings, `outsiderLin
   })
 })
 
-describe('W1.9 (2) `outsiderLink` identity-token floor', () => {
-  it('request reading: a JSON boolean or a plain field word is no tie; `1234`, an opaque id and a mailbox still tie', () => {
-    const me = hop(
-      'h-me',
-      [2, 3],
-      ['true', 'false', 'description', '1234', USER_ID, 'ops@example.test'],
-    )
-    for (const v of ['true', 'false', 'description'])
-      assert.deepEqual(
-        dischargesOf(
-          edge({
-            candidates: [cand('w-roles', { span: [20, 21], actor: OUTSIDER, sent: ['roles', v] })],
-            proberHops: [me],
-          }),
-        ),
-        ['w-roles:inert_safe_read'],
-        v,
-      )
-    for (const v of ['1234', USER_ID, 'ops@example.test']) {
+describe('W1.9 (2) `outsiderLink` ties on host provenance only, never a value shape (pmr-d637d6dce2e9)', () => {
+  // Alphabetic handles, org / tenant slugs and plain words carry no digit, no `@` and are under 16 characters: the
+  // reverted shape floor dropped exactly this class, so a third tenant naming the prober's handle went unvetoed.
+  const SHAPELESS = ['bravo', 'acme-corp', 'true', 'description']
+
+  it('request reading: any non-in-run, non-short-decimal value issued to the prober side ties a third tenant', () => {
+    const me = hop('h-me', [2, 3], [...SHAPELESS, '1234', USER_ID, 'ops@example.test'])
+    for (const v of [...SHAPELESS, '1234', USER_ID, 'ops@example.test']) {
       const w = cand(`w-roles-${v}`, { span: [20, 21], actor: OUTSIDER, sent: ['roles', v] })
       vetoed(edge({ candidates: [w], proberHops: [me] }), 'authority_outsider_linked', w.id)
     }
-  })
-
-  it('issue reading: a third-tenant response issuing a word the prober later presents is no tie; `1234` still is', () => {
-    const later = (sent: readonly string[]) => hop(`h-later-${sent.join('-')}`, [24, 25], [], sent)
-    const words = cand('w-words', {
+    // Clean twin: an alphabetic handle the prober side was never issued is no tie.
+    const other = cand('w-roles-other', {
       span: [20, 21],
       actor: OUTSIDER,
-      issued: ['true', 'description'],
+      sent: ['roles', 'charlie'],
     })
-    assert.deepEqual(
-      dischargesOf(edge({ candidates: [words], proberHops: [later(['true', 'description'])] })),
-      ['w-words:inert_safe_read'],
-    )
-    const id = cand('w-id', { span: [20, 21], actor: OUTSIDER, issued: ['1234'] })
-    vetoed(
-      edge({ candidates: [id], proberHops: [later(['1234'])] }),
-      'authority_outsider_linked',
-      'w-id',
-    )
+    assert.deepEqual(dischargesOf(edge({ candidates: [other], proberHops: [me] })), [
+      'w-roles-other:inert_safe_read',
+    ])
+  })
+
+  it('issue reading: a third-tenant response issuing a handle the prober later presents ties; an unpresented one does not', () => {
+    const later = (sent: readonly string[]) => hop(`h-later-${sent.join('-')}`, [24, 25], [], sent)
+    for (const v of [...SHAPELESS, '1234']) {
+      const w = cand(`w-issue-${v}`, { span: [20, 21], actor: OUTSIDER, issued: [v] })
+      vetoed(edge({ candidates: [w], proberHops: [later([v])] }), 'authority_outsider_linked', w.id)
+    }
+    const w = cand('w-issue-clean', { span: [20, 21], actor: OUTSIDER, issued: ['bravo'] })
+    assert.deepEqual(dischargesOf(edge({ candidates: [w], proberHops: [later(['charlie'])] })), [
+      'w-issue-clean:inert_safe_read',
+    ])
   })
 
   it('H2 reading 1 stays unfiltered: an owner directory read listing a short attested word identity still links', () => {
     const dir = cand('w-dir', { span: [2, 3], issued: ['bee'] })
     vetoed(edge({ candidates: [dir] }), 'authority_unattested_link', 'w-dir')
+  })
+
+  it('r305-pgi-w19-outsider-alpha-handle-d637d6dce2e9-fp: a third-tenant read naming the prober handle rejects', () => {
+    const id = 'r305-pgi-w19-outsider-alpha-handle-d637d6dce2e9-fp'
+    const { pin, signature } = readPin(id)
+    assert.equal(pin.expected.confirmed, false)
+    assert.equal(signature, 'tenancy_canary/intervening_share_or_grant')
+    assert.ok(pin.covers.files.includes('src/server/kernel/causal/authority-edge-links.ts'))
+    const handle = 'bravo'
+    assert.ok(pin.exchanges.find(e => e.id === 'b_me')!.body.includes(`"${handle}"`))
+    const rows = (thirdPath?: string) => [
+      pinRow(pin, 'entitled', victim, 'anchor'),
+      pinRow(pin, 'b_me', prober, 'b_me'),
+      {
+        ...pinRow(pin, 'c_read', outsider, 'c_read'),
+        ...(thirdPath === undefined ? {} : { pathAndQuery: thirdPath }),
+      },
+      pinRow(pin, 'prb', prober, 'probe'),
+      pinRow(pin, 'denied', raw, 'denied'),
+    ]
+    const over: ComposeOver = {
+      hostMinted: new Set(['kovo_tc_4b8e2a6c1f9d3e7a5c0b2d4f6a8e1c93']),
+      probedObjectIds: new Set(['doc_Rm4TzK8wQ']),
+    }
+    const v = isolate(rows(), over)
+    assert.deepEqual(verdictOf(v), ['authority_outsider_linked'])
+    assert.ok(v.kind === 'vetoed' && v.exchangeId === 'c_read', JSON.stringify(v))
+    // Clean twin: the third tenant names an alphabetic handle the prober was never issued.
+    assert.deepEqual(verdictOf(isolate(rows('/api/roles/permissions?user=charlie'), over)), [
+      'c_read:inert_safe_read',
+      'denied:sent_after_probe',
+    ])
   })
 })
 

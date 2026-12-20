@@ -151,14 +151,6 @@ export function inRunOf(
 }
 
 /**
- * W1.9 `outsiderLink` identity-token floor (Residual Heuristic (Debt), veto readings beside the existing rules only): a
- * value with no decimal digit and no `@` shorter than 16 characters (a JSON boolean `true`, a plain field word
- * `description`) is no identity token, so it is no tie. Deliberately not `isWireIdentityValue`: an opaque decimal
- * (`1234`) stays a tie. Deletion trigger: `FRESH_TENANTS_UNATTESTED` retirement.
- */
-const isIdentityToken = (v: string): boolean => /[\d@]/.test(v) || v.length >= 16
-
-/**
  * B4 H2 (`cross_tenant` only), two veto-polarity readings of one premise (a pre-run cross-tenant link):
  *  1. an owner candidate that may have taken effect and is not surely after the probe carries an attested prober
  *     identity in a readable request or response (an owner directory read is link evidence, never an exoneration; a cut
@@ -274,8 +266,8 @@ export function unattestedLink(
  *  - its response issues a value (never a 1-3 digit decimal) the probe or a prober hop not surely before `w` presents (a
  *    blind request may present anything; a value the prober presented before `w` was sent was never handed over by `w`).
  * An enumerable 1-3 digit decimal (`/roles/1`, a short user id `7`) is no tie on either reading: it collides by chance.
- * W1.9: in-run seeds (`inRunOf`) are exempt on both sides, and the `w` side counts only identity tokens
- * (`isIdentityToken`: a JSON boolean or a plain field word is no tie; `1234` still is).
+ * W1.9: in-run seeds (`inRunOf`) are exempt on both sides. Exemptions are host provenance only, never a value's shape or
+ * length: an alphabetic handle, org slug or username (`bravo`) is a tie exactly like an opaque id.
  */
 export function outsiderLink(
   input: LinkEdgeInput,
@@ -284,7 +276,7 @@ export function outsiderLink(
   { before, inRun }: Pick<LinkReads, 'before' | 'inRun'>,
 ): string | null {
   const { probe, proberHops } = input
-  const tie = (v: string): boolean => !inRun(v) && !isShortDecimal(v) && isIdentityToken(v)
+  const tie = (v: string): boolean => !inRun(v) && !isShortDecimal(v)
   const fold = (vs: string[] | null): string[] | null => (vs === null ? null : vs.map(foldIdentity))
   const atProbeIndex = (v: string): boolean =>
     w.requestPath.path.some((slot, k) => slot.has(v) && probe.requestPath.path[k]?.has(v) === true)
