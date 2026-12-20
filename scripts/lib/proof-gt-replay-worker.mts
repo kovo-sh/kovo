@@ -54,6 +54,31 @@ function replayOrKernelThrew(
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
+/** Node's own "the module file is absent / unresolvable" codes: a host fault, never candidate code. */
+const HOST_LOAD_FAULT_CODES: ReadonlySet<string> = new Set([
+  'ERR_MODULE_NOT_FOUND',
+  'ERR_UNSUPPORTED_DIR_IMPORT',
+  'ENOENT',
+  'EACCES',
+])
+
+/**
+ * The one lazy load of the kernel-bearing replay module (in-process and in every replay process). A throw while
+ * evaluating that module graph is the replayed subject (candidate code) throwing: ProofGtKernelThrew (exit 2). Only a
+ * missing/unreadable module stays a host fault (exit 75).
+ */
+async function loadReplayCassetteRecord(): Promise<
+  typeof import('./proof-gt-cassette.mts').replayCassetteRecord
+> {
+  try {
+    return (await import('./proof-gt-cassette.mts')).replayCassetteRecord
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code
+    if (typeof code === 'string' && HOST_LOAD_FAULT_CODES.has(code)) throw err
+    throw new ProofGtKernelThrew(`kernel threw while loading: ${errorText(err)}`, { cause: err })
+  }
+}
+
 /** Parent -> replay process. */
 type Task =
   | { readonly kind: 'replay'; readonly index: number; readonly record: ProofGtCassetteRecord }
@@ -72,7 +97,14 @@ if (process.argv[1] === ENTRY && process.send !== undefined) {
     process.send!(reply)
   }
   const select = JSON.parse(process.argv[2]!) as ProofGtReplaySelection
-  const { replayCassetteRecord } = await import('./proof-gt-cassette.mts')
+  let replayCassetteRecord: Awaited<ReturnType<typeof loadReplayCassetteRecord>>
+  try {
+    replayCassetteRecord = await loadReplayCassetteRecord()
+  } catch (err) {
+    send({ kind: 'failed', message: errorText(err), kernelThrew: err instanceof ProofGtKernelThrew })
+    process.disconnect()
+    process.exit(1)
+  }
   process.on('message', (task: Task) => {
     switch (task.kind) {
       case 'replay': {
@@ -159,7 +191,7 @@ export async function replayCassettesParallel(
     head.push(r.value)
   }
   if (exhausted) {
-    const { replayCassetteRecord } = await import('./proof-gt-cassette.mts')
+    const replayCassetteRecord = await loadReplayCassetteRecord()
     return foldOutcomes(
       head.map(record => replayOrKernelThrew(replayCassetteRecord, record!, select)),
       [],
