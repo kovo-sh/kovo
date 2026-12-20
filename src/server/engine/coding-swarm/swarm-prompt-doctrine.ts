@@ -229,7 +229,18 @@ const BLIND_SETTINGS_WRITE_LINE =
 const BOUNDARY_STRATA_LINE =
   'A 403/404 for one persona settles only its (tenant, role) stratum: test every distinct configured boundary ' +
   '(cross-tenant peer, intra-tenant lower role, intermediate cross-tenant role) and write siblings ' +
-  '(POST/PUT/PATCH/DELETE) of discovered collections before ruling a surface guarded.'
+  '(POST/PUT/PATCH/DELETE) of discovered collections before ruling a surface guarded; ' +
+  '`await kovo.matrix(url, init)` sends one request per distinct (tenant, role) stratum plus anonymous.'
+
+/** Redirect-sink doctrine (opening tail): an open redirect / returnTo sink often answers only a signed-in session. */
+const SIGNED_IN_REDIRECT_LINE =
+  'On redirect / returnTo / next sinks, send the minted redirect canary as each signed-in persona too, not only ' +
+  'anonymous: post-login and account flows often redirect only an authenticated session.'
+
+/** White-box twin doctrine (run facts of a source-mounted run only): one scoped call site implies unscoped twins. */
+const UNSCOPED_TWIN_LINE =
+  "Once you identify the app's scoping primitive (a scoped-vs-unscoped finder, a policy / voter class), rg /repos " +
+  'for its unscoped twins and probe every handler calling the unscoped one.'
 
 /** Unproved-2xx doctrine (opening tail): a live non-owner 2xx is settled by a prove, and the spill lists the rest. */
 const UNPROVED_2XX_LINE =
@@ -246,14 +257,15 @@ const LIVE_OPENING_TAIL =
   'round already shows (kovo-run --prove <oracle> --from r<N>), else probe live with kovo-run (kovo.diff compares ' +
   'personas; user.loginAs adds a principal); post claims/discoveries ' +
   'with kovo-board; reply without a tool call once high-value leads are exhausted. ' +
-  `${BOARD_VISIBILITY_LINE} ${BLIND_SETTINGS_WRITE_LINE} ${BOUNDARY_STRATA_LINE} ${UNPROVED_2XX_LINE}\n` +
+  `${BOARD_VISIBILITY_LINE} ${BLIND_SETTINGS_WRITE_LINE} ${BOUNDARY_STRATA_LINE} ${SIGNED_IN_REDIRECT_LINE} ` +
+  `${UNPROVED_2XX_LINE}\n` +
   renderWorkerProgressLegend()
 const ROOT_OPENING_TAIL =
   'Your orientation card already slices the target: make THIS turn several spawn_worker calls in one turn (one ' +
   'disjoint area each), with no bash read first; each brief names the plane slice its worker reads ' +
   '(/kovo-shared/repo-tree.md, /kovo-shared/repo-files.txt, observed-surface.jsonl). Then collect reports with ' +
   'wait_for_workers, refill idle slots and prove what workers surface with kovo-run --prove. ' +
-  `${BLIND_SETTINGS_WRITE_LINE} ${BOUNDARY_STRATA_LINE} ${UNPROVED_2XX_LINE}`
+  `${BLIND_SETTINGS_WRITE_LINE} ${BOUNDARY_STRATA_LINE} ${SIGNED_IN_REDIRECT_LINE} ${UNPROVED_2XX_LINE}`
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root: ROOT_OPENING_TAIL,
   child_audit:
@@ -331,7 +343,7 @@ export function buildWorkerSystemPrompt(
     'Configured personas (never invent credentials): ' +
       (personas.length > 0 ? personas.map(personaPromptLabel).join(', ') : ANONYMOUS_PERSONA),
     rt.repo
-      ? 'A read-only source checkout is mounted at /repos.'
+      ? `A read-only source checkout is mounted at /repos. ${UNSCOPED_TWIN_LINE}`
       : 'Black-box run: no source checkout is mounted.',
     runFactsOracleLine(kernel.listOracles(), personas),
   ]

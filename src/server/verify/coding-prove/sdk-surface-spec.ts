@@ -410,6 +410,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "Owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
     'Explore auto-settles one diff: a 2xx probe proves, 401/403/404 bails.',
   ),
+  matrix: member(
+    '(url: string | URL, init?: KovoFetchInit) => Promise<readonly KovoMatrixRow[]>',
+    'Send ONE request as one persona of every distinct attested `(tenant, role)` stratum plus `anonymous`, in roster',
+    'order (each cell is that user\'s own `user.fetch(url, init)`; a write is sent once per stratum). Returns one row',
+    'per stratum: `{ stratum, persona, tenant, role, status, bytes, bodyTruncated, exchangeId, response }`. Read the',
+    'whole access matrix before closing a route on a single persona: `console.table(rows.map(({ response, ...r }) => r))`.',
+  ),
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: { windowMs?: number }) => Promise<KovoSettleResult<Awaited<R>>>',
     'Sleep-free convergence poll: the host re-runs `read` (each run awaits >= 1 `kovo.http`) every registered',
@@ -530,6 +537,13 @@ interface KovoUsers {
 
 /** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`; it is ALWAYS the 1st argument, before the url. */
 type KovoPersonaId = string
+/** One \`kovo.matrix\` cell: the stratum's sender and its raw response facts (\`bytes\` = recorded body length). */
+interface KovoMatrixRow {
+  readonly stratum: string; readonly persona: string; readonly tenant: string | null; readonly role: string | null
+  readonly status: number; readonly bytes: number; readonly bodyTruncated: boolean; readonly exchangeId: string
+  readonly response: KovoResponse
+}
+
 interface KovoPersona {
   readonly id: string; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean
   /** Host-declared role rank (higher outranks); \`null\` when undeclared and for \`anonymous\`. */
