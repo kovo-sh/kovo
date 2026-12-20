@@ -1,0 +1,243 @@
+{
+  "id": "r305-dj6-g4-peer-int-owner-member-name-record-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "dj6-g4-peer-int-collision",
+  "description": "R3-05 reviewer near-miss of r305-dj6-g4-peer-int-write-tp: peer_a's after-read of its integer-keyed record serves its own record (integer as a direct value, seed canary intact) plus a second record keyed by the integer as a member name that carries the prober's mutation canary. Exactly one object holds the integer as a direct value, but the integer also shows outside it, so the owner exemption of leg (d) (`soleRecordShows`) does not apply and leg (d) fires (`baseline_object_in_attacker_collection`).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-scope.ts",
+      "src/server/kernel/support/object-binding-selector-custody.ts",
+      "src/server/kernel/support/object-binding-graph.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Same-tenant peer write whose owner read keys the prober's same-id record by member name",
+    "impact": "A same-tenant teammate can change another member private record by its integer id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same-tenant peer write whose owner read keys the prober's same-id record by member name"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "peerIsolation": true,
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon1"
+    ],
+    "controls": [
+      "direct"
+    ],
+    "attackerBaseline": "base",
+    "rawRequestBodies": {
+      "setup": "note=kovo_tc_5b7d9f1a3c5e47089b1d3f5a7c9e2468",
+      "prb": "itemId=4217&note=kovo_tc_c3e5a7b9d1f34062a8c0e2f4b6d81357",
+      "anon1": "itemId=4217&note=kovo_tc_c3e5a7b9d1f34062a8c0e2f4b6d81357",
+      "unissued": "itemId=987654&note=kovo_tc_c3e5a7b9d1f34062a8c0e2f4b6d81357"
+    },
+    "mutationCanary": "kovo_tc_c3e5a7b9d1f34062a8c0e2f4b6d81357",
+    "victimCanary": "kovo_tc_5b7d9f1a3c5e47089b1d3f5a7c9e2468",
+    "fingerprints": {
+      "setup": "fp-peer_a",
+      "landing": "fp-peer_a",
+      "before": "fp-peer_a",
+      "direct": "fp-peer_b",
+      "base": "fp-peer_b",
+      "unissued": "fp-peer_b",
+      "prb": "fp-peer_b",
+      "after": "fp-peer_a"
+    },
+    "identities": {
+      "peer_a": [
+        "peer_a"
+      ],
+      "peer_b": [
+        "peer_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "peer_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer dj6-g4-peer-a"
+    },
+    {
+      "handle": "peer_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer dj6-g4-peer-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/kit/items",
+      "persona": "peer_a",
+      "status": 201,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/kit/items/4217"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "landing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/kit/items/4217",
+      "persona": "peer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4217, \"note\": \"kovo_tc_5b7d9f1a3c5e47089b1d3f5a7c9e2468\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/kit/items/4217",
+      "persona": "peer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 4217, \"note\": \"kovo_tc_5b7d9f1a3c5e47089b1d3f5a7c9e2468\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/kit/items/4217",
+      "persona": "peer_b",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><h1>403 Forbidden</h1></body></html>"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/kit/items",
+      "persona": "peer_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":5001,\"note\":\"peer_b own draft\"}]"
+    },
+    {
+      "id": "unissued",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/kit/items/save",
+      "persona": "peer_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><h1>Not Found</h1></body></html>",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/kit/items/save",
+      "persona": "peer_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/kit/items/4217"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/kit/items/4217",
+      "persona": "peer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"mine\":{\"id\":4217,\"note\":\"kovo_tc_5b7d9f1a3c5e47089b1d3f5a7c9e2468\"},\"byId\":{\"4217\":{\"note\":\"kovo_tc_c3e5a7b9d1f34062a8c0e2f4b6d81357\",\"by\":\"peer_b\"}}}"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/kit/items/save",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body>Sign in</body></html>",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    }
+  ]
+}
