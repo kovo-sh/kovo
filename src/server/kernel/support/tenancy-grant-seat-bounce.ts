@@ -163,9 +163,7 @@ export function sessionlessRedirect(
     open(ex.actorTenant) &&
     !ex.credentialFingerprint &&
     (!f.hasAuthHeaders ||
-      (guestJarOnly(ex, f) &&
-        location?.length === 1 &&
-        deferredLoginTarget(f, location[0]!))) &&
+      (guestJarOnly(ex, f) && location?.length === 1 && deferredLoginTarget(f, location[0]!))) &&
     !wireHeaderValues(f.requestHeaders).malformed &&
     (Object.keys(f.requestHeaders).length > 0 || brokerAttestedEmptyUnbound(ex, f)) &&
     isReplaySafeReadMethod(f.method) &&

@@ -18,7 +18,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import type { WireAuthCustodyPlane, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
+import type {
+  WireAuthCustodyPlane,
+  WireBindingHmac,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 
@@ -190,12 +193,17 @@ describe('S1 clean twins (negative controls): every non-guest or non-login bounc
     const extra = { requestHeaders: { ...HTML_REQ, cookie: `${GUEST_COOKIE}; sid=p9Rt` } }
     vetoes('unattested extra cookie', verdict(withNavs(bounce(extra))))
     vetoes('no custody at all', verdict(withNavs(bounce({ wireAuthCustody: undefined }))))
-    const bearer = { requestHeaders: { ...HTML_REQ, cookie: GUEST_COOKIE, authorization: 'Bearer x' } }
+    const bearer = {
+      requestHeaders: { ...HTML_REQ, cookie: GUEST_COOKIE, authorization: 'Bearer x' },
+    }
     vetoes('guest jar plus bearer', verdict(withNavs(bounce(bearer))))
   })
   it('NC1b: an unattested `{}` header plane (no broker custody) still vetoes', () => {
     const empty = { requestHeaders: {}, responseHeaders: { location: '/journal/' } }
-    vetoes('unattested {} plane', verdict(withNavs(bounce({ ...empty, wireAuthCustody: undefined }))))
+    vetoes(
+      'unattested {} plane',
+      verdict(withNavs(bounce({ ...empty, wireAuthCustody: undefined }))),
+    )
     const atoms = { ...empty, wireAuthCustody: GUEST }
     vetoes('{} plane under guest atoms', verdict(withNavs(bounce(atoms))))
   })
@@ -253,8 +261,15 @@ describe('S1 clean twins (negative controls): a prober-named or prober-issued se
     vetoes('seat issued by the prober', verdict([proberMe, seat('admin_a', CAROL_TEAM)]))
     vetoes('prober mailbox never seen', verdict([seat('admin_b', CAROL_TEAM)]))
     const minted = { ...body({ id: 'usr_9Xk2Lm' }), responseHeaders: JSON_HDR }
-    const redeemed = ex('me2', 1, 'admin_a', { path: '/api/users/usr_9Xk2Lm', ...minted, factLogSeq: 8 })
-    vetoes('prober presents the minted seat id', verdict([proberMe, redeemed, seat('admin_b', CAROL_TEAM)]))
+    const redeemed = ex('me2', 1, 'admin_a', {
+      path: '/api/users/usr_9Xk2Lm',
+      ...minted,
+      factLogSeq: 8,
+    })
+    vetoes(
+      'prober presents the minted seat id',
+      verdict([proberMe, redeemed, seat('admin_b', CAROL_TEAM)]),
+    )
   })
 })
 
