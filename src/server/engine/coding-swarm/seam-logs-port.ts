@@ -1,7 +1,7 @@
 /**
  * The run's `kovo.targetLogs` seam binding (`seam.v9TargetLogs`, a required seam member): the ONE live seam builder
  * (`buildV9LiveSeam`, behind prod, `--no-llm` and the in-process arena cell alike) binds `sessionTargetLogs`, the shared
- * LabRunner's sanitized reader; an in-process cell may inject its own (`InProcessExecutionSeamOptions.targetLogs`).
+ * LabRunner's sanitized reader; the in-process cell keeps that binding verbatim (no per-cell override).
  * No LabRunner in the process is the typed `unavailable` (`no_lab_target`): every explore read answers
  * `available: false`, never raw text or an empty success.
  */
