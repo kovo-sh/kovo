@@ -166,7 +166,7 @@ export function tenancyKernelInputOf(
     }).kind === 'same_tenant_peer'
   if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
   // C53 host stamps + BH95 host event order
-  const toKernel = roundKernelView(core.evidence, state, n => core.onCounter?.(n))
+  const toKernel = roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d))
   // W0-M2b: the window opens at the judged anchor and ends at the judged readback or, when later, the LAST control the
   // verdict reads (`controlExchanges`); the anon pool and the full transcript never widen it.
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]

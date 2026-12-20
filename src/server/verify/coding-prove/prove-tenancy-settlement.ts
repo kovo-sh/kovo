@@ -371,7 +371,7 @@ export function settleHandleSquatRound(
   const deps: HandleSquatSettlementDeps = {
     declaredPersonaIds: [...core.personaMap.keys()],
     // run-axis stamps: the axis `priorRunGrants` share
-    toKernel: roundKernelView(core.evidence, state, n => core.onCounter?.(n)),
+    toKernel: roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d)),
     ensureAnonControl: (probe, keepSecrets) =>
       armPlannedNegControls(core, state, { family: 'handle_squat', probe, keepSecrets }),
     originQuiesce: (window, mode) => roundQuiesceWindowOf(core, state, window, mode, 'tenancy', []),
@@ -392,7 +392,7 @@ async function settleSecondaryFk(
     mode === 'derived_copy'
       ? planDerivedCopySettlement({
           ...state,
-          toKernel: roundKernelView(core.evidence, state, n => core.onCounter?.(n)),
+          toKernel: roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d)),
         })
       : fk.kind === 'rejected'
         ? fk
