@@ -32,7 +32,10 @@ import {
   isOriginInScope,
 } from './persona-auth-cookies.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { isLocalLabAutoApprovalOrigin, stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
+import {
+  isLocalLabAutoApprovalOrigin,
+  stripBracketsAndZone,
+} from '../../core/ports/floor-and-load.ts'
 import {
   admitBrowserHttpUrl,
   assertAllowedBrowserHost,
@@ -129,7 +132,9 @@ export function isLabCredentialOrigin(
   origin: string,
 ): boolean {
   return (
-    policy.allowLocalLab && policy.isExactAllowlisted(origin) && isLocalLabAutoApprovalOrigin(origin)
+    policy.allowLocalLab &&
+    policy.isExactAllowlisted(origin) &&
+    isLocalLabAutoApprovalOrigin(origin)
   )
 }
 

@@ -87,7 +87,10 @@ export async function resolveValidatedFormHosts(
       try {
         const addresses = await deps.resolveHost(host)
         if (!addresses.length) return
-        const grant = { exactAllowlisted: allowedLoopbackHosts.has(host), labOrigin: labHosts.has(host) }
+        const grant = {
+          exactAllowlisted: allowedLoopbackHosts.has(host),
+          labOrigin: labHosts.has(host),
+        }
         // Fail closed on any mixed/rebound private/metadata/loopback resolution!
         if (!addresses.every(addr => isCredentialAddressAdmitted(addr, grant))) return
         pinnedHosts.set(host, [...addresses])

@@ -453,9 +453,15 @@ test('persona test: a policy refusal never blames the secret; a thrown sign-in e
   assert.equal(failed.code, 1)
   const thrown = JSON.parse(failed.stdout)
   assert.equal(thrown.data.check.outcome, 'failed')
-  assert.match(thrown.data.message, /^Persona alice did not sign in: JSON login failed \(401\): invalid credentials/)
+  assert.match(
+    thrown.data.message,
+    /^Persona alice did not sign in: JSON login failed \(401\): invalid credentials/,
+  )
   assert.doesNotMatch(JSON.stringify(thrown), /testPersonaAuthAction/)
-  assert.equal(thrown.remediation[0].command, `kovo persona remove alice --project ${PROJECT_ID} --json`)
+  assert.equal(
+    thrown.remediation[0].command,
+    `kovo persona remove alice --project ${PROJECT_ID} --json`,
+  )
 })
 
 test('persona remove resolves the handle to its id; an unknown handle is a usage envelope', async t => {

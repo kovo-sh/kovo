@@ -20,14 +20,27 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
 import { globalKillSwitch } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
-import { AUTH_STACK_EMAIL, AUTH_STACK_PASSWORD, startAuthStack } from './fixtures/auth-stack-loopback.ts'
-import { loopbackLoginApp, viaProxy, type ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
+import {
+  AUTH_STACK_EMAIL,
+  AUTH_STACK_PASSWORD,
+  startAuthStack,
+} from './fixtures/auth-stack-loopback.ts'
+import {
+  loopbackLoginApp,
+  viaProxy,
+  type ProxyConfig,
+} from './helpers/persona-loopback-login-lab.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 /** `http://127.0.0.1:<port>` → the lab service origin `http://app:<port>` (resolved by the injected lab DNS). */
 const labOrigin = (loopback: string) => `http://app:${new URL(loopback).port}`
 
-function labProject(t: TestContext, origin: string, loginConfig: PersonaLoginConfig, secret: string) {
+function labProject(
+  t: TestContext,
+  origin: string,
+  loginConfig: PersonaLoginConfig,
+  secret: string,
+) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lab-plaintext-'))
   const storage = new Store(dir)
   t.after(() => {

@@ -215,7 +215,10 @@ export abstract class PersonaAuthManagerBase {
             ...(allowLoopback ? { allowedLoopbackOnlyHosts: [hostname] } : {}),
             // A local-lab credential origin dials its lab-network address (exact origin only, never a sibling).
             ...(labOrigin !== null
-              ? { allowLocalLab: true, allowLocalLabOrigin: (origin: string) => origin === labOrigin }
+              ? {
+                  allowLocalLab: true,
+                  allowLocalLabOrigin: (origin: string) => origin === labOrigin,
+                }
               : {}),
           },
         )
@@ -334,7 +337,8 @@ export abstract class PersonaAuthManagerBase {
     })
     const grant = { exactAllowlisted, labOrigin: isLabCredentialOrigin(policy, origin) }
     const safe =
-      addresses.length > 0 && addresses.every(address => isCredentialAddressAdmitted(address, grant))
+      addresses.length > 0 &&
+      addresses.every(address => isCredentialAddressAdmitted(address, grant))
     return { safe, addresses }
   }
 

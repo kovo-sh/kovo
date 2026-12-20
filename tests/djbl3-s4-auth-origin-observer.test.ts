@@ -375,12 +375,19 @@ describe('local-lab plaintext credentials (form_login + credential_fetch)', () =
       refusal(credentialPolicy('form_login', [LAB], false), 'POST', `${LAB}/login`),
       /denied non-allowlisted HTTP origin/,
     )
-    assert.equal(isLabCredentialOrigin(credentialPolicy('credential_fetch', [LAB], false), LAB), false)
+    assert.equal(
+      isLabCredentialOrigin(credentialPolicy('credential_fetch', [LAB], false), LAB),
+      false,
+    )
   })
 
   test('a public http origin on a lab project is refused', () => {
     assert.match(
-      refusal(credentialPolicy('credential_fetch', [PUBLIC_HTTP], true), 'POST', `${PUBLIC_HTTP}/login`),
+      refusal(
+        credentialPolicy('credential_fetch', [PUBLIC_HTTP], true),
+        'POST',
+        `${PUBLIC_HTTP}/login`,
+      ),
       /^must use HTTPS; credentials are never sent over plaintext HTTP\./,
     )
     assert.match(

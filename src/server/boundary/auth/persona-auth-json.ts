@@ -95,7 +95,17 @@ function jsonBearerRefresh(
   ctx: JsonBearerContext,
   session: MintedPersonaSession,
 ): Pick<AuthenticateResult, 'refresh' | 'refreshIntervalSec'> {
-  const { deps, persona, credentialScope, config, password, tenantId, runId, refreshToken, refreshUrl } = ctx
+  const {
+    deps,
+    persona,
+    credentialScope,
+    config,
+    password,
+    tenantId,
+    runId,
+    refreshToken,
+    refreshUrl,
+  } = ctx
   const { tokenPath, refreshTokenPath, refreshIntervalSec } = ctx
   const flightKey = personaRefreshFlightKey('json', persona)
   recordPersonaRefreshToken(flightKey, refreshToken, runId)
@@ -301,11 +311,7 @@ export async function jsonLoginStrategy(
     ...credentialOriginHeaders(loginUrl, config.headers),
     ...credentialUserAgent(config.headers),
   }
-  const loginTarget = await deps.assertCredentialTarget(
-    loginUrl,
-    credentialScope,
-    'JSON login URL',
-  )
+  const loginTarget = await deps.assertCredentialTarget(loginUrl, credentialScope, 'JSON login URL')
   let csrfCookies: PersonaCookieRecord[] = []
   let csrfBody: Record<string, string | true> | undefined
 
