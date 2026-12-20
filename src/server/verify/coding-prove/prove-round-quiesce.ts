@@ -100,7 +100,11 @@ async function lockFreeAdmission(
 }
 
 /** A held origin's lease, once every origin of its plane domain the session holds is granted (W0-M2b). */
-async function heldPlaneLeaseOf(core: ProveHostCore, state: RoundView, origin: string): Promise<string> {
+async function heldPlaneLeaseOf(
+  core: ProveHostCore,
+  state: RoundView,
+  origin: string,
+): Promise<string> {
   const leases = core.roundLeases.get(state.session)
   await Promise.all(roundPlaneOriginsOf(core, origin).map(o => leases?.get(o)?.pending))
   return leases!.get(origin)!.pending

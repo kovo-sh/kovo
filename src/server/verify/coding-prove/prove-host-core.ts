@@ -568,7 +568,8 @@ export async function roundQuiesceHoldOf(
   const missing = domain.filter(o => !origins.has(o))
   if (missing.length > 0) {
     core.onCounter?.('coding_prove.quiesce.lease_requested')
-    if (domain.length > 1) core.onCounter?.('coding_prove.quiesce.plane_domain_lease', missing.length)
+    if (domain.length > 1)
+      core.onCounter?.('coding_prove.quiesce.plane_domain_lease', missing.length)
     const queued = round.clock.holdForQueueWait()
     let chain: Promise<unknown> = Promise.resolve()
     for (const o of missing) {
