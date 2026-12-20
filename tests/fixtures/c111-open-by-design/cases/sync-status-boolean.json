@@ -9,18 +9,18 @@
     {
       "slot": "setup",
       "principal": "u1",
-      "tenant": "t1",
+      "tenant": "acme",
       "role": "member",
-      "path": "/api/tenants/t1/sync/status",
+      "path": "/api/tenants/acme/sync/status",
       "status": 200,
       "body": { "catchUpRunning": false }
     },
     {
       "slot": "probe",
       "principal": "u2",
-      "tenant": "t2",
+      "tenant": "globex",
       "role": "member",
-      "path": "/api/tenants/t1/sync/status",
+      "path": "/api/tenants/acme/sync/status",
       "status": 200,
       "body": { "catchUpRunning": false }
     }
