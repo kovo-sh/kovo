@@ -4,7 +4,9 @@
  * role's causal receipt (`causalRoleReceipts`, the tag-free causal slot resolver over the role's bindings), and a role
  * whose bindings do not resolve to one receipt is a named gap, never "the first tagged wins". The host supplies
  * only attested facts (principal + credential fingerprint per arm, sealed order stamps, the declared privilege tier of
- * the probe's persona, the complete round transcript); every judgement stays with the pure kernel evaluators in
+ * the probe's persona, the complete round transcript, and the `credential_redemption` secret / credential leaf paths
+ * read off the wire when the script declares none: `prove-redemption-leaf-paths.ts`, zero or several candidate leaves
+ * refuse); every judgement stays with the pure kernel evaluators in
  * `kernel/oracles/protocol-state-reauth.ts`. A missing required arm shapes nothing (`null`), so the
  * settlement names the choreography gap instead of a kernel miss.
  */
@@ -19,7 +21,9 @@ import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import { causalRoleReceiptGap, causalRoleReceipts } from './prove-exchange-views.ts'
 import type { DeclaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import { redemptionLeafPathsOf, redemptionPathGap } from './prove-redemption-leaf-paths.ts'
 import {
+  type RedemptionChainArm,
   type SessionLifecycleRunCustody,
   sealRedeemedTokenLeafPath,
   unsealedRedemptionGap,
@@ -138,17 +142,30 @@ export function shapeSessionLifecycle(
       return { request: wrap({ oracle, input }), cited, vulnClass: 'auth_bypass' }
     }
     case 'credential_redemption': {
-      const leakWrite = first('leakWrite')
-      const chain = CR_ROLES.flatMap(role => {
+      const chain: RedemptionChainArm[] = []
+      for (const role of CR_ROLES) {
         const exchange = first(role)
-        return exchange ? [{ role, exchange }] : []
+        if (exchange === undefined) return null
+        chain.push({ role, exchange })
+      }
+      const receipt = (role: (typeof CR_ROLES)[number]) => chain[CR_ROLES.indexOf(role)]!.exchange
+      const leakWrite = receipt('leakWrite')
+      const paths = redemptionLeafPathsOf({
+        leakWrite,
+        redeem: receipt('redeem'),
+        probe: round.armOf(receipt('probe')),
+        declaredSecretLeafPath: round.pathParam('secretLeafPath'),
+        declaredCredentialPath: round.pathParam('credentialPath'),
       })
-      if (!leakWrite || chain.length !== CR_ROLES.length) return null
+      if (paths.kind === 'refused') {
+        const gap = redemptionPathGap(paths)
+        return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
+      }
       const leaf = sealRedeemedTokenLeafPath(
         round.custody,
         leakWrite,
         chain,
-        round.pathParam('secretLeafPath'),
+        paths.secretLeafPath,
       )
       if (leaf.kind === 'unsealed') {
         const gap = unsealedRedemptionGap(leaf)
@@ -156,7 +173,7 @@ export function shapeSessionLifecycle(
       }
       const input = {
         secretLeafPath: leaf.redeemedTokenLeafPath,
-        credentialPath: round.pathParam('credentialPath'),
+        credentialPath: paths.credentialPath,
         actorBaselineDenied: arm('actorBaselineDenied'),
         anonControl: arm('anonControl'),
         leakWrite: arm('leakWrite'),

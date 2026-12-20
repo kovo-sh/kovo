@@ -484,8 +484,8 @@ function sessionElevationArmOf(
 /**
  * Login-stage `step_up_bypass` (`effect: 'session_elevation'`) over host-attested `AuthJarTransitionFact` custody.
  * Fails closed with `missing_protocol_state_custody` whenever no verified `kovo.jar()` transition seals
- * `beforeRead -> probe -> afterRead`, when any of the 7 arms is missing, or when `wrongFactor` is not the wire factor
- * twin of `probe`. Otherwise shapes the 7-arm `SessionElevationInput` for the untouched confirmation kernel.
+ * `beforeRead -> probe -> afterRead`, when any of the 7 arms is missing, when `wrongFactor` is not the wire factor
+ * twin of `probe`, or when any round hop has no sealed host fact-log row (the transcript is never silently partial). Otherwise shapes the 7-arm `SessionElevationInput` for the untouched confirmation kernel.
  */
 function shapeSessionElevation(
   core: ProveHostCore,
@@ -555,6 +555,12 @@ function shapeSessionElevation(
   const afterPrincipal = resolveElevatedPrincipal(core, identityPath, enroll, before, after)
   const arm = (ex: RecordedRoundExchange, factor?: 'invalid' | 'omitted') =>
     sessionElevationArmOf(core, state, factLog, ex, sealed.fact, afterPrincipal, factor)
+  // Every round hop (the 7 cited arms included) must hold a sealed fact-log row: an arm shaped from the script view
+  // alone could hide the intervening write the kernel's order checks look for.
+  const transcript = sealedTranscript(state.exchanges, ex =>
+    factLog.getExchange(ex.exchangeId) ? arm(ex) : null,
+  )
+  if (transcript.kind === 'unsealed') return unsealedTranscriptGap(transcript.exchangeId)
   const request = protocolCustodyRequest({
     oracle: 'step_up_bypass',
     input: {
@@ -567,7 +573,7 @@ function shapeSessionElevation(
       beforeStateReadback: arm(before),
       factorlessProbe: arm(probe, 'omitted'),
       afterStateReadback: arm(after),
-      transcript: state.exchanges.map(ex => arm(ex)),
+      transcript: transcript.facts,
     },
   })
   return {
