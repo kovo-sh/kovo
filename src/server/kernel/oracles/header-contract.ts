@@ -1100,7 +1100,9 @@ function roundExtras(
   // own arm's earlier lease hops minted, never onto a binding another principal's exchange in the round rides.
   const label = (e: WitnessedWireExchange) => e.principal.trim()
   const mintsOf = (a: WitnessedWireExchange, e: WitnessedWireExchange) =>
-    leased.flatMap(([b, p]) => (b === a && label(p) === label(a) && before(a, p) && before(p, e) ? [p] : []))
+    leased.flatMap(([b, p]) =>
+      b === a && label(p) === label(a) && before(a, p) && before(p, e) ? [p] : [],
+    )
   const foreign = (a: WitnessedWireExchange, e: WitnessedWireExchange) =>
     fingerprint(e) !== '' &&
     [...held.values()].some(x => label(x) !== label(a) && fingerprint(x) === fingerprint(e))

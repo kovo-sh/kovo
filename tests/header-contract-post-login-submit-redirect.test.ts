@@ -418,8 +418,7 @@ describe('live_submit_nav in-arm Set-Cookie credential transition (@kernel)', ()
 
   it('TP: a login rotating an entry cookie (minted anew, the old pair dropped) confirms', () => {
     const v = judge(r => {
-      for (const e of controlEntries(r))
-        custodyOf(e).wireCredentialAtoms = [cookie('sid', OTHER)]
+      for (const e of controlEntries(r)) custodyOf(e).wireCredentialAtoms = [cookie('sid', OTHER)]
     })
     assert.equal(v.confirmed, true, v.reason)
   })
@@ -433,7 +432,10 @@ describe('live_submit_nav in-arm Set-Cookie credential transition (@kernel)', ()
           delete hopOf(r, 'c-home').wireAuthCustody
         },
       ],
-      ['no sealed custody on the minting hop', r => void delete hopOf(r, 'c-login').wireAuthCustody],
+      [
+        'no sealed custody on the minting hop',
+        r => void delete hopOf(r, 'c-login').wireAuthCustody,
+      ],
       [
         'no sealed custody on the arm entry',
         r => controlEntries(r).forEach(e => void delete e.wireAuthCustody),

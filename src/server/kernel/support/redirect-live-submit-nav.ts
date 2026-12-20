@@ -213,7 +213,10 @@ const atomKey = (a: Pick<WireCredentialAtom, 'carrier' | 'name' | 'valueHmac'>):
 function nonCookieKey(c: NonNullable<SealedWireAuthCustody>): string {
   const b = c.hostPersonaBinding
   return JSON.stringify([
-    c.wireCredentialAtoms.filter(a => a.carrier !== 'cookie').map(atomKey).sort(),
+    c.wireCredentialAtoms
+      .filter(a => a.carrier !== 'cookie')
+      .map(atomKey)
+      .sort(),
     b.kind === 'persona' ? [b.kind, b.personaHandle, [...b.atomHmacs].sort()] : [b.kind],
     c.livenessAblatedAtomHmac,
   ])
@@ -242,7 +245,9 @@ export function leaseCookieRebind(
     new Set(c.wireCredentialAtoms.filter(x => x.carrier === 'cookie').map(atomKey))
   const had = cookies(a),
     has = cookies(e)
-  const sets = mints.flatMap(m => sealWireAuthCustody(m.wireAuthCustody)?.setCookieTransitions ?? [])
+  const sets = mints.flatMap(
+    m => sealWireAuthCustody(m.wireAuthCustody)?.setCookieTransitions ?? [],
+  )
   const minted = new Set(
     sets.flatMap(t => (t.kind === 'minted' ? [atomKey({ carrier: 'cookie', ...t })] : [])),
   )
