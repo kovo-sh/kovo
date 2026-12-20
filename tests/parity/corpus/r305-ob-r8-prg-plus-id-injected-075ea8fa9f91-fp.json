@@ -1,0 +1,182 @@
+{
+  "id": "r305-ob-r8-prg-plus-id-injected-075ea8fa9f91-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-r8-prg-plus-id-injected",
+  "description": "OB R8 P0 rejecting twin of the login double-redirect read (`locationReissuesId`, `object-binding-prg-mention.ts`, called by `freshPrgMint`) for a minted id spelling a form-urlencoded separator. The victim create `POST /en/123/notes/add/` answers `302 Location: /en/123/notes/x7k+q2/`; the owner reads it back twice and tenant-B is served the canary there. Later a credential-free `GET /en/456-admin/login/?next=%2Fen%2F123%2Fother%2F` is answered `302 Location: /en/123/login/?next=/en/123/notes/x7k+q2/`: the request never sent that `next`, so the server issued `x7k+q2` to another exchange and the create never provably minted it. A reissue veto that reads the `Location` query only through `url.searchParams` (`+` read as a space, the id lost) confirms; the lossless raw reading rejects with `victim_object_binding_missing`. Confirming twins (the request sends `next=/en/123/notes/x7k%2Bq2/` and the server echoes it verbatim) live in `tests/object-binding-prg-mention-lossless-query.test.ts`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-controls.ts",
+      "src/server/kernel/support/object-binding-prg-mention.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A login redirect injecting a plus-spelled id into a `next` the request never sent reissues it",
+    "impact": "An id the server issued in another exchange's redirect is no proven fresh mint of the create.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A login redirect injecting a plus-spelled id into a `next` the request never sent reissues it"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/en/123/notes/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/123/notes/x7k+q2/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k+q2/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k+q2/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k+q2/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k+q2/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k+q2/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "relogin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/456-admin/login/?next=%2Fen%2F123%2Fother%2F",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/123/login/?next=/en/123/notes/x7k+q2/"
+      },
+      "body": ""
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b"
+    }
+  }
+}

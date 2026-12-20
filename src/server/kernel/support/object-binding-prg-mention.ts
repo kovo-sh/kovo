@@ -13,6 +13,7 @@
  *     exemption caller (`=== 'mentioned'`) both fail closed on it.
  *   - `locationReissuesId`: a `Location` names the id other than as a verbatim echo of one of its own request's query
  *     parameters (a login redirect forwarding `?next=/en/123/notes/2/` reissues nothing; a server-injected id does).
+ *     The query is read losslessly (raw, echoed values blanked), never only through a pair or form parser.
  *   - `refAddresses`: a served URI reference addresses the id. Only an `&` in the reference's PATH (a character
  *     reference that can respell a separator or the id) widens the reading, to every one-layer decoding; an `&` in the
  *     query never changes which path the reference names. A reference whose decoded path still carries `&` (a named
@@ -20,6 +21,7 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
+import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
 import { carriesToken } from './carries-token.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
@@ -100,8 +102,11 @@ export const clientSentMentionsId = (x: BindingExchange, id: string): RequestMen
  * OB R8: the `Location` value `loc` served to `x` reissues `id`: some whole `id` token of it (raw or under any one-layer
  * ASCII decoding; nested escapes count) is NOT a verbatim echo of one of `x`'s own request query parameters. Every
  * reading outside the query (scheme, authority, path, fragment; raw and resolved) reissues; a query key naming `id`
- * reissues; a query value naming `id` reissues unless `x`'s request sent that exact folded `[key, value]` pair as a
- * plain query slot. An undecidable request address plane or an unresolvable `Location` reissues (fail closed).
+ * reissues; a query value naming `id` reissues unless `x`'s request sent that exact folded `[key, value]` pair, itself
+ * naming `id`, as a plain query slot. OB R8 P0: the whole raw `Location` is read with only such echoed values blanked
+ * ({@link blankEchoedValues}), so an id a pair split loses (a split on `=` / `&`) still reissues, and pairs are decoded
+ * by the request surface's own lossless query decoder (`+` literal), never the form parser (`+` read as a space).
+ * An undecidable request address plane or an unresolvable `Location` reissues (fail closed).
  */
 export function locationReissuesId(x: BindingExchange, loc: string, id: string): boolean {
   const key = id.toLowerCase()
@@ -118,10 +123,6 @@ export function locationReissuesId(x: BindingExchange, loc: string, id: string):
   const base = URL.parse(x.request.target, x.origin)
   const url = base === null ? null : URL.parse(raw, base)
   if (url === null) return true
-  const hash = raw.indexOf('#')
-  const outside = [pathPart(raw), hash < 0 ? '' : raw.slice(hash)]
-  if ([...outside, url.host, url.username, url.password, url.pathname, url.hash].some(names))
-    return true
   const sent = new Set(
     surface.slots.flatMap(s =>
       s.carrier.plane === 'query' && !('filterKey' in s.carrier)
@@ -129,9 +130,65 @@ export function locationReissuesId(x: BindingExchange, loc: string, id: string):
         : [],
     ),
   )
-  return [...url.searchParams].some(
-    ([k, v]) =>
-      names(k) || (names(v) && !sent.has(JSON.stringify([k.toLowerCase(), v.toLowerCase()]))),
+  // The request's own lossless query decoder (`+` literal), never the form parser: one decoding on both sides.
+  const pairs = (query: string) => {
+    const plane = parseDecodedQueryPlane(query, { caseFoldKeys: true })
+    return plane.kind === 'malformed_percent_encoding' ? null : plane.entries
+  }
+  const echo = ([k, v]: readonly [string, string]) =>
+    names(v) && sent.has(JSON.stringify([k, v.toLowerCase()]))
+  const unechoed = blankEchoedValues(raw, key, segment => pairs(segment)?.some(echo) === true)
+  if ([unechoed, url.host, url.username, url.password, url.pathname, url.hash].some(names))
+    return true
+  const resolved = pairs(url.search)
+  return resolved === null || resolved.some(p => names(p[0]) || (names(p[1]) && !echo(p)))
+}
+
+/**
+ * OB R8 P0: the raw `Location` `loc` with the value of every query pair that `echoes` (a verbatim echo of a sent pair)
+ * blanked, and every other byte kept, so the whole-token reading of the rest is lossless: never only through a pair
+ * parser, which splits on `=` and `&` (and, as a form parser, maps `+` to a space): an id spelling one was lost.
+ * A value is blanked only when no id token can straddle its edges ({@link isolatedValue}).
+ */
+function blankEchoedValues(loc: string, key: string, echoes: (segment: string) => boolean): string {
+  const start = pathPart(loc).length
+  if (loc[start] !== '?') return loc
+  const hash = loc.indexOf('#', start)
+  const end = hash < 0 ? loc.length : hash
+  let at = start + 1
+  const kept = loc
+    .slice(at, end)
+    .split('&')
+    .map(segment => {
+      const from = at
+      at += segment.length + 1
+      const eq = segment.indexOf('=')
+      const blank =
+        eq >= 0 && echoes(segment) && isolatedValue(loc, from + eq + 1, from + segment.length, key)
+      return blank ? segment.slice(0, eq + 1) : segment
+    })
+  return `${loc.slice(0, start + 1)}${kept.join('&')}${loc.slice(end)}`
+}
+
+/**
+ * `text.slice(s, e)` (a query value after its `=`) is closed to every id token outside it: `key` spells no query
+ * delimiter, and under every one-layer decoding the text is the decoding of its three parts in order, the head still
+ * ending `=` and the rest still starting with its raw `&` / `#` (no escape, e.g. `&#97;` or `%26` + `#97;`, consumes
+ * a delimiter). So blanking the value can remove no token that reaches outside it.
+ */
+function isolatedValue(text: string, s: number, e: number, key: string): boolean {
+  if (['=', '&', '#'].some(d => key.includes(d))) return false
+  const rest = text.slice(e)
+  const whole = asciiDecodings(text)
+  const head = asciiDecodings(text.slice(0, s))
+  const value = asciiDecodings(text.slice(s, e))
+  const tail = asciiDecodings(rest)
+  if (whole === null || head === null || value === null || tail === null) return false
+  return whole.every(
+    (w, g) =>
+      head[g]!.endsWith('=') &&
+      tail[g]!.startsWith(rest.slice(0, 1)) &&
+      w === head[g]! + value[g]! + tail[g]!,
   )
 }
 
