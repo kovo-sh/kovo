@@ -7,19 +7,24 @@
 //            secret-shape heuristics), or when git would commit `.kovo/.env` itself
 //   services reads the real external hosts the agent listed in `.kovo/lab.json` (test mode only), surfaced in the
 //            boot envelope
+//   vendors  warns (never refuses) when a committable repo env file holds a value shaped like a live vendor key
+//            (documented prefixes of the vendors Emulate fakes), naming file:line and the variable, never the value
+//
+// After compose normalizes the lab file, it also refuses a `.kovo/` mount or build source holding a git-ignored file.
 //
 // and scrubs every `.kovo/.env` value from the boot result (log tails, hint) so a secret never reaches the envelope.
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
-import { LAB_ENV_FILE, listCommittable } from './lab-repo-copy.mjs'
+import { isPublicDnsShape } from './lab-compose-policy.mjs'
+import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
 
 /**
  * @typedef {import('./lab-repo-copy.mjs').GitRunner} GitRunner
  * @typedef {{ name: string, host: string, mode: 'test' }} ExternalService a real third-party host the lab app calls
  *   (step 2 of the external-services ladder); `mode` is always `test`: live keys are never allowed in a lab
  * @typedef {{ name: string, value: string }} LabSecret one `NAME=value` entry of `.kovo/.env`
- * @typedef {{ kind: 'prepared', secrets: LabSecret[], externalServices: ExternalService[] }
+ * @typedef {{ kind: 'prepared', secrets: LabSecret[], externalServices: ExternalService[], warnings: LabWarning[] }
  *   | { kind: 'refused', hint: string }} LabRepoPreflight
  */
 
@@ -70,7 +75,9 @@ export async function prepareLabRepo(repo, git) {
   }
   const manifest = readLabManifest(repo)
   if (manifest.kind === 'invalid') return { kind: 'refused', hint: manifest.reason }
-  return { kind: 'prepared', secrets, externalServices: manifest.externalServices }
+  const vendorKeys = await committedVendorKeyWarnings(repo, git)
+  if (vendorKeys.kind === 'failed') return { kind: 'refused', hint: vendorKeys.reason }
+  return { kind: 'prepared', secrets, externalServices: manifest.externalServices, warnings: vendorKeys.warnings }
 }
 
 /**
@@ -174,4 +181,151 @@ export function scrubLabSecrets(result, secrets) {
     hint: scrub(failed.hint),
     services: failed.services.map(s => ({ ...s, logTail: s.logTail.map(scrub) })),
   })
+}
+
+/**
+ * Repo-relative POSIX paths the lab compose model reads from the repo at build or start: bind-mount sources, top-level
+ * `secrets` / `configs` files, build contexts, Dockerfiles and additional contexts. Paths outside `root` are left out
+ * (`lab-compose-policy.mjs` refuses them).
+ * @param {any} model normalized `docker compose config --format json` @param {string} root the repo as the engine sees it
+ * @returns {string[]}
+ */
+export function labModelSources(model, root) {
+  const api = /^[A-Za-z]:[\\/]/.test(root) ? win32 : posix
+  const out = new Set()
+  const add = p => {
+    if (typeof p !== 'string' || !api.isAbsolute(p)) return
+    const rel = api.relative(api.resolve(root), api.resolve(p))
+    if (rel !== '' && !rel.startsWith('..') && !api.isAbsolute(rel)) out.add(rel.split(api.sep).join('/'))
+  }
+  for (const svc of Object.values(model?.services ?? {})) {
+    for (const vol of Array.isArray(svc?.volumes) ? svc.volumes : []) if (vol?.type === 'bind') add(vol.source)
+    const build = svc?.build
+    if (build && typeof build === 'object') {
+      add(build.context)
+      const dockerfile = typeof build.dockerfile === 'string' ? build.dockerfile : ''
+      if (dockerfile !== '') add(api.isAbsolute(dockerfile) ? dockerfile : api.join(String(build.context), dockerfile))
+      for (const extra of Object.values(build.additional_contexts ?? {})) add(extra)
+    }
+  }
+  for (const section of [model?.secrets, model?.configs])
+    for (const entry of Object.values(section ?? {})) add(entry?.file)
+  return [...out].sort()
+}
+
+/** Kovo's own ignores under `.kovo/` (`IGNORE_LINES`): never read by a lab container through a mount. */
+const isKovoIgnore = rel => rel === LAB_ENV_FILE || rel.startsWith(`${LAB_DIR}/runs/`)
+
+/**
+ * Refuse a lab whose compose file mounts or builds from a `.kovo/` path holding a file git ignores: Kovo copies only
+ * what git would commit (`listCommittable`), so on an engine that reads that copy the file silently does not exist,
+ * and a fresh clone of the repo lacks it too.
+ * @param {string} repo host path @param {GitRunner} git @param {string[]} sources {@link labModelSources}
+ * @param {string} shown the lab compose file, repo-relative
+ * @returns {Promise<{ kind: 'committable' } | { kind: 'refused', hint: string }>}
+ */
+export async function checkLabSourcesCommittable(repo, git, sources, shown) {
+  const lab = sources.filter(s => s === LAB_DIR || s.startsWith(`${LAB_DIR}/`))
+  if (lab.length === 0) return { kind: 'committable' }
+  const ignored = await listIgnored(repo, git, LAB_DIR)
+  if (ignored.kind === 'failed') return { kind: 'refused', hint: ignored.reason }
+  if (ignored.kind === 'folder') return { kind: 'committable' }
+  for (const source of lab) {
+    const file = ignored.files.find(f => !isKovoIgnore(f) && (f === source || f.startsWith(`${source}/`)))
+    if (file === undefined) continue
+    return {
+      kind: 'refused',
+      hint:
+        `${file} is ignored by git, and ${shown} reads ${source}, but Kovo copies only the files git would commit, ` +
+        `so the lab would run without it. Add a negation such as \`!${LAB_DIR}/**\` at the end of the .gitignore ` +
+        `that ignores it (\`git check-ignore -v ${file}\` names the rule; ${LAB_DIR}/.gitignore still keeps ` +
+        `${LAB_ENV_FILE} ignored), or move the file to a path git does not ignore. Then retry.`,
+    }
+  }
+  return { kind: 'committable' }
+}
+
+/**
+ * @typedef {{ code: 'committed_vendor_key', message: string, file: string, line: number, variable: string }} LabWarning
+ *   a committable env file sets a variable to a value shaped like a live vendor credential (the value is never kept)
+ */
+
+/** Documented live-credential prefixes of the vendors Emulate fakes (`lab-emulate.mjs`), longest first per vendor. */
+const LIVE_KEY_PREFIXES = Object.freeze([
+  { vendor: 'Stripe or Clerk', prefixes: ['sk_live_', 'rk_live_'], body: /^[A-Za-z0-9]{16,}$/ },
+  { vendor: 'Stripe', prefixes: ['pk_live_'], body: /^[A-Za-z0-9]{16,}$/ },
+  {
+    vendor: 'GitHub',
+    prefixes: ['github_pat_', 'ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_'],
+    body: /^[A-Za-z0-9_]{16,}$/,
+  },
+  { vendor: 'Slack', prefixes: ['xoxb-', 'xoxp-', 'xoxa-', 'xoxr-', 'xoxe-', 'xapp-'], body: /^[A-Za-z0-9-]{16,}$/ },
+])
+/** Clerk publishable keys: `pk_test_` / `pk_live_` + base64 of `<frontend API host>$`. */
+const CLERK_PUBLISHABLE = ['pk_test_', 'pk_live_']
+
+/** The Clerk frontend host a publishable key encodes, or null when the value is not one. */
+function clerkHost(value) {
+  const prefix = CLERK_PUBLISHABLE.find(p => value.startsWith(p))
+  if (prefix === undefined) return null
+  const body = value.slice(prefix.length)
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return null
+  const decoded = Buffer.from(body, 'base64').toString('utf8')
+  if (!decoded.endsWith('$')) return null
+  const host = decoded.slice(0, -1)
+  return isHostName(host) ? host : null
+}
+
+/** The vendor whose live credential `value` looks like, or null. */
+function liveVendor(value) {
+  const clerk = clerkHost(value)
+  if (clerk !== null) return isPublicDnsShape(clerk) ? `Clerk (${clerk})` : null
+  for (const { vendor, prefixes, body } of LIVE_KEY_PREFIXES) {
+    const prefix = prefixes.find(p => value.startsWith(p))
+    if (prefix !== undefined && body.test(value.slice(prefix.length))) return vendor
+  }
+  return null
+}
+
+/** A repo env file compose or the app reads (`.env`, `.env.*`), other than the lab's own secrets file. */
+const isRepoEnvFile = rel => {
+  const name = rel.split('/').pop() ?? ''
+  return rel !== LAB_ENV_FILE && (name === '.env' || name.startsWith('.env.'))
+}
+
+/**
+ * Committable repo env files (`.env`, `.env.*`, any dir; not `.kovo/.env`) setting a variable to a value shaped like a
+ * live credential of a vendor Emulate fakes. Compose reads the root ones for interpolation and every one is copied
+ * with the code, so a lab that forgets to override them can ship a bundle that calls the real vendor. Warnings carry
+ * file, line and variable name, never the value.
+ * @param {string} repo host path @param {GitRunner} git
+ * @returns {Promise<{ kind: 'scanned', warnings: LabWarning[] } | { kind: 'failed', reason: string }>}
+ */
+export async function committedVendorKeyWarnings(repo, git) {
+  const listed = await listCommittable(repo, git, '')
+  if (listed.kind === 'failed') return listed
+  /** @type {LabWarning[]} */
+  const warnings = []
+  for (const file of listed.files.filter(isRepoEnvFile)) {
+    const lines = readFileSync(hostPath(repo, file), 'utf8').split(/\r?\n/)
+    for (const [i, line] of lines.entries()) {
+      const match = ENV_ASSIGNMENT.exec(line.trim())
+      if (match === null) continue
+      const vendor = liveVendor(unquote(match[2].trim()))
+      if (vendor === null) continue
+      const variable = match[1]
+      warnings.push({
+        code: 'committed_vendor_key',
+        file,
+        line: i + 1,
+        variable,
+        message:
+          `${file}:${i + 1} sets ${variable} to a value shaped like a live ${vendor} credential, and the lab reads ` +
+          `${file} (compose interpolation and the code copy), so the app may call the real vendor. Override ` +
+          `${variable} under ${LAB_DIR}/ with a fake that points at the lab's Emulate service (in ${LAB_ENV_FILE}, ` +
+          'or the service `environment` / `build.args` of the lab compose file for a build-time value), then retry.',
+      })
+    }
+  }
+  return { kind: 'scanned', warnings }
 }
