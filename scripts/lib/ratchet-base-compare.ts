@@ -124,7 +124,10 @@ export interface BaseRatchetGateInput<T> {
 }
 
 export interface BaseRatchetGateResult {
-  /** 0 = pass / not applicable, 1 = baseline raised above base, 2 = base ref / baseline IO error. */
+  /**
+   * 0 = pass / not applicable, 1 = a branch-caused violation (baseline raised above base, or deleted on the branch),
+   * 2 = base ref / baseline IO error (no verdict on the branch: STATIC_CHECK_EXITS reads it as inconclusive).
+   */
   readonly exitCode: 0 | 1 | 2
   readonly messages: readonly string[]
 }
@@ -143,7 +146,8 @@ export function enforceBaseRatchet<T>(input: BaseRatchetGateInput<T>): BaseRatch
     case 'ok': {
       if (input.candidate === null) {
         const deleted = `baseline ${input.baselineRel} exists at ${baseRef} but was deleted on this branch; the ratchet cannot be removed`
-        return { exitCode: 2, messages: [deleted] }
+        // The branch removed the ratchet: a verdict on the branch (exit 1, FAIL), never an inconclusive exit 2.
+        return { exitCode: 1, messages: [deleted] }
       }
       const raised = input.compare(base.baseline, input.candidate)
       if (raised.length === 0) return { exitCode: 0, messages: [] }

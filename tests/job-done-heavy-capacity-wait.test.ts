@@ -180,5 +180,6 @@ test('(c) a capacity wait that spends the deliverable budget fails closed, never
     r.verdict.why,
     new RegExp(`capacity wait spent \\(waited_ms=${BUDGET_MS} budget_ms=${BUDGET_MS}\\)`),
   )
-  assert.match(r.log, /DELIVERABLE_CHECK_FAILED job=feat branch=agents\/feat/)
+  // Never run = no verdict: the typed infra fault (never a pass), not a branch FAIL.
+  assert.match(r.log, /DELIVERABLE_CHECK_INFRA_FAULT job=feat branch=agents\/feat/)
 })

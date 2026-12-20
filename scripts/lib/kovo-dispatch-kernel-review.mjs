@@ -34,6 +34,7 @@ import {
 } from './kernel-review-memo.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS, trainKernelReview } from './merge-train-kernel-review.mts'
 import { runKernelCheckResult, settleKernelCheckUnplaced } from './kernel-check-offload.mts'
+import { kernelGateFailure, settleKernelCheckFault } from './kernel-gate-verdict.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 import { buildKernelReviewPacket, kernelReviewPacketLogLine } from './kernel-review-packet.mts'
 import {
@@ -444,11 +445,16 @@ function ensureWorktree(job, { repoRoot, env, spawnSync, exists }) {
   )
 }
 
-/** Both post-review gates in the branch worktree; returns the first failure detail, or null when both pass. */
+/**
+ * Both post-review gates in the branch worktree; returns the first failure detail, or null when both pass. Each exit
+ * is graded through check-kernel-review.ts's declared vocabulary (kernel-gate-verdict.mts): exit 1 is a red gate,
+ * a usage (2) / git-read (3) / host fault throws KernelCheckFaultError (settled `kernel-check-fault`, never a pass).
+ */
 function kernelGatesFailure(job, { spawnSync, opts }, deltaSession = null) {
   for (const cmd of buildKernelCheckCommands(KERNEL_REVIEW_BASE, deltaSession)) {
     const r = worktreeKernelCheck(job, cmd, { spawnSync, opts })
-    if (r.status !== 0) return `${cmd.slice(1).join(' ')} exit=${r.status ?? 'signal'}: ${tail(r)}`
+    const failure = kernelGateFailure(cmd, r, tail(r))
+    if (failure !== null) return failure
   }
   return null
 }
@@ -828,10 +834,15 @@ function reviewerHeadMoveProblem(repoRoot, from, to, spawnSync, model) {
  * overlapped the review.
  * `deps`: { repoRoot, env, say, spawnSync, exists, readFile, maxKernelReviewRevisions? (0 | 1, default 1) }.
  * `job.kernelReviewRevisionsUsed` persists the spent revision across chain re-runs (the overlap's serial re-run).
- * A kernel check the pool never placed in its wait budget is `{ ok: false, detail: 'kernel-check-unplaced' }`.
+ * A kernel check the pool never placed in its wait budget is `{ ok: false, detail: 'kernel-check-unplaced' }`; a
+ * kernel gate that named no verdict (exit 2 / 3 / host fault) is `{ ok: false, detail: 'kernel-check-fault' }`.
  */
 export const runKernelReviewChain = (job, deps) =>
-  settleKernelCheckUnplaced(() => reviewChain(job, deps), job.stream, deps.say ?? (() => {}))
+  settleKernelCheckUnplaced(
+    () => settleKernelCheckFault(() => reviewChain(job, deps), job.stream, deps.say ?? (() => {})),
+    job.stream,
+    deps.say ?? (() => {}),
+  )
 function reviewChain(job, deps) {
   const { repoRoot, env = process.env, say = () => {}, maxKernelReviewRevisions = 1 } = deps
   // One revision round at most, by construction (no loop below); any other value is a caller bug.
