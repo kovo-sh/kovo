@@ -1,7 +1,7 @@
 // The CLI runs the server image its install pins (install.json `server`, else the release of its own version) and
 // refuses a running server that is not that image. Docker is a fake runner; no real engine, network or home dir.
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -163,19 +163,35 @@ test('a malformed install.json is refused with a clear error, never treated as a
 test('exact pin: kovo up runs sha-<7 hex> and accepts a server whose revision is the CLI commit', async t => {
   const r = await up(t, EXACT, { [REVISION]: CLI_COMMIT, [VERSION]: 'sha-aaaaaaa' })
   assert.equal(r.code, 0)
-  assert.equal(r.out.tag, 'sha-aaaaaaa')
-  assert.equal(r.out.kovoImage, 'ghcr.io/kovo-sh/kovo:sha-aaaaaaa')
-  assert.equal(r.out.workerImage, 'ghcr.io/kovo-sh/kovo-worker:sha-aaaaaaa')
-  assert.deepEqual(r.out.warnings, [])
-  assert.deepEqual(r.out.server.pinned, { kind: 'exact', tag: 'sha-aaaaaaa', commit: CLI_COMMIT })
+  assert.equal(r.out.data.tag, 'sha-aaaaaaa')
+  assert.equal(r.out.data.kovoImage, 'ghcr.io/kovo-sh/kovo:sha-aaaaaaa')
+  assert.equal(r.out.data.workerImage, 'ghcr.io/kovo-sh/kovo-worker:sha-aaaaaaa')
+  assert.deepEqual(r.out.data.warnings, [])
+  assert.deepEqual(r.out.data.server.pinned, {
+    kind: 'exact',
+    tag: 'sha-aaaaaaa',
+    commit: CLI_COMMIT,
+  })
   const recorded = serverPin.serverStatus(r.ctx, r.home)
   assert.equal(
     recorded.running.revision,
     CLI_COMMIT,
     'kovo status --json reports the verified pair',
   )
-  const inspect = r.calls.find(c => c.args[0] === 'inspect')
-  assert.deepEqual(inspect?.args, ['inspect', '--format', '{{json .Config.Labels}}', 'kovoid'])
+  assert.equal(r.out.schemaVersion, 'kovo.agent/v1', 'kovo up --json success is one agent envelope')
+  assert.equal(r.out.status, 'ok')
+  const inspects = r.calls.filter(c => c.args[0] === 'inspect').map(c => c.args)
+  assert.deepEqual(inspects, [
+    [
+      'inspect',
+      '--format',
+      '{{json .Config.Labels}}',
+      '--type',
+      'image',
+      'ghcr.io/kovo-sh/kovo:sha-aaaaaaa',
+    ],
+    ['inspect', '--format', '{{json .Config.Labels}}', '--type', 'container', 'kovoid'],
+  ])
 })
 
 test('mismatch: kovo up --json stops with one kovo.agent/v1 error naming both versions and the fix', async t => {
@@ -187,7 +203,9 @@ test('mismatch: kovo up --json stops with one kovo.agent/v1 error naming both ve
   assert.equal(r.out.exitCode, 1)
   assert.match(
     r.out.data.message,
-    new RegExp(`running Kovo server is v0\\.0\\.6, commit ${OTHER_COMMIT}`),
+    new RegExp(
+      `not started: the server image \\S+:sha-aaaaaaa is v0\\.0\\.6, commit ${OTHER_COMMIT}`,
+    ),
   )
   assert.match(
     r.out.data.message,
@@ -218,23 +236,23 @@ test('a server without readable labels is a mismatch (fail closed)', async t => 
   assert.equal(unlabeled.code, 1)
   assert.match(
     unlabeled.out.data.message,
-    /running Kovo server is an image without Kovo version labels/,
+    /server image \S+ is an image without Kovo version labels/,
   )
   const uninspectable = await up(t, EXACT, null)
   assert.equal(uninspectable.code, 1)
   assert.deepEqual(uninspectable.out.data.server.running, {
     kind: 'unreadable',
-    reason: 'docker inspect exited 1',
+    reason: 'docker inspect image exited 1',
   })
 })
 
 test('nearest_image pin: matches the ancestor image commit and keeps the warning', async t => {
   const r = await up(t, NEAREST, { [REVISION]: IMAGE_COMMIT, [VERSION]: 'sha-bbbbbbb' })
   assert.equal(r.code, 0)
-  assert.equal(r.out.tag, 'sha-bbbbbbb')
-  assert.equal(r.out.warnings.length, 1)
+  assert.equal(r.out.data.tag, 'sha-bbbbbbb')
+  assert.equal(r.out.data.warnings.length, 1)
   assert.match(
-    r.out.warnings[0],
+    r.out.data.warnings[0],
     /no published server image; Kovo runs ghcr\.io\/kovo-sh\/kovo:sha-bbbbbbb/,
   )
   const own = await up(t, NEAREST, { [REVISION]: CLI_COMMIT })
@@ -248,10 +266,10 @@ test('release pin: the server version label must be v<CLI version>', async t => 
     { [VERSION]: version.DEFAULT_IMAGE_TAG, [REVISION]: OTHER_COMMIT },
   )
   assert.equal(ok.code, 0)
-  assert.equal(ok.out.tag, version.DEFAULT_IMAGE_TAG)
+  assert.equal(ok.out.data.tag, version.DEFAULT_IMAGE_TAG)
   const stale = await up(t, { kind: 'package' }, { [VERSION]: 'v0.0.1', [REVISION]: OTHER_COMMIT })
   assert.equal(stale.code, 1)
-  assert.match(stale.out.data.message, /running Kovo server is v0\.0\.1/)
+  assert.match(stale.out.data.message, /server image \S+ is v0\.0\.1/)
 })
 
 test('kovo upgrade on a git install refuses and points at the installer, pulling nothing', async t => {
@@ -273,4 +291,72 @@ test('kovo upgrade on a git install refuses and points at the installer, pulling
     /re-run the installer from https:\/\/kovo\.sh\/llms-install\.md/,
   )
   assert.deepEqual(docker.calls, [], 'never pulls or restarts a different server alone')
+})
+
+test('a refused image is never started: no compose up, no pin file, the last verified pair stays in status', async t => {
+  const good = await up(t, EXACT, { [REVISION]: CLI_COMMIT, [VERSION]: 'sha-aaaaaaa' })
+  assert.equal(good.code, 0)
+  const verified = serverPin.serverStatus(good.ctx, good.home).running
+  const pinFile = join(good.home, 'compose.kovo-cli.yml')
+  const before = readFileSync(pinFile, 'utf8')
+
+  const docker = fakeDocker({ [REVISION]: OTHER_COMMIT, [VERSION]: 'v0.0.6' })
+  const { ctx, output } = context(EXACT, docker)
+  const code = await stack.cmdUp(ctx, { dir: good.home, json: true, wait: false, tag: 'v0.0.6' })
+  assert.equal(code, 1)
+  const out = JSON.parse(output())
+  assert.equal(out.schemaVersion, 'kovo.agent/v1')
+  assert.match(
+    out.data.message,
+    /^Kovo was not started: the server image ghcr\.io\/kovo-sh\/kovo:v0\.0\.6 is v0\.0\.6/,
+  )
+  assert.match(out.data.message, /--tag v0\.0\.6 overrides the pin/)
+  assert.deepEqual(out.data.server.checked, { kind: 'image', image: 'ghcr.io/kovo-sh/kovo:v0.0.6' })
+  const composeUp = docker.calls.filter(c => c.args[0] === 'compose' && c.args.includes('up'))
+  assert.deepEqual(composeUp, [], 'the refused image never reaches docker compose up')
+  assert.equal(readFileSync(pinFile, 'utf8'), before, 'the stack files keep the verified image')
+  assert.deepEqual(
+    serverPin.serverStatus(ctx, good.home).running,
+    verified,
+    'status still reports the running server',
+  )
+})
+
+test('release pin: a final release promoted by digest from its prerelease keeps the rc label and is accepted', async t => {
+  assert.equal(serverPin.releaseVersionMatches('v0.0.6', 'v0.0.6'), true)
+  assert.equal(serverPin.releaseVersionMatches('v0.0.6', 'v0.0.6-rc.1'), true)
+  assert.equal(serverPin.releaseVersionMatches('v0.0.6', 'v0.0.6-beta-2.1'), true)
+  for (const label of [
+    null,
+    'v0.0.5',
+    'v0.0.5-rc.1',
+    'v0.0.60',
+    'v0.0.6.1',
+    'v0.0.6-',
+    'v0.0.6-rc..1',
+    'v0.0.6+build',
+    'dev',
+  ]) {
+    assert.equal(serverPin.releaseVersionMatches('v0.0.6', label), false, String(label))
+  }
+  assert.equal(
+    serverPin.releaseVersionMatches('v0.0.6-rc.2', 'v0.0.6-rc.1'),
+    false,
+    'a prerelease pin needs its own label',
+  )
+  assert.equal(serverPin.releaseVersionMatches('v0.0.6-rc.1', 'v0.0.6-rc.1'), true)
+
+  const promoted = await up(
+    t,
+    { kind: 'package' },
+    { [VERSION]: `${version.DEFAULT_IMAGE_TAG}-rc.1`, [REVISION]: OTHER_COMMIT },
+  )
+  assert.equal(promoted.code, 0)
+  assert.equal(promoted.out.status, 'ok')
+  const unrelated = await up(
+    t,
+    { kind: 'package' },
+    { [VERSION]: 'v0.0.1-rc.1', [REVISION]: OTHER_COMMIT },
+  )
+  assert.equal(unrelated.code, 1)
 })

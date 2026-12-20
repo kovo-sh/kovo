@@ -28,7 +28,7 @@ import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { CliError, STATE_FILE, parseIntOption, readState, stackConnection } from './util.mjs'
 import { CLI_VERSION, IMAGE_TAG_RE, compareVersions, imagesForTag, installSource, serverPin } from './version.mjs'
-import { ServerMismatchError, assertServerPin, nearestImageWarning, serverMismatchEnvelope } from './server-pin.mjs'
+import { ServerMismatchError, assertImagePin, assertServerPin, nearestImageWarning, serverMismatchEnvelope } from './server-pin.mjs'
 import {
   DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, mintPairingLink, normalizeServerUrl, resolveHome,
   writeSession, TOKEN_RE,
@@ -565,12 +565,15 @@ export async function startStack(ctx, flags) {
   if (version.code !== 0) throw dockerFailure('`docker compose version`', version)
   await assertDockerPreflights(ctx, config)
 
+  // Refuse a server image that is not the pin before anything starts or the stack files name it: a refused image is
+  // never started, and the previous server (if any) keeps running on the pin `kovo status` last verified.
+  const pulled = await pullStackImages(ctx, config, flags)
+  await assertImagePin(ctx, config, flags)
   const files = materializeStack(home, { now: ctx.now })
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
 
-  const pulled = await pullStackImages(ctx, config, flags)
   const dockerSock = await stackDockerSocket(ctx, config)
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
@@ -618,15 +621,29 @@ export async function cmdUp(ctx, flags) {
       if (!flags.json) ctx.err(`[kovo] Could not mint a pairing link: ${error.message}`)
     }
   }
-  emitUp(ctx, flags, { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null })
+  const result = { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null }
+  if (flags.json) return emitAgentEnvelope(upEnvelope(result, Math.max(0, Math.floor(ctx.now() - started))), { write: ctx.write })
+  emitUp(ctx, result)
   return 0
 }
 
-function emitUp(ctx, flags, summary) {
-  if (flags.json) {
-    ctx.out(JSON.stringify(summary, null, 2))
-    return
+/** The `kovo.agent/v1` success envelope of `kovo up --json`: the stack summary is `data`. */
+function upEnvelope(summary, durationMs) {
+  const state = summary.healthy === null ? 'starting' : 'running'
+  const signIn = summary.pairingUrl ? ` Sign in once with ${summary.pairingUrl} (one-time link; kovo login mints a new one).` : ''
+  return {
+    schemaVersion: AGENT_SCHEMA_VERSION,
+    command: 'up',
+    status: 'ok',
+    exitCode: AGENT_EXIT_CODES.ok,
+    data: { message: `Kovo ${summary.tag} is ${state} at ${summary.url}.${signIn}`, ...summary },
+    warnings: summary.warnings,
+    remediation: [],
+    telemetry: { durationMs, runId: null },
   }
+}
+
+function emitUp(ctx, summary) {
   ctx.out('')
   ctx.out(`  Kovo ${summary.tag} is ${summary.healthy === null ? 'starting' : 'running'}`)
   ctx.out(`  URL        : ${summary.url}`)

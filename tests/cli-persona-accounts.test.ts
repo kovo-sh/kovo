@@ -73,11 +73,17 @@ async function fakeKovo(t: T) {
     Object.keys(wire.SERVER_FNS).map((name: string) => [wire.serverFnId(name), name]),
   )
   let scoped = false
+  // Like the server (custody/vault.ts createProjectPersona): register stores the row and returns only { id, handle }.
+  const personas: any[] = [...PERSONAS]
+  const store = (row: any) => {
+    personas.push(row)
+    return { id: row.id, handle: row.handle }
+  }
   const handlers: Record<string, (data: any) => unknown> = {
     workspaceData: () => ({ recentRuns: [] }),
     projectData: () => ({
       assets: [{ origin: LAB_ORIGIN, thirdParty: false }],
-      personas: PERSONAS,
+      personas,
     }),
     createRun: () => ({ id: RUN_ID }),
     commandRun: (data: any) => {
@@ -97,18 +103,26 @@ async function fakeKovo(t: T) {
               candidates: [{ id: ASSET_ID, origin: LAB_ORIGIN, thirdParty: false }],
             },
           },
-    registerPersona: (data: any) => ({
-      ...PERSONAS[0],
-      id: '66666666-6666-4666-8666-666666666666',
-      handle: data.handle,
-    }),
-    registerBrowserSessionPersona: (data: any) => ({
-      ...PERSONAS[1],
-      id: '77777777-7777-4777-8777-777777777777',
-      handle: data.handle,
-      authKind: 'login',
-      loginConfig: { adapter: 'browser_session' },
-    }),
+    registerPersona: (data: any) =>
+      store({
+        ...PERSONAS[0],
+        id: '66666666-6666-4666-8666-666666666666',
+        handle: data.handle,
+        roleLabel: data.roleLabel,
+        tenantRef: data.tenantRef,
+        privilege: data.privilege,
+        authKind: data.authKind,
+        loginConfig: data.loginConfig ?? null,
+      }),
+    registerBrowserSessionPersona: (data: any) =>
+      store({
+        ...PERSONAS[1],
+        id: '77777777-7777-4777-8777-777777777777',
+        handle: data.handle,
+        tenantRef: data.tenantRef,
+        authKind: 'login',
+        loginConfig: { adapter: 'browser_session' },
+      }),
     removePersona: () => ({ ok: true }),
     testPersonaAuthAction: () => ({
       ok: true,
@@ -269,6 +283,12 @@ test('persona add --secret-stdin registers the login and never prints the secret
   const env = JSON.parse(r.stdout)
   assert.equal(env.status, 'ok')
   assert.match(env.remediation[0].command, /^kovo persona test carol --project 1{8}-/)
+  // The register RPC returns only { id, handle }: the envelope shows the stored persona, never a blank one.
+  assert.match(env.data.message, /^Added persona carol \(login, tenant org-a\) to project /)
+  assert.equal(env.data.persona.id, '66666666-6666-4666-8666-666666666666')
+  assert.equal(env.data.persona.authKind, 'login')
+  assert.equal(env.data.persona.tenantRef, 'org-a')
+  assert.equal(env.data.persona.adapter, 'browser_session')
 })
 
 test('a server error that echoes the secret is scrubbed', async t => {
@@ -368,6 +388,9 @@ test('persona add --storage-state registers a browser session and never echoes t
   assert.equal(sent.storageState, state)
   assert.equal(sent.verifyPath, '/account')
   assert.ok(!r.stdout.includes(SECRET))
+  const env = JSON.parse(r.stdout)
+  assert.match(env.data.message, /^Added persona erin \(login, tenant org-b\)/)
+  assert.equal(env.data.persona.adapter, 'browser_session')
 
   writeFileSync(join(repo, 'bad.json'), `{"token": "${SECRET}"`)
   const bad = await add(
