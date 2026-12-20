@@ -641,23 +641,58 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
 }
 
 /**
- * DJ-DBDIFF G3: the actor (its principal or tenant) already reads the judged row on the sealed run's wire: a read
- * (never a decoded write) whose request target carries the row's key and that the application did not cleanly refuse
- * (or whose request is not whole). Such a read is a grant the bracket cannot see, so the credit never stands on the
- * host's planted-row custody alone (`causal_prior_grant_unproven`). An actor write to the row is the claim itself:
- * an earlier round's probe of the same row (or its undo) is the run's own write, which each round's bracket re-judges.
+ * An object id spelling folded the way a lenient server lookup may resolve it: case-folded, every character that is not
+ * a letter or digit dropped (a case-insensitive collation, a separator-less UUID). A high-entropy key never collides
+ * under the fold by chance, so the fold only ever widens the actor-reach veto (fail closed), never a credit.
+ */
+function foldedId(s: string): string {
+  let out = ''
+  for (const ch of s.toLowerCase())
+    if (ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9')) out += ch
+  return out
+}
+
+/**
+ * `arm`'s sealed wire reaches the row keyed `pk`: some request or response value leaf (a path segment, query, header,
+ * body field, JSON key, or the raw body text) carries the key under the fold, or a side is not whole (fail closed).
+ */
+function wireReachesRow(arm: CustodyArm, pk: string): boolean {
+  const view = sealFactCustodyView([arm.fact])
+  if (view === null) return true
+  const planes = exchangeValuePlanes(view, arm.fact)
+  const needle = foldedId(pk)
+  return [planes.request, planes.response].some(
+    side => side.kind !== 'complete' || side.values.some(v => foldedId(v.value).includes(needle)),
+  )
+}
+
+/** `arm` is a decoded write whose request target (a path segment or query value) addresses `pk` under the fold. */
+function writesRow(p: FactEvidenceProjection, arm: CustodyArm, pk: string): boolean {
+  if (!isDecodedWrite(p, arm)) return false
+  const values = probeRequestValues(arm)
+  const needle = foldedId(pk)
+  return values !== null && [...values.target].some(v => foldedId(v) === needle)
+}
+
+/**
+ * DJ-DBDIFF G3: the actor (its principal or tenant) already reaches the judged row on the sealed run's wire: an
+ * exchange the application did not cleanly refuse whose request or response carries the row's key in any spelling a
+ * lenient lookup resolves (`foldedId`: a case-variant id, a list read whose body names the row), or whose wire is not
+ * whole. Such a reach is a grant the bracket cannot see, so the credit never stands on the host's planted-row custody
+ * alone (`causal_prior_grant_unproven`). An actor write addressing the row is the claim itself: an earlier round's
+ * probe of the same row (or its undo) is the run's own write, which each round's bracket re-judges.
  */
 export function actorReadsRow(input: DbRowDiffStageInput): boolean {
   const { exchangeId, canonicalActor, tenant } = input.probe.fact
+  const pk = input.bracket.targetPk
   const same = (a: string | null, b: string | null): boolean =>
     a !== null && b !== null && norm(a) === norm(b)
   return input.run.some(arm => {
     if (arm.fact.exchangeId === exchangeId) return false
     if (!same(arm.fact.canonicalActor, canonicalActor) && !same(arm.fact.tenant, tenant))
       return false
-    if (isDecodedWrite(input.p, arm) || isCleanClientRejection(input.p, arm)) return false
-    const values = probeRequestValues(arm)
-    return values === null || values.target.has(input.bracket.targetPk)
+    if (isCleanClientRejection(input.p, arm) || writesRow(input.p, arm, pk)) return false
+    return wireReachesRow(arm, pk)
   })
 }
 
