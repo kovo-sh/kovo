@@ -27,6 +27,7 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
+import { rosterPersonasOf } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import {
   disposableLifecycleOf,
   grantProvePersonaAttestationsOf,
@@ -114,9 +115,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
     (seam.principals ?? []).filter(p => p.privilegeTier !== 'anon').map(p => [p.id, p]),
   )
   const grantPersonas = seam.swarmRuntime?.personas
-  const ids = new Set<string>([...(grantPersonas?.keys() ?? []), ...principals.keys()])
-  for (const id of ids) if (canonicalPersonaId(id) === ANONYMOUS_PERSONA) ids.delete(id)
-  const sorted = [...ids].sort()
+  const sorted = rosterPersonasOf(grantPersonas, principals.keys())
   // Grant-attested seed markers + routing headers per persona (the ONE projection the retests share).
   const attestationsOf = grantProvePersonaAttestationsOf(grantPersonas)
   const prove = sorted.map((id): CodingProvePersonaInfo => {

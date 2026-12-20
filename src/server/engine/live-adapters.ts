@@ -215,7 +215,11 @@ export function buildV9LiveSeam(
   const recordedExchanges: RecordedRequestExchange[] = []
   const exchangeMeta = new Map<string, HostExchangeCustodyMeta>()
   const nonProbeArms = new Map<string, NonProbeArm>()
-  const { mints: hostMintLedger, dropped: droppedSeedMarkers } = seedHostMintLedgerFromGrant(grant.personas)
+  const seedLedger = seedHostMintLedgerFromGrant(grant.personas)
+  const { mints: hostMintLedger, dropped: droppedSeedMarkers, labelFallbacks } = seedLedger
+  // Persona tenants still parsed from role-label text (no typed tenantRef): counted, never silent.
+  if (labelFallbacks.length > 0)
+    onEvent('v9.persona_tenancy.label_fallback', 'Persona tenants parsed from role labels.', { labelFallbacks })
   // Grant canary markers failing the host marker grammar are never seeded: surface them (persona + reason, no bytes).
   if (droppedSeedMarkers.length > 0)
     onEvent('v9.seed_marker.dropped', 'Grant canary markers failed host-marker attestation.', { droppedSeedMarkers })

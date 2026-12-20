@@ -9,7 +9,7 @@
  * `memberships=`) or add declared tenants (`tenantRef` first), which same-tenant vetoes rely on.
  */
 
-import type { PersonaPrivilege } from '../domain/persona.ts'
+import type { PersonaPrivilege, PersonaTenancyScope } from '../domain/persona.ts'
 
 /** The declared mid-tier privilege (`viewer < member < editor < admin < owner`); matched exactly, never by label text. */
 const DECLARED_EDITOR: PersonaPrivilege = 'editor'
@@ -294,6 +294,23 @@ export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPri
 
   // 5. Untyped: ordered as a standard member, but `typed: false` keeps it out of every privilege premise.
   return makeClassification('low', 'standard', 1, tenants, false, false)
+}
+
+/**
+ * A persona's typed tenancy scope: the operator's `tenantRef` (`declared`) wins; otherwise the first tenant parsed out
+ * of the free-text role label (`GENERIC_TENANT_TOKENS` filtered) is a `label_fallback`, reported to `onLabelFallback`
+ * so every caller counts how many tenants still rest on label text; else `unscoped`.
+ */
+export function personaTenancyScopeOf(
+  input: PersonaMetadataInput,
+  onLabelFallback: (handle: string) => void,
+): PersonaTenancyScope {
+  const declared = (input.tenantRef ?? '').trim().toLowerCase()
+  if (declared) return { kind: 'declared', tenant: declared }
+  const parsed = classifyPersonaMetadata(input).tenants[0]
+  if (parsed === undefined) return { kind: 'unscoped' }
+  onLabelFallback(input.handle)
+  return { kind: 'label_fallback', tenant: parsed }
 }
 
 /** Backwards-compatible wrapper accepting either `(handle, roleLabel?, extras?)` or a structured `PersonaMetadataInput`. */
