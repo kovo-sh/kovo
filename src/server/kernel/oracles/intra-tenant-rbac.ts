@@ -19,6 +19,5 @@ export type { DynamicRolePremise } from '../causal/rbac-dynamic-premise-eval.ts'
 export type {
   DynamicEffectRank,
   DynamicSiblingDenialPremise,
-  DynamicSiblingScope,
   ServerPageGatePremise,
 } from '../support/rbac-wire-premise-kit.ts'

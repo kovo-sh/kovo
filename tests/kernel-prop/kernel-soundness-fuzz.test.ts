@@ -570,7 +570,8 @@ describe('Property Family 5: chain completeness & conversion guards', () => {
       const vaultCtl = buildEntry({ id: 'vctl', arm: 'control', method: 'GET', status: 403, path: vault, json: { error: 'forbidden' }, ts: 1 })
       const credRb = buildEntry({ id: 'crb', method: 'POST', status: 201, path: cp.replace('{id}', 'k1'), json: { id: 'tok_1' }, ts: 2 })
       const targets = collectDeniedResourceControlTargets({ citedReadbacks: [credRb], controlPool: [vaultCtl], segsOf, isEligibleControl: () => true })
-      assert.deepEqual(targets, [`GET /v1/audit/vault?${vault.split('?')[1]}`])
+      // DJ-BL4 S2: the hint names `METHOD /segs` only; the control's query is never echoed.
+      assert.deepEqual(targets, ['GET /v1/audit/vault'])
       assert.ok(withDeniedControlRetryHint('BASE', targets).startsWith('BASE '))
       assert.deepEqual(collectDeniedResourceControlTargets({ citedReadbacks: [vaultCtl], controlPool: [vaultCtl], segsOf, isEligibleControl: () => true }), [])
       count('F5')

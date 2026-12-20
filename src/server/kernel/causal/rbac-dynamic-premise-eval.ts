@@ -1119,14 +1119,6 @@ function validateServerPageGate(p: ServerPageGatePremise, ctx: Ctx): DynamicChec
   return OK
 }
 /**
- * FIX-C10V16-P0-2A (zero wordlist): a member REST `400` is a principal-dependent refusal only when the outranking owner's
- * identical request (same operation, concrete target, sealed body and non-credential headers: checked by the caller)
- * is served a `2xx` strictly AFTER it, with no possibly-committed mutation between the two. The owner replay then shows
- * the request well-formed in the very state that refused the member, so a create-then-duplicate or malformed-input
- * `400` never qualifies. The `400` body must be a whole sealed JSON object repeating no key and carrying no typed
- * (unauthenticated) denial, and the member's credential is never served a `2xx` on that operation anywhere in the run.
- */
-/**
  * R3-05 review (C10V16-P0-2A, zero wordlist): the paired-400 request carries material minted to another principal that
  * the member never observed: a query / body / non-credential header value found in a non-anonymous foreign credential
  * value, or in a foreign-credential response not provably after the 400 and not echoing that value from its own
@@ -1169,6 +1161,14 @@ function carriesForeignMintedMaterial(mem: FactExchange, ctx: Ctx, memKey: strin
   }
   return [...mat].some(t => seen.has(`\u0000${t}`) && !seen.has(t))
 }
+/**
+ * FIX-C10V16-P0-2A (zero wordlist): a member REST `400` is a principal-dependent refusal only when the outranking owner's
+ * identical request (same operation, concrete target, sealed body and non-credential headers: checked by the caller)
+ * is served a `2xx` strictly AFTER it, with no possibly-committed mutation between the two. The owner replay then shows
+ * the request well-formed in the very state that refused the member, so a create-then-duplicate or malformed-input
+ * `400` never qualifies. The `400` body must be a whole sealed JSON object repeating no key and carrying no typed
+ * (unauthenticated) denial, and the member's credential is never served a `2xx` on that operation anywhere in the run.
+ */
 function isPairedRole400(own: FactExchange, mem: FactExchange, ctx: Ctx): boolean {
   const wire = foldStatus(mem.status)
   // The wire `400` fold only (`422` is a well-formed refusal); a typed envelope denial here is never `forbidden` (that

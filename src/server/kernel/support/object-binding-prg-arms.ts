@@ -4,7 +4,8 @@
  * leg's sealed case, claim, arm and refusal types, the PRG redirect site of a create (`redirectSite`), the sealed
  * request / response mention and foreign-sighting vetoes, and the cross-surface alias routes (`aliasRoute`) and alias
  * actions (`aliasAction`, write). DJ6-S2: every slot swap of a probe path is the ONE `pathSwap`
- * (`object-binding-path-swap.ts`); the owner-exclusive peer denial witness is `object-binding-prg-peer.ts`.
+ * (`object-binding-path-swap.ts`); the owner-exclusive peer denial witness is `object-binding-prg-peer.ts`. The created
+ * node (`PrgCreated`) and the sealed exchange readers those split modules and `object-binding-prg-source.ts` share live here.
  * Fail closed: an escaped, fragment or undecodable target, an unreadable body or header plane, an unattested tenant or a
  * second reading binds nothing. No key name or route vocabulary is read: route words are a character class only.
  *

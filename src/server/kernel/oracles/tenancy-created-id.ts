@@ -471,7 +471,7 @@ export function createdParentSubresourceId(
  * in-place update's object read under a cross-tenant boundary denial ({@link htmlSeedReadBinding}), then (VOBM-2) a read of an
  * id-less collection page listing the canary ({@link collectionPageBinding}, `collection`). C62 `peer` claims bind
  * only a server-DECLARED id (an owner page may be a team-visible view, R3-05 review): no HTML-seed or owner-readback binding,
- * and PRG only for a `read` with an owner-exclusive denial witness ({@link ownerExclusiveDenials}, COHORT-B-N3-HTML-PEER).
+ * and PRG only for a `read` with an owner-exclusive denial witness (`peerDenials`, `object-binding-prg-peer.ts`, COHORT-B-N3-HTML-PEER).
  * OB-R6: a refused PRG is final ({@link NonEchoingVerdict} `prg_refused`): no later leg of the chain may bind.
  */
 export function createdObjectBinding(

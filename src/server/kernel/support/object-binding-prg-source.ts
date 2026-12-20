@@ -1,5 +1,5 @@
 /**
- * DJ6-S2 split of `object-binding-prg-legs.ts`: the PRG SOURCE of a node the k2 Post-Redirect-Get leg
+ * DJ6-S2 split of `object-binding-prg-legs.ts`: `prgSource`, the PRG SOURCE of a node the k2 Post-Redirect-Get leg
  * (`prgObjectLeg`) judges, in the legacy order (`prgCreatedObject`): the create's own fresh `Location` id, else the
  * 1a fresh collection show page, else the C10V4 filled object, else the wizard commit, with the owner credential
  * lineage it is read on, its canary sightings and flash slots, and the custody its id's evidence reaches

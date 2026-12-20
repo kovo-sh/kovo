@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import { peerTierOf } from '../src/server/kernel/oracles/tenancy-peer-midtier.ts'
+import { peerTierOf } from '../src/server/kernel/support/tenant-boundary-relation.ts'
 import { assessPeerTier } from '../src/server/kernel/oracles/tenancy-peer-unauth.ts'
 import { withTenantPersonaHint } from '../src/server/verify/coding-prove/prove-peer-tier-topology.ts'
 

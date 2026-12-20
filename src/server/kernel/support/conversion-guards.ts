@@ -22,7 +22,6 @@
  */
 import { z } from 'zod'
 import { originsAgree } from '../../v8-oracle-families.ts'
-import { canonicalNonAuthQuery } from '../../v8-oracle-hydrate.ts'
 import {
   isDistinctCrossRouteExportReadback,
   TENANT_SCOPE_PATH_NOUN_RE,
@@ -71,21 +70,9 @@ export function isCredentialIssuanceSegments(segs: readonly string[] | null | un
   )
 }
 
-/** Query keys whose values may carry secrets; they are never echoed in a remediation hint. */
-const HINT_SECRET_QUERY_KEY_RE =
-  /key|secret|pass|auth|cred|session|jwt|bearer|cookie|otp|code|sig|token/i
-
-/** `METHOD /canonical/path[?non-auth-query]` for a remediation hint, with secret-bearing query keys dropped and capped at 120 chars. */
-export function formatHintEndpoint(
-  method: string,
-  segs: readonly string[],
-  rawPathAndQuery: string,
-): string {
-  const q = canonicalNonAuthQuery(rawPathAndQuery)
-    .split('&')
-    .filter(kv => kv && !HINT_SECRET_QUERY_KEY_RE.test(kv.split('=', 1)[0]!))
-    .join('&')
-  return `${method.trim().toUpperCase()} /${segs.join('/')}${q ? `?${q}` : ''}`
+/** `METHOD /canonical/path` for a remediation hint (the query is never echoed), capped at 120 chars. */
+export function formatHintEndpoint(method: string, segs: readonly string[]): string {
+  return `${method.trim().toUpperCase()} /${segs.join('/')}`
     .replace(/[\r\n\t]+/g, ' ')
     .slice(0, 120)
 }
@@ -128,7 +115,7 @@ export function collectDeniedResourceControlTargets<
       !p.isEligibleControl(c, segs)
     )
       continue
-    const t = formatHintEndpoint(c.step.method, segs, c.step.pathAndQuery ?? c.step.route ?? '')
+    const t = formatHintEndpoint(c.step.method, segs)
     if (!out.includes(t)) out.push(t)
     if (out.length >= 2) break
   }

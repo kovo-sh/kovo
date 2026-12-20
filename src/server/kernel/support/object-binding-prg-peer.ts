@@ -1,7 +1,8 @@
 /**
  * DJ6-S2 split of `object-binding-prg-arms.ts`: the COHORT-B-N3-HTML-PEER owner-exclusive denial witness of a
  * same-tenant probe of the k2 Post-Redirect-Get leg (`peerDenials`, legacy `ownerExclusiveDenials`), incl. the N3-302
- * denial-shaped redirect (`redirectTarget`) and its forbidden follow (`forbiddenFollow`).
+ * denial-shaped redirect (`redirectTarget`) and its forbidden follow (`forbiddenFollow`). Its one reader is the leg
+ * (`object-binding-prg-legs.ts`).
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
