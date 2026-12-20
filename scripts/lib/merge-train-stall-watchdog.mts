@@ -141,7 +141,9 @@ function main(argv: readonly string[]): number {
     return 2
   }
   const consumer = liveStandingConsumer(standingConsumerPath(dirname(file)))
-  const v = evaluateConsumerStall(consumerStallInput(q, consumer?.pid ?? null, Date.now(), claimerAlive))
+  const v = evaluateConsumerStall(
+    consumerStallInput(q, consumer?.pid ?? null, Date.now(), claimerAlive),
+  )
   process.stdout.write(`${json ? JSON.stringify(v) : consumerStallLine(v)}\n`)
   return v.kind === 'stalled' ? 1 : 0
 }

@@ -22,13 +22,20 @@ const MIN = 60_000
 
 /** A pid that has exited: a finished child (reaped by spawnSync). */
 function deadPid(): number {
-  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
+  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+    encoding: 'utf8',
+  })
   const pid = Number(r.stdout)
   assert.ok(pid > 0, r.stderr)
   return pid
 }
 
-const ticket = (branch: string, state: string, ageMin: number, claimedBy: number | null = null) => ({
+const ticket = (
+  branch: string,
+  state: string,
+  ageMin: number,
+  claimedBy: number | null = null,
+) => ({
   branch,
   sha: 'f'.repeat(40),
   state,
@@ -62,7 +69,9 @@ test('verdict: no consumer + only dead claims -> consumer_dead; a live claim sta
   const now = Date.now()
   const q = { entries: [ticket('agents/a', 'queued', 1), ticket('agents/b', 'in_flight', 1, 7)] }
   const dead = evaluateConsumerStall(consumerStallInput(q, null, now, () => false))
-  assert.ok(dead.kind === 'stalled' && dead.code === CONSUMER_STALLED && dead.cause === 'consumer_dead')
+  assert.ok(
+    dead.kind === 'stalled' && dead.code === CONSUMER_STALLED && dead.cause === 'consumer_dead',
+  )
   const live = evaluateConsumerStall(consumerStallInput(q, null, now, () => true))
   assert.ok(live.kind === 'healthy' && live.reason === 'in_flight')
 })
