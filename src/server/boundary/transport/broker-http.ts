@@ -45,14 +45,12 @@ import {
 import { PersonaAuthTally, type QuiesceHopGrant, quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
 import type { BrokerOptions, Grant, RequestBroker } from './broker.ts'
-import type { AdmissionReasonCode } from './request-admission-types.ts'
 
 /**
  * Closed `reasonCode` on every broker-local `BrokerDenied` (the seam refusal / prove telemetry surface it, never null):
  * the admission class where the refusal is one, else the broker-local check that fired.
  */
 export type BrokerLocalDenialCode =
-  | Extract<AdmissionReasonCode, 'session_destructive_logout'>
   | typeof PERSONA_DEGRADED_REASON
   | 'request_body_refused'
   | 'cache_buster_missing'

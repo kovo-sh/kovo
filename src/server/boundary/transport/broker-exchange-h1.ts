@@ -30,8 +30,6 @@ import {
 } from './broker-jar-csrf.ts'
 import { BrokerH2ExchangeBase } from './broker-exchange-h2.ts'
 import type { Grant, RequestBroker } from './broker.ts'
-import { shouldBlockSessionDestructiveLogout } from './session-destructive-path.ts'
-import { NO_SESSION_END_BODY, sessionEndBodyOf } from './session-end-carriers.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 
@@ -177,8 +175,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         body: multipart || typeof bodyForHop !== 'string' ? undefined : bodyForHop,
         multipartParts: multipart ? req.multipartParts : undefined,
         personaHandle: includePersona ? (personaHandle ?? null) : null,
-        ...(req.allowSessionDestructive === true ? { allowSessionDestructive: true } : {}),
-        ...(s.effectivePersona.isolatedKey !== null ? { isolatedPersonaSession: true } : {}),
         scopeHook: req.scopeHook ?? null,
         redirectHop: true,
         isRaceBurst: options.raceBurst === true,
@@ -377,27 +373,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       // A `#fragment` is client-side only and never reaches the wire: drop it before hop admission so a fragment
       // redirect is not mistaken for an out-of-scope hop (which would purge the run's session jars).
       nextUrl.hash = ''
-      // Never follow a persona-carrying same-origin hop into logout / signout: the 3xx stays the final
-      // recorded exchange so the live persona session is not revoked by a redirect (shared admission predicate).
-      // 301-303 rewrite to a bodyless GET; 307/308 re-send the caller body (judged by the isolated-session exemption).
-      const hopKeepsBody = response.status === 307 || response.status === 308
-      const hopCarriesPersona = s.includePersona && nextUrl.origin === s.initialOrigin
-      const hopRequest = {
-        pathAndQuery: `${nextUrl.pathname}${nextUrl.search}`,
-        body: hopKeepsBody
-          ? sessionEndBodyOf(s.activeBody, s.cleanHeaders, (req.multipartParts?.length ?? 0) > 0)
-          : NO_SESSION_END_BODY,
-        callerHeaders: s.cleanHeaders,
-      }
-      const blockLogoutHop = shouldBlockSessionDestructiveLogout({
-        account: this.hopAccountCustody(s, req, grant, hopRequest, hopCarriesPersona),
-        request: hopRequest,
-        ...(hopKeepsBody ? { method: s.activeMethod } : {}),
-        allowSessionDestructive: req.allowSessionDestructive === true,
-        hasAuthMutation: Boolean(req.authMutation),
-        session: this.sessionEndCustody(s, req, grant),
-      })
-      if (blockLogoutHop) return
       s.url = nextUrl
       // Local-lab containment: Tier-3 auto-approval is bound to the isolated lab origin, so a
       // redirect must never carry it to an external host — even if that host was (mis)scoped.

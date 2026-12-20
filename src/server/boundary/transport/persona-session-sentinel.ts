@@ -14,6 +14,7 @@ import {
   sessionExpiryTrigger,
 } from './persona-custody-host.ts'
 import { callerCarrierRejected } from './persona-caller-carrier.ts'
+import type { PersonaRoundLease } from './persona-round-lease.ts'
 
 /** A shared persona whose broker-wide re-auth reported no replayable refresh: its death is unrecoverable. */
 const NO_REFRESH_HANDLER: PersonaReauth = {
@@ -30,8 +31,12 @@ export interface PersonaSessionSentinel {
   readonly custody: PersonaAuthCustody
   readonly exchange: CustodyExchange
   readonly signal: SessionExpirySignal
-  /** Isolated (re-minted) session: no shared custody beyond own-principal ids + the account's degraded fence. */
-  readonly isolated: boolean
+  /**
+   * The isolated round lease the exchange rides (`null` = the shared persona session): no shared custody beyond
+   * own-principal ids + the account's degraded fence. Only a `rotatable` lease re-mints its login on expiry; a fixed
+   * pair (single-session / unisolatable) never logs in again under its sibling.
+   */
+  readonly lease: PersonaRoundLease | null
   /** The caller explicitly opted this request into ending its own session (`allowSessionDestructive`). */
   readonly callerRevocation: boolean
   /** False for `disableAutoReauth` requests and retries / probes that already re-authed. */
@@ -64,6 +69,7 @@ export async function runPersonaSessionSentinel(
   x: PersonaSessionSentinel,
 ): Promise<PersonaRecoveryOutcome | null> {
   const { keeper, custody, exchange, signal, host } = x
+  const isolated = x.lease !== null
   const { personaKey, template, handle } = exchange
   if (!signal.expired) {
     if (!keeper.noteSuccess(personaKey, template))
@@ -75,16 +81,12 @@ export async function runPersonaSessionSentinel(
         },
       )
     if (x.livenessProbe) return null
-    if (x.isolated) custody.observeIsolated(exchange, x.response, host)
+    if (isolated) custody.observeIsolated(exchange, x.response, host)
     else custody.observe(exchange, x.response, host)
     return null
   }
-  // Only an admitted self-end (declared revocation / isolated own end) suppresses; a cookie-clearing expiry refreshes.
-  const { pathAndQuery, method } = exchange
-  const ended = exchangeSessionEnd({
-    ...{ callerRevocation: x.callerRevocation, isolated: x.isolated },
-    ...{ pathAndQuery, method },
-  })
+  // Only a declared revocation suppresses; any other expiry (a cookie-clearing one included) refreshes.
+  const ended = exchangeSessionEnd({ callerRevocation: x.callerRevocation })
   const trigger = x.autoReauth ? sessionExpiryTrigger(signal.reason, ended) : null
   // An expected 401 (auth mutation, `disableAutoReauth`, post-reauth retry) is no session evidence: no re-fence.
   if (trigger === null) return null
@@ -92,7 +94,7 @@ export async function runPersonaSessionSentinel(
   if (callerCarrierRejected(exchange, host)) return null
   custody.rearmDegradedFence(exchange, host)
   // One custody generation for every shared-session recovery path (broker-wide re-auth included).
-  const stale = x.isolated ? null : custody.retryStaleGeneration(exchange, x.personaHeaders, host)
+  const stale = isolated ? null : custody.retryStaleGeneration(exchange, x.personaHeaders, host)
   if (stale) return stale
   const decision = keeper.gate(personaKey, template, trigger)
   if (trigger === 'soft200')
@@ -107,7 +109,8 @@ export async function runPersonaSessionSentinel(
       },
     )
   if (!decision.refresh) return null
-  let runReauth = x.isolated ? undefined : custody.reauthFor(exchange.runKey, handle)
+  if (x.lease !== null && !x.lease.rotatable) return null
+  let runReauth = isolated ? undefined : custody.reauthFor(exchange.runKey, handle)
   if (!runReauth && x.refresh) {
     const mintStartedAt = host.now()
     const flight = await keeper.refresh(personaKey, x.refresh, x.callerSignal)
@@ -116,14 +119,14 @@ export async function runPersonaSessionSentinel(
     const { result, joined } = flight
     const ok = result.kind === 'recovered'
     if (joined && ok) x.clearJoinedJar(result.rebuilt)
-    if (ok && !x.isolated) custody.noteRefreshed(exchange, host)
-    if (ok && x.isolated && !joined)
+    if (ok && !isolated) custody.noteRefreshed(exchange, host)
+    if (ok && isolated && !joined)
       await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
-    if (x.isolated) custody.isolatedRelogin(exchange, result, host)
-    if (ok || x.isolated) return result
+    if (isolated) custody.isolatedRelogin(exchange, result, host)
+    if (ok || isolated) return result
     if (result.kind === 'unconfigured') runReauth = NO_REFRESH_HANDLER
   }
-  if (x.isolated) return null
+  if (isolated) return null
   const refreshFailed = !runReauth && x.refresh !== null
   const recovery = await keeper.refresh(
     personaKey,

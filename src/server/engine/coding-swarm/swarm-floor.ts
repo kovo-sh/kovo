@@ -20,7 +20,6 @@ import {
   isWireTimeout,
   type OriginBudgetDenialReason,
 } from '../../boundary/transport/origin-budget-breaker.ts'
-import { isLogoutPath } from '../../boundary/transport/session-destructive-path.ts'
 import { hasStaticAssetExtension } from '../../core/discovery/harvest-route-class.ts'
 import type { ExploreScriptExchange, KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { isRuntimeDeclaredSpecProbePath } from '../../discovery/providers/runtime-spec-discovery.ts'
@@ -274,6 +273,17 @@ type ErrorLink = {
  * Structural classifier for a throw out of `rt.broker.send` / `rt.kernel.prove` (error name, closed wire-denial
  * enum, errno/undici code along the `cause` chain). `null` = unrecognized: the caller rethrows (fail closed).
  */
+/** A pre-wire broker denial anywhere on the cause chain (a quarantined route, a custody shield): `BROKER_DENIED`. */
+function isBrokerDenied(err: unknown): boolean {
+  const seen = new Set<unknown>()
+  for (let cur = err as ErrorLink | null; cur && typeof cur === 'object' && !seen.has(cur);) {
+    seen.add(cur)
+    if (cur.name === 'BrokerDenied' || readBrokerRefusalCode(cur) === 'BROKER_DENIED') return true
+    cur = cur.cause as ErrorLink | null
+  }
+  return false
+}
+
 function classifyFloorThrow(err: unknown, stopRequested: boolean): FloorThrow | null {
   if (stopRequested) return { kind: 'stop', reason: 'operator_stop' }
   const seen = new Set<unknown>()
@@ -420,18 +430,18 @@ export async function runSwarmDeterministicFloor(
     const anonBodyHashes = new Set<string>()
     let authedSends = 0
     let authed401 = 0
-    // A credentialed logout / signout GET revokes the persona's live session for the rest of the run: never sent.
-    const sessionDestructive = isLogoutPath(path)
+    // No path vocabulary: a GET that kills a persona's session is observed on the wire, the persona re-auths and the
+    // route is quarantined for every shared persona; a quarantined replay is refused before the wire (`BrokerDenied`).
     for (const p of personas) {
       if (shouldStop()) break
-      if (sessionDestructive && p.authenticated) {
-        counter('session_destructive_skipped')
-        continue
-      }
       let res: Awaited<ReturnType<KovoScanRuntime['broker']['send']>>
       try {
         res = await rt.broker.send(p.id, { method: 'GET', url: new URL(path, target).href })
       } catch (err) {
+        if (isBrokerDenied(err)) {
+          counter('route_quarantined')
+          continue
+        }
         if (absorb('send', err)) break ops
         continue
       }

@@ -39,11 +39,6 @@ import {
 } from './request-admission-engine-base.ts'
 import type { AdmissionEngineCore } from './request-admission-engine-base.ts'
 import { classifyRequestMutation } from './request-admission-mutation.ts'
-import { sessionDestructiveLogoutDenial } from './session-destructive-path.ts'
-import {
-  DECLARED_ISOLATED_SESSION_END_CUSTODY,
-  SHARED_SESSION_END_CUSTODY,
-} from './session-end-carriers.ts'
 import { isValidWebsocketSubprotocol, validateCallerHeaders } from './request-admission-headers.ts'
 import {
   admissionTierToCapabilityTier,
@@ -521,18 +516,6 @@ function admitTargetUrl(
       localLab,
       parsedUrl: url,
     })
-  }
-  const logoutDenied = sessionDestructiveLogoutDenial(
-    request,
-    `${url.pathname}${url.search}`,
-    request.isolatedPersonaSession === true
-      ? DECLARED_ISOLATED_SESSION_END_CUSTODY
-      : SHARED_SESSION_END_CUSTODY,
-  )
-  if (logoutDenied) {
-    const { matchedRule, reason } = logoutDenied
-    const dctx = { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url }
-    return build('deny', 'session_destructive_logout', matchedRule, reason, dctx)
   }
   return { ...ctx, canonical: effectiveCanonical }
 }

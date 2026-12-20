@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { BrokerDenied } from '../transport/broker.ts'
 import { isGrantedLoopbackOrigin } from '../transport/request-admission-scope.ts'
-import { isSessionDestructiveOperationText } from '../transport/session-destructive-vocabulary.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { WireTapDeps } from './wire-tap.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -12,10 +11,7 @@ import {
   evaluateBrowserScopeRequest,
   originRoleFor,
 } from '../../core/scope/policy.ts'
-import {
-  graphqlMutationRootFields,
-  isReadOnlyGraphqlPayload,
-} from '../../protocol/graphql-document-ops.ts'
+import { isReadOnlyGraphqlPayload } from '../../protocol/graphql-document-ops.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import {
@@ -283,41 +279,15 @@ export function isReadOnlyProtocolPost(input: {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Session-destructive guard (`safe_interactive` harvest mode)
+// Destructive-request guard (`safe_interactive` harvest mode)
 // ---------------------------------------------------------------------------------------------
-
-/** Operation names carried in a body (GraphQL `operationName` + root mutation fields, JSON-RPC `method`). */
-function bodyOperationNames(body: string | null | undefined): string[] {
-  if (!body || !body.trim()) return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    return []
-  }
-  const names: string[] = []
-  const envelopes = Array.isArray(parsed) ? parsed : [parsed]
-  for (const envelope of envelopes) {
-    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) continue
-    const record = envelope as Record<string, unknown>
-    for (const key of ['operationName', 'method']) {
-      const value = record[key]
-      if (typeof value === 'string') names.push(value)
-    }
-    if (typeof record.query === 'string') {
-      // Unparseable documents expose their whole text to the destructive predicate (fail closed).
-      names.push(...(graphqlMutationRootFields(record.query) ?? [record.query]))
-    }
-  }
-  return names
-}
 
 /**
  * Hard-abort reason for a `safe_interactive` request: every request whose effective verb is `DELETE` (the literal
  * verb or any method-override carrier — header, `_method` query/form/JSON/multipart field, resolved by the
- * canonical {@link detectMethodOverride}), any body the override scan cannot fully classify, and any body operation
- * name that is session-destructive (the shared `session-destructive-vocabulary.ts` the broker path shield reads). URL
- * paths are never matched against vocabulary here. `null` = not destructive.
+ * canonical {@link detectMethodOverride}) and any body the override scan cannot fully classify. No operation name or
+ * URL path is matched against a vocabulary: a session a harvest ends is observed on the wire (cookie-kill quarantine).
+ * `null` = not destructive.
  */
 export function harvestDestructiveReason(input: {
   method: string
@@ -333,8 +303,6 @@ export function harvestDestructiveReason(input: {
   })
   if (override.effectiveMethod === 'DELETE') return 'harvest_delete_blocked'
   if (override.hasOverrideRisk && !override.hasOverride) return 'harvest_override_unscannable'
-  if (bodyOperationNames(input.body).some(isSessionDestructiveOperationText))
-    return 'harvest_session_destructive'
   return null
 }
 

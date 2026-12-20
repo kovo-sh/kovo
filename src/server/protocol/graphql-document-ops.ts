@@ -39,15 +39,3 @@ export function isReadOnlyGraphqlPayload(payload: unknown): boolean {
   }
   return Array.isArray(value) ? value.length > 0 && value.every(envIsRead) : envIsRead(value)
 }
-
-/**
- * Root field names (aliases and inline fragments seen through, fragment spreads resolved) of every `mutation`
- * operation; `null` when the document does not parse (callers fail closed).
- */
-export function graphqlMutationRootFields(query: string): string[] | null {
-  const doc = parseGraphqlExecutableDocument(query, null)
-  if (!doc.ok) return null
-  return doc.operations.flatMap(op =>
-    op.type === 'mutation' ? op.rootSelections.map(sel => sel.field) : [],
-  )
-}

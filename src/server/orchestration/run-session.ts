@@ -542,6 +542,8 @@ function createSessionSetupTransport(
           headers: { ...req.headers },
           ...(req.body !== undefined ? { body: req.body } : {}),
           persona: req.principalId,
+          // World setup writes ride the admin-mutation lane: never against a principal an active prove round measures.
+          lane: 'admin_mutation',
           sessionGroupRole: req.arm === 'control' ? 'control' : 'setup',
           csrfBind: method !== 'GET' && method !== 'HEAD',
           followRedirects: req.followRedirects ?? false,
