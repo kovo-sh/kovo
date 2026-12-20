@@ -70,11 +70,16 @@ describe('no-adhoc-landed-ancestry', () => {
     })
     assert.ok(v.length > 0)
     assert.ok(
-      v.includes('scripts/lib/merge-train-stall.mts#onBase: stale not-landing allow-list entry ' +
-        '(no `--is-ancestor` site left in that scope): delete it'),
+      v.includes(
+        'scripts/lib/merge-train-stall.mts#onBase: stale not-landing allow-list entry ' +
+          '(no `--is-ancestor` site left in that scope): delete it',
+      ),
       v.join('\n'),
     )
-    assert.ok(v.every(l => l.includes(': stale ')), 'the primitive itself is never a site')
+    assert.ok(
+      v.every(l => l.includes(': stale ')),
+      'the primitive itself is never a site',
+    )
   })
 
   test('the checkout passes', () => {

@@ -139,7 +139,13 @@ export function gitTipOnMain(repo: string): (branch: string) => boolean {
   return branch => {
     const tipRef = `refs/heads/${branch}`
     try {
-      const tip = run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${tipRef}^{commit}`])
+      const tip = run([
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        '--end-of-options',
+        `${tipRef}^{commit}`,
+      ])
       if (tip.status !== 0) return false
       const v = landedOnMain(
         {

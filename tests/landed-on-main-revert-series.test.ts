@@ -5,8 +5,9 @@
  *      covers several consecutive commits;
  *   2. clean twins stay landed: a series reverting only some of the commits, a series whose revert a later commit
  *      reapplied, and a series naming commits outside the landing;
- *   3. the merge train's until_landed hold release (`gitTipOnMain`) reads the same predicate: a landing reverted on
- *      main (one revert or a series) keeps the hold; the un-reverted twin releases it;
+ *   3. its consumers read the same verdict: the dispatcher's `--after-branch` queue gate (`waitForQueuePreconditions`)
+ *      stays parked behind a series-reverted prerequisite, and the merge train's until_landed hold release
+ *      (`gitTipOnMain`) keeps a hold whose target was reverted (one revert or a series); un-reverted twins release;
  *   4. the series judgment stays linear in git reads: one chain read, and at most one segment diff and one revert diff
  *      per revert naming the landing (structural invariants only).
  */
@@ -17,6 +18,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type GitRun, landedOnMain, spawnGitRun } from '../scripts/lib/landed-on-main.mts'
+import { waitForQueuePreconditions } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
 import { gitTipOnMain, holdVerdict } from '../scripts/lib/merge-train-hold-sweep.mts'
 import type { OperatorHold } from '../scripts/lib/merge-train-operator.mts'
 
@@ -80,7 +82,7 @@ const judge = (dir: string, tip: string, run: GitRun = spawnGitRun(dir)) =>
 
 const reverted = (tip: string) => ({ kind: 'pending', tip, reason: 'reverted_on_mainline' })
 
-const TWO_FILES = [{ 'one.txt': 'one\n' }, { 'two.txt': 'two\n' }]
+const TWO_FILES: ReadonlyArray<Record<string, string>> = [{ 'one.txt': 'one\n' }, { 'two.txt': 'two\n' }]
 
 describe('a per-commit revert series undoes a multi-commit landing', () => {
   it('merge landing: git revert c2 c1 is reverted_on_mainline', () => {
@@ -157,8 +159,55 @@ describe('clean twins: a series that does not undo the whole landing stays lande
   })
 })
 
+describe("the dispatcher's --after-branch gate stays parked behind a series-reverted prerequisite", () => {
+  /** One poll of the real queue gate (`maxWaitSec: 0`): `ok`, or the pending reason it parks on. */
+  async function gate(dir: string, registeredAt: string) {
+    const state = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-landed-series-state-')))
+    roots.push(state)
+    const r = await waitForQueuePreconditions({
+      afterBranches: [BRANCH],
+      waitLeases: false,
+      requestedFiles: [],
+      exclusive: false,
+      stateDir: join(state, 'dag-runs'),
+      repoDir: dir,
+      pollMs: 1,
+      maxWaitSec: 0,
+      log: () => {},
+      registeredAt,
+      missingGraceMs: 3_600_000,
+      env: { KOVO_STATE_DIR: state },
+      nodeId: 'downstream',
+      claim: { kind: 'none' },
+      landingRecords: async () => [],
+    })
+    if (r.ok) r.release()
+    return r.ok ? 'ready' : r.pending
+  }
+
+  it('clean twin: the merged prerequisite releases the dependent', async () => {
+    const registeredAt = new Date(Date.now() - 5_000).toISOString()
+    const r = landingRepo(TWO_FILES)
+    mergeNoFf(r.dir)
+    assert.equal(await gate(r.dir, registeredAt), 'ready')
+  })
+
+  it('a per-commit revert series keeps the dependent parked (reverted_on_mainline)', async () => {
+    const registeredAt = new Date(Date.now() - 5_000).toISOString()
+    const r = landingRepo(TWO_FILES)
+    mergeNoFf(r.dir)
+    revertEach(r.dir, r.commits[1]!, r.commits[0]!)
+    assert.match(await gate(r.dir, registeredAt), new RegExp(`branch:${BRANCH}\\(.*reverted_on_mainline`))
+  })
+})
+
 describe('an until_landed hold is released by a landing, never by a reverted one', () => {
-  const hold: OperatorHold = { branch: 'agents/held', untilLanded: BRANCH, at: new Date().toISOString(), reason: '' }
+  const hold: OperatorHold = {
+    branch: 'agents/held',
+    untilLanded: BRANCH,
+    at: new Date().toISOString(),
+    reason: '',
+  }
   const verdict = (dir: string) =>
     holdVerdict(hold, [], {
       nowMs: Date.now(),
