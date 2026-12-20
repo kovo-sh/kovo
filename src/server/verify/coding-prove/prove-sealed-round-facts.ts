@@ -10,7 +10,7 @@
  * one oracle id confirms.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /**
@@ -140,11 +140,10 @@ function tenancyOf(
   personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
 ): SealedRoundTenancy {
   const authed = exchanges.filter(e => personas.get(e.actorPersona)?.authenticated === true)
-  const named = new Set(
-    authed.flatMap(e => (isNamedTenant(e.actorTenant) ? [norm(e.actorTenant)] : [])),
-  )
+  const tenants = authed.map(e => normStr(e.actorTenant))
+  const named = new Set(tenants.filter(isNamedTenant))
   if (named.size > 1) return 'cross'
-  return named.size === 1 && authed.every(e => isNamedTenant(e.actorTenant)) ? 'single' : 'unknown'
+  return named.size === 1 && tenants.every(isNamedTenant) ? 'single' : 'unknown'
 }
 
 /** The recorded arms of the round's single `kovo.prove` call (`none`: zero or several calls, or an unrecorded probe). */
