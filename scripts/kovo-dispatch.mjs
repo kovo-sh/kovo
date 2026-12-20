@@ -132,7 +132,8 @@ import { classifySyntheticHandoff, formatTargetBranchPlan, readFreshHandoff, rep
 import { recordCooldownLease, retryPlacementLadder, targetBranchProblem, targetLockDir } from './lib/kovo-dispatch-helpers.mjs'
 import { ALLOW_RAW_SECURITY_TERMS_FLAG, formatBriefLintFailure, lintDispatchJobs } from './check-worker-brief.mjs'
 import { runDispatchValidate, VALIDATE_FLAG } from './lib/kovo-dispatch-validate.mts'
-import { applyDagSignoffOrigin, createDispatchSignoffs, MILESTONE_ID_FLAG, ORIGIN_ROOM_FLAG, signoffOriginFields } from './lib/kovo-dispatch-signoff.mts'
+import { applyDagSignoffOrigin, assertJamSignoffOrigin, createDispatchSignoffs } from './lib/kovo-dispatch-signoff.mts'
+import { MILESTONE_ID_FLAG, ORIGIN_ROOM_FLAG, signoffOriginFields } from './lib/kovo-dispatch-signoff.mts'
 import { SNIPER_VERIFY_FLAG, normalizeSniperVerify, parseSniperVerifyFlag } from './lib/kovo-dispatch-sniper-verify.mts'
 import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, loadPoolConfig, shellQuote, validateBranchName } from './pool-scheduler.mjs'
 import { excludeBrokerNodes } from './lib/pool-registry.mts'
@@ -740,6 +741,7 @@ export function parseDispatchArgs(
   const syncReview = syncKernelReviewReasonProblem(opts) // ENCODE-ASYNC-R305-DEFAULT: the sync lane needs a reason
   if (syncReview) throw Object.assign(new KovoDispatchUsageError(syncReview), { code: SYNC_KERNEL_REVIEW_REQUIRES_REASON })
   for (const line of syncKernelReviewOptInLines(opts)) notice?.(line)
+  assertJamSignoffOrigin(opts.jobs, { readFile, UsageError: KovoDispatchUsageError }) // SIGNOFF_ORIGIN_MISSING, pre-spawn
   if (opts.effort !== undefined && opts.jobs.length && opts.jobs.every((j) => isLocalCliModel(j.model))) {
     throw new KovoDispatchUsageError('--effort only applies to Claude jobs (every job here is codex/agy)')
   }
