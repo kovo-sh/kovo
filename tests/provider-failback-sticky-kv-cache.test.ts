@@ -96,7 +96,11 @@ test('pin 3: a brand-new sibling worker routes to A once its failback demotion e
   assert.equal(router.getStickyProvider(fresh), null)
   // A closed circuit is not a failback target while A's (sticky) demotion holds: one run-shared state machine.
   const demoted = router.orderCandidates(POOL, fresh)
-  assert.deepEqual(ids(demoted), ['profile-b', 'profile-a'], 'a demoted profile stays a routable last hop')
+  assert.deepEqual(
+    ids(demoted),
+    ['profile-b', 'profile-a'],
+    'a demoted profile stays a routable last hop',
+  )
   assert.deepEqual(demoted.failbackDemoted, { profileId: 'profile-a', toProfileId: 'profile-b' })
   clock.t += ProviderCircuitBreakerRouter.RUN_SHARED_COOLDOWN_POLICY.failback!.stickyCooldownMs
   const recovered = router.orderCandidates(POOL, fresh)

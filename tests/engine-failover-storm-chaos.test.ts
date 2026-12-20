@@ -40,11 +40,17 @@ const failback = RUN_SHARED_COOLDOWN_POLICY.failback
 
 function runShared(): { clock: { t: number }; router: ProviderCircuitBreakerRouter } {
   const clock = { t: 10_000_000 }
-  const router = new ProviderCircuitBreakerRouter({ ...RUN_SHARED_COOLDOWN_POLICY, now: () => clock.t })
+  const router = new ProviderCircuitBreakerRouter({
+    ...RUN_SHARED_COOLDOWN_POLICY,
+    now: () => clock.t,
+  })
   return { clock, router }
 }
 
-const drop = (startedAtMs: number): ProviderCircuitFailureInput => ({ kind: 'stream_drop', startedAtMs })
+const drop = (startedAtMs: number): ProviderCircuitFailureInput => ({
+  kind: 'stream_drop',
+  startedAtMs,
+})
 const stall = (startedAtMs: number, stallDurationMs: number): ProviderCircuitFailureInput => ({
   kind: 'stall_timeout',
   isStallTimeout: true,
@@ -73,8 +79,16 @@ function blip(
 test('one blip across 16 parallel siblings is ONE strike: no trip, no all-open, the profile is only demoted', () => {
   const { clock, router } = runShared()
   const aEvents = blip(clock, router, 'a', 16)
-  assert.equal(router.getProviderState('a'), 'CLOSED', 'a transient blip never opens the run-wide circuit')
-  assert.equal(router.getSnapshot().providers.a?.windowErrors, 1, 'overlapping siblings are the same episode')
+  assert.equal(
+    router.getProviderState('a'),
+    'CLOSED',
+    'a transient blip never opens the run-wide circuit',
+  )
+  assert.equal(
+    router.getSnapshot().providers.a?.windowErrors,
+    1,
+    'overlapping siblings are the same episode',
+  )
   assert.deepEqual(
     aEvents.map(e => e.kind),
     ['demoted'],
@@ -115,9 +129,17 @@ test('in-flight siblings landing after the cooldown never re-trip the HALF_OPEN 
     clock.t += 1
     router.recordFailure('a', i % 2 ? drop(secondSentAtMs - 1) : stall(secondSentAtMs - 1, 200_000))
   }
-  assert.equal(router.getProviderState('a'), 'HALF_OPEN', 'stale evidence never re-trips the circuit')
+  assert.equal(
+    router.getProviderState('a'),
+    'HALF_OPEN',
+    'stale evidence never re-trips the circuit',
+  )
   assert.equal(router.getSnapshot().providers.a?.trips, 1)
-  assert.equal(router.getSnapshot().providers.a?.consecutiveOpens, 1, 'no exponential cooldown escalation')
+  assert.equal(
+    router.getSnapshot().providers.a?.consecutiveOpens,
+    1,
+    'no exponential cooldown escalation',
+  )
 
   // A genuine post-cooldown probe still decides: its failure re-trips, its success closes.
   const probe = router.orderCandidates([{ id: 'a' }])
@@ -125,7 +147,11 @@ test('in-flight siblings landing after the cooldown never re-trip the HALF_OPEN 
   const probeSentAtMs = clock.t
   clock.t += 500
   router.recordFailure('a', drop(probeSentAtMs))
-  assert.equal(router.getProviderState('a'), 'OPEN', 'an independent post-cooldown failure still re-trips')
+  assert.equal(
+    router.getProviderState('a'),
+    'OPEN',
+    'an independent post-cooldown failure still re-trips',
+  )
   clock.t += router.cooldownRemainingMs('a') + 1
   router.orderCandidates([{ id: 'a' }])
   router.recordSuccess('a', undefined, { startedAtMs: clock.t })
@@ -161,7 +187,8 @@ test('failback demotion is bounded: sticky at the flapping threshold, expires, a
   }
   const demoted = faults.filter(e => e.kind === 'demoted')
   assert.equal(demoted.length, failback.stickyConsecutiveStalls + 2)
-  for (const e of demoted) assert.ok(e.kind === 'demoted' && e.cooldownMs <= failback.stickyCooldownMs)
+  for (const e of demoted)
+    assert.ok(e.kind === 'demoted' && e.cooldownMs <= failback.stickyCooldownMs)
   assert.equal(demoted.at(-1)?.kind === 'demoted' && demoted.at(-1)?.sticky, true)
   assert.deepEqual(
     router.orderCandidates(POOL).failbackDemoted,
@@ -184,7 +211,11 @@ test('failback demotion is bounded: sticky at the flapping threshold, expires, a
     ['recovered'],
   )
   const fresh = router.recordFailure('a', drop(clock.t + 1))
-  assert.equal(fresh[0]?.kind === 'demoted' && fresh[0].consecutiveFaults, 1, 'a fresh episode after recovery')
+  assert.equal(
+    fresh[0]?.kind === 'demoted' && fresh[0].consecutiveFaults,
+    1,
+    'a fresh episode after recovery',
+  )
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -210,7 +241,8 @@ function turnReq(worker: number, turn: number): Option7TurnRequest {
   }
 }
 
-const workerOf = (view: SynthRequestView): number => Number(/asset_storm_(\d+)/.exec(view.sessionKey)?.[1] ?? -1)
+const workerOf = (view: SynthRequestView): number =>
+  Number(/asset_storm_(\d+)/.exec(view.sessionKey)?.[1] ?? -1)
 /** Input items on the wire: the system prompt, the dossier, then one continuation per later turn. */
 const turnOf = (view: SynthRequestView): number => view.itemHashes.length - 1
 
@@ -228,7 +260,10 @@ test('live storm: parallel workers ride out drops + stalls on both profiles with
       const worker = workerOf(view)
       const turn = turnOf(view)
       const key = `${worker}|${turn}`
-      prefixes.set(key, (prefixes.get(key) ?? new Set()).add(`${view.prefixHeadHash}|${view.itemHashes.join(',')}`))
+      prefixes.set(
+        key,
+        (prefixes.get(key) ?? new Set()).add(`${view.prefixHeadHash}|${view.itemHashes.join(',')}`),
+      )
       attempts.set(key, (attempts.get(key) ?? 0) + 1)
       const reply = {
         kind: 'tool_calls' as const,
@@ -236,9 +271,11 @@ test('live storm: parallel workers ride out drops + stalls on both profiles with
         label: `w${worker}t${turn}`,
       }
       // Turn 1: profile a is down for every worker (even workers: stream drop; odd: first-event stall).
-      if (profile === 'a' && turn === 1) return { ...reply, faults: worker % 2 ? FIRST_EVENT_STALL : STREAM_DROP }
+      if (profile === 'a' && turn === 1)
+        return { ...reply, faults: worker % 2 ? FIRST_EVENT_STALL : STREAM_DROP }
       // Turn 2: the backup drops the (concurrent) even workers' streams.
-      if (profile === 'b' && turn === 2 && worker % 2 === 0) return { ...reply, faults: STREAM_DROP }
+      if (profile === 'b' && turn === 2 && worker % 2 === 0)
+        return { ...reply, faults: STREAM_DROP }
       return reply
     },
   })
@@ -268,7 +305,12 @@ test('live storm: parallel workers ride out drops + stalls on both profiles with
     const failovers = of('v9.option7.provider_failover')
     const diag = JSON.stringify({
       ms: Date.now() - started,
-      failovers: failovers.map(e => [e.detail?.assetId, e.detail?.turn, e.detail?.failureKind, e.detail?.fromProfileId]),
+      failovers: failovers.map(e => [
+        e.detail?.assetId,
+        e.detail?.turn,
+        e.detail?.failureKind,
+        e.detail?.fromProfileId,
+      ]),
       kinds: [...new Set(events.map(e => e.kind))],
       circuit: runProviderCircuit(runId).getSnapshot(),
     })
@@ -276,7 +318,9 @@ test('live storm: parallel workers ride out drops + stalls on both profiles with
     // Every worker finished every turn with its own finding: nothing dropped, nothing stuck.
     assert.deepEqual(
       findings,
-      Array.from({ length: WORKERS }, (_, w) => Array.from({ length: TURNS }, (_, t) => `complete:finding:${w}:${t + 1}`)),
+      Array.from({ length: WORKERS }, (_, w) =>
+        Array.from({ length: TURNS }, (_, t) => `complete:finding:${w}:${t + 1}`),
+      ),
       diag,
     )
     // No cooldown storm: the blips demoted profiles without opening any circuit.
@@ -286,7 +330,10 @@ test('live storm: parallel workers ride out drops + stalls on both profiles with
     assert.equal(runProviderCircuit(runId).getSnapshot().totals.trips, 0, diag)
     // Exactly one failover per injected fault (8 on a at turn 1, 4 on b at turn 2), all independent provider faults.
     assert.equal(failovers.length, WORKERS + WORKERS / 2, diag)
-    assert.ok(failovers.every(e => e.detail?.failoverCause === 'provider_fault'), diag)
+    assert.ok(
+      failovers.every(e => e.detail?.failoverCause === 'provider_fault'),
+      diag,
+    )
     assert.deepEqual(
       new Set(failovers.map(e => e.detail?.failureKind)),
       new Set(['stream_drop', 'stall_timeout']),
@@ -295,15 +342,25 @@ test('live storm: parallel workers ride out drops + stalls on both profiles with
     // Typed failback telemetry: ONE demotion episode per blipping profile (overlapping siblings never escalate).
     const demotions = of('v9.option7.provider_failback_backoff')
     assert.deepEqual(demotions.map(e => e.detail?.profileId).sort(), ['a', 'b'], diag)
-    assert.ok(demotions.every(e => e.detail?.provider_failover_sticky === false), diag)
+    assert.ok(
+      demotions.every(e => e.detail?.provider_failover_sticky === false),
+      diag,
+    )
 
     // KV-cache prefix invariant: every retry / failover hop of a turn re-sent byte-identical prompt bytes.
     let retriedTurns = 0
     for (const [key, seen] of prefixes) {
-      assert.equal(seen.size, 1, `turn ${key} mutated its prefix across ${attempts.get(key)} attempts: ${diag}`)
+      assert.equal(
+        seen.size,
+        1,
+        `turn ${key} mutated its prefix across ${attempts.get(key)} attempts: ${diag}`,
+      )
       if ((attempts.get(key) ?? 0) > 1) retriedTurns++
     }
-    assert.ok(retriedTurns >= WORKERS + WORKERS / 2, `the invariant must cover every retried turn: ${diag}`)
+    assert.ok(
+      retriedTurns >= WORKERS + WORKERS / 2,
+      `the invariant must cover every retried turn: ${diag}`,
+    )
   } finally {
     await server.close()
   }

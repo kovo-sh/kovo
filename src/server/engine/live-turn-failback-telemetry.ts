@@ -8,7 +8,10 @@
  */
 import type { Run, Store } from '../store.ts'
 import { assertNever } from './coding-swarm/seam-contracts.ts'
-import type { ProviderFailbackDemotedLead, ProviderFailbackEvent } from './provider-circuit-breaker.ts'
+import type {
+  ProviderFailbackDemotedLead,
+  ProviderFailbackEvent,
+} from './provider-circuit-breaker.ts'
 
 /** Live-trace counter: a turn whose leading profile was demoted behind a healthy sibling (failback suppressed). */
 const PROVIDER_FAILBACK_DEMOTED_COUNTER = 'provider.failback_backoff_demoted'

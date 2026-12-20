@@ -502,7 +502,9 @@ export class ProviderCircuitBreakerRouter {
   }
 
   /** Drop (and report) a demotion whose post-expiry recovery held fault-free for one full escalated cooldown. */
-  private settleFailback(providerId: string, rec: ProviderCircuitRecord, now: number, events: ProviderFailbackEvent[]): FailbackDemotion | null {
+  private settleFailback(
+    providerId: string, rec: ProviderCircuitRecord, now: number, events: ProviderFailbackEvent[],
+  ): FailbackDemotion | null {
     const d = rec.demotion
     if (d === null || d.recoveredAtMs === null || now - d.recoveredAtMs < d.cooldownMs) return d
     rec.demotion = null
@@ -510,7 +512,9 @@ export class ProviderCircuitBreakerRouter {
     return null
   }
 
-  private noteFailbackFault(providerId: string, rec: ProviderCircuitRecord, failure: ProviderCircuitFailureInput, now: number): ProviderFailbackEvent[] {
+  private noteFailbackFault(
+    providerId: string, rec: ProviderCircuitRecord, failure: ProviderCircuitFailureInput, now: number,
+  ): ProviderFailbackEvent[] {
     const policy = this.config.failback
     const fault = failbackFaultKind(failure.kind)
     if (policy === null || fault === null) return []
