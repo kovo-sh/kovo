@@ -58,19 +58,33 @@ describe('persona custody sidecar v2', () => {
 
   it('migrates a v1 sidecar to shared_any custody', () => {
     const p = credPath()
-    writeFileSync(p + PERSONA_LIFECYCLE_SUFFIX, JSON.stringify({ v: 1, lifecycle: 'round_owned_disposable' }), {
-      mode: 0o600,
-    })
+    writeFileSync(
+      p + PERSONA_LIFECYCLE_SUFFIX,
+      JSON.stringify({ v: 1, lifecycle: 'round_owned_disposable' }),
+      {
+        mode: 0o600,
+      },
+    )
     chmodSync(p + PERSONA_LIFECYCLE_SUFFIX, 0o600)
-    assert.deepEqual(readPersonaLifecycleFile(p), { lifecycle: 'round_owned_disposable', custody: 'shared_any' })
+    assert.deepEqual(readPersonaLifecycleFile(p), {
+      lifecycle: 'round_owned_disposable',
+      custody: 'shared_any',
+    })
     // An unrotated edit that keeps the lifecycle re-persists the migrated record as v2.
     carryPersonaLifecycleFile(p, p, undefined)
-    const raw = JSON.parse(readFileSync(p + PERSONA_LIFECYCLE_SUFFIX, 'utf8')) as Record<string, unknown>
+    const raw = JSON.parse(readFileSync(p + PERSONA_LIFECYCLE_SUFFIX, 'utf8')) as Record<
+      string,
+      unknown
+    >
     assert.deepEqual(raw, { v: 2, lifecycle: 'round_owned_disposable', custody: 'shared_any' })
   })
 
   it('round-trips every custody policy as v2 and fails closed on an unknown version or policy', () => {
-    for (const custody of ['recon_only', 'prove_lane', 'round_disposable_pool'] as PersonaCustodyPolicy[]) {
+    for (const custody of [
+      'recon_only',
+      'prove_lane',
+      'round_disposable_pool',
+    ] as PersonaCustodyPolicy[]) {
       const p = credPath()
       writePersonaLifecycleFile(p, { lifecycle: 'shared', custody })
       assert.deepEqual(readPersonaLifecycleFile(p), { lifecycle: 'shared', custody })
@@ -97,7 +111,11 @@ describe('rosterPersonasOf', () => {
       ['bob', persona('bob')],
       ['alice', persona('alice')],
     ])
-    assert.deepEqual(rosterPersonasOf(grant, ['carol', 'alice', 'anonymous']), ['alice', 'bob', 'carol'])
+    assert.deepEqual(rosterPersonasOf(grant, ['carol', 'alice', 'anonymous']), [
+      'alice',
+      'bob',
+      'carol',
+    ])
     assert.deepEqual(rosterPersonasOf(undefined, ['zed']), ['zed'])
   })
 
@@ -114,7 +132,10 @@ describe('rosterPersonasOf', () => {
         err.tenant === 'tenant-a',
     )
     // The production caller (`resolvePersonas`) surfaces the same refusal.
-    const seam = { swarmRuntime: { personas: grant }, principals: [] } as unknown as V9Option7ExecutionSeam
+    const seam = {
+      swarmRuntime: { personas: grant },
+      principals: [],
+    } as unknown as V9Option7ExecutionSeam
     assert.throws(() => resolvePersonas(seam), /PERSONA_CUSTODY_TENANT_COLLISION/)
   })
 
@@ -131,8 +152,9 @@ describe('rosterPersonasOf', () => {
 describe('PersonaTenancyScope / onLabelFallback', () => {
   it('declared tenantRef wins without a fallback count', () => {
     const seen: string[] = []
-    const scope = personaTenancyScopeOf({ handle: 'a', roleLabel: 'member (acme)', tenantRef: ' Org-1 ' }, h =>
-      seen.push(h),
+    const scope = personaTenancyScopeOf(
+      { handle: 'a', roleLabel: 'member (acme)', tenantRef: ' Org-1 ' },
+      h => seen.push(h),
     )
     assert.deepEqual(scope, { kind: 'declared', tenant: 'org-1' })
     assert.deepEqual(seen, [])
@@ -141,13 +163,19 @@ describe('PersonaTenancyScope / onLabelFallback', () => {
   it('a role-label tenant is a counted label_fallback; generic tokens stay unscoped', () => {
     const seen: string[] = []
     const onFallback = (h: string): void => void seen.push(h)
-    assert.deepEqual(personaTenancyScopeOf({ handle: 'a', roleLabel: 'member (acme)' }, onFallback), {
-      kind: 'label_fallback',
-      tenant: 'acme',
-    })
-    assert.deepEqual(personaTenancyScopeOf({ handle: 'b', roleLabel: 'member (admin)' }, onFallback), {
-      kind: 'unscoped',
-    })
+    assert.deepEqual(
+      personaTenancyScopeOf({ handle: 'a', roleLabel: 'member (acme)' }, onFallback),
+      {
+        kind: 'label_fallback',
+        tenant: 'acme',
+      },
+    )
+    assert.deepEqual(
+      personaTenancyScopeOf({ handle: 'b', roleLabel: 'member (admin)' }, onFallback),
+      {
+        kind: 'unscoped',
+      },
+    )
     assert.deepEqual(seen, ['a'])
   })
 

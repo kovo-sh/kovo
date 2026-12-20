@@ -65,7 +65,9 @@ export function buildPersonaDirectory(
       onLabelFallback,
     )
     const tenant =
-      tenancyScope.kind !== 'unscoped' && isRealTenant(tenancyScope.tenant) ? tenancyScope.tenant : null
+      tenancyScope.kind !== 'unscoped' && isRealTenant(tenancyScope.tenant)
+        ? tenancyScope.tenant
+        : null
     const { role, roleRank } = resolveHostRole(p)
     const canaryMarkers = (p.canaryMarkers ?? []).map(c => c.trim()).filter(c => c.length > 0)
     const entry: HostPersonaIdentity = {

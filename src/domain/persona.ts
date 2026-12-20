@@ -351,7 +351,12 @@ export const personaLifecycleSchema = z.enum(personaLifecycles).optional()
  * may serve any lane. A recon and a prove persona sharing one `tenantRef` fail preflight closed
  * (`PERSONA_CUSTODY_TENANT_COLLISION`): a recon write would otherwise land inside the prove lane's tenant.
  */
-export const personaCustodyPolicies = ['recon_only', 'prove_lane', 'round_disposable_pool', 'shared_any'] as const
+export const personaCustodyPolicies = [
+  'recon_only',
+  'prove_lane',
+  'round_disposable_pool',
+  'shared_any',
+] as const
 export type PersonaCustodyPolicy = (typeof personaCustodyPolicies)[number]
 
 /** The custody a lifecycle implies when no explicit policy was declared (a pool persona is pool custody). */

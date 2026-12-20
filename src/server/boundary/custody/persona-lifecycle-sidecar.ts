@@ -60,7 +60,11 @@ export function readPersonaLifecycleFile(credentialPath: string): PersonaCustody
   if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
     throw new Error('Persona lifecycle file must be a regular file with owner-only permissions.')
   }
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as { v?: unknown; lifecycle?: unknown; custody?: unknown }
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as {
+    v?: unknown
+    lifecycle?: unknown
+    custody?: unknown
+  }
   const lifecycle = personaLifecycles.find(l => l === raw.lifecycle)
   if (lifecycle === undefined)
     throw new Error('Persona lifecycle file declares an unknown lifecycle.')
@@ -81,7 +85,8 @@ export function carryPersonaLifecycleFile(
   toPath: string,
   next: PersonaLifecycle | undefined,
 ): void {
-  const record = next === undefined ? readPersonaLifecycleFile(fromPath) : personaCustodyRecordOf(next)
+  const record =
+    next === undefined ? readPersonaLifecycleFile(fromPath) : personaCustodyRecordOf(next)
   // Staged first, so a failed write never drops the stored record (a pool persona silently turning `shared`).
   const staging = `${toPath}.next`
   removeIfPresent(staging + PERSONA_LIFECYCLE_SUFFIX)
