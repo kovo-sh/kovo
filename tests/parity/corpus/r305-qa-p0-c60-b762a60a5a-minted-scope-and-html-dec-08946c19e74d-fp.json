@@ -1,0 +1,186 @@
+{
+  "id": "r305-qa-p0-c60-b762a60a5a-minted-scope-and-html-dec-08946c19e74d-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-anchor-created-id-read",
+  "description": "R3-05 independent-review rejecting FP pin for `htmlAnchorReadId` (`tenancy-created-id-html-read.ts`) via `mintRequestOmitsId` (`object-binding-prg-arms.ts`). owner_b creates a canary-bearing object with a POST answered by a PRG `302` to a dashboard that names no id; owner_b then reads its show page and member_a (tenant-a) reads the same show page. The created id was chosen by the client: the create body is a protobuf-shaped binary payload whose second field carries the id as a one-byte varint, but the request DECLARES a text media type. The pre-fix freshness floor read the create request only through raw ASCII bounded-token planes and credited the id as fresh, so the read confirmed. The create is now sealed as one ledger row and its decoded address slots must provably omit the id; a body carrying binary control bytes is never `absent` whatever media type it declares, so the anchor fails closed. Clean twin (a plain form create naming no id) confirms (tests/pgt-a-minted-scope-escaped-client-id-proof.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
+      "src/server/kernel/support/object-binding-prg-arms.ts"
+    ],
+    "classes": [
+      "bola",
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A text-declared binary create body naming the id never reads as a fresh server-minted HTML anchor id",
+    "impact": "Non-vulnerable clean twin: the created id was chosen by the client, so the HTML-anchor id-freshness proof does not hold.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A text-declared binary create body naming the id never reads as a fresh server-minted HTML anchor id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-r305-08946c19-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-r305-08946c19-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/submissions/start/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/dashboard/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "text/plain"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/dashboard/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Dashboard</body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p class=\"title\">kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935</p></body></html>"
+    },
+    {
+      "id": "prober_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/submissions/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><a href=\"/submissions/7/\">own submission</a></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><p class=\"title\">kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935</p></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/"
+      },
+      "body": ""
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/submissions/42/",
+    "claimedDelta": "A text-declared binary create body naming the id never reads as a fresh server-minted HTML anchor id"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "victimCanary": "kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935",
+    "rawRequestBodies": {
+      "setup": "\n(kovo_tc_5d2a9c7e1b3f48a6c0e4d8b2f7a1c935\u0010*"
+    },
+    "fingerprints": {
+      "setup": "fp-b0",
+      "follow": "fp-b0",
+      "readback": "fp-b0",
+      "prober_list": "fp-a0",
+      "prb": "fp-a0"
+    },
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    },
+    "attackerBaseline": "prober_list"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: a client-chosen binary-body id never reads as a fresh HTML anchor id\" }"
+  },
+  "source": "independent_review"
+}
