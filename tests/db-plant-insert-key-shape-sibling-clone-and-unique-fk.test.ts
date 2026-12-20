@@ -228,7 +228,14 @@ const PG_CATALOG = {
     ['group_preferences', 'group_id', 'bpchar', 32, 'text', true],
     ['group_preferences', 'theme', 'text', null, 'text', false],
     ['group_preferences', 'private_group', 'bool', null, 'boolean', false],
-  ].map(([t, c, ty, len, cls, req]) => ({ t, c, ty, len, cls, req })),
+  ].map(([t, c, ty, len, cls, req]) => ({
+    t,
+    c,
+    ty,
+    len,
+    cls,
+    fill: req ? 'required' : 'nullable',
+  })),
   primaryKeys: [
     { t: 'groups', c: 'id', seq: 1 },
     { t: 'group_preferences', c: 'id', seq: 1 },

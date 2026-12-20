@@ -136,7 +136,7 @@ describe('textKeyShapeOf database-wide grammar precedence', () => {
     declaredType: valueClass === 'text' ? 'TEXT' : 'UUID',
     valueClass,
     maxLength,
-    required: true,
+    fill: 'required',
   })
   const empty = { lo: null, hi: null }
 

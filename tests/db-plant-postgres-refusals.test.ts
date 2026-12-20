@@ -66,7 +66,7 @@ function pgCatalog(ownerOfOrg: boolean) {
     ty,
     len: ty === 'character varying' ? 255 : null,
     cls,
-    req,
+    fill: req ? 'required' : c === 'id' ? 'engine_filled' : 'nullable',
   })
   const stamps = (t: string) => [
     col(t, 'created_at', 'timestamp without time zone', 'temporal', true),

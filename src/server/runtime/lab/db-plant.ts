@@ -124,9 +124,16 @@ export interface DbColumnSchema {
   readonly valueClass: DbValueClass
   /** Declared character length (null: unbounded / not declared). */
   readonly maxLength: number | null
-  /** The engine's verdict that an INSERT must name it: NOT NULL (or a non-rowid key) with no default / identity / auto value. */
-  readonly required: boolean
+  /** How a fresh row's INSERT fills it (`DbColumnFill`). */
+  readonly fill: DbColumnFill
 }
+
+/**
+ * The engine's catalog verdict on who fills a column in an INSERT: `required` (NOT NULL, or a non-rowid sqlite key,
+ * with no default: the INSERT must name it), `nullable` (no default: an unnamed cell is NULL), or `engine_filled` (a
+ * default, identity / auto-increment / rowid alias, or a GENERATED column: the engine owns the value, never named).
+ */
+export type DbColumnFill = 'required' | 'nullable' | 'engine_filled'
 
 /** A Postgres row-level-security policy (`pg_policies`), surfaced verbatim for reasoning. */
 export interface DbRowPolicy {
@@ -400,12 +407,16 @@ function valueClass(row: JsonRow, key: string, what: string): DbValueClass {
   }
 }
 
-/** A catalog boolean: JSON `true` / `false`, or MySQL / SQLite's integer `1` / `0`. */
-function flag(row: JsonRow, key: string, what: string): boolean {
-  const v = row[key]
-  if (v === true || v === 1) return true
-  if (v === false || v === 0) return false
-  throw new DbPlantProtocolError(`${what}.${key}: expected a boolean`)
+function columnFill(row: JsonRow, key: string, what: string): DbColumnFill {
+  const v = str(row, key, what)
+  switch (v) {
+    case 'required':
+    case 'nullable':
+    case 'engine_filled':
+      return v
+    default:
+      throw new DbPlantProtocolError(`${what}.${key}: ${JSON.stringify(v)} is not a DbColumnFill`)
+  }
 }
 
 interface MutableTable {
@@ -440,7 +451,7 @@ function buildSchemaGraph(
       declaredType: str(r, 'ty', 'columns'),
       valueClass: valueClass(r, 'cls', 'columns'),
       maxLength: len,
-      required: flag(r, 'req', 'columns'),
+      fill: columnFill(r, 'fill', 'columns'),
     })
   }
   for (const r of primaryKeys)

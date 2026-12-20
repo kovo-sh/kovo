@@ -27,7 +27,7 @@ const TEXT: DbColumnSchema = {
   declaredType: 'TEXT',
   valueClass: 'text',
   maxLength: null,
-  required: true,
+  fill: 'required',
 }
 
 interface Spec {
