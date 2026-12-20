@@ -68,3 +68,24 @@ export function nodesOfflineRefusal(
   const line = `[run-batch] ${POOL_NODES_OFFLINE} nodes=${nodes.join(',')} job=${job.name} kind=${job.kind} ${waited}`
   return { reason: POOL_NODES_OFFLINE, rejected: wait.rejected ?? [], line }
 }
+
+type OfflineWait = Parameters<typeof nodesOfflineRefusal>[1]
+
+/**
+ * One run-batch placement pass over the deadline: `refusal` judges a job's wait (nodesOfflineRefusal at the current
+ * clock), `settle` ends the streak of every job the pass did NOT judge. A pass that skips a job (every slot full, the
+ * in-loop max-parallel break, all eligible nodes reserved ahead, an early exit) observed nothing about its nodes, so
+ * its `offlineSince` must not span that gap: the next all-offline view reopens the streak instead of firing on it.
+ */
+export function offlineStreakPass(deadlineMs: number) {
+  const judged = new Set<DeadlineJob>()
+  return {
+    refusal(job: DeadlineJob, wait: OfflineWait) {
+      judged.add(job)
+      return nodesOfflineRefusal(job, wait, Date.now(), deadlineMs)
+    },
+    settle(jobs: readonly DeadlineJob[]): void {
+      for (const job of jobs) if (!judged.has(job)) endOfflineStreak(job)
+    },
+  }
+}

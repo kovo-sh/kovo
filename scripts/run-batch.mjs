@@ -46,7 +46,7 @@ import { DEFAULT_JOB_KIND, CAPACITY_WAIT_REASONS, DEFAULT_REMOTE_REPO_DIR, JOB_P
 import { REMOTE_UNREACHABLE_EXIT_CODE, loadPoolConfig, normalizeExtraRefs, validateBranchName } from './pool-scheduler.mjs'
 import { validateRemoteRepoDir } from './pool-scheduler.mjs'
 import { offlineEligibleNodes } from './lib/pool-headroom.mjs'
-import { endOfflineStreak, nodesOfflineRefusal, poolNodesOfflineDeadlineMs } from './lib/pool-offline-deadline.mts'
+import { offlineStreakPass, poolNodesOfflineDeadlineMs } from './lib/pool-offline-deadline.mts'
 import { createInflightLedger, LEDGER_ERROR_REASON } from './lib/run-batch-leases.mjs'
 import { armJobDeadline } from './lib/lease-hang-policy.mts'
 import { isLocalDisabledRefusal, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
@@ -526,7 +526,7 @@ export function runBatch(opts, deps = {}) {
       stderr.write(`[run-batch] ${spillLine(job, spill, now - saturatedSince, spilled.decision.node, offline)}\n`)
       return spilled
     }
-    const placePending = async () => {
+    const placePending = async (streaks) => {
       const pending = board.order(jobs.filter((j) => j.state === 'pending'))
       if (pending.length === 0) {
         if (running().length === 0) finish('all')
@@ -549,7 +549,7 @@ export function runBatch(opts, deps = {}) {
         }
         const eligible = pool.view(state, job)
         const view = eligible.filter((n) => !reserved.has(n.name))
-        if (view.length === 0 && eligible.length > 0) { endOfflineStreak(job); continue } // all reserved ahead: a partial view
+        if (view.length === 0 && eligible.length > 0) continue // all reserved ahead: a partial view, unjudged (streak ends)
         // One pool-leases transaction (all processes' leases folded in); lightweight jobs skip capacity waits.
         const { decision, activeLeases } = spillIfDue(job, admitPending(ledger, job, view, board), state, reserved)
         const node = decision.action === 'place' ? decision.node : undefined
@@ -559,9 +559,8 @@ export function runBatch(opts, deps = {}) {
           continue
         }
         // `eligible` (not `view`): a decision over a partial view (reserved / board-contested nodes) never opens the streak.
-        const names = eligible.map((n) => n.name)
-        const wait = !node && { offline: offlineEligibleNodes(decision), rejected: decision.rejected, eligible: names }
-        const offline = wait && nodesOfflineRefusal(job, wait, Date.now(), poolNodesOfflineDeadlineMs(env))
+        const wait = !node && { offline: offlineEligibleNodes(decision), rejected: decision.rejected, eligible: eligible.map(n => n.name) }
+        const offline = wait && streaks.refusal(job, wait)
         if (offline) {
           failUnplaceable(job, offline)
           continue
@@ -569,11 +568,7 @@ export function runBatch(opts, deps = {}) {
         if (!node) {
           for (const n of eligible) reserved.add(n.name)
           blocked ??= { job, decision, activeLeases }
-          waitTimer ??= setTimeout(() => {
-            waitTimer = undefined
-            pool.invalidate()
-            schedulePool()
-          }, pool.pollMs)
+          waitTimer ??= setTimeout(() => ((waitTimer = undefined), pool.invalidate(), schedulePool()), pool.pollMs)
           continue
         }
         if (blocked) stderr.write(`[run-batch] POOL_BACKFILL job=${job.name} node=${node} behind=${blocked.job.name}\n`)
@@ -594,7 +589,10 @@ export function runBatch(opts, deps = {}) {
       try {
         do {
           again = false
-          await placePending()
+          // Any pass that does not judge a job's placement (full slots, max-parallel break, reserved view) ends its streak.
+          const streaks = offlineStreakPass(poolNodesOfflineDeadlineMs(env))
+          await placePending(streaks)
+          streaks.settle(jobs)
         } while (again && !finished)
       } catch (err) {
         stderr.write(`[run-batch] POOL-ERROR scheduling failed: ${err?.message ?? err}\n`)
