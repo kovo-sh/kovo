@@ -126,6 +126,7 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
       return {
         kind: 'submitted',
         args: {
+          violationCase: 'Rotation may be admin-only.',
           steelmanDefense: 'Members may rotate.',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
           citations,
@@ -196,6 +197,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
     argue: async () => ({
       kind: 'submitted',
       args: {
+        violationCase: 'Rotation may be admin-only.',
         steelmanDefense: 'Rotation may be open to members.',
         label: 'INSUFFICIENT_EVIDENCE',
         citations,
@@ -254,6 +256,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
   const alphabetical = JSON.stringify({
     citations: [CITE],
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
+    violationCase: 'Rotation may be admin-only.',
     steelmanDefense: 'Members may rotate.',
   })
   {
@@ -269,8 +272,9 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     const { storage, runId, session, events } = await fixture(t)
     const toolResults: string[] = []
     const script = [
-      JSON.stringify({ steelmanDefense: 'x', label: 'VIOLATED', citations: [CITE] }),
+      JSON.stringify({ violationCase: 'v', steelmanDefense: 'x', label: 'VIOLATED', citations: [CITE] }),
       JSON.stringify({
+        violationCase: 'Rotation may be admin-only.',
         steelmanDefense: 'x',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [{ file: 'src/keys.js', line: 3 }],
@@ -294,12 +298,14 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     const toolResults: string[] = []
     const script = [
       JSON.stringify({
+        violationCase: 'Rotation may be admin-only.',
         steelmanDefense: '  ',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [CITE],
       }),
       '{"steelmanDefense": ',
       JSON.stringify({
+        violationCase: 'Rotation may be admin-only.',
         steelmanDefense: 'x',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [CITE],
@@ -324,7 +330,7 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
     'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
   ] as const
   const ok = decodeSubmitVerdict(
-    { label: 'INSUFFICIENT_EVIDENCE', citations: [CITE], steelmanDefense: 'Open by design.' },
+    { label: 'INSUFFICIENT_EVIDENCE', citations: [CITE], violationCase: 'v', steelmanDefense: 'Open by design.' },
     offered,
   )
   assert.equal(ok.kind, 'parsed')
@@ -333,19 +339,19 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
     return r.kind === 'malformed' ? r.reason : 'parsed'
   }
   assert.equal(
-    reasonOf({ label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
+    reasonOf({ violationCase: 'v', label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
     'steelman_not_string',
   )
   assert.equal(
-    reasonOf({ steelmanDefense: '', label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
+    reasonOf({ violationCase: 'v', steelmanDefense: '', label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
     'steelman_not_string',
   )
   assert.equal(
-    reasonOf({ steelmanDefense: 'x', label: 'NOPE', citations: [CITE] }),
+    reasonOf({ violationCase: 'v', steelmanDefense: 'x', label: 'NOPE', citations: [CITE] }),
     'label_not_offered',
   )
   assert.equal(
-    reasonOf({ steelmanDefense: 'x', label: 'INSUFFICIENT_EVIDENCE', citations: [{ path: 'a' }] }),
+    reasonOf({ violationCase: 'v', steelmanDefense: 'x', label: 'INSUFFICIENT_EVIDENCE', citations: [{ path: 'a' }] }),
     'citation_malformed',
   )
 })

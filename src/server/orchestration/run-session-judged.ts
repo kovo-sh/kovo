@@ -219,6 +219,7 @@ const abstainDetailOf = ({ lead, assessment, reply }: LeadAbstention): Record<st
   detail: assessment.detail,
   packetSha256: assessment.packetSha256,
   label: reply?.label ?? null,
+  violationCase: reply?.violationCase ?? null,
   steelmanDefense: reply?.steelmanDefense ?? null,
   citations: reply?.citations ?? null,
   ciExitPolicy: assessment.ciExitPolicy,

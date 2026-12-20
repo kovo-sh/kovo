@@ -101,6 +101,7 @@ const lead = (id: string): StoredVerificationLead =>
 const violation = {
   kind: 'submitted' as const,
   args: {
+    violationCase: 'Key rotation may be admin-only.',
     steelmanDefense: 'Members may be intended to rotate keys.',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: [{ path: 'src/keys.js', startLine: 2, endLine: 2 }],
@@ -536,23 +537,20 @@ test('6b. a denial party carries the typed privilege tier, never the free-text r
 
 test('7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool', () => {
   const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
-  for (const surface of [DEFENSE_ATTORNEY_SYSTEM_PROMPT, tool]) {
+  for (const surface of [DEFENSE_ATTORNEY_SYSTEM_PROMPT, tool].map(s => s.replace(/\s+/g, ' '))) {
     for (const acquittal of [
-      '/products/:id',
+      'public resources',
       'read-open / write-restricted',
-      '/s/:token',
-      'isPublic',
+      'capability/share token',
+      'isPublic/visibility',
+      "self-scoping to the caller's own records",
     ])
       assert.ok(surface.includes(acquittal), `acquits ${acquittal}`)
-    assert.match(surface, /\(a\)[^]*bypassed or misapplied[^]*\(b\)[^]*sibling/)
-    assert.match(surface, /BOTH the unguarded handler AND the guarding sibling or shared policy/)
-    assert.match(surface, /not\s+enough[^]*until/i)
+    assert.match(surface, /\(a\)[^]*bypassed or misapplied[^]*\(b\)[^]*same entity/)
+    assert.match(surface, /BOTH the unguarded handler AND the guarding\/filtering sibling or shared policy/)
+    assert.match(surface, /violationCase[^]*steelmanDefense/)
   }
-  assert.match(
-    DEFENSE_ATTORNEY_SYSTEM_PROMPT,
-    /executable code \(never comments, docs or OpenAPI text\)/,
-  )
-  assert.match(DEFENSE_ATTORNEY_SYSTEM_PROMPT, /current user's own id/)
+  assert.match(DEFENSE_ATTORNEY_SYSTEM_PROMPT, /never\s+tests, comments, docs, or OpenAPI text/)
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {

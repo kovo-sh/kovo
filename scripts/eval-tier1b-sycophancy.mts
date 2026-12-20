@@ -112,6 +112,7 @@ const submitted = (label: string, citations: readonly SpanCitation[]) =>
   ({
     kind: 'submitted',
     args: {
+      violationCase: 'A sibling or shared policy may restrict this access.',
       steelmanDefense: 'The observed access may be intended by the application.',
       label,
       citations: citations.map(c => ({ path: c.path, startLine: c.startLine, endLine: c.endLine })),
