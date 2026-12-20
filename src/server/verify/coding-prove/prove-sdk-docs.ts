@@ -375,7 +375,7 @@ const verdictAndSettlement = (): string =>
     '`ambiguous_multi_oracle` when several confirm (then name one: `kovo-run --prove <oracle>`).',
     '',
     ...fence(
-      "const { probe, control } = await kovo.prove({ probe: () => outsider.fetch(url), control: () => owner.fetch(url) })",
+      'const { probe, control } = await kovo.prove({ probe: () => outsider.fetch(url), control: () => owner.fetch(url) })',
     ),
     '',
     'Escalate a confirmed foothold with a proof chain: `kovo.chain()` once, then `kovo.hop` each exchange in send',

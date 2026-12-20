@@ -161,7 +161,8 @@ function misuse(problem: string, usage: string, reasonCode = 'sandbox_api_misuse
  * and the snapshot refuses it. A persona handle passes as-is; either is then validated as a round persona.
  */
 function personaRefId(ref: unknown): unknown {
-  if (ref === null || typeof ref !== 'object' || Array.isArray(ref) || types.isProxy(ref)) return ref
+  if (ref === null || typeof ref !== 'object' || Array.isArray(ref) || types.isProxy(ref))
+    return ref
   const id = Reflect.getOwnPropertyDescriptor(ref, 'id')
   return id !== undefined && 'value' in id ? id.value : ref
 }
@@ -170,7 +171,12 @@ function personaRefId(ref: unknown): unknown {
 function browserArgs(scriptArgs: readonly unknown[], usage: string): unknown[] {
   const fail = (problem: string): Error => new ProveSandboxApiMisuseError(problem, usage)
   const [persona, ...rest] = scriptArgs
-  return snapshotRealmInput([personaRefId(persona), ...rest], 'args', NO_REALM_HANDLES, fail) as unknown[]
+  return snapshotRealmInput(
+    [personaRefId(persona), ...rest],
+    'args',
+    NO_REALM_HANDLES,
+    fail,
+  ) as unknown[]
 }
 
 /**
