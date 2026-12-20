@@ -2,36 +2,15 @@
  * `LEXICAL_SPAN_LIVENESS` (the AST-free Tier 2 citation liveness grammar) is byte-for-byte the retired
  * `discovery/audit/dead-code-liveness.ts` `DEAD_CODE_LIVENESS`, whose scan was the shared mask's lexical branch
  * (`maskDeadCode(text, 'lexical')`): same per-line flags over full-line comments, `"""` / `'''` docstrings, backtick
- * templates, mid-line comments, every grammar's comment opener and prose documents. Its module graph is parser-free.
+ * templates, mid-line comments, every grammar's comment opener and prose documents. `GOLDEN` pins the retired scan's
+ * flags (`1` = live line), captured from a passing parity run against it before its deletion. Its module graph is
+ * parser-free.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { extname, join } from 'node:path'
-import { maskDeadCode } from '../src/server/discovery/audit/dead-code-mask.ts'
+import { join } from 'node:path'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-
-/** The retired `DEAD_CODE_LIVENESS` verbatim: prose extensions all-dead, the shared lexical mask, any comment opener. */
-const PROSE = new Set(['.md', '.markdown', '.mdx', '.txt', '.rst', '.adoc', '.asciidoc'])
-const opensAnyGrammarComment = (body: string): boolean => {
-  const [a, b] = [body[0], body[1]]
-  return (
-    a === '#' ||
-    (a === '-' && b === '-') ||
-    (a === '/' && (b === '/' || b === '*')) ||
-    body.startsWith('<!--')
-  )
-}
-const DEAD_CODE_LIVENESS = {
-  liveLines: (path: string, text: string): readonly boolean[] => {
-    const lines = text.split('\n')
-    if (PROSE.has(extname(path).toLowerCase())) return lines.map(() => false)
-    const masked = maskDeadCode(text, 'lexical').split('\n')
-    return lines.map(
-      (line, i) => (masked[i] ?? '').trim() !== '' && !opensAnyGrammarComment(line.trimStart()),
-    )
-  },
-}
 
 const CASES: ReadonlyArray<readonly [string, string]> = [
   [
@@ -65,15 +44,44 @@ const CASES: ReadonlyArray<readonly [string, string]> = [
   ['src/surrogate.ts', 'const e = "\uD83D"\n// \uDE00 lone\nconst f = 1\n'],
 ]
 
+/** The retired `DEAD_CODE_LIVENESS` flags per case (same order as `CASES`). */
+const GOLDEN: ReadonlyArray<readonly [string, string]> = [
+  ['src/a.ts', '01010'],
+  ['src/b.ts', '0001000'],
+  ['src/c.ts', '100110'],
+  ['app/views.py', '10011010'],
+  ['app/models.py', '10110000'],
+  ['lib/guard.rb', '01110'],
+  ['src/Main.java', '1100'],
+  ['db/grants.sql', '010'],
+  ['web/page.html', '010'],
+  ['src/lib.rs', '0100'],
+  ['src/unterminated.ts', '1000'],
+  ['src/escapes.py', '1110'],
+  ['src/crlf.ts', '0100'],
+  ['src/empty.ts', '0'],
+  ['README.md', '000000'],
+  ['docs/NOTES.TXT', '00'],
+  ['docs/guide.rst', '000'],
+  ['docs/spec.adoc', '00'],
+  ['docs/page.mdx', '00'],
+  ['src/surrogate.ts', '1010'],
+]
+
 describe('LEXICAL_SPAN_LIVENESS parity', () => {
-  for (const [path, text] of CASES) {
-    it(`matches DEAD_CODE_LIVENESS on ${path}`, () => {
-      assert.deepEqual(
-        LEXICAL_SPAN_LIVENESS.liveLines(path, text),
-        DEAD_CODE_LIVENESS.liveLines(path, text),
-      )
+  it('pins one golden per case', () => {
+    assert.deepEqual(
+      GOLDEN.map(([path]) => path),
+      CASES.map(([path]) => path),
+    )
+  })
+
+  CASES.forEach(([path, text], i) => {
+    it(`matches the retired DEAD_CODE_LIVENESS on ${path}`, () => {
+      const flags = LEXICAL_SPAN_LIVENESS.liveLines(path, text).map(live => (live ? '1' : '0'))
+      assert.equal(flags.join(''), GOLDEN[i]![1])
     })
-  }
+  })
 
   it('masks comments and docstring interiors, keeps live code and quote lines', () => {
     const flags = LEXICAL_SPAN_LIVENESS.liveLines('app/views.py', CASES[3]![1])

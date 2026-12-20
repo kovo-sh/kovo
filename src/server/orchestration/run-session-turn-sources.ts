@@ -142,7 +142,6 @@ function recordSessionProtocolSurface(session: RunSession): void {
   const { graph, run, assignment } = session
   const surface = buildProtocolSurface({
     routes: session.routes,
-    policyLeads: session.policyLeads,
     sdlOperations: session.sdlOperations,
     serverActions: session.runtimeServerActions,
     observedTenantHeaders: session.personaLedger.listTenantHeaders().map(h => h.headerName),

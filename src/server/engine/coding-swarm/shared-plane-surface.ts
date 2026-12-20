@@ -9,8 +9,7 @@
  *   - `wire-index.jsonl` + `bundles/`: appended / archived live by every worker's `kovo.browser` /
  *     `kovo.fetchPageBundles` rounds (`har-scratch-sink.ts`, `prove-shared-plane.ts`); this module only counts frames;
  *   - `repo-tree.md` (+ `repo-files.txt` when the live seam seeded it): the `$0` repo topology digest
- *     (`discovery/repo-topology.ts`) the surface port serves, re-rendered with per-directory raw entrypoint counts
- *     once the plane holds the entrypoint-sink index (`planeRepoTree`); published when absent or stale;
+ *     (`discovery/repo-topology.ts`) the surface port serves; published when absent or stale;
  *   - `shared-facts.jsonl`: the durable mirror of every `kovo-board fact` (`SharedFactMirror`): one `{seq, workerId,
  *     text}` line per board fact (already exact-deduplicated and entry-bounded by the board), full `redact()` applied
  *     to the text before the write so no secret shape reaches durable disk;

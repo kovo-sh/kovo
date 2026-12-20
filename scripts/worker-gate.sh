@@ -309,7 +309,7 @@ static_checks_declare() {
   if fixture_ships scripts/check-experiments.ts; then
     static_check "experiment quarantine guard (structural invariants + inventory)" node scripts/check-experiments.ts
   fi
-  # The fast AST boundary check also runs AUDIT-CODE-REGEX (shared with sim-gate).
+  # The fast AST boundary check (shared with sim-gate).
   static_check "fast static AST boundary check (WS-20 RegExp/egress)" node scripts/check-boundaries-fast.ts
   static_check "v9 no prose-regex & RegExp ratchet" node scripts/check-no-prose-regex.ts
   if fixture_ships scripts/check-no-semantic-regex.ts scripts/semantic-regex-ratchet.json; then

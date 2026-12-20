@@ -14,13 +14,10 @@ import {
   resolveHostComputePoolConcurrency,
   type HostComputePoolConcurrency,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
-import { POLYGLOT_PARSE_BUDGETS } from '../../core/budgets/run-safety-budgets-whitebox.ts'
 import type { ParsedComposeDocument } from '../../compose-parse.ts'
 import {
   registerComputePoolPort,
   type ComputeTaskRoute,
-  type ComputeWorkerTeardownReason,
-  type ComputeWorkerTeardownReport,
   type RoutedComputeTaskRoute,
 } from '../../core/ports/runtime-discovery.ts'
 import {
@@ -84,16 +81,6 @@ const HOST_COMPUTE_POOL_OPTIONS: Readonly<UntrustedComputePoolOptions> = Object.
     maxYoungGenerationSizeMb: 32,
     stackSizeMb: 4,
   },
-})
-
-/**
- * WebAssembly grammar lane: host-compute heap limits, with the registered `POLYGLOT_PARSE_BUDGETS` call deadline and
- * batch body ceiling. Wasm linear memory is outside `resourceLimits`; callers recycle via the port's `teardown`.
- */
-const WASM_PARSE_POOL_OPTIONS: Readonly<UntrustedComputePoolOptions> = Object.freeze({
-  ...HOST_COMPUTE_POOL_OPTIONS,
-  defaultTimeoutMs: POLYGLOT_PARSE_BUDGETS.callTimeoutMs,
-  maxPayloadBytes: POLYGLOT_PARSE_BUDGETS.maxBatchBytes,
 })
 
 export function getSharedUntrustedComputePool(): UntrustedComputePool {
@@ -166,9 +153,6 @@ function createRoutedPool(route: RoutedComputeTaskRoute): UntrustedComputePool {
     case 'host-compute':
       reportHostComputeClamp()
       return new UntrustedComputePool({ ...HOST_COMPUTE_POOL_OPTIONS, workerEntry })
-    case 'wasm-parse':
-      reportHostComputeClamp()
-      return new UntrustedComputePool({ ...WASM_PARSE_POOL_OPTIONS, workerEntry })
     default:
       return assertNeverLane(route)
   }
@@ -192,40 +176,10 @@ function poolForRoute(route: ComputeTaskRoute): UntrustedComputePool {
   return pool
 }
 
-/** Per-call body ceiling: the wasm lane never admits more than its registered batch ceiling. */
+/** Per-call body ceiling: the caller's own, else the route's standard / graph budget. */
 function routePayloadBytes(route: ComputeTaskRoute, requested: number | undefined): number {
-  if (route.lane === 'wasm-parse') {
-    return Math.min(requested ?? POLYGLOT_PARSE_BUDGETS.maxBatchBytes, POLYGLOT_PARSE_BUDGETS.maxBatchBytes)
-  }
   return requested
     ?? (route.payloadBudget === 'graph' ? MAX_UNTRUSTED_PAYLOAD_BYTES_CAP : DEFAULT_UNTRUSTED_MAX_PAYLOAD_BYTES)
-}
-
-/**
- * Terminate the isolates serving one routed worker entry (the next `run` respawns through admission). Wasm
- * recycles emit `compute_worker_teardown` telemetry with the registered budget id, limit and observed bytes.
- */
-async function teardownRoutedPool(
-  route: RoutedComputeTaskRoute,
-  reason: ComputeWorkerTeardownReason,
-): Promise<ComputeWorkerTeardownReport> {
-  admitRoutedWorkerEntry(route.workerEntry)
-  const key = routedPoolKey(route)
-  const pool = routedPools.get(key)
-  routedPools.delete(key)
-  const stats = pool?.stats()
-  await pool?.close()
-  const report: ComputeWorkerTeardownReport = {
-    lane: route.lane,
-    workerEntry: route.workerEntry,
-    reason,
-    workersTerminated: stats && !stats.closed ? stats.totalWorkers : 0,
-    queuedTasksRejected: stats && !stats.closed ? stats.queuedCount : 0,
-  }
-  if (reason.kind === 'wasm_memory_recycle') {
-    console.warn(`[untrusted-compute-pool] compute_worker_teardown ${JSON.stringify(report)}`)
-  }
-  return report
 }
 
 registerComputePoolPort({
@@ -235,7 +189,6 @@ registerComputePoolPort({
       signal: opts.signal,
       maxPayloadBytes: routePayloadBytes(route, opts.maxPayloadBytes),
     }),
-  teardown: teardownRoutedPool,
 })
 
 /**

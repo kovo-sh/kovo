@@ -36,15 +36,9 @@ export type {
 } from './core/budgets/run-safety-budgets-run-scale.ts'
 export {
   DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS, DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS, DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS,
-  POLICY_MODEL_SCAN_DEFAULTS, POLICY_MODEL_SCAN_ENV_KEYS, POLICY_MODEL_SCAN_HARD_CEILINGS, POLYGLOT_PARSE_BUDGETS,
-  resolveDataAccessObligationScanBudgets, resolvePolicyModelScanBudget,
+  resolveDataAccessObligationScanBudgets,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
-export type {
-  DataAccessObligationScanBudgets,
-  PolicyModelScanBudget,
-  PolyglotParseBudgetId,
-  PolicyModelScanOverrides,
-} from './core/budgets/run-safety-budgets-whitebox.ts'
+export type { DataAccessObligationScanBudgets } from './core/budgets/run-safety-budgets-whitebox.ts'
 export {
   PREPASS_REQUEST_SHARE_DEFAULTS,
   RUN_WALL_CLOCK_BUDGET_DEFAULTS, RUN_WALL_CLOCK_BUDGET_ENV_KEYS, RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS,
@@ -262,25 +256,7 @@ export const SECONDARY_FK_SCAN_BUDGETS = {
 export const PATCH_RETEST_SLOT_WALK_BUDGETS = {
   maxTokens: 256, maxDepth: 5, maxArrayElements: 32, maxValueChars: 2_048,
 } as const
-/**
- * C61 polyglot grammar worker (`discovery/syntax/`): one tree-sitter parse, the CST snapshot it lowers, and the
- * per-phase fault breaker of the synchronous client bridge. A clipped parse / snapshot lowers to `budget_exceeded`
- * with `budgetId: 'POLYGLOT_LOWER_BUDGETS.<key>'`; a CST deeper than `maxSyntaxDepth` keeps its shallow part and the
- * clipped subtrees lower to `Opaque` (counted in the worker reply), so the IR never nests deep enough to overflow the
- * host's v8 deserializer or the recursive IR walks on the 1 MiB main-thread stack.
- */
-export const POLYGLOT_LOWER_BUDGETS = Object.freeze({
-  // kovo-cap: physical:POLYGLOT_PARSE_CPU_GUARD — one tree-sitter parse, well inside POLYGLOT_PARSE_BUDGETS.callTimeoutMs.
-  parseTimeoutMs: 5_000,
-  // kovo-cap: physical:POLYGLOT_CST_OOM_GUARD — snapshot nodes of one file inside the 128 MiB worker heap.
-  maxCstNodes: 200_000,
-  // kovo-cap: physical:POLYGLOT_IR_STACK_GUARD — CST levels lowered; deeper subtrees lower to Opaque.
-  maxSyntaxDepth: 256,
-  // kovo-cap: physical:POLYGLOT_PHASE_FREEZE_GUARD — consecutive faulted / timed-out calls before the phase fails fast.
-  maxConsecutiveFaults: 3,
-} as const)
 export { PHASE0_ROOT_PROBE_BUDGETS } from './core/budgets/run-safety-budgets-transport.ts'
-export { POLICY_ROLE_KEY_SCAN_BUDGETS } from './core/budgets/run-safety-budgets-policy-grammar.ts'
 // ---- C58 W0: compose-lab boot wire / memory / disk ceilings (`core/budgets/run-safety-budgets-lab.ts`) ----
 export {
   DB_PLANT_READ_MAX_COMPOUND_TERMS,
@@ -291,28 +267,6 @@ export {
   MAX_LAB_CONTAINER_NANO_CPUS,
   MAX_LAB_CONTAINER_PIDS,
 } from './core/budgets/run-safety-budgets-lab.ts'
-/**
- * C20 Phase-0 discovery parse ceilings: physical OOM/CPU bounds on one fetched body. A clipped harvest is reported
- * through Phase-0 `noteTruncation` or the static parser's structured warning / `truncated` flag, never silently dropped.
- */
-export const DISCOVERY_PARSE_CEILINGS = {
-  /** Leading body chars sniffed for a GraphQL error/data envelope on a transport probe (detection window only). */
-  graphqlEnvelopeSniffChars: 4_096,
-  /** Chars of one `GraphQLModule.forRoot[Async]({ ... })` argument window scanned for `path` (`nest_graphql_mount_scan`). */
-  nestGraphqlMountScanChars: 16_384,
-  /** Lines of one `const <builder> = <base>.use(...)` tRPC / safe-action builder definition (`policy_builder_definition`). */
-  policyBuilderDefinitionLines: 64,
-  /** Source files one guard-body liveness scan reads; a cut set emits `guard_scan_truncated` and certifies no guard enforced. */
-  vacuousGuardFiles: 20_000,
-  /** Chars of one guard body classified by the liveness scan; a longer body stays unresolved (`unknown`). */
-  guardBodyChars: 8_000,
-  /**
-   * Source chars of TypeScript trees one policy extraction's parse memo retains (`ts-parse-memo.ts`, ~25x in heap);
-   * past it new parses are not memoized (results unchanged, re-parsed per caller) and `audit_parse_memo_full` is logged.
-   */
-  auditParseMemoTextChars: 64 * 1024 * 1024,
-} as const
-
 // ---- C24 Autorize: Plane-1 CapturedWireVault, browser harvest navigation & tenant-header swap ceilings ----
 
 /**

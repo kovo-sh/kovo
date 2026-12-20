@@ -2,8 +2,7 @@
  * Finding-Ledger repository fixtures (file maps materialized into fresh temp dirs per scenario run).
  *
  * Kept as in-memory maps (not committed source trees) so fixture `.ts` / `.py` / `.rb` files are never picked up by
- * `tsc`, linters, or the unwired-export scan. Every pair is a vulnerable twin and a clean (patched) twin that differ
- * only in the planted defect. Benign ORM / config code only — no probe strings.
+ * `tsc`, linters, or the unwired-export scan. Benign config code only — no probe strings.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -41,104 +40,3 @@ export const MONOREPO: FileMap = {
 }
 /** File placed beside (outside) the materialized repo root: must never be readable through the jail. */
 export const MONOREPO_OUTSIDE: FileMap = { 'outside-ledger-note.txt': lines('outside the repository root') }
-
-// ---- 3. ORM data-access obligations (TS / Python / Ruby) ------------------------------------------------------
-
-const PRISMA_SCHEMA = lines(
-  'model Environment {', '  id        String @id', '  projectId String', '}',
-  'model Survey {', '  id            String @id', '  name          String', '  environmentId String',
-  '  environment   Environment @relation(fields: [environmentId], references: [id])', '}',
-)
-
-export const ORM_TS_VULNERABLE: FileMap = {
-  'package.json': pkg({ name: 'surveys', dependencies: { '@prisma/client': '5.0.0', zod: '4.0.0' } }),
-  'prisma/schema.prisma': PRISMA_SCHEMA,
-  'src/survey.ts': lines(
-    "import { z } from 'zod'",
-    "import { prisma } from './db'",
-    'const ZSurveyUpdate = z.looseObject({ name: z.string() })',
-    'export async function getSurvey(surveyId: string) {',
-    '  return prisma.survey.findUnique({ where: { id: surveyId } })',
-    '}',
-    'export async function listSurveys(environmentId: string) {',
-    '  return prisma.survey.findMany({ where: { environmentId } })',
-    '}',
-    'export async function countSurveys(environmentId: string) {',
-    "  return prisma.survey.count({ where: { environmentId, name: 'x' } })",
-    '}',
-    'export async function renameSurvey(surveyId: string, raw: unknown) {',
-    '  const input = ZSurveyUpdate.parse(raw)',
-    '  return prisma.survey.update({ where: { id: surveyId }, data: input })',
-    '}',
-    'export async function createSurvey(input: { environmentId: string; name: string }) {',
-    '  return prisma.survey.create({ data: { name: input.name, environment: { connect: { id: input.environmentId } } } })',
-    '}',
-  ),
-}
-
-export const ORM_TS_CLEAN: FileMap = {
-  'package.json': ORM_TS_VULNERABLE['package.json']!,
-  'prisma/schema.prisma': PRISMA_SCHEMA,
-  'src/survey.ts': lines(
-    "import { z } from 'zod'",
-    "import { prisma } from './db'",
-    'const ZSurveyUpdate = z.strictObject({ name: z.string() })',
-    'export async function getSurvey(surveyId: string, environmentId: string) {',
-    '  return prisma.survey.findFirst({ where: { id: surveyId, environmentId } })',
-    '}',
-    'export async function listSurveys(environmentId: string) {',
-    '  return prisma.survey.findMany({ where: { environmentId } })',
-    '}',
-    'export async function countSurveys(environmentId: string) {',
-    "  return prisma.survey.count({ where: { environmentId, name: 'x' } })",
-    '}',
-    'export async function renameSurvey(surveyId: string, environmentId: string, raw: unknown) {',
-    '  const input = ZSurveyUpdate.parse(raw)',
-    '  return prisma.survey.updateMany({ where: { id: surveyId, environmentId }, data: { name: input.name } })',
-    '}',
-    'export async function createSurvey({ ctx, input }: { ctx: Ctx; input: { name: string } }) {',
-    '  return prisma.survey.create({ data: { name: input.name, environment: { connect: { id: ctx.session.environmentId } } } })',
-    '}',
-  ),
-}
-
-const DJANGO_MODELS = lines(
-  'from django.db import models', '',
-  'class Organization(models.Model):', '    name = models.CharField(max_length=100)', '',
-  'class Survey(models.Model):', '    organization = models.ForeignKey(Organization, on_delete=models.CASCADE)',
-  '    title = models.CharField(max_length=100)',
-)
-
-export const ORM_PY_VULNERABLE: FileMap = {
-  'app/models.py': DJANGO_MODELS,
-  'app/views.py': lines(
-    'from .models import Survey', '',
-    'def get_survey(request, pk):', '    survey = Survey.objects.get(pk=pk)', '    return survey', '',
-    'def list_surveys(request):', '    return Survey.objects.filter(organization=request.user.organization)',
-  ),
-}
-
-export const ORM_PY_CLEAN: FileMap = {
-  'app/models.py': DJANGO_MODELS,
-  'app/views.py': lines(
-    'from .models import Survey', '',
-    'def get_survey(request, pk):', '    return Survey.objects.filter(organization=request.user.organization).get(pk=pk)', '',
-    'def list_surveys(request):', '    return Survey.objects.filter(organization=request.user.organization)',
-  ),
-}
-
-const RAILS_SCHEMA = 'ActiveRecord::Schema.define(version: 2024) do\n  create_table "projects", force: :cascade do |t|\n    t.string "name"\n    t.references "organization"\n  end\nend\n'
-
-export const ORM_RB_VULNERABLE: FileMap = {
-  'db/schema.rb': RAILS_SCHEMA,
-  'app/controllers/projects_controller.rb': lines(
-    'class ProjectsController < ApplicationController', '  def show', '    @project = Project.find(params[:id])', '  end', 'end',
-  ),
-}
-
-export const ORM_RB_CLEAN: FileMap = {
-  'db/schema.rb': RAILS_SCHEMA,
-  'app/controllers/projects_controller.rb': lines(
-    'class ProjectsController < ApplicationController', '  def show', '    @project = current_user.organization.projects.find(params[:id])', '  end', 'end',
-  ),
-}

@@ -13,7 +13,6 @@ import type { RunGraph } from '../core/ports/run-graph.ts'
 import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
-import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { FrontierBacking } from '../storage/repos/frontier-store.ts'
@@ -139,7 +138,7 @@ export interface LiveRunSession {
   readonly repoDir: string | null
   readonly runtimeServerActions: readonly RuntimeServerAction[]
   readonly sdlOperations: readonly GraphqlSdlOperation[]
-  readonly policyLeads: readonly MissingRoleGuardLead[]
+  readonly policyLeads: readonly [] // retired static extractor (`SessionStaticSurface.policyLeads`)
   readonly hostRolePremises: readonly IntraTenantRolePremise[]
   readonly confirmedOperations: ConfirmedOperationLedger // Tier 2: committed Tier 1 confirmations (lead selector)
   /** C32 W1: same-tenant live role-denial evidence (Plane-1 replay + swarm egress taps; both modes share it). */

@@ -119,20 +119,20 @@ describe('code-routes workspace scope', () => {
   })
 })
 
-describe('route-IR source walk', () => {
-  test('reads polyglot sources; tsconfig and non-source files never consume the maxFiles budget', () => {
+describe('route-IR declared-spec walk', () => {
+  test('non-spec documents never consume the maxFiles budget', () => {
     const files: Record<string, string> = {
       'tsconfig.json': '{}',
       'README.md': '# app\n',
-      'z/a.ts': 'export const a = 1\n',
-      'z/b.mjs': 'export {}\n',
-      'a/f.java': 'class F {}\n',
+      'z/a.json': JSON.stringify({ openapi: '3.0.0', paths: {} }),
+      'z/b.yaml': 'openapi: 3.0.0\npaths: {}\n',
+      'a/f.yml': 'swagger: "2.0"\npaths: {}\n',
     }
     const root = fixture(files)
-    const walk = walkRouteIRFiles(root, 'source', { ...DEFAULT_ROUTE_IR_BUDGET, maxFiles: 2 })
+    const walk = walkRouteIRFiles(root, { ...DEFAULT_ROUTE_IR_BUDGET, maxFiles: 2 })
     assert.deepEqual(
       walk.files.map(f => f.path),
-      ['a/f.java', 'z/a.ts'],
+      ['a/f.yml', 'z/a.json'],
     )
     assert.deepEqual(walk.truncated, [{ budget: 'maxFiles', limit: 2, dropped: 1 }])
   })

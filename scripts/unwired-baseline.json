@@ -38,32 +38,7 @@
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
-    "src/server/discovery/audit/cam-guard-control-flow.ts::passThroughBypasses",
-    "src/server/discovery/audit/cam-guard-deny-dominance.ts::hasAnyDenyExit",
-    "src/server/discovery/audit/cam-guard-go-capability.ts::goRouteCapabilityHits",
-    "src/server/discovery/audit/cam-guard-go-capability.ts::goRouteHintsAt",
-    "src/server/discovery/audit/cam-guard-param-bound-ir.ts::declaredAt",
-    "src/server/discovery/audit/cam-guard-param-bound-ir.ts::exitsBefore",
-    "src/server/discovery/audit/cam-guard-param-bound-ir.ts::hasConnective",
-    "src/server/discovery/audit/cam-guard-param-bound-ir.ts::identChain",
-    "src/server/discovery/audit/cam-guard-param-bound-ir.ts::loweredGuardOf",
-    "src/server/discovery/audit/cam-guard-param-bound-ir.ts::negates",
-    "src/server/discovery/audit/cam-guard-param-bound-ir.ts::refsOf",
-    "src/server/discovery/audit/cam-guard-param-bound-ir.ts::rootOf",
-    "src/server/discovery/audit/cam-guard-param-bound-ir.ts::stmtsOf",
-    "src/server/discovery/audit/cam-guard-param-bound.ts::checkRustRoleMatch",
-    "src/server/discovery/audit/cam-guard-param-bound.ts::languageOf",
-    "src/server/discovery/audit/cam-guard-param-bound.ts::rustAssertionDenies",
-    "src/server/discovery/audit/cam-guard-polyglot-grammar.ts::classAt",
-    "src/server/discovery/audit/cam-guard-role-operands.ts::isStatementCall",
-    "src/server/discovery/audit/cam-guard-role-operands.ts::roleAnalyzer",
-    "src/server/discovery/audit/cam-guard-ts-handlers.ts::findHandlerAt",
-    "src/server/discovery/audit/guard-deny-dominance.ts::armExits",
-    "src/server/discovery/audit/policy-java-rails-extractors.ts::javaPermissionCallHitsAt",
-    "src/server/discovery/audit/policy-model-extractor.ts::roleConditionBypassable",
-    "src/server/discovery/syntax/specs/php.ts::PHP_OPAQUE_CONTROL",
-    "src/server/discovery/syntax/specs/php.ts::isPhpExitConstruct",
-    "src/server/discovery/syntax/specs/php.ts::phpSuperglobalState",
+    "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
     "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
     "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
@@ -96,7 +71,10 @@
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
-    "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT"
+    "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
+    "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
+    "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
+    "src/server/verify/inline/role-premise-projection.ts::routeHintParts"
   ],
   "ticketedAdditions": [
     {
@@ -148,159 +126,9 @@
       "expires": "2027-01-08"
     },
     {
-      "key": "src/server/discovery/audit/cam-guard-control-flow.ts::passThroughBypasses",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-deny-dominance.ts::hasAnyDenyExit",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-go-capability.ts::goRouteCapabilityHits",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-go-capability.ts::goRouteHintsAt",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound-ir.ts::declaredAt",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound-ir.ts::exitsBefore",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound-ir.ts::hasConnective",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound-ir.ts::identChain",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound-ir.ts::loweredGuardOf",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound-ir.ts::negates",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound-ir.ts::refsOf",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound-ir.ts::rootOf",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound-ir.ts::stmtsOf",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound.ts::checkRustRoleMatch",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound.ts::languageOf",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-param-bound.ts::rustAssertionDenies",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-polyglot-grammar.ts::classAt",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-role-operands.ts::isStatementCall",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-role-operands.ts::roleAnalyzer",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/cam-guard-ts-handlers.ts::findHandlerAt",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/guard-deny-dominance.ts::armExits",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/policy-java-rails-extractors.ts::javaPermissionCallHitsAt",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/audit/policy-model-extractor.ts::roleConditionBypassable",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/syntax/specs/php.ts::isPhpExitConstruct",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/syntax/specs/php.ts::PHP_OPAQUE_CONTROL",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
-      "expires": "2027-01-17"
-    },
-    {
-      "key": "src/server/discovery/syntax/specs/php.ts::phpSuperglobalState",
-      "owner": "djbl-s3-retire-guard-anchor",
-      "ticket": "djbl-s4-delete-audit-syntax",
+      "key": "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
+      "owner": "djbl-s4-delete-audit-syntax",
+      "ticket": "djbl-s5-retire-static-role-premise-projection",
       "expires": "2027-01-17"
     },
     {
@@ -434,6 +262,24 @@
       "owner": "c85-w3-del-b-delete-legacy-coaching",
       "ticket": "C85-W3-DEL-C-COACHING-RESIDUE",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
+      "owner": "djbl-s4-delete-audit-syntax",
+      "ticket": "djbl-s5-retire-static-role-premise-projection",
+      "expires": "2027-01-17"
+    },
+    {
+      "key": "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
+      "owner": "djbl-s4-delete-audit-syntax",
+      "ticket": "djbl-s5-retire-static-role-premise-projection",
+      "expires": "2027-01-17"
+    },
+    {
+      "key": "src/server/verify/inline/role-premise-projection.ts::routeHintParts",
+      "owner": "djbl-s4-delete-audit-syntax",
+      "ticket": "djbl-s5-retire-static-role-premise-projection",
+      "expires": "2027-01-17"
     }
   ]
 }

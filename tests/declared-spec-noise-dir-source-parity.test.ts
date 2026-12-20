@@ -62,18 +62,9 @@ describe('declared-spec noise-dir source parity', () => {
         ['api/openapi.yaml', SERVED_SPEC],
       ])
       withTree(files, root => {
-        const disk = walkRouteIRFiles(root, 'declared_spec', DECLARED_SPEC_ROUTE_IR_BUDGET)
-        const listed = readRouteIRPaths(
-          root,
-          files.keys(),
-          'declared_spec',
-          DECLARED_SPEC_ROUTE_IR_BUDGET,
-        )
-        const memory = selectRouteIRFiles(
-          asSourceFiles(files),
-          'declared_spec',
-          DECLARED_SPEC_ROUTE_IR_BUDGET,
-        )
+        const disk = walkRouteIRFiles(root, DECLARED_SPEC_ROUTE_IR_BUDGET)
+        const listed = readRouteIRPaths(root, files.keys(), DECLARED_SPEC_ROUTE_IR_BUDGET)
+        const memory = selectRouteIRFiles(asSourceFiles(files), DECLARED_SPEC_ROUTE_IR_BUDGET)
         // Clean twin: the non-noise spec is retained on every path.
         assert.deepEqual(
           disk.files.map(f => f.path),

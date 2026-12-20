@@ -84,12 +84,12 @@ describe('route-IR walker records unreadable entries instead of crashing or drop
     () => {
       const root = join(scratch, 'repo-locked')
       mkdirSync(join(root, 'locked'), { recursive: true })
-      writeFileSync(join(root, 'locked', 'b.ts'), 'export const b = 1\n')
-      writeFileSync(join(root, 'c.ts'), 'export const c = 1\n')
+      writeFileSync(join(root, 'locked', 'b.json'), '{"openapi":"3.0.0"}\n')
+      writeFileSync(join(root, 'c.json'), '{"openapi":"3.0.0"}\n')
       chmodSync(join(root, 'locked'), 0o000)
-      chmodSync(join(root, 'c.ts'), 0o000)
+      chmodSync(join(root, 'c.json'), 0o000)
       try {
-        const walk = walkRouteIRFiles(root, 'source')
+        const walk = walkRouteIRFiles(root)
         assert.deepEqual(walk.files, [])
         assert.ok(
           walk.truncated.some(t => t.reason === 'unreadable:EACCES' && t.dropped === 2),

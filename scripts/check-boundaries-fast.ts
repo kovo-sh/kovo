@@ -14,7 +14,6 @@
  *                             lineage alias of the gateway module, resolved relative to the importer)
  *                             stay confined to the broker/gateway/provider/auth allowlist.
  *   - `WS-20-LOOPBACK-PROXY`— `EgressGateway.createLoopbackProxy` usage stays confined to its allowlist.
- *   - `AUDIT-CODE-REGEX`    — the untagged regex count in each discovery/audit file can only decrease.
  *
  * Allowlist paths resolve through the W0-A move ledger (`scripts/path-moves.json`) exactly like
  * `tests/boundaries.test.ts`. `tests/sim/harness-smoke.test.ts` pins the allowlist constants below
@@ -30,12 +29,6 @@ import { join, posix, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import {
-  AUDIT_CODE_REGEX,
-  AUDIT_REGEX_BASELINE_REL,
-  AUDIT_SOURCE_REL,
-  runAuditCodeRegexCheck,
-} from './check-audit-code-regex.ts'
-import {
   aliasMatches,
   evaluateAliasedCountBaseline,
   expandPathAliases,
@@ -49,7 +42,6 @@ export type BoundaryInvariantId =
   | 'WS-20-REGEXP'
   | 'WS-20-EGRESS'
   | 'WS-20-LOOPBACK-PROXY'
-  | typeof AUDIT_CODE_REGEX
 
 export interface BoundaryViolation {
   readonly invariant: BoundaryInvariantId
@@ -328,9 +320,6 @@ export function runFastBoundaryChecks(options: FastBoundaryOptions = {}): FastBo
   const ownRepo = isKovoRepoRoot(root)
   const ledger = options.moveLedger
     ?? (ownRepo ? loadMoveLedger(root) : loadMoveLedger(root, undefined, { allowMissing: true }))
-  const audit = ownRepo || existsSync(join(root, AUDIT_SOURCE_REL)) || existsSync(join(root, AUDIT_REGEX_BASELINE_REL))
-    ? runAuditCodeRegexCheck(root)
-    : null
   const files = walkTsFiles(join(root, 'src', 'server')).sort()
 
   const regexpHits: SourceHit[] = []
@@ -357,14 +346,13 @@ export function runFastBoundaryChecks(options: FastBoundaryOptions = {}): FastBo
     .filter(hit => !loopbackAllow.has(hit.file))
     .map(hit => ({ invariant: 'WS-20-LOOPBACK-PROXY' as const, file: hit.file, line: hit.line, reason: 'unallowlisted EgressGateway.createLoopbackProxy usage' }))
 
-  const violations = [...regexpViolations, ...egressViolations, ...loopbackViolations, ...(audit?.violations ?? [])]
+  const violations = [...regexpViolations, ...egressViolations, ...loopbackViolations]
     .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.invariant.localeCompare(b.invariant))
   const checks: BoundaryCheckSummary[] = [
     { id: 'WS-20-REGEXP', hits: regexpHits.length, violations: regexpViolations.length },
     { id: 'WS-20-EGRESS', hits: egressScan.egress.length, violations: egressViolations.length },
     { id: 'WS-20-LOOPBACK-PROXY', hits: egressScan.loopbackProxy.length, violations: loopbackViolations.length },
   ]
-  if (audit) checks.push({ id: AUDIT_CODE_REGEX, hits: audit.hits, violations: audit.violations.length })
   return {
     ok: violations.length === 0,
     root,
@@ -417,11 +405,8 @@ export function main(argv: readonly string[]): number {
   }
   const summary = report.checks.map(c => `${c.id}=${c.violations === 0 ? 'ok' : `${c.violations} violation(s)`} (${c.hits} hits)`).join(', ')
   if (report.ok) {
-    const auditRatchet = report.checks.some(check => check.id === AUDIT_CODE_REGEX)
-    const invariants = report.checks.length - Number(auditRatchet)
-    const ratchet = auditRatchet ? ' + audit regex ratchet' : ''
     const scanned = `${report.filesScanned} files scanned (${report.filesParsed} parsed for WS-20)`
-    console.log(`PASS: fast boundary checks — ${invariants} invariants${ratchet}, ${scanned} in ${report.elapsedMs}ms [${summary}]`)
+    console.log(`PASS: fast boundary checks — ${report.checks.length} invariants, ${scanned} in ${report.elapsedMs}ms [${summary}]`)
     return 0
   }
   for (const v of report.violations) console.error(formatViolation(v))

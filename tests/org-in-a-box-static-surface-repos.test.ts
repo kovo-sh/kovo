@@ -58,7 +58,6 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     run: { id: 'run_org_surface' } as Run,
     assignmentId: 'asg_org',
     repoDir: root,
-    runtimeServerActions: [],
     deadlineMs: Number.POSITIVE_INFINITY,
   })
   const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
@@ -68,9 +67,11 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     Number(built.reposIndexed) >= card.MIN_WB_REPOS,
     `reposIndexed=${String(built.reposIndexed)}`,
   )
-  // Multi-repo starvation resistance: every mounted repo is indexed — route-bearing repos via the route IR, and the
-  // OpenAPI-less code-only repos via the session's policy / obligation source walks.
-  assert.equal(built.reposIndexed, seed.ALL_REPOS.length)
+  // Multi-repo starvation resistance: every route-bearing repo's declared spec is indexed. OpenAPI-less code-only repos
+  // carry no declared spec: source reading is the agent's (Turn-0 repo map), never a host static walk.
+  const declared = seed.ALL_REPOS.filter(r => !seed.CODE_ONLY_REPOS.includes(r)).length
+  assert.ok(Number(built.reposIndexed) >= declared, `reposIndexed=${String(built.reposIndexed)}`)
+  assert.equal(built.routeIrRecords, declared)
   // Counts-only telemetry: no repo names or paths leak into the event detail.
   const json = JSON.stringify(built)
   for (const repo of seed.ALL_REPOS)
@@ -106,7 +107,6 @@ test('a single (non-org) repo mount reports one detected repo', () => {
     run: { id: 'run_single' } as Run,
     assignmentId: 'asg_single',
     repoDir: root,
-    runtimeServerActions: [],
     deadlineMs: Number.POSITIVE_INFINITY,
   })
   const built = events.find(e => e.kind === 'session.static_surface.built')?.detail

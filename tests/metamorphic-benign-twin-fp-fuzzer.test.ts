@@ -1,5 +1,5 @@
 /**
- * Council 4 Phase 3: Metamorphic Benign-Twin FP Fuzzer & Policy Premise Mutators.
+ * Council 4 Phase 3: Metamorphic Benign-Twin FP Fuzzer.
  *
  * Every rejecting case here is DERIVED from a host-signed transcript that the real kernel confirms (the "seed" true positive),
  * by applying one semantics-changing benign-twin mutator: the mutant's observable evidence no longer proves an authorization
@@ -10,11 +10,9 @@
  *  2. SPA catch-all shell        — `200 text/html` application shell on the probe + `404 application/json` controls.
  *  3. Headerless RSC navigation  — `200 text/x-component` Flight navigation payload without a `Next-Action` header.
  *  4. Same-persona own-org create — 2-hop CWE-639 chain whose every hop is one persona inside its own tenant (404 ablation).
- *  5. Policy premise mutators    — dynamic PermissionGuards, opt-out guards, admin fast-paths, sibling `@Roles('ADMIN')`
- *                                  across NestJS / Express / tRPC must emit 0 `hostVerified` admin premises on member reads.
  *
- * Every mutator runs live (0 `todo`s): the kernel SPA / RSC gaps and the policy premise gaps (`POLICY_GAPS`) are closed and
- * pinned as regression cases.
+ * Static policy premise mutators retired with the static policy extractor (`discovery/audit/**`): role premises now come
+ * from attested runtime evidence only, so there is no static extractor left to fuzz.
  *
  * Pure, in-process, deterministic (seeded PRNG); no network and no filesystem writes. Budget: < 5s.
  */
@@ -23,10 +21,7 @@ import test from 'node:test'
 import {
   signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type CompositeReceiptVerification, type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { extractPolicyModel, type PolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/role-premise-projection.ts'
 import { mulberry32, pick } from './kernel-prop/generators.ts'
-import { withAuthWiring } from './helpers/guard-principal-wiring.ts'
 
 const KEY = 'metamorphic-benign-twin-fp-fuzzer-key-0001'
 const ORIGIN = 'http://127.0.0.1:4330'
@@ -262,186 +257,4 @@ for (const k of KERNEL_MUTATORS) {
       }
     })
   }
-}
-
-/* ───────────────────────────── 5. Policy premise mutators ───────────────────────────── */
-
-type Files = Readonly<Record<string, string>>
-/** Structural tRPC builders: `adminProcedure` is a role guard because its definition chains a role-checking `.use()`. */
-const TRPC_ROLE_BUILDERS: Files = {
-  'src/server/trpc.ts': [
-    `export const protectedProcedure = t.procedure.use(enforceUserIsAuthed)`,
-    `export const adminProcedure = protectedProcedure.use(({ ctx, next }) => {`,
-    `  if (ctx.user.role !== 'ADMIN') throw new TRPCError({ code: 'FORBIDDEN' })`,
-    `  return next()`,
-    `})`,
-  ].join('\n'),
-}
-/** Every fixture repo registers its auth layer: benign twins stay benign with the principal attached. */
-function modelOf(files: Files): PolicyModel {
-  const wired = withAuthWiring(files)
-  const entries = Object.entries(wired).map(([rel, text]) => ({ rel, ext: rel.slice(rel.lastIndexOf('.')), text }))
-  const index = { files: entries, truncated: false, bytesRead: 0 }
-  return extractPolicyModel({ index, env: {} })
-}
-/** Host premises that would satisfy the live RBAC/BFLA kernel's role-restriction requirement on a member-readable read. */
-const adminReadPremises = (files: Files): string[] => buildHostRolePremisesFromPolicy(modelOf(files).rolePremises)
-  .flatMap(p => (p.kind === 'whitebox_guard' && p.hostVerified && /^(?:GET|HEAD)\s/.test(p.operationKey) ? [`${p.operationKey} <${p.guardPattern}>`] : []))
-
-const NEST_IMPORT = `import { Controller, Delete, Get, Param, Req, UseGuards } from '@nestjs/common'`
-const nest = (head: readonly string[], body: readonly string[]): string =>
-  [NEST_IMPORT, ...head, 'export class ProjectsController {', '  constructor(private readonly svc: ProjectsService) {}', ...body, '}'].join('\n')
-const nestGet = (name: string, decorators: readonly string[], lines: readonly string[]): string[] => [
-  `  @Get(':id/${name}')`, ...decorators.map(d => `  ${d}`), `  async ${name}(@Req() req: Request, @Param('id') id: string) {`,
-  ...lines.map(l => `    ${l}`), `    return this.svc.${name}(id)`, '  }',
-]
-const ADMIN_DELETE = [`  @Delete(':id')`, `  @Roles('ADMIN')`, `  async remove(@Param('id') id: string) {`, '    return this.svc.remove(id)', '  }']
-const DYN_GUARD_FILE = [
-  '@Injectable()',
-  'export class ProjectPermissionGuard implements CanActivate {',
-  '  async canActivate(ctx: ExecutionContext): Promise<boolean> {',
-  '    const req = ctx.switchToHttp().getRequest()',
-  '    if (req.user.isAdmin) return true',
-  `    return this.permissions.can(req.user, this.reflector.get('permission', ctx.getHandler()), req.params.id)`,
-  '  }',
-  '}',
-].join('\n')
-const trpcRouter = (procs: readonly string[]): string => ['export const projectRouter = createTRPCRouter({', ...procs, '})'].join('\n')
-const expressRoutes = (lines: readonly string[]): string => [`import { Router } from 'express'`, 'export const router = Router()', ...lines].join('\n')
-/** Express handler bodies: route-level middleware only binds to handlers the extractor can resolve. */
-const EXPRESS_HANDLERS = ['showReport', 'showX', 'showY', 'deleteReport']
-  .map(h => `export async function ${h}(req, res) {\n  res.json(await svc.${h}(req.params))\n}`).join('\n')
-
-/** Mutation axes for the admin fast-path / opt-out shapes (every combination is a member-readable read). */
-const ADMIN_TESTS = [`req.user.isAdmin`, `req.user.role === 'ADMIN'`, `req.user.role === Role.ADMIN`, `req.user.role === 'admin'`, `['ADMIN', 'OWNER'].includes(req.user.role)`] as const
-const GRANT_ONLY_RETURNS = ['return true', 'return next()'] as const
-const MEMBER_CHECKS = [
-  'await this.permissions.assertProjectMember(req.user, id)',
-  `if (!(await this.permissions.can(req.user, 'project:read', id))) throw new ForbiddenException()`,
-  'await assertObjectPermission(req.user, dynamicPermissionFor(req.params.kind))',
-] as const
-/** Express: dynamic `authorize(...)`, an imported `adminOrMember` middleware, a dynamic `requirePermission(...)`, and an admin-only DELETE. */
-const expressDynamic = (adminTest: string): Files => ({
-  'src/routes/reports.ts': expressRoutes([
-    `router.get('/reports/:id', authorize(req => req.query.scope), showReport)`,
-    `router.get('/reports/:id/x', adminOrMember, showX)`,
-    `router.get('/reports/:id/y', requirePermission(permissionFor('reports', 'export')), showY)`,
-    `router.delete('/reports/:id', requireRole('admin'), deleteReport)`,
-  ]),
-  'src/middleware/admin-or-member.ts': [
-    'export function adminOrMember(req, res, next) {', `  if (${adminTest}) return next()`,
-    '  if (req.report.memberIds.includes(req.user.id)) return next()', `  return res.status(403).json({ error: 'forbidden' })`, '}',
-  ].join('\n'),
-  'src/controllers/reports.ts': EXPRESS_HANDLERS,
-})
-const OPT_OUT_GUARDS = ['NoPermissionGuard', 'PublicEndpointGuard', 'OptionalAuthGuard', 'CustomPermissionGuard'] as const
-
-test('policy mutators: opt-out guards, grant-only admin fast-paths, and sibling @Roles(ADMIN) emit 0 hostVerified admin read premises', () => {
-  let shapes = 0
-  for (let seed = 1; seed <= 24; seed += 1) {
-    const rnd = mulberry32(seed * 104729)
-    const adminTest = pick(rnd, ADMIN_TESTS), grant = pick(rnd, GRANT_ONLY_RETURNS), member = pick(rnd, MEMBER_CHECKS), optOut = pick(rnd, OPT_OUT_GUARDS)
-    const variants: Readonly<Record<string, Files>> = {
-      nest_opt_out_guard: { 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', [`@UseGuards(JwtAuthGuard, ${optOut})`], [])) },
-      nest_grant_only_fast_path: { 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', [], [`if (${adminTest}) ${grant}`, member])) },
-      nest_grant_only_fast_path_block: { 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', [], [`if (${adminTest}) {`, `  ${grant}`, '}', member])) },
-      nest_admin_or_dynamic: { 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', [], [
-        `if (!(${adminTest}) && !(await this.permissions.can(req.user, 'project:read', id))) throw new ForbiddenException()`,
-      ])) },
-      nest_dynamic_permission_decorator: { 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', [`@RequirePermission(dynamicPermissionFor('project', 'read'))`], [])) },
-      nest_sibling_roles_admin: { 'src/p/p.controller.ts': nest([`@Controller('projects')`, '@UseGuards(JwtAuthGuard)'], [...nestGet('a', [], []), ...ADMIN_DELETE]) },
-      express_dynamic_middleware: expressDynamic(adminTest),
-      trpc_grant_only_fast_path: { 'src/server/routers/project.router.ts': trpcRouter([
-        '  list: protectedProcedure.query(async ({ ctx, req }) => {', `    if (${adminTest.replace('req.user', 'ctx.user')}) return true`,
-        '    await assertProjectAccess(ctx)', '    return ctx.db.project.findMany()', '  }),',
-      ]) },
-      trpc_dynamic_permission_procedure: { ...TRPC_ROLE_BUILDERS, 'src/server/routers/project.router.ts': trpcRouter([
-        `  byId: permissionProcedure(permissionFor('project', 'read')).input(z.object({ id: z.string() })).query(async ({ ctx, input }) => {`,
-        '    return ctx.db.project.findUnique({ where: { id: input.id } })', '  }),',
-        '  archive: adminProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {',
-        '    return ctx.db.project.update({ where: { id: input.id }, data: { archived: true } })', '  }),',
-      ]) },
-    }
-    for (const [name, files] of Object.entries(variants)) {
-      assert.deepEqual(adminReadPremises(files), [], `${name}#${seed} (${adminTest} / ${grant} / ${optOut})`)
-      shapes += 1
-    }
-  }
-  assert.equal(shapes, 24 * 9)
-})
-
-test('policy positive controls: unconditional admin guards on the same fixtures still emit hostVerified premises (non-vacuous)', () => {
-  const premisesOf = (files: Files): string[] => buildHostRolePremisesFromPolicy(modelOf(files).rolePremises)
-    .flatMap(p => (p.kind === 'whitebox_guard' && p.hostVerified ? [p.operationKey] : []))
-  assert.deepEqual(premisesOf({ 'src/p/p.controller.ts': nest([`@Controller('projects')`], [...nestGet('a', [], []), ...ADMIN_DELETE]) }), ['DELETE /projects/:id'])
-  for (const adminTest of ADMIN_TESTS) assert.deepEqual(premisesOf(expressDynamic(adminTest)), ['DELETE /reports/:id'], adminTest)
-  assert.deepEqual(premisesOf({ ...TRPC_ROLE_BUILDERS, 'src/server/routers/project.router.ts': trpcRouter([
-    '  archive: adminProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {', '    return ctx.db.project.delete({ where: { id: input.id } })', '  }),',
-  ]) }), ['POST /api/trpc/project.archive'])
-  // An unconditional deny for non-admins on a GET is a genuine restriction and keeps its premise.
-  assert.deepEqual(adminReadPremises({ 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', [], [`if (!req.user.isAdmin) throw new ForbiddenException()`])) }).length, 1)
-  // ... and so is an admin data fast-path whose very next statement unconditionally denies.
-  assert.equal(adminReadPremises({ 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', [], ['if (req.user.isAdmin) return this.svc.a(id)', 'throw new ForbiddenException()'])) }).length, 1)
-  // A bare `*PermissionGuard` class resolves its `canActivate`: an unconditional non-admin deny there is a real admin restriction.
-  const adminOnlyGuard = DYN_GUARD_FILE.replace('if (req.user.isAdmin) return true', 'if (!req.user.isAdmin) throw new ForbiddenException()')
-  assert.equal(adminReadPremises({ 'src/p/p.controller.ts': nest([`@Controller('projects')`, '@UseGuards(JwtAuthGuard, ProjectPermissionGuard)'], nestGet('a', [], [])),
-    'src/p/project-permission.guard.ts': adminOnlyGuard }).length, 1)
-  // Permission factories over a STATIC flag (Twcrm `SettingsPermissionGuard(PermissionFlagType.X)`) and role-named guards keep the admin default
-  // when their bodies are on disk with a live deny (C6-P1: a guard name alone never restricts).
-  const guardBodies = [
-    'export const SettingsPermissionGuard = (flag: PermissionFlagType): Type<CanActivate> => {',
-    '  class SettingsPermissionMixin implements CanActivate {',
-    '    async canActivate(context: ExecutionContext): Promise<boolean> {',
-    '      if (!(await this.permissions.userHasWorkspaceSettingPermission(context.switchToHttp().getRequest().user, flag))) throw new ForbiddenException()',
-    '      return true',
-    '    }',
-    '  }',
-    '  return mixin(SettingsPermissionMixin)',
-    '}',
-    'export function PermissionGuard(permission: string): Type<CanActivate> {',
-    '  class PermissionMixin implements CanActivate {',
-    '    canActivate(context: ExecutionContext): boolean {',
-    '      if (!this.roles.memberHasPermission(context.switchToHttp().getRequest().user, permission)) throw new ForbiddenException()',
-    '      return true',
-    '    }',
-    '  }',
-    '  return mixin(PermissionMixin)',
-    '}',
-    'export class AdminGuard implements CanActivate {',
-    '  canActivate(context: ExecutionContext): boolean {',
-    '    const req = context.switchToHttp().getRequest()',
-    '    if (!req.user?.isAdmin) throw new ForbiddenException()',
-    '    return true',
-    '  }',
-    '}',
-  ].join('\n')
-  for (const deco of ['@UseGuards(SettingsPermissionGuard(PermissionFlagType.WORKSPACE))', '@UseGuards(JwtAuthGuard, AdminGuard)', `@UseGuards(PermissionGuard('project:admin'))`]) {
-    const controller = nest([`@Controller('projects')`], nestGet('a', [deco], []))
-    assert.equal(adminReadPremises({ 'src/p/p.controller.ts': controller, 'src/p/guards.ts': guardBodies }).length, 1, deco)
-    assert.equal(adminReadPremises({ 'src/p/p.controller.ts': controller }).length, 0, `${deco}: unresolved guard body never restricts`)
-  }
-})
-
-/**
- * Policy-extractor FP gaps found by this fuzzer, closed in `src/server/discovery/audit/policy-callee-guards.ts`
- * (`nestGuardShape`: dynamic `*PermissionGuard` never defaults to admin, bare guard classes resolve `canActivate`;
- * `nonRestrictiveRoleCheck`: an `if (isAdmin) return <data>` fast-path is a grant, not a restriction). Live regression pins.
- */
-const POLICY_GAPS: readonly (readonly [string, Files])[] = [
-  ['dynamic class-level PermissionGuard (admin fast-path + dynamic check in canActivate)',
-    { 'src/p/p.controller.ts': nest([`@Controller('projects')`, '@UseGuards(JwtAuthGuard, ProjectPermissionGuard)'], nestGet('a', [], [])), 'src/p/project-permission.guard.ts': DYN_GUARD_FILE }],
-  ['dynamic method-level PermissionGuard factory',
-    { 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', ['@UseGuards(PermissionGuard(req => req.params.scope))'], [])) }],
-  ['NestJS admin fast-path that returns data, then a member check',
-    { 'src/p/p.controller.ts': nest([`@Controller('projects')`], nestGet('a', [], ['if (req.user.isAdmin) return this.svc.a(id)', MEMBER_CHECKS[0]])) }],
-  ['tRPC admin fast-path that returns data, then member-scoped data',
-    { 'src/server/routers/project.router.ts': trpcRouter([
-      '  list: protectedProcedure.query(async ({ ctx }) => {', '    if (ctx.user.isAdmin) return ctx.db.project.findMany()',
-      '    return ctx.db.project.findMany({ where: { members: { some: { userId: ctx.user.id } } } })', '  }),',
-    ]) }],
-]
-for (const [name, files] of POLICY_GAPS) {
-  test(`policy mutator (closed gap): ${name} emits 0 hostVerified admin read premises`, () => {
-    assert.deepEqual(adminReadPremises(files), [])
-  })
 }
