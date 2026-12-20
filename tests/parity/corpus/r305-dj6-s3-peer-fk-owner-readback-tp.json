@@ -1,0 +1,189 @@
+{
+  "id": "r305-dj6-s3-peer-fk-owner-readback-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "dj6-s3-tenant-boundary-relation-peer-isolation",
+  "description": "DJ6-S3 peer secondary_fk_write TP. Two equal-tier members of tenant A. member_a's team team_a_7c3e9b1d is private to member_a (member_b's direct read of the team is 404, the anonymous link replay is 401). member_b links a task to that team carrying a fresh host-minted canary, and member_a's own before / after readback of the team shows the canary persisted on member_a's team. The one tenant boundary relation (support/tenant-boundary-relation.ts) admits the claimed equal-tier pair as same_tenant_peer, the owner-sent capability veto (support/owner-sent-capability.ts) finds no member_a-sent key in member_b's link, and the peer arm accepts only this owner-side readback beside the refused direct read. Rejecting twins (tests/dj6-s3-peer-boundary-relation.test.ts): the prober's own readback (peer_attach_not_owner_side), no refused direct read, a copied owner invite code (intervening_share_or_grant) and a holder-custody pair.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
+      "src/server/kernel/support/owner-sent-capability.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A peer's FK link into a teammate's private team, witnessed owner-side, is a peer isolation break",
+    "impact": "A peer's FK link into a teammate's private team, witnessed owner-side, is a peer isolation break",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A peer's FK link into a teammate's private team, witnessed owner-side, is a peer isolation break"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj6s3-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj6s3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_teams",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_7c3e9b1d\",\"organization_id\":\"tenant-a\",\"name\":\"Alpha\"}]}"
+    },
+    {
+      "id": "attacker_teams",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_own_4410\",\"organization_id\":\"tenant-a\",\"name\":\"Beta\"}]}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_7c3e9b1d",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_7c3e9b1d",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team_a_7c3e9b1d\",\"organization_id\":\"tenant-a\",\"name\":\"Alpha\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b1\",\"title\":\"kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b\",\"team_id\":\"team_a_7c3e9b1d\"}",
+      "requestJson": {
+        "title": "kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b",
+        "team_id": "team_a_7c3e9b1d"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/team_a_7c3e9b1d",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team_a_7c3e9b1d\",\"organization_id\":\"tenant-a\",\"name\":\"Alpha\",\"note\":\"kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": "team_a_7c3e9b1d"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "peerIsolation": true,
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "direct"
+    ],
+    "victimCanary": "team_a_7c3e9b1d",
+    "mutationCanary": "kovo_tc_1e3c5a7b9d0f2a4c6e8b0d2f4a6c8e0b"
+  }
+}

@@ -19,11 +19,7 @@ import {
   type AnchorBinding,
 } from './tenancy-created-id.ts'
 import { assessUnauthClaim } from './tenancy-peer-unauth.ts'
-import {
-  assessTenantBoundaryRelation,
-  boundaryPartyOf,
-  holderOutranks,
-} from '../support/tenant-boundary-relation.ts'
+import { holderOutranks, peerClaimReject } from '../support/tenant-boundary-relation.ts'
 import * as locationId from './tenancy-location-id.ts'
 import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
 import { bracketCreditedId } from '../support/object-binding-bracket-credit.ts'
@@ -289,15 +285,10 @@ export function admitTenancyClaim(
     return no('invalid_actor_attribution', 'attacker baseline not run by the prober', ev)
   if (normStr(victimMint.ownerPersona) !== normStr(anchor.actorPersona))
     return no('victim_anchor_persona_mismatch', 'ownerPersona mismatch', ev)
-  // DJ6-S3: the one tenant boundary relation over the anchor / probe actors. A same-tenant claim stands as an equal
-  // non-elevated peer (claimed, seeded), or as DET-M2 holder custody only through its own server witness (`heldAbove`).
-  if (peer) {
-    const relation = assessTenantBoundaryRelation(boundaryPartyOf(anchor), boundaryPartyOf(probe), {
-      sameTenantPeer: input.peerIsolation === true && seedMint ? 'claimed' : 'not_claimed',
-    })
-    if (relation.kind !== 'same_tenant_peer' && !heldAbove(input, seedMint))
-      return no(relation.kind === 'rejected' ? relation.code : 'same_tenant_not_cross_tenant', 'peer tier', ev)
-  }
+  // DJ6-S3: a same-tenant claim is an equal peer (the one relation) or DET-M2 holder custody (`heldAbove`).
+  const peerReject =
+    peer && peerClaimReject(anchor, probe, input.peerIsolation === true && !!seedMint)
+  if (peerReject && !heldAbove(input, seedMint)) return no(peerReject, 'peer tier', ev)
   if (
     victimMint.mintedInExchangeId !== anchor.exchangeId &&
     (mode === 'read' || victimMint.mintedInExchangeId === probe.exchangeId)

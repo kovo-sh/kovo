@@ -188,7 +188,8 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     { sameTenantPeer: 'not_claimed' },
   )
   if (relation.kind === 'rejected') return fail(relation.code, relation.detail, ev)
-  if (relation.kind !== 'cross_tenant') return fail('same_tenant_not_cross_tenant', 'same tenant', ev)
+  if (relation.kind !== 'cross_tenant')
+    return fail('same_tenant_not_cross_tenant', 'same tenant', ev)
   if (isAnonExchange(anchor) || normStr(anchor.actorTenant) !== victimT)
     return fail('victim_anchor_tenant_mismatch', 'anchor tenant mismatch', ev)
   if (normStr(anchor.actorPersona) !== normStr(mint.ownerPersona))

@@ -212,7 +212,10 @@ export interface AdmittedSecondaryFkFacts {
   readonly victimTenant: string
   readonly attackerTenant: string
   /** DJ6-S3: the owner / prober boundary (`cross_tenant`, or a claimed `same_tenant_peer`). */
-  readonly relation: Extract<AdmittedBoundaryRelation, { kind: 'cross_tenant' | 'same_tenant_peer' }>
+  readonly relation: Extract<
+    AdmittedBoundaryRelation,
+    { kind: 'cross_tenant' | 'same_tenant_peer' }
+  >
   readonly mutationCanary: string
   readonly ev: Partial<TenancyCanaryEvidence>
   readonly anchor: TenancyCanaryExchange

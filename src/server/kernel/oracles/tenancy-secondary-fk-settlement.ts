@@ -32,12 +32,12 @@ import {
   isStaleGenerationEvidence,
   mutationMayHaveCommitted,
 } from '../support/tenancy-window-soundness.ts'
-import { foldTranscriptEntryOutcome } from '../support/typed-outcome.ts'
+import { foldStatus, foldTranscriptEntryOutcome } from '../support/typed-outcome.ts'
 import { isAnonExchange } from '../support/tenant-identity.ts'
 import { findOwnerSentCapability } from '../support/owner-sent-capability.ts'
 import { citationOf } from '../support/kernel-citations.ts'
 import { hostMinted } from '../support/tenancy-host-minted.ts'
-import { isDeniedOrNotFoundFact } from '../support/tenancy-visibility-helpers.ts'
+import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import { boundarySideOf, onOwnerSide } from '../support/tenant-boundary-relation.ts'
 import type { TenancyCanaryVerdict } from './tenancy-canary-primitives.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
@@ -366,9 +366,7 @@ export function settleSecondaryFkControls(
   const priorG = buildOracleFactGraph(input.priorRunGrants ?? []).exchangesById
   const owned = findOwnerSentCapability(
     [
-      ...pending
-        .filter(ownerSide)
-        .map(x => [x, graph.exchangesById.get(oracleFactId(x))] as const),
+      ...pending.filter(ownerSide).map(x => [x, graph.exchangesById.get(oracleFactId(x))] as const),
       ...(input.priorRunGrants ?? [])
         .filter(ownerSide)
         .map(x => [x, priorG.get(oracleFactId(x))] as const),
@@ -410,8 +408,8 @@ export function settleSecondaryFkControls(
         boundarySideOf(relation, ex) === 'prober' &&
         !isStaleGenerationEvidence(ex) &&
         f.isReadOperation &&
-        (f.status === 403 || f.status === 404) &&
-        isDeniedOrNotFoundFact(f) &&
+        isRefusedExchange(f) &&
+        ['forbidden', 'not_found'].includes(foldStatus(f.status).kind) &&
         f.origin === probeFact.origin &&
         targetsExactObject(ex, victimFkId, f, true) &&
         order.before(anchorFact, f) &&
@@ -419,7 +417,11 @@ export function settleSecondaryFkControls(
       )
     })
     if (!refused)
-      return fail('missing_direct_read_denied_control', 'prober direct FK-object read refused', evPub)
+      return fail(
+        'missing_direct_read_denied_control',
+        'prober direct FK-object read refused',
+        evPub,
+      )
   }
   return {
     confirmed: true,

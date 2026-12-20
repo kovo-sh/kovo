@@ -12,7 +12,7 @@
  * The relation is a classification of host-attested actor facts only; it never credits a claim by itself.
  */
 import { rankRole } from '../../core/auth/declared-role-rank.ts'
-import { isNamedTenant, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
+import { isAnonExchange, isNamedTenant, normStr } from './tenant-identity.ts'
 
 /** One side of the boundary, read off host-attested actor facts (`actorPersona` / `actorTenant` / `actorRole`). */
 export interface BoundaryParty {
@@ -57,7 +57,11 @@ export interface SiblingArm {
 export type PeerIsolationWitness =
   | { readonly kind: 'collection_absence'; readonly baseline: string }
   | { readonly kind: 'monotone_same_object'; readonly denial: string }
-  | { readonly kind: 'sibling_canary_absence'; readonly older: SiblingArm; readonly newer: SiblingArm }
+  | {
+      readonly kind: 'sibling_canary_absence'
+      readonly older: SiblingArm
+      readonly newer: SiblingArm
+    }
   | { readonly kind: 'direct_read_refused'; readonly control: string }
 export type PeerWitnessVerdict =
   | { readonly kind: 'witnessed'; readonly witness: PeerIsolationWitness }
@@ -89,7 +93,9 @@ export const holderOutranks = (
   holder: string | null | undefined,
   prober: string | null | undefined,
 ): boolean =>
-  normStr(holder) !== '' && peerTierOf(holder, holder) === null && peerTierOf(prober, prober) !== null
+  normStr(holder) !== '' &&
+  peerTierOf(holder, holder) === null &&
+  peerTierOf(prober, prober) !== null
 
 /** The boundary party of an oracle-shaped actor (anonymous when persona / tenant / role is public). */
 export function boundaryPartyOf(ex: {
@@ -100,11 +106,11 @@ export function boundaryPartyOf(ex: {
   const persona = normStr(ex.actorPersona),
     tenant = normStr(ex.actorTenant)
   return {
-    anonymous:
-      !persona ||
-      PUBLIC_TENANTS.has(persona) ||
-      !isNamedTenant(tenant) ||
-      normStr(ex.actorRole) === 'anon',
+    anonymous: isAnonExchange({
+      actorPersona: ex.actorPersona ?? null,
+      actorTenant: ex.actorTenant ?? null,
+      actorRole: ex.actorRole ?? null,
+    }),
     tenant,
     persona,
     role: typeof ex.actorRole === 'string' ? ex.actorRole : null,
@@ -121,7 +127,12 @@ export function assessTenantBoundaryRelation(
   prober: BoundaryParty,
   claim: { readonly sameTenantPeer: 'claimed' | 'not_claimed' },
 ): TenantBoundaryRelation {
-  if (owner.anonymous || prober.anonymous || !isNamedTenant(owner.tenant) || !isNamedTenant(prober.tenant))
+  if (
+    owner.anonymous ||
+    prober.anonymous ||
+    !isNamedTenant(owner.tenant) ||
+    !isNamedTenant(prober.tenant)
+  )
     return {
       kind: 'rejected',
       code: 'invalid_tenant_attribution',
@@ -143,6 +154,22 @@ export function assessTenantBoundaryRelation(
     code: 'peer_tier_asymmetric',
     detail: 'same-tenant pair is not an equal non-elevated peer tier',
   }
+}
+
+/**
+ * The reject code of a same-tenant owner / prober pair that is no equal peer (`null` for a `same_tenant_peer`): an
+ * unclaimed pair, an asymmetric rank pair, or holder custody (credited only by its own server witness, never here).
+ */
+export function peerClaimReject(
+  owner: Parameters<typeof boundaryPartyOf>[0],
+  prober: Parameters<typeof boundaryPartyOf>[0],
+  claimed: boolean,
+): TenantBoundaryRejectCode | null {
+  const rel = assessTenantBoundaryRelation(boundaryPartyOf(owner), boundaryPartyOf(prober), {
+    sameTenantPeer: claimed ? 'claimed' : 'not_claimed',
+  })
+  if (rel.kind === 'same_tenant_peer') return null
+  return rel.kind === 'rejected' ? rel.code : 'same_tenant_not_cross_tenant'
 }
 
 /**

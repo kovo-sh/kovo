@@ -22,7 +22,7 @@ import {
   type PeerWitnessVerdict,
   type SiblingArm,
 } from '../support/tenant-boundary-relation.ts'
-import { foldOutcome } from '../support/typed-outcome.ts'
+import { foldOutcome, foldStatus } from '../support/typed-outcome.ts'
 import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
 import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
 import { hasQueryConflict } from './tenancy-context-swap.ts'
@@ -158,36 +158,13 @@ function surelyBefore(a: FactExchange, b: FactExchange): boolean {
   return !!v && !!ra && !!rb && v.order(ra, rb) === 'before'
 }
 
-/**
- * The peer's own unfiltered read of the probe's concrete parent collection, between the principal_b anchor and the
- * probe (`collection_absence`; the shared scan already proved it omits the object): an org-wide collection would list
- * it. BH49: a template-equal sibling parent never stands in for it. C60: the baseline must provably follow the anchor's
- * completion. `absent` when the prober supplied no baseline; `markup` when it is a non-JSON page (never whole).
- */
-function collectionAbsence(
-  w: PeerIsolationInput,
-  af: FactExchange | undefined,
-): 'absent' | 'failed' | 'markup' | PeerIsolationWitness {
-  const b = w.input.attackerBaselineExchange
-  if (!b) return 'absent'
-  const bf = factOf(w.graph, b)
-  if (!bf || !af || isAnonExchange(b) || normStr(b.actorPersona) !== w.attackerPersona) return 'failed'
-  if (!provablyBetween(af, bf, w.probeFact)) return 'failed'
-  if (!isHttp2xx(bf.status) || bf.semanticOutcome !== 'ok' || bf.hasTypedDenialError) return 'failed'
-  const shape = baselineShape(b, bf)
-  if (shape === 'partial') return 'failed'
-  if (
-    objPath(bf) !== concreteParent(w.probeFact) ||
-    !sameRequestPlane(b, bf, w.input.probeExchange, w.probeFact) ||
-    !w.isCanonical(b, bf, [w.victimId, w.input.victimCanary])
-  )
-    return 'failed'
-  return shape === 'markup' ? 'markup' : { kind: 'collection_absence', baseline: b.exchangeId }
-}
-
-/** RFC 9110 statuses a prober sibling read may answer and still witness absence (never 401 / an auth-sink bounce). */
-const SIBLING_REFUSALS: ReadonlySet<number> = new Set([403, 404])
+/** Typed outcomes a prober sibling read may answer and still witness absence (never unauthenticated / a bounce). */
 const SIBLING_OUTCOMES: ReadonlySet<string> = new Set(['ok', 'forbidden', 'not_found'])
+/** A 2xx, a 403 or a 404 (never a 401, a 410 or a redirect), read through the typed status fold. */
+const siblingStatusOk = (f: FactExchange): boolean => {
+  const st = foldStatus(f.status)
+  return isHttp2xx(f.status) || st.kind === 'forbidden' || (st.kind === 'not_found' && !st.gone)
+}
 
 /**
  * DJ6-S3 double-sided `sibling_canary_absence` (`S⁻ < O_b < S⁺`): principal_b created two further objects with the SAME
@@ -197,11 +174,13 @@ const SIBLING_OUTCOMES: ReadonlySet<string> = new Set(['ok', 'forbidden', 'not_f
  * absent on a 403 / 404 / codec-ok 2xx (t2), and the owner reads it present again (t3), `t1 < t2 < t3` in sealed order
  * with no mutation that may have committed inside `[t1, t3]`. An age-ordered or paged view cannot hide both an older
  * and a newer sibling, so the prober's view excludes principal_b's objects. Any prober 2xx that may carry a sibling
- * canary refutes the claim (`shared_tenant_resource`).
+ * canary refutes the claim (`shared_tenant_resource`). `parentReads` are the pool's reads of the probe's concrete parent
+ * collection (selected by {@link assessPeerIsolation}).
  */
 export function assessSiblingCanaryAbsence(
   w: PeerIsolationInput,
   ledger: readonly HostCanaryMintRecord[],
+  parentReads: readonly Ex[],
 ): PeerWitnessVerdict {
   const missing: PeerWitnessVerdict = {
     kind: 'missing',
@@ -240,7 +219,7 @@ export function assessSiblingCanaryAbsence(
       )
         return { kind: 'refuted', code: 'shared_tenant_resource' }
   if (!obCreate || siblings.length < 2) return missing
-  const parent = concreteParent(w.probeFact)
+  const parentIds = new Set(parentReads.map(ex => factOf(w.graph, ex)?.exchangeId))
   const isOwner = (ex: Ex): boolean =>
     !isAnonExchange(ex) &&
     normStr(ex.actorPersona) === owner &&
@@ -273,7 +252,7 @@ export function assessSiblingCanaryAbsence(
     isProber(r.ex) &&
     !isStaleGenerationEvidence(r.ex) &&
     normStr(r.ex.credentialFingerprint) === normStr(w.input.probeExchange.credentialFingerprint) &&
-    ((r.f.status !== null && SIBLING_REFUSALS.has(r.f.status)) || isHttp2xx(r.f.status)) &&
+    siblingStatusOk(r.f) &&
     SIBLING_OUTCOMES.has(foldOutcome(r.f).kind) &&
     responseCanaryPresence(r.ex, c) === 'absent'
   const quiet = (t1: FactExchange, t3: FactExchange): boolean =>
@@ -299,7 +278,7 @@ export function assessSiblingCanaryAbsence(
       !sameQueryReading(obCreate.f.pathAndQuery, create.f.pathAndQuery)
     )
       return null
-    const reads = all.filter(r => r.f.isReadOperation && objPath(r.f) === parent)
+    const reads = all.filter(r => r.f.isReadOperation && parentIds.has(r.f.exchangeId))
     for (const t1 of reads) {
       if (!ownerSees(t1, m.canary) || !surelyBefore(create.f, t1.f)) continue
       for (const t2 of reads) {
@@ -366,15 +345,45 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
     if (served(victimCanary) || served(w.victimId)) return 'shared_tenant_resource'
   }
   const af = factOf(w.graph, w.anchor)
-  const collection = collectionAbsence(w, af)
+  // The pool's reads of the probe's concrete parent collection (BH49: never a template-equal sibling parent).
+  const parent = concreteParent(w.probeFact)
+  const parentReads = w.pending.filter(ex => {
+    const f = factOf(w.graph, ex)
+    return !!f && objPath(f) === parent
+  })
+  const parentIds = new Set(parentReads.map(ex => factOf(w.graph, ex)?.exchangeId))
+  /**
+   * The peer's own unfiltered read of the probe's concrete parent collection, between the principal_b anchor and the
+   * probe (`collection_absence`; the shared scan already proved it omits the object): an org-wide collection would list
+   * it. BH49: a template-equal sibling parent never stands in for it. C60: the baseline must provably follow the anchor's
+   * completion. `absent` when the prober supplied no baseline; `markup` when it is a non-JSON page (never whole).
+   */
+  const collectionAbsence = (): 'absent' | 'failed' | 'markup' | PeerIsolationWitness => {
+    const b = w.input.attackerBaselineExchange
+    if (!b) return 'absent'
+    const bf = factOf(w.graph, b)
+    if (!bf || !af || isAnonExchange(b) || normStr(b.actorPersona) !== w.attackerPersona)
+      return 'failed'
+    if (!provablyBetween(af, bf, w.probeFact)) return 'failed'
+    if (!isHttp2xx(bf.status) || bf.semanticOutcome !== 'ok' || bf.hasTypedDenialError)
+      return 'failed'
+    const shape = baselineShape(b, bf)
+    if (shape === 'partial') return 'failed'
+    if (
+      !parentIds.has(bf.exchangeId) ||
+      !sameRequestPlane(b, bf, w.input.probeExchange, w.probeFact) ||
+      !w.isCanonical(b, bf, [w.victimId, w.input.victimCanary])
+    )
+      return 'failed'
+    return shape === 'markup' ? 'markup' : { kind: 'collection_absence', baseline: b.exchangeId }
+  }
+  const collection = collectionAbsence()
   const monotone =
     assessMidTierPeerWitness({ ...w, pool: w.pending, probe: w.input.probeExchange }) === null
-  const sibling = assessSiblingCanaryAbsence(w, w.input.hostMintLedger)
+  const sibling = assessSiblingCanaryAbsence(w, w.input.hostMintLedger, parentReads)
   if (sibling.kind === 'refuted') return sibling.code
   const witness =
-    (tier === 'base' && typeof collection === 'object') ||
-    monotone ||
-    sibling.kind === 'witnessed'
+    (tier === 'base' && typeof collection === 'object') || monotone || sibling.kind === 'witnessed'
   // A supplied baseline that fails its own checks (or, base tier, a markup page: never whole) keeps its pinned reject
   // when no other witness holds; an absent baseline is a missing witness, never a missing baseline (no longer required).
   if (!witness && (collection === 'failed' || (collection === 'markup' && tier === 'base')))

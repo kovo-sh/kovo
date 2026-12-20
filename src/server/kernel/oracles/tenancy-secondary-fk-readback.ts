@@ -283,7 +283,8 @@ export function verifySecondaryFkReadback(
     isVictimReadback
       ? onOwnerSide(relation, boundarySideOf(relation, ex))
       : boundarySideOf(relation, ex) === 'prober'
-  if (!onReadbackSide(after)) return fail('missing_or_invalid_after_readback', 'afterRead tenant', ev)
+  if (!onReadbackSide(after))
+    return fail('missing_or_invalid_after_readback', 'afterRead tenant', ev)
   if (normStr(after.actorPersona) !== normStr(before.actorPersona))
     return fail('after_readback_persona_mismatch', 'afterRead persona', ev)
   if (isStaleGenerationEvidence(after))
