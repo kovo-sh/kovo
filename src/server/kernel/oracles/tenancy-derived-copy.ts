@@ -41,7 +41,9 @@ import {
   buildOracleFactGraph,
   isShareOrGrantFact,
   sameConcreteObject,
+  servedCustodyMayHold,
 } from './tenancy-visibility.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import {
   isDeniedOrNotFoundFact,
@@ -79,6 +81,25 @@ const namesRecord = (node: unknown, id: string): boolean =>
 /** {@link namesRecord} as a veto's body naming (`bodyNamesId`'s decoded-JSON reader). */
 const recordNaming = (node: unknown, id: string): BodyNaming =>
   namesRecord(node, id) ? 'names' : 'absent'
+/**
+ * R3-05 P0 bc21b7e9cb9f (veto polarity): a decoded body may name `id` as a scalar leaf, as a whole token of a string leaf
+ * (an href or link, a markup attribute or cell, a comma / space joined id list: `/ ? # & = " ' < > , ;` or whitespace
+ * delimited) or as an object key (an id-keyed map); a walk past the budget is `unknown`.
+ */
+const mayNameIdToken = (root: unknown, id: string): BodyNaming => {
+  const tok = (t: string): boolean => t === id || t.split(/[/?#&="'<>,;\s]/).includes(id)
+  let hit = false
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(
+      v => {
+        if (typeof v !== 'boolean' && tok(String(v))) hit = true
+      },
+      { onEntry: k => (tok(k) ? ((hit = true), 'halt') : 'descend') },
+    ),
+  )
+  return walk.kind !== 'complete' ? 'unknown' : hit ? 'names' : 'absent'
+}
 const lastSeg = (p: string): string =>
   (p.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean).pop() ?? ''
 /**
@@ -337,6 +358,9 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // the seed (any 2xx, any route, round or run-wide), or the prober served it on any hop but the derivation, the
   // afterRead or a read addressing exactly O_a (a team gallery read before OR after the clone: 85de7739764d), proves
   // O_b readable inside the tenant (veto polarity: a body the view cannot show whole may carry it).
+  // R3-05 P0 bc21b7e9cb9f: object-id granularity, as the peer-isolation shared-resource scan: such a hop serving O_b's
+  // id (a canary-free team listing, the prober's own baseline included) proves O_b shown in-tenant as well. A hop
+  // addressing O_b that is an attested refusal echoes the id it was asked for and serves nothing.
   const copyRead = (x: TenancyCanaryExchange, f: FactExchange | undefined): boolean =>
     !!f &&
     (f === pf ||
@@ -344,14 +368,29 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       (f.isReadOperation &&
         targetsExactObject(x, copyId, f, true) &&
         !targetsExactObject(x, victimId, f)))
-  const peerServed = (x: TenancyCanaryExchange): boolean => {
-    if (relation.kind !== 'same_tenant_peer') return false
-    const side = boundarySideOf(relation, x)
-    if (side !== 'owner_tenant_other' && side !== 'prober') return false
-    if (!isHttp2xx(x.status) || !rawResponseContainsCanary(x, canary)) return false
-    return side === 'owner_tenant_other' || !copyRead(x, graph.exchangesById.get(oracleFactId(x)))
-  }
-  const served = [...pending, ...(input.priorRunGrants ?? [])].find(peerServed)
+  const priorGraph = buildOracleFactGraph(input.priorRunGrants ?? [])
+  const priorCv = sealFactCustodyView(priorGraph.exchanges)
+  const servesVictimId = (x: TenancyCanaryExchange, f: FactExchange | undefined, v: typeof cv) =>
+    !f ||
+    v === null ||
+    servedCustodyMayHold(x, victimId) === true ||
+    bodyNamesId(v, f, victimId, mayNameIdToken) !== 'absent'
+  const peerServed =
+    (g: typeof graph, v: typeof cv) =>
+    (x: TenancyCanaryExchange): boolean => {
+      if (relation.kind !== 'same_tenant_peer') return false
+      const side = boundarySideOf(relation, x)
+      if (side !== 'owner_tenant_other' && side !== 'prober') return false
+      if (!isHttp2xx(x.status)) return false
+      const f = g.exchangesById.get(oracleFactId(x))
+      if (side === 'prober' && copyRead(x, f)) return false
+      if (rawResponseContainsCanary(x, canary)) return true
+      if (f && targetsExactObject(x, victimId, f) && isAttestedRefusal(f)) return false
+      return servesVictimId(x, f, v)
+    }
+  const served =
+    pending.find(peerServed(graph, cv)) ??
+    (input.priorRunGrants ?? []).find(peerServed(priorGraph, priorCv))
   if (served)
     return rej(
       'victim_anchor_public_or_shared',
@@ -544,7 +583,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // derivation: veto (0 FP). Exempt: the bound ids, the derivation sources and principal_b route (path) values. An unsealed
   // principal_b request may have sent any value (fail closed). R3-05 P0 04b780a33b66: client framing headers
   // (`OwnerSentValue`) are never a capability plane.
-  const priorG = buildOracleFactGraph(input.priorRunGrants ?? []).exchangesById
+  const priorG = priorGraph.exchangesById
   const ownerHops = [
     ...pending.filter(victimSide).map(x => [x, fact(x)] as const),
     ...(input.priorRunGrants ?? [])
