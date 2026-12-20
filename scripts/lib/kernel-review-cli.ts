@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 
-const usage = (scanCommits: number) => `Kovo Independent Kernel Review Lane Gate (R3-05)
+const usage = `Kovo Independent Kernel Review Lane Gate (R3-05)
 
 Usage:
   node scripts/check-kernel-review.ts [options]
@@ -16,7 +16,7 @@ Options:
 Post-merge review backlog (Post-review: pending <review-id>; Expedited-kernel-fix: registers expedited-<sha12>):
   --fail-on-pending        Exit 1 while any kernel post-review is unclosed (flip / release backstop)
   --list-pending           List open/closed kernel post-reviews (exit 0 unless the scan itself fails);
-                           scans the larger of the last ${scanCommits} commits / since latest semver tag
+                           scans HEAD's full history (no commit-count window)
   --range-only             With --base <ref>: scan only <ref>..HEAD (kovo-dispatch --kernel-review own-branch gate)
 `
 
@@ -46,7 +46,6 @@ function usageError(message: string): ReviewCliArgs {
 export function parseKernelReviewCli(
   argv: readonly string[],
   repoRoot: string,
-  scanCommits: number,
 ): ReviewCliArgs {
   let rootDir = repoRoot
   let baseRef = 'HEAD~1'
@@ -60,7 +59,7 @@ export function parseKernelReviewCli(
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
     if (arg === '--help' || arg === '-h') {
-      process.stdout.write(usage(scanCommits))
+      process.stdout.write(usage)
       return { kind: 'exit', code: 0 }
     }
     if (arg === '--json') {

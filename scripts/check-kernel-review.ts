@@ -44,8 +44,8 @@
  *     `postReviewPending: [<review-id>]`; async independent kernel-review hardening must later land a commit carrying BOTH
  *     `Closes-post-review: <review-id>` AND a concrete `Reviewed-by: <model-id> <case-id>` whose case
  *     is a rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) at HEAD.
- *   - `--fail-on-pending` / `--list-pending` scan history (default: the larger of the last 500 commits and
- *     everything since the latest reachable semver tag) for unclosed post-reviews.
+ *   - `--fail-on-pending` / `--list-pending` scan HEAD's full history (no commit-count window, so an open
+ *     marker never ages out) for unclosed post-reviews.
  *     `--fail-on-pending` exits 1 while ANY is open; it hard-gates `release-kovo` cuts. A closing commit that
  *     is a strict ancestor of the pending commit never counts (no pre-dated / reused-ID closures).
  *     `--base <ref> --range-only` narrows the scan to `<ref>..HEAD` (obligations opened AND closed in the branch) for the kovo-dispatch own-branch gate.
@@ -706,12 +706,9 @@ function deltaChainViolations(
   }).map(p => `Delta re-review chain: ${p}.`)
 }
 
-/** Default history window: the larger of this many commits and everything since the latest semver tag. */
-export const DEFAULT_POST_REVIEW_SCAN_COMMITS = 500
-
-/** `--fail-on-pending` / `--list-pending` backlog scan over the default window (`lib/kernel-post-review-scan.ts`). */
-export function scanPostReviews(opts: Omit<ScanPostReviewsOptions, 'maxCommits'> = {}): PostReviewScanResult {
-  return scanPostReviewWindow({ ...opts, maxCommits: DEFAULT_POST_REVIEW_SCAN_COMMITS })
+/** `--fail-on-pending` / `--list-pending` backlog scan over HEAD's full history (`lib/kernel-post-review-scan.ts`). */
+export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewScanResult {
+  return scanPostReviewWindow(opts)
 }
 
 export function formatKernelReviewReport(result: KernelReviewEvalResult): string {
@@ -773,7 +770,7 @@ export const CHECK_KERNEL_REVIEW_EXITS = gateExits({
 })
 
 export function main(argv: string[] = process.argv.slice(2)): number {
-  const args = parseKernelReviewCli(argv, REPO_ROOT, DEFAULT_POST_REVIEW_SCAN_COMMITS)
+  const args = parseKernelReviewCli(argv, REPO_ROOT)
   if (args.kind === 'exit') return args.code
   const { rootDir, json } = args
   if (args.kind === 'pending') {

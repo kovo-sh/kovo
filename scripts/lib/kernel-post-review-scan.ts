@@ -325,13 +325,15 @@ export interface PostReviewScanResult {
 
 export interface ScanPostReviewsOptions {
   rootDir?: string
-  /** History window: the larger of this many commits and everything since the latest semver tag. */
-  maxCommits: number
-  /** Scan `<since>..HEAD` instead of the default window. */
+  /** Scan `<since>..HEAD` instead of HEAD's full history. */
   since?: string | null
   nowMs?: number
 }
 
+/**
+ * Default window: HEAD's FULL history. No commit-count cap: an open `Post-review: pending` marker must never fall
+ * out of the scan because many commits landed after it (fail closed; one full `git log` is milliseconds).
+ */
 function resolvePostReviewWindow(
   rootDir: string,
   opts: ScanPostReviewsOptions,
@@ -349,32 +351,7 @@ function resolvePostReviewWindow(
       }
     return { args: [`${opts.since}..HEAD`], label: `${opts.since}..HEAD` }
   }
-  const { maxCommits } = opts
-  const tag = gateGitProbe(rootDir, [
-    'describe',
-    '--tags',
-    '--abbrev=0',
-    '--match',
-    'v[0-9]*',
-    'HEAD',
-  ])
-  const tagName = tag.ok ? tag.stdout.trim() : ''
-  let covers = ''
-  if (tagName) {
-    const count = gateGitProbe(rootDir, ['rev-list', '--count', `${tagName}..HEAD`])
-    const sinceTag = count.ok ? Number(count.stdout.trim()) : Number.NaN
-    if (Number.isFinite(sinceTag) && sinceTag > maxCommits) {
-      return {
-        args: [`${tagName}..HEAD`],
-        label: `${tagName}..HEAD (${sinceTag} commits since latest semver tag)`,
-      }
-    }
-    if (Number.isFinite(sinceTag)) covers = ` (covers ${tagName}..HEAD)`
-  }
-  return {
-    args: ['-n', String(maxCommits), 'HEAD'],
-    label: `last ${maxCommits} commits of HEAD${covers}`,
-  }
+  return { args: ['HEAD'], label: 'full history of HEAD' }
 }
 
 /** Scans the history window for post-review obligations and reports which remain open (see the module header). */
