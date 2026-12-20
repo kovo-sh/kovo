@@ -14,13 +14,14 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
-/** Source tokens through which a check can observe the base ref. */
-const BASE_TOKENS = [
+/** The environment keys through which the gate hands a check its base ref. */
+export const BASE_REF_ENV_KEYS = [
   'KOVO_GATE_BASE_REF',
   'KOVO_CONTRACT_BASE',
   'KOVO_MERGE_STREAM_BASE',
-  'merge-base',
 ] as const
+/** Source tokens through which a check can observe the base ref. */
+const BASE_TOKENS = [...BASE_REF_ENV_KEYS, 'merge-base'] as const
 /** Static and dynamic relative module specifiers (`from './x.mts'`, `import('../y.ts')`). */
 const RELATIVE_SPECIFIER_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g
 

@@ -243,7 +243,10 @@ function fenceReset(
         refused(
           `${recordRatchetGrowth(c.env, rec, say)} (shrink-only subset check failed: ${detail})`,
         ),
-      inconclusive: (fault, detail) => ({ kind: 'infra_fault', reason: `${fault}: ${detail}` }),
+      inconclusive: (fault, detail) => ({
+        kind: 'infra_fault',
+        reason: `${fault}: ${detail}: ${check.detail}`,
+      }),
     },
   )
 }
@@ -337,9 +340,17 @@ function generatorTreePaths(row: RegistryRow, env: Env): readonly string[] {
   return res.regen.argv.slice(1).filter(a => !a.startsWith('-') && !isAbsolute(a))
 }
 
+/** Every line of a reason kept on the one ledger line (a tool's stderr tail follows its exit). */
+const oneLine = (text: string) =>
+  text
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean)
+    .join(' | ')
+
 /** The one-line generated-reset failure (merge-train dispatch-rejection ledger + perf digest). */
 export const formatGeneratedResetFailedLine = (path: string, reason: string): string =>
-  `${GENERATED_RESET_FAILED_TAG} path=${path} reason=${reason.split('\n')[0]}`
+  `${GENERATED_RESET_FAILED_TAG} path=${path} reason=${oneLine(reason)}`
 
 /** Fail closed: the composed tip stays as is; the reason is printed and ledgered for `merge-queue-daemon --status`. */
 function failed(c: Ctx, path: string, reason: string): GeneratedTip {
@@ -374,7 +385,7 @@ function normalizeIn(c: Ctx, wt: string, rows: readonly RegistryRow[]): Generate
     if (out.kind === 'infra_fault') return failed(c, r.path, out.reason)
     if (out.kind === 'growth_refused') {
       refusedRows.push(r.path)
-      say(`GENERATED_RESET_RATCHET_REFUSED path=${r.path} reason=${out.reason.split('\n')[0]}`)
+      say(`GENERATED_RESET_RATCHET_REFUSED path=${r.path} reason=${oneLine(out.reason)}`)
     }
   }
   const paths = rows.map(r => r.path)
