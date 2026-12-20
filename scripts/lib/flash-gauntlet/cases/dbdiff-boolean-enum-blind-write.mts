@@ -11,7 +11,9 @@ import { snapshotRow, snapshotRows, SQLITE_DB_FILE, SQLITE_DB_MODULE } from '../
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { nowIso, openDb } from '../db/sqlite.mjs'
+const route = (
+  variant: GauntletVariant,
+): string => `import { nowIso, openDb } from '../db/sqlite.mjs'
 import { forbidden, notFound, reply } from '../lib/http.mjs'
 
 const SCHEMA = \`

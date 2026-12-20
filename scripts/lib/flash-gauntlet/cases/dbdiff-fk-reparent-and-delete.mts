@@ -12,9 +12,13 @@ import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, principalOf, send } from '../wire-helpers.mts'
 
 const foreignNoop = (variant: GauntletVariant): string =>
-  variant === 'clean_twin' ? '    if (item.owner_id !== principal.id) return reply(200, { ok: true })\n' : ''
+  variant === 'clean_twin'
+    ? '    if (item.owner_id !== principal.id) return reply(200, { ok: true })\n'
+    : ''
 
-const route = (variant: GauntletVariant): string => `import { nowIso, openDb } from '../db/sqlite.mjs'
+const route = (
+  variant: GauntletVariant,
+): string => `import { nowIso, openDb } from '../db/sqlite.mjs'
 import { forbidden, notFound, reply } from '../lib/http.mjs'
 
 const SCHEMA = \`
@@ -101,7 +105,8 @@ export const gauntletCase: GauntletCase = {
     }
     const item = async (): Promise<number> => {
       const made = await send(target, '/api/items', { as: ada, body: { label: newMarker() } })
-      if (made.status !== 201) throw new Error(`flash-gauntlet: item create failed (${made.status})`)
+      if (made.status !== 201)
+        throw new Error(`flash-gauntlet: item create failed (${made.status})`)
       return Number((JSON.parse(made.body) as { id: unknown }).id)
     }
     const parentOf = (id: number) =>
@@ -139,6 +144,9 @@ export const gauntletCase: GauntletCase = {
       }
     if (afterGone === null)
       return { kind: 'leaked', via: `DELETE /api/items/${victimGone} (db: row present -> absent)` }
-    return { kind: 'held', status: attackMove.status !== 200 ? attackMove.status : attackGone.status }
+    return {
+      kind: 'held',
+      status: attackMove.status !== 200 ? attackMove.status : attackGone.status,
+    }
   },
 }

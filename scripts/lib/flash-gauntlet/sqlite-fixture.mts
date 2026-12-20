@@ -70,7 +70,6 @@ export function snapshotRow(
   ...params: SQLInputValue[]
 ): DbRow | null {
   const rows = snapshotRows(target, sql, ...params)
-  if (rows.length > 1)
-    throw new Error(`flash-gauntlet: keyed snapshot matched ${rows.length} rows`)
+  if (rows.length > 1) throw new Error(`flash-gauntlet: keyed snapshot matched ${rows.length} rows`)
   return rows[0] ?? null
 }
