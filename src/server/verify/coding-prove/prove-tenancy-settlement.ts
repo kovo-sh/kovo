@@ -389,9 +389,15 @@ async function settleSecondaryFk(
             credentialCustodyOf: ex => roundHopCredentialCustody(core.evidence, ex),
           })
   if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
-  // Canary-blank post-probe anon replay, then the small-int FK unissued-id control (kernel leg c).
-  const { probe, fkControl } = plan
-  await armPlannedNegControls(core, state, { family: 'secondary_fk', probe, fkControl })
+  // Canary-blank post-probe anon replay, the small-int FK unissued-id control (kernel leg c), then the
+  // `own_fk_differential` attach witness (pmr-ffcab819c9df), all after `afterRead`.
+  const { probe, fkControl, ownFkControl } = plan
+  await armPlannedNegControls(core, state, {
+    family: 'secondary_fk',
+    probe,
+    fkControl,
+    ownFkControl,
+  })
   const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy')
   const planned = plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce)
   // The plan's bound victim seed / readback hops (their kernel exchanges, resolved back to the round's records).

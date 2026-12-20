@@ -67,6 +67,74 @@ export interface TenancyPin {
   victimDraw?: HostCanaryFormat
   /** CFVC sign-off R2: the `attacker_mutation` mint record's host draw (`draw: { kind: 'formatted_mint', format }`). */
   mutationDraw?: HostCanaryFormat
+  /** pmr-ffcab819c9df: the host's `own_fk_differential` attach witness (exchange ids + own canaries). */
+  ownFkWitness?: OwnFkWitnessPin
+}
+
+/** A corpus `own_fk_differential` witness: the two own-write exchange ids with their canaries, and the control read. */
+export interface OwnFkWitnessPin {
+  readonly ownFkId: string
+  readonly ownWrites: readonly [OwnFkWritePin, OwnFkWritePin]
+  readonly controlAfterRead: string
+}
+interface OwnFkWritePin {
+  readonly exchange: string
+  readonly canary: string
+}
+
+/** Minimal exchange shape the witness resolver reads (every kernel tenancy exchange satisfies it). */
+interface WitnessExchange {
+  readonly exchangeId: string
+  readonly actorPersona: string | null
+  readonly actorTenant: string | null
+}
+
+/**
+ * The kernel `secondaryFkAttachWitness` and its two own-canary mint records (owned by each own write's principal) a
+ * corpus `ownFkWitness` pin names; throws on an unknown exchange id.
+ */
+export function ownFkWitnessOf<E extends WitnessExchange>(
+  caseId: string,
+  w: OwnFkWitnessPin,
+  byId: ReadonlyMap<string, E>,
+): {
+  readonly witness: {
+    readonly kind: 'own_fk_differential'
+    readonly ownFkId: string
+    readonly ownWrites: readonly [
+      { readonly exchange: E; readonly canary: string },
+      { readonly exchange: E; readonly canary: string },
+    ]
+    readonly controlAfterRead: E
+  }
+  readonly mints: readonly {
+    readonly canary: string
+    readonly ownerPersona: string
+    readonly ownerTenant: string
+    readonly purpose: 'attacker_mutation'
+  }[]
+} {
+  const need = (id: string): E => {
+    const hit = byId.get(id)
+    if (hit === undefined) throw new Error(`${caseId}: ownFkWitness names unknown exchange ${id}`)
+    return hit
+  }
+  const arm = (a: OwnFkWritePin) => ({ exchange: need(a.exchange), canary: a.canary })
+  const [a1, a2] = [arm(w.ownWrites[0]), arm(w.ownWrites[1])]
+  return {
+    witness: {
+      kind: 'own_fk_differential',
+      ownFkId: w.ownFkId,
+      ownWrites: [a1, a2],
+      controlAfterRead: need(w.controlAfterRead),
+    },
+    mints: [a1, a2].map(a => ({
+      canary: a.canary,
+      ownerPersona: a.exchange.actorPersona ?? '',
+      ownerTenant: a.exchange.actorTenant ?? '',
+      purpose: 'attacker_mutation' as const,
+    })),
+  }
 }
 
 type FieldKind =
@@ -84,6 +152,7 @@ type FieldKind =
   | 'freshTenantAttestation'
   | 'plantedRow'
   | 'binaryRecord'
+  | 'ownFkWitness'
   | 'canaryFormat'
 
 /** Every `TenancyPin` key with its JSON value kind; the `Record<keyof …>` type keeps it exhaustive at compile time. */
@@ -118,6 +187,7 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   rawRequestBodies: 'stringRecord',
   plantedRow: 'plantedRow',
   responseBinary: 'binaryRecord',
+  ownFkWitness: 'ownFkWitness',
   victimDraw: 'canaryFormat',
   mutationDraw: 'canaryFormat',
 }
@@ -201,6 +271,22 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
           typeof x.bodyBase64 === 'string' &&
           typeof x.truncated === 'boolean',
       )
+    case 'ownFkWitness': {
+      const isArm = (a: unknown): boolean =>
+        isPlainObject(a) &&
+        Object.keys(a).length === 2 &&
+        typeof a.exchange === 'string' &&
+        typeof a.canary === 'string'
+      return (
+        isPlainObject(v) &&
+        Object.keys(v).length === 3 &&
+        typeof v.ownFkId === 'string' &&
+        typeof v.controlAfterRead === 'string' &&
+        Array.isArray(v.ownWrites) &&
+        v.ownWrites.length === 2 &&
+        v.ownWrites.every(isArm)
+      )
+    }
     case 'canaryFormat':
       return CANARY_FORMATS.some(f => f === v)
     default: {

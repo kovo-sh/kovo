@@ -16,6 +16,7 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { isValidBaselineObjectId } from '../src/server/kernel/oracles/tenancy-secondary-fk.ts'
+import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN = 'http://127.0.0.1:4410'
@@ -106,7 +107,7 @@ function childFkRefInput(victimFk: string, attackerFk: string): TenancyCanaryInp
       team_id: victimFk,
     },
   )
-  return {
+  return withOwnFkWitness({
     mode: 'secondary_fk_write',
     victimCanary: victimFk,
     mutationCanary: MUTATION,
@@ -135,7 +136,7 @@ function childFkRefInput(victimFk: string, attackerFk: string): TenancyCanaryInp
     controlExchanges: [],
     transcript: [anon],
     priorRunGrants: [],
-  }
+  })
 }
 
 describe('secondary FK baseline ids: high-entropy snowflake digits admitted, numeric collisions rejected', () => {

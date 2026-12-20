@@ -68,6 +68,8 @@ const anonReadProbe = exchange({
 
 type Sent = { readonly kind: string; readonly persona: string; readonly detail: string }
 
+const OWN_UNARMED = { kind: 'unarmed', reason: 'no_after_read' } as const
+
 /** Recording ports: each send resolves only after a macrotask, so an unawaited next arm would interleave. */
 function recordingPorts(): { readonly ports: NegControlPorts; readonly log: string[] } {
   const log: string[] = []
@@ -82,6 +84,8 @@ function recordingPorts(): { readonly ports: NegControlPorts; readonly log: stri
       slow({ kind: 'anon', persona: probe.actorPersona, detail: plan.placement })(),
     smallIntFk: (probe, premise) =>
       slow({ kind: 'int', persona: probe.actorPersona, detail: premise.kind })(),
+    ownFk: (probe, premise) =>
+      slow({ kind: 'own', persona: probe.actorPersona, detail: premise.kind })(),
     redirectTwin: (variant, canaryOrigin) =>
       slow({ kind: 'twin', persona: variant.actorPersona, detail: canaryOrigin })(),
   }
@@ -134,13 +138,20 @@ describe('planNegControls', () => {
     assert.deepEqual(arm.plan, { placement: 'after_probe', keepSecrets: ['h'] })
   })
 
-  test('secondary FK: canary-blank anonymous replay first, then the unissued-id control', () => {
+  test('secondary FK: canary-blank anonymous replay first, then the unissued-id control, then the own-FK witness', () => {
     const premise = smallIntFkControlPremiseOf('42', ['team_id'])
-    const arms = planNegControls({ family: 'secondary_fk', probe: exchange(), fkControl: premise })
+    const arms = planNegControls({
+      family: 'secondary_fk',
+      probe: exchange(),
+      fkControl: premise,
+      ownFkControl: OWN_UNARMED,
+    })
     assert.deepEqual(
       arms.map(a => a.kind),
-      ['anon_replay', 'small_int_fk_unissued'],
+      ['anon_replay', 'small_int_fk_unissued', 'own_fk_differential'],
     )
+    assert.ok(arms[2]?.kind === 'own_fk_differential')
+    assert.equal(arms[2].premise, OWN_UNARMED)
     assert.ok(arms[0]?.kind === 'anon_replay')
     assert.deepEqual(arms[0].plan, { placement: 'after_probe', keepSecrets: [] })
     assert.ok(arms[1]?.kind === 'small_int_fk_unissued')
@@ -198,6 +209,7 @@ describe('planNegControls', () => {
       family: 'secondary_fk',
       probe: exchange(),
       fkControl: smallIntFkControlPremiseOf('7', ['org_id']),
+      ownFkControl: OWN_UNARMED,
     } as const
     assert.deepEqual(planNegControls(req), planNegControls(req))
     for (const arm of planNegControls(req)) assert.ok(Object.isFrozen(arm))
@@ -211,6 +223,7 @@ describe('armNegControls', () => {
       family: 'secondary_fk',
       probe: exchange(),
       fkControl: smallIntFkControlPremiseOf('42', ['team_id']),
+      ownFkControl: OWN_UNARMED,
     })
     await armNegControls(ports, 'secondary_fk', arms)
     assert.deepEqual(log, [
@@ -220,6 +233,9 @@ describe('armNegControls', () => {
       'counter:coding_prove.neg_control.secondary_fk.small_int_fk_unissued',
       'start:int',
       'end:int:small_int',
+      'counter:coding_prove.neg_control.secondary_fk.own_fk_differential',
+      'start:own',
+      'end:own:unarmed',
     ])
   })
 
@@ -247,6 +263,9 @@ describe('armNegControls', () => {
       smallIntFk: async () => {
         sent.push('int')
       },
+      ownFk: async () => {
+        sent.push('own')
+      },
       redirectTwin: async () => {
         sent.push('twin')
       },
@@ -255,6 +274,7 @@ describe('armNegControls', () => {
       family: 'secondary_fk',
       probe: exchange(),
       fkControl: smallIntFkControlPremiseOf('42', ['team_id']),
+      ownFkControl: OWN_UNARMED,
     })
     await assert.rejects(armNegControls(ports, 'secondary_fk', arms), /anon send failed/)
     assert.deepEqual(sent, [])

@@ -145,9 +145,22 @@ export interface KisClaims extends Pick<TenancyCanaryInput, 'peerIsolation' | 'o
   readonly probeIdentifiers?: readonly string[]
   readonly mutationCanary?: string
   readonly secondaryFkField?: string
+  /** pmr-ffcab819c9df: the `own_fk_differential` witness as fact ids (absent: no witness was captured). */
+  readonly secondaryFkAttachWitness?: KisOwnFkWitnessClaim
   readonly targetTenant?: string | null
   readonly readbackMarker?: string
   readonly readbackField?: string
+}
+/** One own-FK write of a captured witness: its fact id and host-minted own canary. */
+interface KisOwnFkWriteClaim {
+  readonly exchange: string
+  readonly canary: string
+}
+/** The captured `own_fk_differential` witness (`TenancyCanaryInput.secondaryFkAttachWitness`) over fact ids. */
+export interface KisOwnFkWitnessClaim {
+  readonly ownFkId: string
+  readonly ownWrites: readonly [KisOwnFkWriteClaim, KisOwnFkWriteClaim]
+  readonly controlAfterRead: string
 }
 export interface KisKernelResult {
   readonly confirmed: boolean
@@ -343,13 +356,24 @@ const windowPremises = ({ peerIsolation: p, originQuiesceProof: q }: Pick<KisCla
  */
 const anchorsVictimSetup = (mode: TenancyCanaryInput['mode'] | undefined): boolean =>
   mode === 'read' || mode === 'secondary_fk_write' || mode === 'derived_copy'
+/** The witness's fact-id claim (each arm's fact is captured beside it). */
+function ownFkWitnessClaimOf(w: NonNullable<TenancyCanaryInput['secondaryFkAttachWitness']>): KisOwnFkWitnessClaim {
+  const [a1, a2] = w.ownWrites
+  return {
+    ownFkId: w.ownFkId,
+    ownWrites: [{ exchange: a1.exchange.exchangeId, canary: a1.canary }, { exchange: a2.exchange.exchangeId, canary: a2.canary }],
+    controlAfterRead: w.controlAfterRead.exchangeId,
+  }
+}
 export function captureTenancyCanarySnapshot(
   input: TenancyCanaryInput, verdict: TenancyCanaryVerdict, meta: KisCaptureMeta & { oracle?: 'tenancy_canary' | 'matrix_sweep' } = {},
 ): KernelInputSnapshotV1 {
   const seedAnchored = anchorsVictimSetup(input.mode)
   const anchor = seedAnchored ? input.victimSetupExchange : input.beforeReadExchange
+  const w = input.secondaryFkAttachWitness
   const facts = exchangeFamilyFacts(input, [anchor, input.probeExchange, input.victimSetupExchange, input.beforeReadExchange,
-    input.afterReadExchange, input.attackerBaselineExchange])
+    input.afterReadExchange, input.attackerBaselineExchange,
+    ...(w ? [w.ownWrites[0].exchange, w.ownWrites[1].exchange, w.controlAfterRead] : [])])
   const canaries: KisCanary[] = (Array.isArray(input.hostMintLedger) ? input.hostMintLedger : []).map((m: HostCanaryMintRecord) => ({
     value: m.canary, purpose: m.purpose, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant,
     mintedInExchangeId: m.mintedInExchangeId ?? null, mintedSeq: m.mintedSeq ?? null,
@@ -364,6 +388,7 @@ export function captureTenancyCanarySnapshot(
       ...exchangeFamilyClaimLists(input), victimCanary: input.victimCanary,
       ...(input.mutationCanary !== undefined ? { mutationCanary: input.mutationCanary } : {}),
       ...(input.secondaryFkField !== undefined ? { secondaryFkField: input.secondaryFkField } : {}),
+      ...(w ? { secondaryFkAttachWitness: ownFkWitnessClaimOf(w) } : {}),
       ...windowPremises(input),
     },
   })
@@ -576,7 +601,24 @@ export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCana
     ...(ex(c.attackerBaseline) ? { attackerBaselineExchange: ex(c.attackerBaseline)! } : {}),
     probeExchange: probe,
     ...(ex(c.after) ? { afterReadExchange: ex(c.after)! } : {}),
+    ...hydrateOwnFkWitness(c.secondaryFkAttachWitness, ex),
     ...lists, ...windowPremises(c), ...(s.bindingLedger ? { bindingLedger: s.bindingLedger } : {}), // OB-W1D: re-sealed ledger
+  }
+}
+
+/** The captured witness re-bound to its facts (an arm whose fact is missing drops the witness: the kernel fails closed). */
+function hydrateOwnFkWitness(
+  w: KisOwnFkWitnessClaim | undefined, ex: (id: string) => OracleExchange | undefined,
+): Pick<TenancyCanaryInput, 'secondaryFkAttachWitness'> {
+  if (w === undefined) return {}
+  const [x1, x2, xc] = [ex(w.ownWrites[0].exchange), ex(w.ownWrites[1].exchange), ex(w.controlAfterRead)]
+  if (!x1 || !x2 || !xc) return {}
+  return {
+    secondaryFkAttachWitness: {
+      kind: 'own_fk_differential', ownFkId: w.ownFkId,
+      ownWrites: [{ exchange: x1, canary: w.ownWrites[0].canary }, { exchange: x2, canary: w.ownWrites[1].canary }],
+      controlAfterRead: xc,
+    },
   }
 }
 

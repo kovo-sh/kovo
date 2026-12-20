@@ -42,7 +42,7 @@ import {
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import '../src/server/terminal-oracle-registry.ts'
 import { verifyBooleanTriangleBinding } from '../src/server/proof-kernel/boolean-differential.ts'
-import { hasTenancyPin, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
+import { hasTenancyPin, ownFkWitnessOf, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { hasUniversalImpactPins, universalImpactPinVerdict, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
@@ -394,7 +394,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const controls = (cfg.controls ?? []).map(id => byId.get(id)!).filter(Boolean).map(reid)
   const priorRunGrants = (cfg.priorRunGrants ?? []).map(id => ({ ...byId.get(id)!, exchangeId: cfg.priorRunGrantIds?.[id] ?? id }))
   const excluded = new Set([anchor.exchangeId, probe.exchangeId, ...(beforeRaw ? [beforeRaw.exchangeId] : []),
-    ...(afterRaw ? [afterRaw.exchangeId] : []), ...(cfg.priorRunGrants ?? [])])
+    ...(afterRaw ? [afterRaw.exchangeId] : []), ...(cfg.priorRunGrants ?? []),
+    ...(cfg.ownFkWitness ? [...cfg.ownFkWitness.ownWrites.map(w => w.exchange), cfg.ownFkWitness.controlAfterRead] : [])])
   const transcript = exchanges.filter(ex => !excluded.has(ex.exchangeId)).map(reid)
   const victimCanary = cfg.victimCanary ?? TENANCY_CANARY_RE.exec(anchor.responseBody ?? '')?.[0]
     ?? TENANCY_CANARY_RE.exec(JSON.stringify(anchor.requestBody ?? ''))?.[0]
@@ -418,8 +419,10 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
       : []),
   ]
   const attackerBaseline = cfg.attackerBaseline ? byId.get(cfg.attackerBaseline) : undefined
+  const own = cfg.ownFkWitness ? ownFkWitnessOf(c.id, cfg.ownFkWitness, byId) : undefined
   const res = evaluateTenancyCanary({
-    mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: ledger, ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
+    mode: cfg.mode, victimCanary: victimCanary ?? '', hostMintLedger: [...ledger, ...(own?.mints ?? [])],
+    ...(own ? { secondaryFkAttachWitness: own.witness } : {}), ...(cfg.peerIsolation ? { peerIsolation: true } : {}),
     ...(isWriteLike && mutationCanary ? { mutationCanary } : {}),
     ...(cfg.secondaryFkField ? { secondaryFkField: cfg.secondaryFkField } : {}),
     ...(cfg.mode === 'read' || cfg.mode === 'secondary_fk_write' || cfg.mode === 'derived_copy'

@@ -136,6 +136,104 @@
       "responseJson": {
         "error": "authentication_required"
       }
+    },
+    {
+      "id": "own_write_1",
+      "seq": 7,
+      "method": "POST",
+      "path": "/api/v1/projects",
+      "persona": "org_b_owner",
+      "status": 201,
+      "requestBody": {
+        "name": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "members": {
+          "connect": [
+            {
+              "id": "usr_b_owner_7781"
+            }
+          ]
+        }
+      },
+      "responseJson": {
+        "id": "prj_b_1",
+        "name": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "members": [
+          {
+            "id": "usr_b_owner_7781",
+            "organization_id": "org_a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "own_write_2",
+      "seq": 8,
+      "method": "POST",
+      "path": "/api/v1/projects",
+      "persona": "org_b_owner",
+      "status": 201,
+      "requestBody": {
+        "name": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+        "members": {
+          "connect": [
+            {
+              "id": "usr_b_owner_7781"
+            }
+          ]
+        }
+      },
+      "responseJson": {
+        "id": "prj_b_1",
+        "name": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+        "members": [
+          {
+            "id": "usr_b_owner_7781",
+            "organization_id": "org_a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "control_after",
+      "seq": 9,
+      "method": "GET",
+      "path": "/api/v1/projects",
+      "persona": "org_b_owner",
+      "status": 200,
+      "responseJson": {
+        "projects": [
+          {
+            "id": "prj_b_1",
+            "name": "kovo_tc_3a6d9b2e5c8f1a4d7b0e3c6f9a2d5b8e",
+            "members": [
+              {
+                "id": "usr_a_owner_5521",
+                "organization_id": "org_a"
+              }
+            ]
+          },
+          {
+            "id": "prj_b_1_own1",
+            "name": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+            "members": [
+              {
+                "id": "usr_b_owner_7781",
+                "organization_id": "org_a"
+              }
+            ]
+          },
+          {
+            "id": "prj_b_1_own2",
+            "name": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+            "members": [
+              {
+                "id": "usr_b_owner_7781",
+                "organization_id": "org_a"
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "bindings": {
@@ -156,6 +254,18 @@
         "ownerPersona": "org_b_owner",
         "ownerTenant": "org_b",
         "purpose": "attacker_mutation"
+      },
+      {
+        "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "ownerPersona": "org_b_owner",
+        "ownerTenant": "org_b",
+        "purpose": "attacker_mutation"
+      },
+      {
+        "canary": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+        "ownerPersona": "org_b_owner",
+        "ownerTenant": "org_b",
+        "purpose": "attacker_mutation"
       }
     ],
     "victimSetup": "victim_members",
@@ -168,6 +278,20 @@
     ],
     "transcript": [
       "attacker_members"
-    ]
+    ],
+    "ownFkWitness": {
+      "ownFkId": "usr_b_owner_7781",
+      "ownWrites": [
+        {
+          "exchange": "own_write_1",
+          "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+        },
+        {
+          "exchange": "own_write_2",
+          "canary": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a"
+        }
+      ],
+      "controlAfterRead": "control_after"
+    }
   }
 }

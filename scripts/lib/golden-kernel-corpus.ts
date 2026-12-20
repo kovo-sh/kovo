@@ -168,6 +168,12 @@ export interface GoldenBindings {
   readonly victimSetup?: string
   readonly attackerBaseline?: string
   readonly mintLedger?: readonly HostCanaryMintRecord[]
+  /** pmr-ffcab819c9df: the host's `own_fk_differential` attach witness (own-write / control-read exchange ids). */
+  readonly ownFkWitness?: {
+    readonly ownFkId: string
+    readonly ownWrites: readonly [GoldenOwnWrite, GoldenOwnWrite]
+    readonly controlAfterRead: string
+  }
   // intra_tenant_rbac (premise.operationKey "@probe" resolves to the probe's decoded operation key)
   readonly premise?: IntraTenantRolePremise
   readonly privilegedControl?: string
@@ -189,6 +195,12 @@ export interface GoldenBindings {
   // anti_abuse_parity (M6b): every same-target attempt in the window, then the post-burst valid control.
   readonly invalidBurst?: readonly string[]
   readonly validControl?: string
+}
+
+/** One own-FK write of a golden `ownFkWitness`: its exchange id and host-minted own canary. */
+export interface GoldenOwnWrite {
+  readonly exchange: string
+  readonly canary: string
 }
 
 export interface GoldenFixture {
@@ -478,6 +490,28 @@ function replayV11Fixture(
   })
 }
 
+/** The fixture's `own_fk_differential` witness over its recorded exchanges (`undefined`: none bound; unknown id throws). */
+function ownFkWitnessOf(
+  f: GoldenFixture,
+  b: GoldenBindings,
+  get: (id: string | undefined) => TenancyCanaryExchange | undefined,
+): TenancyCanaryInput['secondaryFkAttachWitness'] {
+  const w = b.ownFkWitness
+  if (w === undefined) return undefined
+  const need = (id: string): TenancyCanaryExchange => {
+    const x = get(id)
+    if (!x) throw new Error(`fixture ${f.id}: ownFkWitness exchange ${id} missing`)
+    return x
+  }
+  const arm = (a: GoldenOwnWrite) => ({ exchange: need(a.exchange), canary: a.canary })
+  return {
+    kind: 'own_fk_differential',
+    ownFkId: w.ownFkId,
+    ownWrites: [arm(w.ownWrites[0]), arm(w.ownWrites[1])],
+    controlAfterRead: need(w.controlAfterRead),
+  }
+}
+
 /** Replay one fixture through the kernel facade (pure, synchronous, no LLM / network / host adjudicator). */
 export function replayFixture(f: GoldenFixture, kernel: BoundKernel = createKernel(), opts: GoldenReplayOptions = {}): GoldenVerdict {
   const byId = new Map(f.exchanges.map(x => [x.id, toOracleExchange(f, x)]))
@@ -511,6 +545,7 @@ export function replayFixture(f: GoldenFixture, kernel: BoundKernel = createKern
       ...opt('beforeReadExchange', get(b.beforeRead)), ...opt('afterReadExchange', get(b.afterRead)),
       probeExchange: probe, anonExchanges: many(b.anon), controlExchanges: many(b.controls), transcript: many(b.transcript),
       priorRunGrants: [], // golden transcripts carry no run-wide sibling log
+      ...opt('secondaryFkAttachWitness', ownFkWitnessOf(f, b, get)),
     }
     const v = kernel.evaluateTenancyCanary(input)
     return { id: f.id, confirmed: v.confirmed, rejectedBy: v.rejectedBy, probeTransport, graphIntegrityOk: graph.integrity.ok }

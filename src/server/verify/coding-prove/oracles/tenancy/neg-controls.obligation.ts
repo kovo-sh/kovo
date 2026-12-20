@@ -10,6 +10,7 @@ import { anonReplayArm } from '../../auto-armer/families/auth-and-controls.ts'
 import type { NegControlArm } from '../../prove-neg-control-planner.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import type { SmallIntFkControlPremise } from '../../prove-secondary-fk-int-control.ts'
+import type { OwnFkControlPremise } from '../../prove-secondary-fk-own-control.ts'
 
 /** A tenancy settlement path's negative-control request (the facts its pre-kernel host controls are planned from). */
 export type TenancyNegControlRequest =
@@ -31,6 +32,8 @@ export type TenancyNegControlRequest =
       readonly family: 'secondary_fk'
       readonly probe: RecordedProveExchange
       readonly fkControl: SmallIntFkControlPremise
+      /** pmr-ffcab819c9df: the `own_fk_differential` attach witness premise (sent after every other control). */
+      readonly ownFkControl: OwnFkControlPremise
     }
 
 /**
@@ -40,7 +43,8 @@ export type TenancyNegControlRequest =
  *    byte-equal replay could only self-veto: none is planned;
  *  - `handle_squat`: the post-probe anonymous replay keeping the squat's minted secrets;
  *  - `secondary_fk`: the canary-blank post-probe anonymous replay, then the small-int unissued-id control (kernel leg
- *    c), which the int-control planner skips itself for a non-small-int premise.
+ *    c), which the int-control planner skips itself for a non-small-int premise, then the `own_fk_differential` attach
+ *    witness (two own-FK writes + the `afterRead` replay), which counts and sends nothing on an unarmed premise.
  */
 export function planTenancyNegControls(req: TenancyNegControlRequest): readonly NegControlArm[] {
   switch (req.family) {
@@ -58,6 +62,7 @@ export function planTenancyNegControls(req: TenancyNegControlRequest): readonly 
       return [
         anonReplayArm(req.probe, { placement: 'after_probe', keepSecrets: [] }),
         Object.freeze({ kind: 'small_int_fk_unissued', probe: req.probe, premise: req.fkControl }),
+        Object.freeze({ kind: 'own_fk_differential', probe: req.probe, premise: req.ownFkControl }),
       ]
     default:
       return assertNever(req)
