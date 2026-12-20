@@ -6,7 +6,7 @@
     "scripts/benchmark-realistic-cell-support.ts": 10,
     "scripts/benchmark-realistic-recon-cache.ts": 2,
     "scripts/benchmark-realistic.ts": 2,
-    "scripts/lib/path-aliases.ts": 1,
+    "scripts/lib/path-aliases-ast.ts": 1,
     "scripts/synth-llm.ts": 2,
     "src/components/run/data.tsx": 4,
     "src/components/run/model.ts": 2,
