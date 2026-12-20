@@ -965,6 +965,7 @@ async function consumeCycle(base, push, remoteGate) {
  * its repair never waits for the next interval); the standing daemon sweeps on its own timer, so it skips cycle_start.
  */
 export async function drainRollingTrain(opts, deps) {
+  const { acquireConsumerFlock, yieldFastLaneLine } = await import('./merge-train-consumer-flock.mts') // it imports us
   const cycles = []
   let sweptAfterFailure = false
   for (;;) {
@@ -979,14 +980,14 @@ export async function drainRollingTrain(opts, deps) {
     // its own start, never at the drain's start (merge-log-clock.mts windowing). Before the flock: it holds nothing.
     log(formatMergeLogClockLine(Date.now()))
     if (deps.sweepOrphans && !sweptAfterFailure) await deps.sweepOrphans('cycle_start') // failed + unowned -> repair
-    // An operator `--fast-lane` waits on this flock: yield it the next turn (merge-train-fast-lane-wait.mts).
-    const fastLane = fastLaneWaitBeside(deps.redLock)
-    if (fastLane) {
-      log(`YIELD_FAST_LANE pid=${fastLane.pid} branches=${fastLane.branches.join(',')}`)
-      return { status: 'YIELD_FAST_LANE', fastLane, cycles }
+    // The one consumer acquire: an operator `--fast-lane` waiting on this flock takes the next turn.
+    const acquired = acquireConsumerFlock(deps.lockPath, deps.redLock)
+    if (acquired.kind === 'yield_fast_lane') {
+      log(yieldFastLaneLine(acquired.fastLane))
+      return { status: 'YIELD_FAST_LANE', fastLane: acquired.fastLane, cycles }
     }
-    const lock = (deps.acquireLock || acquireQueueLock)(deps.lockPath, 0)
-    if (!lock) return { status: 'LOCK_BUSY', cycles }
+    if (acquired.kind === 'busy') return { status: 'LOCK_BUSY', cycles }
+    const { lock } = acquired
     // One turn per flock hold (coalesceTurn, total over every coalesce reason): claim + gate a head batch, or yield.
     let turn
     try {
@@ -1004,7 +1005,7 @@ export async function drainRollingTrain(opts, deps) {
     if (turn.kind === 'yield_fast_lane') {
       const fastLane = fastLaneWaitBeside(deps.redLock)
       if (!fastLane) continue // the fast lane already gave up: re-run the cycle boundary checks
-      log(`YIELD_FAST_LANE pid=${fastLane.pid} branches=${fastLane.branches.join(',')}`)
+      log(yieldFastLaneLine(fastLane))
       return { status: 'YIELD_FAST_LANE', fastLane, cycles }
     }
     const { coalesce, r } = turn

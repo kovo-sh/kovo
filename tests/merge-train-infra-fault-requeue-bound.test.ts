@@ -103,7 +103,6 @@ test('a draining consumer stops re-gating a ticket whose every cycle infra-fault
         reason: 'disabled' as const,
       }),
       codeFreshness: { check: () => ({ stale: false }) },
-      acquireLock: () => ({ release: () => {} }),
       runCycle: async () => {
         if (ran >= CYCLE_CEILING) return { error: `still re-gating after ${ran} cycles` }
         const claimed = q.dequeueReadyBatch({ file, soloSlots: 4 })

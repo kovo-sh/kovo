@@ -174,3 +174,47 @@ test('zero locked sections fails closed with MERGE_LOCK_NO_ROOTS', t => {
   assert.equal(text.status, 1)
   assert.match(text.stderr, /MERGE_LOCK_NO_ROOTS/)
 })
+
+/** The consumer-flock shape: an acquire-result ADT (`{ kind: 'acquired', lock }`) carries the held lock. */
+const adtAcquire = (underLock: string): Record<string, string> => ({
+  'scripts/lib/child-wait.mts': TS_WAIT,
+  'scripts/lib/consumer-flock.mts': [
+    "import { acquireQueueLock } from './merge-train-queue.mjs'",
+    'export function acquireConsumer(path: string) {',
+    '  const lock = acquireQueueLock(path, 0)',
+    "  if (!lock) return { kind: 'busy' as const }",
+    "  return { kind: 'acquired' as const, lock }",
+    '}',
+    '',
+  ].join('\n'),
+  'scripts/pass.mts': [
+    "import { awaitStart } from './lib/child-wait.mts'",
+    "import { acquireConsumer } from './lib/consumer-flock.mts'",
+    'export async function runPass(child: any) {',
+    "  const acquired = acquireConsumer('q.lock')",
+    "  if (acquired.kind !== 'acquired') return",
+    '  try {',
+    underLock,
+    '  } finally {',
+    '    acquired.lock.release()',
+    '  }',
+    '}',
+    'void awaitStart',
+    '',
+  ].join('\n'),
+})
+
+test('a caller of an acquire-result ADT that awaits a child under the lock fails the ratchet', t => {
+  const r = check(fixture(t, adtAcquire('    await awaitStart(child)')))
+  assert.equal(r.status, 1, JSON.stringify(r))
+  assert.ok(
+    r.out.violations.some((v: { path: string[] }) => v.path[0]?.endsWith('runPass')),
+    JSON.stringify(r.out),
+  )
+})
+
+test('clean twin: the same acquire-result ADT caller without a child wait passes', t => {
+  const r = check(fixture(t, adtAcquire('    void child')))
+  assert.equal(r.status, 0, JSON.stringify(r))
+  assert.ok(r.out.sections.some((s: string) => s.endsWith('runPass')))
+})
