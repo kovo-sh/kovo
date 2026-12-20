@@ -3,7 +3,7 @@
  *
  *   - `toolCallId <-> round <-> exchangeId`: explore round `N` archives its exchanges as `exchanges/r<N>-e<M>.meta.json`
  *     (each citing its `exchangeId`); `exchanges/r<N>.call.json` names the tool call that ran it. Without the call
- *     sidecar the round still resolves to its exchanges (`call_sidecar_absent`).
+ *     sidecar the round still resolves to its exchanges (`call_sidecar_absent`); a relayed round (`toolCallId: null`) resolves as `relayed`.
  *   - `visitId <-> exchangeId`: a browser visit is `browser/<visitId>.jsonl`; `browser/<visitId>.meta.json` names its
  *     exchanges. Without the meta sidecar the visit resolves to its frame count only (`meta_sidecar_absent`).
  *   - Counterfactual `why`: the run's kernel-input snapshots through the UNCHANGED diagnostic analyzer
@@ -77,13 +77,13 @@ const isStringArray = (v: unknown): v is string[] =>
 
 function parseCallSidecar(
   read: Extract<SidecarRead, { kind: 'parsed' }>,
-  round: number,
 ): RoundCallSidecar | string {
   const v = read.value
   if (!isRec(v)) return 'not a JSON object'
-  if (typeof v.toolCallId !== 'string' || v.toolCallId === '') return 'missing toolCallId'
-  if (v.round !== round) return `round ${String(v.round)} does not match file round ${round}`
-  return { toolCallId: v.toolCallId, round }
+  if (v.toolCallId !== null && (typeof v.toolCallId !== 'string' || v.toolCallId === ''))
+    return 'toolCallId is neither a non-empty string nor null'
+  if (typeof v.sessionId !== 'string' || v.sessionId === '') return 'missing sessionId'
+  return { toolCallId: v.toolCallId, sessionId: v.sessionId }
 }
 
 function parseVisitMeta(
@@ -127,9 +127,11 @@ function readRounds(scratchDir: string): { rounds: RoundLink[]; malformedArchive
       if (call.kind === 'absent') return { kind: 'call_sidecar_absent', round, exchangeIds }
       if (call.kind === 'malformed')
         return { kind: 'call_sidecar_invalid', round, exchangeIds, reason: 'malformed JSON' }
-      const parsed = parseCallSidecar(call, round)
-      return typeof parsed === 'string'
-        ? { kind: 'call_sidecar_invalid', round, exchangeIds, reason: parsed }
+      const parsed = parseCallSidecar(call)
+      if (typeof parsed === 'string')
+        return { kind: 'call_sidecar_invalid', round, exchangeIds, reason: parsed }
+      return parsed.toolCallId === null
+        ? { kind: 'relayed', round, exchangeIds }
         : { kind: 'linked', round, toolCallId: parsed.toolCallId, exchangeIds }
     })
   return { rounds, malformedArchiveMetas }
