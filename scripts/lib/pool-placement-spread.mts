@@ -59,10 +59,11 @@ const HEADROOM_LIB = new URL('./pool-headroom.mjs', import.meta.url).href
 // pool-disk-quota.mjs (untyped, already in pool-headroom's import graph): the registered container ceiling per node.
 // One await for both: an extra top-level await step reorders the pool-scheduler <-> kovo-dispatch import cycle.
 const DISK_QUOTA_LIB = new URL('./pool-disk-quota.mjs', import.meta.url).href
-const [{ NEAR_TIE_RATIO, computeHeadroom, selectNodeForProfile }, { maxActiveContainersFor }] = (await Promise.all([
-  import(HEADROOM_LIB),
-  import(DISK_QUOTA_LIB),
-])) as [HeadroomLib, { maxActiveContainersFor: (node: PoolNode) => number }]
+const [{ NEAR_TIE_RATIO, computeHeadroom, selectNodeForProfile }, { maxActiveContainersFor }] =
+  (await Promise.all([import(HEADROOM_LIB), import(DISK_QUOTA_LIB)])) as [
+    HeadroomLib,
+    { maxActiveContainersFor: (node: PoolNode) => number },
+  ]
 
 /** Benchmark harness programs (script basename, suffix stripped) that saturate a node for their whole run. */
 export const BENCHMARK_PROGRAMS = Object.freeze([
