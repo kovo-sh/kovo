@@ -70,9 +70,13 @@ function pinnedRepo(t: TestContext) {
   mkdirSync(join(root, 'src'), { recursive: true })
   writeFileSync(join(root, 'src/keys.js'), 'export const rotate = () => 1\n')
   const git = (...args: string[]) =>
-    execFileSync('git', ['-C', root, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args], {
-      stdio: 'ignore',
-    })
+    execFileSync(
+      'git',
+      ['-C', root, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      {
+        stdio: 'ignore',
+      },
+    )
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
@@ -106,13 +110,16 @@ async function judge(
     recordPolicyCorroboratedAssessment: () => undefined,
     findingsRepo: { listRunBrokerOriginRows: () => BROKER_ROWS },
     listEndpoints: (_: string, page: { offset: number }) =>
-      page.offset > 0
-        ? []
-        : persisted.map(r => ({ origin: ORIGIN, authRequirement: null, ...r })),
+      page.offset > 0 ? [] : persisted.map(r => ({ origin: ORIGIN, authRequirement: null, ...r })),
     listProjectSpecsFull: () => [],
   }
   const session = {
-    run: { id: 'run-live-routes', projectId: 'p-a', candidates: [{ id: 'c-a', origin: ORIGIN }], approved: ['c-a'] },
+    run: {
+      id: 'run-live-routes',
+      projectId: 'p-a',
+      candidates: [{ id: 'c-a', origin: ORIGIN }],
+      approved: ['c-a'],
+    },
     assignment: { id: 'w-tier2' },
     repoDir: root,
     repoIntake: intake,
