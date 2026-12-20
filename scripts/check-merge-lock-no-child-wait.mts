@@ -11,9 +11,14 @@
  *                   a section calling its own parameter `p` makes its function a lock wrapper at `p`'s index, so the
  *                   argument at that index of every call site of the wrapper is a locked section too
  *                   (`withMergeLock(dir, run)` -> `run`; `withQueue(file, mutate)` -> each `mutate`).
+ *                   Injected acquires count too: an acquire stored in a property (`{ acquireQueueLock }`,
+ *                   `acquireLock: () => io.acquireQueueLock(p, 0)`), a binding default (`acquire = acquireQueueLock`)
+ *                   or returned by a forwarder (`waitForFlock`) makes a call through it an acquire (fixed point).
+ *                   Zero locked sections fails closed (MERGE_LOCK_NO_ROOTS): the guard would check nothing.
  *   reachable       every function, method, arrow or function-valued property any reachable body references
  *                   (nested functions included: over-approximate, fail closed).
- *   child wait      a function with a parameter typed `ChildProcess` (imported from `node:child_process`) that
+ *   child wait      a function with a parameter typed `ChildProcess` (imported from `node:child_process`, TS or
+ *                   JSDoc) or, untyped (`.mjs`), handed a `node:child_process` spawn result at a call site, that
  *                   returns a Promise: it settles on the child's events, so whoever awaits it waits on a process a
  *                   scheduler outside the lock can delay (post-merge-p0-dispatch.mts `awaitStart`).
  *
@@ -93,35 +98,68 @@ function callableOf(decl: ts.Declaration): Callable | undefined {
   return init && isCallable(init) ? init : undefined
 }
 
-/** `child: ChildProcess` (imported from node:child_process) and a Promise result: a wait on that child's events. */
-function isChildWait(fn: Callable): boolean {
-  const takesChild = fn.parameters.some(p => {
-    const t = p.type
-    if (!t || !ts.isTypeReferenceNode(t) || !ts.isIdentifier(t.typeName)) return false
-    const local = t.typeName.text
-    return fn
-      .getSourceFile()
-      .statements.some(
-        s =>
-          ts.isImportDeclaration(s) &&
-          ts.isStringLiteral(s.moduleSpecifier) &&
-          CHILD_PROCESS_MODULES.has(s.moduleSpecifier.text) &&
-          s.importClause?.namedBindings !== undefined &&
-          ts.isNamedImports(s.importClause.namedBindings) &&
-          s.importClause.namedBindings.elements.some(
-            e => e.name.text === local && (e.propertyName ?? e.name).text === 'ChildProcess',
-          ),
-      )
+/** A `ChildProcess` type node: `ChildProcess` imported from node:child_process, or `import('node:child_process').ChildProcess`. */
+function namesChildProcess(t: ts.TypeNode | undefined, sf: ts.SourceFile): boolean {
+  if (!t) return false
+  if (ts.isImportTypeNode(t))
+    return (
+      ts.isLiteralTypeNode(t.argument) &&
+      ts.isStringLiteral(t.argument.literal) &&
+      CHILD_PROCESS_MODULES.has(t.argument.literal.text) &&
+      t.qualifier !== undefined &&
+      ts.isIdentifier(t.qualifier) &&
+      t.qualifier.text === 'ChildProcess'
+    )
+  if (!ts.isTypeReferenceNode(t) || !ts.isIdentifier(t.typeName)) return false
+  const local = t.typeName.text
+  return sf.statements.some(
+    s =>
+      ts.isImportDeclaration(s) &&
+      ts.isStringLiteral(s.moduleSpecifier) &&
+      CHILD_PROCESS_MODULES.has(s.moduleSpecifier.text) &&
+      s.importClause?.namedBindings !== undefined &&
+      ts.isNamedImports(s.importClause.namedBindings) &&
+      s.importClause.namedBindings.elements.some(
+        e => e.name.text === local && (e.propertyName ?? e.name).text === 'ChildProcess',
+      ),
+  )
+}
+
+/** The expressions `fn` returns: its expression body, or every `return` of its own body (nested callables excluded). */
+function returnedExpressions(fn: Callable): ts.Expression[] {
+  const body = fn.body
+  if (!body) return []
+  if (!ts.isBlock(body)) return [body]
+  const out: ts.Expression[] = []
+  const visit = (n: ts.Node): void => {
+    if (isCallable(n)) return
+    if (ts.isReturnStatement(n) && n.expression) out.push(n.expression)
+    ts.forEachChild(n, visit)
+  }
+  ts.forEachChild(body, visit)
+  return out
+}
+
+/** Peels transparent wrappers and `await`. */
+function peel(expr: ts.Expression): ts.Expression {
+  let e = unwrapExpression(expr)
+  while (ts.isAwaitExpression(e)) e = unwrapExpression(e.expression)
+  return e
+}
+
+/**
+ * Returns a Promise: `async`, a `Promise<…>` return annotation (TS or JSDoc `@returns`), or a returned
+ * `new Promise(…)` (an untyped `.mjs` wait).
+ */
+function returnsPromise(fn: Callable): boolean {
+  if (ts.getModifiers(fn)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword)) return true
+  const ret = fn.type ?? ts.getJSDocReturnType(fn)
+  if (ret && ts.isTypeReferenceNode(ret) && ts.isIdentifier(ret.typeName) && ret.typeName.text === 'Promise')
+    return true
+  return returnedExpressions(fn).some(r => {
+    const e = unwrapExpression(r)
+    return ts.isNewExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'Promise'
   })
-  if (!takesChild) return false
-  const async = ts.getModifiers(fn)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false
-  const ret = fn.type
-  const promiseType =
-    !!ret &&
-    ts.isTypeReferenceNode(ret) &&
-    ts.isIdentifier(ret.typeName) &&
-    ret.typeName.text === 'Promise'
-  return async || promiseType
 }
 
 /**
@@ -150,6 +188,7 @@ function checkMergeLockNoChildWait(root: string): {
   violations: Violation[]
   missing: string[]
   roots: number
+  sections: string[]
 } {
   // Every scripts/ source: a lock wrapper's callers can live in any module (merge-batch.mjs -> withBatchMergeLock).
   const rootNames = scriptSources(join(root, 'scripts'))
@@ -209,6 +248,18 @@ function checkMergeLockNoChildWait(root: string): {
     const name = (decl.propertyName ?? decl.name).getText()
     return aliased(mod && checker.getExportsOfModule(mod).find(e => e.name === name))
   }
+  /**
+   * An export of a `.d.mts` / `.d.ts` typing a sibling `.mjs` / `.js` (`merge-train-queue.d.mts`): the
+   * implementation's export of the same name, so a typed caller resolves to the body that runs.
+   */
+  const implementationOf = (sym: ts.Symbol | undefined): ts.Symbol | undefined => {
+    const decl = sym?.declarations?.[0]
+    const sf = decl?.getSourceFile()
+    if (!sym || !sf?.isDeclarationFile) return sym
+    const impl = program.getSourceFile(sf.fileName.replace(/\.d\.(m?)ts$/, '.$1js'))
+    const mod = impl && checker.getSymbolAtLocation(impl)
+    return aliased(mod && checker.getExportsOfModule(mod).find(e => e.name === sym.name)) ?? sym
+  }
   const symbolOf = (node: ts.Node): ts.Symbol | undefined => {
     const sym = aliased(
       ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
@@ -216,7 +267,7 @@ function checkMergeLockNoChildWait(root: string): {
         : checker.getSymbolAtLocation(node),
     )
     const decl = sym?.declarations?.[0]
-    return (decl && dynamicImportExport(decl)) ?? sym
+    return implementationOf((decl && dynamicImportExport(decl)) ?? sym)
   }
   const callablesOf = (node: ts.Node): Callable[] =>
     (symbolOf(node)?.declarations ?? []).flatMap(d => {
@@ -268,21 +319,154 @@ function checkMergeLockNoChildWait(root: string): {
     queue.push(fn)
   }
   const missing: string[] = []
+  const primitives = new Set<Callable>()
   for (const a of LOCK_ACQUIRES) {
     const sf = program.getSourceFile(join(root, a.file))
     const decl = sf?.statements.find(
       (s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === a.name,
     )
-    if (!decl) {
-      missing.push(`${a.file}::${a.name}`)
-      continue
-    }
-    for (const call of callsTo(decl)) {
-      const section = enclosingCallable(call)
-      if (section && section !== decl) reach(section, null)
+    if (decl) primitives.add(decl)
+    else missing.push(`${a.file}::${a.name}`)
+  }
+  // Injected acquires: a primitive flows into a property (`{ acquireQueueLock }`, `acquireLock: io.acquireLock`), a
+  // binding default (`acquire = acquireQueueLock`) or a forwarder (`() => io.acquireQueueLock(p, 0)`, a function
+  // returning an acquired lock such as `waitForFlock`). Grown to a fixed point; a call through any carrier is an acquire.
+  const acquirers = new Set<Callable>(primitives) // callables whose call returns a held lock
+  const carrierProps = new Set<string>() // property names an acquirer was stored under
+  const carrierDecls = new Set<ts.Declaration>() // variables / parameters / bindings holding an acquirer
+  const names = new Set<string>() // callee names worth resolving (cheap pre-filter over `callsNamed`)
+  const addName = (n: string): void => {
+    names.add(n)
+    for (const a of aliasNames.get(n) ?? []) names.add(a)
+  }
+  for (const p of primitives) addName(nameOf(p)!)
+  const isAcquireRef = (c: ts.Identifier): boolean =>
+    (ts.isPropertyAccessExpression(c.parent) && c.parent.name === c && carrierProps.has(c.text)) ||
+    callablesOf(c).some(f => acquirers.has(f)) ||
+    (symbolOf(c)?.declarations ?? []).some(d => carrierDecls.has(d))
+  const isAcquireCall = (call: ts.CallExpression): boolean =>
+    calleeIdentifiers(call.expression).some(isAcquireRef)
+  const flowsAcquirer = (expr: ts.Expression): boolean => {
+    const e = unwrapExpression(expr)
+    if (isCallable(e)) return acquirers.has(e)
+    const ids = calleeIdentifiers(e)
+    return ids.some(c => names.has(c.text)) && ids.some(isAcquireRef)
+  }
+  const yieldsLock = (expr: ts.Expression, seen = new Set<ts.Node>()): boolean => {
+    const e = peel(expr)
+    if (seen.has(e)) return false
+    seen.add(e)
+    if (ts.isCallExpression(e)) return isAcquireCall(e)
+    if (ts.isConditionalExpression(e)) return yieldsLock(e.whenTrue, seen) || yieldsLock(e.whenFalse, seen)
+    if (ts.isBinaryExpression(e)) return yieldsLock(e.left, seen) || yieldsLock(e.right, seen)
+    if (!ts.isIdentifier(e)) return false
+    return (symbolOf(e)?.declarations ?? []).some(
+      d => ts.isVariableDeclaration(d) && !!d.initializer && yieldsLock(d.initializer, seen),
+    )
+  }
+  const sites: ts.Node[] = [] // every place a value is bound to a name
+  const collectSites = (n: ts.Node): void => {
+    if (
+      ts.isPropertyAssignment(n) ||
+      ts.isShorthandPropertyAssignment(n) ||
+      ts.isVariableDeclaration(n) ||
+      ts.isParameter(n) ||
+      ts.isBindingElement(n)
+    )
+      sites.push(n)
+    ts.forEachChild(n, collectSites)
+  }
+  for (const sf of ours) collectSites(sf)
+  const acquireCalls = new Set<ts.CallExpression>()
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const name of [...names])
+      for (const call of callsNamed.get(name) ?? []) {
+        if (acquireCalls.has(call) || !isAcquireCall(call)) continue
+        acquireCalls.add(call)
+        grew = true
+        const fn = enclosingCallable(call)
+        if (fn && !acquirers.has(fn) && returnedExpressions(fn).some(r => yieldsLock(r))) {
+          acquirers.add(fn)
+          const n = nameOf(fn)
+          if (n) addName(n)
+          if (n && (ts.isPropertyAssignment(fn.parent) || ts.isMethodDeclaration(fn))) carrierProps.add(n)
+        }
+      }
+    for (const site of sites) {
+      if (carrierDecls.has(site as ts.Declaration)) continue
+      const named = (site as { name?: ts.Node }).name
+      const text = named && (ts.isIdentifier(named) || ts.isStringLiteral(named)) ? named.text : undefined
+      if (!text) continue
+      let carries = false
+      if (ts.isShorthandPropertyAssignment(site)) {
+        carries = names.has(text) && callablesOf(site.name).some(f => acquirers.has(f))
+      } else if (ts.isBindingElement(site) && !site.initializer) {
+        // `const { acquireLock } = deps`: destructuring a carrier property
+        const key = site.propertyName && ts.isIdentifier(site.propertyName) ? site.propertyName.text : text
+        carries = ts.isObjectBindingPattern(site.parent) && carrierProps.has(key)
+      } else {
+        const init = (site as { initializer?: ts.Expression }).initializer
+        carries = !!init && flowsAcquirer(init)
+      }
+      if (!carries) continue
+      grew = true
+      addName(text)
+      carrierDecls.add(site as ts.Declaration) // settled: skipped on the next round
+      if (ts.isPropertyAssignment(site) || ts.isShorthandPropertyAssignment(site)) carrierProps.add(text)
     }
   }
-  const roots = queue.length
+  for (const call of acquireCalls) {
+    const section = enclosingCallable(call)
+    if (section && !primitives.has(section)) reach(section, null)
+  }
+  const sections = queue.map(label)
+  /** A call to a `node:child_process` export (`spawn(…)`, `cp.fork(…)`): its result is a child process. */
+  const childProcessImport = (id: ts.Identifier): boolean =>
+    (checker.getSymbolAtLocation(id)?.declarations ?? []).some(d => {
+      const decl = ts.isImportSpecifier(d)
+        ? d.parent.parent.parent
+        : ts.isNamespaceImport(d)
+          ? d.parent.parent
+          : undefined
+      return !!decl && ts.isStringLiteral(decl.moduleSpecifier) && CHILD_PROCESS_MODULES.has(decl.moduleSpecifier.text)
+    })
+  const spawnsChild = (expr: ts.Expression, seen = new Set<ts.Node>()): boolean => {
+    const e = peel(expr)
+    if (seen.has(e)) return false
+    seen.add(e)
+    if (ts.isCallExpression(e)) {
+      const callee = unwrapExpression(e.expression)
+      if (ts.isIdentifier(callee)) return childProcessImport(callee)
+      return (
+        ts.isPropertyAccessExpression(callee) &&
+        ts.isIdentifier(callee.expression) &&
+        childProcessImport(callee.expression)
+      )
+    }
+    if (ts.isConditionalExpression(e)) return spawnsChild(e.whenTrue, seen) || spawnsChild(e.whenFalse, seen)
+    if (!ts.isIdentifier(e)) return false
+    return (checker.getSymbolAtLocation(e)?.declarations ?? []).some(
+      d => ts.isVariableDeclaration(d) && !!d.initializer && spawnsChild(d.initializer, seen),
+    )
+  }
+  /**
+   * A wait on a child's events: a Promise-returning function taking a child process, typed `ChildProcess` (TS or
+   * JSDoc) or, untyped (`.mjs`), handed a `node:child_process` spawn result at one of its call sites.
+   */
+  const isChildWait = (fn: Callable): boolean => {
+    if (!returnsPromise(fn)) return false
+    const sf = fn.getSourceFile()
+    const typed = fn.parameters.some(
+      p => namesChildProcess(p.type, sf) || namesChildProcess(ts.getJSDocType(p), sf),
+    )
+    if (typed) return true
+    const untyped = fn.parameters.flatMap((p, i) => (p.type ? [] : [i]))
+    if (!untyped.length) return false
+    return callsTo(fn).some(call =>
+      untyped.some(i => call.arguments[i] !== undefined && spawnsChild(call.arguments[i]!)),
+    )
+  }
   const wrapped = new Set<string>() // `<wrapper pos>:<param index>` already fanned out
   const violations: Violation[] = []
   const pathTo = (fn: Callable): string[] => {
@@ -321,7 +505,7 @@ function checkMergeLockNoChildWait(root: string): {
     if (fn.body) ts.forEachChild(fn.body, visit)
     for (const p of fn.parameters) if (p.initializer) visit(p.initializer)
   }
-  return { violations, missing, roots }
+  return { violations, missing, roots: sections.length, sections }
 }
 
 export function main(argv: readonly string[]): number {
@@ -343,12 +527,16 @@ export function main(argv: readonly string[]): number {
     return 2
   }
   const r = checkMergeLockNoChildWait(root)
-  const ok = !r.violations.length && !r.missing.length
+  const ok = !r.violations.length && !r.missing.length && r.roots > 0
   if (values.json) process.stdout.write(`${JSON.stringify({ ok, ...r })}\n`)
   else {
     for (const m of r.missing)
       process.stderr.write(
         `MERGE_LOCK_ACQUIRE_MISSING ${m}: the guard cannot find the locked sections\n`,
+      )
+    if (r.roots === 0 && !r.missing.length)
+      process.stderr.write(
+        'MERGE_LOCK_NO_ROOTS no call to a lock acquire (direct or injected) was found: the guard checks nothing\n',
       )
     for (const v of r.violations)
       process.stderr.write(
