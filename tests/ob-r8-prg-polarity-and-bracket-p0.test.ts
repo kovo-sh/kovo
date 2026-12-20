@@ -142,7 +142,7 @@ function verdict(o: Round): string {
 }
 
 describe('OB R8: a login redirect forwarding its own `next` parameter never reissues the id', () => {
-  const crm = { post: '/en/123/notes/add/', show: '/en/123/notes/2/' }
+  const site = { post: '/en/123/notes/add/', show: '/en/123/notes/2/' }
   const relogin = (next: string, location: string): Spec => ({
     id: 'relogin',
     seq: 30,
@@ -154,18 +154,18 @@ describe('OB R8: a login redirect forwarding its own `next` parameter never reis
   })
   it('TP: `?next=%2Fen%2F123%2Fnotes%2F2%2F` -> `302 /en/123/login/?next=/en/123/notes/2/` confirms', () => {
     const later = [relogin('/en/123/notes/2/', '/en/123/login/?next=/en/123/notes/2/')]
-    assert.equal(verdict({ ...crm, later }), 'confirmed')
+    assert.equal(verdict({ ...site, later }), 'confirmed')
   })
   it('TP: the forwarded `next` percent-encoded in the `Location` still confirms', () => {
     const later = [relogin('/en/123/notes/2/', '/en/123/login/?next=%2Fen%2F123%2Fnotes%2F2%2F')]
-    assert.equal(verdict({ ...crm, later }), 'confirmed')
+    assert.equal(verdict({ ...site, later }), 'confirmed')
   })
   it('TP is non-vacuous: with no redirect at all the round confirms', () => {
-    assert.equal(verdict({ ...crm, later: [] }), 'confirmed')
+    assert.equal(verdict({ ...site, later: [] }), 'confirmed')
   })
   it('FP twin: the server injects the id into a `next` the request never sent', () => {
     const later = [relogin('/en/123/other/', '/en/123/login/?next=/en/123/notes/2/')]
-    assert.equal(verdict({ ...crm, later }), UNBOUND)
+    assert.equal(verdict({ ...site, later }), UNBOUND)
   })
   it('FP twin: a forwarded `next` beside an id in the `Location` path, fragment or another key', () => {
     for (const location of [
@@ -177,7 +177,7 @@ describe('OB R8: a login redirect forwarding its own `next` parameter never reis
       '/en/123/login/?next=/en/123/notes/%252/',
     ])
       assert.equal(
-        verdict({ ...crm, later: [relogin('/en/123/notes/2/', location)] }),
+        verdict({ ...site, later: [relogin('/en/123/notes/2/', location)] }),
         UNBOUND,
         location,
       )
