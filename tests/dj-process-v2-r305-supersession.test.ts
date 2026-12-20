@@ -61,18 +61,23 @@ function makeRepo(t: { after: (fn: () => void) => void }) {
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
   let n = 0
-  /** Branch off main, edit `files`, commit `message`, merge `--no-ff` (a merge landing); returns the branch commit. */
-  const land = (files: readonly string[], message: string): string => {
+  /** Branch off main, commit each `[files, message]` step, merge `--no-ff` ONCE (one merge landing); returns the
+   *  branch commits. Each step rewrites its files completely. */
+  const landTogether = (steps: readonly (readonly [readonly string[], string])[]): string[] => {
     n += 1
     git('switch', '-q', '-c', `b${n}`, 'main')
-    for (const f of files) put(f, `export const v${n} = ${n} // ${f}\n`)
-    git('add', '-A')
-    git('commit', '-q', '-m', message)
-    const sha = git('rev-parse', 'HEAD')
+    const shas = steps.map(([files, message], i) => {
+      for (const f of files) put(f, `export const v${n}_${i} = ${n} // ${f}\n`)
+      git('add', '-A')
+      git('commit', '-q', '-m', message)
+      return git('rev-parse', 'HEAD')
+    })
     git('switch', '-q', 'main')
     git('merge', '-q', '--no-ff', '-m', `Merge b${n}`, `b${n}`)
-    return sha
+    return shas
   }
+  const land = (files: readonly string[], message: string): string =>
+    landTogether([[files, message]])[0]!
   /** A closer on main: a rejecting FP corpus case (`side: fp` + `confirmed: false`, unless `tp`) + both trailers. */
   const close = (id: string, kind: 'fp' | 'tp' = 'fp') => {
     const caseId = `${id}-case`
@@ -111,7 +116,7 @@ function makeRepo(t: { after: (fn: () => void) => void }) {
       encoding: 'utf8',
       env,
     })
-  return { repo, env, land, close, listPending, failOnPending }
+  return { repo, env, land, landTogether, close, listPending, failOnPending }
 }
 
 const OLD = 'feat(kernel): optimistic\n\nPost-review: pending old-rev'
@@ -120,8 +125,10 @@ const NEW =
 
 test('positive: a covering superseding review closes old-id exactly when it closes cleanly', t => {
   const r = makeRepo(t)
-  r.land([KA, KB], OLD)
-  r.land([KA, KB, 'README.md'], NEW)
+  r.landTogether([
+    [[KA, KB], OLD],
+    [[KA, KB, 'README.md'], NEW],
+  ])
   const pending = r.listPending()
   assert.deepEqual(pending.open.map(e => e.reviewId).sort(), ['new-rev', 'old-rev'])
   const old = pending.open.find(e => e.reviewId === 'old-rev')!
@@ -158,7 +165,9 @@ test('negative pin 1: a superseding window omitting ONE kernel file of old-id fa
   const old = scan.open[0]!
   assert.equal(old.supersession.kind, 'none')
   assert.ok(
-    old.closeFailures.some(f => f.includes(`omits kernel file(s) ${KB} of old-rev`)),
+    old.closeFailures.some(f =>
+      f.includes('Supersedes-post-review: old-rev: superseding review window omits'),
+    ),
     old.closeFailures.join('\n'),
   )
   assert.equal(r.failOnPending().status, 1)
@@ -166,8 +175,10 @@ test('negative pin 1: a superseding window omitting ONE kernel file of old-id fa
 
 test('negative pin 2: old-id stays open while the superseding review is pending or rejected', async t => {
   const r = makeRepo(t)
-  r.land([KA, KB], OLD)
-  r.land([KA, KB], NEW)
+  r.landTogether([
+    [[KA, KB], OLD],
+    [[KA, KB], NEW],
+  ])
   // Rejected closure: the cited case is not a rejecting FP case, so new-rev never closes.
   r.close('new-rev', 'tp')
   const scan = r.listPending()
@@ -191,6 +202,31 @@ test('negative pin 2: old-id stays open while the superseding review is pending 
     ['dispatched', 'new-rev'],
     ['superseded', 'old-rev'],
   ])
+})
+
+test('negative pin 3 (pmr-297a9749a462): a later landing touching the same kernel files never closes old-id', t => {
+  // old-rev lands in merge M1; new-rev lands in M2 and rewrites every kernel file of old-rev. Its review reads only
+  // M2^1..M2, where old-rev's changes already sit in the base: they are never shown as diff lines, so the claim must
+  // fail closed and old-rev stays open for its own review.
+  const r = makeRepo(t)
+  const oldSha = r.land([KA, KB], OLD)
+  r.land([KA, KB], NEW)
+  r.close('new-rev')
+  const scan = r.listPending()
+  assert.deepEqual(
+    scan.open.map(e => e.reviewId),
+    ['old-rev'],
+  )
+  const old = scan.open[0]!
+  assert.equal(old.supersession.kind, 'none')
+  assert.ok(
+    old.closeFailures.some(
+      f =>
+        f.includes('superseding review window omits commit(s)') && f.includes(oldSha.slice(0, 12)),
+    ),
+    old.closeFailures.join('\n'),
+  )
+  assert.equal(r.failOnPending().status, 1)
 })
 
 const finding = (over: Partial<RedblueFinding>): RedblueFinding => ({

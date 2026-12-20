@@ -6,8 +6,8 @@
  * `Expedited-kernel-fix:` commit). It closes ONLY via a commit (not a strict ancestor of the pending commit) carrying
  * BOTH `Closes-post-review: <review-id>` AND a concrete `Reviewed-by: <model-id> <case-id>` whose case is a
  * rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) in the scanned corpus, or (fail
- * closed) through a `Supersedes-post-review: <review-id>` follow-up whose own review window covers every kernel file
- * of it and whose own pending ids all closed (kernel-post-review-supersession.mts).
+ * closed) through a `Supersedes-post-review: <review-id>` follow-up whose own review window contains every commit
+ * of its review window, covers every kernel file of it, and whose own pending ids all closed (kernel-post-review-supersession.mts).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
