@@ -31,6 +31,7 @@ import {
 } from './scoped-browser-launch-guards.ts'
 import { BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
+import { RunScopedGrantCache } from './browser-run-scoped-grant-cache.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import { attachPassiveDialogObserver, DIALOG_NONCE_SEEN_EVENT } from './scoped-browser-attestor.ts'
@@ -140,6 +141,8 @@ export interface IsolatedBrowserHost {
   createVisitLoopbackProxy(params: VisitLoopbackProxyParams): Promise<EgressLoopbackProxy>
   /** A brand-new hardened, isolated context on the run's warm pooled Chromium (`PooledChromium`); caller closes it. */
   newContext(options: HardenedBrowserContextOptions): Promise<PlaywrightContext>
+  /** The instance's run-scoped passive subresource pins (evicted by `ScopedBrowser.releaseRun`). */
+  readonly subresourcePins: SubresourcePinStore
 }
 
 /** Hardened BrowserContext options shared by every scoped context (pooled and isolated). */
@@ -247,14 +250,13 @@ interface SubresourcePins {
 /**
  * Host read-through pin cache keyed by the visit grant (one bound grant spans a round's probe AND control visits) and
  * the exact subresource URL: both arms execute byte-identical (SHA-256 pinned) third-party code, and a re-visit never
- * re-fetches it (offline / no-egress benches stay deterministic). Collected with the grant.
+ * re-fetches it (offline / no-egress benches stay deterministic). One store per `ScopedBrowser`, evicted per run by
+ * `ScopedBrowser.releaseRun`.
  */
-const subresourcePins = new WeakMap<Grant, SubresourcePins>()
+export type SubresourcePinStore = RunScopedGrantCache<SubresourcePins>
 
-function subresourcePinsFor(grant: Grant): SubresourcePins {
-  let pins = subresourcePins.get(grant)
-  if (!pins) subresourcePins.set(grant, (pins = { entries: new Map(), bytes: 0 }))
-  return pins
+export function createSubresourcePinStore(): SubresourcePinStore {
+  return new RunScopedGrantCache<SubresourcePins>(() => ({ entries: new Map(), bytes: 0 }))
 }
 
 type WireTapHandler = (route: WireTapRoute) => Promise<void> | void
@@ -486,7 +488,7 @@ export async function runIsolatedVisit(
     origin =>
       attested &&
       isUnscopedSubresourceOrigin(origin, grant, host.assetScopeFor(req), allowLocalLab),
-    subresourcePinsFor(grant),
+    host.subresourcePins.valueFor(grant, req.runId),
     origin => {
       grant.audit('denied', origin)
       onDenied(origin)

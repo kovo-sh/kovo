@@ -1,4 +1,6 @@
+import { availableParallelism } from 'node:os'
 import { containsDestructivePayload } from '../../../replay-spec.ts'
+import { resolveMaxPooledBrowserContexts } from '../../run-safety-budgets.ts'
 import type { Grant, RequestBroker } from '../transport/broker.ts'
 import {
   formatChromiumSandboxError,
@@ -28,8 +30,8 @@ import {
 } from './scoped-browser-attestor.ts'
 import { isBrowserConnectPortAllowed, launchChromium } from './scoped-browser-launch-guards.ts'
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
-import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
-import { PooledChromium } from './scoped-browser-chromium-pool.ts'
+import { createSubresourcePinStore, runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
+import { ContextSlotSemaphore, PooledChromium } from './scoped-browser-chromium-pool.ts'
 import {
   openCrossSiteLiveOrigin,
   runCrossSiteRead,
@@ -166,6 +168,8 @@ function visitHelpersFor(priorNonces: PriorNonceLookup): ScopedBrowserVisitHelpe
 /**
  * Broker-proxied browser: every visit / live page is isolated in its own brand-new hardened context (own loopback proxy,
  * WireTap, jar), torn down after, on ONE warm pooled Chromium per instance (`PooledChromium`, closed by `close()`).
+ * Every context it opens (isolated visit, live page, cross-site session) first takes one slot of the instance-wide
+ * {@link ContextSlotSemaphore} (`resolveMaxPooledBrowserContexts`) and releases it when that context is torn down.
  */
 export class ScopedBrowser {
   private readonly broker: RequestBroker
@@ -184,11 +188,31 @@ export class ScopedBrowser {
   private closed = false
   /** The run's one warm Chromium process, launched on first use; every visit / live page opens a fresh context on it. */
   private readonly chromium: PooledChromium
+  /** Global bound on contexts open at once across every visit kind this instance runs. */
+  private readonly contextSlots = new ContextSlotSemaphore(resolveMaxPooledBrowserContexts(availableParallelism()))
+  /** Run-scoped passive subresource pins of this instance's isolated visits (evicted by `releaseRun`). */
+  private readonly subresourcePins = createSubresourcePinStore()
 
   constructor(broker: RequestBroker, options: ScopedBrowserOptions = {}) {
     this.broker = broker
     this.options = options
     this.chromium = new PooledChromium(options.launchBrowser ?? (() => launchChromium()))
+  }
+
+  /**
+   * Take one global browser-context slot (FIFO); resolves to its idempotent release. `signal` aborting while queued
+   * rejects with its reason and holds no slot.
+   */
+  acquireContextSlot(signal: AbortSignal): Promise<() => void> {
+    return this.contextSlots.acquire(signal)
+  }
+
+  /**
+   * Run disposal (`releaseScopedBrowserForRun`): evict `runId`'s run-scoped browser caches (the passive subresource
+   * pins). The warm pooled Chromium and other runs' state stay untouched.
+   */
+  releaseRun(runId: string): void {
+    this.subresourcePins.releaseRun(runId)
   }
 
   private assetScopeFor(req: Pick<BrowserVisitRequest, 'assetOrigins'>): AssetOriginScope | undefined {
@@ -272,6 +296,7 @@ export class ScopedBrowser {
       assetScopeFor: req => this.assetScopeFor(req),
       createVisitLoopbackProxy: params => this.createVisitLoopbackProxy(params),
       newContext: options => this.chromium.newContext(options),
+      subresourcePins: this.subresourcePins,
     }
   }
 
@@ -308,7 +333,9 @@ export class ScopedBrowser {
     grant: Grant,
     signal: AbortSignal,
   ): Promise<CorsCrossOriginReadOutcome> {
-    return this.track(signal, owned => runCrossSiteRead({ ...req, signal: AbortSignal.any([req.signal, owned]) }, grant))
+    return this.track(signal, owned =>
+      runCrossSiteRead({ ...req, signal: AbortSignal.any([req.signal, owned]) }, grant),
+    )
   }
 
   /**
@@ -325,8 +352,10 @@ export class ScopedBrowser {
     const closedPromise = new Promise<void>(resolve => {
       markClosed = resolve
     })
+    let releaseSlot: () => void = () => undefined
     const untrack = (): void => {
       this.inFlight.delete(owner)
+      releaseSlot()
       markClosed()
     }
     // Register-close-before-await: the owner joins the in-flight set BEFORE the open `await`, so a `close()` mid-open
@@ -334,10 +363,9 @@ export class ScopedBrowser {
     this.inFlight.set(owner, closedPromise)
     let outcome: CrossSiteLiveOriginOutcome
     try {
-      outcome = await openCrossSiteLiveOrigin(
-        { ...req, signal: AbortSignal.any([req.signal, owner.signal]) },
-        grant,
-      )
+      const opening = AbortSignal.any([req.signal, owner.signal])
+      releaseSlot = await this.acquireContextSlot(opening)
+      outcome = await openCrossSiteLiveOrigin({ ...req, signal: opening }, grant)
     } catch (err) {
       untrack()
       throw err
@@ -373,7 +401,18 @@ export class ScopedBrowser {
     if (this.closed) throw new Error('ScopedBrowser was closed; no new live page can open.')
     const owner = new AbortController()
     const host = this.isolatedHost(NO_PRIOR_NONCES)
-    const opening = openIsolatedLivePage(host, req, grant, AbortSignal.any([signal, owner.signal]))
+    const owned = AbortSignal.any([signal, owner.signal])
+    // The page's context slot is held for the page's whole lifetime and released once it is torn down.
+    const opening = this.acquireContextSlot(owned).then(async release => {
+      try {
+        const session = await openIsolatedLivePage(host, req, grant, owned)
+        session.closed.then(release, release)
+        return session
+      } catch (err) {
+        release()
+        throw err
+      }
+    })
     const lifetime = opening.then(session => session.closed)
     this.inFlight.set(owner, lifetime)
     const untrack = (): void => void this.inFlight.delete(owner)
@@ -385,7 +424,14 @@ export class ScopedBrowser {
   private async track<T>(signal: AbortSignal, run: (owned: AbortSignal) => Promise<T>): Promise<T> {
     if (this.closed) throw new Error('ScopedBrowser was closed; no new browser visit can start.')
     const owner = new AbortController()
-    const job = run(AbortSignal.any([signal, owner.signal]))
+    const owned = AbortSignal.any([signal, owner.signal])
+    const job = this.acquireContextSlot(owned).then(async release => {
+      try {
+        return await run(owned)
+      } finally {
+        release()
+      }
+    })
     this.inFlight.set(owner, job)
     try {
       return await job
