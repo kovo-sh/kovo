@@ -57,6 +57,29 @@ const synonyms = (
   roles: Readonly<Record<string, readonly string[]>>,
 ): Readonly<Record<string, readonly string[]>> => roles
 
+/**
+ * The `step_up_bypass` arm contract, one source for the mode card below and the settlement shaper
+ * (`prove-protocol-step-up-settlement.ts`). Every in-session effect binds the 5 {@link STEP_UP_IN_SESSION_ARMS}.
+ * `session_elevation` (login-stage) binds those 5 plus `enrollmentWitness` (the enrolled persona's own vault-session
+ * read) and `wrongFactorReadback` (the wrong-factor jar's read). It also needs `params.identityPath`, the JSON leaf where
+ * `enrollmentWitness` and `afterRead` serve the enrolled principal id and the credential-free `beforeRead` does not.
+ * Finally, it needs a host-attested `kovo.jar()` transition: `beforeRead -> probe -> afterRead` on ONE jar, with the
+ * probe minting the fresh cookie that `afterRead` carries. A missing piece is named exactly in the rejection.
+ */
+export const STEP_UP_IN_SESSION_ARMS = [
+  'wrongFactor',
+  'unauthControl',
+  'beforeRead',
+  'probe',
+  'afterRead',
+] as const
+export const STEP_UP_SESSION_ELEVATION_CONTRACT = {
+  arms: ['enrollmentWitness', 'wrongFactor', 'wrongFactorReadback', 'unauthControl', 'beforeRead', 'probe', 'afterRead'],
+  loginRoles: ['enrollmentWitness', 'wrongFactorReadback'],
+  identityParam: 'identityPath',
+  jarTransition: ['beforeRead', 'probe', 'afterRead'],
+} as const
+
 const p = (name: string, type: AuthzParamRow['type'], summary: string): AuthzParamRow =>
   Object.freeze({ name, type, summary })
 
@@ -456,6 +479,7 @@ await kovo.diff({ probe: () => kovo.http(a.id, 'PATCH ' + me, { json: { tier: 'o
 kovo.bind({ afterRead: await kovo.http(a.id, me) })`,
       },
       {
+        // The 5 roles are STEP_UP_IN_SESSION_ARMS; `session_elevation` adds STEP_UP_SESSION_ELEVATION_CONTRACT.
         spec: 'protocol_state_step_up_bypass step_up_bypass | +anon | wrongFactor unauthControl > beforeRead > probe > afterRead',
         params: [
           p(

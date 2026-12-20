@@ -23,6 +23,10 @@ import {
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
 import { STEP_UP_FACTOR_TWIN_GAP, stepUpFactorTwinAttested } from '../inline/step-up-factor-twin.ts'
+import {
+  STEP_UP_IN_SESSION_ARMS,
+  STEP_UP_SESSION_ELEVATION_CONTRACT,
+} from './oracle-spec-authz-rows.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import { sealAuthJarTransition, type AuthJarTransitionFact } from './prove-auth-jar-transition.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -105,10 +109,10 @@ const ROTATION_LOGIN_CUSTODY_GAP =
   'login exchange and mints no passwordCanary, so the original / old / new credential login twins are unattested'
 
 /** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
-const STEP_UP_ARMS = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
+const STEP_UP_ARMS = STEP_UP_IN_SESSION_ARMS
 
 /** The `session_elevation` login-stage roles outside {@link STEP_UP_ARMS}. */
-const SESSION_ELEVATION_ROLES = ['enrollmentWitness', 'wrongFactorReadback'] as const
+const SESSION_ELEVATION_ROLES = STEP_UP_SESSION_ELEVATION_CONTRACT.loginRoles
 
 /** Every role any step-up shape cites: each resolves to its ONE causal receipt before shaping. */
 export const STEP_UP_ROLES: readonly string[] = [
@@ -210,6 +214,9 @@ function shapeInSessionStepUp(
     const subGap = { gap: 'role_arm_missing', role: STEP_UP_ARMS[0] } as const
     return { reasonCode: 'missing_protocol_state_custody', gap: CROSS_OP_FACTOR_GUARD_GAP, subGap }
   }
+  // A bound arm the fact log holds no sealed row for is named (never collapsed into the registry arm-gap hint).
+  const unsealedArm = arms.find((ex, i) => ex !== undefined && facts[i] === null)
+  if (unsealedArm !== undefined) return unsealedTranscriptGap(unsealedArm.exchangeId)
   if (!wrong || !unauth || !before || !probe || !after) return null
   if (param.kind === 'absent') return malformedStepUpEffect(params, '')
   const transcript = sealedTranscript(state.exchanges, factOf)
@@ -369,7 +376,8 @@ function sessionElevationArmOf(
 /**
  * Login-stage `step_up_bypass` (`effect: 'session_elevation'`) over host-attested `AuthJarTransitionFact` custody.
  * Fails closed with `missing_protocol_state_custody` whenever no verified `kovo.jar()` transition seals
- * `beforeRead -> probe -> afterRead`, when any of the 7 arms is missing, when `wrongFactor` is not the wire factor
+ * `beforeRead -> probe -> afterRead`, when any of the 7 arms or `params.identityPath` is missing (each named exactly:
+ * `role_arm_missing` / `param_missing`), when `wrongFactor` is not the wire factor
  * twin of `probe`, or when any round hop has no sealed host fact-log row (the transcript is never silently partial). Otherwise shapes the 7-arm `SessionElevationInput` for the untouched confirmation kernel.
  */
 function shapeSessionElevation(
@@ -386,55 +394,51 @@ function shapeSessionElevation(
     }
   }
   const contract = [params.contract]
-  const [enroll, wrong, wrongRb, unauth, before, probe, after] = [
-    'enrollmentWitness',
-    'wrongFactor',
-    'wrongFactorReadback',
-    'unauthControl',
-    'beforeRead',
-    'probe',
-    'afterRead',
-  ].map(params.receiptOf)
-  if (!before || !probe || !after) {
+  const ARMS = STEP_UP_SESSION_ELEVATION_CONTRACT.arms
+  const [enroll, wrong, wrongRb, unauth, before, probe, after] = ARMS.map(params.receiptOf)
+  // Every missing piece is named at once (exact arms, `identityPath`): a malformed identityPath throws up front.
+  const identityPath = params.identityPath()
+  const identityGap = identityPath.length === 0 ? `; ${SESSION_ELEVATION_IDENTITY_GAP}` : ''
+  const identitySubGap =
+    identityPath.length === 0
+      ? ({ gap: 'param_missing', name: STEP_UP_SESSION_ELEVATION_CONTRACT.identityParam } as const)
+      : null
+  const missingArms = ARMS.filter(r => params.receiptOf(r) === undefined)
+  const firstMissing = missingArms[0]
+  if (firstMissing !== undefined) {
     return {
       reasonCode: 'missing_protocol_state_custody',
       gap:
-        `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: record enrollmentWitness, wrongFactor, wrongFactorReadback, ` +
-        'unauthControl, and beforeRead -> probe -> afterRead on one kovo.jar()',
-      subGap: null,
+        `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: missing arm(s) ${missingArms.join(', ')} (record all 7: ` +
+        `${ARMS.join(', ')}; ${STEP_UP_SESSION_ELEVATION_CONTRACT.jarTransition.join(' -> ')} on one kovo.jar())` +
+        identityGap,
+      subGap: { gap: 'role_arm_missing', role: firstMissing },
     }
   }
+  if (!enroll || !wrong || !wrongRb || !unauth || !before || !probe || !after)
+    throw new TypeError('session_elevation: a receipt resolved unbound after every arm was found bound')
   const sealed = sealAuthJarTransition(core, state, { before, probe, after })
   if (sealed.kind === 'unattested') {
     return {
       reasonCode: 'missing_protocol_state_custody',
-      gap: `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: ${sealed.reason}: ${sealed.detail}`,
-      subGap: null,
-    }
-  }
-  if (!enroll || !wrong || !wrongRb || !unauth) {
-    return {
-      reasonCode: 'missing_protocol_state_custody',
-      gap:
-        `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: record all 7 login-stage arms ` +
-        '(enrollmentWitness, wrongFactor, wrongFactorReadback, unauthControl, beforeRead, probe, afterRead)',
-      subGap: null,
+      gap: `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: ${sealed.reason}: ${sealed.detail}${identityGap}`,
+      subGap: identitySubGap,
     }
   }
   const wrongFact = factLog.getExchange(wrong.exchangeId)
   const probeFact = factLog.getExchange(probe.exchangeId)
-  if (!wrongFact || !probeFact) return null
+  if (!wrongFact) return unsealedTranscriptGap(wrong.exchangeId)
+  if (!probeFact) return unsealedTranscriptGap(probe.exchangeId)
   if (!stepUpFactorTwinAttested(wrongFact, probeFact)) {
     const subGap = armTargetMismatchOf(contract[0]!, state.exchanges, 'wrongFactor')
     return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
   }
   const statePath = params.statePath()
-  const identityPath = params.identityPath()
-  if (identityPath.length === 0) {
+  if (identitySubGap !== null) {
     return {
       reasonCode: 'missing_protocol_state_custody',
       gap: SESSION_ELEVATION_IDENTITY_GAP,
-      subGap: { gap: 'param_missing', name: 'identityPath' },
+      subGap: identitySubGap,
     }
   }
   const afterPrincipal = resolveElevatedPrincipal(core, identityPath, enroll, before, after)

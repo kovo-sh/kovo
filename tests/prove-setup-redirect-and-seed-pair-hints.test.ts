@@ -23,8 +23,9 @@ after(async () => {
 
 const REDIRECT_LINE =
   /^org_a setup returned HTTP 303 \(PRG\/redirect; followRedirects is disabled in prove mode\) — complete the PRG as org_a: send a follow-up GET to the Location target .*\.$/m
+// A bodiless DELETE needs no mutationCanary: the line names the owner seed or the canary-less claim, never the pair.
 const PAIR_LINE =
-  /^Delete mode requires BOTH kovo\.mint\('victimCanary'\) \(sent in an owner 2xx write setup\) AND kovo\.mint\('mutationCanary'\) \(sent in the probe\); /m
+  /^Delete mode: seed the owner's entity with kovo\.mint\('victimCanary'\) in an owner 2xx write setup, or skip the canary: /m
 const SESSIONS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
 
 function send(res: ServerResponse, status: number, value: unknown, headers = {}): void {
@@ -163,7 +164,7 @@ describe('b) delete without a victimCanary names the missing seed-pair half; wri
     const del = missingOwnerCanaryDiagnostic(mutationOnly, [ex({})], 'delete')
     assert.equal(del.reasonCode, 'missing_host_victim_canary')
     assert.match(del.hint, PAIR_LINE)
-    assert.match(del.hint, /; mutationCanary was minted without victimCanary\.\n/)
+    assert.match(del.hint, /; mutationCanary was minted without victimCanary \(a bodiless DELETE needs no mutationCanary\)\.\n/)
     const write = missingOwnerCanaryDiagnostic(mutationOnly, [ex({})], 'write')
     assert.equal(write.reasonCode, 'missing_host_victim_canary')
     assert.doesNotMatch(write.hint, /requires BOTH|kovo\.mint\('victimCanary'\)/)
