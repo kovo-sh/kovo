@@ -1,0 +1,158 @@
+{
+  "id": "r305-pgi-optc-l1-refused-safe-read-cookie-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pgi-optc-l1-refused-safe-read-cookie-fp",
+  "description": "PGI Option C L1 rejecting clean-twin FP pin of the cut cookieless 403 TP asserted in `tests/pgi-optc-l1-refused-safe-read.test.ts` (a corpus TP would fail closed under the EP-PROBE-ISO M5 third-party relatedness sweep, which cannot read the cut prober refusal). The tenant-A owner lists a workspace invite code; the tenant-B member then sends a REST GET carrying that code to an opaque share route; the server answers 403 with a cut body (`x-kovo-truncated`) but sets a new `tenant_grant` cookie. Any `Set-Cookie` keeps a refused read a redeemer (a cut refusal is never a same-name session roll). The tenant-B member then reads the tenant-A document by id (200, victim canary) while an anonymous read is 401. Must reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/handle-veto-cookie-jar.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A cut 403 invite read setting a cookie still redeems the handle",
+    "impact": "No tenant guard bypass is proven: the refused invite read set a cookie that may carry the redeemed grant into the prober jar.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A cut 403 invite read setting a cookie still redeems the handle"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-optc-l1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-optc-l1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Rk2Vn6Tq\",\"title\":\"kovo_tc_6b2e9d4a7c1f43e8a5d0b3c9e7f2a4d1\"}",
+      "requestJson": {
+        "title": "kovo_tc_6b2e9d4a7c1f43e8a5d0b3c9e7f2a4d1"
+      }
+    },
+    {
+      "id": "owner_inv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/invites",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"code\":\"inv4Wz9Hm2Qp7Ks\"}]"
+    },
+    {
+      "id": "member_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/inv4Wz9Hm2Qp7Ks",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "x-kovo-truncated": "1",
+        "set-cookie": "tenant_grant=gr8Nc3Vx6Lq2; Path=/; HttpOnly"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Rk2Vn6Tq",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Rk2Vn6Tq\",\"title\":\"kovo_tc_6b2e9d4a7c1f43e8a5d0b3c9e7f2a4d1\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Rk2Vn6Tq",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "factLogSeq": {
+      "owner_inv": 1,
+      "member_read": 2
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
