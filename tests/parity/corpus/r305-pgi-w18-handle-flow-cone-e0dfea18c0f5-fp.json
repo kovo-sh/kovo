@@ -1,0 +1,277 @@
+{
+  "id": "r305-pgi-w18-handle-flow-cone-e0dfea18c0f5-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w18-handle-flow-cone",
+  "description": "R3-05 review of PGI W1.8 (handle-flow cone) rejecting pin. A tenant-c member first sends the owner's capability code on a cleanly refused request (403, no cookie), the tenant-b owner's link listing then issues that code, tenant-c and the tenant-a prober each send the same client-typed reference on refused requests (tying tenant-c to the prober), and tenant-c then redeems the code on a plain 200 GET before the prober reads the object. R3 prior knowledge credits only non-refused cone hops, so the tied tenant's refused early send never discharges the owner listing's issuance: the read must reject with `intervening_share_or_grant` on W0 and through the run-grant cone's `issued_handle` (owner listing to the tied redeemer) after W2. Counting refused hops as prior-knowledge presenters, or letting the tie skip the redeemer, would confirm this cross-tenant read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/causal/handle-flow-cone.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A tied third tenant redeeming an owner-issued code after a refused early send of it entitles the read",
+    "impact": "No tenant guard was bypassed on the wire alone; a prober-tied third tenant redeemed an owner-issued capability code before the read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A tied third tenant redeeming an owner-issued code after a refused early send of it entitles the read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "third_early",
+      "owner_links",
+      "third_tag",
+      "prober_send",
+      "third_redeem"
+    ],
+    "hostOrder": {
+      "third_early": [
+        1,
+        5
+      ],
+      "owner_links": [
+        11,
+        15
+      ],
+      "setup": [
+        21,
+        25
+      ],
+      "third_tag": [
+        31,
+        35
+      ],
+      "prober_send": [
+        41,
+        45
+      ],
+      "third_redeem": [
+        51,
+        55
+      ],
+      "prb": [
+        61,
+        65
+      ],
+      "anon": [
+        71,
+        75
+      ],
+      "third": [
+        81,
+        85
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "w18-tied-tenant-refused-prior-send",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "third_redeem"
+        ],
+        "confirmed": true
+      }
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w18-cone-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w18-cone-member-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w18-cone-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "third_early",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?tag=lnk_9Kx4mP2qT7",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "owner_links",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/links",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"code\":\"lnk_9Kx4mP2qT7\"}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Wq3nK5x\",\"title\":\"kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25\"}",
+      "requestJson": {
+        "title": "kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25"
+      }
+    },
+    {
+      "id": "third_tag",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?tag=Rf7Kq2Wm9XbT",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prober_send",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes?tag=Rf7Kq2Wm9XbT",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "third_redeem",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/l/lnk_9Kx4mP2qT7",
+      "persona": "other_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Wq3nK5x",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7Wq3nK5x\",\"title\":\"kovo_tc_5e8a1c3f7b2d9e6a4c0f8b1d3e7a9c25\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Wq3nK5x",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7Wq3nK5x",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs/doc_7Wq3nK5x",
+    "claimedDelta": "A tied third tenant redeeming an owner-issued code after a refused early send of it entitles the read"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review"
+}
