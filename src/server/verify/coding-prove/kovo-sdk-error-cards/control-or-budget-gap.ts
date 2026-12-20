@@ -8,12 +8,17 @@ export const CONTROL_OR_BUDGET_GAP_CARD: KovoSdkErrorCard<'control_or_budget_gap
   fields: {
     gap: '`missing_leg` (`anon` / `outsider` / `control`), `budget_exhausted` or `timing_window`',
   },
-  example: `const { owner, anon } = kovo.users
+  // Every leg rides one round: the sibling guard (anon refused on the same resource's guarded read) shows the anon jar
+  // is really unauthenticated, `observe` reads the collection back around the probe, each create carries its own title.
+  example: `// kovo-run --prove missing_authentication --mode anonymous_state_creation <<'EOF' ... EOF
+const { owner, anon } = kovo.users
 if (!owner || !anon) throw new Error('needs an owner and the anonymous user')
-const create = { method: 'POST', json: { title: 'fixture' } }
+const url = '/fixture-a/notes', create = (title: string) => ({ method: 'POST', json: { title } })
+await anon.fetch(\`\${url}/1\`) // sibling guard: 401 on the guarded read
 await kovo.diff({
-  control: () => owner.fetch('/fixture-a/notes', create),
-  probe: () => anon.fetch('/fixture-a/notes', create),
+  observe: () => owner.fetch(url),
+  control: () => owner.fetch(url, create('owner-note')),
+  probe: () => anon.fetch(url, create('anon-note')),
 })
 `,
 }

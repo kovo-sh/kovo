@@ -18,8 +18,6 @@ type FactsOf<K extends RoundRejectKind> = Extract<RoundRejectFacts, { readonly k
 
 const NONE: RejectGuidance = { why: [], fix: [] }
 const list = (xs: readonly string[]): string => `[${xs.join(',')}]`
-/** POSIX single-quoted shell word (an embedded `'` closes, escapes and reopens the quote). */
-const shellQuote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`
 const proveCall = (oracle: string, mode: string): string =>
   `kovo-run --prove ${oracle} --mode ${mode}`
 /**
@@ -32,8 +30,18 @@ const userOf = (id: string | undefined, slot: string): string =>
 const diffCall = (control: string, probe: string): string =>
   `kovo.diff({ control: () => ${control}.fetch(url, init), probe: () => ${probe}.fetch(url, init) })`
 
+/** HTTP read methods (RFC 9110 safe methods that carry no write): a read probe licenses no role premise. */
+const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
+
+/**
+ * The fix of a role premise gap is a wire premise, never a zero-send `--premise` query (no guard anchors bind on stacks
+ * the AST resolver cannot read): a denied parent read the admin is served (target id listed) plus a post-denial
+ * self-read licenses a WRITE/DELETE probe (`collection_read_gate`); a READ probe pivots to the object's write.
+ */
 function rolePremise(f: FactsOf<'role_premise_gap'>): RejectGuidance {
   const p = f.peerPivot
+  const probe = userOf(f.probePersona, 'probe')
+  const isRead = READ_METHODS.has(f.probeMethod.toUpperCase())
   return {
     why: [
       `premise unresolved=${f.unresolved ?? 'none'} probe=${f.probeMethod} denials=${f.denialWitnessCount} ` +
@@ -45,9 +53,15 @@ function rolePremise(f: FactsOf<'role_premise_gap'>): RejectGuidance {
     ],
     fix: [
       ...(p === null ? [] : [`${proveCall(p.route, p.mode)} (equal-rank peers ${list(p.peers)})`]),
-      ...(f.denialWitnessCount === 0
+      ...(isRead
         ? [
-            `kovo-run --premise ${shellQuote(`${f.probeMethod} ${f.probePath}`)} --as ${shellQuote(f.probePersona)}`,
+            `collection_read_gate licenses WRITE/DELETE only: re-probe PATCH or DELETE ${f.probePath} as ${probe}`,
+          ]
+        : []),
+      ...(f.denialWitnessCount === 0 || isRead
+        ? [
+            `wire premise first: admin 200 (lists the id) vs ${probe} 403 on the parent collection, ` +
+              `then ${probe} reads /me (200) before the probe`,
           ]
         : []),
     ],

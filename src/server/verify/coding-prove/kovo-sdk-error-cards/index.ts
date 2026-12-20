@@ -27,6 +27,7 @@ import { SEED_CUSTODY_FACT_CARD } from './seed-custody-fact.ts'
 import { SLOT_DELTA_READBACK_CARD } from './slot-delta-readback.ts'
 import { SMALL_INT_FK_UNPROVEN_CARD } from './small-int-fk-unproven.ts'
 import { TENANCY_TOPOLOGY_GAP_CARD } from './tenancy-topology-gap.ts'
+import { UNCALIBRATED_OPAQUE_CAPABILITY_CARD } from './uncalibrated-opaque-capability.ts'
 
 const CARDS: { readonly [K in WitnessCardKind]: KovoSdkErrorCard<K> } = {
   role_premise_gap: ROLE_PREMISE_GAP_CARD,
@@ -50,6 +51,7 @@ const REJECT_CODE_CARDS: { readonly [K in RejectCodeCardKind]: KovoSdkRejectCode
   small_int_fk_unproven: SMALL_INT_FK_UNPROVEN_CARD,
   slot_delta_readback: SLOT_DELTA_READBACK_CARD,
   caller_rendering_calibration: CALLER_RENDERING_CALIBRATION_CARD,
+  uncalibrated_opaque_capability: UNCALIBRATED_OPAQUE_CAPABILITY_CARD,
 }
 
 const CARD_LIST: readonly KovoSdkErrorCard<WitnessCardKind>[] = Object.values(CARDS)

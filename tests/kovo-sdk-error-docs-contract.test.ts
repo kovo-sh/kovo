@@ -136,6 +136,7 @@ const REJECT_CODE_CARDS = {
   small_int_fk_unproven: ['small_int_fk_unproven'],
   slot_delta_readback: ['missing_readback_field'],
   caller_rendering_calibration: ['read_only_response_mismatch'],
+  uncalibrated_opaque_capability: ['uncalibrated_opaque_capability'],
 } as const satisfies Record<RejectCodeCardKind, readonly string[]>
 
 const HELPER_MODULES = new Set(['index.ts', 'card.ts', 'reject-code-card.ts'])

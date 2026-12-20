@@ -13,6 +13,7 @@ export type RejectCodeCardKind =
   | 'small_int_fk_unproven'
   | 'slot_delta_readback'
   | 'caller_rendering_calibration'
+  | 'uncalibrated_opaque_capability'
 
 export interface KovoSdkRejectCodeCard<K extends RejectCodeCardKind> {
   readonly kind: K
