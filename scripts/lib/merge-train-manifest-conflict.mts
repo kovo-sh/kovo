@@ -67,7 +67,7 @@ import {
   type ToolHost,
   type ToolSpec,
 } from './merge-train-regen-registry.mts'
-import { attestRowTool } from './merge-train-row-tool-exit.mts'
+import { attestRowTool, rowToolBasePins } from './merge-train-row-tool-exit.mts'
 import { isPlansLedgerPath, resolvePlansAppend } from './merge-train-plans-append.mts'
 import { thrownMergeFail } from './merge-train-thrown-fail.mts'
 import { resolveTimingsSeed, stageText } from './merge-train-conflict-stages.mts'
@@ -233,10 +233,22 @@ function runTool(
   )
 }
 
+/** The last lines of `text`, one line (` | `-joined) so a ledger line keeps them. */
+const tailOf = (text: string) =>
+  text
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean)
+    .slice(-3)
+    .join(' | ')
+
+/** A failed tool's one-line text: its stderr tail (the cause a check reports), and its stdout tail when it has one. */
 function exitText(cmd: readonly string[], code: unknown, stdout: string, stderr: string): string {
   if (code === 0) return ''
-  const tail = `${stderr}${stdout}`.trim().split('\n').slice(-3).join(' | ')
-  return `${cmd.join(' ')} exited ${code ?? 'signal'}: ${tail}`
+  const err = tailOf(stderr)
+  const out = tailOf(stdout)
+  const tail = [err && `stderr: ${err}`, out && `stdout: ${out}`].filter(Boolean).join('; ')
+  return `${cmd.join(' ')} exited ${code ?? 'signal'}: ${tail || '(no output)'}`
 }
 
 /**
@@ -259,7 +271,9 @@ function runOnRowHost(
   env: Env,
   say: (line: string) => void,
 ): RowToolOutcome {
-  const tool = attestRowTool(argv)
+  // The remote route reads the caller's base (resolved here), never the snapshot the job script pins; a local run
+  // reads `env` itself.
+  const tool = attestRowTool(argv, rowToolBasePins(wt, env))
   const run = { label: host.label, cwd: wt, env, timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, say }
   const out = offloadWithCapacityWait({ ...run, clock: wallClock }, () =>
     runOffloadedPostJobCommand({
@@ -288,8 +302,10 @@ function runOnRowHost(
         out.result.status === null ? closeExit(null, null, '') : shellExit(out.result.status),
       ) // spawnTool's own failure text ('' = pass); status = exitStatus of its observed ChildExit
     case 'remote': {
-      const { status, stdout, stderr } = out.result
-      return failed(exitText(argv, status, stdout, stderr), () => tool.remoteExit(stderr))
+      // remote-exec --json: the job's stdout + stderr arrive on stderr; its stdout is the transport's result JSON.
+      const { status, stderr } = out.result
+      const text = exitText(argv, status, '', tool.toolStderr(stderr))
+      return failed(text, () => tool.remoteExit(stderr))
     }
     default: {
       const never: never = out
