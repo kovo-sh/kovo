@@ -14,6 +14,7 @@
 import { execFile, spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { constants as osConstants } from 'node:os'
+import { StringDecoder } from 'node:string_decoder'
 import { nodeCompileCacheShellLines } from './node-compile-cache.mts'
 
 /** Extra wall time past the ssh connect timeout before a cleanup / signal ssh is killed. */
@@ -112,7 +113,19 @@ export function spawnStreamingPromise(
       child.stdin?.end(input)
     }
     let errBuf = ''
-    child.stdout?.on('data', (chunk: Buffer) => stdout?.write?.(chunk))
+    // One sink for both streams (`remote-exec --json` puts the job's stdout on stderr): the stderr lines below are
+    // written whole, so stdout must be too, or a stderr line lands inside a stdout line spanning pipe chunks.
+    const shared = Boolean(onStderrLine) && stdout != null && stdout === stderr
+    const outText = new StringDecoder('utf8') // a multi-byte char split across chunks stays whole
+    let outBuf = ''
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (!shared) return void stdout?.write?.(chunk)
+      const text = outText.write(chunk)
+      const nl = text.lastIndexOf('\n')
+      if (nl < 0) return void (outBuf += text)
+      stdout?.write?.(outBuf + text.slice(0, nl + 1))
+      outBuf = text.slice(nl + 1)
+    })
     child.stderr?.on('data', (chunk: Buffer) => {
       if (!onStderrLine) return void stderr?.write?.(chunk)
       errBuf += chunk.toString('utf8')
@@ -127,6 +140,8 @@ export function spawnStreamingPromise(
       res({ code: null, error: (err as NodeJS.ErrnoException)?.code ?? 'spawn_failed' }),
     )
     child.on('close', (code, sig) => {
+      outBuf += outText.end()
+      if (outBuf) stdout?.write?.(outBuf)
       if (onStderrLine && errBuf && !onStderrLine(errBuf)) stderr?.write?.(errBuf)
       const exitCode = typeof code === 'number' ? code : signalExitCode(sig)
       res({
