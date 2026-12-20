@@ -1,0 +1,272 @@
+/**
+ * Read-only DTOs of the `kovo inspect` query core (`src/server/session-query/`).
+ *
+ * Every string is returned exactly as persisted: no clipping, no reshaping, no re-redaction (writers redact before a
+ * byte reaches disk; a UI projection such as `readWorkerSession()` applies its own preview clip + run keyring).
+ * Genuine absence is modelled as a tagged union, never as an optional field with a silent fallback.
+ */
+import type {
+  CounterfactualStats,
+  CounterfactualUnlockSummary,
+  KisRejectTuple,
+} from '../verify/diagnostics/counterfactual-diff.ts'
+
+/** Lookup of one keyed row: found, or not found under that id. */
+export type Lookup<T> =
+  | { readonly kind: 'found'; readonly value: T }
+  | { readonly kind: 'not_found'; readonly id: string }
+
+/** A JSON-text SQLite column: parsed JSON, or the verbatim text when it does not parse. */
+export type JsonColumn =
+  | { readonly kind: 'json'; readonly value: unknown }
+  | { readonly kind: 'raw'; readonly text: string }
+
+// ------------------------------------------------------------------------------------------------
+// Worker session DB (`agent-sessions/<sessionId>.sqlite`)
+// ------------------------------------------------------------------------------------------------
+
+/** Provider-reported usage of one assistant turn (pi-ai `Usage`). */
+export interface SessionUsage {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cacheReadTokens: number
+  readonly cacheWriteTokens: number
+  /** Reasoning subset of `outputTokens`; `null` when the provider reports no breakdown. */
+  readonly reasoningTokens: number | null
+  readonly totalTokens: number
+  readonly costUsd: number
+}
+
+/** The `toolResult` message answering one tool call, or `pending` when none was persisted. */
+export type SessionToolResult =
+  | { readonly kind: 'pending' }
+  | {
+      readonly kind: 'returned'
+      /** Every text part of `content`, newline-joined (unclipped). */
+      readonly text: string
+      /** The verbatim persisted `content` value. */
+      readonly content: unknown
+      readonly isError: boolean
+      readonly durationMs: number | null
+      readonly timestamp: number | null
+    }
+
+export interface SessionToolCall {
+  /** Provider call id; `tc-<turn>-<index>` when the persisted block carries none. */
+  readonly id: string
+  readonly name: string
+  /** The verbatim persisted `arguments` value. */
+  readonly arguments: unknown
+  readonly result: SessionToolResult
+}
+
+/** One assistant message (one model turn), 1-based in commit order. */
+export interface SessionTurn {
+  readonly turn: number
+  readonly entryId: string
+  readonly commitSeq: number
+  readonly timestamp: number | null
+  readonly durationMs: number | null
+  readonly model: string | null
+  readonly provider: string | null
+  readonly stopReason: string | null
+  readonly usage: SessionUsage | null
+  /** Verbatim `thinking` blocks in order (untrimmed, unclipped). */
+  readonly thinking: readonly string[]
+  /** Verbatim `text` blocks in order (untrimmed, unclipped). */
+  readonly text: readonly string[]
+  readonly toolCalls: readonly SessionToolCall[]
+}
+
+export type SessionRead =
+  | { readonly kind: 'absent'; readonly path: string }
+  | {
+      readonly kind: 'read'
+      readonly path: string
+      readonly turns: readonly SessionTurn[]
+      /** Entry rows whose record is not a JSON object with a `model[]` array. */
+      readonly unreadableRows: number
+      /** `toolResult` messages whose `toolCallId` matches no earlier tool call. */
+      readonly orphanToolResults: number
+    }
+
+// ------------------------------------------------------------------------------------------------
+// Run DB (`kovo.sqlite`)
+// ------------------------------------------------------------------------------------------------
+
+export interface RunWorker {
+  readonly workerId: string
+  readonly sessionId: string
+  readonly title: string
+  readonly phase: string
+  readonly status: string
+  readonly turnsUsed: number
+  readonly requestsUsed: number
+  readonly createdAt: number
+}
+
+export interface RunCounts {
+  readonly events: number
+  readonly exchanges: number
+  readonly findingsByStatus: Readonly<Record<string, number>>
+  readonly kisByOutcome: Readonly<Record<string, number>>
+}
+
+export interface RunSummary {
+  readonly runId: string
+  readonly status: string
+  readonly phase: string
+  readonly goal: string
+  readonly createdAt: number
+  readonly spentUsd: number
+  readonly spentTokens: number
+  readonly spentRequests: number
+  readonly turnsUsed: number
+  readonly workers: readonly RunWorker[]
+  readonly counts: RunCounts
+}
+
+export interface TimelineEvent {
+  readonly id: number
+  readonly kind: string
+  readonly message: string
+  readonly detail: JsonColumn
+  readonly createdAt: number
+}
+
+/** One `broker_exchanges` row, verbatim. */
+export interface ExchangeRecord {
+  readonly exchangeId: string
+  readonly runId: string
+  readonly workerId: string
+  readonly origin: string
+  readonly finalOrigin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly persona: string | null
+  readonly status: number
+  readonly mediaType: string
+  readonly requestHeaders: JsonColumn
+  readonly responseHeaders: JsonColumn
+  readonly bodyPreview: string
+  readonly bodyArtifactId: string | null
+  readonly bodySha256: string
+  readonly durationMs: number
+  readonly createdAt: number
+}
+
+/** Field-level differential between two recorded exchanges (`a` -> `b`). */
+export interface ExchangeDiff {
+  readonly a: string
+  readonly b: string
+  readonly status: { readonly a: number; readonly b: number; readonly same: boolean }
+  readonly persona: { readonly a: string | null; readonly b: string | null; readonly same: boolean }
+  readonly target: { readonly same: boolean }
+  readonly bodySame: boolean
+  readonly responseHeaders: {
+    readonly added: readonly string[]
+    readonly removed: readonly string[]
+    readonly changed: readonly string[]
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Scratch sidecars + cross-artifact joins
+// ------------------------------------------------------------------------------------------------
+
+/** Worker scratch directory a join reads sidecars from, or none (DB-only query). */
+export type ScratchScope =
+  | { readonly kind: 'scratch'; readonly dir: string }
+  | { readonly kind: 'db_only' }
+
+/** `exchanges/r<N>.call.json`: the tool call that ran explore round `N`. */
+export interface RoundCallSidecar {
+  readonly toolCallId: string
+  readonly round: number
+}
+
+/** `browser/<visitId>.meta.json`: the exchanges one browser visit produced. */
+export interface VisitMetaSidecar {
+  readonly visitId: string
+  readonly exchangeIds: readonly string[]
+  readonly toolCallId: string | null
+}
+
+/** Explore round `N` with its archived exchanges (`r<N>-e<M>.meta.json`), joined to its tool call when recorded. */
+export type RoundLink =
+  | {
+      readonly kind: 'linked'
+      readonly round: number
+      readonly toolCallId: string
+      readonly exchangeIds: readonly string[]
+    }
+  | {
+      readonly kind: 'call_sidecar_absent'
+      readonly round: number
+      readonly exchangeIds: readonly string[]
+    }
+  | {
+      readonly kind: 'call_sidecar_invalid'
+      readonly round: number
+      readonly exchangeIds: readonly string[]
+      readonly reason: string
+    }
+
+/** One browser visit (`browser/<visitId>.jsonl`), joined to its exchanges when its meta sidecar is recorded. */
+export type VisitLink =
+  | {
+      readonly kind: 'linked'
+      readonly visitId: string
+      readonly frames: number
+      readonly exchangeIds: readonly string[]
+      readonly toolCallId: string | null
+    }
+  | { readonly kind: 'meta_sidecar_absent'; readonly visitId: string; readonly frames: number }
+  | {
+      readonly kind: 'meta_sidecar_invalid'
+      readonly visitId: string
+      readonly frames: number
+      readonly reason: string
+    }
+
+export interface ScratchJoins {
+  readonly rounds: readonly RoundLink[]
+  readonly visits: readonly VisitLink[]
+  /** `r<N>-e<M>.meta.json` archives that are malformed or cite no `exchangeId` (counted, never dropped silently). */
+  readonly malformedArchiveMetas: number
+}
+
+/** An exchange id resolved across the run DB and the worker scratch sidecars. */
+export interface ExchangeJoin {
+  readonly record: Lookup<ExchangeRecord>
+  readonly rounds: readonly RoundLink[]
+  readonly visits: readonly VisitLink[]
+}
+
+/** Turn `N` of a session, or why it is unavailable. */
+export type TurnLookup =
+  | { readonly kind: 'found'; readonly value: SessionTurn }
+  | { readonly kind: 'session_absent'; readonly path: string }
+  | { readonly kind: 'not_found'; readonly id: string }
+
+/** A tool call resolved to its turn and to every explore round / visit it produced. */
+export interface ToolCallJoin {
+  readonly toolCallId: string
+  readonly turn: Lookup<SessionTurn>
+  readonly rounds: readonly RoundLink[]
+  readonly visits: readonly VisitLink[]
+}
+
+// ------------------------------------------------------------------------------------------------
+// Counterfactual `why` (same semantics as `scripts/kovo-why.ts` native KIS mode)
+// ------------------------------------------------------------------------------------------------
+
+export interface WhyResult {
+  readonly runId: string
+  readonly snapshots: number
+  /** Rows `readKernelInputSnapshot` refused (malformed / unknown codec / exchange integrity). */
+  readonly invalidSnapshots: number
+  readonly analysis: CounterfactualStats
+  readonly unlocks: readonly CounterfactualUnlockSummary[]
+  readonly rejectTuples: readonly KisRejectTuple[]
+}
