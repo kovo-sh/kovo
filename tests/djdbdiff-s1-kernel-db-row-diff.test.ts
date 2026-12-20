@@ -1754,7 +1754,11 @@ describe('DJ-DBDIFF S8b: the run-veto causal horizon extends through every disch
 
   test('clean twin: a fourth-party grant naming only the peer between s3 and peerOwn vetoes, admin or equal rank', () => {
     for (const who of [ADMIN, FOURTH])
-      assert.equal(reason(beforePeerOwn(grant(who))), 'db_row_diff_foreign_prior_write', who.persona)
+      assert.equal(
+        reason(beforePeerOwn(grant(who))),
+        'db_row_diff_foreign_prior_write',
+        who.persona,
+      )
   })
 
   test('clean twin: an actor write between s3 and peerOwn (a capability granted after s3) vetoes', () => {

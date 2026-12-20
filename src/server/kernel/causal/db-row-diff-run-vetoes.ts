@@ -557,8 +557,7 @@ export function foreignPriorWrite(
   ].filter(v => isValidBaselineObjectId(v))
   const ids = [...partyIds, ...peerIds(discharges)]
   // A discharging peer's own exchange naming its own row or id is judged by `peerTainted`, never as a fourth party's.
-  const peerOwnArm = (arm: CustodyArm): boolean =>
-    discharges.some(d => sameParty(arm, d.ctrl))
+  const peerOwnArm = (arm: CustodyArm): boolean => discharges.some(d => sameParty(arm, d.ctrl))
   const s0 = snapPlace(input.bracket.s0PreControl)
   const rankedAboveOrUnranked = (arm: CustodyArm): boolean => {
     const order = rankAgainst(arm, probe)
