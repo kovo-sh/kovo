@@ -39,7 +39,7 @@ import {
 import { runPool, sealedRun, type SealedRun } from '../support/tenancy-sealed-run.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
+import { plantedRowSlot, type CompoundSwapPorts } from '../support/planted-row-target.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import { PRG_ARM_LISTS } from '../support/object-binding-prg-legs.ts'
 import { prgNodeBinding, type PrgRunInput } from '../support/tenancy-prg-node-binding.ts'
@@ -52,6 +52,8 @@ import {
 import { ID_KEY_RE, isRecordIdKey } from '../support/tenancy-record-id-keys.ts'
 import {
   collectionPageBinding,
+  collectionScopedForeignSighting,
+  dbPlantedInPlaceHtmlReadId,
   foreignSighting,
   hostOrder,
   htmlAnchorReadId,
@@ -61,6 +63,7 @@ import {
   isNonJsonCreate,
   isStaticTail,
   lineageAfter,
+  queryFree,
   rendersCanary,
   responseMayCarry,
   sealedRef,
@@ -147,10 +150,6 @@ function createdIdKeys(last: string | undefined): ReadonlySet<string> | null {
     ...ID_SUFFIXES,
     ...[...stems].flatMap(stem => ID_SUFFIXES.map(sfx => stem + sfx)),
   ])
-}
-/** `f`'s sealed request target carries no query pair (an undecodable, contradicted or unsealed target does). */
-function queryFree(f: FactExchange): boolean {
-  return sealedQueryPairs(f)?.length === 0
 }
 /** `f`'s sealed request body (wire text + its fact-graph JSON decode); null = unobservable. */
 const requestBodyOf = (f: FactExchange) => {
@@ -542,12 +541,16 @@ function nonEchoingCreatedBinding(
     if (prg.kind === 'refused') return PRG_REFUSED
     if (peer) return UNBOUND
     const raw = [...(w.victimSetupExchange ? [w.victimSetupExchange] : []), ...(w.transcript ?? [])]
-    const before = hostOrder(graph)
+    const before = hostOrder(graph),
+      ms = pathSegments(mf.pathAndQuery)
     const reads = lineageAfter(graph, mf, raw)
       .slice(1)
       .filter(r => before(r, pf)) // CANARY10
-    const seen = (x: string) => foreignSighting(graph, mf, pf, x)
-    const anchored = htmlAnchorReadId(mf, pf, w, graph.exchanges, reads, seen)
+    const seen = (x: string, denials?: ReadonlySet<FactExchange>) =>
+      collectionScopedForeignSighting(graph, mf, pf, x, ms[ms.lastIndexOf(x) - 1] ?? null, denials)
+    const anchored =
+      htmlAnchorReadId(mf, pf, w, graph.exchanges, reads, seen) ??
+      dbPlantedInPlaceHtmlReadId(mf, pf, w, graph, reads, plantedCustodyPk(w), seen)
     const viaAnchor =
       anchored === null ? null : { id: anchored, holds: () => false, collection: false }
     return verdictOf(ownerReadbackBinding(graph, mf, pf, w) ?? viaAnchor)
@@ -609,7 +612,12 @@ function formWriteBinding(
 }
 /** The `tenancy_canary` input fields the W10 created-object binding reads (the raw transcript plus the PRG run). */
 type CreatedBindingInput = PrgBindingInput & PlantedReadInput
-
+/** DJ-WIRE-ANCHOR S3: the canary's ONE mint record's host `custody` {@link plantedRowSlot} pk (a read `victim_seed`). */
+function plantedCustodyPk(w: CreatedBindingInput): string | null {
+  const mints = (w.hostMintLedger ?? []).filter(m => m.canary === w.victimCanary)
+  const slot = mints.length === 1 ? plantedRowSlot(mints[0]!, w.mode) : null
+  return slot?.kind === 'custody' ? slot.pk : null
+}
 /** The k2 PRG run's sealed-transcript port over this oracle's own primitives (`tenancy-location-id.ts`). */
 const PRG_SEAL = { sealFactTranscript, factPrincipalKey, sealedAddressRequest }
 
@@ -708,13 +716,6 @@ function ownerReadbackBinding(
     ? { id, holds: () => false, collection: false }
     : null
 }
-/** `f`'s lossless decoded query pairs through its sealed evidence view, or null (unsealed / undecodable / contradicted). */
-function sealedQueryPairs(f: FactExchange): readonly (readonly [string, string])[] | null {
-  const s = sealedRef(f),
-    q = s?.v.queryPairs(s.r)
-  return q?.ok ? q.value : null
-}
-
 /**
  * VOBM-3: the {@link CompoundSwapPorts} over `g` for victim `canary` / object `pk` (the one port builder of the HTML-seed
  * compound / exact-target swap reads; DJ6-S1 folded the former query-pk and parent-tenant port layers into it).
