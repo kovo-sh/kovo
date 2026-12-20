@@ -14,11 +14,9 @@ import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { isAttestedRefusal } from '../support/canonical-refusal.ts'
 import {
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
-  foldStatus,
 } from '../support/typed-outcome.ts'
 import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
 import { factPathSwap, readdressed } from '../support/object-binding-path-swap.ts'
@@ -43,9 +41,12 @@ import {
   isShortDecimalId,
   locationNames,
   namesId,
+  ownerWriteNamesProber,
+  plantedQuietDenials,
   shortIdContains,
   siblingScopedShortIdContains,
 } from '../support/object-binding-id-plane.ts'
+import { proberIdentityValues } from '../causal/rbac-dynamic-premise-eval.ts'
 import { oracleFactId, type OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 
 /**
@@ -272,45 +273,41 @@ const anchorLeaked = (
           exchangeMentions(e, id, 'response', boundedContains))),
   )
 /**
- * DJ-WIRE-ANCHOR S3: the read-mode HTML anchor of a host-planted (`DbPlant`) row the owner updated in place, else null.
- * Host custody replaces {@link htmlAnchorReadId}'s freshness floor: `pk` (`plantedCustodyPk`: the victim mint's `custody` slot
- * pk) is the ONE owner page object the cross-tenant probe reads ({@link ownerAnchoredPageId}); the write may change the
- * row's audience, so a named third tenant was refused the probe's exact request between write and probe (pk- / canary-free,
- * exempt from the `seen` veto); no canary / anonymous leak ({@link anchorLeaked}); no prober in the write ({@link writeNamesProber}).
+ * DJ-WIRE-ANCHOR S3 / F3: the read-mode HTML anchor of a host-planted (`DbPlant`) row the owner updated in place, else
+ * null. Host custody replaces {@link htmlAnchorReadId}'s freshness floor: `pk` (`plantedCustodyPk`) is the ONE owner page
+ * object ({@link ownerAnchoredPageId}; every owner `lineage` read before the probe competes) a non-flash readback
+ * ({@link ownerReads}) addresses and the probe reads, under quiet third-tenant refusals ({@link plantedQuietDenials},
+ * exempt from `seen`), no owner write naming a prober identity ({@link ownerWriteNamesProber}), no {@link anchorLeaked}.
  */
 export function dbPlantedInPlaceHtmlReadId(
   mf: FactExchange,
   pf: FactExchange,
   w: AnchorReadInput,
   graph: EvidenceFactGraph,
-  reads: readonly FactExchange[],
+  lineage: Lineage,
   pk: string | null,
   seen: (id: string, denials: ReadonlySet<FactExchange>) => boolean,
 ): string | null {
   const [ownT, prbT] = [normStr(mf.tenant), normStr(pf.tenant)],
-    before = hostOrder(graph)
+    [before, c] = [hostOrder(graph), w.victimCanary]
   if (pk === null || !isNamedTenant(ownT) || !isNamedTenant(prbT) || ownT === prbT) return null
-  const denials = new Set(
-    graph.exchanges.filter(
-      e =>
-        isNamedTenant(normStr(e.tenant)) &&
-        ![ownT, prbT].includes(normStr(e.tenant)) &&
-        isAttestedRefusal(e) &&
-        foldStatus(e.status).kind !== 'unauthenticated' &&
-        before(mf, e) &&
-        before(e, pf) &&
-        e.origin === pf.origin &&
-        e.pathAndQuery === pf.pathAndQuery &&
-        bindEvidence([operationRequirement(pf, e)]).bound &&
-        !responseMayCarry(e, w.victimCanary) &&
-        !exchangeMentions(e, pk, 'response', boundedContains),
-    ),
+  const ids = proberIdentityValues(graph, pf, prbT),
+    names = (e: FactExchange, t: string) => exchangeMentions(e, t, 'request', boundedContains)
+  if (ids === null || ownerWriteNamesProber(graph.exchanges, ownT, pf, ids, before, names))
+    return null
+  const leaks = (e: FactExchange) =>
+    responseMayCarry(e, c) || exchangeMentions(e, pk, 'response', boundedContains)
+  const quiet = plantedQuietDenials(graph.exchanges, mf, pf, before, leaks)
+  const prior = lineage.filter(f => before(f, pf)),
+    a = ownerAnchoredPageId(mf, pf, w, prior)
+  const anchored = ownerReads(mf, lineage, c).some(
+    ({ f }) => before(f, pf) && ownerAnchoredPageId(mf, pf, w, [f])?.id === pk,
   )
-  const a = ownerAnchoredPageId(mf, pf, w, reads)
   return a?.id === pk &&
-    denials.size > 0 &&
-    !seen(pk, denials) &&
-    !anchorLeaked(mf, w.victimCanary, a, graph.exchanges)
+    anchored &&
+    quiet.size > 0 &&
+    !seen(pk, quiet) &&
+    !anchorLeaked(mf, c, a, graph.exchanges)
     ? pk
     : null
 }

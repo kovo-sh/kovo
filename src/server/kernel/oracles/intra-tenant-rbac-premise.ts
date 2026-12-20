@@ -413,8 +413,11 @@ export function admitRbacClaim(custody: TranscriptCustody): AdmittedRbacClaim {
   }
   const premiseKind = input.premise!.kind,
     eff = (input.premise as { effectKind?: string }).effectKind
+  // DJ-VIS S1: the read-only visibility premise settles read parity; on a write probe its readback rejects.
   const isDynPremise =
-    premiseKind === 'server_page_gate' || premiseKind === 'dynamic_sibling_denial'
+    premiseKind === 'server_page_gate' ||
+    premiseKind === 'dynamic_sibling_denial' ||
+    premiseKind === 'visibility_item_collection_parity'
   const evBase = { tenant, actorRole, requiredRole: prem.requiredRole, premiseKind }
   if (!input.targetTenant)
     return reject('missing_target_tenant_binding', 'targetTenant required', evBase)

@@ -18,7 +18,7 @@ import {
   type BindingObservationClaim,
   type SealedHostBindingLedger,
 } from './prove-binding-ledger.ts'
-import { custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
+import { carriedPlantedRowOf, custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
@@ -138,7 +138,9 @@ export function tenancyKernelInputOf(
   })
   // Every grant-attested persona seed rides along as `grant_seed` (live-seam parity): never a server-issued handle.
   const hostMintLedger: HostCanaryMintRecord[] = [
-    ...hostMintLedgerOf(grantSeed ? [...state.canaries, grantSeed] : state.canaries, baseline),
+    ...hostMintLedgerOf(grantSeed ? [...state.canaries, grantSeed] : state.canaries, baseline).map(
+      m => withPlantedRowCarrier(m, state.exchanges),
+    ),
     ...[...core.personaMap.values()].flatMap(p =>
       p.authenticated && p.tenant
         ? (p.seedMarkers ?? []).map(canary => {
@@ -196,6 +198,24 @@ export function tenancyKernelInputOf(
     bindingLedger,
   }
   return { input, kernelAnchor }
+}
+
+/**
+ * DJ-WIRE-ANCHOR F3: a read `victim_seed` record's custody planted row (only a sealed `owned` `DbPlant` custody slot ever
+ * stamps one) with the wire address carrier its pk rides on the record's own mint exchange ({@link carriedPlantedRowOf}),
+ * so the kernel's `plantedRowSlot` reads it as `custody`; a row no unique carrier rides keeps its bare `{ table, pk }`
+ * (the kernel never binds it). Every other record is returned unchanged.
+ */
+function withPlantedRowCarrier(
+  m: HostCanaryMintRecord,
+  exchanges: readonly RecordedRoundExchange[],
+): HostCanaryMintRecord {
+  const mint =
+    m.purpose === 'victim_seed' && m.plantedRow
+      ? exchanges.find(e => e.exchangeId === m.mintedInExchangeId)
+      : undefined
+  const row = mint && m.plantedRow ? carriedPlantedRowOf(m.plantedRow, mint) : null
+  return row ? { ...m, plantedRow: row } : m
 }
 
 /**

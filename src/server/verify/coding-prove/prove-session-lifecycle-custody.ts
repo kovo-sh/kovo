@@ -201,6 +201,73 @@ export function sessionEndingPersonaSession(
   }
 }
 
+/**
+ * The round's transport session plan. Every round gets its own cookie/CSRF jar riding the persona's existing session
+ * (no target login per `kovo-run`); only a proof round whose oracle contract ends a session as its evidence
+ * (`roundSessionLifecycleOf` `session_ending`) keys its round `session` as an upstream login
+ * (`upstreamLoginSessionKey`, `prove-host-sandbox.ts` `roundSessionPlan`) so the shared session survives it. That round also keeps its plain `roundJar` key: a
+ * persona the round never logs out rides it instead of minting a login of its own ({@link roundPersonaSessions}).
+ */
+export type RoundSessionPlan =
+  | { readonly kind: 'round_jar'; readonly session: string }
+  | {
+      readonly kind: 'session_ending'
+      readonly session: string
+      readonly roundJar: string
+      readonly lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>
+    }
+
+/**
+ * The round's ONE per-persona transport session resolver (`RoundState.personaSessionOf`): every send of the round
+ * (script hops through `prove-host-sandbox.ts` `scopeSessionEndingLogins`, host replays through `prepareExchange`)
+ * keys its session here, so all of one persona's hops share a single credential binding whichever path sends first.
+ * A `round_jar` round's personas all ride `plan.session`. A `session_ending` round keys each persona once, on its
+ * first send ({@link sessionEndingPersonaSession} over its {@link temporalPersonaRoleOf} role, from its host provenance
+ * and the round's provisioned-subject custody, and the round's bound `revocationKind` at that moment); `keyed` is the persona -> session ledger the round-jar release reads.
+ */
+export function roundPersonaSessions(
+  plan: RoundSessionPlan,
+  round: {
+    readonly exchanges: () => readonly RecordedProveExchange[]
+    readonly boundRevocationKind: () => unknown
+    /** The persona's host provenance (`prove-temporal-subject-custody.ts` `roundPersonaProvenanceOf`). */
+    readonly provenanceOf: (persona: string) => PersonaProvenance
+    /** Whether the round holds a provisioned subject (`roundSubjectCustodyOf`). */
+    readonly subjectCustody: () => RoundSubjectCustody
+  },
+): {
+  readonly sessionOf: (persona: string) => string
+  readonly keyed: ReadonlyMap<string, string>
+} {
+  const keyed = new Map<string, string>()
+  switch (plan.kind) {
+    case 'round_jar':
+      return { sessionOf: () => plan.session, keyed }
+    case 'session_ending':
+      return {
+        sessionOf: persona => {
+          const known = keyed.get(persona)
+          if (known !== undefined) return known
+          const kind = round.boundRevocationKind()
+          const role = temporalPersonaRoleOf(
+            round.exchanges(),
+            persona,
+            round.provenanceOf(persona),
+            round.subjectCustody(),
+            kind,
+          )
+          const rides = sessionEndingPersonaSession(plan.lifecycle, kind, role)
+          const session = rides === 'round_jar' ? plan.roundJar : plan.session
+          keyed.set(persona, session)
+          return session
+        },
+        keyed,
+      }
+    default:
+      return assertNever(plan, 'RoundSessionPlan')
+  }
+}
+
 /** A bound `revocationKind` (`--args` / `kovo.bind`, trimmed) when it names a kernel revocation kind, else `null`. */
 export function boundRevocationKindOf(bound: unknown): RevocationKind | null {
   const kind = typeof bound === 'string' ? bound.trim() : bound
