@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { trainGit } from '../scripts/lib/merge-infra-git.mts'
+import { type GitRun, trainGit } from '../scripts/lib/merge-infra-git.mts'
 import {
   type RemoteSessionPort,
   runRemoteSession,
@@ -18,15 +18,12 @@ import {
 const STREAM = 's1'
 const BRANCH = `agents/${STREAM}`
 
-function git(cwd: string, ...args: string[]): { ok: boolean; out: string; err: string } {
-  const r = trainGit(cwd, ['-c', 'rerere.enabled=false', ...args], process.env)
-  if (r.kind === 'fault') return { ok: false, out: '', err: r.detail }
-  return { ok: r.code === 0, out: r.stdout.trim(), err: r.stderr.trim() }
-}
+/** The production train git runner (rerere off), as the session port's `git`. */
+const git = (cwd: string, args: readonly string[]): GitRun => trainGit(cwd, args, process.env)
 const must = (cwd: string, ...args: string[]): string => {
-  const r = git(cwd, ...args)
-  assert.ok(r.ok, `git ${args.join(' ')}: ${r.err}`)
-  return r.out
+  const r = git(cwd, args)
+  assert.ok(r.kind === 'exited' && r.code === 0, `git ${args.join(' ')}: ${JSON.stringify(r)}`)
+  return r.stdout.trim()
 }
 
 function sandbox(t: TestContext) {
@@ -69,11 +66,10 @@ function session(
   const port: RemoteSessionPort = {
     repoRoot: repo,
     jobKind: 'post-job-session',
-    env: process.env,
     say: line => said.push(line),
     git: (cwd, args) => {
-      const r = git(cwd, ...args)
-      if (args[0] === 'merge' && r.ok) hook.afterMerge?.(scratch)
+      const r = git(cwd, args)
+      if (args[0] === 'merge' && r.kind === 'exited' && r.code === 0) hook.afterMerge?.(scratch)
       return r
     },
     scheduler: args => {

@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { KOVO_TMPDIR_SHELL_PRELUDE } from './kovo-tmpdir.mjs'
-import { deleteBranchAt } from './merge-infra-git.mts'
+import { casDeleteBranch, type GitRun } from './git-branch-cas.mts'
 import { CANONICAL_LAYOUT } from './pool-registry.mts'
 
 /** A spawnSync-shaped run result (`null` status = killed by a signal / spawn error). */
@@ -105,9 +105,8 @@ export interface RemoteSessionPort {
   readonly jobKind: string
   /** `node <dispatcher pool-scheduler.mjs> ...args`. */
   readonly scheduler: (args: readonly string[]) => SpawnResult
-  readonly git: (cwd: string, args: readonly string[]) => { ok: boolean; out: string; err: string }
-  /** The env the scratch-ref CAS delete runs git with (merge-infra-git `trainGit`). */
-  readonly env: Record<string, string | undefined>
+  /** `git -C <cwd> ...args`: how the run ended (git-branch-cas `GitRun`; the scratch-ref CAS delete reads its codes). */
+  readonly git: (cwd: string, args: readonly string[]) => GitRun
   /** One operator log line (a kept scratch ref after a CAS miss). */
   readonly say: (line: string) => void
 }
@@ -132,12 +131,14 @@ function fastForwardPulled(
   port: RemoteSessionPort,
 ): string | null {
   const on = port.git(job.localWorktree, ['symbolic-ref', '-q', 'HEAD'])
-  if (on.out !== `refs/heads/${job.branch}`)
+  if (outOf(on) !== `refs/heads/${job.branch}`)
     return `worktree ${job.localWorktree} is not on ${job.branch} (kept on ${scratch})`
   const ff = port.git(job.localWorktree, ['merge', '--ff-only', '--quiet', sha])
-  if (!ff.ok)
-    return `git merge --ff-only ${sha.slice(0, 12)}: ${ff.err.split('\n').pop()} (kept on ${scratch})`
-  const del = deleteBranchAt(port.repoRoot, scratch, sha, port.env)
+  if (ff.kind !== 'exited' || ff.code !== 0) {
+    const why = ff.kind === 'exited' ? ff.stderr.trim().split('\n').pop() : ff.detail
+    return `git merge --ff-only ${sha.slice(0, 12)}: ${why} (kept on ${scratch})`
+  }
+  const del = casDeleteBranch(args => port.git(port.repoRoot, args), scratch, sha)
   if (del.kind === 'moved')
     port.say(
       `[kovo-dispatch] POST_JOB_SCRATCH_KEPT ref=${scratch} moved=${del.tip.slice(0, 12)} fetched=${sha.slice(0, 12)}`,
@@ -156,6 +157,9 @@ function fastForwardPulled(
 const scratchRef = (stream: string): string =>
   `kovo-post-job/${stream}/${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`
 
+/** A run's trimmed stdout when it exited 0, else '' (never a ref name or sha). */
+const outOf = (r: GitRun): string => (r.kind === 'exited' && r.code === 0 ? r.stdout.trim() : '')
+
 /** Run `spec` on the placed node `p` (remote-exec of the branch head) and pull its commits back. */
 export function runRemoteSession(
   job: SessionJob,
@@ -164,7 +168,7 @@ export function runRemoteSession(
   port: RemoteSessionPort,
 ): RemoteSession {
   const ref = `refs/heads/${job.branch}^{commit}`
-  const head = port.git(port.repoRoot, ['rev-parse', '--verify', '--quiet', ref]).out
+  const head = outOf(port.git(port.repoRoot, ['rev-parse', '--verify', '--quiet', ref]))
   if (!SHA_RE.test(head))
     return { result: { status: 1, stdout: '', stderr: `cannot resolve ${job.branch}` } }
   const scratch = scratchRef(job.stream)
