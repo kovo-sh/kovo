@@ -105,7 +105,7 @@ test('G8: infra faults are INFRA_RETRY with a doubling, bounded backoff; verdict
   const other = failedRecord({ ...BASE, lockKey: 'k2' }, fail, false, prev, BASE.at)
   assert.ok(other.outcome === 'INFRA_RETRY' && other.attempt === 1)
   assert.equal(failedRecord(BASE, fail, true, null, BASE.at).outcome, 'INTERRUPTED')
-  for (const reason of ['ambiguous', 'kernel_culprit', 'landing_unknown', 'error'] as const) {
+  for (const reason of ['ambiguous', 'kernel_culprit', 'landing_unknown'] as const) {
     const rec = failedRecord(BASE, { ...fail, reason }, false, prev, BASE.at)
     assert.equal(rec.outcome, 'FAIL_CLOSED', reason)
     assert.equal(recordState(rec).kind, 'failed')

@@ -39,6 +39,8 @@ export type FindingProvenance =
   | { readonly kind: 'legacy_unclassified' }
   | { readonly kind: 'reviewer_typed' }
   | { readonly kind: 'repro_unverified'; readonly detail: string }
+  /** The HEAD repro run faulted (timeout / spawn / signal): no answer, so the P0 classification stands. */
+  | { readonly kind: 'repro_inconclusive'; readonly reproPath: string; readonly detail: string }
   | { readonly kind: 'repro_pre_existing'; readonly reproPath: string; readonly detail: string }
   | { readonly kind: 'repro_verified'; readonly reproPath: string; readonly detail: string }
 
@@ -186,6 +188,7 @@ const HOST_REPRO_NOTE: Readonly<Record<FindingProvenance['kind'], string | null>
   legacy_unclassified: 'unclassified (fail-closed P0)',
   reviewer_typed: null,
   repro_unverified: 'host repro NOT verified',
+  repro_inconclusive: 'host repro run faulted (no answer; P0 kept)',
   repro_pre_existing: 'host repro confirms at HEAD AND base (pre-existing)',
   repro_verified: 'host repro confirms at HEAD, not at base',
 }
@@ -201,7 +204,11 @@ export function formatFinding(f: RedblueFinding, i: number): string {
   const note = HOST_REPRO_NOTE[p.kind]
   if (note)
     parts.push(p.kind === 'repro_verified' ? `${note}; run: node ${p.reproPath} <repo-root>` : note)
-  if (p.kind === 'repro_unverified' || p.kind === 'repro_pre_existing')
+  if (
+    p.kind === 'repro_unverified' ||
+    p.kind === 'repro_inconclusive' ||
+    p.kind === 'repro_pre_existing'
+  )
     parts.push(sanitizeText(p.detail, 200))
   return parts.join(' — ')
 }
@@ -232,6 +239,7 @@ export function findingRecord(f: RedblueFinding): Record<string, unknown> {
     reproPath: p.kind === 'repro_verified' || p.kind === 'repro_pre_existing' ? p.reproPath : null,
     reproDiagnostic:
       p.kind === 'repro_unverified' ||
+      p.kind === 'repro_inconclusive' ||
       p.kind === 'repro_pre_existing' ||
       p.kind === 'repro_verified'
         ? sanitizeText(p.detail, 300)
