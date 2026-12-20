@@ -4,14 +4,15 @@
  * An adjacent `// @syntactic-regex: <reason>` exempts one wire-syntax regex.
  *
  * --write-baseline initializes a missing baseline or lowers existing counts.
- * With KOVO_GATE_BASE_REF set, CI also rejects edits that raise the committed baseline.
+ * With KOVO_GATE_BASE_REF set, CI also rejects edits that raise the committed baseline; a split recorded in
+ * `scripts/path-moves.json` (or `scripts/path-moves.d/`) conserves its mass across the ledger-linked files.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
-import { KOVO_REPO_ROOT } from './lib/path-aliases.ts'
+import { KOVO_REPO_ROOT, loadRepoMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet, raisedCountTables } from './lib/ratchet-base-compare.ts'
 
 export const AUDIT_SOURCE_REL = 'src/server/discovery/audit'
@@ -174,6 +175,7 @@ export function runAuditCodeRegexCheck(root: string, writeBaseline = false) {
       raisedCountTables(
         { [AUDIT_CODE_REGEX]: base.files },
         { [AUDIT_CODE_REGEX]: candidate.files },
+        loadRepoMoveLedger(root),
       ),
   })
   if (gate.exitCode === 2) throw new Error(gate.messages.join('\n'))
