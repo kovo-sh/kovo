@@ -5,6 +5,8 @@
  * then names the baseline exchange, which the kernel never settled. The host-recorded round probe anchor counts only
  * when the receipt cites it; else the anchor is re-resolved over the receipt-cited exchanges alone; a receipt citing
  * no exchange names no probe (`null`: the persistence seam attributes to its last cited exchange or fails closed).
+ * A settlement that knows the kernel's own probe input stamps it as `receipt.probeExchangeId` ({@link
+ * withSettledProbe}); a stamp the receipt cites wins over the round anchor, a stamp outside the receipt is ignored.
  */
 import { roundProbeOf } from './prove-round-state.ts'
 
@@ -25,7 +27,30 @@ export function receiptProbeExchangeIdOf<
 ): string | null {
   const cited = receiptExchangeIdsOf(receipt)
   if (cited.size === 0) return null
+  const settled = receipt?.['probeExchangeId']
+  if (typeof settled === 'string' && cited.has(settled)) return settled
   const anchor = roundProbeOf(exchanges)
   if (anchor !== undefined && cited.has(anchor.exchangeId)) return anchor.exchangeId
   return roundProbeOf(exchanges.filter(e => cited.has(e.exchangeId)))?.exchangeId ?? null
+}
+
+/**
+ * A confirmed settlement's receipt stamped with the kernel-settled probe exchange it judged (`probeExchangeId`), only
+ * when the receipt cites it (a stamp outside `receipt.exchangeIds` never rides); rejections and receipt-less results
+ * pass through untouched.
+ */
+export function withSettledProbe<
+  R extends {
+    readonly confirmed: boolean
+    readonly receipt?: Readonly<Record<string, unknown>> | undefined
+  },
+>(result: R, probeExchangeId: string): R {
+  const { receipt } = result
+  if (
+    !result.confirmed ||
+    receipt === undefined ||
+    !receiptExchangeIdsOf(receipt).has(probeExchangeId)
+  )
+    return result
+  return { ...result, receipt: { ...receipt, probeExchangeId } }
 }
