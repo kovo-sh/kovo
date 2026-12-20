@@ -97,7 +97,7 @@ import {
   staticCheckShardIndices,
   type StaticCheckShard,
 } from './lib/static-check-lanes.mts'
-import { fileCacheStats, STATIC_CHECK_CACHE_ENV } from './lib/static-check-file-cache.mts'
+import { fileCacheStats, perFileFindingsCache, STATIC_CHECK_CACHE_ENV } from './lib/static-check-file-cache.mts'
 
 export { installSharedTypescript } from './lib/static-typescript-hook.mts'
 export type { ParseCacheOptions, ParseCacheStats } from './lib/static-typescript-hook.mts'
@@ -173,7 +173,8 @@ async function sharedTreeContext(rootDir: string): Promise<{ ctx: StaticCheckCon
   })
   // The on-disk checkout is one tree: ASTs are content-addressed, so its label only scopes program reuse.
   const treeOid = `worktree:${m.gitBlobOid(rootDir)}`
-  return { ctx: { tree: { root: rootDir, treeOid, checkerTreeOid: m.gitBlobOid(text('tsconfig.json')) }, programs } }
+  const tree = { root: rootDir, treeOid, checkerTreeOid: m.gitBlobOid(text('tsconfig.json')) }
+  return { ctx: { tree, programs, findings: url => perFileFindingsCache(url) } }
 }
 
 /**

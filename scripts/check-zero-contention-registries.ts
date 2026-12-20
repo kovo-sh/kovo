@@ -180,6 +180,15 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
       'batch the spawn / precompile the RegExp / read ctx instead of pinning new AST debt',
   },
   {
+    id: 'findings-cache-debt',
+    file: 'scripts/static-invariants/static-check-findings-cache.mts',
+    kind: 'array_literal_elements',
+    anchor: 'FINDINGS_CACHE_DEBT',
+    ceiling: 32,
+    remediation:
+      'route the per-file scan through the findings cache (StaticCheckContext.findings) instead of pinning new debt',
+  },
+  {
     id: 'spawn-ceiling-debt',
     file: 'scripts/lib/static-check-spawn-meter.mts',
     kind: 'array_literal_elements',
