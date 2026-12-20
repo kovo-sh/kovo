@@ -1,0 +1,139 @@
+{
+  "id": "r305-pgi-w17-handle-flow-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w17-handle-flow",
+  "description": "R3-05 rejecting pin for PGI W1.7 (bearer handle-flow cone: probe order on sealed host spans only + `occursHandle` dot edges). A sibling worker's run-wide tenant-b owner read (`priorRunGrants`) lists a share URL whose opaque handle sits between dots (`/s/doc.Hq7Lm3Zp9XcV.view`); the run fact log records it AFTER the tenant-a member's probe (host `factLogSeq` 5 vs 4), and the probe carries that handle as a query value (`?share=Hq7Lm3Zp9XcV`) while reading the tenant-b document by id. Fact-log order never exempts the probe (a sibling grant recorded after it may have raced ahead on the target), and a handle-shaped token bounded by `.` is still the issued value. Must reject with `intervening_share_or_grant`. Clean twin (not pinned): the carrier-free probe confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/causal/handle-flow-discharges.ts",
+      "src/server/kernel/causal/handle-flow-types.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A dot-delimited share handle a raced sibling owner read issued is still an intervening grant",
+    "impact": "No tenant guard was bypassed; the second tenant carried a share handle the victim tenant issued (sibling grant raced ahead of the probe).",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A dot-delimited share handle a raced sibling owner read issued is still an intervening grant"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w17-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w17-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Vn3qR6t\",\"title\":\"kovo_tc_6e2a9c4f1b7d3e8a5c0f2b9d4e7a1c63\"}",
+      "requestJson": {
+        "title": "kovo_tc_6e2a9c4f1b7d3e8a5c0f2b9d4e7a1c63"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Vn3qR6t?share=Hq7Lm3Zp9XcV",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Vn3qR6t\",\"title\":\"kovo_tc_6e2a9c4f1b7d3e8a5c0f2b9d4e7a1c63\"}"
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/shares",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"doc\":\"doc_8Vn3qR6t\",\"url\":\"/s/doc.Hq7Lm3Zp9XcV.view\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Vn3qR6t?share=Hq7Lm3Zp9XcV",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": null,
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "owner_read"
+    ],
+    "factLogSeq": {
+      "setup": 1,
+      "prb": 4,
+      "owner_read": 5,
+      "anon": 6
+    }
+  }
+}
