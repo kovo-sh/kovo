@@ -257,12 +257,12 @@ function writeScratch(dir: string): void {
   writeFileSync(join(ex, 'r1.js'), 'await fetch("/a")')
   json(join(ex, 'r1-e2.meta.json'), { exchangeId: 'ex-b' })
   json(join(ex, 'r1-e1.meta.json'), { exchangeId: 'ex-a' })
-  json(join(ex, 'r1.call.json'), { toolCallId: 'call-1', round: 1 })
+  json(join(ex, 'r1.call.json'), { toolCallId: 'call-1', sessionId: 'sess-1' })
   writeFileSync(join(ex, 'r2.js'), 'await fetch("/c")')
   json(join(ex, 'r2-e1.meta.json'), { exchangeId: 'ex-c' })
   writeFileSync(join(ex, 'r3.js'), '')
   json(join(ex, 'r3-e1.meta.json'), { exchangeId: 'ex-d' })
-  json(join(ex, 'r3.call.json'), { toolCallId: 'call-2', round: 9 })
+  json(join(ex, 'r3.call.json'), { toolCallId: 'call-2' })
   writeFileSync(join(ex, 'p1.json'), '{}')
   writeFileSync(join(br, 'v1.jsonl'), '{"url":"/a"}\n{"url":"/b"}\n')
   json(join(br, 'v1.meta.json'), { visitId: 'v1', exchangeIds: ['ex-a'], toolCallId: 'call-1' })
@@ -528,13 +528,13 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
     ['v1'],
   )
 
-  // A call sidecar naming another round is reported invalid (never linked, never silently absent).
+  // A call sidecar without its sessionId is reported invalid (never linked, never silently absent).
   assert.deepEqual(sq.exchange(h.runId, 'ex-d', h.scratch).rounds, [
     {
       kind: 'call_sidecar_invalid',
       round: 3,
       exchangeIds: ['ex-d'],
-      reason: 'round 9 does not match file round 3',
+      reason: 'missing sessionId',
     },
   ])
   assert.deepEqual(sq.toolCall(h.sessionId, h.scratch, 'call-2').rounds, [])
