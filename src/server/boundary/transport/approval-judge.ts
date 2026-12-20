@@ -53,19 +53,15 @@ import {
 // re-exported here with an identical binding.
 export type { ApprovalPolicy, ApprovedEndpointPattern }
 export {
-  computeApprovalHeadersDigest,
   matchesApprovedEndpointPattern,
   normalizeApprovalPathPattern,
 } from '../../approval-pattern.ts'
 export type {
   ApprovalDecidedBy,
   ApprovalDecisionKind,
-  ApprovalFailSafeReason,
   ApprovalLeaseAuthorizer,
-  ApprovalPolicyMode,
   ApprovalRequestFacts,
   ApprovalRiskLevel,
-  SafetyJudgeLlmCall,
   Tier3ApprovalEvaluation,
 } from './approval-judge-types.ts'
 export { detectMultipartRequest, MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
@@ -80,8 +76,6 @@ export type {
   MultipartBodyPart,
   StateChangeApprovalContext,
   ScopedStateChangeGrantInput,
-  StateChangeApprovalGrant,
-  StateChangeAuthorizationVia,
   StateChangeFingerprintInput,
 } from './approval-judge-state-change.ts'
 export { isLocalLabAutoApprovalOrigin } from './approval-judge-stages.ts'

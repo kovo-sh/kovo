@@ -52,7 +52,9 @@ function fakeBroker(body = '{"items":[{"id":1}]}') {
   return { broker: broker as unknown as RequestBroker, calls }
 }
 
-function makeSite(opts: { runId: string; tier?: number; persona?: string; readOnlyPrivileged?: { primaryHref: string } | null; broker?: RequestBroker; apq?: ReadonlySet<string> }) {
+function makeSite(opts: {
+  runId: string; tier?: number; persona?: string; readOnlyPrivileged?: { primaryHref: string } | null; broker?: RequestBroker
+}) {
   const denied: string[] = []
   const records: WireTapRecord[] = []
   const audits: string[] = []
@@ -77,7 +79,6 @@ function makeSite(opts: { runId: string; tier?: number; persona?: string; readOn
     signal: AbortSignal.timeout(5_000),
     xhrBodyBudget: { chars: 0 },
     ...(opts.readOnlyPrivileged !== undefined ? { readOnlyPrivileged: opts.readOnlyPrivileged } : {}),
-    ...(opts.apq ? { apqVerifiedReadOnlyHashes: opts.apq } : {}),
     onDenied: d => { if (deniesOrigin(d)) denied.push(d.origin) },
     onRecord: rec => { records.push(rec) },
   }

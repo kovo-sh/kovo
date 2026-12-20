@@ -18,6 +18,7 @@ import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { containsWebshellSignature } from '../../../replay-spec.ts'
+import type { CsrfCarrierHop } from './broker-jar-csrf.ts'
 import { isBehavioralIdentityCookie } from '../identity/cookie-ablation.ts'
 import {
   hasDestructiveContent,
@@ -141,6 +142,21 @@ export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
     contentType: `multipart/form-data; boundary=${boundary}`,
     body: Buffer.concat(chunks),
   }
+}
+
+/**
+ * Re-encode `parts` (deterministic boundary) as a hop's multipart body and swap its content type into the hop's
+ * outbound wire bag (mutated in place). Shared by the CSRF echo gate and the binder's field / companion parts.
+ */
+export function reencodeMultipartBody(
+  { outboundHeaders }: Pick<CsrfCarrierHop, 'outboundHeaders'>,
+  parts: readonly BrokerMultipartPart[],
+): string | Buffer {
+  const encoded = encodeMultipartParts(parts)
+  for (const key of Object.keys(outboundHeaders))
+    if (key.toLowerCase() === 'content-type') delete outboundHeaders[key]
+  outboundHeaders['content-type'] = encoded.contentType
+  return encoded.body
 }
 
 /** Admit the caller's script headers; the admitted bag is minted as the frozen {@link RawCallerHeaders} plane. */

@@ -181,7 +181,7 @@ describe('broker CSRF carrier attestation', () => {
   it('binds a urlencoded form-field token when the script owns the header (form_field only)', () => {
     const jar = makeJar()
     jar.csrfTokens.set(`${ORIGIN}\0/`, {
-      ...{ value: 'tok-form-2', sourceKind: 'meta', detectedName: '_csrf' },
+      ...{ value: 'tok-form-2', sourceKind: 'hidden_input', detectedName: '_csrf' },
       updatedAt: Date.now(),
     })
     const bound = bindCsrfCarrier(

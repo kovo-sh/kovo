@@ -48,6 +48,7 @@ import {
   tryParseJson,
 } from './support/json-leaves.ts'
 import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
+import { peerHopPlaceholderMiss } from './support/prove-forgery-plane-custody.ts'
 
 /** The settlement facts the post-probe arms are planned from (the owner readbacks are the settlement's own picks). */
 export interface TenancyArmPlanInput {
@@ -521,6 +522,13 @@ export type ForeignPeerControlOutcome =
     }
   | { readonly ok: false; readonly reason: 'replay_failed'; readonly error: string }
   | {
+      /** DJ-BL3: the peer's denial rode a wire the echo gate left an attested placeholder literal on. */
+      readonly ok: false
+      readonly reason: 'peer_placeholder_unfilled'
+      readonly peerPersona: string
+      readonly exchangeId: string
+    }
+  | {
       readonly ok: false
       readonly reason: 'peer_not_denied'
       readonly peerPersona: string
@@ -588,6 +596,9 @@ export async function armForeignTenantPeerControl(
         status: ex.status,
         exchangeId: ex.exchangeId,
       }
+    const miss = peerHopPlaceholderMiss(ex)
+    if (miss !== null)
+      return { ok: false, reason: miss, peerPersona: peer, exchangeId: ex.exchangeId }
     const tenancy = derivePersonaTenancy(deps.personaMap, peer, input.proberPersona)
     if (!tenancy.ok || tenancy.tenancy !== 'cross_tenant')
       return { ok: false, reason: 'no_foreign_tenant_persona' }

@@ -5,13 +5,16 @@
  * forgery-plane `403`, not a `peer_denied`).
  *
  * The broker scrubs every anti-forgery token it takes into jar custody to its digest-attested placeholder
- * (`broker-csrf-attestation.ts`) and rehydrates a placeholder only from the hop's OWN jar
- * (`broker-csrf-placeholder-rehydrate.ts`). So:
+ * (`broker-csrf-attestation.ts`), and its same-jar echo gate (`broker-csrf-echo-gate.ts`) fills an echoed placeholder
+ * only in the binder's own carrier slot, from the hop's OWN jar. So:
  * - `form_submission`: the probe presents >= 1 attested placeholder (header value, url-encoded field value or body
  *   text). The prober's host-recorded 2xx safe read whose response rendered those placeholders is the form page; the
  *   peer renders that same page, and each presented placeholder is swapped for the UNIQUE placeholder of the same
  *   carrier name the broker attested on the peer's render (the broker then fills it from the peer's jar). Every other
  *   byte of the probe is verbatim: no field is fabricated, and an actor-exclusive value is never echoed or invented.
+ *   After the peer's hop, a placeholder the echo gate left literal on the wire (outside the binder's carrier slot:
+ *   `wireRequest.literalPlaceholderCarriers`) downgrades the custody to `unattested` (`peer_placeholder_unfilled`): the
+ *   target saw a placeholder, not the peer's token, so its refusal may be the anti-forgery plane.
  * - `session_capability`: the probe presents no placeholder (the plane, if any, rides the session itself), and the
  *   round holds the peer's own host-recorded 2xx exchange of the probe's exact method + decoded operation on its origin.
  * - `unattested`: either premise is missing; the control is replayed verbatim (the kernel judges it, fail closed).
@@ -33,6 +36,7 @@ export type ForgeryPlaneMiss =
   | 'peer_carrier_missing'
   | 'peer_carrier_ambiguous'
   | 'peer_self_success_unobserved'
+  | 'peer_placeholder_unfilled'
 
 /** The peer control's forgery-plane custody (its evidence is the recorded render / self-success exchange). */
 export type ForgeryPlaneCustody =
@@ -188,6 +192,28 @@ function armSessionCapability(
   )
   if (self === undefined) return verbatim(req, 'peer_self_success_unobserved')
   return { custody: { kind: 'session_capability' }, headers: req.headers, body: req.body }
+}
+
+/**
+ * The miss of a SENT peer control whose wire the broker's echo gate left an attested placeholder literal in (any
+ * carrier: the target saw the placeholder, never the peer's live token), else `null`.
+ */
+export function peerHopPlaceholderMiss(
+  hop: Pick<RecordedProveExchange, 'wireRequest'>,
+): 'peer_placeholder_unfilled' | null {
+  return (hop.wireRequest?.literalPlaceholderCarriers?.length ?? 0) > 0
+    ? 'peer_placeholder_unfilled'
+    : null
+}
+
+/** Post-hop custody of a sent peer control: positive custody is downgraded on `peerHopPlaceholderMiss`. */
+export function settlePeerHopCustody(
+  custody: ForgeryPlaneCustody,
+  hop: Pick<RecordedProveExchange, 'wireRequest'>,
+): ForgeryPlaneCustody {
+  if (custody.kind === 'unattested') return custody
+  const miss = peerHopPlaceholderMiss(hop)
+  return miss === null ? custody : { kind: 'unattested', reason: miss }
 }
 
 /** Arms `peer`'s control of `req` on its own forgery-plane custody; counts every evaluation and its outcome. */

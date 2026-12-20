@@ -33,6 +33,7 @@ import { assertNever } from '../../../run-status.ts'
 import { replayProveWireBody } from '../prove-wire-body.ts'
 import {
   armPeerForgeryPlane,
+  settlePeerHopCustody,
   type ForgeryPlanePort,
   type PeerForgeryPlaneArming,
 } from './prove-forgery-plane-custody.ts'
@@ -181,17 +182,15 @@ export function foreignPeerReplayPort(
       const headers = probeAnonReplayHeaders(core, probe).headers
       const operationKey = proveOperationKeyOf(probe)
       // A safe read never crosses the anti-forgery plane: it replays verbatim.
-      const armed = isReplaySafeReadMethod(method)
-        ? { headers, body }
-        : attestedPeerArming(
-            await armPeerForgeryPlane(
-              plane,
-              { method, origin: probe.origin, operationKey, headers, body },
-              persona,
-            ),
-            onCounter,
+      const plan = isReplaySafeReadMethod(method)
+        ? null
+        : await armPeerForgeryPlane(
+            plane,
+            { method, origin: probe.origin, operationKey, headers, body },
+            persona,
           )
-      return dispatchExchange(core, state, persona, {
+      const armed = plan === null ? { headers, body } : attestedPeerArming(plan, onCounter)
+      const sent = await dispatchExchange(core, state, persona, {
         method,
         url: `${probe.origin}${probe.pathAndQuery}`,
         headers: armed.headers,
@@ -199,6 +198,13 @@ export function foreignPeerReplayPort(
         ...(armed.body === undefined ? {} : { body: armed.body }),
         role: 'control',
       })
+      // DJ-BL3: a peer hop whose wire kept an attested placeholder literal never was on the peer's own custody.
+      const settled = plan === null ? null : settlePeerHopCustody(plan.custody, sent)
+      if (settled?.kind === 'unattested') {
+        onCounter(`coding_prove.peer_replay.forgery_plane_unattested.${settled.reason}`)
+        throw new Error(`forgery_plane_unattested:${settled.reason}`)
+      }
+      return sent
     },
   }
 }

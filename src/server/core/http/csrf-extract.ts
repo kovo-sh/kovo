@@ -53,6 +53,23 @@ export function doubleSubmitHeaderNameOf(cookieName: string): string {
   return CSRF_RESPONSE_HEADER_NAMES.includes(paired) ? paired : DEFAULT_CSRF_REQUEST_HEADER
 }
 
+/**
+ * Request header a custody token rides on when the caller named none: a token DISCOVERED on a response header echoes
+ * under that exact header name (whatever the app called it); a double-submit cookie follows its paired canonical reader
+ * (`doubleSubmitHeaderNameOf`); every other source rides `DEFAULT_CSRF_REQUEST_HEADER`. Lowercased wire name.
+ */
+export function csrfRequestHeaderOf(t: {
+  readonly sourceKind: string
+  readonly detectedName?: string
+}): string {
+  const detected = t.detectedName?.toLowerCase()
+  if (detected === undefined) return DEFAULT_CSRF_REQUEST_HEADER
+  if (t.sourceKind === 'header') return detected
+  if (t.sourceKind === 'cookie' || t.sourceKind === 'vault_cookie')
+    return doubleSubmitHeaderNameOf(detected)
+  return DEFAULT_CSRF_REQUEST_HEADER
+}
+
 let csrfHtmlScanTruncationWarned = false
 
 /** Clips the HTML CSRF scan to the registered prefix; the first clip per process emits truncation telemetry. */

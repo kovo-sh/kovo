@@ -1,11 +1,12 @@
 /**
- * Host-custody CSRF placeholder egress through the shared H1/H2 binder (`bindCsrfCarrier`), <1s, no I/O:
- * 1. Same persona, structured multipart (`FormData`): the echoed placeholder carries the jar's own live token.
- * 2. Cross persona (`owner` placeholder -> `outsider` hop): the foreign placeholder in the binder's carrier field
- *    carries the outsider's OWN token; the owner's value never reaches the wire, other fields stay verbatim.
+ * Same-jar CSRF echo gate through the shared H1/H2 binder (`bindCsrfCarrier`), <1s, no I/O:
+ * 1. Same persona, structured multipart (`FormData`): the echoed placeholder in the carrier field carries the jar token.
+ * 2. Cross persona (`owner` placeholder -> `outsider` hop): the placeholder in the binder's carrier field carries the
+ *    outsider's OWN token; the owner's value never reaches the wire, and a placeholder in any other field stays literal
+ *    and is recorded in `wireBinding.literalPlaceholderCarriers`.
  * 3. `csrf: 'omit'` keeps every placeholder verbatim; a literal tamper value is never rewritten.
- * 4. Anonymous `csrf: 'auto'` unsafe hop (no token in custody, or no jar): every echoed placeholder is stripped to the
- *    empty string, so placeholder bytes never reach the wire; safe methods and cross-origin hops stay verbatim.
+ * 4. Anonymous `csrf: 'auto'` unsafe hop (no token in custody, or no jar): every echoed placeholder stays literal on
+ *    the wire (never stripped) and its carrier is recorded; safe methods and cross-origin hops stay verbatim.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -81,7 +82,7 @@ function multipartFields(hop: CsrfCarrierHop, body: string | Buffer | undefined)
   return env.parts.map(p => [p.name, p.rawBody])
 }
 
-describe('CSRF placeholder egress: FormData rehydration, cross-persona, omit, anonymous strip', () => {
+describe('CSRF same-jar echo gate: FormData carrier fill, cross-persona, omit, anonymous literal', () => {
   it('same persona multipart: the echoed placeholder carries the jar token', () => {
     const parts: BrokerMultipartPart[] = [
       { name: 'title', contentType: 'text/plain', content: 'hello' },
@@ -99,6 +100,7 @@ describe('CSRF placeholder egress: FormData rehydration, cross-persona, omit, an
     ])
     assert.ok(!wireText(bound.body).includes('[redacted:csrf:'))
     assert.ok(secrets.includes('tok-owner'), 'the presented live token is attested')
+    assert.equal(bound.wireBinding?.literalPlaceholderCarriers, undefined)
   })
 
   it("cross persona: the owner's placeholder carries the outsider's own token, never the owner's", () => {
@@ -121,6 +123,7 @@ describe('CSRF placeholder egress: FormData rehydration, cross-persona, omit, an
     )
     assert.ok(!wireText(bound.body).includes('tok-owner'))
     assert.ok(!secrets.includes('tok-owner'))
+    assert.deepEqual(bound.wireBinding?.literalPlaceholderCarriers, ['note'])
   })
 
   it("csrf: 'omit' keeps placeholders verbatim; a literal tamper value is never rewritten", () => {
@@ -139,27 +142,32 @@ describe('CSRF placeholder egress: FormData rehydration, cross-persona, omit, an
     assert.equal(bind(tamper).bound.body, tamperBody)
   })
 
-  it("anonymous csrf: 'auto' unsafe hop strips every echoed placeholder to the empty string", () => {
+  it("anonymous csrf: 'auto' unsafe hop keeps every echoed placeholder literal and records its carrier", () => {
     const echoed = placeholder('s-owner', 'tok-owner')
     for (const jar of [makeJar('s-anon', null), undefined]) {
+      const formBody = new URLSearchParams([[FIELD, echoed]]).toString()
       const form = hopOf({
         ...{ jar, bind: true, contentType: 'application/x-www-form-urlencoded' },
-        ...{ body: new URLSearchParams([[FIELD, echoed]]).toString() },
-        headers: { 'x-csrf-token': echoed },
+        ...{ body: formBody, headers: { 'x-csrf-token': echoed } },
       })
       const formBound = bind(form)
-      assert.equal(new URLSearchParams(wireText(formBound.bound.body)).get(FIELD), '')
-      assert.equal(form.outboundHeaders['x-csrf-token'], '')
+      assert.equal(formBound.bound.body, formBody, 'never stripped')
+      assert.equal(form.outboundHeaders['x-csrf-token'], echoed)
       assert.deepEqual(formBound.secrets, [])
+      assert.deepEqual(formBound.bound.carriers, [])
+      assert.deepEqual(formBound.bound.wireBinding?.literalPlaceholderCarriers, [
+        FIELD,
+        'x-csrf-token',
+      ])
 
+      const jsonBody = JSON.stringify({ [FIELD]: echoed, keep: 'literal' })
       const json = hopOf({
         ...{ jar, bind: true, contentType: 'application/json' },
-        body: JSON.stringify({ [FIELD]: echoed, keep: 'literal' }),
+        body: jsonBody,
       })
-      assert.deepEqual(JSON.parse(wireText(bind(json).bound.body)), {
-        [FIELD]: '',
-        keep: 'literal',
-      })
+      const jsonBound = bind(json).bound
+      assert.equal(jsonBound.body, jsonBody)
+      assert.deepEqual(jsonBound.wireBinding?.literalPlaceholderCarriers, [FIELD])
 
       const parts: BrokerMultipartPart[] = [
         { name: FIELD, contentType: 'text/plain', content: echoed },
@@ -169,10 +177,12 @@ describe('CSRF placeholder egress: FormData rehydration, cross-persona, omit, an
       const multipart = hopOf({
         ...{ jar, bind: true, contentType: encoded.contentType, body: encoded.body, parts },
       })
-      assert.deepEqual(multipartFields(multipart, bind(multipart).bound.body), [
-        [FIELD, ''],
+      const multipartBound = bind(multipart).bound
+      assert.deepEqual(multipartFields(multipart, multipartBound.body), [
+        [FIELD, echoed],
         ['f', echoed],
       ])
+      assert.deepEqual(multipartBound.wireBinding?.literalPlaceholderCarriers, [FIELD])
     }
   })
 
