@@ -31,6 +31,7 @@ export const FORCED_SESSION_INVALIDATION_ROW: AuthzRouteRow = Object.freeze({
         victimAliveBefore: ['beforeRead'],
         victimAfter: ['afterRead'],
       },
+      hostRoles: ['controlAfter'],
       ex: `const c = kovo.personas.find(p => p.authenticated && p.id !== a.id && p.id !== b.id)
 kovo.bind({ controlAliveBefore: await kovo.http(c.id, '/fixture-a/me') })
 kovo.bind({ victimAliveBefore: await kovo.http(a.id, '/fixture-a/me') })
@@ -59,6 +60,9 @@ export const CREDENTIAL_REDEMPTION_ROW: AuthzRouteRow = Object.freeze({
       spec:
         'credential_redemption_leaked_secret leaked_secret | +anon | actorBaselineDenied anonControl leakWrite > ' +
         'wrongSecretControl redeem ownRedeem > ownProbe > probe',
+      // Tag-free `kovo.diff`: `control` = the own-credential probe (`ownProbe`), `probe` = the leaked-credential probe.
+      aliases: { ownProbe: ['control'] },
+      hostRoles: ['actorBaselineDenied', 'anonControl', 'wrongSecretControl'],
       params: [
         p('secretLeafPath', 'json_path', 'Redemption request leaf carrying the redeemed secret.'),
         p(

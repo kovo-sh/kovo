@@ -13,7 +13,6 @@ import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { dispatchNonAuthzCustody } from '../../inline/non-authz-dispatch.ts'
 import type { RouteSettle } from '../oracle-module-contract.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
-import { resolveOracleRoute, settlementOracleName } from '../prove-oracle-routing.ts'
 import {
   contractOf,
   PROTOCOL_STATE_SUB_ORACLES as SUB_ORACLES,
@@ -181,7 +180,9 @@ export function settleProtocolState(
 
 /**
  * Hook 1 of a `kovo.diff` round (`KovoDiffDeps.afterControl`): the resolved `control` phase's exchange handed to the
- * round's sub-oracle variant (a no-op outside a `protocol_state`-settled proof round).
+ * variant of the sub-oracle the call names (its oracle, else its `--mode`, which the preflight pins to a mode of the
+ * call's own route); a no-op on an explore round or a call naming no sub-oracle. The variant's hook sends only its
+ * mode's registry `hostRoles`.
  */
 export async function protocolStateDiffAfterControl(
   core: ProveHostCore,
@@ -191,7 +192,6 @@ export async function protocolStateDiffAfterControl(
 ): Promise<void> {
   const declared = input.oracle
   if (state.explore || declared === undefined) return
-  if (resolveOracleRoute(settlementOracleName(declared))?.settlement !== 'protocol_state') return
   const oracle = subOracleOf({ oracle: declared, mode: input.mode })
   if (oracle !== null) await VARIANTS[oracle].diffHooks.afterControl(core, state, control)
 }

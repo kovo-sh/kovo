@@ -417,11 +417,13 @@ export function proofContractChecklist(
   }
   const argKeys = new Set(Object.keys(input.args ?? {}))
   const rows = modes.map(m => {
+    // A host role (`hostRoles`) is never the script's to bind: the host sends it when the round leaves it unbound.
     const roles = contractItemsOf(
-      m.requiredRoles,
+      m.requiredRoles.filter(r => !m.hostRoles.includes(r)),
       r => roleTagsWithSynonyms([m], r).some(t => facts.roleTags.has(t)),
       facts.rolesDynamic,
     )
+    const host = m.hostRoles.length > 0 ? ` host [${m.hostRoles.join(', ')}]` : ''
     const mints = contractItemsOf(
       m.requiredMints,
       k => premiseMintAlternatives(k).some(alt => facts.mintKinds.has(alt)),
@@ -434,7 +436,7 @@ export function proofContractChecklist(
     )
     const gaps = roles.missing.length + mints.missing.length + params.missing.length
     const line =
-      `mode ${m.mode} (${m.dialectId}): ${renderItems('roles', roles)}; ` +
+      `mode ${m.mode} (${m.dialectId}): ${renderItems('roles', roles)}${host}; ` +
       `${renderItems('mints', mints)}; ${renderItems('params', params)}`
     return { m, roles, gaps, line }
   })

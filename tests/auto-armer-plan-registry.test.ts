@@ -98,15 +98,21 @@ test('anon gate 1-to-1: the plan advertises armed iff the planner sends the anon
 })
 
 test('anon gate: script-bound and unrouted controls are never advertised as host-armed', () => {
+  for (const [oracle, mode] of [['auth_state_machine', undefined]] as const) {
+    const gate = resolveAutoArmerPlan({ oracle, mode }, () => {}).anonControl
+    assert.deepEqual(gate, { kind: 'declined', reason: 'script_binds_anon_control' }, oracle)
+  }
+  // ASJ R4: a protocol_state `+anon` mode's anonymous control is a registry host role its kovo.diff hooks send.
   for (const [oracle, mode] of [
     ['protocol_state', 'csrf_bypass'],
     ['protocol_state', 'step_up_bypass'],
     ['protocol_state', 'jwt_oauth_bypass'],
     ['credential_redemption', undefined],
-    ['auth_state_machine', undefined],
   ] as const) {
     const gate = resolveAutoArmerPlan({ oracle, mode }, () => {}).anonControl
-    assert.deepEqual(gate, { kind: 'declined', reason: 'script_binds_anon_control' }, oracle)
+    assert.equal(gate.kind, 'armed', oracle)
+    for (const m of oracleModeContractsOf(oracle, mode).filter(c => c.requiresAnonControl))
+      assert.ok(m.hostRoles.length > 0, `${m.mode}: an armed +anon protocol_state mode declares its host roles`)
   }
   const temporal = resolveAutoArmerPlan({ oracle: 'temporal_revocation' }, () => {})
   assert.equal(temporal.kind, 'unrouted')

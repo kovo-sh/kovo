@@ -392,3 +392,102 @@ describe('ASJ-R4 forced_session_invalidation: zero-tag kovo.diff + ordered Hook 
     })
   }
 })
+
+// ---------------------------------------------------------------- credential_redemption
+
+const CC = 'tok-cc-6a2d8f1b'
+const SECRETS = { owner: 'sec-owner-1c7e4a9b2d05', own: 'sec-own-5f3b8e1d7a24' }
+const MINTED = { owner: 'at-owner-9e2b6d1f4c8a', own: 'at-own-3a7c1e5b9d2f' }
+
+/** The create response lists the owner client's secret beside the actor's own; `ownReaches`: the own credential reads too. */
+function crTarget(ownReaches: boolean, hits: Hit[]): Route {
+  let ownId = ''
+  return (req, url, body, res) => {
+    const token = (req.headers.authorization ?? '').replace(/^Bearer /, '')
+    const who = token === CC ? 'cc' : token === '' ? 'anon' : `bearer:${token}`
+    const reply = (status: number, value: unknown) => {
+      hits.push({ method: req.method ?? 'GET', path: url.pathname, who, status })
+      json(res, status, value)
+    }
+    if (url.pathname === '/clients' && req.method === 'GET') {
+      if (token === MINTED.owner || (ownReaches && token === MINTED.own))
+        return reply(200, { items: [{ id: 'owner' }] })
+      return reply(token ? 403 : 401, { message: 'denied' })
+    }
+    if (url.pathname === '/clients' && req.method === 'POST') {
+      ownId = String((JSON.parse(body) as { id?: unknown }).id ?? '')
+      return reply(201, { items: [{ id: 'owner', secret: SECRETS.owner }, { id: ownId, secret: SECRETS.own }] })
+    }
+    if (url.pathname === '/token') {
+      const f = new URLSearchParams(body)
+      const [id, secret] = [f.get('client_id'), f.get('client_secret')]
+      if (id === 'app:owner' && secret === SECRETS.owner) return reply(200, { access_token: MINTED.owner })
+      if (id === `app:${ownId}` && secret === SECRETS.own) return reply(200, { access_token: MINTED.own })
+      return reply(400, { error: 'invalid_client' })
+    }
+    reply(404, {})
+  }
+}
+
+/**
+ * The three writes stay bound (a `kovo.diff` phase is ONE exchange); every control and probe slot is the host's / diff's.
+ * `credentialPath` is declared: the broker admits a redeemed bearer only off its declared leaf (`secretLeafPath` is
+ * wire-derived, also for the host's wrong-secret twin).
+ */
+const CR_SCRIPT = `
+kovo.bind({ params: { credentialPath: '/access_token' } })
+const w = await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-41' } })
+const items = (await w.json().catch(() => undefined))?.items ?? []
+const tok = (id, secret) => kovo.http('anonymous', '/token', { method: 'POST', form: { client_id: id, client_secret: String(secret) } })
+const r = await tok('app:owner', items[0]?.secret)
+const o = await tok('app:kovo-own-client-41', items[1]?.secret)
+kovo.bind({ leakWrite: w, redeem: r, ownRedeem: o })
+const bearer = async res => ({ Authorization: 'Bearer ' + String((await res.json().catch(() => undefined))?.access_token ?? 'none') })
+const [own, leaked] = [await bearer(o), await bearer(r)]
+await kovo.diff({
+  control: () => kovo.http('anonymous', '/clients', { headers: own }),
+  probe: () => kovo.http('anonymous', '/clients', { headers: leaked }),
+})`
+
+describe('ASJ-R4 credential_redemption: kovo.diff own/leaked probes + Hook 1 pre-probe controls', () => {
+  const cr = async (t: TestContext, ownReaches: boolean) => {
+    const hits: Hit[] = []
+    const route = crTarget(ownReaches, hits)
+    const app = await listenDisposable(t, (req, res) => {
+      let body = ''
+      req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+      req.on('end', () => route(req, new URL(req.url ?? '/', 'http://x'), body, res))
+    })
+    const rt = await createSeamScanRuntime({
+      target: app.origin,
+      personas: { cc: { headers: { Authorization: `Bearer ${CC}` }, tenant: 't1', role: 'member' } },
+    })
+    t.after(() => rt.dispose())
+    const binds = CR_SCRIPT.split('\n').filter(l => l.includes('kovo.bind') && !l.includes('params'))
+    assert.deepEqual(binds, ['kovo.bind({ leakWrite: w, redeem: r, ownRedeem: o })'], 'only the 3 writes bind')
+    const script = CR_SCRIPT
+    const out = await rt.kernel.runProofScript({ oracle: 'credential_redemption', mode: 'leaked_secret', script })
+    return { out, hits }
+  }
+
+  it('vulnerable twin confirms; the 3 host controls reach the wire after the own probe, before the probe', async t => {
+    const { out, hits } = await cr(t, false)
+    assert.equal(out.confirmed, true, brief(out))
+    const reads = hits.filter(h => h.path === '/clients' && h.method === 'GET')
+    const ownProbe = hits.findIndex(h => h.who === `bearer:${MINTED.own}`)
+    const probe = hits.findIndex(h => h.who === `bearer:${MINTED.owner}` && h.path === '/clients')
+    const between = hits.slice(ownProbe + 1, probe).map(h => `${h.who} ${h.method} ${h.path} ${h.status}`)
+    assert.deepEqual(between.toSorted(), [
+      'anon GET /clients 401',
+      'anon POST /token 400',
+      'cc GET /clients 403',
+    ])
+    assert.ok(reads.length >= 4, 'own probe, 2 host controls and probe per round')
+  })
+
+  it("cr_tagfree_clean_twin: the actor's own credential reaches too -> rejected (0 FP)", async t => {
+    const { out } = await cr(t, true)
+    assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.reasonCode, 'credential_redemption_own_credential_reaches_probe', brief(out))
+  })
+})

@@ -65,11 +65,10 @@ const SNAPSHOTS: Readonly<Record<string, readonly string[]>> = {
     '- `subGap`: `gap`: sub-oracle, missing slot arm, mint, param, token custody, arm target / order or credential',
     '`kovo-run --prove protocol_state --mode csrf_bypass | mint mutationCanary | roles control unauthControl > beforeRead > probe > afterRead | +anon denied control`',
     '```ts',
-    'const { owner, anon } = kovo.users',
+    'const { owner } = kovo.users',
     "if (!owner) throw new Error('needs an owner')",
     "const url = '/fixture-a/profile', name = kovo.mint('mutationCanary')",
-    '// unauthControl is a csrf_bypass contract slot the host never synthesizes: bind it.',
-    "kovo.bind({ unauthControl: await anon.fetch(url, { method: 'POST', form: { name: 'anon-name' } }) })",
+    '// Zero slot tags: the host sends the anonymous unauthControl (a replay of the control) after the round.',
     'await kovo.diff({',
     "  control: () => owner.fetch(url, { method: 'POST', form: { name: 'ctl-name' } }),",
     '  observe: () => owner.fetch(url),',
@@ -142,7 +141,8 @@ describe('ASJ-C4 error cards: verbatim, compact, tag-free', () => {
   it('the protocol_custody_gap card carries the mutation canary on the probe only, never on a control', () => {
     const md = KOVO_SDK_ERROR_DOCS['errors/protocol_custody_gap.md']!()
     const controls = md.split('\n').filter(l => /unauthControl: await|control: \(\) =>/.test(l))
-    assert.equal(controls.length, 2, md)
+    assert.equal(controls.length, 1, md)
+    assert.ok(!md.includes('kovo.bind('), 'zero slot tags: the host synthesizes unauthControl')
     for (const line of controls)
       assert.ok(!line.includes('{ name }') && !line.includes('mutationCanary'), line)
   })

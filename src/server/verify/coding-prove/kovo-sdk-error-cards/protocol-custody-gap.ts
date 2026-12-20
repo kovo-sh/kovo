@@ -12,11 +12,10 @@ export const PROTOCOL_CUSTODY_GAP_CARD: KovoSdkErrorCard<'protocol_custody_gap'>
   },
   // `csrf: 'omit'`: a probe the host may have bound the jar's token onto settles as carrying a valid token. Only the
   // probe carries the mutation canary (a control carrying it rejects as `control_carries_canary`).
-  example: `const { owner, anon } = kovo.users
+  example: `const { owner } = kovo.users
 if (!owner) throw new Error('needs an owner')
 const url = '/fixture-a/profile', name = kovo.mint('mutationCanary')
-// unauthControl is a csrf_bypass contract slot the host never synthesizes: bind it.
-kovo.bind({ unauthControl: await anon.fetch(url, { method: 'POST', form: { name: 'anon-name' } }) })
+// Zero slot tags: the host sends the anonymous unauthControl (a replay of the control) after the round.
 await kovo.diff({
   control: () => owner.fetch(url, { method: 'POST', form: { name: 'ctl-name' } }),
   observe: () => owner.fetch(url),
