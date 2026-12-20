@@ -3,7 +3,7 @@
  * gate and the `--fail-on-pending` backlog scan) and `scripts/kernel-review-loop.mjs` (the async closer).
  *
  * One trailer grammar: every review-lane trailer (`Reviewed-by:`, `Author-model:`, `Expedited-kernel-fix:`,
- * `Post-review:`, `Closes-post-review:`, and the `Kernel-cosmetic:` / `Kernel-move:` inputs) is read ONLY from git
+ * `Post-review:`, `Closes-post-review:`, `Supersedes-post-review:`, and the `Kernel-cosmetic:` / `Kernel-move:` inputs) is read ONLY from git
  * trailer paragraphs (`gitTrailerLines`). Indented or body-prose mentions never count.
  *
  * One rejecting-case predicate: `isRejectingFpCase` (`"side": "fp"` AND `"expected": { "confirmed": false }`) is the
@@ -108,9 +108,27 @@ export function parseClosesPostReviewTrailers(commitMessages: string): {
   ids: string[]
   malformed: string[]
 } {
+  return parseReviewIdTrailers(commitMessages, 'Closes-post-review')
+}
+
+/**
+ * Parses `Supersedes-post-review: <old-review-id>` git trailers (same grammar as `Closes-post-review:`); the backlog
+ * scan resolves them fail-closed (kernel-post-review-supersession.mts).
+ */
+export function parseSupersedesPostReviewTrailers(commitMessages: string): {
+  ids: string[]
+  malformed: string[]
+} {
+  return parseReviewIdTrailers(commitMessages, 'Supersedes-post-review')
+}
+
+function parseReviewIdTrailers(
+  commitMessages: string,
+  key: string,
+): { ids: string[]; malformed: string[] } {
   const ids: string[] = []
   const malformed: string[] = []
-  for (const raw of trailerValues(commitMessages, 'Closes-post-review')) {
+  for (const raw of trailerValues(commitMessages, key)) {
     if (isConcreteReviewId(raw)) {
       if (!ids.includes(raw)) ids.push(raw)
     } else {

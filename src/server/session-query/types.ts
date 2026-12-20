@@ -179,10 +179,14 @@ export type ScratchScope =
   | { readonly kind: 'scratch'; readonly dir: string }
   | { readonly kind: 'db_only' }
 
-/** `exchanges/r<N>.call.json`: the tool call that ran explore round `N`. */
+/**
+ * `exchanges/r<N>.call.json` exactly as its only producer (`WorkerScratch.stageExploreScript`) writes it: the tool call
+ * that ran explore round `N` (`null` for a round relayed from inside a compound command) in session `sessionId`. The
+ * round comes from the file name; the sidecar carries none.
+ */
 export interface RoundCallSidecar {
-  readonly toolCallId: string
-  readonly round: number
+  readonly toolCallId: string | null
+  readonly sessionId: string
 }
 
 /** `browser/<visitId>.meta.json`: the exchanges one browser visit produced. */
@@ -198,6 +202,12 @@ export type RoundLink =
       readonly kind: 'linked'
       readonly round: number
       readonly toolCallId: string
+      readonly exchangeIds: readonly string[]
+    }
+  | {
+      /** The round was relayed from inside a compound command: no provider tool call id reached the host. */
+      readonly kind: 'relayed'
+      readonly round: number
       readonly exchangeIds: readonly string[]
     }
   | {
