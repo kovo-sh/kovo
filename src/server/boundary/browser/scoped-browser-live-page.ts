@@ -13,8 +13,6 @@
  * every delivered submit (`xhr` / `fetch`, non-read) response on the lease clock.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { randomBytes } from 'node:crypto'
-import { assertNever } from '../../../shared/run-status.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
@@ -48,7 +46,6 @@ import type {
   LivePageRequest,
   LivePageSession,
   LiveRoundPendingHop,
-  LiveRoundTap,
   ScopedLivePage,
   ScopedLiveResponse,
 } from './scoped-browser-live-page-types.ts'
@@ -65,7 +62,6 @@ import {
   installWireTap,
   type BrowserHopQuiesce,
   type BrowserQuiesceOf,
-  type WireTapBrokerScope,
   type WireTapContext,
   type WireTapSite,
 } from './wire-tap.ts'
@@ -88,6 +84,7 @@ import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-li
 import { CdpNavRequestListener, type CdpNavAttach } from './cdp-nav-request-listener.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
+import { livePageJarOf } from './scoped-browser-live-page-jar.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../../core/budgets/run-safety-budgets-witness.ts'
@@ -208,48 +205,6 @@ async function disableHttpCache(
 }
 
 /**
- * The broker jar key `(runId, assignmentId, session)` every hop of a live page rides. A `round` jar keys it under the
- * round's assignment (the one its `kovo.http` hops and `user.loginAs` mints ride), on any admission: a per-hop lease
- * presents no worker, so the scope must. A `lease` jar (its own session handle) carries none. A round page opened in a
- * `kovo.diff` `control` / `probe` phase (`round.jarFork()`, read in the opener's async context) rides the broker's fork
- * of the round jar: `sessionGroupRole` + `forkFromRound` (the round's session handle).
- */
-export function liveJarScopeOf(
-  runId: string | null,
-  round: LiveRoundTap | null,
-  session: string,
-): WireTapBrokerScope {
-  const scope = { runId: runId ?? undefined, session, ...roundJarAssignmentOf(round) }
-  const fork = round === null ? null : round.jarFork()
-  if (fork === null) return scope
-  switch (fork.kind) {
-    case 'round':
-      return scope
-    case 'fork':
-      return { ...scope, sessionGroupRole: fork.sessionGroupRole, forkFromRound: session }
-    default:
-      return assertNever(fork, 'LiveRoundJarFork')
-  }
-}
-
-/**
- * The broker assignment a round-jar page keys the round's jar under; a `lease` jar carries none. A round tap with no
- * known assignment fails closed: a page on a guessed key would ride a split jar while its exchanges commit into the
- * round ledger as if shared.
- */
-function roundJarAssignmentOf(round: LiveRoundTap | null): { readonly assignmentId?: string } {
-  if (round === null) return {}
-  switch (round.assignment.kind) {
-    case 'bound':
-      return { assignmentId: round.assignment.assignmentId }
-    case 'unavailable':
-      throw new BrokerDenied(`live_page_round_jar_unbound: ${round.assignment.reason}`)
-    default:
-      return assertNever(round.assignment, 'LiveRoundJarAssignment')
-  }
-}
-
-/**
  * Open one live persona page lease. Before the first `goto` no navigation is admitted (the WireTap has no site and
  * aborts every request); each `goto` target must be an in-grant http(s) URL passing the visit's destructive screen.
  */
@@ -261,12 +216,11 @@ export async function openIsolatedLivePage(
 ): Promise<LivePageSession> {
   const tier = assertBrowserTierEnabled(grant)
   signal.throwIfAborted()
-  // A `lease` jar: a per-lease broker session handle (`[a-z0-9_-]{1,32}`), cloned from the persona baseline on first
-  // use and never shared with a sibling arm. A `round` jar: the round's own session handle (the round releases it).
   const round = req.jar.jar === 'round' ? req.jar.tap : null
-  const jarSession = round !== null ? round.scopeRef : `lp_${randomBytes(12).toString('hex')}`
-  // Every page hop, the jar mirror and the rotation re-mirror ride this one key (fails closed on an unbound round jar).
-  const jarScope = liveJarScopeOf(req.runId, round, jarSession)
+  // Every page hop, the jar mirror and the rotation re-mirror ride this one key (fails closed on an unbound round jar);
+  // its session handle is the custody `jarRef` (an anonymous round page rides its own fork of the round jar).
+  const jar = livePageJarOf(req.runId, req.jar, req.persona)
+  const jarScope = jar.scope
   // A round lease's hops commit (and run their pre-send hook) in the async context that opened the lease: the opener's
   // `kovo.diff` phase owns the page (it closes with the phase), so the round attributes its hops to that phase.
   const inOpener = AsyncLocalStorage.snapshot()
@@ -341,7 +295,7 @@ export async function openIsolatedLivePage(
     return admitted
   }
   const entry = openLiveEntryCustody(
-    jarSession,
+    jar.session,
     req.entry,
     () => navLedger.noteRootDocumentResponse(),
     () => navLedger.submitResponses(),
@@ -377,7 +331,7 @@ export async function openIsolatedLivePage(
         },
         // After the context is gone, so no in-flight hop can re-mint the arm's jar (a round jar is the round's).
         releaseJar: () => {
-          if (round === null) host.broker.releaseRoundSessionJar(jarRunId, jarSession)
+          if (jar.owner === 'lease') host.broker.releaseRoundSessionJar(jarRunId, jar.session)
         },
         markClosed,
       })

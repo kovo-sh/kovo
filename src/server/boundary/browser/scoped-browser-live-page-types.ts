@@ -278,7 +278,8 @@ export interface LiveRoundTap {
  * The broker jar a live page lease's hops ride: `lease` = its own jar forked from the persona's baseline (a sealed
  * proof arm: one arm's rotations never reach a sibling), released on teardown, and no round ledger; `round` = the
  * round's own jar (`tap.scopeRef`, shared with the round's `kovo.http` hops and owned / released by the round), every
- * operation-bearing hop committed into the round's exchange ledger.
+ * operation-bearing hop committed into the round's exchange ledger (an unauthenticated page rides its own fork of the
+ * round jar instead: `livePageJarOf`).
  */
 export type LiveJarBinding =
   | { readonly jar: 'lease' }
