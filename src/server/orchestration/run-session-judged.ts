@@ -741,8 +741,7 @@ export function bindLiveAttorney(
           tool_calls: res.toolCalls,
           ...(res.reasoning ? { reasoning: res.reasoning } : {}),
         })
-        if (res.toolCalls.length === 0)
-          return submissions.unfinished()
+        if (res.toolCalls.length === 0) return submissions.unfinished()
         for (const call of res.toolCalls) {
           let content: string
           if (call.function.name === SUBMIT_VERDICT_TOOL_NAME) {

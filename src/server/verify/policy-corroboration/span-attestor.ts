@@ -206,7 +206,7 @@ function jailedPath(path: string): string | null {
 
 type BlobRead =
   | { readonly kind: 'read'; readonly bytes: Buffer }
-  | { readonly kind: 'rejected'; readonly reason: SpanRejectReason }
+  | { readonly kind: 'rejected'; readonly reason: 'not_a_committed_file' | 'blob_over_ceiling' }
 
 /** The committed regular-file blob at `<intakeHeadSha>:<path>` (never the working tree). */
 function readCommittedBlob(repo: PinnedRepo, path: string): BlobRead {

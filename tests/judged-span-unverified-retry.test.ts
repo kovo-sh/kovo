@@ -49,9 +49,13 @@ async function fixture(t: TestContext) {
   mkdirSync(join(repo, 'src'), { recursive: true })
   writeFileSync(join(repo, 'src/keys.js'), KEYS_JS)
   const git = (...args: string[]) =>
-    execFileSync('git', ['-C', repo, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args], {
-      stdio: 'ignore',
-    })
+    execFileSync(
+      'git',
+      ['-C', repo, '-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa', ...args],
+      {
+        stdio: 'ignore',
+      },
+    )
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'fixture')
@@ -164,7 +168,9 @@ test('TP recovery: one out-of-EOF span gets the file line count and the correcte
   const [feedback] = log.toolResults
   assert.match(feedback!, /^submit_verdict rejected \(span_unverified\): 1 of 2 cited spans/)
   assert.ok(
-    feedback!.includes('src/keys.js:40-42: line_range (src/keys.js has 4 lines at the intake commit)'),
+    feedback!.includes(
+      'src/keys.js:40-42: line_range (src/keys.js has 4 lines at the intake commit)',
+    ),
     feedback,
   )
   assert.ok(!feedback!.includes('src/keys.js:2-2'), 'a verified span is never named')
