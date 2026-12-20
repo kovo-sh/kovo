@@ -300,10 +300,19 @@ describe('c60 inbound tool-call argument fragments', () => {
     return { prepared: prepareDeltas(frames, 'provider-key', secrets), frames }
   }
   const malformed = ['{"url":"https://app-a.test/x","bo', 'dy":{"a":1}']
-  const cases: [string, (text: string) => Record<string, unknown>, (f: Record<string, unknown>) => Record<string, unknown>, string][] = [
+  const cases: [
+    string,
+    (text: string) => Record<string, unknown>,
+    (f: Record<string, unknown>) => Record<string, unknown>,
+    string,
+  ][] = [
     [
       'chat-completions function.arguments',
-      text => ({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: text } }] } }] }),
+      text => ({
+        choices: [
+          { index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: text } }] } },
+        ],
+      }),
       f => (f.choices as any)[0].delta.tool_calls[0].function,
       'arguments',
     ],
@@ -315,7 +324,11 @@ describe('c60 inbound tool-call argument fragments', () => {
     ],
     [
       'Messages input_json_delta',
-      text => ({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: text } }),
+      text => ({
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'input_json_delta', partial_json: text },
+      }),
       f => f.delta as Record<string, unknown>,
       'partial_json',
     ],
