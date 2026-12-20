@@ -141,7 +141,7 @@ const seat = (persona: Persona) =>
 const proberMe = (o: Over) =>
   ex('me', 1, 'admin_a', {
     path: '/api/me',
-    ...body({ username: 'alice', email: 'alice@a.example' }),
+    ...body({ username: 'alice', email: 'admin_a@a.example' }),
     factLogSeq: 3,
     ...o,
   })
@@ -149,10 +149,10 @@ const proberHtml = proberMe({
   path: '/account',
   responseHeaders: HTML_HDR,
   responseJson: undefined,
-  responseBody: '<p>alice@a.example</p><span class="uid">User #731</span>',
+  responseBody: '<p>admin_a@a.example</p><span class="uid">User #731</span>',
 })
 const proberKey = proberMe(
-  body({ username: 'alice', email: 'alice@a.example', memberships: { '731': 'self' } }),
+  body({ username: 'alice', email: 'admin_a@a.example', memberships: { '731': 'self' } }),
 )
 
 describe('c60 (2): freshSeat vetoes a prober id seen in an HTML page or as a JSON key', () => {

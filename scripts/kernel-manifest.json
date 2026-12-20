@@ -410,6 +410,7 @@
     "src/server/kernel/support/tenancy-created-id-html-read-dbplant.ts",
     "src/server/kernel/support/tenancy-form-write-leg.ts",
     "src/server/kernel/support/tenancy-grant-provenance.ts",
+    "src/server/kernel/support/tenancy-grant-scalars.ts",
     "src/server/kernel/support/tenancy-grant-scope-helpers.ts",
     "src/server/kernel/support/tenancy-grant-seat-bounce.ts",
     "src/server/kernel/support/tenancy-graph-binding.ts",
@@ -6544,6 +6545,18 @@
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/tenancy-grant-scalars.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
     },
     {

@@ -19,7 +19,7 @@ const ownerB = { actorPersona: 'org_b_owner', actorTenant: 'org-b', actorRole: '
 const TOKEN = 'Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq+x7/Zw=='
 const SECOND = 'dXNyX2hpZGRlbl85ZjhlN2Q2YzViNGEzMjEw'
 const CANARY = 'kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90'
-const PROBER_MAIL = 'bob@org-b.example'
+const PROBER_MAIL = 'org_b_owner@org-b.example'
 const THIRD = 'carol@third.example'
 type Ex = OracleExchangeLike
 

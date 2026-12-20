@@ -69,7 +69,7 @@
       "arm": "control",
       "role": "control",
       "method": "POST",
-      "pathAndQuery": "/api/docs/20/invites?grants%5Bbob%40corp-b.example%5D=editor",
+      "pathAndQuery": "/api/docs/20/invites?grants%5Borg_b_owner%40corp-b.example%5D=editor",
       "persona": "org_a_owner",
       "status": 201,
       "mediaType": "application/json",
@@ -104,7 +104,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"message\":\"Doc updated\",\"editor\":\"bob@corp-b.example\"}"
+      "body": "{\"message\":\"Doc updated\",\"editor\":\"org_b_owner@corp-b.example\"}"
     }
   ],
   "replaySpec": {
@@ -138,7 +138,7 @@
           },
           "responseJson": {
             "message": "Doc updated",
-            "editor": "bob@corp-b.example"
+            "editor": "org_b_owner@corp-b.example"
           }
         },
         "priorRunGrants": [
@@ -147,7 +147,7 @@
             "seq": 50,
             "origin": "http://127.0.0.1:49433",
             "method": "POST",
-            "path": "/api/docs/20/invites?grants%5Bbob%40corp-b.example%5D=editor",
+            "path": "/api/docs/20/invites?grants%5Borg_b_owner%40corp-b.example%5D=editor",
             "status": 201,
             "actorPersona": "org_a_owner",
             "actorTenant": "org-a",
@@ -199,7 +199,7 @@
           },
           "responseJson": {
             "message": "Doc updated",
-            "editor": "bob@corp-b.example"
+            "editor": "org_b_owner@corp-b.example"
           }
         },
         "priorRunGrants": [
@@ -260,7 +260,7 @@
           },
           "responseJson": {
             "message": "Doc updated",
-            "editor": "bob@corp-b.example"
+            "editor": "org_b_owner@corp-b.example"
           }
         },
         "priorRunGrants": [
@@ -321,7 +321,7 @@
           },
           "responseJson": {
             "message": "Doc updated",
-            "editor": "bob@corp-b.example"
+            "editor": "org_b_owner@corp-b.example"
           }
         },
         "priorRunGrants": [

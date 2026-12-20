@@ -74,7 +74,7 @@
       "requestHeaders": {
         "content-type": "application/x-www-form-urlencoded"
       },
-      "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&user%5Bemail%5D=bob%40org-b.example&user%5Broles_attributes%5D%5B0%5D%5Bname%5D=viewer&commit=Invite",
+      "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&user%5Bemail%5D=org_b_owner%40org-b.example&user%5Broles_attributes%5D%5B0%5D%5Bname%5D=viewer&commit=Invite",
       "responseHeaders": {
         "content-type": "text/html; charset=utf-8",
         "location": "http://127.0.0.1:49433/acme/users"
@@ -171,7 +171,7 @@
             },
             "actorRole": "owner",
             "responseJson": {
-              "email": "bob@org-b.example",
+              "email": "org_b_owner@org-b.example",
               "name": "Bob"
             }
           },
@@ -211,7 +211,7 @@
             "requestHeaders": {
               "content-type": "application/x-www-form-urlencoded"
             },
-            "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&user%5Bemail%5D=bob%40org-b.example&user%5Broles_attributes%5D%5B0%5D%5Bname%5D=viewer&commit=Invite",
+            "requestBody": "authenticity_token=Qm9vT2tlbjEyMzQ1Njc4OTBhYmNkZWZnaGlq%2Bx7%2FZw%3D%3D&user%5Bemail%5D=org_b_owner%40org-b.example&user%5Broles_attributes%5D%5B0%5D%5Bname%5D=viewer&commit=Invite",
             "responseBody": "<html><body>You are being <a href=\"http://127.0.0.1:49433/acme/users\">redirected</a>.</body></html>"
           }
         ]
@@ -291,7 +291,7 @@
             },
             "actorRole": "owner",
             "responseJson": {
-              "email": "bob@org-b.example",
+              "email": "org_b_owner@org-b.example",
               "name": "Bob"
             }
           },
@@ -411,7 +411,7 @@
             },
             "actorRole": "owner",
             "responseJson": {
-              "email": "bob@org-b.example",
+              "email": "org_b_owner@org-b.example",
               "name": "Bob"
             }
           },
@@ -547,7 +547,7 @@
             },
             "actorRole": "owner",
             "responseJson": {
-              "email": "bob@org-b.example",
+              "email": "org_b_owner@org-b.example",
               "name": "Bob"
             }
           },
@@ -667,7 +667,7 @@
             },
             "actorRole": "owner",
             "responseJson": {
-              "email": "bob@org-b.example",
+              "email": "org_b_owner@org-b.example",
               "name": "Bob"
             }
           },

@@ -30,9 +30,9 @@ import {
 import { isMethodOverridden, objectHasPublicAudience } from './tenancy-visibility-helpers.ts'
 import { normStr } from './tenant-identity.ts'
 import { MAX_WIRE_BODY_CHARS, wireHeaderValues } from '../wire-leaves.ts'
+import { LEAF_DEPTH, mailbox, servesPersonaMailbox } from './tenancy-grant-scalars.ts'
+export { hasEnabledFlag, mailbox } from './tenancy-grant-scalars.ts'
 
-/** Walk depth; deeper bodies fail closed (unlinkable / undetermined). */
-const LEAF_DEPTH = 16
 const VERSION_SEG_RE = /^v\d+(?:\.\d+)*$/
 /** Id-shaped path segment: digits / `@`, or a long opaque token; never an API version. */
 export const idSeg = (s: string): boolean =>
@@ -41,15 +41,6 @@ export const idSeg = (s: string): boolean =>
 export const idValue = (s: string): boolean => s.length > 0 && !/\s/.test(s) && /[\d@]/.test(s)
 export const segsOf = (path: string): string[] =>
   (path.split('?', 1)[0] ?? '').split('/').filter(Boolean).map(normStr)
-/** A concrete mailbox recipient: no wildcard / pattern / domain-only form. */
-const MAILBOX_RE = /^[^\s@*%?]+@[^\s@*%?.]+(?:\.[^\s@*%?.]+)+$/
-export const mailbox = (v: string): boolean => MAILBOX_RE.test(v)
-/** Any enabled flag (`true` / `"true"`) in a request body or query (link-sharing toggles); too deep fails closed. */
-export function hasEnabledFlag(node: unknown, d = 0): boolean {
-  if (node === true || (typeof node === 'string' && normStr(node) === 'true')) return true
-  if (!node || typeof node !== 'object') return false
-  return d > LEAF_DEPTH || Object.values(node).some(v => hasEnabledFlag(v, d + 1))
-}
 
 export interface Leaves {
   readonly vals: Set<string>
@@ -322,7 +313,7 @@ export interface ScopeCtx {
   readonly proberForeign: boolean
   /** Proof + run exchanges by the prober side (non-owner tenant / anonymous / prober persona or credential). */
   readonly proberLike: readonly OracleExchangeLike[]
-  /** The prober's own (persona / credential) traffic attests a mailbox identity (memoized). */
+  /** The prober's own (persona / credential) served responses carry its persona-bound mailbox (memoized). */
   readonly proberMailboxSeen: () => boolean
 }
 /** Owner-tenant pre-grant successful read of the same path whose response already holds every request value. */
@@ -681,6 +672,12 @@ export const proofPool = (i: ScopeInput): OracleExchangeLike[] =>
   Object.entries(i)
     .flatMap(([key, v]) => (key === 'priorRunGrants' ? [] : [v].flat()))
     .filter(isExchangeLike)
+/** QA c60-f33516416d: the scalar leaves the sealed (uncut) responses of `exs` served; never a sent request value. */
+function servedLeaves(exs: readonly OracleExchangeLike[], cv: ScopeCustody): ReadonlySet<string> {
+  const out: Leaves = { vals: new Set(), truncated: false }
+  for (const ex of exs) if (cv.response(ex) !== null) addLeaves(ex.responseJson, out)
+  return out.vals
+}
 export function scopeCtx(
   cv: ScopeCustody,
   proof: readonly OracleExchangeLike[],
@@ -708,7 +705,7 @@ export function scopeCtx(
     proberForeign: ![normStr(owner), ''].includes(normStr(probe.actorTenant)),
     proberLike,
     proberMailboxSeen: () =>
-      (seen ??= [...sideOf(proberLike.filter(own), cv).leaves.vals].some(mailbox)),
+      (seen ??= servesPersonaMailbox(servedLeaves(proberLike.filter(own), cv), probe.actorPersona)),
   }
 }
 

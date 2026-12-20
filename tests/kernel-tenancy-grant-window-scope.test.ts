@@ -287,26 +287,29 @@ test('W4-01 review: a pre-anchor victim setup keeps linking the proof object to 
 })
 
 test('QA-658c20706 n5: body-bound sibling scope needs a non-vacuous parent and a non-prober mailbox', () => {
-  /** The prober's own traffic attests its mailbox identity. */
+  /** The prober's own traffic serves its persona-bound mailbox (QA c60-f33516416d). */
   const me = ex({
     exchangeId: 'me',
     seq: 2,
     method: 'GET',
     path: '/api/me',
     ...ownerB,
-    responseJson: { email: 'b@org-b.example' },
+    responseJson: { email: 'org_b_owner@org-b.example' },
   })
   const twins: Record<string, TenancyCanaryExchange[]> = {
     rootRoute: [siblingRead, grant('g1', 4, '/members', { noteId: '3999', userId: 'usr_88' })],
     proberMailbox: [
       siblingRead,
       me,
-      grant('g2', 4, '/api/members', { loginOrEmail: 'org_b_owner@org-b.example', noteId: '3999' }),
+      grant('g2', 4, '/api/members', {
+        loginOrEmail: 'org_b_owner@elsewhere.example',
+        noteId: '3999',
+      }),
     ],
     proberOwnMailbox: [
       siblingRead,
       me,
-      grant('g3', 4, '/api/members', { loginOrEmail: 'b@org-b.example', noteId: '3999' }),
+      grant('g3', 4, '/api/members', { loginOrEmail: 'org_b_owner@org-b.example', noteId: '3999' }),
     ],
     unseenProberMailbox: [
       siblingRead,
@@ -322,4 +325,11 @@ test('QA-658c20706 n5: body-bound sibling scope needs a non-vacuous parent and a
     assert.equal(verdict(input([], prior)), 'intervening_share_or_grant', name)
   const elsewhere = grant('g5', 4, '/api/shares', { email: 'carol@org-a.example', noteId: '3999' })
   assert.equal(verdict(input([], [siblingRead, me, elsewhere])), 'confirmed')
+  // QA c60-f33516416d: an unrelated served contact mailbox never attests the prober's own mailbox.
+  const contact = {
+    ...me,
+    path: '/api/org/billing-contact',
+    responseJson: { id: 4, email: 'billing@vendor.example.net' },
+  }
+  assert.equal(verdict(input([], [siblingRead, contact, elsewhere])), 'intervening_share_or_grant')
 })

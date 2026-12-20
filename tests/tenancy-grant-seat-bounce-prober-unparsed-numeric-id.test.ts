@@ -105,7 +105,7 @@ const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
 /** The prober's profile read without a numeric id: its mailbox is attested, `731` is no whole prober-side leaf. */
 const proberMe = ex('me', 1, 'admin_a', {
   path: '/api/me',
-  ...body({ username: 'alice', email: 'alice@a.example' }),
+  ...body({ username: 'alice', email: 'admin_a@a.example' }),
   factLogSeq: 3,
 })
 /** A second prober hop showing its numeric id `731` on one plane (or, for the clean twin, only inside prose). */

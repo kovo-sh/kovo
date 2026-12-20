@@ -259,7 +259,7 @@ describe('S1 clean twins (negative controls): every non-guest or non-login bounc
 // ---------------------------------------------------------------------------------------------------------------------
 const proberMe = ex('me', 1, 'admin_a', {
   path: '/api/me',
-  ...body({ username: 'alice', email: 'alice@a.example' }),
+  ...body({ username: 'alice', email: 'admin_a@a.example' }),
   factLogSeq: 3,
 })
 const seat = (persona: Persona | null, reqBody: Record<string, unknown>, o: Over = {}) =>
@@ -287,10 +287,17 @@ describe('S1 TP2: an owner-tenant admin provisioning a fresh login is no interve
 describe('S1 clean twins (negative controls): a prober-named or prober-issued seat keeps vetoing', () => {
   it("NC3: a seat naming the prober's mailbox, issued by the prober, or without a seen prober mailbox vetoes", () => {
     confirms('paired fresh seat', verdict([proberMe, seat('admin_b', CAROL_TEAM)]))
-    const alice = { username: 'alice', email: 'alice@a.example', role: 'viewer', team_id: 12 }
+    const alice = { username: 'alice', email: 'admin_a@a.example', role: 'viewer', team_id: 12 }
     vetoes("seat naming the prober's mailbox", verdict([proberMe, seat('admin_b', alice)]))
     vetoes('seat issued by the prober', verdict([proberMe, seat('admin_a', CAROL_TEAM)]))
     vetoes('prober mailbox never seen', verdict([seat('admin_b', CAROL_TEAM)]))
+    // QA c60-f33516416d: an unrelated served contact mailbox is never the prober's own (no persona binding).
+    const contact = ex('me', 1, 'admin_a', {
+      path: '/api/org/billing-contact',
+      ...body({ id: 4, email: 'billing@vendor.example.net' }),
+      factLogSeq: 3,
+    })
+    vetoes('only an unrelated served mailbox', verdict([contact, seat('admin_b', CAROL_TEAM)]))
     const minted = { ...body({ id: 'usr_9Xk2Lm' }), responseHeaders: JSON_HDR }
     const redeemed = ex('me2', 1, 'admin_a', {
       path: '/api/users/usr_9Xk2Lm',
@@ -315,7 +322,7 @@ describe('S1 clean twins (negative controls): a prober-named or prober-issued se
   it("NC3d: a third-tenant seat carrying the prober's numeric id as a string leaf vetoes (paired twin confirms)", () => {
     const me731 = ex('me', 1, 'admin_a', {
       path: '/api/me',
-      ...body({ id: 731, username: 'alice', email: 'alice@a.example' }),
+      ...body({ id: 731, username: 'alice', email: 'admin_a@a.example' }),
       factLogSeq: 3,
     })
     const CAROL_C = { username: 'carol', email: 'carol@c.example', role: 'viewer' }
