@@ -36,7 +36,11 @@ import type { EvidenceFactGraph } from '../fact-graph/types.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
-import { objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
+import {
+  dbPlantedObjectHandle,
+  objectBindingKey,
+  victimPrivateObjectHandle,
+} from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import type { ShareFlagPredicate } from './object-binding-audience.ts'
 import { ledgerBracketOrigin } from './object-binding-bracket.ts'
@@ -48,10 +52,13 @@ import type { ScopeAnchorClaim } from './object-binding-scope.ts'
 import type {
   BindingExchange,
   BindingView,
+  ColumnName,
   EffectClaim,
   ObjectBindingRejectCode,
   OriginProvenance,
+  PlantedPk,
   SlotRole,
+  TableName,
 } from './object-binding-types.ts'
 import type { BoundObjectLeg, BoundObjectVeto } from './object-binding-legs.ts'
 import { resolveScopedAddress } from './object-binding-scope.ts'
@@ -429,7 +436,46 @@ function graphRefutation(
   }
   // OB R6 Primitive 2: a sealed creation bracket of the mint is the node's second origin, replayed in the same polarity.
   const bracket = ledgerBracketOrigin(legs, replay.mint, replay.node)
-  return graphNodeRefutation(claim) ?? (bracket && refutationAt(claim, bracket))
+  const planted = ledgerPlantedOrigin(legs, replay.node)
+  return (
+    graphNodeRefutation(claim) ??
+    (bracket && refutationAt(claim, bracket)) ??
+    (planted && refutationAt(claim, planted))
+  )
+}
+
+/**
+ * G3: the node's `db_planted_exclusive` origin when the sealed binding ledger carries the owner's host-attested
+ * `planted_row_custody` of an owner-FK-walked (`owned`) row whose pk folds to the node, with the owner readback the
+ * ledger re-derived, else `null` (replayed in refutation polarity only, like the creation bracket). The ledger alone
+ * attests it: an `unattested_read_seed` is never built here.
+ */
+function ledgerPlantedOrigin(
+  legs: ObjectBindingLegsCase,
+  node: AttestedObjectId,
+): OriginProvenance | null {
+  if (legs.bindingLedger.kind === 'absent') return null
+  const hits = legs.bindingLedger.ledger.entries.flatMap(({ observation: o }) => {
+    if (o.kind !== 'planted_row_custody' || o.row.ownerFkWalk !== 'owned') return []
+    const ownerReadback = o.holders.includes(legs.owner) ? legs.refOf(o.readback) : null
+    if (ownerReadback === null || objectBindingKey(dbPlantedObjectHandle(o.row.pk)) !== node)
+      return []
+    const { table, pkCol, markerCol, pk, fkParents } = o.row
+    const row = {
+      table: table as TableName,
+      pkCol: pkCol as ColumnName,
+      markerCol: markerCol as ColumnName,
+      pk: pk as PlantedPk,
+      fkParents: fkParents.map(e => ({
+        fkCol: e.fkCol as ColumnName,
+        parentTable: e.parentTable as TableName,
+        parentPkCol: e.parentPkCol as ColumnName,
+        parentPk: e.parentPk as PlantedPk,
+      })),
+    }
+    return [{ kind: 'db_planted_exclusive' as const, row, ownerReadback }]
+  })
+  return hits.length === 1 ? hits[0]! : null
 }
 
 /** One owner-minted node an oracle replays through the graph for refutation (every member required). */
