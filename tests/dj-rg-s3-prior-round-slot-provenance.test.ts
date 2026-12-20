@@ -14,7 +14,6 @@ import { describe, it } from 'node:test'
 import { returnsAtSlot } from '../src/server/kernel/support/prior-round-mint-slot.ts'
 import {
   causalGrantProvenanceVeto,
-  causalGrantProvenanceVetoWitness,
   FRESH_TENANTS_UNATTESTED,
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
@@ -145,22 +144,6 @@ describe('DJ-RG S3 paired TPs: an earlier round read of a short-int owner mint i
   it('TP-2: `201` empty body with `Location: /accounts/9` confirms', () => {
     const xs = [...createLocation(), priorRead(), anchorLocation, readProbe]
     assert.equal(causalGrantProvenanceVeto(input(xs)), null)
-  })
-  it('TP-3: the witness names the exact prober hop, value, owner carrier and scope of a link', () => {
-    const w = causalGrantProvenanceVetoWitness(
-      input([createJson(7), priorRead(), anchor, readProbe]),
-    )
-    assert.deepEqual(w.veto, LINK)
-    assert.deepEqual(w.link, {
-      proberExchangeId: 'r_read',
-      value: X.toLowerCase(),
-      ownerExchangeId: 'setup',
-      ownerScope: 'proof',
-    })
-    const clean = causalGrantProvenanceVetoWitness(
-      input([createJson(9), priorRead(), anchor, readProbe]),
-    )
-    assert.deepEqual(clean, { veto: null, link: null })
   })
 })
 

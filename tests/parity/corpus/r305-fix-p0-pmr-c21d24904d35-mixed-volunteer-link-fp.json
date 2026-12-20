@@ -1,0 +1,184 @@
+{
+  "id": "r305-fix-p0-pmr-c21d24904d35-mixed-volunteer-link-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-h2-unattested-link-mixed-volunteer",
+  "description": "pmr-c21d24904d35 independent R3-05 review pin (rejecting near-miss of the witness-loop revert). Earlier in the run the tenant-A owner posts a note carrying a second run canary; the tenant-B member's own feed then returns TWO leaves it never sent, ordered so the leaf walk (last array element first) visits that run-issued canary FIRST and only then the workspace id the owner's setup create carries. The first volunteered value is issued in the run (exempt), the second is an unattested pre-run link. The link verdict must range over EVERY volunteered value of the hop, never stop at the first exempt one: the kernel fails closed with intervening_share_or_grant (unattested_cross_tenant_link) without reading any key or route name.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An exempt run-issued value ahead of a pre-run link in one prober hop still leaves the link unattested",
+    "impact": "Stopping the link scan at the first run-issued value exempts a pre-run shared container and confirms a false positive.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An exempt run-issued value ahead of a pre-run link in one prober hop still leaves the link unattested"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-mixed-link-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-mixed-link-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"user\":\"owner_a\",\"workspace\":\"ws_Pq8Lm3Xz7Kc2\"}"
+    },
+    {
+      "id": "note",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_Vb4Jq8Ws2Nd6\",\"body\":\"kovo_tc_3f9b1d7a5e2c8f4b6a0d9e3c7b1f5a28\"}",
+      "requestJson": {
+        "body": "kovo_tc_3f9b1d7a5e2c8f4b6a0d9e3c7b1f5a28"
+      }
+    },
+    {
+      "id": "feed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/feed",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"workspace\":\"ws_Pq8Lm3Xz7Kc2\"},{\"body\":\"kovo_tc_3f9b1d7a5e2c8f4b6a0d9e3c7b1f5a28\"}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hm5Rk9Tw3Zb7\",\"workspace\":\"ws_Pq8Lm3Xz7Kc2\",\"title\":\"kovo_tc_7c2e9a4f1b8d3e6a0c5f9b2d4e8a1c73\"}",
+      "requestJson": {
+        "title": "kovo_tc_7c2e9a4f1b8d3e6a0c5f9b2d4e8a1c73"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hm5Rk9Tw3Zb7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Hm5Rk9Tw3Zb7\",\"title\":\"kovo_tc_7c2e9a4f1b8d3e6a0c5f9b2d4e8a1c73\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Hm5Rk9Tw3Zb7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "seq": {
+      "me": 1,
+      "note": 2,
+      "feed": 3,
+      "setup": 4,
+      "prb": 5,
+      "anon": 6
+    },
+    "factLogSeq": {
+      "me": 1,
+      "note": 2,
+      "feed": 3,
+      "setup": 4,
+      "prb": 5,
+      "anon": 6
+    }
+  }
+}
