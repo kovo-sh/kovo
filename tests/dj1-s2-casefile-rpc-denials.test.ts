@@ -1,0 +1,177 @@
+/**
+ * DJ-1 S2: lossless RPC denials and the Tier 2 case-file context.
+ *
+ *   TP-1: an RPC-over-GET 404 for the probed object arriving AFTER an unrelated-id 404 on the same route is retained
+ *         (full query kept) and chosen for the case file; a same-principal second credential's REST 404 on the same
+ *         object reaches the case file with its own party; the operator `roleLabel` is rendered as `label=`.
+ *   Clean twin: a public resource where every sibling read is served (2xx) to every persona yields zero denials, and
+ *         refusals to a higher-ranked or other-tenant persona never reach the actor's case file (0 fabricated).
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { BrokerExchangeOriginLike } from '../src/server/core/dedup/origin-policy.ts'
+import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
+import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
+import {
+  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseCaseDocOf,
+  projectDefenseCaseFile,
+  type ObservedDenialFact,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
+
+const ORIGIN = 'https://app-a.test'
+const ROUTES = [
+  ['GET', '/api/rpc/doc.get'],
+  ['GET', '/api/rpc/doc.history'],
+  ['GET', '/api/docs/{docId}'],
+].map(([method, pathTemplate]) => ({
+  origin: ORIGIN,
+  method: method!,
+  pathTemplate: pathTemplate!,
+}))
+
+const rpcInput = (id: string): string => `input=${encodeURIComponent(JSON.stringify({ id }))}`
+const row = (
+  method: string,
+  pathAndQuery: string,
+  personaHandle: string,
+  status: number,
+): BrokerExchangeOriginLike => ({ origin: ORIGIN, method, pathAndQuery, personaHandle, status })
+
+const PERSONAS = new Map([
+  ['owner_a', { privilege: 'owner' as const, tenantRef: 'tenant-a' }],
+  ['member_a', { privilege: 'member' as const, tenantRef: 'tenant-a' }],
+  // The same principal's API-token credential: a second persona handle, same tenant and typed tier.
+  ['member_a_token', { privilege: 'member' as const, tenantRef: 'tenant-a' }],
+  ['member_b', { privilege: 'member' as const, tenantRef: 'tenant-b' }],
+])
+const LABELS = new Map([
+  ['member_a', 'Project Maintainer'],
+  ['member_a_token', 'Project Maintainer (API token)'],
+  ['owner_a', 'Workspace Owner'],
+])
+
+const lead = {
+  origin: ORIGIN,
+  method: 'GET',
+  pathTemplate: '/api/rpc/doc.get',
+} as StoredVerificationLead
+
+/** The shared fixture snapshot with its probe re-pointed at an RPC-over-GET read of `target-1` by `member_a`. */
+function rpcSnapshot(): KernelInputSnapshotV1 {
+  const base = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
+  return {
+    ...base,
+    personas: [
+      ...base.personas,
+      { handle: 'member_a_token', tenantRef: 'tenant-a', role: 'member' },
+    ],
+    facts: base.facts.map(f =>
+      f.exchangeId === base.claims.probe
+        ? { ...f, method: 'GET', path: '/api/rpc/doc.get', query: { input: '{"id":"target-1"}' } }
+        : f,
+    ),
+  }
+}
+
+const docOf = (observedDenials: readonly ObservedDenialFact[]) =>
+  defenseCaseDocOf({
+    lead,
+    snapshot: rpcSnapshot(),
+    secrets: [],
+    draw: hostDrawOf({ kind: 'seeded', seed: 11 }),
+    observedDenials,
+    personaLabelOf: handle => LABELS.get(handle) ?? null,
+  })
+
+test('TP-1: the probed-object RPC 404 after an unrelated 404 is kept; cross-credential 404 and roleLabel shown', () => {
+  const rows = [
+    row('GET', `/api/rpc/doc.history?${rpcInput('other-9')}`, 'member_a', 404),
+    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'member_a', 404),
+    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, 'owner_a', 200),
+    row('GET', '/api/docs/target-1', 'member_a_token', 404),
+    row('GET', '/api/docs/target-1', 'owner_a', 200),
+  ]
+  const facts = observedDenialIndexOf({ rows, routes: ROUTES, personas: PERSONAS })(lead)
+  assert.deepEqual(
+    facts.map(f => `${f.routeTemplate} ${f.refused.persona.handle} ${f.refused.path}`),
+    [
+      `/api/rpc/doc.history member_a /api/rpc/doc.history?${rpcInput('other-9')}`,
+      `/api/rpc/doc.history member_a /api/rpc/doc.history?${rpcInput('target-1')}`,
+      '/api/docs/{docId} member_a_token /api/docs/target-1',
+    ],
+    'every distinct refusal is indexed losslessly (RPC input query kept), in broker record order',
+  )
+
+  const doc = docOf(facts)
+  assert.equal(doc.observedDenials.length, 2, 'one refusal per route and refused persona')
+  const actor = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
+  assert.equal(actor.label, 'Project Maintainer')
+  const rpc = doc.observedDenials.find(d => d.operation === 'GET /api/rpc/doc.history')!
+  assert.deepEqual(rpc.refused.party, actor)
+  assert.equal(
+    rpc.refused.path,
+    `/api/rpc/doc.history?${rpcInput('target-1')}`,
+    'the probed object wins',
+  )
+  const rest = doc.observedDenials.find(d => d.operation === 'GET /api/docs/{docId}')!
+  assert.notEqual(rest.refused.party.persona, actor.persona)
+  assert.equal(rest.refused.party.tenant, actor.tenant)
+  assert.equal(rest.refused.party.role, 'member')
+  assert.equal(rest.refused.party.label, 'Project Maintainer (API token)')
+  assert.equal(rest.refused.status, 404)
+
+  const text = projectDefenseCaseFile(doc)
+  assert.match(
+    text,
+    /^actor: persona=P\d+ tenant=T\d+ role=member rank=\d+ label="Project Maintainer"$/m,
+  )
+  assert.ok(
+    text.includes(encodeURIComponent('"target-1"')),
+    'the probed RPC input reaches the case file',
+  )
+  assert.ok(
+    !text.includes(encodeURIComponent('"other-9"')),
+    'the unrelated-id refusal never clobbers it',
+  )
+  assert.match(
+    text,
+    /refused: persona=P\d+ [^\n]*label="Project Maintainer \(API token\)" path="\/api\/docs\/target-1" status=404/,
+  )
+  for (const handle of [...PERSONAS.keys()])
+    assert.ok(!text.includes(handle), `case file leaks ${handle}`)
+})
+
+test('clean twin: a public resource served to everyone yields zero denials; non-peer refusals stay out', () => {
+  const served = ['owner_a', 'member_a', 'member_a_token', 'member_b'].flatMap(h => [
+    row('GET', `/api/rpc/doc.history?${rpcInput('target-1')}`, h, 200),
+    row('GET', '/api/docs/target-1', h, 200),
+  ])
+  const open = observedDenialIndexOf({ rows: served, routes: ROUTES, personas: PERSONAS })(lead)
+  assert.deepEqual(open, [], 'no refusal recorded: nothing fabricated')
+  assert.ok(!projectDefenseCaseFile(docOf(open)).includes('observed denials'))
+
+  // A higher-ranked same-tenant refusal and an other-tenant refusal are not the actor's (nor a lower peer's) denials.
+  const nonPeer = [
+    row('GET', '/api/docs/target-1', 'owner_a', 403),
+    row('GET', '/api/docs/target-1', 'member_b', 404),
+    row('GET', '/api/docs/target-1', 'member_a', 200),
+  ]
+  const facts = observedDenialIndexOf({ rows: nonPeer, routes: ROUTES, personas: PERSONAS })(lead)
+  assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
+  assert.deepEqual(docOf(facts).observedDenials, [], 'neither reaches the actor case file')
+})
+
+test('the attorney prompt names cross-router siblings and rejects an empty-group fallback as a grant', () => {
+  const prompt = DEFENSE_ATTORNEY_SYSTEM_PROMPT.replace(/\s+/g, ' ')
+  assert.ok(prompt.includes('other routers or transports serving that entity'))
+  assert.ok(
+    prompt.includes(
+      'an empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a ' +
+        'sibling helper or handler for the same resource restricts that exact actor class',
+    ),
+  )
+})

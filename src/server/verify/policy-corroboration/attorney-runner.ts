@@ -116,6 +116,8 @@ export interface Tier2JudgedPass {
    * refused 401/403/404 where another persona was served 2xx on the same route template. `[]` when none.
    */
   readonly observedDenialsOf: (lead: StoredVerificationLead) => readonly ObservedDenialFact[]
+  /** The host-sanitized operator `roleLabel` of a persona handle (`personaLabelOf`); `null` = none / withheld. */
+  readonly personaLabelOf: (handle: string) => string | null
   readonly record: (lead: StoredVerificationLead, verdict: JudgedAssessment) => void
   readonly attorney: AttorneyPort
   readonly liveness: SourceLiveness
@@ -175,6 +177,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
       secrets: pass.secrets,
       draw,
       observedDenials: pass.observedDenialsOf(lead),
+      personaLabelOf: pass.personaLabelOf,
     })
     const labels = labelsOf(draw)
     const brief: AttorneyBrief = {

@@ -304,6 +304,7 @@ describe('2. blind case file', () => {
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed }),
       observedDenials: [],
+      personaLabelOf: () => null,
     })
 
   test('hard-strips verifier hints and loaded labels; neutral slots; single-actor counterparty is none', () => {
