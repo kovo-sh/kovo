@@ -31,6 +31,7 @@ import {
 } from './persona-planted-rows.ts'
 import { loginHeaderTemplates, resolveLoginPersonaExtraHeaders, withLoginEmailCanary } from './vault-login-headers.ts'
 import * as lifecycleFile from './persona-lifecycle-sidecar.ts'
+import * as principalFile from './persona-principal-sidecar.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -168,6 +169,7 @@ export function createProjectPersona(
     writePersonaRoutingHeadersFile(path, routing)
     writePersonaPlantedRowsFile(path, plantedRows)
     lifecycleFile.writePersonaLifecycleFile(path, lifecycleFile.personaCustodyRecordOf(input.lifecycle ?? 'shared'))
+    principalFile.writePersonaPrincipalFile(path, input.principalIdentifier)
     const dedupedAllowlist = [...new Set(input.originAllowlist)]
     if (initialBrowserBundle) {
       try {
@@ -196,7 +198,7 @@ export function createProjectPersona(
       })
     } catch (error) {
       const sidecars = [`${path}.session`, `${path}.headers`, path + PERSONA_PLANTED_ROWS_SUFFIX,
-        path + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX]
+        path + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX, path + principalFile.PERSONA_PRINCIPAL_SUFFIX]
       for (const p of [path, ...sidecars]) { try { unlinkSync(p) } catch { /* ignore */ } }
       throw error
     }
@@ -383,6 +385,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     if (!retiredNeedles) removeRetiredPersonaNeedles(nextBasePath)
     if (rotatedPath) {
       removeRetiredPersonaNeedles(oldBasePath)
+      principalFile.removePersonaPrincipalFile(oldBasePath) // a rotated jar may belong to another principal
       try { unlinkSync(oldBasePath) } catch { /* ignore */ }
       try { renameSync(oldBasePath + '.headers', rotatedPath + '.headers') } catch { /* no sidecar */ }
       const routingSuffix = PERSONA_ROUTING_HEADERS_SUFFIX
@@ -607,7 +610,7 @@ export function deleteProjectPersona(storage: Store, input: z.output<typeof dele
     storage.boundaryRows.deletePersona(existing.id)
     const basePath = join(kovoCredentialsDir(storage.directory), existing.credentialId)
     const sidecars = [basePath + '.session', basePath + '.headers', basePath + PERSONA_PLANTED_ROWS_SUFFIX,
-      basePath + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX]
+      basePath + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX, basePath + principalFile.PERSONA_PRINCIPAL_SUFFIX]
     for (const p of [basePath, ...sidecars]) { try { unlinkSync(p) } catch { /* ignore */ } }
     removeRetiredPersonaNeedles(basePath)
     storage.event(null, 'persona.deleted', `Removed persona ${existing.handle}.`, { projectId: input.projectId, personaId: existing.id })
@@ -656,6 +659,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
       ...(routing ? { routingHeaders: routing } : {}),
       ...(plantedRows.length > 0 ? { plantedRows } : {}),
       ...lifecycleFile.readPersonaLifecycleFile(path),
+      ...(row.authKind === 'cookie' ? principalFile.readPersonaPrincipalFile(path) : {}),
     }
 
     if (row.authKind === 'login') {

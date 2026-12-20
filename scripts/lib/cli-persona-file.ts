@@ -12,6 +12,7 @@ import {
   PERSONA_CANARY_MARKERS_MAX_BYTES,
   personaHandle,
   personaLoginConfigSchema,
+  personaPrincipalIdentifierSchema,
   personaPrivilegeSchema,
   personaPrivileges,
 } from '../../src/domain.ts'
@@ -54,6 +55,8 @@ export interface ParsedStaticPersonaConfig extends ParsedPersonaBase {
   headerName?: string
   /** Optional extra request headers sent alongside the primary credential (JSON persona files only). */
   headers?: Record<string, string>
+  /** Operator-declared principal behind an opaque cookie jar (`authKind: "cookie"` JSON persona files only). */
+  principalIdentifier?: string
   loginConfig?: never
 }
 
@@ -225,6 +228,7 @@ export function loadPersonaFile(
     } catch (err) {
       throw new Error(`Persona JSON file "${filePath}": ${(err as Error).message}`)
     }
+    const principalIdentifier = parsePrincipalIdentifier(filePath, authKind, parsed.principalIdentifier)
     if (authKind === 'login') {
       return {
         ...base,
@@ -238,6 +242,7 @@ export function loadPersonaFile(
       authKind,
       headerName,
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(principalIdentifier !== undefined ? { principalIdentifier } : {}),
     }
   }
 
@@ -253,6 +258,21 @@ export function loadPersonaFile(
     canaryMarkers: [],
     plantedRows: [],
   }
+}
+
+/** A JSON persona file's declared `principalIdentifier`: cookie personas only, a non-empty string, else fail closed. */
+function parsePrincipalIdentifier(
+  filePath: string,
+  authKind: ParsedPersonaConfig['authKind'],
+  raw: unknown,
+): string | undefined {
+  if (raw === undefined) return undefined
+  const parsed = personaPrincipalIdentifierSchema.safeParse(raw)
+  if (authKind !== 'cookie' || !parsed.success || parsed.data === undefined)
+    throw new Error(
+      `Persona JSON file "${filePath}": "principalIdentifier" must be a non-empty string on an authKind "cookie" persona.`,
+    )
+  return parsed.data
 }
 
 /** DB-attested `plantedRows` of a persona JSON file, validated by the same custody parser as `@bundle` entries. */
@@ -371,5 +391,10 @@ export function cliPersonaCreateInput(
   }
   return p.authKind === 'login'
     ? { ...base, authKind: 'login', loginConfig: p.loginConfig }
-    : { ...base, authKind: p.authKind, headerName: p.headerName }
+    : {
+        ...base,
+        authKind: p.authKind,
+        headerName: p.headerName,
+        ...(p.principalIdentifier !== undefined ? { principalIdentifier: p.principalIdentifier } : {}),
+      }
 }
