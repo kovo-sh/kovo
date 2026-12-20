@@ -511,7 +511,7 @@ function peerIds(discharges: readonly HorizonDischarge[]): string[] {
  * C2: an anonymous write the application did not cleanly refuse whose wire mentions the judged row's key or a
  * discharging peer's own-row key or high-entropy principal / tenant id (a public invite / share link, a magic-link
  * claim) is no actor write but may equally have opened the row (or the peer's capability) to anyone; it vetoes too,
- * unless it is a cited control or a round exchange after the causal horizon.
+ * unless it is a round exchange after the causal horizon (S8d: citing it in `controlsInPreWindow` never exempts it).
  */
 export function actorPriorWrite(
   input: DbRowDiffStageInput,
@@ -526,10 +526,9 @@ export function actorPriorWrite(
     reProbe(input.p, arm, probe) ||
     (calibrated !== null &&
       calibrationWireSound(arm, calibrated, probe, input.bracket.targetPk, owner, roundIds))
-  const cited = new Set(input.controls.map(c => c.fact.exchangeId))
+  // S8d: a cited control is never exempt; only a clean refusal (gated below) is, cited or not.
   const anonIds = [input.bracket.targetPk, ...peerIds(discharges)]
-  const anonReach = (arm: CustodyArm): boolean =>
-    arm.fact.isAnonymous && !cited.has(arm.fact.exchangeId) && wireMentions(arm, anonIds)
+  const anonReach = (arm: CustodyArm): boolean => arm.fact.isAnonymous && wireMentions(arm, anonIds)
   // S8c: inside `[s0, peerOwn]` any unrefused actor exchange vetoes, a safe-method one too (a mutating `GET` accept).
   const own = (arm: CustodyArm): boolean => ridesAs(arm, actor)
   return input.run.some(
@@ -573,9 +572,11 @@ export function actorReadsRow(input: DbRowDiffStageInput): boolean {
  * mutating GET: no `poisons` gate), or it is a credentialed write by a sender ranked above, incomparable to or unranked
  * against the actor (a global role or grant flag the snapshots cannot see). S8b: a poisoning round exchange not strictly
  * before `s0` and not after the causal horizon (`afterHorizon`: inside `[s0, peerOwn]`, e.g. a grant of the peer's
- * capability between `s3` and `peerOwn`) vetoes whatever its sender's rank, anonymous too. Exempt: the probe, the cited
- * controls, the discharging peers' own-row runs, the sound calibration (`calibrated`) and round exchanges after the
- * causal horizon. The owner's and the actor's own exchanges are judged by `victimWrote` / `actorPriorWrite`.
+ * capability between `s3` and `peerOwn`) vetoes whatever its sender's rank, anonymous too. Exempt: the probe, the
+ * discharging peers' own-row runs, the sound calibration (`calibrated`) and round exchanges after the causal horizon.
+ * S8d: a cited control is never exempt for being cited (a served safe-method read cited in `controlsInPreWindow`
+ * still vetoes); a clean refusal is exempt cited or not. The owner's and the actor's own exchanges are judged by
+ * `victimWrote` / `actorPriorWrite`.
  */
 export function foreignPriorWrite(
   input: DbRowDiffStageInput,
@@ -588,7 +589,6 @@ export function foreignPriorWrite(
   const { p, probe } = input
   const exempt = new Set([
     probe.fact.exchangeId,
-    ...input.controls.map(c => c.fact.exchangeId),
     ...discharges.map(d => d.peerOwn.fact.exchangeId),
     ...(calibrated === null ? [] : [calibrated.actorExchangeId]),
   ])

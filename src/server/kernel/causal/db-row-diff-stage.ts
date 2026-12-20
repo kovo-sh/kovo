@@ -576,6 +576,10 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
     return reject('db_row_diff_actor_prior_write')
   if (foreignPriorWrite(input, actor, owner, discharges, calibrated, roundIds))
     return reject('db_row_diff_foreign_prior_write')
+  // S8d: every cited control is a clean denial of the probe's operation; a served one (even an id-free safe read) never
+  // cites, judged after the run vetoes so a cited party read still names its own veto.
+  if (!input.controls.every(c => deniedSameOperation(input, c)))
+    return reject('db_row_diff_control_not_denied')
   const preMoved = rowMoved(r0, r1)
   if (preMoved === 'scope') return reject('db_row_diff_scope_mismatch')
   if (preMoved) return reject('db_row_diff_control_mutated_victim')
