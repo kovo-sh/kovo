@@ -27,13 +27,26 @@ import type {
   RepoMapRoute,
 } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import { validateRepoMapArtifact } from '../src/server/engine/coding-swarm/repo-map/repo-map-validator.ts'
-import type { SwarmWorkspace } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import type {
+  SwarmSandboxPort,
+  SwarmWorkspace,
+} from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import type {
   SwarmLlmPort,
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
-import { runToolConversation } from '../src/server/engine/coding-swarm/tool-conversation.ts'
+import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { SessionShell } from '../src/server/engine/coding-swarm/session-shell.ts'
+import {
+  emptyShellHealthTally,
+  type ShellHealthTally,
+  WorkerShellHealth,
+} from '../src/server/engine/coding-swarm/shell-health.ts'
+import {
+  runToolConversation,
+  type ToolConversationSpec,
+} from '../src/server/engine/coding-swarm/tool-conversation.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import {
@@ -597,27 +610,68 @@ describe('runToolConversation', () => {
         textTurn('nothing to add'),
       ]),
     )
-    const r = await runToolConversation<never>({
-      llm,
-      conversationId: 'c',
-      modelRole: 'default',
-      system: 's',
-      opening: 'o',
-      tools: CODING_SWARM_TOOLS,
-      sandbox: { execBash: hostBash(h.scratch, h.plane, h.scratch) },
-      settle: async () => null,
-      wrapUpNotice: () => null,
-      signal: new AbortController().signal,
-    })
+    const sandbox = { execBash: hostBash(h.scratch, h.plane, h.scratch) }
+    const r = await runToolConversation<never>(conversationSpec(h, llm, sandbox))
     assert.deepEqual(r, { kind: 'ended', reason: 'refused', detail: 'nothing to add', turns: 5 })
     const tools = h.requests
       .at(-1)!
       .messages.filter(m => m.role === 'tool')
       .map(m => m.content)
     assert.match(String(tools[0]), /unknown tool 'finish_scan'; the only tool is bash/)
-    assert.match(String(tools[1]), /^bash: malformed arguments/)
-    assert.match(String(tools[2]), /stdin" is served to host builtins only/)
-    assert.equal(tools[3], '[exit 3]')
+    assert.match(String(tools[1]), /^exit=2\nbash: arguments must be a JSON object/)
+    assert.match(String(tools[2]), /^exit=2\nbash: stdin is only accepted by kovo-\* builtins/)
+    assert.equal(tools[3], 'exit=3\n')
+  })
+
+  // pmr-08b528c89929: the conversation runs the worker loop's own tool path, never a drifted second one.
+  test('worker-path parity: empty stdin runs, KOVO_SCRATCH env, spill-before-append, builtins refused', async () => {
+    const h = harness()
+    const seen: { env?: Record<string, string> }[] = []
+    const run = hostBash(h.scratch, h.plane, h.scratch)
+    const sandbox: Pick<SwarmSandboxPort, 'execBash'> = {
+      execBash: async req => {
+        seen.push(req)
+        return run(req)
+      },
+    }
+    const call = (args: Record<string, unknown>) => ({
+      ...bashTurn('true'),
+      toolCalls: [
+        {
+          id: `p${++callSeq}`,
+          type: 'function' as const,
+          function: { name: 'bash', arguments: JSON.stringify(args) },
+        },
+      ],
+    })
+    const llm = scriptedLlm(
+      h,
+      fromList([
+        call({ command: 'echo ran', stdin: '' }),
+        call({ command: "head -c 5000 /dev/zero | tr '\\0' x" }),
+        call({ command: 'kovo-run --help' }),
+        textTurn('done'),
+      ]),
+    )
+    const tally = emptyShellHealthTally()
+    const spec = conversationSpec(h, llm, sandbox, { tally, toolOutputMaxBytes: 1024 })
+    const r = await runToolConversation<never>(spec)
+    assert.equal(r.kind, 'ended')
+    const tools = h.requests
+      .at(-1)!
+      .messages.filter(m => m.role === 'tool')
+      .map(m => String(m.content))
+    assert.equal(tools[0], 'exit=0\nran\n') // `stdin: ""` is no stdin (worker-loop parity)
+    assert.match(tools[1]!, /^exit=0 \(.*\/kovo-scratch\/outputs\/call-2\.txt/)
+    assert.ok(Buffer.byteLength(tools[1]!) < 5000, 'the inline result is a bounded preview')
+    assert.equal(readFileSync(join(h.scratch, 'outputs', 'call-2.txt'), 'utf8'), 'x'.repeat(5000))
+    assert.match(tools[2]!, /^exit=2\nbash: host builtins \(kovo-run, kovo-board\) are not served/)
+    assert.deepEqual(
+      seen.map(s => s.env),
+      [{ KOVO_SCRATCH: '/kovo-scratch' }, { KOVO_SCRATCH: '/kovo-scratch' }],
+    )
+    assert.equal(tally.shellCallsAttempted, 2)
+    assert.equal(tally.shellCallsSucceeded, 2)
   })
 
   test('a sandbox fault ends the conversation (no further turn); the recon reports workspace_error', async () => {
@@ -626,22 +680,13 @@ describe('runToolConversation', () => {
     const faulty = {
       execBash: () => Promise.reject(new Error('Worker session cannot shell_exec.')),
     }
-    const r = await runToolConversation<never>({
-      llm,
-      conversationId: 'c',
-      modelRole: 'default',
-      system: 's',
-      opening: 'o',
-      tools: CODING_SWARM_TOOLS,
-      sandbox: faulty,
-      settle: async () => null,
-      wrapUpNotice: () => null,
-      signal: new AbortController().signal,
-    })
+    const tally = emptyShellHealthTally()
+    const r = await runToolConversation<never>(conversationSpec(h, llm, faulty, { tally }))
+    assert.equal(tally.sandboxInfraErrors, 1) // the shared shell path tallied the fault
     assert.deepEqual(r, {
       kind: 'ended',
       reason: 'sandbox_error',
-      detail: 'bash: sandbox error: Worker session cannot shell_exec.',
+      detail: 'bash: sandbox error: Error: Worker session cannot shell_exec.',
       turns: 1,
     })
     assert.equal(h.requests.length, 1)
@@ -657,9 +702,45 @@ describe('runToolConversation', () => {
     assert.deepEqual(o, {
       kind: 'failed',
       reason: 'workspace_error',
-      detail: 'bash: sandbox error: Worker session cannot shell_exec.',
+      detail: 'bash: sandbox error: Error: Worker session cannot shell_exec.',
     })
     assert.equal(h2.requests.length, 1)
     assert.equal(h2.counts.get('repo_map.outcome.failed.workspace_error'), 1)
   })
 })
+
+function conversationSpec(
+  h: Harness,
+  llm: SwarmLlmPort,
+  sandbox: Pick<SwarmSandboxPort, 'execBash'>,
+  o: { readonly tally?: ShellHealthTally; readonly toolOutputMaxBytes?: number } = {},
+): ToolConversationSpec<never> {
+  const signal = new AbortController().signal
+  const shell = new SessionShell({
+    scratch: new WorkerScratch(h.scratch, {
+      mountedAt: '/kovo-scratch',
+      shared: { hostDir: h.plane, mountedAt: '/kovo-shared' },
+    }),
+    outputsDir: join(h.scratch, 'outputs'),
+    toolOutputMaxBytes: o.toolOutputMaxBytes ?? 64 * 1024,
+    health: new WorkerShellHealth(o.tally ?? emptyShellHealthTally(), 'c'),
+    signal,
+    deadlineMs: undefined,
+    now: Date.now,
+    counter: () => undefined,
+  })
+  return {
+    llm,
+    conversationId: 'c',
+    modelRole: 'default',
+    system: 's',
+    opening: 'o',
+    tools: CODING_SWARM_TOOLS,
+    sandbox,
+    shell,
+    counter: () => undefined,
+    settle: async () => null,
+    wrapUpNotice: () => null,
+    signal,
+  }
+}

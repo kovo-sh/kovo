@@ -1,28 +1,36 @@
 /**
- * ONE shared bash tool conversation over the existing `SwarmLlmPort` + `SwarmSandboxPort` (no second runtime): a
- * system prompt, one opening user message, then append-only turns until the caller's `settle` accepts a text-only
- * turn, the signal aborts, the provider fails, or the sandbox faults.
+ * ONE shared bash tool conversation over the existing `SwarmLlmPort` + the worker loop's tool path (no second
+ * runtime): a system prompt, one opening user message, then append-only turns until the caller's `settle` accepts a
+ * text-only turn, the signal aborts, the provider fails, or the sandbox faults.
  *
  *   - KV prefix (Harness Law 1): every request replays the whole history verbatim (assistant reasoning included);
  *     nothing is compacted, rewritten or reordered. Host notices are appended as new user messages only.
  *   - Raw host facts, no cages (Law 3): no turn cap; the caller's `signal` (wall / run stop) is the only bound, and
  *     `wrapUpNotice` may append ONE soft `[host notice]` before a later turn.
- *   - Tools: each `bash` call runs in the caller's sandbox in call order; a command's non-zero exit is its tool result, a
- *     call naming a tool outside `tools` gets a usage result. A sandbox that throws (the shell itself is unavailable)
+ *   - Tools: the worker loop's own path: `dispatchCodingSwarmToolCall` (one argument reader / command parser),
+ *     `runToolCallBatch` (call-order commits) and `SessionShell` (stdin parity, `KOVO_SCRATCH`, shell-health tally,
+ *     spill-before-append). Host builtins (`kovo-run`, `kovo-board`) are not served here: a usage result. A call
+ *     naming a tool outside `tools` gets a usage result. A sandbox fault (the shell itself is unavailable)
  *     ends the conversation `sandbox_error` on its first fault: no further turn could run a command.
  *   - Settlement: a turn with no tool call is offered to `settle`: `done` ends the conversation with its value, `retry`
  *     appends its text as the next user message, `null` declines (`ended: refused`).
  */
-import type { RuntimeSandboxExecOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmSandboxPort } from './run-artifacts.ts'
+import type { SessionShell } from './session-shell.ts'
 import type {
   SwarmLlmMessage,
   SwarmLlmPort,
-  SwarmLlmToolCall,
   SwarmLlmToolDef,
   SwarmModelRole,
 } from './swarm-llm-types.ts'
-import { renderSandboxResult, shellTimeoutMsOf } from './tool-surface.ts'
+import {
+  codingSwarmCallScheduling,
+  dispatchCodingSwarmToolCall,
+  runToolCallBatch,
+  usageError,
+  type CodingSwarmToolHandlers,
+  type CodingSwarmToolOutput,
+} from './tool-surface.ts'
 
 /** One text-only assistant turn offered to the caller's `settle`. */
 export interface SettleTurn {
@@ -44,6 +52,9 @@ export interface ToolConversationSpec<T> {
   readonly opening: string
   readonly tools: readonly SwarmLlmToolDef[]
   readonly sandbox: Pick<SwarmSandboxPort, 'execBash'>
+  /** The worker loop's sandbox shell + spill primitive, bound to this conversation's scratch. */
+  readonly shell: SessionShell
+  readonly counter: (name: string) => void
   readonly settle: (t: SettleTurn) => Promise<SettleDecision<T> | null>
   /** The soft wrap-up notice due at `nowMs` (`null` = not yet); appended at most once. */
   readonly wrapUpNotice: (nowMs: number) => string | null
@@ -63,54 +74,31 @@ export type ToolConversationResult<T> =
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** The `bash` call's command line, or the usage text of a malformed call. */
-function bashCommandOf(rawArguments: string): { readonly command: string } | string {
-  let args: unknown
-  try {
-    args = JSON.parse(rawArguments)
-  } catch (err) {
-    return `bash: malformed arguments (${errText(err)}); expected {"command": "<command line>"}`
+const NO_BUILTINS_USAGE =
+  'bash: host builtins (kovo-run, kovo-board) are not served in this conversation; use plain shell commands'
+
+/** The worker tool handlers minus the host builtins (refused with a usage result); `fault` keeps a sandbox fault. */
+function handlersOf<T>(
+  s: ToolConversationSpec<T>,
+  fault: { detail: string | null },
+): CodingSwarmToolHandlers {
+  return {
+    kovoRun: async () => usageError(NO_BUILTINS_USAGE),
+    kovoBoard: () => usageError(NO_BUILTINS_USAGE),
+    shell: async (command, _argv, stdin, hostBuiltins, timeout) => {
+      if (hostBuiltins === 'relayed') return usageError(NO_BUILTINS_USAGE)
+      const r = await s.shell.exec(s.sandbox, command, stdin, timeout)
+      if (r.kind === 'sandbox_fault') fault.detail ??= r.output.text
+      return r.output
+    },
+    counter: s.counter,
   }
-  const { command, stdin } = (args ?? {}) as { command?: unknown; stdin?: unknown }
-  if (typeof command !== 'string' || command.trim() === '')
-    return 'bash: expected {"command": "<command line>"}'
-  if (stdin !== undefined)
-    return 'bash: "stdin" is served to host builtins only; feed a shell command with a quoted heredoc'
-  return { command }
 }
 
-/** A tool call's result text, or the sandbox fault that ends the conversation. */
-type ToolOutcome =
-  | { readonly kind: 'result'; readonly text: string }
-  | { readonly kind: 'sandbox_fault'; readonly detail: string }
-
-const result = (text: string): ToolOutcome => ({ kind: 'result', text })
-
-async function runBash(
-  sandbox: Pick<SwarmSandboxPort, 'execBash'>,
-  rawArguments: string,
-): Promise<ToolOutcome> {
-  const parsed = bashCommandOf(rawArguments)
-  if (typeof parsed === 'string') return result(parsed)
-  let res: RuntimeSandboxExecOutcome
-  try {
-    const timeoutMs = shellTimeoutMsOf('default', undefined, Date.now())
-    res = await sandbox.execBash({ command: parsed.command, timeoutMs })
-  } catch (err) {
-    return { kind: 'sandbox_fault', detail: `bash: sandbox error: ${errText(err)}` }
-  }
-  const out = renderSandboxResult(res)
-  return result(res.exitCode === 0 ? out : `${out}\n[exit ${res.exitCode}]`.trimStart())
-}
-
-async function toolOutcomeOf<T>(s: ToolConversationSpec<T>, call: SwarmLlmToolCall) {
-  const offered = s.tools.some(t => t.function.name === call.function.name)
-  if (!offered || call.function.name !== 'bash')
-    return result(`unknown tool '${call.function.name}'; the only tool is bash`)
-  return runBash(s.sandbox, call.function.arguments)
-}
-
-/** Run one bash tool conversation to settlement (never rejects on a provider / sandbox fault). */
+/**
+ * Run one bash tool conversation to settlement (never rejects on a provider or transient sandbox fault; a sandbox
+ * that cannot start or a dead shell throws from `SessionShell`, as in the worker loop).
+ */
 export async function runToolConversation<T>(
   s: ToolConversationSpec<T>,
 ): Promise<ToolConversationResult<T>> {
@@ -119,6 +107,8 @@ export async function runToolConversation<T>(
     { role: 'user', content: s.opening },
   ]
   let wrapUpNoticed = false
+  const fault: { detail: string | null } = { detail: null }
+  const handlers = handlersOf(s, fault)
   const ended = (reason: ToolConversationEndReason, detail: string, turns: number) =>
     ({ kind: 'ended', reason, detail, turns }) as const
   for (let turn = 0; ; turn++) {
@@ -157,13 +147,21 @@ export async function runToolConversation<T>(
       messages.push({ role: 'user', content: decision.toolResult })
       continue
     }
-    for (const call of res.toolCalls) {
-      const out = await toolOutcomeOf(s, call)
-      if (out.kind === 'sandbox_fault') {
-        if (s.signal.aborted) return ended('aborted', errText(s.signal.reason), turn + 1)
-        return ended('sandbox_error', out.detail, turn + 1)
-      }
-      messages.push({ role: 'tool', tool_call_id: call.id, content: out.text })
+    await runToolCallBatch(res.toolCalls, {
+      schedule: codingSwarmCallScheduling,
+      execute: async (call): Promise<CodingSwarmToolOutput> =>
+        s.tools.some(t => t.function.name === call.function.name)
+          ? dispatchCodingSwarmToolCall(call, handlers)
+          : usageError(`unknown tool '${call.function.name}'; the only tool is bash`),
+      commit: async (call, out) => {
+        messages.push({ role: 'tool', tool_call_id: call.id, content: await s.shell.shape(out) })
+      },
+      stopped: () => s.signal.aborted || fault.detail !== null, // skips every later call
+      counter: s.counter,
+    })
+    if (fault.detail !== null) {
+      if (s.signal.aborted) return ended('aborted', errText(s.signal.reason), turn + 1)
+      return ended('sandbox_error', fault.detail, turn + 1)
     }
   }
 }

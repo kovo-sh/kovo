@@ -26,11 +26,15 @@ import {
   writeFileAtomic,
 } from '../../../core/scratch/shared-plane-files.ts'
 import { REPO_FILES_DOC } from '../../../discovery/repo-topology.ts'
+import { resolveToolOutputMaxBytes } from '../../../core/budgets/run-safety-budgets-llm.ts'
+import { resolveProfileContextWindow } from '../../../provider-runtime-policy.ts'
 import { redactJsonValue } from '../../../redact.ts'
 import { resolveRepoMapWallMs } from '../../../run-safety-budgets.ts'
-import type { RunSharedPlane, SwarmWorkspace } from '../run-artifacts.ts'
+import { type RunSharedPlane, type SwarmWorkspace, WorkerScratch } from '../run-artifacts.ts'
+import { SessionShell } from '../session-shell.ts'
 import { OPENAPI_ROUTES_DOC } from '../seam-surface.ts'
 import { observedSurfaceLines } from '../shared-plane-surface.ts'
+import { emptyShellHealthTally, WorkerShellHealth } from '../shell-health.ts'
 import { runToolConversation } from '../tool-conversation.ts'
 import { CODING_SWARM_TOOLS } from '../tool-surface.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from '../worker-loop.ts'
@@ -212,6 +216,23 @@ async function converse(
   // The turn the last settle notice went out on: a text-only reply on the very next turn ran no tool, so the scratch
   // file cannot have changed and the same notice would only repeat (a model that declines it hot-loops otherwise).
   let retriedAtTurn: number | null = null
+  const counter = (name: string) => i.counter(`repo_map.${name}`)
+  const scratch = new WorkerScratch(ws.scratchDir, ws)
+  const contextWindow = resolveProfileContextWindow({
+    model: b.llm.model,
+    ...(b.llm.contextWindow !== undefined ? { contextWindow: b.llm.contextWindow } : {}),
+  })
+  const shell = new SessionShell({
+    scratch,
+    outputsDir: join(ws.scratchDir, 'outputs'),
+    toolOutputMaxBytes: resolveToolOutputMaxBytes(contextWindow),
+    // A recon-private tally: a sandbox fault already ends the recon (`workspace_error`), never the run's shell gate.
+    health: new WorkerShellHealth(emptyShellHealthTally(), REPO_MAP_WORKER_ID),
+    signal,
+    deadlineMs: i.cfg.deadlineMs,
+    now: i.now,
+    counter,
+  })
   const conv = await runToolConversation<Extract<FileCheck, { kind: 'valid' }>>({
     llm: {
       complete: async req => {
@@ -226,6 +247,8 @@ async function converse(
     opening: renderRepoMapOpening(i.cfg.target, wall.wallMs),
     tools: CODING_SWARM_TOOLS,
     sandbox: ws.sandbox,
+    shell,
+    counter,
     settle: async t => {
       const check = await checkRepoMapFile(hostFile, repo)
       if (check.kind === 'valid') return { kind: 'done', value: check }
