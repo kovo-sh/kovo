@@ -338,6 +338,8 @@ export async function retestProveScript(
     credentialVault: { kind: 'unavailable', reason: 'gate6_retest_no_credential_vault' },
     // A retest replays a `--prove` script (no explore round): `kovo.targetLogs` answers `proof_round` regardless.
     targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
+    // A Gate-6 retest runs outside the scan's lab: it holds no lab DB custody to bracket a write with.
+    dbSnapshots: { kind: 'unavailable', reason: 'retest_no_lab_db' },
     onCounter,
   })
   if (!host.routesOracle(artifact.oracle)) {

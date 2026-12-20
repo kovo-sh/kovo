@@ -360,7 +360,7 @@ function sqliteFiles(meta: ContainerMeta): string[] {
  * Every DB connection a lab container's metadata names, plus the SQLite files found in its writable mounts / working
  * directory (env placeholder paths resolve against those); each is verified later by catalog introspection.
  */
-async function candidateConnections(
+export async function candidateConnections(
   meta: ContainerMeta,
   exec: DbPlantExecutor,
   signal: AbortSignal,

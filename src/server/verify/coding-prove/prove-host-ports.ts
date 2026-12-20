@@ -8,6 +8,7 @@ import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
+import type { DbSnapshotPort } from '../../runtime/lab/db-row-snapshot.ts'
 import type {
   InternalSentinelPort,
   ReadbackReplyBody,
@@ -315,3 +316,11 @@ export function labFsSentinelPortOf(
   if (mount.readOnly === true) return { kind: 'mounted_lab_read_only', mount }
   return { kind: 'mounted_lab', mount, rwLock: createProveRwLock() }
 }
+
+/**
+ * DJ-DBDIFF S2: the run's lab DB row snapshot reader (`runtime/lab/db-row-snapshot.ts`). `bound`: `capture` reads the
+ * keyed target rows (catalog-typed, owner custody walked live) and never throws; the prove host brackets a write probe
+ * with four signed captures (`prove-db-row-bracket.ts`). `unavailable`: no lab DB is reachable (no lab, a retest, a
+ * read-only re-adjudication): no round is ever bracketed.
+ */
+export type ProveDbSnapshotPort = DbSnapshotPort

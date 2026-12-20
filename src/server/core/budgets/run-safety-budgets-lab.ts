@@ -81,3 +81,14 @@ export const TARGET_LOG_READ_TIMEOUT_MS = 5_000
 /** Rows of one `mysql.general_log` read (newest first, reversed host-side); the read reports `truncated` at it. */
 // kovo-cap: physical:TARGET_SQL_LOG_ROWS (in-container client output bound)
 export const TARGET_SQL_LOG_MAX_ROWS = 200
+
+// ---- DJ-DBDIFF lab DB row snapshots (`runtime/lab/db-row-snapshot.ts`: a breach is a typed `truncated` capture) ----
+/**
+ * Keyed rows of one host DB row snapshot: four signed snapshots of every row ride each sealed causal request and its
+ * KIS capsule, so the read is bounded; past it the capture is `truncated` (`row_ceiling`), never a partial `complete`.
+ */
+// kovo-cap: physical:DB_ROW_SNAPSHOT_ROWS (sealed causal request / KIS capsule size bound)
+export const DB_ROW_SNAPSHOT_MAX_ROWS = 512
+/** Catalog columns of one snapshotted row; a wider table is a `truncated` capture (`cell_ceiling`), never cut. */
+// kovo-cap: physical:DB_ROW_SNAPSHOT_CELLS (sealed causal request / KIS capsule size bound)
+export const DB_ROW_SNAPSHOT_MAX_CELLS_PER_ROW = 256
