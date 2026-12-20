@@ -11,7 +11,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { withOwnIdAlias } from '../src/server/kernel/oracles/tenancy-created-id.ts'
+import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
+import { VICTIM_NODE_PORT } from '../src/server/kernel/oracles/tenancy-canary-primitives.ts'
+import { victimNodeBinding } from '../src/server/kernel/support/tenancy-graph-binding.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import type {
   TenancyCanaryExchange,
@@ -109,14 +111,24 @@ function input(s: Scenario = {}): TenancyCanaryInput {
   }
 }
 
-/** The k2 own-ID alias edge alone, over the same sealed pool the oracle reads. */
+/** The k2 victim-node binding's own-ID alias edge, over the same sealed pool the oracle reads (`null`: none). */
 function aliasOf(s: Scenario = {}): string | null {
   const i = input(s)
   const pool = [i.victimSetupExchange!, i.probeExchange, ...i.anonExchanges!]
   pool.push(...i.controlExchanges!, ...i.transcript!)
   const graph = buildOracleFactGraph(pool)
-  const exact = { id: '41', vetoIds: ['41'], extraIds: [], audience: 'exact' } as const
-  const bind = withOwnIdAlias(graph, i, i.victimSetupExchange!, false, exact)
+  const setup = i.victimSetupExchange!
+  const node = {
+    anchor: setup,
+    mintedFactKey: oracleFactId(setup),
+    fallbackId: null,
+    pending: pool,
+    priorRun: buildOracleFactGraph([]),
+  }
+  const shape = { isBaseline: false, unauth: false, peer: false }
+  const bind = victimNodeBinding(graph, i, node, shape, VICTIM_NODE_PORT)
+  if (bind.kind === 'refuted') return null
+  assert.equal(bind.id, '41')
   if (bind.audience === 'exact') {
     assert.deepEqual(bind.ownIds, ['41'])
     return null

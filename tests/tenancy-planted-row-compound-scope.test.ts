@@ -273,7 +273,7 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
   })
 })
 
-// ---- PRG created id (`prgCreatedObject` + `prgHtmlReadBinding`) ----
+// ---- PRG created id (the k2 PRG leg, `prgNodeBinding`) ----
 const LOC = '/cpsa/projects/77/notes/42'
 const VIEW = `${LOC}/view`
 const PRG_PROBE = '/cpsb/projects/55/notes/42/view'

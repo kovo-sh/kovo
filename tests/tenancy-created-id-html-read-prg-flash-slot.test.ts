@@ -1,8 +1,8 @@
 /**
  * `tenancy_canary` PRG flash slot @kernel (R3-05 P0 57ea790a06 / d9ed37ab26). A multi-step PRG create's commit `302`s to a
  * landing page that renders the canary ONCE from session data. That landing page is the commit's flash slot (`flashSlot`):
- * it never anchors the wizard id binding (`wizardCommitPrgObject` readback), and it is never the delete bracket's owner
- * before-read (`prgHtmlDeleteBinding`). Otherwise a canary-free after-read on that page (the flash consumed) "proves" a
+ * it never anchors the wizard id binding (the k2 PRG leg's wizard source readback), and it is never the delete bracket's
+ * owner before-read (the k2 PRG leg's delete arm). Otherwise a canary-free after-read on that page (the flash consumed) "proves" a
  * cross-tenant delete that never happened. The positive control cites a durable, id-addressed owner read and still confirms.
  */
 import assert from 'node:assert/strict'

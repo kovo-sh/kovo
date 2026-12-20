@@ -41,7 +41,7 @@ import { foldStatus, outcomeIsAuthDenial, outcomeIsDeniedOrNotFound } from './ty
 
 /**
  * What the probe claims of a PRG-created node (the canary's readbacks as sealed ledger rows; an absent fact is an
- * explicit `null`). `delete` is never judged by the PRG leg.
+ * explicit `null`). `delete` carries the owner before-read its delete arm anchors on.
  */
 export type PrgClaim =
   | { readonly kind: 'read'; readonly baseline: BindingExchange | null }
@@ -51,7 +51,7 @@ export type PrgClaim =
       readonly ownerAfter: BindingExchange | null
       readonly mutationCanary: string | null
     }
-  | { readonly kind: 'delete' }
+  | { readonly kind: 'delete'; readonly ownerBefore: BindingExchange | null }
 
 /** The host custody the PRG leg reads before a node is named (a structural subset of `ObjectBindingLegsCase`). */
 export interface PrgSealedCase {
@@ -79,6 +79,7 @@ export type PrgArm =
   | 'tenant_selector'
   | 'write_readback'
   | 'alias_action'
+  | 'delete_readback'
 
 export type PrgRefusal =
   /** The create is no clean PRG mint of the node (canary custody, freshness, origin or target shape). */
@@ -132,7 +133,7 @@ export const isStaticWord = (s: string): boolean =>
   isAsciiLetter(s.charAt(0)) &&
   [...s].every(ch => isAsciiLetter(ch) || ch === '_' || ch === '-')
 /** A digit-bearing server id segment: ASCII alphanumeric-led, alphanumerics, `_` and `-` only. */
-const isIdSegment = (s: string): boolean =>
+export const isIdSegment = (s: string): boolean =>
   s !== '' &&
   !(s.charAt(0) === '_' || s.charAt(0) === '-') &&
   [...s].every(ch => isAsciiLetter(ch) || isAsciiDigit(ch) || ch === '_' || ch === '-') &&

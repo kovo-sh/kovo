@@ -311,12 +311,12 @@ const pick = (arms: readonly Arm[], q: Parameters<typeof legsOf>[1]) => {
   return { leg: l.select(), row: l.row }
 }
 
-test('selector: a probe on the node binds it through the PRG redirect that created it', () => {
+test('selector: a probe on the PRG-redirect-created node binds it with its Location scope anchors', () => {
   const arms: Arm[] = [boardMint, cardPrg, probe('/boards/brd9k2x/cards/crd4m7q')]
   const { leg, row } = pick(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] })
   assert.equal(leg.kind, 'selected')
   if (leg.kind !== 'selected') return
-  assert.equal(leg.leg, 'redirect_created')
+  assert.equal(leg.leg, 'shown_record')
   assert.equal(leg.node, key('crd4m7q'))
   assert.equal(leg.nodeMint, row('mint'))
   assert.equal(leg.address.plane, 'path')

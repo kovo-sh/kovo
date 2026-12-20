@@ -34,7 +34,7 @@ import {
 } from './tenancy-context-swap.ts'
 import { scopesAudience } from './tenancy-control-audience.ts'
 import { probeStateBound } from './tenancy-probe-window.ts'
-import { type AnchorBinding, withOwnIdAlias } from './tenancy-created-id.ts'
+import { type AnchorBinding, OWN_ID_ALIAS_PORT } from './tenancy-created-id.ts'
 import { pathHasSegment } from '../support/tenancy-context-helpers.ts'
 import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { oracleFactId, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
@@ -339,7 +339,7 @@ export const servedMayHold = (ex: TenancyCanaryExchange, t: string): boolean =>
 /** OB-B1 (k2 port): every k3 anchor read + seal primitive `victimNodeBinding` reads, injected by the canary. */
 export const VICTIM_NODE_PORT = {
   anchor: { innermostRecord, listedTarget, listingAudience },
-  withOwnIdAlias,
+  alias: OWN_ID_ALIAS_PORT,
   seal: locationId,
 }
 /** OB-B1 anchor read: the id of the innermost record holding the canary in the anchor's response (`null`: none). */
