@@ -117,6 +117,19 @@ export interface WireCredentialProvenance {
   vaultCookieSameSite?: Readonly<Record<string, AttestedCookieSameSite>>
 }
 
+/**
+ * ABN R8: the ONE wire-provenance stamp of a brokered hop's fact, shared by the live egress (`factActorWitnessOf`) and the
+ * retest prove hop (`recordBrokerExchange`): a persona hop's broker-authenticated provenance only. An anonymous jar hop
+ * stamps none (the broker marks its `session_jar` cookies `authenticated`): the kernel judges its cookies by the
+ * anonymous-session rules over the recorded `Cookie` / custody atoms, never as a persona credential.
+ */
+export function personaHopWireProvenance(
+  usePersona: boolean,
+  wire: WireCredentialProvenance | null | undefined,
+): WireCredentialProvenance | undefined {
+  return usePersona && wire?.authenticated ? wire : undefined
+}
+
 /** EXP-B3A: a cookie's issued `SameSite` attribute as custody observed it (`'omitted'` = attribute absent). */
 export type AttestedCookieSameSite = 'Strict' | 'Lax' | 'None' | 'omitted'
 

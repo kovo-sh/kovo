@@ -8,11 +8,8 @@ import type { CredentialCustodySnapshot, ExchangeOriginKind } from '../evidence-
 import { hostWireAuthCustodyOf } from '../boundary/transport/wire-auth-atoms.ts'
 import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
-import {
-  personaHopWireProvenance,
-  type HostExchangeFact,
-  type HostExchangeFactInput,
-} from '../host-fact-log.ts'
+import type { HostExchangeFact, HostExchangeFactInput } from '../host-fact-log.ts'
+import { personaHopWireProvenance } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
 import {
   credentialCustodySnapshotOf,

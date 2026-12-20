@@ -8,16 +8,17 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
-import type {
-  HostWireAuthCustody,
-  KernelBrokerExchangePort,
-  KernelBrokerRequestPort,
-  WireAuthCustodyPlane,
-  WireBindingHmac,
-  WireCsrfBinding,
+import {
+  type HostWireAuthCustody,
+  type KernelBrokerExchangePort,
+  type KernelBrokerRequestPort,
+  personaHopWireProvenance,
+  type WireAuthCustodyPlane,
+  type WireBindingHmac,
+  type WireCsrfBinding,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
-import { HostFactLog, personaHopWireProvenance } from '../src/server/host-fact-log.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HydratableEntry } from '../src/server/kernel/ir/transcript-entry.ts'
 import type {
   IntraTenantRbacInput,
@@ -182,7 +183,11 @@ describe('ABN R8: the retest seam stamps wire provenance exactly as the live sea
 
   test('an anonymous session_jar hop (broker-marked authenticated) records no wire provenance', () => {
     const anon = wireOf(null)
-    assert.equal(anon.authenticated, true, 'premise: the broker marks the anonymous jar hop authenticated')
+    assert.equal(
+      anon.authenticated,
+      true,
+      'premise: the broker marks the anonymous jar hop authenticated',
+    )
     assert.equal(anon.personaHandle, null)
     assert.equal(record(null).wireCredentialProvenance, undefined)
     // One rule with the live egress (`factActorWitnessOf` stamps a persona hop only).

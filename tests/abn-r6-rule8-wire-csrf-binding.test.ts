@@ -393,12 +393,12 @@ function retestFactLogOf(exchanges: readonly Ex[]): HostFactLog {
       {
         ...at,
         headers: { ...(x.requestHeaders ?? {}) },
-        ...(x.requestBody !== undefined ? { body: x.requestBody } : {}),
+        ...(typeof x.requestBody === 'string' ? { body: x.requestBody } : {}),
         ...(persona ? { persona } : {}),
       },
       {
         ...at,
-        ...{ personaHandle: persona, status: x.status, reqHeaders: {}, durationMs: 0 },
+        ...{ personaHandle: persona, status: x.status ?? 0, reqHeaders: {}, durationMs: 0 },
         ...{ respHeaders: x.responseHeaders ?? {}, body: x.body ?? '', bodyTruncated: false },
         wireCredentialProvenance: wire,
       },
@@ -930,7 +930,11 @@ describe('ABN R8 kernel: live-seam custody-atoms-only anonymous cookie (no Cooki
   })
 
   test('clean twin (P0, Rule 8): an anonymous custody cookie never witnessed after the probe -> REJECTED probe_not_anonymous', () => {
-    const v = jsonVerdict({ minted: minter('ex-form', CREATE, ANON_SESS), prb: jsonProbe(ANON_SESS), w: null })
+    const v = jsonVerdict({
+      minted: minter('ex-form', CREATE, ANON_SESS),
+      prb: jsonProbe(ANON_SESS),
+      w: null,
+    })
     rejected(v)
     assert.equal(v.evidence?.rejectedBy, 'probe_not_anonymous', v.reason)
     assert.match(v.reason, /no later bare replay of the sibling guard request/)

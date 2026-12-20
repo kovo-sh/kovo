@@ -2009,7 +2009,7 @@ export class HostFactLog {
         evidenceRole: meta?.evidenceRole || undefined,
         sessionId: request.session || undefined,
         // ABN R8: one stamp rule with the live seam (`factActorWitnessOf`): a persona hop's provenance only.
-        wireCredentialProvenance: personaHopWireProvenance(
+        wireCredentialProvenance: Ports.personaHopWireProvenance(
           Boolean(request.persona),
           exchange.wireCredentialProvenance,
         ),
@@ -2019,17 +2019,4 @@ export class HostFactLog {
       }),
     )
   }
-}
-
-/**
- * ABN R8: the ONE wire-provenance stamp of a brokered hop's fact, shared by the live egress (`factActorWitnessOf`) and the
- * retest prove hop (`recordBrokerExchange`): a persona hop's broker-authenticated provenance only. An anonymous jar hop
- * stamps none (the broker marks its `session_jar` cookies `authenticated`): the kernel judges its cookies by the
- * anonymous-session rules over the recorded `Cookie` / custody atoms, never as a persona credential.
- */
-export function personaHopWireProvenance(
-  usePersona: boolean,
-  wire: WireCredentialProvenance | null | undefined,
-): WireCredentialProvenance | undefined {
-  return usePersona && wire?.authenticated ? wire : undefined
 }
