@@ -6,7 +6,9 @@
  *  - a cool fleet: a burst of coding picks spreads evenly, the merge_checks_first node takes none, and a merge gate
  *    still goes to it first;
  *  - the real `pool-scheduler.mjs pick` process picks the cool node and logs POOL_CPU_PRESSURE_RANK (chosen first);
- *    the penalty formula itself is pinned in tests/pool-gate-shard-spread.test.ts next to the other rank terms.
+ *    the penalty formula itself is pinned in tests/pool-gate-shard-spread.test.ts next to the other rank terms;
+ *  - penalties larger than every node's free ratio still rank (never a silent fallback to the unpenalized pick), and
+ *    genuine headroom exhaustion still waits.
  * Hermetic: injected node rows through the real selectNode, plus a fixed probe pool (no ssh) for the process test.
  */
 import assert from 'node:assert/strict'
@@ -150,4 +152,50 @@ test('real process: pick places onto the cool node and logs the CPU pressure ran
       `POOL_CPU_PRESSURE_RANK job=coding-worker ${cool}:psi=6,.*,chosen ${hot}:psi=45,.*penalty=0\\.45`,
     ),
   )
+})
+
+describe('rank penalties never collapse back to the unpenalized pick', () => {
+  // worker-3 is merge_checks_first, so worker-1, worker-2 and worker-4 are the eligible coding nodes.
+  it('every node carries penalty >= free ratio: gate-disabled worker-4 with 7 leases loses to worker-1 with 1', () => {
+    const fleet = [
+      node(W(1), { load1: 14, load5: 14, pressure: psi(12, 40) }),
+      node(W(2), { load1: 16, load5: 16, pressure: psi(25, 25) }),
+      node(W(3), { pressure: psi(1, 1) }),
+      node(W(4), { nproc: 24, load1: 4, load5: 4, pressure: psi(6, 6), gateDisabled: true }),
+    ]
+    // Unpenalized worker-4 is the freest coding node (0.70 vs 0.65 / 0.56), yet each eligible node's rank penalty
+    // (lease spread + CPU pressure) exceeds its free ratio.
+    const d = selectNode(fleet, 'coding-worker', {
+      [W(1)]: coding(1),
+      [W(2)]: coding(3),
+      [W(4)]: coding(7),
+    })
+    assert.equal(d.action, 'place')
+    assert.equal(d.node, W(1))
+  })
+
+  it('high CPU pressure shifts placement to a cooler peer when every node carries several leases', () => {
+    const fleet = [
+      node(W(1), { load1: 2, load5: 2, pressure: psi(10, 60) }),
+      node(W(2), { load1: 8, load5: 8, pressure: psi(5, 5) }),
+      node(W(3), { pressure: psi(1, 1) }),
+      node(W(4), { nproc: 24, load1: 8, load5: 8, pressure: psi(5, 5), gateDisabled: true }),
+    ]
+    const d = selectNode(fleet, 'coding-worker', {
+      [W(1)]: coding(3),
+      [W(2)]: coding(3),
+      [W(4)]: coding(3),
+    })
+    assert.equal(d.action, 'place')
+    assert.notEqual(d.node, W(1))
+    assert.notEqual(d.node, W(3))
+  })
+
+  it('true headroom exhaustion before any penalty still waits', () => {
+    const full = { load1: 64, load5: 64, memAvailKb: 2 * GB, pressure: psi(90, 90) }
+    const fleet = [W(1), W(2), W(3), W(4)].map(n => node(n, full))
+    const d = selectNode(fleet, 'coding-worker', { [W(1)]: coding(4), [W(2)]: coding(4) })
+    assert.equal(d.action, 'wait')
+    assert.equal(d.node, undefined)
+  })
 })
