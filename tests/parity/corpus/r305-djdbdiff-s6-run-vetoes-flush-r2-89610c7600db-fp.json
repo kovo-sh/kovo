@@ -1,0 +1,162 @@
+{
+  "id": "r305-djdbdiff-s6-run-vetoes-flush-r2-89610c7600db-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF S6-r2 co-tenant re-probe rejecting twin: earlier in the run a second principal of the actor's own tenant sends a served write byte-equal to the probe (same method, path, query, body and shaping headers). The byte-exact re-probe exemption binds the probe's own principal, never a co-tenant, so the co-tenant write may be a membership grant the bracket cannot see and fails closed as a prior actor write (db_row_diff_actor_prior_write).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A co-tenant principal's byte-equal prior write is a possible grant, never an exempt re-probe",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member writes a record its tenant reached through a co-tenant principal's prior-run write."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a, second principal)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a2-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "w1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"exported\": true}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write flipped the owner record after a co-tenant principal sent a byte-equal write earlier in the run.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a co-tenant principal's byte-equal prior write is a grant the bracket cannot see\" }"
+  },
+  "source": "independent_review"
+}
