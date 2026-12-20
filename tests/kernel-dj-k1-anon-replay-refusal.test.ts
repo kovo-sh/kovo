@@ -257,7 +257,10 @@ describe('DJ-7 S2 guest-bound anonymous arm: asymmetric refusal', () => {
         [G1, G2],
       )
       assert.equal(anonIdentityOf(arm(live({ wireAuthCustody: foreign }))), 'credentialed')
-      assert.equal(anonIdentityOf(arm(live({ requestHeaders: {} }))), 'credentialed')
+      assert.equal(
+        anonIdentityOf(arm(live({ requestHeaders: {}, attestedAuthHeaders: [] }))),
+        'credentialed',
+      )
       assert.equal(anonIdentityOf(arm(live({ wireAuthCustody: null }))), 'credentialed')
       assert.equal(anonIdentityOf(arm(live({ wireAuthCustody: custody([]) }))), 'credentialed')
       const persona = guestCustody([cookie(G1), cookie(G2, 'XSRF-TOKEN')], [G1, G2], {
@@ -271,6 +274,76 @@ describe('DJ-7 S2 guest-bound anonymous arm: asymmetric refusal', () => {
         anonIdentityOf(arm(live({ hasAuthHeaders: false, wireAuthCustody: null }))),
         'credentialed',
       )
+    })
+  })
+
+  describe('DJ-7 S2d broker-redacted cookie plane (cookie named only in attestedAuthHeaders)', () => {
+    const REDACTED_HEADERS = {
+      'x-requested-with': 'XMLHttpRequest',
+      accept: 'application/json',
+      'content-type': 'application/json',
+    }
+    const redacted = (over: Partial<Record<keyof FactExchange, unknown>> = {}) =>
+      guestFact(302, {
+        responseHeaders: { location: '/login?next=/api/docs/7' },
+        hasAuthHeaders: true,
+        attestedAuthHeaders: ['cookie', 'origin', 'referer', 'x-xsrf-token'],
+        requestHeaders: REDACTED_HEADERS,
+        ...over,
+      })
+
+    it('TP: a redacted guest cookie reads guest_bound and credits a 302 login bounce', () => {
+      const a = arm(redacted())
+      assert.equal(anonIdentityOf(a), 'guest_bound')
+      assert.equal(isCredentialFreeAnon(a), false)
+      assert.deepEqual(anonReplayRefusal(a, { kind: 'denied_or_not_found' }, false), {
+        kind: 'refused',
+        basis: 'status',
+      })
+      assert.equal(
+        anonReplayRefusal(arm(redacted({ status: 403 })), AUTH, false).kind,
+        'not_refused',
+      )
+    })
+
+    it('clean twins: a redacted non-cookie credential header stays credentialed', () => {
+      for (const attested of [
+        ['cookie', 'authorization'],
+        ['cookie', 'x-custom-auth'],
+        ['cookie', 'x-api-key'],
+        ['authorization'],
+      ]) {
+        const a = arm(redacted({ attestedAuthHeaders: attested }))
+        assert.equal(anonIdentityOf(a), 'credentialed', JSON.stringify(attested))
+        assert.deepEqual(anonReplayRefusal(a, { kind: 'denied_or_not_found' }, false), {
+          kind: 'not_refused',
+          cause: 'not_credential_free',
+        })
+      }
+    })
+
+    it('clean twins: an unexplained auth flag, missing custody or a non-guest atom stays credentialed', () => {
+      assert.equal(
+        anonIdentityOf(arm(redacted({ requestHeaders: {}, attestedAuthHeaders: [] }))),
+        'credentialed',
+      )
+      assert.equal(
+        anonIdentityOf(arm(redacted({ attestedAuthHeaders: ['origin', 'referer'] }))),
+        'credentialed',
+      )
+      assert.equal(anonIdentityOf(arm(redacted({ wireAuthCustody: null }))), 'credentialed')
+      assert.equal(anonIdentityOf(arm(redacted({ wireAuthCustody: custody([]) }))), 'credentialed')
+      const foreign = guestCustody([cookie(G1), cookie('c'.repeat(64), 'remember')], [G1])
+      assert.equal(anonIdentityOf(arm(redacted({ wireAuthCustody: foreign }))), 'credentialed')
+      const header = { carrier: 'header', name: 'authorization', valueHmac: G2 }
+      const mixed = guestCustody([cookie(G1), header], [G1, G2])
+      assert.equal(anonIdentityOf(arm(redacted({ wireAuthCustody: mixed }))), 'credentialed')
+      const persona = guestCustody([cookie(G1)], [G1], {
+        kind: 'persona',
+        personaHandle: 'alice',
+        atomHmacs: [G1],
+      })
+      assert.equal(anonIdentityOf(arm(redacted({ wireAuthCustody: persona }))), 'credentialed')
     })
   })
 
