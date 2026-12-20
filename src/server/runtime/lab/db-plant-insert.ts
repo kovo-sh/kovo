@@ -52,10 +52,38 @@ import type {
 type Dialect = ReturnType<typeof dialectOf>
 
 const CANARY_PREFIX = 'kovo_tc_'
-const CANARY_LENGTH = CANARY_PREFIX.length + 32
 
-/** A fresh host-minted `kovo_tc_<32hex>` (the prove-host mint grammar). */
-export const mintCanary = (): string => `${CANARY_PREFIX}${randomBytes(16).toString('hex')}`
+/**
+ * A marker column's canary layout, both one 128-bit CSPRNG draw under the `kovo_tc_` seed prefix (so the kernel seed
+ * grammar, the host marker grammar and the sibling-copy guard all still read it): `raw_token` is the 32-hex body
+ * (40 chars), `bounded_text` the same 16 bytes as a 22-char base64url body (30 chars) for a bounded varchar too short
+ * for the hex body. A column shorter than that holds no 128-bit prefixed canary and refuses (`column_too_short`).
+ */
+export type ColumnCanaryFormat = 'raw_token' | 'bounded_text'
+
+const CANARY_LENGTH: Readonly<Record<ColumnCanaryFormat, number>> = {
+  raw_token: CANARY_PREFIX.length + 32,
+  bounded_text: CANARY_PREFIX.length + 22,
+}
+
+/** A fresh host-minted `kovo_tc_` canary in `format` (the prove-host seed grammar). */
+export function mintFormattedCanary(format: ColumnCanaryFormat): string {
+  switch (format) {
+    case 'raw_token':
+      return `${CANARY_PREFIX}${randomBytes(16).toString('hex')}`
+    case 'bounded_text':
+      return `${CANARY_PREFIX}${randomBytes(16).toString('base64url')}`
+    default:
+      return assertNever(format)
+  }
+}
+
+/** The widest canary layout a text column's declared length holds, else null (too short for 128 bits). */
+export function canaryFormatOf(column: DbColumnSchema): ColumnCanaryFormat | null {
+  const fits = (format: ColumnCanaryFormat): boolean =>
+    column.maxLength === null || column.maxLength >= CANARY_LENGTH[format]
+  return fits('raw_token') ? 'raw_token' : fits('bounded_text') ? 'bounded_text' : null
+}
 
 /**
  * Magnitude of the smallest signed integer type a catalog reports as `signed_int` (2-byte `smallint`): a fresh negative
@@ -78,7 +106,7 @@ export function columnRefusal(
   if (table.primaryKey.includes(name) || table.foreignKeys.some(f => f.column === name))
     return 'column_is_key'
   if (column.valueClass !== 'text') return 'column_not_text'
-  return column.maxLength !== null && column.maxLength < CANARY_LENGTH ? 'column_too_short' : null
+  return canaryFormatOf(column) === null ? 'column_too_short' : null
 }
 
 /**
@@ -134,7 +162,7 @@ function fillOf(
     }
   switch (c.valueClass) {
     case 'text': {
-      const canary = fits(CANARY_LENGTH) ? d.text(plaintext) : null
+      const canary = fits(plaintext.length) ? d.text(plaintext) : null
       switch (key.role) {
         case 'marker':
         case 'unique':
@@ -357,7 +385,9 @@ function planOf(
   keyShapes: ReadonlyMap<string, TextKeyShape>,
 ): InsertPlan | DbPlantRefusal {
   const table = graph.tables.get(req.table)!
-  const plaintext = mintCanary()
+  const format = canaryFormatOf(table.columns.get(req.column)!)
+  if (format === null) return 'column_too_short'
+  const plaintext = mintFormattedCanary(format)
   const fks = table.foreignKeys.filter(f => f.refTable === req.owner.table)
   const cells = new Map(fks.map(f => [f.column, d.ident(f.refColumn)]))
   const templated = new Map<string, TemplateFill>()
@@ -439,7 +469,7 @@ function cellsOf(
 function siblingCopy(d: Dialect, name: string, c: DbColumnSchema, plaintext: string): string {
   const cell = d.ident(name)
   if (c.valueClass !== 'text') return cell
-  const fresh = c.maxLength === null || c.maxLength >= CANARY_LENGTH ? d.text(plaintext) : 'NULL'
+  const fresh = c.maxLength === null || c.maxLength >= plaintext.length ? d.text(plaintext) : 'NULL'
   return `CASE WHEN ${d.asText(cell)} LIKE ${d.text(`%${CANARY_PREFIX}%`)} THEN ${fresh} ELSE ${cell} END`
 }
 
