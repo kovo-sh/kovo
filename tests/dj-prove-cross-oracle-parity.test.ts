@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import {
   admittedCandidates,
+  type CorpusFixture,
   discoverShardIndices,
   loadFpFixtures,
   shardOf,
@@ -34,12 +35,14 @@ test('the shard files are contiguous and partition every FP corpus fixture into 
   )
   const owned = new Map<string, number>()
   const perShard = indices.map(() => 0)
-  for (const shard of indices)
-    for (const fx of loadFpFixtures(f => shardOf(f, indices.length) === shard)) {
+  for (const shard of indices) {
+    const mine: readonly CorpusFixture[] = loadFpFixtures(f => shardOf(f, indices.length) === shard)
+    perShard[shard] = mine.length
+    for (const fx of mine) {
       assert.equal(owned.get(fx.id), undefined, `${fx.id} owned by two shards`)
       owned.set(fx.id, shard)
-      perShard[shard]!++
     }
+  }
   const all = loadFpFixtures(() => true)
   assert.ok(all.length > 0, 'no FP corpus fixture')
   assert.deepEqual(new Set(owned.keys()), new Set(all.map(fx => fx.id)))

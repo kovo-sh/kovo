@@ -82,7 +82,8 @@ export interface CorpusFixture {
 export type Variant =
   | { readonly kind: 'none' }
   | { readonly kind: 'declared'; readonly of: ProveWitnessKind }
-export const variantName = (v: Variant): string => (v.kind === 'none' ? 'unwitnessed' : `witness:${v.of}`)
+export const variantName = (v: Variant): string =>
+  v.kind === 'none' ? 'unwitnessed' : `witness:${v.of}`
 
 /** Every probe shape a replayed round can seal (one bound probe: read / write, authenticated or not). */
 const PROBE_SHAPES: readonly SealedProbe[] = [true, false].flatMap(read =>
@@ -352,10 +353,14 @@ export function defineCrossOracleParityShard(shardFileUrl: string): void {
           const unsettled = admittedCandidates(v).filter(o => !settled.has(o))
           assert.deepEqual(unsettled, [], `${variantName(v)}: admitted candidates never settled`)
           const reached = rows.filter(r => r.settledCandidates.length > 0).length
-          const rounds = (o: string): number => rows.filter(r => r.settledCandidates.includes(o)).length
+          const rounds = (o: string): number =>
+            rows.filter(r => r.settledCandidates.includes(o)).length
           t.diagnostic(
             `${variantName(v)}: 0 / ${rows.length} FP; ${reached} rounds settled candidates ` +
-              `[${[...settled].sort().map(o => `${o} x${rounds(o)}`).join(', ')}]`,
+              `[${[...settled]
+                .sort()
+                .map(o => `${o} x${rounds(o)}`)
+                .join(', ')}]`,
           )
         })
       })
