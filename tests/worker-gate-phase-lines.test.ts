@@ -145,3 +145,34 @@ test('extractMergeErrorSummary restores the whole block when the window edge cli
     ['FAIL', 'ABORTED', 'INFRA'],
   )
 })
+
+/** worker-gate.sh's named top-level function definition (`name() {` .. the first column-0 `}`), verbatim. */
+function shellFunction(name: string): string {
+  const lines = readFileSync(join(ROOT, 'scripts/worker-gate.sh'), 'utf8').split('\n')
+  const start = lines.findIndex(l => l === `${name}() {`)
+  const end = lines.findIndex((l, i) => i > start && l === '}')
+  assert.ok(start >= 0 && end > start, `worker-gate.sh ${name}() found`)
+  return lines.slice(start, end + 1).join('\n')
+}
+
+test('phase_verdict: a typecheck rc 2 (tsc type errors) is FAIL and blames; 75 / 124 / CRASHED stay INFRA', () => {
+  // The real phase_status + phase_verdict, run from the repo root against the real merge-gate-phases.mts CLI.
+  const verdict = (token: string): string => {
+    const script = [
+      'phase_record() { echo "ROW=$1"; }',
+      shellFunction('phase_status'),
+      shellFunction('phase_verdict'),
+      'fail=0; GATE_INFRA=0',
+      `phase_verdict typecheck /dev/null /dev/null "typecheck" ${token} || true`,
+      'echo "fail=$fail infra=$GATE_INFRA"',
+    ].join('\n')
+    const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env
+    const r = spawnSync('bash', ['-c', script], { cwd: ROOT, encoding: 'utf8', env })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim().split('\n').at(-1) ?? ''
+  }
+  assert.equal(verdict('2'), 'fail=1 infra=0', 'tsc exit 2 = type errors on the merged tree')
+  assert.equal(verdict('1'), 'fail=1 infra=0')
+  for (const t of ['75', '124', '137', 'CRASHED']) assert.equal(verdict(t), 'fail=0 infra=1', t)
+  assert.equal(verdict('0'), 'fail=0 infra=0')
+})

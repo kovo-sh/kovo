@@ -1425,12 +1425,13 @@ while :; do
 done
 
 # Phase rc token (<n> | ABORTED | CRASHED) -> PASS / FAIL / INFRA / ABORTED via the shared gateVerdict rc table (QA 12c462955,
-# aa7824a8a: merge-gate-phases.mts static-rc): 2, 75, 124, > 128 and CRASHED (no rc) are INFRA (gate exit 75, never blame).
+# aa7824a8a: merge-gate-phases.mts phase-rc, GATE_PHASE_EXITS): 1 and 2 (tsc's type-error exit) are FAIL; 75, 124, 126/127,
+# > 128 and CRASHED (no rc) are INFRA (gate exit 75, never blame).
 # Like static_lane_statuses, a non-zero exit the classifier cannot classify (it is part of the tree under test) is FAIL.
 phase_status() {
   local s
   case "$1" in 0) echo PASS; return;; ABORTED) echo ABORTED; return;; esac
-  s="$(node scripts/lib/merge-gate-phases.mts static-rc "$1")" && [[ "$s" =~ ^(PASS|FAIL|INFRA|ABORTED)$ ]] && { echo "$s"; return; }
+  s="$(node scripts/lib/merge-gate-phases.mts phase-rc "$1")" && [[ "$s" =~ ^(PASS|FAIL|INFRA|ABORTED)$ ]] && { echo "$s"; return; }
   echo "worker-gate: phase rc classifier failed (rc $1); the non-zero phase counts as FAIL" >&2; echo FAIL
 }
 # phase_verdict <label> <log> <t> <what> <rc-token>...: report the worst token (FAIL > INFRA > ABORTED > PASS); 0 iff PASS.
