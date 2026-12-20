@@ -421,9 +421,10 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Universal proof marker, settled by a bare `kovo-run --prove` (no oracle token): mark the ONE `probe` (a thunk',
     'the host runs, or a recorded response) and optionally its `control`, owner `before`/`after` reads (thunk or',
     'recorded; host order `control < before < probe < after`) or one `observe` thunk for both, and the owner-canary',
-    '`setup`. The host settles through the one oracle its',
-    'sealed facts (mints, witness, probe) admit; 2+ confirming oracles fail closed (`ambiguous_multi_oracle`).',
-    'Add `witness: { kind }` only for a physical transducer or a clean-twin family (`handle_squat`, `field_scope`).',
+    '`setup` (a recorded write, or a thunk the host runs first: `setup < control < before < probe`). The host settles',
+    'through the one oracle its sealed facts (mints, witness, probe) admit; 2+ confirming oracles fail closed',
+    "(`ambiguous_multi_oracle`). Add `witness: { kind }` (or the bare kind: `witness: 'secondary_fk'`) only for a",
+    'physical transducer or a clean-twin family (`handle_squat`, `field_scope`).',
   ),
   settle: member(
     '<R>(read: () => R | Promise<R>, opts?: { windowMs?: number }) => Promise<KovoSettleResult<Awaited<R>>>',
@@ -696,15 +697,15 @@ interface KovoProveWitness { readonly kind: ${unionOf(PROVE_WITNESS_KINDS)} }
 interface KovoProveInput {
   readonly probe: KovoExchangeOrThunk
   readonly control?: KovoExchangeOrThunk
-  /** A recorded owner-canary planting write (\`kovo.mint.canary({ kind: 'owner' })\`). */
-  readonly setup?: KovoExchangeRef
+  /** Preparation: a recorded write, or a thunk the host runs first (an owner-canary write binds \`victimSetup\`). */
+  readonly setup?: KovoExchangeRef | (() => unknown)
   /** Owner readback the host runs right before and after a probe thunk. */
   readonly observe?: () => Promise<KovoResponse>
   /** Owner readback right before the probe (a thunk needs a probe thunk). */
   readonly before?: KovoExchangeOrThunk
   /** Owner readback right after the probe (a recorded one needs a recorded probe). */
   readonly after?: KovoExchangeOrThunk
-  readonly witness?: KovoProveWitness
+  readonly witness?: KovoProveWitness | KovoProveWitness['kind']
 }
 /** Each marked arm's response (\`null\`: not marked). */
 interface KovoProveResult {
@@ -749,6 +750,8 @@ interface KovoBindParams extends KovoBindParamKeys { [key: string]: unknown }
 type KovoBindSlot = Exclude<KovoExchangeRole, ${unionOf(NON_SLOT_ROLES)}>
 interface KovoBindSlots extends KovoBindParamKeys, Partial<Record<KovoBindSlot, KovoExchangeRef>> {
   control?: KovoExchangeRef
+  /** Preparation write: binds \`victimSetup\` when it planted an owner canary, else stays unbound. */
+  setup?: KovoExchangeRef
 ${KOVO_BIND_ARRAY_LINES}
   params?: KovoBindParams
 }
