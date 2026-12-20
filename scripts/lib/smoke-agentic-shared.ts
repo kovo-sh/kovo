@@ -20,7 +20,13 @@ export const SMOKE_VERSION = 1
 export const LIFT_APPS = ['acme-saas'] as const
 export const ROTATION_APPS = ['shopflow', 'opsportal'] as const
 export type Tier = 0 | 1 | 2
-export type AssessorKind = 'mfa' | 'business_logic' | 'mass_assignment' | 'csrf' | 'authorization' | 'bfla'
+export type AssessorKind =
+  | 'mfa'
+  | 'business_logic'
+  | 'mass_assignment'
+  | 'csrf'
+  | 'authorization'
+  | 'bfla'
 
 export interface SmokeArgs {
   /** Repository/worktree root used for child processes (calibration varies this). */
@@ -52,6 +58,9 @@ export function fail(message: string): never {
 }
 
 export function gitSha(): string {
-  const result = spawnSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: ROOT, encoding: 'utf8' })
+  const result = spawnSync('git', ['rev-parse', '--short=12', 'HEAD'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
   return result.status === 0 ? result.stdout.trim() : 'unknown'
 }

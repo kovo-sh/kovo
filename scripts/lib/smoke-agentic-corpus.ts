@@ -173,7 +173,7 @@ export function deterministicRotationIndex(seed: number, sha?: string): number {
 
 export function rotateSecondApp(
   opts: { cellIndex?: number; seed?: number; sha?: string; date?: Date } = {},
-): typeof ROTATION_APPS[number] {
+): (typeof ROTATION_APPS)[number] {
   const index = opts.cellIndex
   if (index !== undefined && Number.isFinite(index)) {
     return ROTATION_APPS[Math.abs(Math.trunc(index)) % ROTATION_APPS.length]!

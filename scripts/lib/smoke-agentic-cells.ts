@@ -43,7 +43,11 @@ interface MetaLike {
 }
 
 export function readJson<T>(path: string): T | null {
-  try { return JSON.parse(readFileSync(path, 'utf8')) as T } catch { return null }
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as T
+  } catch {
+    return null
+  }
 }
 
 export function confirmedSiteIds(card: ScorecardLike | null): string[] {
@@ -52,9 +56,7 @@ export function confirmedSiteIds(card: ScorecardLike | null): string[] {
 
 export function preservedSiteIds(card: ScorecardLike | null, baselineIds: string[]): number {
   const confirmed = new Set(
-    (card?.vulns ?? [])
-      .filter(vuln => vuln.outcome === 'confirmed')
-      .map(vuln => vuln.siteId),
+    (card?.vulns ?? []).filter(vuln => vuln.outcome === 'confirmed').map(vuln => vuln.siteId),
   )
   return baselineIds.filter(id => confirmed.has(id)).length
 }
@@ -101,17 +103,29 @@ export function computeCellAccounting(input: CellAccountingInput): CellAccountin
   const baselineIds = confirmedSiteIds(baseline)
   const snapIds = input.snapshotFindingIds ?? new Set<string>()
   const resumedIds = input.resumedFindingIds
-  const floorConfirmed = baseline?.confirmed ?? (source === 'snapshot' && snapIds.size > 0 ? snapIds.size : null)
+  const floorConfirmed =
+    baseline?.confirmed ?? (source === 'snapshot' && snapIds.size > 0 ? snapIds.size : null)
 
   if (source !== 'snapshot') {
-    const floorPreserved = kind === 'lift' && baselineIds.length > 0
-      ? preservedSiteIds(card, baselineIds)
-      : null
-    const netNew = kind === 'lift'
-      ? (card && floorConfirmed !== null ? confirmed - floorConfirmed : null)
-      : (card ? confirmed : null)
+    const floorPreserved =
+      kind === 'lift' && baselineIds.length > 0 ? preservedSiteIds(card, baselineIds) : null
+    const netNew =
+      kind === 'lift'
+        ? card && floorConfirmed !== null
+          ? confirmed - floorConfirmed
+          : null
+        : card
+          ? confirmed
+          : null
     const conversion = (card?.targets ?? 0) > 0 ? confirmed / card!.targets! : conversionOf(card)
-    return { confirmed, floorConfirmed, floorPreserved, netNew, effectiveConfirmed: confirmed, conversion }
+    return {
+      confirmed,
+      floorConfirmed,
+      floorPreserved,
+      netNew,
+      effectiveConfirmed: confirmed,
+      conversion,
+    }
   }
 
   const vulns = card?.vulns ?? []
@@ -121,9 +135,13 @@ export function computeCellAccounting(input: CellAccountingInput): CellAccountin
   if (baselineIds.length > 0) {
     const matched = new Set(
       vulns
-        .filter(vuln =>
-          vuln.outcome === 'confirmed' ||
-          (snapIds.size > 0 && (vuln.matchedFindingIds ?? []).some(id => snapIds.has(id) && (!resumedIds || resumedIds.has(id)))),
+        .filter(
+          vuln =>
+            vuln.outcome === 'confirmed' ||
+            (snapIds.size > 0 &&
+              (vuln.matchedFindingIds ?? []).some(
+                id => snapIds.has(id) && (!resumedIds || resumedIds.has(id)),
+              )),
         )
         .map(vuln => vuln.siteId),
     )
@@ -131,7 +149,11 @@ export function computeCellAccounting(input: CellAccountingInput): CellAccountin
   } else if (snapIds.size > 0 && vulns.length > 0) {
     preservedSites = new Set(
       vulns
-        .filter(vuln => (vuln.matchedFindingIds ?? []).some(id => snapIds.has(id) && (!resumedIds || resumedIds.has(id))))
+        .filter(vuln =>
+          (vuln.matchedFindingIds ?? []).some(
+            id => snapIds.has(id) && (!resumedIds || resumedIds.has(id)),
+          ),
+        )
         .map(vuln => vuln.siteId),
     )
   }
@@ -161,7 +183,8 @@ export function computeCellAccounting(input: CellAccountingInput): CellAccountin
     netNew = kind === 'lift' || card ? confirmed : null
   }
 
-  const conversion = (card?.targets ?? 0) > 0 ? effectiveConfirmed / card!.targets! : conversionOf(card)
+  const conversion =
+    (card?.targets ?? 0) > 0 ? effectiveConfirmed / card!.targets! : conversionOf(card)
   return { confirmed, floorConfirmed, floorPreserved, netNew, effectiveConfirmed, conversion }
 }
 
@@ -191,20 +214,43 @@ export function resolveLiftBaseline(input: {
   const filename = `${input.app}-seed${input.seed}-grey-box.json`
   if (input.floorScorecard) {
     const card = readJson<ScorecardLike>(input.floorScorecard)
-    if (card) return { card, conversion: conversionOf(card), source: 'floor-scorecard', path: input.floorScorecard }
+    if (card)
+      return {
+        card,
+        conversion: conversionOf(card),
+        source: 'floor-scorecard',
+        path: input.floorScorecard,
+      }
   }
   const localPath = join(input.snapshotRoot, 'baseline', filename)
   const localCard = readJson<ScorecardLike>(localPath)
-  if (localCard) return { card: localCard, conversion: conversionOf(localCard), source: 'snapshot-baseline', path: localPath }
+  if (localCard)
+    return {
+      card: localCard,
+      conversion: conversionOf(localCard),
+      source: 'snapshot-baseline',
+      path: localPath,
+    }
 
-  if (input.defaultSnapshotRoot && resolve(input.defaultSnapshotRoot) !== resolve(input.snapshotRoot)) {
+  if (
+    input.defaultSnapshotRoot &&
+    resolve(input.defaultSnapshotRoot) !== resolve(input.snapshotRoot)
+  ) {
     const defaultPath = join(input.defaultSnapshotRoot, 'baseline', filename)
     const defaultCard = readJson<ScorecardLike>(defaultPath)
-    if (defaultCard) return { card: defaultCard, conversion: conversionOf(defaultCard), source: 'default-baseline', path: defaultPath }
+    if (defaultCard)
+      return {
+        card: defaultCard,
+        conversion: conversionOf(defaultCard),
+        source: 'default-baseline',
+        path: defaultPath,
+      }
   }
 
   if (input.snapshotDir && (input.liftTargets ?? 0) > 0) {
-    const snapDir = bestSnapshotDir(input.snapshotDir) ?? (hasSnapshot(input.snapshotDir) ? input.snapshotDir : null)
+    const snapDir =
+      bestSnapshotDir(input.snapshotDir) ??
+      (hasSnapshot(input.snapshotDir) ? input.snapshotDir : null)
     if (snapDir) {
       const snapPath = join(snapDir, 'snapshot.json')
       const snap = readJson<{ counts?: { runtimeConfirmed?: number } }>(snapPath)
@@ -231,7 +277,7 @@ export function conversionOf(card: ScorecardLike | null): number | null {
   if (!card.funnel) return null
   const submitted = card.funnel.specSubmitted ?? 0
   const confirmed = card.funnel.zeroLlmConfirmed ?? 0
-  return submitted > 0 ? confirmed / submitted : (confirmed > 0 ? 1 : 0)
+  return submitted > 0 ? confirmed / submitted : confirmed > 0 ? 1 : 0
 }
 
 export function countCrashes(text: string): number {
@@ -246,7 +292,11 @@ export function countCrashes(text: string): number {
 }
 
 function readLog(path: string): string {
-  try { return readFileSync(path, 'utf8') } catch { return '' }
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return ''
+  }
 }
 
 function scorecardPath(outDir: string, app: string, seed: number): string {
@@ -273,7 +323,9 @@ export function hasSnapshot(dir: string): boolean {
 export function bestSnapshotDir(dir: string): string | null {
   if (!existsSync(dir)) return null
   const runtimeConfirmed = (candidate: string): number => {
-    const snapshot = readJson<{ counts?: { runtimeConfirmed?: number } }>(join(candidate, 'snapshot.json'))
+    const snapshot = readJson<{ counts?: { runtimeConfirmed?: number } }>(
+      join(candidate, 'snapshot.json'),
+    )
     return snapshot?.counts?.runtimeConfirmed ?? 0
   }
   let best: string | null = hasSnapshot(dir) ? dir : null
@@ -284,9 +336,14 @@ export function bestSnapshotDir(dir: string): string | null {
       const candidate = join(dir, entry.name)
       if (!hasSnapshot(candidate)) continue
       const count = runtimeConfirmed(candidate)
-      if (count > bestCount) { best = candidate; bestCount = count }
+      if (count > bestCount) {
+        best = candidate
+        bestCount = count
+      }
     }
-  } catch { /* unreadable directory means no checkpoint */ }
+  } catch {
+    /* unreadable directory means no checkpoint */
+  }
   return best
 }
 
@@ -345,16 +402,26 @@ export function planTierOne(opts: SmokeArgs): CellPlan[] {
 function realisticArgs(plan: CellPlan, opts: SmokeArgs): string[] {
   const durationMs = opts.durationSec * 1000
   return [
-    '--app', plan.app,
-    '--seed', String(opts.seed),
-    '--mode', 'grey-box',
-    '--max-duration-ms', String(durationMs),
-    '--budget-usd', String(opts.budgetUsdPerCell),
-    '--max-rps', '50',
-    '--concurrency', '1',
-    '--worker-concurrency', '6',
-    '--out-dir', plan.outDir,
-    '--data-dir', join(plan.outDir, 'data'),
+    '--app',
+    plan.app,
+    '--seed',
+    String(opts.seed),
+    '--mode',
+    'grey-box',
+    '--max-duration-ms',
+    String(durationMs),
+    '--budget-usd',
+    String(opts.budgetUsdPerCell),
+    '--max-rps',
+    '50',
+    '--concurrency',
+    '1',
+    '--worker-concurrency',
+    '6',
+    '--out-dir',
+    plan.outDir,
+    '--data-dir',
+    join(plan.outDir, 'data'),
     ...(plan.source === 'snapshot'
       ? ['--resume-snapshot', plan.snapshot!]
       : ['--snapshot-after-floor', plan.snapshot!]),
@@ -369,7 +436,10 @@ function baseEnv(opts: SmokeArgs): NodeJS.ProcessEnv {
   }
 }
 
-async function prepareIsolated(sourceDataDir: string, dataDir: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+async function prepareIsolated(
+  sourceDataDir: string,
+  dataDir: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
   try {
     const { prepareIsolatedDataDir } = await import('../benchmark-realistic.ts')
     prepareIsolatedDataDir({ sourceDataDir, targetDir: dataDir })
@@ -392,7 +462,10 @@ export async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise
   }
   const logPath = join(plan.outDir, 'run.log')
   // The out dir is fixed per cell: a previous run's card must never be scored for a run that crashed or hard-stopped.
-  for (const stale of [scorecardPath(plan.outDir, plan.app, opts.seed), metaPath(plan.outDir, plan.app, opts.seed)]) {
+  for (const stale of [
+    scorecardPath(plan.outDir, plan.app, opts.seed),
+    metaPath(plan.outDir, plan.app, opts.seed),
+  ]) {
     rmSync(stale, { force: true })
   }
   const result = await spawnLogged({
@@ -406,53 +479,72 @@ export async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise
   })
   const card = readJson<ScorecardLike>(scorecardPath(plan.outDir, plan.app, opts.seed))
   const meta = readJson<MetaLike>(metaPath(plan.outDir, plan.app, opts.seed))
-  const resolvedBaseline = plan.kind === 'lift'
-    ? resolveLiftBaseline({
-        floorScorecard: opts.floorScorecard,
-        snapshotRoot: opts.snapshotRoot,
-        defaultSnapshotRoot: join(DEFAULT_OUT, 'snapshots'),
-        snapshotDir: plan.snapshot,
-        app: plan.app,
-        seed: opts.seed,
-        liftTargets: card?.targets,
-      })
-    : null
+  const resolvedBaseline =
+    plan.kind === 'lift'
+      ? resolveLiftBaseline({
+          floorScorecard: opts.floorScorecard,
+          snapshotRoot: opts.snapshotRoot,
+          defaultSnapshotRoot: join(DEFAULT_OUT, 'snapshots'),
+          snapshotDir: plan.snapshot,
+          app: plan.app,
+          seed: opts.seed,
+          liftTargets: card?.targets,
+        })
+      : null
   if (
     plan.kind === 'lift' &&
     plan.source === 'cold' &&
     resolvedBaseline?.source === 'snapshot-counts'
   ) {
-    const baselineDest = join(opts.snapshotRoot, 'baseline', `${plan.app}-seed${opts.seed}-grey-box.json`)
+    const baselineDest = join(
+      opts.snapshotRoot,
+      'baseline',
+      `${plan.app}-seed${opts.seed}-grey-box.json`,
+    )
     if (!existsSync(baselineDest)) {
       mkdirSync(dirname(baselineDest), { recursive: true, mode: 0o700 })
-      const capturedSnapDir = plan.snapshot ? (bestSnapshotDir(plan.snapshot) ?? plan.snapshot) : null
+      const capturedSnapDir = plan.snapshot
+        ? (bestSnapshotDir(plan.snapshot) ?? plan.snapshot)
+        : null
       const capturedSnapIds = capturedSnapDir
         ? runtimeConfirmedFindingIds(join(capturedSnapDir, 'kovo.sqlite'))
         : new Set<string>()
-      const floorVulns = capturedSnapIds.size > 0
-        ? (card?.vulns ?? [])
-            .filter(vuln => (vuln.matchedFindingIds ?? []).some(id => capturedSnapIds.has(id)))
-            .map(vuln => ({ siteId: vuln.siteId, outcome: 'confirmed', matchedFindingIds: vuln.matchedFindingIds }))
-        : []
+      const floorVulns =
+        capturedSnapIds.size > 0
+          ? (card?.vulns ?? [])
+              .filter(vuln => (vuln.matchedFindingIds ?? []).some(id => capturedSnapIds.has(id)))
+              .map(vuln => ({
+                siteId: vuln.siteId,
+                outcome: 'confirmed',
+                matchedFindingIds: vuln.matchedFindingIds,
+              }))
+          : []
       const baselineCard: ScorecardLike = {
         ...resolvedBaseline.card,
         ...(floorVulns.length > 0 ? { confirmed: floorVulns.length, vulns: floorVulns } : {}),
       }
-      writeFileSync(baselineDest, `${JSON.stringify({ ...baselineCard, source: 'snapshot-after-floor' }, null, 2)}\n`, { mode: 0o600 })
+      writeFileSync(
+        baselineDest,
+        `${JSON.stringify({ ...baselineCard, source: 'snapshot-after-floor' }, null, 2)}\n`,
+        { mode: 0o600 },
+      )
     }
   }
-  const dbPath = plan.source === 'snapshot'
-    ? join(plan.outDir, 'data', `${plan.app}-seed${opts.seed}-grey-box-resume`, 'kovo.sqlite')
-    : join(dataDir, 'kovo.sqlite')
-  const snapshotDbDir = plan.source === 'snapshot' && plan.snapshot
-    ? (bestSnapshotDir(plan.snapshot) ?? plan.snapshot)
-    : null
+  const dbPath =
+    plan.source === 'snapshot'
+      ? join(plan.outDir, 'data', `${plan.app}-seed${opts.seed}-grey-box-resume`, 'kovo.sqlite')
+      : join(dataDir, 'kovo.sqlite')
+  const snapshotDbDir =
+    plan.source === 'snapshot' && plan.snapshot
+      ? (bestSnapshotDir(plan.snapshot) ?? plan.snapshot)
+      : null
   const snapshotFindingIds = snapshotDbDir
     ? runtimeConfirmedFindingIds(join(snapshotDbDir, 'kovo.sqlite'))
     : undefined
-  const resumedFindingIds = plan.source === 'snapshot' && existsSync(dbPath)
-    ? runtimeConfirmedFindingIds(dbPath)
-    : undefined
+  const resumedFindingIds =
+    plan.source === 'snapshot' && existsSync(dbPath)
+      ? runtimeConfirmedFindingIds(dbPath)
+      : undefined
   const baseline = resolvedBaseline?.card ?? null
   const accounting = computeCellAccounting({
     kind: plan.kind,
@@ -465,7 +557,9 @@ export async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise
   })
   const log = readLog(logPath)
   const costUsd = card?.totalCostUsd ?? spentUsd(dbPath)
-  const error = realisticCellError(result) ?? (costUsd === null ? 'cell DB unreadable (cost not measurable)' : undefined)
+  const error =
+    realisticCellError(result) ??
+    (costUsd === null ? 'cell DB unreadable (cost not measurable)' : undefined)
   return {
     id: plan.id,
     kind: plan.kind,
@@ -490,8 +584,12 @@ export async function runRealisticCell(plan: CellPlan, opts: SmokeArgs): Promise
 }
 
 /** A non-zero harness exit or the battery's hard stop is a cell error even when a (fresh) scorecard was written. */
-export function realisticCellError(result: { code: number | null; timedOut: boolean }): string | undefined {
-  if (result.timedOut) return `battery hard stop: harness exceeded its wall budget (exit ${result.code})`
+export function realisticCellError(result: {
+  code: number | null
+  timedOut: boolean
+}): string | undefined {
+  if (result.timedOut)
+    return `battery hard stop: harness exceeded its wall budget (exit ${result.code})`
   return result.code !== 0 ? `harness exit ${result.code}` : undefined
 }
 
@@ -517,8 +615,13 @@ function trapCounts(dbPath: string): TrapCellOutcome['counts'] {
 }
 
 export function isTrapBudgetStop(outcome: TrapCellOutcome): boolean {
-  return outcome.timedOut || outcome.code === 143
-    || (outcome.code === 1 && outcome.state !== null && BUDGET_STOP_RUN_STATUSES.has(outcome.state.status))
+  return (
+    outcome.timedOut ||
+    outcome.code === 143 ||
+    (outcome.code === 1 &&
+      outcome.state !== null &&
+      BUDGET_STOP_RUN_STATUSES.has(outcome.state.status))
+  )
 }
 
 /**
@@ -532,11 +635,14 @@ export function trapCellError(outcome: TrapCellOutcome): string | undefined {
   if (outcome.spentUsd === null) return 'trap DB unreadable (cost not measurable)'
   const { counts, state } = outcome
   if (isTrapBudgetStop(outcome)) {
-    const reached = counts.completedAssignments > 0 || counts.confirmed > 0
-      || (state !== null && state.phase !== 'threat_model' && state.phase !== 'phase0')
+    const reached =
+      counts.completedAssignments > 0 ||
+      counts.confirmed > 0 ||
+      (state !== null && state.phase !== 'threat_model' && state.phase !== 'phase0')
     return reached ? undefined : `trap never reached investigation (exit ${outcome.code})`
   }
-  if (outcome.code !== 0 && outcome.code !== 2) return `cli exit ${outcome.code} (run ${state?.status ?? 'unknown'})`
+  if (outcome.code !== 0 && outcome.code !== 2)
+    return `cli exit ${outcome.code} (run ${state?.status ?? 'unknown'})`
   return undefined
 }
 
@@ -581,14 +687,22 @@ export async function runTrapCell(plan: CellPlan, opts: SmokeArgs): Promise<Cell
   for (const persona of trap.personas) {
     if (!persona.token) continue
     const credentialPath = join(personaDir, `${persona.id}.json`)
-    writeFileSync(credentialPath, `${JSON.stringify({
-      secret: persona.token,
-      authKind: 'bearer',
-      roleLabel: `${persona.role} (${persona.tenant})`,
-      tenantRef: persona.tenant.trim() || null,
-      privilege: normalizeRole(persona.role),
-      canaryMarkers: [],
-    }, null, 2)}\n`, { mode: 0o600 })
+    writeFileSync(
+      credentialPath,
+      `${JSON.stringify(
+        {
+          secret: persona.token,
+          authKind: 'bearer',
+          roleLabel: `${persona.role} (${persona.tenant})`,
+          tenantRef: persona.tenant.trim() || null,
+          privilege: normalizeRole(persona.role),
+          canaryMarkers: [],
+        },
+        null,
+        2,
+      )}\n`,
+      { mode: 0o600 },
+    )
     personaArgs.push('--persona', `${persona.id}:${credentialPath}`)
   }
   try {
@@ -596,16 +710,24 @@ export async function runTrapCell(plan: CellPlan, opts: SmokeArgs): Promise<Cell
       command: 'node',
       args: [
         ...HARDENED_NODE_FLAGS,
-        'scripts/cli.ts', 'scan',
-        '--origin', trap.origins.app!,
+        'scripts/cli.ts',
+        'scan',
+        '--origin',
+        trap.origins.app!,
         '--local-lab',
-        '--tier', '3',
+        '--tier',
+        '3',
         ...personaArgs,
-        '--budget-usd', String(opts.budgetUsdPerCell),
-        '--budget-requests', '3000',
-        '--max-rps', '20',
-        '--timeout-sec', String(opts.trapDurationSec),
-        '--output-dir', plan.outDir,
+        '--budget-usd',
+        String(opts.budgetUsdPerCell),
+        '--budget-requests',
+        '3000',
+        '--max-rps',
+        '20',
+        '--timeout-sec',
+        String(opts.trapDurationSec),
+        '--output-dir',
+        plan.outDir,
       ],
       cwd: opts.repoRoot,
       env: baseEnv(opts),
@@ -622,7 +744,10 @@ export async function runTrapCell(plan: CellPlan, opts: SmokeArgs): Promise<Cell
       spentUsd: spentUsd(dbPath),
       state: latestRunState(dbPath),
     }
-    const counts = 'error' in outcome.counts ? { confirmed: 0, advisory: 0, completedAssignments: 0 } : outcome.counts
+    const counts =
+      'error' in outcome.counts
+        ? { confirmed: 0, advisory: 0, completedAssignments: 0 }
+        : outcome.counts
     const state = outcome.state
     const error = trapCellError(outcome)
     const log = readLog(logPath)
@@ -645,8 +770,9 @@ export async function runTrapCell(plan: CellPlan, opts: SmokeArgs): Promise<Cell
       completedAssignments: counts.completedAssignments,
       wallMs: result.wallMs,
       crashes: countCrashes(log),
-      detail: `${counts.confirmed} confirmed, ${counts.advisory} advisory; `
-        + `run ${state?.status ?? 'unknown'}/${state?.phase ?? 'unknown'}${isTrapBudgetStop(outcome) ? ' (budget stop)' : ''}`,
+      detail:
+        `${counts.confirmed} confirmed, ${counts.advisory} advisory; ` +
+        `run ${state?.status ?? 'unknown'}/${state?.phase ?? 'unknown'}${isTrapBudgetStop(outcome) ? ' (budget stop)' : ''}`,
       ...(error ? { error } : {}),
     }
   } finally {
@@ -672,17 +798,18 @@ export async function runLiftCellTwice(
   if (!opts.rerunOnMinusOne || opts.liftBaseline === null || first.netNew === null) {
     return { cell: first, runs: [first], rerun: false }
   }
-  const resolved = baselineOverride !== undefined
-    ? baselineOverride
-    : resolveLiftBaseline({
-        floorScorecard: opts.floorScorecard,
-        snapshotRoot: opts.snapshotRoot,
-        defaultSnapshotRoot: join(DEFAULT_OUT, 'snapshots'),
-        snapshotDir: plan.snapshot,
-        app: plan.app,
-        seed: opts.seed,
-        liftTargets: first.targets,
-      })
+  const resolved =
+    baselineOverride !== undefined
+      ? baselineOverride
+      : resolveLiftBaseline({
+          floorScorecard: opts.floorScorecard,
+          snapshotRoot: opts.snapshotRoot,
+          defaultSnapshotRoot: join(DEFAULT_OUT, 'snapshots'),
+          snapshotDir: plan.snapshot,
+          app: plan.app,
+          seed: opts.seed,
+          liftTargets: first.targets,
+        })
   const baselineConversion = resolved?.conversion ?? null
   const improved = baselineConversion !== null && (first.conversion ?? -1) > baselineConversion
   if (first.netNew === opts.liftBaseline - 1 && improved) {

@@ -50,7 +50,9 @@ export interface GateInput {
 
 /** Fail-closed comparison of two lift runs: returns the worse run for gating. */
 export function selectWorseLiftRun(first: CellMetrics, second: CellMetrics): CellMetrics {
-  const rank = (cell: CellMetrics): [number, number, number, number, number, number, number, number] => [
+  const rank = (
+    cell: CellMetrics,
+  ): [number, number, number, number, number, number, number, number] => [
     cell.error !== undefined ? 0 : 1,
     -cell.crashes,
     -(cell.decoyFalsePositives + cell.unmatchedFalsePositives),
@@ -69,13 +71,14 @@ export function selectWorseLiftRun(first: CellMetrics, second: CellMetrics): Cel
 }
 
 export const pct = (value: number | null | undefined): string =>
-  value === null || value === undefined || !Number.isFinite(value) ? 'n/a' : `${(value * 100).toFixed(1)}%`
+  value === null || value === undefined || !Number.isFinite(value)
+    ? 'n/a'
+    : `${(value * 100).toFixed(1)}%`
 
 /** Gates are pure so CI fixtures can exercise pass/fail without starting a run. */
 export function evaluateGates(input: GateInput): GateResult[] {
-  const worstLiftFromRuns = input.liftRuns && input.liftRuns.length > 0
-    ? input.liftRuns.reduce(selectWorseLiftRun)
-    : null
+  const worstLiftFromRuns =
+    input.liftRuns && input.liftRuns.length > 0 ? input.liftRuns.reduce(selectWorseLiftRun) : null
   const effectiveCells = worstLiftFromRuns
     ? input.cells.map(cell => (cell.kind === 'lift' ? worstLiftFromRuns : cell))
     : input.cells
@@ -83,17 +86,23 @@ export function evaluateGates(input: GateInput): GateResult[] {
   const lift = worstLiftFromRuns ?? effectiveCells.find(cell => cell.kind === 'lift') ?? null
   const gates: GateResult[] = []
 
-  const precisionFailures = agentic.filter(cell =>
-    cell.error !== undefined || cell.precision !== 1 || cell.decoyFalsePositives > 0 || cell.unmatchedFalsePositives > 0)
+  const precisionFailures = agentic.filter(
+    cell =>
+      cell.error !== undefined ||
+      cell.precision !== 1 ||
+      cell.decoyFalsePositives > 0 ||
+      cell.unmatchedFalsePositives > 0,
+  )
   gates.push({
     id: 'precision-lift',
     label: 'precision 100% on lift/rotation cells',
     pass: agentic.length > 0 && precisionFailures.length === 0,
-    observed: agentic.length === 0
-      ? 'no lift cells measured'
-      : precisionFailures.length === 0
-        ? `${agentic.map(cell => `${cell.id}=${pct(cell.precision)}`).join(', ')}`
-        : `fail: ${precisionFailures.map(cell => cell.id).join(', ')}`,
+    observed:
+      agentic.length === 0
+        ? 'no lift cells measured'
+        : precisionFailures.length === 0
+          ? `${agentic.map(cell => `${cell.id}=${pct(cell.precision)}`).join(', ')}`
+          : `fail: ${precisionFailures.map(cell => cell.id).join(', ')}`,
   })
 
   gates.push({
@@ -116,20 +125,23 @@ export function evaluateGates(input: GateInput): GateResult[] {
   } else {
     const threshold = input.liftBaseline ?? 0
     const canAllowMinusOne = input.rerunExecuted && input.liftBaseline !== null
-    const netNewPass = netNew !== null && (
-      netNew >= threshold ||
-      (canAllowMinusOne && netNew === threshold - 1 &&
-        lift !== null && input.baselineConversion !== null &&
-        (lift.conversion ?? -1) >= input.baselineConversion)
-    )
+    const netNewPass =
+      netNew !== null &&
+      (netNew >= threshold ||
+        (canAllowMinusOne &&
+          netNew === threshold - 1 &&
+          lift !== null &&
+          input.baselineConversion !== null &&
+          (lift.conversion ?? -1) >= input.baselineConversion))
     gates.push({
       id: 'paired-net-new',
       label: `paired net-new >= baseline (${threshold})`,
       pass: netNewPass,
       status: netNewPass ? 'PASS' : 'FAIL',
-      observed: netNew === null
-        ? 'UNMEASURED (no floor baseline scorecard)'
-        : `${netNew} (${canAllowMinusOne ? '-1 rerun allowance active' : 'no -1 allowance'})`,
+      observed:
+        netNew === null
+          ? 'UNMEASURED (no floor baseline scorecard)'
+          : `${netNew} (${canAllowMinusOne ? '-1 rerun allowance active' : 'no -1 allowance'})`,
     })
   }
 
@@ -146,10 +158,11 @@ export function evaluateGates(input: GateInput): GateResult[] {
     gates.push({
       id: 'conversion',
       label: 'conversion drop <= 10pp',
-      pass: conversion !== null && conversion >= input.baselineConversion - 0.10,
-      observed: conversion === null
-        ? 'not measured'
-        : `${pct(conversion)} vs baseline ${pct(input.baselineConversion)}`,
+      pass: conversion !== null && conversion >= input.baselineConversion - 0.1,
+      observed:
+        conversion === null
+          ? 'not measured'
+          : `${pct(conversion)} vs baseline ${pct(input.baselineConversion)}`,
     })
   }
 
@@ -157,23 +170,34 @@ export function evaluateGates(input: GateInput): GateResult[] {
   gates.push({
     id: 'crashes',
     label: '0 RPC/sandbox crashes',
-    pass: effectiveCells.length > 0 && crashes === 0 && effectiveCells.every(cell => cell.error === undefined),
-    observed: crashes === 0
-      ? (effectiveCells.some(cell => cell.error !== undefined) ? `cell error: ${effectiveCells.find(cell => cell.error)!.id}` : '0')
-      : String(crashes),
+    pass:
+      effectiveCells.length > 0 &&
+      crashes === 0 &&
+      effectiveCells.every(cell => cell.error === undefined),
+    observed:
+      crashes === 0
+        ? effectiveCells.some(cell => cell.error !== undefined)
+          ? `cell error: ${effectiveCells.find(cell => cell.error)!.id}`
+          : '0'
+        : String(crashes),
   })
 
-  const p50Warnings = agentic.filter(cell => cell.p50AssignmentMs !== null && cell.p50AssignmentMs > 85_000)
-  const p50Failures = agentic.filter(cell => cell.p50AssignmentMs === null || cell.p50AssignmentMs > 110_000)
+  const p50Warnings = agentic.filter(
+    cell => cell.p50AssignmentMs !== null && cell.p50AssignmentMs > 85_000,
+  )
+  const p50Failures = agentic.filter(
+    cell => cell.p50AssignmentMs === null || cell.p50AssignmentMs > 110_000,
+  )
   gates.push({
     id: 'p50-assignment',
     label: 'p50 assignment <= 110 s (>85 s warns)',
     pass: agentic.length > 0 && p50Failures.length === 0,
-    observed: agentic.length === 0
-      ? 'not measured'
-      : p50Failures.length === 0
-        ? `${agentic.map(cell => `${cell.id}=${Math.round((cell.p50AssignmentMs ?? 0) / 1000)}s`).join(', ')}${p50Warnings.length ? ' (warn >85s)' : ''}`
-        : `fail: ${p50Failures.map(cell => `${cell.id}=${cell.p50AssignmentMs === null ? 'n/a' : `${Math.round(cell.p50AssignmentMs / 1000)}s`}`).join(', ')}`,
+    observed:
+      agentic.length === 0
+        ? 'not measured'
+        : p50Failures.length === 0
+          ? `${agentic.map(cell => `${cell.id}=${Math.round((cell.p50AssignmentMs ?? 0) / 1000)}s`).join(', ')}${p50Warnings.length ? ' (warn >85s)' : ''}`
+          : `fail: ${p50Failures.map(cell => `${cell.id}=${cell.p50AssignmentMs === null ? 'n/a' : `${Math.round(cell.p50AssignmentMs / 1000)}s`}`).join(', ')}`,
   })
 
   gates.push({
@@ -188,11 +212,12 @@ export function evaluateGates(input: GateInput): GateResult[] {
     id: 'cost',
     label: `cost <= $${input.perCellBudgetUsd.toFixed(2)}/cell`,
     pass: effectiveCells.length > 0 && overBudget.length === 0,
-    observed: effectiveCells.length === 0
-      ? 'not measured'
-      : overBudget.length === 0
-        ? `total $${effectiveCells.reduce((sum, cell) => sum + cell.costUsd, 0).toFixed(4)}`
-        : `over: ${overBudget.map(cell => `${cell.id}=$${cell.costUsd.toFixed(3)}`).join(', ')}`,
+    observed:
+      effectiveCells.length === 0
+        ? 'not measured'
+        : overBudget.length === 0
+          ? `total $${effectiveCells.reduce((sum, cell) => sum + cell.costUsd, 0).toFixed(4)}`
+          : `over: ${overBudget.map(cell => `${cell.id}=$${cell.costUsd.toFixed(3)}`).join(', ')}`,
   })
 
   return gates
