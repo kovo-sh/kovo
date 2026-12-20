@@ -15,7 +15,7 @@ import { isVolatileTransportHeader } from './request-credentials.ts'
 import { requestContainsLiteral, sealedRequestOf } from './tenancy-visibility-helpers.ts'
 
 /** Handle-shaped wire tokens (`>= 6` chars with a digit or a lower->upper step), the legacy handle-veto floor. */
-export const capToks = (s: string): string[] =>
+const capToks = (s: string): string[] =>
   s.split(/[^A-Za-z0-9_-]+/).filter(t => t.length >= 6 && (/\d/.test(t) || /[a-z][A-Z]/.test(t)))
 /**
  * R3-05 P0 04b780a33b66: one principal_b request value the owner-sent capability veto reads, attributed by plane. A decoded
