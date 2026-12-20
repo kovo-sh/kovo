@@ -324,11 +324,13 @@ async function widenPlanFor(
       lease: string[]
       closesPostReviews?: unknown
     }>
-    if (!node || !Array.isArray(node.lease)) throw new Error(`${dagPath} has no leased node`)
+    if (!node || !Array.isArray(node.lease))
+      return { kind: 'ineligible', reason: `widen plan: ${dagPath} has no leased node`, requested }
     // The widened retry closes the same parent post-reviews as the first attempt (writeP0DagManifest).
     if (node.closesPostReviews !== undefined) {
       const problem = parentPostReviewsProblem(node.closesPostReviews)
-      if (problem) throw new Error(`${dagPath}: ${problem}`)
+      if (problem)
+        return { kind: 'ineligible', reason: `widen plan: ${dagPath}: ${problem}`, requested }
       closesPostReviews = node.closesPostReviews as string[]
     }
     plan = p0WidenLease(node.lease, request.paths, {
@@ -341,7 +343,9 @@ async function widenPlanFor(
     if (plan.kind === 'refused') return { ...plan, requested }
     brief = buildWidenedP0Brief(readFileSync(node.promptFile, 'utf8'), { id, added: plan.added })
   } catch (err) {
-    return { kind: 'ineligible', reason: `widen plan: ${message(err)}`, requested }
+    // Every throw here is an infra read fault (DAG / kernel-manifest / promptFile I/O or JSON): retryable, never
+    // an ineligibility verdict (the same `decide-fault` class superviseP0Attempts ledgers as p0_attempt_fault).
+    return { kind: 'decide-fault', reason: `widen plan read: ${message(err)}` }
   }
   if (!lintWorkerBrief(brief.template).ok)
     return { kind: 'ineligible', reason: 'widened brief template fails the brief lint', requested }
