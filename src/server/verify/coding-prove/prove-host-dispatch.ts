@@ -5,7 +5,7 @@
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
 import { setTimeout as delay } from 'node:timers/promises'
-import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -505,7 +505,11 @@ export function recordPreparedExchange(
   const pInfo = personaInfoOf(core, persona)
   const attested = res.credentialFingerprint
   const credFp = exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested })
-  const jarLineage = hopJarLineageOf(res) // a cut response `Set-Cookie` line seals `header_truncated`
+  const wire: RuntimeHttpResponse = res // DJ-RCP S3: a cut response `Set-Cookie` line seals `header_truncated`
+  const jarLineage = hopJarLineageOf({
+    jarLineage: wire.jarLineage,
+    responseSetCookieHeaderTruncated: wire.responseSetCookieHeaderTruncated,
+  })
   // A host-substituted vault value rides the wire only: the round records its labeled request form.
   const view =
     p.vaultSecrets.kind === 'substituted'

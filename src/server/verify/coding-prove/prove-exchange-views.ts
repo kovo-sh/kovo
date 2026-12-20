@@ -149,7 +149,7 @@ export function toTenancyExchange(
     actorRole: ex.actorRole,
     credentialFingerprint: ex.credentialFingerprint,
     ...(ex.wireRequest ? { attestedAuthHeaders: ex.wireRequest.hostAddedHeaders } : {}),
-    ...(ex.jarLineage ? { jarLineage: ex.jarLineage } : {}), // DJ-RCP S3: broker-attested hops only
+    ...(raw.jarLineage ? { jarLineage: raw.jarLineage } : {}), // DJ-RCP S3: broker-attested hops only
   }
 }
 

@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import type { JarLineage } from '../src/server/core/ports/kernel-host-ports.ts'
+import type { JarLineage, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type {
@@ -44,7 +44,7 @@ import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 const ORIGIN = 'http://127.0.0.1:4461'
 const WIRE_FP = 'c3'.repeat(32)
 const CANARY = 'kovo_tc_5d1e3a7b9c2f4086b1a3c5e7d9f02468'
-const hmac = (nibble: string): string => nibble.repeat(64)
+const hmac = (nibble: string): WireBindingHmac => nibble.repeat(64) as WireBindingHmac
 
 const LINEAGE = {
   kind: 'attested',
@@ -89,14 +89,18 @@ describe('broker projection: jar lineage rides only beside the attested fingerpr
     ]) {
       assert.deepEqual(responseCredentialAttestationOf(brokerHop(over)), {}, JSON.stringify(over))
       assert.deepEqual(
-        responseCredentialAttestationOf(brokerHop({ ...over, responseSetCookieHeaderTruncated: true })),
+        responseCredentialAttestationOf(
+          brokerHop({ ...over, responseSetCookieHeaderTruncated: true }),
+        ),
         { responseSetCookieHeaderTruncated: true },
       )
     }
   })
 
   test('a cut Set-Cookie line seals header_truncated; a malformed lineage seals malformed; absent stays absent', () => {
-    const cut = responseCredentialAttestationOf(brokerHop({ responseSetCookieHeaderTruncated: true }))
+    const cut = responseCredentialAttestationOf(
+      brokerHop({ responseSetCookieHeaderTruncated: true }),
+    )
     assert.deepEqual(cut, {
       credentialFingerprint: WIRE_FP,
       jarLineage: TRUNCATED,
@@ -111,8 +115,14 @@ describe('broker projection: jar lineage rides only beside the attested fingerpr
   test('custody snapshot captures it only when attested; factJarLineageOf reads it back', () => {
     const snap = credentialCustodySnapshotOf(brokerHop())
     assert.deepEqual(factJarLineageOf(snap), LINEAGE)
-    assert.equal(factJarLineageOf(credentialCustodySnapshotOf(brokerHop({ personaHandle: null }))), undefined)
-    assert.equal(factJarLineageOf(credentialCustodySnapshotOf(brokerHop({ jarLineage: undefined }))), undefined)
+    assert.equal(
+      factJarLineageOf(credentialCustodySnapshotOf(brokerHop({ personaHandle: null }))),
+      undefined,
+    )
+    assert.equal(
+      factJarLineageOf(credentialCustodySnapshotOf(brokerHop({ jarLineage: undefined }))),
+      undefined,
+    )
     assert.equal(factJarLineageOf(undefined), undefined)
     assert.equal(factJarLineageOf({ kind: 'anonymous' }), undefined)
   })
@@ -123,13 +133,28 @@ function proveDispatchHarness(res: Partial<RuntimeHttpResponse>) {
     ...proveHostTestPorts(),
     runId: 'run-dj-rcp-s3',
     targetOrigin: ORIGIN,
-    send: async () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: '{}', ...res }),
+    send: async () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+      ...res,
+    }),
     // The persona directory carries its own fingerprint: the fallback when the broker attests none.
     personas: attestedPersonas([
       { id: 'alice', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
   })
-  const { state } = openRoundSandbox(core, 1, 1, { args: {} }, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+  const { state } = openRoundSandbox(
+    core,
+    1,
+    1,
+    { args: {} },
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
   return async () =>
     dispatchPreparedExchange(
       core,
@@ -140,7 +165,10 @@ function proveDispatchHarness(res: Partial<RuntimeHttpResponse>) {
 
 describe('prove dispatch: the recorded round exchange carries the lineage only when broker-attested', () => {
   test('attested send records it; the tenancy kernel view forwards it', async () => {
-    const recorded = await proveDispatchHarness({ credentialFingerprint: WIRE_FP, jarLineage: LINEAGE })()
+    const recorded = await proveDispatchHarness({
+      credentialFingerprint: WIRE_FP,
+      jarLineage: LINEAGE,
+    })()
     assert.equal(recorded.credentialFingerprint, WIRE_FP)
     assert.deepEqual(recorded.jarLineage, LINEAGE)
     const view = toTenancyExchange(recorded, { kind: 'wire_attested', fingerprint: WIRE_FP })
@@ -165,14 +193,15 @@ describe('prove dispatch: the recorded round exchange carries the lineage only w
   })
 })
 
-function priorRunGrantsOf(record: (factLog: HostFactLog) => void): readonly TenancyCanaryExchange[] {
+function priorRunGrantsOf(
+  record: (factLog: HostFactLog) => void,
+): readonly TenancyCanaryExchange[] {
   const factLog = new HostFactLog({})
   record(factLog)
-  return provePriorRunGrants(
-    { kind: 'recorded', factLog, recordedIds: new Set() },
-    [],
-    { personaInfoOf: () => ({ tenant: 't1', role: 'member' }), onCounter: () => {} },
-  ).priorRunGrants
+  return provePriorRunGrants({ kind: 'recorded', factLog, recordedIds: new Set() }, [], {
+    personaInfoOf: () => ({ tenant: 't1', role: 'member' }),
+    onCounter: () => {},
+  }).priorRunGrants
 }
 const lineageOf = (ex: TenancyCanaryExchange | undefined): unknown =>
   (ex as { jarLineage?: unknown } | undefined)?.jarLineage
@@ -190,7 +219,10 @@ describe('end to end: broker custody -> prior-run grant -> KIS capture -> JSON -
         actorTenant: 't1',
       })
     recordFactCredentialCustody(rec('attested', '/a'), credentialCustodySnapshotOf(brokerHop()))
-    recordFactCredentialCustody(rec('anon_snapshot', '/b'), credentialCustodySnapshotOf(brokerHop({ personaHandle: null })))
+    recordFactCredentialCustody(
+      rec('anon_snapshot', '/b'),
+      credentialCustodySnapshotOf(brokerHop({ personaHandle: null })),
+    )
     rec('unrecorded', '/c')
   })
   const byId = new Map(grants.map(g => [g.exchangeId, g]))
@@ -198,7 +230,8 @@ describe('end to end: broker custody -> prior-run grant -> KIS capture -> JSON -
   test('only the wire-attested fact grant carries the lineage', () => {
     assert.equal(byId.get('attested')?.credentialFingerprint, WIRE_FP)
     assert.deepEqual(lineageOf(byId.get('attested')), LINEAGE)
-    for (const id of ['anon_snapshot', 'unrecorded']) assert.equal(lineageOf(byId.get(id)), undefined, id)
+    for (const id of ['anon_snapshot', 'unrecorded'])
+      assert.equal(lineageOf(byId.get(id)), undefined, id)
   })
 
   const probe: TenancyCanaryExchange = {

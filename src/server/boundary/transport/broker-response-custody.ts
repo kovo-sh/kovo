@@ -134,7 +134,8 @@ export function responseCredentialAttestationOf(res: {
   readonly jarLineage?: JarLineage
   readonly responseSetCookieHeaderTruncated?: boolean
 } {
-  const cut = res.responseSetCookieHeaderTruncated === true ? { responseSetCookieHeaderTruncated: true } : {}
+  const cut =
+    res.responseSetCookieHeaderTruncated === true ? { responseSetCookieHeaderTruncated: true } : {}
   const fp = res.credentialFingerprint
   if (res.personaHandle === null || res.wireCredentialProvenance?.authenticated !== true) return cut
   if (!fp) return cut
