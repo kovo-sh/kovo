@@ -36,7 +36,7 @@ const row = (
 const BROKER_ROWS = [
   row('DELETE', '/api/orgs/org-a/api-keys/k2', 'member_a', 403),
   row('DELETE', '/api/orgs/org-a/api-keys/k2', 'owner_a', 204),
-  row('GET', '/api/orgs/org-a/members', 'viewer_a', 404),
+  row('GET', '/api/orgs/org-a/members', 'member_a', 404),
   row('GET', '/api/orgs/org-a/members', 'owner_a', 200),
 ]
 

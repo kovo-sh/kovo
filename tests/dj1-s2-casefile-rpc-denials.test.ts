@@ -5,7 +5,8 @@
  *         (full query kept) and chosen for the case file; a same-principal second credential's REST 404 on the same
  *         object reaches the case file with its own party; the operator `roleLabel` is rendered as `label=`.
  *   Clean twin: a public resource where every sibling read is served (2xx) to every persona yields zero denials, and
- *         refusals to a higher-ranked or other-tenant persona never reach the actor's case file (0 fabricated).
+ *         refusals to a lower-ranked or other-tenant persona never reach the actor's case file (0 fabricated), while a
+ *         higher-ranked same-tenant peer's refusal binds the actor a fortiori and does.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -47,6 +48,7 @@ const PERSONAS = new Map([
   // The same principal's API-token credential: a second persona handle, same tenant and typed tier.
   ['member_a_token', { privilege: 'member' as const, tenantRef: 'tenant-a' }],
   ['member_b', { privilege: 'member' as const, tenantRef: 'tenant-b' }],
+  ['viewer_a', { privilege: 'viewer' as const, tenantRef: 'tenant-a' }],
 ])
 const LABELS = new Map([
   ['member_a', 'Project Maintainer'],
@@ -154,15 +156,26 @@ test('clean twin: a public resource served to everyone yields zero denials; non-
   assert.deepEqual(open, [], 'no refusal recorded: nothing fabricated')
   assert.ok(!projectDefenseCaseFile(docOf(open)).includes('observed denials'))
 
-  // A higher-ranked same-tenant refusal and an other-tenant refusal are not the actor's (nor a lower peer's) denials.
+  // A lower-ranked same-tenant refusal and an other-tenant refusal are not the actor's denials.
   const nonPeer = [
-    row('GET', '/api/docs/target-1', 'owner_a', 403),
+    row('GET', '/api/docs/target-1', 'viewer_a', 403),
     row('GET', '/api/docs/target-1', 'member_b', 404),
     row('GET', '/api/docs/target-1', 'member_a', 200),
   ]
   const facts = observedDenialIndexOf({ rows: nonPeer, routes: ROUTES, personas: PERSONAS })(lead)
   assert.equal(facts.length, 2, 'both refusals are indexed run-wide')
   assert.deepEqual(docOf(facts).observedDenials, [], 'neither reaches the actor case file')
+
+  // A higher-ranked same-tenant peer's refusal restricts the actor too: it reaches the case file with its own party.
+  const superior = [
+    row('GET', '/api/docs/target-1', 'owner_a', 403),
+    row('GET', '/api/docs/target-1', 'member_b', 200),
+  ]
+  const up = observedDenialIndexOf({ rows: superior, routes: ROUTES, personas: PERSONAS })(lead)
+  assert.deepEqual(
+    docOf(up).observedDenials.map(d => d.refused.party.role),
+    ['owner'],
+  )
 })
 
 test('the attorney prompt names cross-router siblings and rejects an empty-group fallback as a grant', () => {

@@ -108,6 +108,7 @@ const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): Atto
       args: {
         violationCase: 'Key rotation may be admin-only.',
         steelmanDefense: 'Members may be intended to rotate keys.',
+        platformGlobalAuthority: 'none',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations,
       },

@@ -115,6 +115,7 @@ const verdict = (citations: readonly SpanCitation[], label = 'EXPLICIT_RESTRICTI
   JSON.stringify({
     violationCase: 'Rotation is owner-only.',
     steelmanDefense: 'Members may be allowed to rotate.',
+    platformGlobalAuthority: 'none',
     label,
     citations,
   })
