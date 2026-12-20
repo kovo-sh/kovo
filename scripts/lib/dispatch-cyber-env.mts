@@ -15,6 +15,24 @@ export const CYBER_ENV_MISSING_REASON = 'cyber-env-missing'
 /** A cyber session refused because its custody file pins a model other than the caller's `--expected-model`. */
 export const PROXY_MODEL_MISMATCH_REASON = 'proxy-model-mismatch'
 export const CYBER_ENV_FILENAME = 'anthropic-cyber.env'
+/** The typed cyber-session refusals (DONE `reason=`): the dispatcher falls forward on them, never a pass. */
+export const CYBER_REFUSAL_REASONS: readonly string[] = Object.freeze([
+  CYBER_ENV_MISSING_REASON,
+  PROXY_MODEL_MISMATCH_REASON,
+])
+
+/**
+ * The one dispatch-worker model pin every hop carries (coding worker, exit-42 escalation, R3-05 reviewer): a cyber
+ * tier adds `--model <tier>`, and `--expected-model` always rides along so dispatch-worker refuses
+ * `proxy-model-mismatch` when the custody file pins another model.
+ */
+export function workerModelPinArgv(
+  expectedModel: string,
+  workerModel: string | null = null,
+): string[] {
+  if (!expectedModel) throw new TypeError('workerModelPinArgv: expectedModel is required')
+  return [...(workerModel ? ['--model', workerModel] : []), '--expected-model', expectedModel]
+}
 
 type CyberTier = { readonly base: string; readonly modelKey: string; readonly defaultModel: string }
 /** Cyber tier -> its plain Claude base alias, the env-file key that pins its model, and that key's default. */

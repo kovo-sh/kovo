@@ -43,7 +43,7 @@ import {
   readFreshHandoff,
 } from './dispatch-outcome.mts'
 import {
-  CYBER_ENV_MISSING_REASON,
+  CYBER_REFUSAL_REASONS,
   cyberBaseModel,
   cyberHopTier,
   cyberTierFor,
@@ -160,12 +160,13 @@ export function nextEscalationModel(
   return nextLadderModel(cyberBaseModel(model) ?? model)
 }
 
-/** True when the last kovo-dispatch DONE line of a job log carries the cyber-tier custody miss. */
-function cyberEnvMissing(logText: string): boolean {
+/** The typed cyber refusal (custody miss / proxy model mismatch) on the last kovo-dispatch DONE line, else null. */
+function cyberRefusal(logText: string): string | null {
   const done = String(logText ?? '')
     .split('\n')
     .findLast(l => l.startsWith(results.DONE_PREFIX))
-  return Boolean(done?.split(/\s+/).includes(`reason=${CYBER_ENV_MISSING_REASON}`))
+  const words = done?.split(/\s+/) ?? []
+  return CYBER_REFUSAL_REASONS.find(r => words.includes(`reason=${r}`)) ?? null
 }
 
 /** The `reason=` code of the last local-CLI DONE line in a job log whose status is not clean, else null. */
@@ -190,8 +191,8 @@ export function classifyEscalationTrigger(
   if (isCyberModel(row.model ?? '')) {
     // A rejected proxy key says nothing about the node's own Claude login: fall through, never cool the node.
     if (isAuthMissingExit(row.exit)) return { kind: 'fall-forward', reason: 'cyber-auth-missing' }
-    if (cyberEnvMissing(logText(row)))
-      return { kind: 'fall-forward', reason: CYBER_ENV_MISSING_REASON }
+    const refusal = cyberRefusal(logText(row))
+    if (refusal) return { kind: 'fall-forward', reason: refusal }
   }
   if (isAuthMissingExit(row.exit)) return { kind: 'auth-missing', reason: 'auth-missing' }
   if (row.exit === runBatch.HANDOFF_EXIT_CODE) {
