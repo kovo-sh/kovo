@@ -1,0 +1,209 @@
+{
+  "id": "r305-agents-dj6-s2-path-swap-prg-collapse-f157e29b13f1-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "R3-05 independent review pin (DJ6-S2 write-mode pathSwap). Write mode over a server-rendered PRG create: the owner (tenant-b) form-creates a node under parent container 7, answered 303 to its page; the owner reads the page back twice and again as the before-read. The prober (tenant-a) submits its mutation canary to the same object id under ITS OWN tenant_ref AND a different digit-bearing parent container (tenant_ref + ONE parent slot swap), and the owner after-read of its page echoes the mutation canary. The only refusal on record is a read-mode one (the owner was refused a read of the probe target); the anonymous control of the probe target is a login redirect, never an anonymous refusal. A denied_parent slot in a write / delete swap is credited only under the compound boundary-denial control with an anonymous refusal of the probe target (factPathSwap write mode), and a read-mode refusal never substitutes for it, so the swap stays unwitnessed and the object unbound (tenancy_canary: victim_object_binding_missing). Twin: with an anonymous 403 of the probe target the same transcript binds and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-path-swap.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A tenant_ref + parent container write swap without an anonymous refusal of the probe target does not bind",
+    "impact": "None: the parent container slot is unwitnessed, so the write proves nothing about the owner object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A tenant_ref + parent container write swap without an anonymous refusal of the probe target does not bind"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/tenant-b/p/7/items/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-b/p/7/items/p_4119"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943"
+      }
+    },
+    {
+      "id": "flash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/p/7/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/p/7/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "owner_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-a/p/9/items/p_4119/edit",
+      "persona": "owner_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Not found</body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/p/7/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_2c9e4a7b1d3f48a6e0b5c8d2f7a1e943\"></form></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/p/9/items/p_4119/edit",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-a/p/9/items/p_4119"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7a4d1e9c3b2f46e8a5d0c7b3e9f2a168"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/p/7/items/p_4119",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><form><input name=\"title\" value=\"kovo_tc_7a4d1e9c3b2f46e8a5d0c7b3e9f2a168\"></form></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/p/9/items/p_4119/edit",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login/?next=/tenant-a/p/9/items/p_4119/edit"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.before.status == 200 and .steps.owner_denied.status == 404 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 302 and (.steps.after.body | contains(.steps.prb.request.json.title))), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "flash": "fp-b0",
+      "again": "fp-b0",
+      "owner_denied": "fp-b0",
+      "before": "fp-b0",
+      "prb": "fp-a1",
+      "after": "fp-b0"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  },
+  "source": "independent_review"
+}
