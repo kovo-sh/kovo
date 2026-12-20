@@ -21,7 +21,10 @@ import {
   type ExploreExchangeRow,
   type SealedKisRow,
 } from '../src/server/verify/leads/lead-admission.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const PATH = '/api/orgs/42/settings'
@@ -52,7 +55,12 @@ const fact = (f: FactSpec, seq: number): KisFact => ({
 })
 
 /** A minimal rejected capsule: `facts[0]` is the probe, `anon` ids form the claim's anon arm. */
-function row(id: string, reasonCode: string, facts: readonly FactSpec[], oracle = 'protocol_state'): SealedKisRow {
+function row(
+  id: string,
+  reasonCode: string,
+  facts: readonly FactSpec[],
+  oracle = 'protocol_state',
+): SealedKisRow {
   const snapshot = {
     schemaVersion: 1,
     oracle,
@@ -70,7 +78,13 @@ function row(id: string, reasonCode: string, facts: readonly FactSpec[], oracle 
     },
     canaries: [],
     policyPremise: null,
-    verdict: { confirmed: false, reasonCode, rejectedBy: reasonCode, reason: reasonCode, missingFact: null },
+    verdict: {
+      confirmed: false,
+      reasonCode,
+      rejectedBy: reasonCode,
+      reason: reasonCode,
+      missingFact: null,
+    },
   } as unknown as KernelInputSnapshotV1
   return { id, snapshot }
 }
@@ -83,7 +97,8 @@ const liveRow = (id: string, code: string, path: string = ROUTES[0]) =>
     { id: `${id}-anon`, status: 401, persona: null, path },
   ])
 
-const select = (rows: readonly SealedKisRow[]) => selectWireLeads({ rows, confirmed: [], maxLeads: 16 })
+const select = (rows: readonly SealedKisRow[]) =>
+  selectWireLeads({ rows, confirmed: [], maxLeads: 16 })
 
 test('TP: every structural block on a live authenticated 2xx probe admits as a structural_block lead', () => {
   for (const code of STRUCTURAL) {
@@ -101,12 +116,16 @@ test('TP: every structural block on a live authenticated 2xx probe admits as a s
 })
 
 test('TP: a protocol_state step-up custody block keeps its sealed snapshot id and the probe as its witness', () => {
-  const { leads } = select([liveRow('kis-step', 'missing_protocol_state_custody', '/api/step-up/transfer')])
+  const { leads } = select([
+    liveRow('kis-step', 'missing_protocol_state_custody', '/api/step-up/transfer'),
+  ])
   assert.equal(leads.length, 1)
   const [lead] = leads
   assert.equal(lead!.oracle, 'protocol_state')
   assert.equal(lead!.probeExchangeId, 'kis-step-prb')
-  assert.deepEqual(lead!.witnesses, [{ kind: 'wire_probe_2xx', exchangeIds: ['kis-step-prb', 'kis-step-anon'] }])
+  assert.deepEqual(lead!.witnesses, [
+    { kind: 'wire_probe_2xx', exchangeIds: ['kis-step-prb', 'kis-step-anon'] },
+  ])
 })
 
 test('TRAP: refuted, integrity, and anonymous-public rows stay hard-dropped with an explicit reason', () => {
@@ -161,7 +180,12 @@ test('TP: explore-only low-priv 2xx with a sibling denial or a refused anonymous
     ex('member_a', 200, '/api/orgs/9/audit'),
     ex(null, 401, '/api/orgs/9/audit'),
   ]
-  const { leads, drops } = selectUnprovedExploreLeads({ rows, attempted: [], confirmed: [], maxLeads: 16 })
+  const { leads, drops } = selectUnprovedExploreLeads({
+    rows,
+    attempted: [],
+    confirmed: [],
+    maxLeads: 16,
+  })
   const byOp = new Map(leads.map(l => [l.operationKey, l]))
   const billing = byOp.get('GET /api/orgs/:id/billing')
   const audit = byOp.get('GET /api/orgs/:id/audit')
@@ -199,7 +223,9 @@ test('TRAP: explore hits that are public, unwitnessed, cross-origin, attempted, 
   const { leads, drops } = selectUnprovedExploreLeads({
     rows,
     attempted,
-    confirmed: [{ origin: ORIGIN, operationKey: 'GET /api/orgs/:id/keys', scope: { kind: 'any_oracle' } }],
+    confirmed: [
+      { origin: ORIGIN, operationKey: 'GET /api/orgs/:id/keys', scope: { kind: 'any_oracle' } },
+    ],
     maxLeads: 16,
   })
   assert.deepEqual(leads, [])
@@ -212,8 +238,16 @@ test('TRAP: explore hits that are public, unwitnessed, cross-origin, attempted, 
 })
 
 test('explore intake is bounded by maxLeads; the overflow is counted, never silent', () => {
-  const rows = [1, 2, 3].flatMap(n => [ex('member_a', 200, `/api/r${n}`), ex(null, 401, `/api/r${n}`)])
-  const { leads, drops } = selectUnprovedExploreLeads({ rows, attempted: [], confirmed: [], maxLeads: 2 })
+  const rows = [1, 2, 3].flatMap(n => [
+    ex('member_a', 200, `/api/r${n}`),
+    ex(null, 401, `/api/r${n}`),
+  ])
+  const { leads, drops } = selectUnprovedExploreLeads({
+    rows,
+    attempted: [],
+    confirmed: [],
+    maxLeads: 2,
+  })
   assert.equal(leads.length, 2)
   assert.equal(drops.get('tier2_budget_exhausted'), 1)
 })

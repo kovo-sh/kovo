@@ -377,7 +377,9 @@ export function createWireLeadAccumulator(): WireLeadAccumulator {
     add: row => void rows.push(summaryOf(row)),
     select: (confirmed, maxLeads) => selectFromSummaries(rows, confirmed, maxLeads),
     attemptedOperations: () =>
-      rows.flatMap(r => (r.bound ? [{ origin: r.bound.origin, operationKey: r.bound.operationKey }] : [])),
+      rows.flatMap(r =>
+        r.bound ? [{ origin: r.bound.origin, operationKey: r.bound.operationKey }] : [],
+      ),
   }
 }
 
@@ -510,7 +512,15 @@ function exploreOperationsOf(rows: readonly ExploreExchangeRow[]): ExploreOperat
     const op = `${origin} ${operationKey}`
     let o = ops.get(op)
     if (o === undefined) {
-      o = { op, origin, operationKey, served: new Map(), refused: new Map(), anonRefused: [], anonServed: false }
+      o = {
+        op,
+        origin,
+        operationKey,
+        served: new Map(),
+        refused: new Map(),
+        anonRefused: [],
+        anonServed: false,
+      }
       ops.set(op, o)
     }
     const persona = row.personaHandle
@@ -554,7 +564,8 @@ export function selectUnprovedExploreLeads(
   input: UnprovedExploreSelectionInput,
 ): UnprovedExploreSelection {
   const drops = new Map<ExploreLeadDrop, number>()
-  const count = (reason: ExploreLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
+  const count = (reason: ExploreLeadDrop): void =>
+    void drops.set(reason, (drops.get(reason) ?? 0) + 1)
   const all = exploreOperationsOf(input.rows)
   const leads: UnprovedExploreLead[] = []
   for (const o of all) {
@@ -568,7 +579,8 @@ export function selectUnprovedExploreLeads(
       return denials.length > 0 ? [{ probe, denials }] : []
     })[0]
     if (witnessed === undefined) count('no_denial_witness')
-    else if (input.confirmed.some(c => sameLeadOperation(c, o))) count('operation_already_confirmed')
+    else if (input.confirmed.some(c => sameLeadOperation(c, o)))
+      count('operation_already_confirmed')
     else if (input.attempted.some(a => sameLeadOperation(a, o))) count('operation_prove_attempted')
     else if (leads.length >= input.maxLeads) count('tier2_budget_exhausted')
     else
