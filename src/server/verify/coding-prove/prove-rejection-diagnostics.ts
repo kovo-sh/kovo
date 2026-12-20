@@ -24,6 +24,7 @@ import type {
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
 import {
   ORACLE_SPEC_REGISTRY,
   premiseMintAlternatives,
@@ -96,6 +97,8 @@ export interface RecordedProveExchange {
   readonly egressIp?: string
   /** The broker's tag of a hop sent under a superseded persona credential generation; absent = no tag (veto only). */
   readonly evidenceInvalid?: 'stale_generation'
+  /** DJ-RCP S3: the hop's sealed session-jar lineage, recorded only beside a broker-attested fingerprint. */
+  readonly jarLineage?: JarLineage
   readonly actorPersona: string
   readonly actorTenant: string | null
   readonly actorRole: string | null

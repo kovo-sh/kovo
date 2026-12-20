@@ -220,7 +220,7 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
     assert.match(footer, /^left=\$1\.50 \(75%\) \/ 480s /)
     assert.match(
       footer,
-      / unprobed_routes=2 notfound_only_routes=1 prove_thrash_max=31\(GET \/api\/x\/:id idor\)$/,
+      / unprobed_routes=2 unprobed_write_routes=1 notfound_only_routes=1 prove_thrash_max=31\(GET \/api\/x\/:id idor\)$/,
     )
     assert.doesNotMatch(footer, /must|should|before finishing|continue/i, 'zero coaching prose')
 

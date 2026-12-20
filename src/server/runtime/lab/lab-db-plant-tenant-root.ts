@@ -35,10 +35,13 @@ export interface TenantRootWalkInput {
   readonly row: DbRowRef
 }
 
-/** A persona's proven exclusive tenant-root rows (possibly none), or its identity spanning several root rows. */
+/**
+ * A persona's proven exclusive tenant-root rows (possibly none), or its identity spanning several rows of the proven
+ * root table `rootTable` (the first such table in catalog order).
+ */
 export type TenantRootOutcome =
   | { readonly kind: 'roots'; readonly roots: readonly DbRowRef[] }
-  | { readonly kind: 'shared' }
+  | { readonly kind: 'shared'; readonly rootTable: string }
 
 /** One declared hop from an identity table to a candidate root table. */
 type RootPath =
@@ -260,9 +263,10 @@ function classify(
     const own = reached[at]!.get(table)?.rows
     return own !== undefined && own.size > 1 && !nested(at, table, own)
   }
-  return resolved.map((_, at): TenantRootOutcome =>
-    proven.some(table => spans(at, table))
-      ? { kind: 'shared' }
-      : { kind: 'roots', roots: roots[at]! },
-  )
+  return resolved.map((_, at): TenantRootOutcome => {
+    const rootTable = proven.find(table => spans(at, table))
+    return rootTable === undefined
+      ? { kind: 'roots', roots: roots[at]! }
+      : { kind: 'shared', rootTable }
+  })
 }

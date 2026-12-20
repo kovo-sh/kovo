@@ -149,7 +149,11 @@ export async function dialPinnedHttp2(
       let status = 0
       const rawHeaders = Object.create(null) as Record<string, string>
       const trailers = Object.create(null) as Record<string, string>
-      let headerCustody: ResponseHeaderCustody = { locationCount: 0, headerTruncated: false }
+      let headerCustody: ResponseHeaderCustody = {
+        locationCount: 0,
+        headerTruncated: false,
+        setCookieLineTruncated: false,
+      }
       const chunks: Buffer[] = []
       let rawCaptured = 0
       let captured = 0

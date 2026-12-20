@@ -31,7 +31,8 @@
  * each table whose NOT NULL UNIQUE (or sole-primary-key) declared FK column holds the identity row's key
  * (`withOneToOneFacets`); a shared (non-UNIQUE) FK child is never a facet.
  * Every resolved identity row then gets its proven exclusive tenant-root rows (`lab-db-plant-tenant-root.ts`); an
- * identity row holding several rows of a proven tenant-root table refuses the persona as `identity_shared`. A catalog
+ * identity row holding several rows of a proven tenant-root table refuses the persona as `identity_shared`
+ * (`multi_tenant_root_shared`, naming that root table). A catalog
  * declaring no FK at all refuses every persona `no_declared_fk_graph` before any read.
  */
 import type {
@@ -46,7 +47,11 @@ import type {
   DbTableSchema,
 } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
-import type { LabPlantIdentityRefusalReason, LabPlantPersona } from './lab-db-plant-startup.ts'
+import type {
+  LabPlantIdentityRefusal,
+  LabPlantIdentityRefusalReason,
+  LabPlantPersona,
+} from './lab-db-plant-startup.ts'
 import { resolveTenantRoots } from './lab-db-plant-tenant-root.ts'
 
 export type IdentityOutcome =
@@ -58,7 +63,38 @@ export type IdentityOutcome =
       /** The identity row's proven exclusive tenant-root rows (empty: none proven). */
       readonly tenantRoots: readonly DbRowRef[]
     }
-  | { readonly kind: 'refused'; readonly reason: LabPlantIdentityRefusalReason }
+  | IdentityRefusal
+
+/**
+ * Why an `identity_shared` identity row is no one persona's (typed sub-reason; never a key or cell value):
+ *   - `credential_row_shared`: the row a credential principal names is also resolved by a persona of another (or no)
+ *     tenant (`table`: that row's table);
+ *   - `multi_tenant_root_shared`: the identity row holds >= 2 rows of the proven tenant-root table `rootTable`;
+ *   - `cross_tenant_holder_shared`: personas of >= 2 tenants (or a tenant-less one) resolve the same identity row
+ *     (`table`: that row's table; `lab-db-plant-targets.ts`).
+ */
+export type IdentitySharedCause =
+  | { readonly kind: 'credential_row_shared'; readonly table: string }
+  | { readonly kind: 'multi_tenant_root_shared'; readonly rootTable: string }
+  | { readonly kind: 'cross_tenant_holder_shared'; readonly table: string }
+
+/** A persona's identity refusal: an `identity_shared` one always names its typed cause (`shared`). */
+export type IdentityRefusal =
+  | {
+      readonly kind: 'refused'
+      readonly reason: Exclude<LabPlantIdentityRefusalReason, 'identity_shared'>
+    }
+  | {
+      readonly kind: 'refused'
+      readonly reason: 'identity_shared'
+      readonly shared: IdentitySharedCause
+    }
+
+/** A persona's report refusal entry, keeping an `identity_shared` refusal's typed cause. */
+export const identityRefusalOf = (persona: string, r: IdentityRefusal): LabPlantIdentityRefusal =>
+  r.reason === 'identity_shared'
+    ? { persona, reason: r.reason, shared: r.shared }
+    : { persona, reason: r.reason }
 
 /**
  * The ONE node every other node reaches through `parentsOf` edges (declared FK-parent dominance among a row set read
@@ -120,7 +156,7 @@ type IdentityRow = {
   readonly row: DbRowRef
   readonly facets: readonly DbRowRef[]
 }
-type StagedOutcome = IdentityRow | Extract<IdentityOutcome, { kind: 'refused' }>
+type StagedOutcome = IdentityRow | IdentityRefusal
 
 /**
  * Declared single-column FKs of `t` to `to`'s single primary key whose column is alone `t`'s primary key, or is NOT NULL
@@ -529,14 +565,14 @@ function joinCredential(
 
 /**
  * Cross-tenant collision veto: a row a credential principal resolved that a persona of another tenant (or a tenant-less
- * persona) also resolves to is no one's identity; every holder refuses `identity_shared`.
+ * persona) also resolves to is no one's identity; every holder refuses `identity_shared` (`credential_row_shared`).
  */
 function vetoSharedCredentialRows(
   personas: readonly LabPlantPersona[],
   outcomes: (StagedOutcome | null)[],
   credential: readonly (StagedOutcome | null)[],
 ): void {
-  const vetoed = new Set<number>()
+  const vetoed = new Map<number, string>()
   for (const [at, c] of credential.entries()) {
     if (c?.kind !== 'row') continue
     const holders = outcomes.flatMap((o, other) =>
@@ -547,9 +583,14 @@ function vetoSharedCredentialRows(
       holders.length > 1 &&
       (tenant === null || holders.some(h => personas[h]!.tenant !== tenant))
     )
-      for (const h of holders) vetoed.add(h)
+      for (const h of holders) vetoed.set(h, c.row.table)
   }
-  for (const at of vetoed) outcomes[at] = { kind: 'refused', reason: 'identity_shared' }
+  for (const [at, table] of vetoed)
+    outcomes[at] = {
+      kind: 'refused',
+      reason: 'identity_shared',
+      shared: { kind: 'credential_row_shared', table },
+    }
 }
 
 /**
@@ -672,7 +713,11 @@ export async function resolveIdentities(
     if (o.kind === 'refused') return o
     const walk = walkOf.get(at)!
     return walk.kind === 'shared'
-      ? { kind: 'refused', reason: 'identity_shared' }
+      ? {
+          kind: 'refused',
+          reason: 'identity_shared',
+          shared: { kind: 'multi_tenant_root_shared', rootTable: walk.rootTable },
+        }
       : { kind: 'row', row: o.row, facets: o.facets, tenantRoots: walk.roots }
   })
 }

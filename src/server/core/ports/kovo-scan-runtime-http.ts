@@ -1,4 +1,6 @@
 /** KovoScanRuntime port shapes: HTTP wire request/response, prove I/O, and surface snapshot types (re-exported by `kovo-scan-runtime.ts`). */
+import type { JarLineage } from './kernel-host-ports.ts'
+
 /** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
 export interface RuntimeMultipartPart {
   readonly name: string
@@ -159,6 +161,13 @@ export interface RuntimeHttpResponse {
    * attested fingerprint and otherwise fails closed (`credential_fingerprint_unattested`), never synthesizing one.
    */
   readonly credentialFingerprint?: string
+  /**
+   * DJ-RCP S3: the broker's sealed session-jar lineage of this hop, forwarded only beside an attested
+   * `credentialFingerprint` (`responseCredentialAttestationOf`); absent = legacy / unattested, never synthesized.
+   */
+  readonly jarLineage?: JarLineage
+  /** DJ-RCP S3 (CE-13/CE-21): the broker cut at least one raw response `Set-Cookie` line; absent = no cut attested. */
+  readonly responseSetCookieHeaderTruncated?: boolean
   /** Absent = no broker attested the wire request: a CSRF token-carrier read fails closed (the token may have ridden). */
   readonly wireRequest?: RuntimeWireRequestAttestation
   /** Broker-observed local socket address of the exchange (never script-supplied); absent = unattested. */

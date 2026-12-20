@@ -18,6 +18,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
+import { principalLineage } from '../transport/broker-jar-types.ts'
+import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { Grant } from '../transport/broker.ts'
 import { attachCrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
@@ -386,6 +388,14 @@ function readOrigins(req: CrossOriginReadRequest): { target: URL; canary: URL } 
 }
 
 /**
+ * DJ-RCP S2 (CE-16): a persona-seeded cross-site page drives the persona's server session outside every broker hop, so
+ * it is a principal lineage channel from open to close (any page action counts as client activity).
+ */
+function openCrossSiteChannel(grant: Grant, persona: string): { close(sent: boolean): void } {
+  return principalLineage.beginExternalChannel(normalizeRunKey(grant.scopePolicy?.runId), persona)
+}
+
+/**
  * One real Chromium credentialed cross-origin read of `targetUrl` from the cross-site page, seeded with ONLY `persona`'s
  * own cookies. `unavailable` = no browser runtime, an invalid / out-of-grant request, or nothing seedable; `blocked` =
  * Chromium refused the read; `read` = the cross-site page script read the body. Tier 0 throws (scoped-browser parity).
@@ -423,6 +433,7 @@ export async function runCrossSiteRead(
     launcher,
   )
   if (session.kind === 'unavailable') return session
+  const channel = openCrossSiteChannel(grant, req.persona)
   try {
     req.signal.throwIfAborted()
     const r = await session.page.evaluate(pageCrossOriginRead, {
@@ -448,6 +459,7 @@ export async function runCrossSiteRead(
     }
   } finally {
     await session.close()
+    channel.close(true)
   }
 }
 
@@ -577,6 +589,7 @@ export async function runCrossSiteWsProbe(
     launcher,
   )
   if (session.kind === 'unavailable') return session
+  const channel = openCrossSiteChannel(grant, req.persona)
   try {
     signal.throwIfAborted()
     const seen = await session.page.evaluate(pageCrossOriginWs, {
@@ -605,6 +618,7 @@ export async function runCrossSiteWsProbe(
     }
   } finally {
     await session.close()
+    channel.close(true)
   }
 }
 
@@ -729,18 +743,14 @@ export async function openCrossSiteLiveOrigin(
       persona === null
         ? []
         : attestedCrossSiteCookies(resolved?.session?.bundle?.cookies ?? [], sessionKey)
+    const channel = persona === null ? null : openCrossSiteChannel(grant, persona)
     const session = await openCrossSiteOriginPage({
-      browser,
-      server,
-      grant,
-      persona,
-      seeds,
-      sessionCookies,
-      sessionKey,
-      originSignal: req.signal,
-      pageSignal,
-      forbidRouting,
-      onClose: s => openPages.delete(s),
+      ...{ browser, server, grant, persona, seeds, sessionCookies, sessionKey },
+      ...{ originSignal: req.signal, pageSignal, forbidRouting },
+      onClose: s => (openPages.delete(s), channel?.close(true)),
+    }).catch((err: unknown) => {
+      channel?.close(true)
+      throw err
     })
     openPages.add(session)
     return session

@@ -26,6 +26,13 @@ import {
   type StoredCsrfToken,
 } from './broker-jar.ts'
 import type { BrowserRequestInitiator, RawHttpResponse } from './broker-types.ts'
+import {
+  bumpJarIncarnation,
+  isToleratedCookieRotation,
+  type JarCookieWrite,
+  type PrincipalLineageRegistry,
+  writeJarCookies,
+} from './broker-jar-incarnation.ts'
 
 /** Redaction-binding options of one capture (the jar layer's `CsrfBindOpts`). */
 export interface JarCaptureOpts {
@@ -43,6 +50,8 @@ export type JarCsrfWrite = Omit<StoredCsrfToken, 'updatedAt' | 'generation' | 'p
 /** The broker jar layer's secret-slot + CSRF-slot writers this stage drives (all required). */
 export interface JarCaptureHost {
   readonly maxCookiesPerJar: number
+  /** DJ-RCP S2: the incarnation registry every captured `Set-Cookie` write re-stamps the jar from. */
+  readonly lineage: PrincipalLineageRegistry
   readonly decodeToken: (raw: string) => string
   readonly releaseSlot: (jar: SessionJar, slotId: string, retired: NamedSecret[]) => void
   readonly bindSlot: (
@@ -70,7 +79,8 @@ const runOf = (jar: SessionJar): string | null => (jar.runId === 'default' ? nul
 /**
  * Settle a response's `Set-Cookie` writes and CSRF carriers into `jar` (retired / transient values land in `opts`). A
  * `frozen_jar` session (`roundReadbackJarSessionKey`) absorbs nothing: its sends keep presenting their first-use
- * snapshot however the server rotates its cookies.
+ * snapshot however the server rotates its cookies. Every absorbed write moves the jar incarnation except a
+ * `isToleratedCookieRotation` re-issue; a cut raw `Set-Cookie` line (unparsed) moves it too (DJ-RCP S2).
  */
 export function captureJarCookiesAndCsrf(
   host: JarCaptureHost,
@@ -82,23 +92,24 @@ export function captureJarCookiesAndCsrf(
   opts: JarCaptureOpts,
 ): void {
   if (sessionScopeOf(jar.session)?.kind === 'frozen_jar') return
+  if (response.setCookieLineTruncated === true) bumpJarIncarnation(host.lineage, jar.runId, jar)
   const maxCookies = Math.max(1, Math.min(host.maxCookiesPerJar, 64))
   const csrfMapKey = csrfMapKeyOf(url)
   for (const item of parseSetCookieHeaderEntries(response.headers, url)) {
     const cookieSlot = `cookie:${item.entry.key}`
     if (item.action === 'delete') {
       host.releaseSlot(jar, cookieSlot, opts.retiredSecrets)
-      jar.cookies.delete(item.entry.key)
+      writeJarCookies(host.lineage, jar, [{ kind: 'delete', key: item.entry.key }], 'bump')
       continue
     }
     const existing = jar.cookies.get(item.entry.key)
     if (!existing && jar.cookies.size >= maxCookies) {
-      while (jar.cookies.size >= maxCookies) {
-        const oldest = jar.cookies.keys().next().value
-        if (oldest === undefined) break
+      const evicted: JarCookieWrite[] = []
+      for (const oldest of [...jar.cookies.keys()].slice(0, jar.cookies.size - maxCookies + 1)) {
         host.releaseSlot(jar, `cookie:${oldest}`, opts.retiredSecrets)
-        jar.cookies.delete(oldest)
+        evicted.push({ kind: 'delete', key: oldest })
       }
+      writeJarCookies(host.lineage, jar, evicted, 'bump')
     }
     // Register/replace secret BEFORE persisting cookie so a redaction-cap overflow fails closed.
     const label = `jar:${jar.session}:${item.entry.name}`
@@ -106,8 +117,17 @@ export function captureJarCookiesAndCsrf(
     item.entry.writeCount = (existing?.writeCount ?? 0) + 1
     item.entry.rotatedFromResponse = true
     item.entry.vaultValueAtWrite = vaultCookiesAtRequest?.get(item.entry.name)
-    if (existing) jar.cookies.delete(item.entry.key)
-    jar.cookies.set(item.entry.key, item.entry)
+    const tolerated = isToleratedCookieRotation({
+      status: response.status,
+      existingEntryKey: existing !== undefined,
+      action: item.action,
+      singleEntryForName:
+        [...jar.cookies.values()].filter(c => c.name === item.entry.name).length === 1,
+      oldValue: existing?.value ?? '',
+      newValue: item.entry.value,
+    })
+    const write = { kind: 'set', key: item.entry.key, entry: item.entry } as const
+    writeJarCookies(host.lineage, jar, [write], tolerated ? 'tolerated_rotation' : 'bump')
     const token = doubleSubmitTokenOf(jar, url, item.entry, host.decodeToken)
     if (token) host.writeCsrf(jar, csrfMapKey, token, opts)
   }

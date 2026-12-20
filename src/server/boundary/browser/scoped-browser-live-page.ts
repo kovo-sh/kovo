@@ -18,6 +18,7 @@ import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
+import { normalizeRunKey } from '../transport/broker-types.ts'
 import {
   type PlaywrightBrowserContext as BrowserContext,
   type PlaywrightLivePage as Page,
@@ -57,7 +58,7 @@ import {
   validateVisitTarget,
 } from './scoped-browser-visit-validation.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
-import { BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
+import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
 import type { PlaywrightContext } from './scoped-browser-types.ts'
 import {
   installWireTap,
@@ -237,11 +238,18 @@ export async function openIsolatedLivePage(
   ]
   const assetScope = host.assetScopeFor({})
   const blockedOrigins = new Set<string>()
-  const wsTap = new BrowserWsVisitLedger(observation =>
-    storage?.event(req.runId, 'browser.ws.frames_observed', 'Browser WebSocket frames observed.', {
-      ...observation,
-      url: redact(observation.url, secrets),
-    }),
+  const wsTap = new BrowserWsVisitLedger(
+    observation =>
+      storage?.event(
+        req.runId,
+        'browser.ws.frames_observed',
+        'Browser WebSocket frames observed.',
+        {
+          ...observation,
+          url: redact(observation.url, secrets),
+        },
+      ),
+    browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
   const wireVault = new BrowserWirePlaceholderVault()
   const scrub = (text: string): string => req.scrub(redact(text, secrets))

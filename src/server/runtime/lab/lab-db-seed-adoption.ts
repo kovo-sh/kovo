@@ -66,7 +66,12 @@ import {
   type DbTableSchema,
 } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
-import { fkDominantRoot, resolveIdentities, type IdentityOutcome } from './lab-db-plant-identity.ts'
+import {
+  fkDominantRoot,
+  resolveIdentities,
+  type IdentityOutcome,
+  type IdentitySharedCause,
+} from './lab-db-plant-identity.ts'
 import {
   narrowByOwnerReadback,
   type OwnerReadbackPort,
@@ -136,7 +141,8 @@ export interface OwnerFkBlockedBy {
 
 /**
  * A typed refusal: `owner_identity_unresolved` carries the owner's underlying identity refusal (`identityReason`:
- * `no_declared_fk_graph`, `identity_ambiguous`, `identity_shared`, `identity_unresolved`) and `owner_fk_unproven` its
+ * `no_declared_fk_graph`, `identity_ambiguous`, `identity_shared` + its typed cause `identityShared`,
+ * `identity_unresolved`) and `owner_fk_unproven` its
  * sub-reason (`unprovenReason`, `OwnerFkUnprovenReason`) for the report rows.
  */
 export type Refusal =
@@ -148,7 +154,13 @@ export type Refusal =
     }
   | {
       readonly reason: 'owner_identity_unresolved'
-      readonly identityReason: LabPlantIdentityRefusalReason
+      readonly identityReason: Exclude<LabPlantIdentityRefusalReason, 'identity_shared'>
+    }
+  | {
+      readonly reason: 'owner_identity_unresolved'
+      readonly identityReason: 'identity_shared'
+      /** The owner's typed `identity_shared` sub-reason (`IdentitySharedCause`). */
+      readonly identityShared: IdentitySharedCause
     }
   | {
       readonly reason: 'owner_fk_unproven'
@@ -324,7 +336,14 @@ function ownership(
   const self = identities.get(owner)
   if (self === undefined) throw new Error('seed adoption: owner persona has no identity outcome')
   if (self.kind === 'refused')
-    return { kind: 'refused', reason: 'owner_identity_unresolved', identityReason: self.reason }
+    return self.reason === 'identity_shared'
+      ? {
+          kind: 'refused',
+          reason: 'owner_identity_unresolved',
+          identityReason: self.reason,
+          identityShared: self.shared,
+        }
+      : { kind: 'refused', reason: 'owner_identity_unresolved', identityReason: self.reason }
   const foreign = new Set<string>()
   // Tables holding any resolved persona's identity row or proven tenant root (rule 5's principal tables).
   const principalTables = new Set<string>()

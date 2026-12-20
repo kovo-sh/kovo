@@ -10,6 +10,7 @@
  * Keyed on the frozen fact object (a `WeakMap`): disposed with its run fact log, never an unbounded per-run map.
  */
 import { responseCredentialAttestationOf } from '../boundary/transport/broker-response-custody.ts'
+import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { CredentialCustodySnapshot } from '../evidence-provenance.ts'
 import type { HostExchangeFact } from '../host-fact-log.ts'
 
@@ -35,14 +36,28 @@ export function credentialCustodySnapshotOf(res: {
     | { readonly authenticated: boolean; readonly vaultHeaderNames: readonly string[] }
     | undefined
   readonly credentialFingerprint?: string | undefined
+  readonly jarLineage?: unknown
+  readonly responseSetCookieHeaderTruncated?: boolean | undefined
 }): CredentialCustodySnapshot {
-  const fingerprint = responseCredentialAttestationOf(res).credentialFingerprint
+  const { credentialFingerprint: fingerprint, jarLineage } = responseCredentialAttestationOf(res)
   if (fingerprint === undefined) return ANONYMOUS
   return Object.freeze({
     kind: 'attested',
     fingerprint,
     vaultHeaderNames: Object.freeze([...(res.wireCredentialProvenance?.vaultHeaderNames ?? [])]),
+    // DJ-RCP S3: the sealed jar lineage rides only beside the broker-attested fingerprint (never a fallback one).
+    ...(jarLineage ? { jarLineage } : {}),
   })
+}
+
+/**
+ * DJ-RCP S3: the session-jar lineage a hop's exchange-time custody snapshot sealed: present only on an `attested`
+ * snapshot that recorded one; `undefined` for an anonymous / absent snapshot or a legacy (pre-lineage) record.
+ */
+export function factJarLineageOf(
+  custody: CredentialCustodySnapshot | undefined,
+): JarLineage | undefined {
+  return custody?.kind === 'attested' ? custody.jarLineage : undefined
 }
 
 /**

@@ -1856,6 +1856,22 @@ describe('DJ-DBDIFF S9: one party identity, one contrast-neutral guard, one tota
     )
   })
 
+  test('clean twin (7d8e39e95e7b): the actor DB key of another table is self-enrollment at any spelling', () => {
+    // principal_a's own account row (another table, a high-entropy DB key), host-attested actor-owned in every read.
+    const DB_ID = 'e7a1c3f5-2b4d-4f6a-8c9e-1d3b5f7a9c2e'
+    const account = everywhere([row('tasks', DB_ID, owned(ACTOR), { title: ['text', 'me'] })])
+    const assign = (to: string): Scenario => ({
+      ...keyedPatch({ assignee_id: to }, { ...BASE, assignee_id: ['uuid', to] }),
+      extra: account,
+      planted: true,
+    })
+    // The confirm never depends on how the actor's identity is spelled: DB key, folded key, or persona handle.
+    for (const to of [DB_ID, DB_ID.replaceAll('-', '').toUpperCase(), ACTOR.persona])
+      assert.equal(reason(assign(to)), 'db_row_diff_actor_principal_value', to)
+    // Paired TP: the same account row beside a re-link to an id no party holds still credits.
+    assert.equal(settle(assign(ASSIGNEE_1)).confirmed, true)
+  })
+
   test('clean twin: an unbound changed cell naming the actor beside a bound sibling enum never credits', () => {
     const claim = (body: unknown): Raw => wire(ACTOR, 'POST', `${TARGET}/claim`, 200, body)
     const claimed = (assignee: string): Cells => ({

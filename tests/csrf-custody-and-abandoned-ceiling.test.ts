@@ -136,7 +136,7 @@ function makeJar(): SessionJar {
     ...{ jarKey: 'jk', assignmentKey: 'ak', runId: 'default', assignmentId: 'a1', role: 'probe' },
     ...{ session: 's1', scopeRevision: 0, cookies: new Map(), csrfTokens: new Map() },
     ...{ csrfWorkers: null, csrfWorker: null, roundBaseKey: null },
-    ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map() },
+    ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map(), lineage: { value: 0 } },
     ...{ lifecycle: { kind: 'live' }, lastUsedAt: Date.now() },
   } as SessionJar
 }

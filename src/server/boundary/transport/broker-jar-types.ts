@@ -1,0 +1,116 @@
+/**
+ * Session-jar data shapes of the request broker (split out of `broker-jar.ts`, behavior-preserving; re-exported there)
+ * and the one process-wide principal lineage registry every jar's incarnation cell is stamped from.
+ */
+import {
+  createPrincipalLineageRegistry,
+  type JarLineageCell,
+  type PrincipalLineageRegistry,
+} from './broker-jar-incarnation.ts'
+import type { JarLifecycle } from './broker-jar-policy.ts'
+
+/**
+ * DJ-RCP S2: the process-wide principal lineage registry (jar incarnations, per-persona hop / channel intervals). The
+ * browser channels (`scoped-browser-ws-tap.ts`, `cross-site-browser-session.ts`) share it with every broker; each broker
+ * releases a run's counters in `disposeRun` (later values restart above the released ones). A leaf module: the browser
+ * layer reads it without importing the broker class chain.
+ */
+export const principalLineage: PrincipalLineageRegistry = createPrincipalLineageRegistry()
+
+export interface JarCookieEntry {
+  key: string
+  /** Origin that issued the cookie. Host-only cookies are scoped strictly to it. */
+  origin: string
+  /** RFC-6265 Domain scope (hostname). Equals the issuing hostname when host-only. */
+  domain: string
+  hostOnly: boolean
+  name: string
+  value: string
+  path: string
+  secure: boolean
+  httpOnly: boolean
+  sameSite: string | null
+  expiresAt?: number
+  /** Epoch ms of the most recent Set-Cookie write for this jar entry. */
+  setAt: number
+  /**
+   * Q4: True when this cookie entry was explicitly issued by a server `Set-Cookie` response.
+   * Paired with `vaultValueAtWrite` and timestamp checks so the very first server-issued
+   * rotation supersedes a stale Persona Vault cookie immediately while untouched Vault seed
+   * cookies and fresher post-reauth Vault refreshes win cleanly.
+   */
+  rotatedFromResponse: boolean
+  /** Vault cookie value observed on the request that received this `Set-Cookie`, if any. */
+  vaultValueAtWrite?: string | undefined
+  /** Number of Set-Cookie writes observed for this entry inside the current jar. */
+  writeCount: number
+}
+
+export interface StoredCsrfToken {
+  value: string
+  sourceKind: 'cookie' | 'meta' | 'hidden_input' | 'json' | 'header' | 'vault_cookie'
+  detectedName?: string
+  updatedAt: number
+  /** Broker-wide monotonic write stamp (jar writes only); orders same-origin fallbacks without same-ms ties. */
+  generation?: number
+  /** Session-pair stamp: digest of the jar cookies this token was harvested under (`jarSessionPairStamp`). */
+  pairStamp?: string
+}
+
+/** Browser-safe projection of a jar cookie, used to mirror non-HttpOnly cookies into Playwright. */
+export interface BrowserMirrorCookie {
+  name: string
+  value: string
+  domain: string
+  path: string
+  secure: boolean
+  httpOnly: boolean
+  sameSite: 'Strict' | 'Lax' | 'None'
+  expires?: number
+}
+
+export interface SessionJar {
+  jarKey: string
+  assignmentKey: string
+  runId: string
+  assignmentId: string
+  role: string
+  session: string
+  /** Persona that owns every credential in this jar (request-level, never ambient). */
+  persona?: string
+  scopeRevision: number
+  cookies: Map<string, JarCookieEntry>
+  /** CSRF tokens this jar handle writes (a run-scoped jar handle's own per-worker sub-map). */
+  csrfTokens: Map<string, StoredCsrfToken>
+  /**
+   * Per-worker CSRF sub-maps of a run-scoped baseline persona jar (`null` for every other jar): each worker
+   * (assignment) writes its own sub-map, so concurrent workers never clobber each other's synchronizer tokens.
+   */
+  csrfWorkers: Map<string, Map<string, StoredCsrfToken>> | null
+  /** Worker whose sub-map `csrfTokens` is (`null` = the jar's own map). */
+  csrfWorker: string | null
+  /**
+   * Jar key of the persona's run-scoped baseline jar a round-isolated persona jar seeds from (and gap-fills with its
+   * harvested CSRF pair); `null` for every other jar.
+   */
+  roundBaseKey: string | null
+  /**
+   * C99 M5: double-submit cookies the app's OWN JS was seen echoing onto a request header, learned only from
+   * browser-originated app-JS requests (never broker / agent replays): `origin\0cookieName` -> lowercased header name.
+   * A run-scoped jar's worker handles share it (app behavior, not a per-worker token).
+   */
+  browserEchoedCsrfValues: Map<string, string>
+  /** Active slot-to-secret bindings owned by this jar in `redactedSecretsByRun` for lifecycle-aware release. */
+  secretSlots: Map<string, string>
+  /** Jar-table lifecycle (shared by a run-scoped jar's worker handles through the prototype chain). */
+  lifecycle: JarLifecycle
+  /**
+   * DJ-RCP S2 (CE-5/CE-6): the jar's run-global incarnation cell, one object shared by a run-scoped jar's worker handles
+   * through the prototype chain (a primitive written through an `Object.create` handle would fork). Written only by
+   * `bumpJarIncarnation` (`broker-jar-incarnation.ts`).
+   */
+  readonly lineage: JarLineageCell
+  /** Epoch ms when broker auto-reauth refreshed the owning persona's Vault credential. */
+  vaultRefreshedAt?: number
+  lastUsedAt: number
+}
