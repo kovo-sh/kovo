@@ -116,7 +116,12 @@ describe('OB-R6: a refused PRG is final (no fallthrough to the HTML victim-seed 
   })
   it('createdObjectBinding binds nothing after the PRG leg refuses', () => {
     const w = input(null)
-    const graph = buildOracleFactGraph([...w.transcript!, w.beforeReadExchange!, w.probeExchange, w.afterReadExchange!])
+    const graph = buildOracleFactGraph([
+      ...w.transcript!,
+      w.beforeReadExchange!,
+      w.probeExchange,
+      w.afterReadExchange!,
+    ])
     const mintKey = oracleFactId(w.transcript!.find(x => x.exchangeId === 'setup')!)
     assert.equal(createdObjectBinding(graph, mintKey, w, false), null)
   })
