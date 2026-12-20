@@ -1,119 +1,26 @@
 /**
- * INSPECT-W12 S5: the UI inspect dev mode is gated solely on `/api/inspect/capabilities`.
- *
- *   1. Against a normal-`kovo serve`-shaped loopback server (no inspect route → 404), a 500, a refused socket, or a
- *      body that is not the `kovo inspect serve` contract, `probeInspectDevMode` stays `off` (fail closed) and every
- *      `src/actions-inspect.ts` action returns `disabled` without sending a single request.
- *   2. Against a real `kovo inspect serve` (`startInspectServer`, 127.0.0.1) over a fixture data dir, dev mode turns
- *      `on` and the unclipped turn, timeline, counterfactual `why` and in-memory overlay actions answer.
- *   3. The read-only page `kovo inspect serve` serves at `/` turns dev mode on solely through its same-origin
- *      `/api/inspect/capabilities` probe; the same page script against a real `kovo serve` (`createKovoLocalServer`,
- *      owner session, no inspect route -> 404) stays off.
+ * INSPECT-W12 S5/S6: inspect dev mode lives only on the read-only page `kovo inspect serve` serves at `/`, and turns on
+ * solely through that page's same-origin `/api/inspect/capabilities` probe; the same page script against a real
+ * `kovo serve` (`createKovoLocalServer`, owner session, no inspect route -> 404) stays off. (The former React
+ * `dev-mode.tsx` / `src/actions-inspect.ts` surface was unreachable from any served page and was removed; see
+ * `tests/dev-mode-inspect-ui-reachability.test.ts`.)
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import {
-  inspectOverlay,
-  inspectRunTimeline,
-  inspectRunWhy,
-  inspectSessionTurn,
-  probeInspectDevMode,
-} from '../src/actions-inspect.ts'
-import type { InspectDevMode } from '../src/actions-inspect.ts'
 import { newRun } from '../src/domain.ts'
 import { Store } from '../src/server/store.ts'
 import { parseHTML } from 'linkedom'
-import { loadInspectOverlay } from '../scripts/lib/inspect-overlay.ts'
 import { resolveInspectScratch, startInspectServer } from '../scripts/lib/inspect-serve.ts'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
 
 type TestHost = { after(fn: () => void | Promise<void>): void }
-
-/** A loopback server answering every request with `status` + `body`; counts requests. */
-async function stubServer(
-  t: TestHost,
-  status: number,
-  body: string,
-): Promise<{ origin: string; hits: string[] }> {
-  const hits: string[] = []
-  const server = createServer((req, res) => {
-    hits.push(`${req.method} ${req.url}`)
-    res.writeHead(status, { 'content-type': 'application/json' })
-    res.end(body)
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(
-    () =>
-      new Promise<void>(resolve => {
-        server.close(() => resolve())
-        server.closeAllConnections()
-      }),
-  )
-  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits }
-}
-
-async function assertAllDisabled(mode: InspectDevMode): Promise<void> {
-  assert.equal(mode.kind, 'off')
-  for (const read of [
-    await inspectSessionTurn(mode, 'session-x', 1),
-    await inspectRunTimeline(mode, 'run-x'),
-    await inspectRunWhy(mode, 'run-x'),
-  ]) {
-    assert.equal(read.kind, 'disabled')
-  }
-  assert.equal(inspectOverlay(mode).kind, 'disabled')
-}
-
-test('normal kovo serve (no /api/inspect/capabilities) keeps inspect dev mode and every action off', async t => {
-  const notFound = await stubServer(t, 404, '{"error":"not_found"}')
-  const mode = await probeInspectDevMode(notFound.origin)
-  assert.deepEqual(mode.kind === 'off' && mode.reason, 'absent')
-  await assertAllDisabled(mode)
-  assert.deepEqual(
-    notFound.hits,
-    ['GET /api/inspect/capabilities'],
-    'actions sent no request while off',
-  )
-})
-
-test('probe fails closed on server errors, foreign capability bodies and refused sockets', async t => {
-  const failing = await stubServer(t, 500, '{}')
-  const m500 = await probeInspectDevMode(failing.origin)
-  assert.equal(m500.kind === 'off' && m500.reason, 'error')
-  await assertAllDisabled(m500)
-
-  for (const body of [
-    '{"enabled":true}',
-    '{"enabled":true,"mode":"serve","readOnly":true,"host":"127.0.0.1","overlay":{"kind":"none"},"routes":[]}',
-    '{"enabled":true,"mode":"inspect-serve","readOnly":false,"host":"127.0.0.1","overlay":{"kind":"none"},"routes":[]}',
-    'not json',
-  ]) {
-    const stub = await stubServer(t, 200, body)
-    const mode = await probeInspectDevMode(stub.origin)
-    assert.equal(mode.kind === 'off' && mode.reason, 'invalid', body)
-    await assertAllDisabled(mode)
-    assert.equal(stub.hits.length, 1, body)
-  }
-
-  const gone = createServer()
-  await new Promise<void>(resolve => gone.listen(0, '127.0.0.1', resolve))
-  const { port } = gone.address() as AddressInfo
-  await new Promise<void>(resolve => {
-    gone.close(() => resolve())
-    gone.closeAllConnections()
-  })
-  const refused = await probeInspectDevMode(`http://127.0.0.1:${port}`)
-  assert.equal(refused.kind === 'off' && refused.reason, 'error')
-})
 
 function fixture(t: TestHost): { dir: string; dataDir: string; runId: string; sessionId: string } {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-inspect-s5-'))
@@ -163,57 +70,6 @@ function fixture(t: TestHost): { dir: string; dataDir: string; runId: string; se
   sdb.close()
   return { dir, dataDir, runId, sessionId }
 }
-
-test('kovo inspect serve turns dev mode on: unclipped turn, timeline, why and overlay actions answer', async t => {
-  const f = fixture(t)
-  const overlayPath = join(f.dir, 'overlay.json')
-  writeFileSync(
-    overlayPath,
-    JSON.stringify({ schemaVersion: 1, label: 'triage', expectedTargets: [] }),
-  )
-  const server = await startInspectServer({
-    dataDir: f.dataDir,
-    host: '127.0.0.1',
-    port: 0,
-    overlay: loadInspectOverlay(overlayPath),
-    scratch: resolveInspectScratch(f.dataDir, undefined),
-  })
-  t.after(() => server.close())
-
-  const mode = await probeInspectDevMode(server.url)
-  assert.equal(mode.kind, 'on')
-  assert.equal(mode.kind === 'on' && mode.capabilities.host, '127.0.0.1')
-
-  const turn = await inspectSessionTurn(mode, f.sessionId, 1)
-  assert.equal(turn.kind, 'ok', JSON.stringify(turn))
-  assert.ok(
-    JSON.stringify(turn.kind === 'ok' && turn.body).includes('x'.repeat(20_000)),
-    'turn text is unclipped',
-  )
-  assert.equal((await inspectSessionTurn(mode, f.sessionId, 99)).kind, 'missing')
-
-  const timeline = await inspectRunTimeline(mode, f.runId)
-  assert.equal(timeline.kind, 'ok', JSON.stringify(timeline))
-  assert.ok(JSON.stringify(timeline.kind === 'ok' && timeline.body).includes('inspect.fixture'))
-
-  const why = await inspectRunWhy(mode, f.runId)
-  assert.equal(why.kind, 'ok', JSON.stringify(why))
-  assert.equal(why.path, `/api/inspect/runs/${encodeURIComponent(f.runId)}/why`)
-
-  assert.deepEqual(inspectOverlay(mode), {
-    kind: 'ok',
-    overlay: {
-      kind: 'overlay',
-      path: overlayPath,
-      keys: ['schemaVersion', 'label', 'expectedTargets'],
-    },
-  })
-  assert.deepEqual(timeline.kind === 'ok' && (timeline.body as { overlay: unknown }).overlay, {
-    kind: 'annotation',
-    path: overlayPath,
-    annotation: { schemaVersion: 1, label: 'triage', expectedTargets: [] },
-  })
-})
 
 interface PageRun {
   readonly mode: string | undefined
@@ -280,7 +136,6 @@ test('the page kovo inspect serve serves turns dev mode on via same-origin capab
   assert.equal(onPage.fetched[0], '/api/inspect/capabilities', 'the first request is the probe')
   assert.match(onPage.banner, /read-only · 127\.0\.0\.1/)
   assert.match(onPage.out, /GET \/api\/inspect\/workspace -> 200/)
-  assert.equal((await probeInspectDevMode(inspect.url)).kind, 'on')
 
   // Real `kovo serve`: an owner session reaches the app, which has no inspect route.
   const dir = mkdtempSync(join(tmpdir(), 'kovo-inspect-s5-serve-'))
@@ -316,6 +171,4 @@ test('the page kovo inspect serve serves turns dev mode on via same-origin capab
     'nothing else is requested while off',
   )
   assert.deepEqual(appHits, ['/api/inspect/capabilities'])
-  const probed = await probeInspectDevMode(origin)
-  assert.equal(probed.kind, 'off', 'the React probe without a session stays off too')
 })

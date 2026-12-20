@@ -276,7 +276,7 @@ function send(
 const sendJson = (res: ServerResponse, status: number, body: unknown): void =>
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(body))
 
-/** The capabilities `overlay` member (`src/actions-inspect.ts` `InspectOverlayInfo`): file path + annotation keys. */
+/** The capabilities `overlay` member: file path + annotation keys. */
 function overlayInfo(overlay: InspectOverlay) {
   return overlay.kind === 'annotation'
     ? { kind: 'overlay', path: overlay.path, keys: Object.keys(overlay.annotation) }
