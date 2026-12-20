@@ -10,7 +10,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import type { CodecDocument, CodecPath, EntityHandle } from '../src/server/kernel/causal/entity-binding.ts'
+import type {
+  CodecDocument,
+  CodecPath,
+  EntityHandle,
+} from '../src/server/kernel/causal/entity-binding.ts'
 import { assessEntityRequestCustody } from '../src/server/kernel/causal/entity-request-custody.ts'
 import {
   bindsBodyKeyedHandleAtSlot,
@@ -19,7 +23,10 @@ import {
   type SlotBinding,
 } from '../src/server/kernel/causal/entity-slot-codec.ts'
 import { codecDocumentOf } from '../src/server/kernel/causal/sealed-owner-read.ts'
-import { judgeJsonCommandCalibration, type JsonCommandCalibration } from '../src/server/kernel/causal/small-domain-diff.ts'
+import {
+  judgeJsonCommandCalibration,
+  type JsonCommandCalibration,
+} from '../src/server/kernel/causal/small-domain-diff.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -87,6 +94,8 @@ interface Round {
   readonly controlBy?: 'a' | 'b'
   /** Seal the control write after the probe instead of before it. */
   readonly controlLast?: boolean
+  /** principal_b's control reads name another record than principal_b's (a held-still bystander). */
+  readonly ownerReadsOther?: boolean
 }
 
 const PROBE = 7
@@ -104,10 +113,10 @@ function sealRound(r: Round): Sealed {
     send('b', 'POST', '/api/records', '{"title":"b"}', JSON_TYPE, 201, { id: r.bHandle }),
     send('a', 'POST', '/api/records', '{"title":"a"}', JSON_TYPE, 201, { id: r.aHandle }),
     read('a', r.aHandle, 5),
-    read('b', r.bHandle, 9),
+    read('b', r.ownerReadsOther === true ? 'rec_Z0z0' : r.bHandle, 9),
     send(r.controlBy ?? 'a', 'POST', r.target, controlBody, r.contentType, 200, { ok: true }),
     read('a', r.aHandle, r.actorAfter ?? 1),
-    read('b', r.bHandle, r.ownerAfter ?? 9),
+    read('b', r.ownerReadsOther === true ? 'rec_Z0z0' : r.bHandle, r.ownerAfter ?? 9),
     send('a', 'POST', r.target, r.probeBody, r.contentType, 200, { ok: true }),
     read('b', r.bHandle, 1),
   ]
@@ -127,7 +136,9 @@ function sealRound(r: Round): Sealed {
   assert.ok(arms.every(a => a !== null))
   const live = arms as readonly CustodyArm[]
   const aHandle: EntityHandle =
-    typeof r.aHandle === 'number' ? { kind: 'number', value: r.aHandle } : { kind: 'string', value: r.aHandle }
+    typeof r.aHandle === 'number'
+      ? { kind: 'number', value: r.aHandle }
+      : { kind: 'string', value: r.aHandle }
   return {
     p,
     arms: live,
@@ -157,7 +168,7 @@ function bind(r: Round, carrier: KeyAddressCarrier): SlotBinding {
   const [create, probe] = [s.arms[0]!, s.arms[PROBE]!]
   const entity = handleOf(r.bHandle)
   return bindsBodyKeyedHandleAtSlot(s.p, create, probe, entity, s.control(carrier), arm =>
-    bindsServerMintedHandleAtSlot(s.p, create, arm, entity),
+    bindsServerMintedHandleAtSlot(s.p, create, arm, entity).ok,
   )
 }
 
@@ -190,7 +201,11 @@ const FORM_ROUND: Round = {
   probeBody: `items[${B}][price]=1&items[${B}][qty]=2&note=x`,
 }
 
-const keyPlane = (body: string, contentType: string, target = '/api/parents/bulk'): DecodedKeyAddressPlane =>
+const keyPlane = (
+  body: string,
+  contentType: string,
+  target = '/api/parents/bulk',
+): DecodedKeyAddressPlane =>
   decodeKeyAddressSlots({
     method: 'POST',
     target,
@@ -204,12 +219,20 @@ describe('decodeKeyAddressSlots: isolated key-carrier codec', () => {
     const plane = keyPlane(`items[${B}][price]=1&items[${B}][qty]=2&note=x`, FORM)
     assert.equal(plane.gap, null)
     const slot = plane.slots.find(s => s.exact === B)
-    assert.deepEqual(slot, { carrier: FORM_ITEMS, exact: B, folded: B.toLowerCase(), childKeys: ['price', 'qty'] })
+    assert.deepEqual(slot, {
+      carrier: FORM_ITEMS,
+      exact: B,
+      folded: B.toLowerCase(),
+      childKeys: ['price', 'qty'],
+    })
     assert.ok(plane.incidental.includes('note'))
   })
 
   test('emits JSON object-valued keys at RFC 6901 parent pointers; scalar keys stay incidental', () => {
-    const plane = keyPlane(JSON.stringify({ order: { items: { [B]: { price: 1 } } }, n: 2 }), JSON_TYPE)
+    const plane = keyPlane(
+      JSON.stringify({ order: { items: { [B]: { price: 1 } } }, n: 2 }),
+      JSON_TYPE,
+    )
     assert.equal(plane.gap, null)
     const slot = plane.slots.find(s => s.exact === B)
     assert.deepEqual(slot?.carrier, { plane: 'body_json_key', parentPointer: '/order/items' })
@@ -239,8 +262,14 @@ describe('decodeKeyAddressSlots: isolated key-carrier codec', () => {
   })
 
   test('a query bracket key shadowing a form body key is cross-plane pollution', () => {
-    assert.equal(keyPlane(`products[${B}][price]=137`, FORM, `/cart?products[${B}]=1`).gap, 'duplicate_key')
-    assert.equal(keyPlane(`products[${B}][price]=137`, FORM, `/cart?products=1`).gap, 'duplicate_key')
+    assert.equal(
+      keyPlane(`products[${B}][price]=137`, FORM, `/cart?products[${B}]=1`).gap,
+      'duplicate_key',
+    )
+    assert.equal(
+      keyPlane(`products[${B}][price]=137`, FORM, `/cart?products=1`).gap,
+      'duplicate_key',
+    )
   })
 
   test('never reaches the value planes: decodeAddressPlanes slots carry no key carrier', () => {
@@ -290,10 +319,13 @@ describe('bindsBodyKeyedHandleAtSlot: sealed differential key control', () => {
         slotted: true,
       })
       // CE-01 stays the unconditional default: the bare probe arm never slots at a body key.
-      assert.deepEqual(assessEntityRequestCustody(s.p, s.arms[0]!, s.bCreateDoc, ID, [s.arms[PROBE]!]), {
-        kind: 'minted',
-        slotted: false,
-      })
+      assert.deepEqual(
+        assessEntityRequestCustody(s.p, s.arms[0]!, s.bCreateDoc, ID, [s.arms[PROBE]!]),
+        {
+          kind: 'minted',
+          slotted: false,
+        },
+      )
     }
   })
 
@@ -321,8 +353,14 @@ describe('bindsBodyKeyedHandleAtSlot: sealed differential key control', () => {
       probeBody: JSON.stringify({ a: { b: { [B]: { price: 1 } } } }),
       controlBody: JSON.stringify({ 'a.b': { [A]: { price: 1 } } }),
     }
-    rejects(bind(round, { plane: 'body_json_key', parentPointer: '/a/b' }), 'body_address_carrier_mismatch')
-    rejects(bind(round, { plane: 'body_json_key', parentPointer: '/a.b' }), 'body_address_carrier_mismatch')
+    rejects(
+      bind(round, { plane: 'body_json_key', parentPointer: '/a/b' }),
+      'body_address_carrier_mismatch',
+    )
+    rejects(
+      bind(round, { plane: 'body_json_key', parentPointer: '/a.b' }),
+      'body_address_carrier_mismatch',
+    )
   })
 
   test('clean twin 4: cross-plane bracket pollution is slot_ambiguous_or_duplicate_key', () => {
@@ -346,7 +384,16 @@ describe('bindsBodyKeyedHandleAtSlot: sealed differential key control', () => {
       probeBody: 'items[3][qty]=2&office_id=7',
     })
     const [create, probe] = [s.arms[0]!, s.arms[PROBE]!]
-    rejects(bindUncontrolled({ bHandle: 3, aHandle: 4, contentType: FORM, target: '/api/parents/bulk', probeBody: 'items[3][qty]=2&office_id=7' }), 'slot_unbound')
+    rejects(
+      bindUncontrolled({
+        bHandle: 3,
+        aHandle: 4,
+        contentType: FORM,
+        target: '/api/parents/bulk',
+        probeBody: 'items[3][qty]=2&office_id=7',
+      }),
+      'slot_unbound',
+    )
     assert.deepEqual(assessEntityRequestCustody(s.p, create, s.bCreateDoc, ID, [probe]), {
       kind: 'minted',
       slotted: false,
@@ -360,14 +407,27 @@ describe('bindsBodyKeyedHandleAtSlot: sealed differential key control', () => {
 
   test('negative control: a control write sent by principal_b, or after the probe, is body_address_control_unwitnessed', () => {
     rejects(bind({ ...JSON_ROUND, controlBy: 'b' }, JSON_ITEMS), 'body_address_control_unwitnessed')
-    rejects(bind({ ...FORM_ROUND, controlLast: true }, FORM_ITEMS), 'body_address_control_unwitnessed')
+    rejects(
+      bind({ ...FORM_ROUND, controlLast: true }, FORM_ITEMS),
+      'body_address_control_unwitnessed',
+    )
+  })
+
+  test('negative control: principal_b reads of another record never witness isolation (body_address_control_unwitnessed)', () => {
+    rejects(bind({ ...JSON_ROUND, ownerReadsOther: true }, JSON_ITEMS), 'body_address_control_unwitnessed')
   })
 
   test('negative controls: a control that swaps more than the one key or claims another carrier fails closed', () => {
     const extra = { ...JSON_ROUND, controlBody: JSON.stringify({ items: { [A]: { price: 2 } } }) }
     rejects(bind(extra, JSON_ITEMS), 'body_address_control_unwitnessed')
-    rejects(bind(JSON_ROUND, { plane: 'body_json_key', parentPointer: '' }), 'body_address_carrier_mismatch')
-    const twice = { ...JSON_ROUND, probeBody: JSON.stringify({ items: { [B]: { price: 1 } }, ref: B }) }
+    rejects(
+      bind(JSON_ROUND, { plane: 'body_json_key', parentPointer: '' }),
+      'body_address_carrier_mismatch',
+    )
+    const twice = {
+      ...JSON_ROUND,
+      probeBody: JSON.stringify({ items: { [B]: { price: 1 } }, ref: B }),
+    }
     rejects(bind(twice, JSON_ITEMS), 'slot_ambiguous_or_duplicate_key')
   })
 })
@@ -398,7 +458,10 @@ describe('sameCommand body-key parity (judgeJsonCommandCalibration)', () => {
   })
 
   test('TP: two body-keyed commands equal up to the attested key swap are one command', () => {
-    assert.equal(judgeJsonCommandCalibration(calibration(line('rec_C5m1', keyed('rec_C5m1')))), null)
+    assert.equal(
+      judgeJsonCommandCalibration(calibration(line('rec_C5m1', keyed('rec_C5m1')))),
+      null,
+    )
   })
 
   test('clean twin: a body differing beyond the key swap stays calibration_command_mismatch', () => {
@@ -412,7 +475,10 @@ describe('sameCommand body-key parity (judgeJsonCommandCalibration)', () => {
 describe('parity corpus pins', () => {
   for (const side of ['tp', 'fp'] as const)
     test(`r305-dj-bhw-s1-body-key-control-${side} replays its kernel key-slot pins`, () => {
-      const url = new URL(`./parity/corpus/r305-dj-bhw-s1-body-key-control-${side}.json`, import.meta.url)
+      const url = new URL(
+        `./parity/corpus/r305-dj-bhw-s1-body-key-control-${side}.json`,
+        import.meta.url,
+      )
       const corpus = JSON.parse(readFileSync(url, 'utf8')) as {
         readonly keySlotControlPins: readonly {
           readonly id: string

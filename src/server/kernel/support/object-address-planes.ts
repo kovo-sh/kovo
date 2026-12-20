@@ -52,7 +52,11 @@ import { sealedBodyText } from './body-presence.ts'
 import { collectJsonLeavesBounded, KERNEL_JSON_WALK_MAX_DEPTH } from './bounded-json-walk.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
 import { carriesToken } from './carries-token.ts'
-import { decodeKeyCarriers, type KeyCarrierBody } from './key-address-planes.ts'
+import {
+  decodeKeyCarriers,
+  type DecodedKeyAddressPlane,
+  type KeyCarrierBody,
+} from './key-address-planes.ts'
 
 /** A raw request as host custody recorded it (the `SealInputRequest` planes plus the raw request target). */
 export interface AddressRequest {
@@ -663,29 +667,12 @@ export function decodeAddressPlanes(
   }
 }
 
-/** DJ-BHW S1: where one map KEY sits (`./key-address-planes.ts`); never a member of {@link DecodedAddressPlanes}. */
-export type KeyAddressCarrier =
-  | { readonly plane: 'form_key'; readonly containerKey: string; readonly keyIndex: number }
-  /** `parentPointer`: the RFC 6901 pointer of the JSON object holding the key (`''` = the root object). */
-  | { readonly plane: 'body_json_key'; readonly parentPointer: string }
-
-/** One decoded map-key slot: `exact` the key as sent, `folded` lower-cased, `childKeys` its direct subfield keys. */
-export interface KeyAddressSlot {
-  readonly carrier: KeyAddressCarrier
-  readonly exact: string
-  readonly folded: string
-  readonly childKeys: readonly string[]
-}
-
-/**
- * The key planes of one request: its key `slots`, the folded `incidental` keys that are no slot (a top-level name, a
- * query bracket segment, a JSON key holding a scalar or array) yet still count toward uniqueness, or a `gap`.
- */
-export interface DecodedKeyAddressPlane {
-  readonly slots: readonly KeyAddressSlot[]
-  readonly incidental: readonly string[]
-  readonly gap: AddressPlaneGap | null
-}
+/** DJ-BHW S1: the isolated map-key carrier types (`./key-address-planes.ts`); never members of {@link DecodedAddressPlanes}. */
+export type {
+  DecodedKeyAddressPlane,
+  KeyAddressCarrier,
+  KeyAddressSlot,
+} from './key-address-planes.ts'
 
 /**
  * DJ-BHW S1: the isolated map-key planes of one request (query and form / JSON body keys). The envelope reads as
@@ -693,7 +680,11 @@ export interface DecodedKeyAddressPlane {
  * unmodeled media type is a gap); a body without `content-type` reads as JSON only when it is a JSON container.
  */
 export function decodeKeyAddressSlots(req: AddressRequest): DecodedKeyAddressPlane {
-  const gap = (g: AddressPlaneGap): DecodedKeyAddressPlane => ({ slots: [], incidental: [], gap: g })
+  const gap = (g: AddressPlaneGap): DecodedKeyAddressPlane => ({
+    slots: [],
+    incidental: [],
+    gap: g,
+  })
   if (req.headers.kind === 'duplicate_key') return gap('duplicate_key')
   const q = req.target.indexOf('?')
   const query = q < 0 ? '' : req.target.slice(q + 1)
@@ -710,7 +701,9 @@ export function decodeKeyAddressSlots(req: AddressRequest): DecodedKeyAddressPla
       ? { kind: 'json', text: raw }
       : media === 'application/x-www-form-urlencoded'
         ? { kind: 'form', text: raw }
-        : wire !== null && (wire.kind === 'duplicate_key' || (wire.kind === 'unique' && typeof wire.value === 'object' && wire.value !== null))
+        : wire !== null &&
+            (wire.kind === 'duplicate_key' ||
+              (wire.kind === 'unique' && typeof wire.value === 'object' && wire.value !== null))
           ? { kind: 'json', text: raw }
           : null
   return body === null ? gap('unmodeled_envelope') : decodeKeyCarriers(query, body)

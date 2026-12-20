@@ -286,7 +286,11 @@ const sameLeaf = (a: CodecLeaf, b: CodecLeaf): boolean =>
   a.kind === 'null' ? b.kind === 'null' : b.kind === a.kind && b.value === a.value
 
 /** The served read's leaf at `path` (`null`: no served substantive read, or no positional leaf there). */
-function servedLeafAt(p: FactEvidenceProjection, arm: CustodyArm, path: CodecPath): CodecLeaf | null {
+function servedLeafAt(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  path: CodecPath,
+): CodecLeaf | null {
   const op = p.view.decodedOperation(arm.ref)
   if (!op.ok || !op.value.isReadOperation) return null
   if (!outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')) return null
@@ -353,9 +357,14 @@ function controlWitnessed(
   const { actorCreateOrAnchor: origin } = c
   const bound = [c.actorCreateResponse, codecDocumentOf(p, origin)].every(doc => {
     const b = bindCreatedEntity(doc, c.actorEntityPath)
-    return b.ok && b.binding.handle.kind === c.actorHandle.kind && b.binding.handle.value === c.actorHandle.value
+    return (
+      b.ok &&
+      b.binding.handle.kind === c.actorHandle.kind &&
+      b.binding.handle.value === c.actorHandle.value
+    )
   })
-  if (!bound || !outcomeAdmits(foldSealedOutcome(p.view, origin.ref), 'ok', 'credit')) return unwitnessed
+  if (!bound || !outcomeAdmits(foldSealedOutcome(p.view, origin.ref), 'ok', 'credit'))
+    return unwitnessed
   const originOp = p.view.decodedOperation(origin.ref)
   if (!originOp.ok) return unwitnessed
   const addressesMine = (arm: CustodyArm): boolean =>
@@ -382,13 +391,20 @@ function controlWitnessed(
     samePairedRead(p, c.actorBaseline, c.actorReadback) &&
     samePairedRead(p, c.principalBBaseline, c.principalBReadback) &&
     c.actorBaseline.fact.pathAndQuery !== c.principalBBaseline.fact.pathAndQuery &&
-    [c.actorBaseline, c.actorReadback].every(r => addressesMine(r) && samePrincipal(p, c.actorWrite, r)) &&
-    [c.principalBBaseline, c.principalBReadback].every(r => addressesEntity(r) && samePrincipal(p, anchor, r))
+    [c.actorBaseline, c.actorReadback].every(
+      r => addressesMine(r) && samePrincipal(p, c.actorWrite, r),
+    ) &&
+    [c.principalBBaseline, c.principalBReadback].every(
+      r => addressesEntity(r) && samePrincipal(p, anchor, r),
+    )
   if (!lineMatches || !served || !ordered || !reads || !samePrincipal(p, probe, c.actorWrite))
     return unwitnessed
-  const [a0, a1, b0, b1] = [c.actorBaseline, c.actorReadback, c.principalBBaseline, c.principalBReadback].map(
-    r => servedLeafAt(p, r, c.fieldPath),
-  )
+  const [a0, a1, b0, b1] = [
+    c.actorBaseline,
+    c.actorReadback,
+    c.principalBBaseline,
+    c.principalBReadback,
+  ].map(r => servedLeafAt(p, r, c.fieldPath))
   const moved = a0 && a1 && !sameLeaf(a0, a1)
   const held = b0 && b1 && sameLeaf(b0, b1)
   return moved && held ? null : unwitnessed

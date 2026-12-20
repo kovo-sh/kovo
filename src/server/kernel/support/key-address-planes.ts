@@ -25,11 +25,33 @@ import {
 } from '../../core/http/decoded-param-plane.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
-import type {
-  AddressPlaneGap,
-  DecodedKeyAddressPlane,
-  KeyAddressSlot,
-} from './object-address-planes.ts'
+
+/** A key plane this grammar cannot read exactly (the `object-address-planes.ts` `AddressPlaneGap` vocabulary). */
+export type KeyPlaneGap = 'duplicate_key' | 'unreadable_plane' | 'unmodeled_envelope'
+
+/** Where one map KEY sits; never a member of the value planes (`DecodedAddressPlanes`). */
+export type KeyAddressCarrier =
+  | { readonly plane: 'form_key'; readonly containerKey: string; readonly keyIndex: number }
+  /** `parentPointer`: the RFC 6901 pointer of the JSON object holding the key (`''` = the root object). */
+  | { readonly plane: 'body_json_key'; readonly parentPointer: string }
+
+/** One decoded map-key slot: `exact` the key as sent, `folded` lower-cased, `childKeys` its direct subfield keys. */
+export interface KeyAddressSlot {
+  readonly carrier: KeyAddressCarrier
+  readonly exact: string
+  readonly folded: string
+  readonly childKeys: readonly string[]
+}
+
+/**
+ * The key planes of one request: its key `slots`, the folded `incidental` keys that are no slot (a top-level name, a
+ * query bracket segment, a JSON key holding a scalar or array) yet still count toward uniqueness, or a `gap`.
+ */
+export interface DecodedKeyAddressPlane {
+  readonly slots: readonly KeyAddressSlot[]
+  readonly incidental: readonly string[]
+  readonly gap: KeyPlaneGap | null
+}
 
 /** A body as the key grammar reads it. */
 export type KeyCarrierBody =
@@ -44,7 +66,7 @@ const FORM_KEY_BRACKET_DEPTH = 4
 /** Characters that let a server read a JSON key as a path of its own (dotted / bracketed / pointer-escaped alias). */
 const POINTER_UNSAFE = ['.', '[', '(', '~', '/'] as const
 
-const undecided = (gap: AddressPlaneGap): DecodedKeyAddressPlane => ({
+const undecided = (gap: KeyPlaneGap): DecodedKeyAddressPlane => ({
   slots: [],
   incidental: [],
   gap,
@@ -57,7 +79,7 @@ function bracketSegments(key: string): readonly string[] | null {
   if (name.includes(']') || PROTOTYPE_KEYS.has(name)) return null
   if (open < 0) return [key]
   const out = [name]
-  for (let i = open; i < key.length; ) {
+  for (let i = open; i < key.length;) {
     const close = key.indexOf(']', i)
     if (key[i] !== '[' || close < 0) return null
     out.push(key.slice(i + 1, close))
@@ -70,7 +92,8 @@ function bracketSegments(key: string): readonly string[] | null {
 
 /** The container spelling of the first `k` segments (`items`, `items[h]`). */
 const containerOf = (segments: readonly string[], k: number): string =>
-  segments[0]! + segments
+  segments[0]! +
+  segments
     .slice(1, k)
     .map(s => `[${s}]`)
     .join('')
@@ -78,7 +101,7 @@ const containerOf = (segments: readonly string[], k: number): string =>
 /** Every key of a param plane exactly as sent (`null` + gap: malformed, or two keys repeated or folding equal). */
 function exactKeys(
   parse: DecodedParamPlaneParse,
-): { readonly keys: readonly (readonly string[])[] } | { readonly gap: AddressPlaneGap } {
+): { readonly keys: readonly (readonly string[])[] } | { readonly gap: KeyPlaneGap } {
   if (parse.kind === 'malformed_percent_encoding') return { gap: 'unreadable_plane' }
   if (parse.kind === 'ambiguous_duplicate_key') return { gap: 'duplicate_key' }
   const raw = parse.entries.map(([k]) => String(k))
@@ -144,7 +167,9 @@ function jsonKeyPlane(text: string, query: readonly (readonly string[])[]): Deco
       return undecided('unreadable_plane')
     const { node, pointer, depth } = top
     if (Array.isArray(node)) {
-      node.forEach((child, i) => stack.push({ node: child, pointer: `${pointer}/${i}`, depth: depth + 1 }))
+      node.forEach((child, i) =>
+        stack.push({ node: child, pointer: `${pointer}/${i}`, depth: depth + 1 }),
+      )
       continue
     }
     if (!isContainer(node)) continue
@@ -177,7 +202,8 @@ export function decodeKeyCarriers(query: string, body: KeyCarrierBody): DecodedK
   const q = exactKeys(parseDecodedQueryPlane(query))
   if ('gap' in q) return undecided(q.gap)
   if (body.kind === 'json') return jsonKeyPlane(body.text, q.keys)
-  const f = body.kind === 'form' ? exactKeys(parseDecodedFormUrlEncodedPlane(body.text)) : { keys: [] }
+  const f =
+    body.kind === 'form' ? exactKeys(parseDecodedFormUrlEncodedPlane(body.text)) : { keys: [] }
   return 'gap' in f ? undecided(f.gap) : formKeyPlane(q.keys, f.keys)
 }
 
@@ -204,7 +230,7 @@ export function uniqueKeySlot(plane: DecodedKeyAddressPlane, handle: string): Ke
 }
 
 /** Whether two key carriers are one position (plane, container and index, or parent pointer). */
-export function sameKeyCarrier(a: KeyAddressSlot['carrier'], b: KeyAddressSlot['carrier']): boolean {
+export function sameKeyCarrier(a: KeyAddressCarrier, b: KeyAddressCarrier): boolean {
   if (a.plane === 'form_key')
     return b.plane === 'form_key' && a.containerKey === b.containerKey && a.keyIndex === b.keyIndex
   return b.plane === 'body_json_key' && a.parentPointer === b.parentPointer
