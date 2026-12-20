@@ -29,6 +29,7 @@ import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
 import { diffArmJarForkRole } from '../prove-diff.ts'
 import { attestedRedirectTarget } from './attested-redirect.ts'
+import { assertNever } from '../../../run-status.ts'
 
 /** The hop about to reach the wire (its resolved target and headers). */
 export interface CsrfSurfaceHop {
@@ -106,6 +107,30 @@ export function csrfSurfaceOutcomeOf(
   origin: string,
 ): Promise<CsrfSurfaceOutcome> | null {
   return SURFACES.get(state)?.get(origin) ?? null
+}
+
+/**
+ * DJ-7 S2b: the ephemeral jar an anonymous control-jar send to `origin` rides. A warm-up that armed the `control` jar
+ * keeps it (the broker binds the anonymous principal's own pair there), as does an origin never warmed. A warm-up that
+ * armed nothing (`unarmed`, or `failed` part-way) left only the cookies its `GET`s collected in that jar (analytics,
+ * load-balancer routing), which the broker seals as guest atoms, so the control would no longer be credential-free:
+ * the send rides the round's `unarmed` jar instead, which no warm-up hop ever touched.
+ */
+export async function anonControlJarOf(
+  state: RoundState,
+  origin: string,
+): Promise<'control' | 'unarmed'> {
+  const surface = await csrfSurfaceOutcomeOf(state, origin)
+  if (surface === null) return 'control'
+  switch (surface.kind) {
+    case 'acquired':
+      return 'control'
+    case 'unarmed':
+    case 'failed':
+      return 'unarmed'
+    default:
+      return assertNever(surface)
+  }
 }
 
 /** A tenancy `read` round's hop outside its `kovo.diff` probe phase (a setup write its control never replays). */
