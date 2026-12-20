@@ -96,6 +96,7 @@ const lead = (id: string): StoredVerificationLead =>
     method: 'post',
     pathTemplate: '/api/orgs/{id}/api-keys/rotate',
     kisSnapshotId: `kis-${id}`,
+    evidence: {},
   }) as StoredVerificationLead
 
 const violation = {

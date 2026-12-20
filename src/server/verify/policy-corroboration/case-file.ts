@@ -374,6 +374,27 @@ function objectIdsOf(
 }
 
 /**
+ * A host-recorded sibling denial names the capsule's probed object: the probe actor ITSELF was refused (401/403/404,
+ * while another persona was served 2xx on that route) a request sharing >= 1 structural object id with the probe.
+ * Pure over recorded wire facts (the Judged pass ranks a lead's distinct-object witnesses by it, `$0`).
+ */
+export function probeObjectSiblingDenied(
+  observedDenials: readonly ObservedDenialFact[],
+  snapshot: KernelInputSnapshotV1,
+  lead: CaseLead,
+): boolean {
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+  const actor = probe?.actorPersona
+  if (probe === undefined || !actor) return false
+  const probeIds = objectIdsOf(lead.pathTemplate, probe.path, probe.query)
+  return observedDenials.some(
+    d =>
+      d.refused.persona.handle === actor &&
+      [...objectIdsOf(d.routeTemplate, d.refused.path)].some(id => probeIds.has(id)),
+  )
+}
+
+/**
  * The denials the case file shows for a persona probe: refusals of the actor itself or of a same-tenant peer whose
  * typed privilege ranks at or ABOVE the actor's (both typed; an untyped or tenantless party is only ever itself): a
  * refusal of an equal-or-more-privileged peer restricts this actor too, while a lower-ranked peer's refusal (an `owner`

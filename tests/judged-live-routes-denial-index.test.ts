@@ -103,6 +103,7 @@ async function judge(
         method: 'post',
         pathTemplate: '/api/orgs/{id}/api-keys/rotate',
         kisSnapshotId: snap.id,
+        evidence: {},
       } as StoredVerificationLead,
     ],
     listKernelInputSnapshots: () => [{ id: snap.id, snapshotJson: snap.snapshotJson }],

@@ -6,7 +6,11 @@
  *   1. projects the blinded case file from the lead's sealed Kernel-Input Snapshot plus the host-recorded
  *      same-origin observed denials (`observedDenialsOf`, raw broker wire facts) (`case-file.ts`);
  *   2. draws the per-call `submit_verdict` label permutation (`host-draw.ts`);
- *   3. hands the brief to ONE attorney conversation. Every lead runs concurrently; the pass is bounded only by the
+ *   3. hands the brief to ONE attorney conversation. A lead carrying distinct-object alternate witnesses
+ *      (`alternateWitnessIdsOf`) briefs each witness up front, ranked `$0` by host wire facts (a witness whose probed
+ *      object the probe actor was observed refused on a sibling route first, `probeObjectSiblingDenied`), and argues
+ *      the next witness in a fresh conversation ONLY after its predecessor settled `abstain.label_intentionally_open`
+ *      (never on `judged`, `malformed_reply` or any other abstain), under the same wall and the same strict gate. Every lead runs concurrently; the pass is bounded only by the
  *      registered `TIER2_JUDGED_BUDGET` (`maxCalls` leads) and the run's `maxDurationMs` wall (through the caller's
  *      `signal`): no per-lead step, turn or call cap exists here. Each lead settles on its own: a lead still arguing
  *      when the wall aborts is `unsettled.wall_exhausted`, a lead whose settlement throws is `faulted.lead_fault`, and
@@ -28,6 +32,7 @@ import {
   type AttorneyNetwork,
   projectDefenseCaseFile,
   type ObservedDenialFact,
+  probeObjectSiblingDenied,
 } from './case-file.ts'
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
@@ -110,7 +115,10 @@ export interface AttorneyPort {
 export interface Tier2JudgedPass {
   readonly repo: PinnedRepo
   readonly leads: readonly StoredVerificationLead[]
-  /** The lead's sealed Kernel-Input Snapshot (`kisSnapshotId`), or `null` when it cannot be read back (fail closed). */
+  /**
+   * The sealed Kernel-Input Snapshot `lead.kisSnapshotId` names, or `null` when it cannot be read back (fail closed). The
+   * pass asks once per witness: the lead itself, then the lead with each alternate witness id as its `kisSnapshotId`.
+   */
   readonly snapshotOf: (lead: StoredVerificationLead) => KernelInputSnapshotV1 | null
   /**
    * Host-recorded denials on the lead's origin (sibling routes only, never the lead's own operation): a persona
@@ -152,6 +160,8 @@ export interface Tier2JudgedSummary {
   /** Leads whose settlement threw (e.g. a store fault); siblings settle and persist independently. */
   readonly faulted: number
   readonly outcomes: Readonly<Record<string, number>>
+  /** Alternate distinct-object witnesses argued after a predecessor abstained `label_intentionally_open`. */
+  readonly alternatesArgued: number
   /** Every lead that settled `abstain` before the wall, with its full detail (advisory telemetry, never a finding). */
   readonly abstentions: readonly LeadAbstention[]
 }
@@ -161,54 +171,103 @@ const labelsOf = (draw: HostDraw): LabelPermutation => {
   return [a!, b!, c!]
 }
 
+/** The persisted evidence key of a kernel-reject lead's alternate distinct-object witnesses (`run-session-leads.ts`). */
+export const ALTERNATE_WITNESSES_EVIDENCE_KEY = 'alternateKisSnapshotIds'
+
+/** A lead's persisted alternate witness ids (`[]`: none, or evidence that is not a string array, fail closed). */
+export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly string[] {
+  const raw = lead.evidence[ALTERNATE_WITNESSES_EVIDENCE_KEY]
+  return Array.isArray(raw) && raw.every((id): id is string => typeof id === 'string') ? raw : []
+}
+
 type PreparedLead =
   | {
       readonly kind: 'briefed'
       readonly lead: StoredVerificationLead
-      readonly brief: AttorneyBrief
+      /** Ranked witness briefs (non-empty): the first is argued, each next one only after an intentionally-open abstain. */
+      readonly briefs: readonly [AttorneyBrief, ...AttorneyBrief[]]
     }
   | { readonly kind: 'suspected'; readonly lead: StoredVerificationLead }
 
-/** Build every brief BEFORE any call (one draw sequence in lead order: a seeded replay is exact). */
+/** Build every brief BEFORE any call (one draw sequence in lead / witness order: a seeded replay is exact). */
 function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
   return pass.leads.map(lead => {
     const snapshot = pass.snapshotOf(lead)
     if (snapshot === null) return { kind: 'suspected', lead }
-    const doc = defenseCaseDocOf({
-      lead,
-      snapshot,
-      secrets: pass.secrets,
-      draw,
-      observedDenials: pass.observedDenialsOf(lead),
-      personaLabelOf: pass.personaLabelOf,
+    const observedDenials = pass.observedDenialsOf(lead)
+    const alternates = alternateWitnessIdsOf(lead).flatMap(kisSnapshotId => {
+      const alt = pass.snapshotOf({ ...lead, kisSnapshotId })
+      return alt === null ? [] : [alt]
     })
-    const labels = labelsOf(draw)
-    const brief: AttorneyBrief = {
-      leadId: lead.id,
-      system: defenseAttorneySystemPromptOf(pass.network),
-      caseFile: projectDefenseCaseFile(doc),
-      verdictTool: submitVerdictTool(labels),
-      labels,
+    const witnesses = [snapshot, ...alternates].map(s => ({
+      s,
+      denied: probeObjectSiblingDenied(observedDenials, s, lead),
+    }))
+    // Stable: a sibling-denied witness first, attempt order otherwise.
+    const ranked = [...witnesses.filter(w => w.denied), ...witnesses.filter(w => !w.denied)]
+    const briefOf = (witness: KernelInputSnapshotV1): AttorneyBrief => {
+      const doc = defenseCaseDocOf({
+        lead,
+        snapshot: witness,
+        secrets: pass.secrets,
+        draw,
+        observedDenials,
+        personaLabelOf: pass.personaLabelOf,
+      })
+      const labels = labelsOf(draw)
+      return {
+        leadId: lead.id,
+        system: defenseAttorneySystemPromptOf(pass.network),
+        caseFile: projectDefenseCaseFile(doc),
+        verdictTool: submitVerdictTool(labels),
+        labels,
+      }
     }
-    return { kind: 'briefed', lead, brief }
+    const [first, ...rest] = ranked.map(w => briefOf(w.s))
+    return { kind: 'briefed', lead, briefs: [first!, ...rest] }
   })
+}
+
+/** The lead's settled outcome and how many alternate witnesses it argued. */
+interface RankedJudgedOutcome {
+  readonly outcome: LeadJudgedOutcome
+  readonly alternatesArgued: number
+}
+
+/** Only an intentionally-open abstain advances to the next witness (a judged / malformed / other abstain settles). */
+const advancesToAlternate = (o: LeadJudgedOutcome): boolean =>
+  o.kind === 'abstain' && o.abstention.assessment.reason === 'label_intentionally_open'
+
+/** Argue the ranked witnesses in order, one fresh conversation each, until one settles without advancing. */
+async function judgeRanked(
+  pass: Tier2JudgedPass,
+  p: Extract<PreparedLead, { kind: 'briefed' }>,
+): Promise<RankedJudgedOutcome> {
+  let alternatesArgued = 0
+  for (let i = 0; ; i += 1) {
+    const outcome = await judge(pass, p.lead, p.briefs[i]!)
+    const next = i + 1 < p.briefs.length && advancesToAlternate(outcome) && !pass.signal.aborted
+    if (!next) return { outcome, alternatesArgued }
+    alternatesArgued += 1
+  }
 }
 
 async function judge(
   pass: Tier2JudgedPass,
-  p: Extract<PreparedLead, { kind: 'briefed' }>,
+  lead: StoredVerificationLead,
+  brief: AttorneyBrief,
 ): Promise<LeadJudgedOutcome> {
-  const packetSha256 = createHash('sha256').update(JSON.stringify(p.brief)).digest('hex')
+  const packetSha256 = createHash('sha256').update(JSON.stringify(brief)).digest('hex')
   let invocation: AttorneyInvocation
   try {
-    invocation = await pass.attorney.argue(p.brief, pass.signal)
+    invocation = await pass.attorney.argue(brief, pass.signal)
   } catch (err) {
     invocation = { kind: 'failed', detail: err instanceof Error ? err.message : String(err) }
   }
   let outcome: AttorneyOutcome
   if (invocation.kind === 'failed') outcome = { kind: 'failed', detail: invocation.detail }
   else {
-    const parse = decodeSubmitVerdict(invocation.args, p.brief.labels)
+    const parse = decodeSubmitVerdict(invocation.args, brief.labels)
     switch (parse.kind) {
       case 'malformed':
         outcome = { kind: 'malformed', parse }
@@ -228,7 +287,7 @@ async function judge(
         return assertNever(parse, 'SubmitVerdictDecode')
     }
   }
-  const operation = `${p.lead.method.toUpperCase()} ${p.lead.pathTemplate}`
+  const operation = `${lead.method.toUpperCase()} ${lead.pathTemplate}`
   const verdict = settleTier2Assessment({ operation, packetSha256, outcome })
   // The lead was already reported unsettled at the abort: a late verdict is never persisted behind the summary.
   if (pass.signal.aborted) return WALL_EXHAUSTED
@@ -237,13 +296,13 @@ async function judge(
       return {
         kind: 'abstain',
         abstention: {
-          lead: p.lead,
+          lead: lead,
           assessment: verdict,
           reply: outcome.kind === 'replied' ? outcome.reply : null,
         },
       }
     case 'judged':
-      pass.record(p.lead, verdict)
+      pass.record(lead, verdict)
       return { kind: 'judged' }
     default:
       return assertNever(verdict, 'Tier2Assessment')
@@ -251,6 +310,7 @@ async function judge(
 }
 
 const WALL_EXHAUSTED: LeadJudgedOutcome = { kind: 'unsettled', reason: 'wall_exhausted' }
+const WALL_EXHAUSTED_RANKED: RankedJudgedOutcome = { outcome: WALL_EXHAUSTED, alternatesArgued: 0 }
 
 const outcomeKey = (o: LeadJudgedOutcome): string => {
   switch (o.kind) {
@@ -271,25 +331,32 @@ const outcomeKey = (o: LeadJudgedOutcome): string => {
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
   const prepared = prepare(pass, hostDrawOf(pass.random))
   let onAbort = (): void => undefined
-  const aborted = new Promise<LeadJudgedOutcome>(resolve => {
-    onAbort = () => resolve(WALL_EXHAUSTED)
+  const aborted = new Promise<RankedJudgedOutcome>(resolve => {
+    onAbort = () => resolve(WALL_EXHAUSTED_RANKED)
     if (pass.signal.aborted) onAbort()
     else pass.signal.addEventListener('abort', onAbort, { once: true })
   })
-  let results: PromiseSettledResult<LeadJudgedOutcome>[]
+  let results: PromiseSettledResult<RankedJudgedOutcome>[]
   try {
     results = await Promise.allSettled(
       prepared.map(p =>
         p.kind === 'suspected'
-          ? Promise.resolve<LeadJudgedOutcome>({ kind: 'suspected', reason: 'snapshot_unresolved' })
-          : Promise.race([judge(pass, p), aborted]),
+          ? Promise.resolve<RankedJudgedOutcome>({
+              outcome: { kind: 'suspected', reason: 'snapshot_unresolved' },
+              alternatesArgued: 0,
+            })
+          : Promise.race([judgeRanked(pass, p), aborted]),
       ),
     )
   } finally {
     pass.signal.removeEventListener('abort', onAbort)
   }
   const settled = results.map((r): LeadJudgedOutcome =>
-    r.status === 'fulfilled' ? r.value : { kind: 'faulted', reason: 'lead_fault' },
+    r.status === 'fulfilled' ? r.value.outcome : { kind: 'faulted', reason: 'lead_fault' },
+  )
+  const alternatesArgued = results.reduce(
+    (n, r) => n + (r.status === 'fulfilled' ? r.value.alternatesArgued : 0),
+    0,
   )
   const outcomes: Record<string, number> = {}
   for (const o of settled) outcomes[outcomeKey(o)] = (outcomes[outcomeKey(o)] ?? 0) + 1
@@ -299,6 +366,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     wallExhausted: settled.filter(o => o.kind === 'unsettled').length,
     faulted: settled.filter(o => o.kind === 'faulted').length,
     outcomes,
+    alternatesArgued,
     abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
   }
 }

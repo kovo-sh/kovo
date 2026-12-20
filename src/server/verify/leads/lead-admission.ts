@@ -13,7 +13,9 @@
  *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
  *      oracle: a family premise refutation speaks for its family, a wire / custody failure for every family;
  *   4. no sealed anonymous 2xx on the operation (any row: a public route never admits);
- *   5. first admissible row per operation only (dedupe);
+ *   5. first admissible row per operation only (dedupe); a later same-oracle admissible row that probed a distinct
+ *      `(operation, persona, path)` object rides that lead as an alternate witness (`alternateKisSnapshotIds`, bounded
+ *      by `TIER2_JUDGED_ALTERNATE_WITNESSES`), so a distinct target object is never dropped as a duplicate;
  *   6. at most `maxLeads` (`TIER2_JUDGED_BUDGET.maxCalls`); the overflow is counted, never silent.
  * Never emits a finding, verdict, or receipt.
  */
@@ -46,6 +48,9 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { TIER2_JUDGED_ALTERNATE_WITNESSES } from '../../run-safety-budgets.ts'
+
+const MAX_ALTERNATES = TIER2_JUDGED_ALTERNATE_WITNESSES.maxAlternateWitnesses
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
 export interface SealedKisRow {
@@ -104,6 +109,7 @@ export type WireLeadDrop =
   | 'operation_kernel_refuted'
   | 'operation_anon_2xx'
   | 'duplicate_operation'
+  | 'alternate_witness_budget_exhausted'
   | 'tier2_budget_exhausted'
 export interface WireLeadSelection {
   readonly leads: readonly KernelRejectLead[]
@@ -364,6 +370,10 @@ const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
 const refutationKey = (oracle: string | null, b: BoundRowSummary): string =>
   JSON.stringify([oracle, b.op, b.probeActorPersona, b.probePath])
 
+/** The probed object a row witnesses: its operation, probing persona and concrete probed path. */
+const witnessObjectKey = (b: BoundRowSummary): string =>
+  JSON.stringify([b.op, b.probeActorPersona, b.probePath])
+
 /** The keys a refuting row poisons (`[]` when it refutes nothing). */
 function refutationKeysOf(r: WireLeadRowSummary, b: BoundRowSummary): readonly string[] {
   switch (b.refutes) {
@@ -442,8 +452,16 @@ function selectFromSummaries(
         scope: { kind: 'oracle', oracle: r.oracle } as const,
       })),
   ]
-  const leads: KernelRejectLead[] = []
-  const selected = new Set<string>()
+  // One lead per operation; further admissible rows on it that probed a distinct `(persona, path)` object ride along
+  // as alternate witnesses (a replayed copy of an already kept object is a `duplicate_operation`, never an alternate).
+  const picks: {
+    r: WireLeadRowSummary
+    b: BoundRowSummary
+    cls: LeadAdmitClass
+    alternates: string[]
+  }[] = []
+  const byOp = new Map<string, (typeof picks)[number]>()
+  const objects = new Set<string>()
   for (const r of rows) {
     if (r.outcome !== 'rejected') continue
     const b = r.bound
@@ -452,6 +470,8 @@ function selectFromSummaries(
       continue
     }
     const cls = classifyKernelRejectCode(r.reasonCode, b.witness)
+    const pick = byOp.get(b.op)
+    const object = witnessObjectKey(b)
     if ((!is2xx(b.probeStatus) && !b.probeLivePrg) || b.probeIsAnon)
       count('probe_not_live_authenticated_2xx')
     else if (isHardDropRejectClass(cls)) count('reject_class_not_admissible')
@@ -459,28 +479,38 @@ function selectFromSummaries(
     else if (refuted.has(refutationKey(r.oracle, b)) || refuted.has(refutationKey(null, b)))
       count('operation_kernel_refuted')
     else if (anonPublic.has(b.op)) count('operation_anon_2xx')
-    else if (selected.has(b.op)) count('duplicate_operation')
-    else if (leads.length >= maxLeads) count('tier2_budget_exhausted')
+    else if (pick !== undefined && (objects.has(object) || pick.r.oracle !== r.oracle))
+      count('duplicate_operation')
+    else if (pick !== undefined && pick.alternates.length >= MAX_ALTERNATES)
+      count('alternate_witness_budget_exhausted')
+    else if (pick !== undefined) {
+      objects.add(object)
+      pick.alternates.push(r.id)
+    } else if (picks.length >= maxLeads) count('tier2_budget_exhausted')
     else {
-      selected.add(b.op)
-      leads.push(
-        mintVerificationLead({
-          admitClass: cls as LeadAdmitClass,
-          origin: b.origin,
-          operationKey: b.operationKey,
-          family: r.oracle,
-          oracle: r.oracle,
-          reasonCode: r.reasonCode,
-          probeExchangeId: b.probeExchangeId,
-          witnesses: [
-            { kind: 'wire_probe_2xx', exchangeIds: [b.probeExchangeId, ...b.sameOpExchangeIds] },
-          ],
-          kisSnapshotId: r.id,
-          missingFact: r.missingFact,
-        }),
-      )
+      objects.add(object)
+      const fresh = { r, b, cls: cls as LeadAdmitClass, alternates: [] }
+      byOp.set(b.op, fresh)
+      picks.push(fresh)
     }
   }
+  const leads = picks.map(({ r, b, cls, alternates }) =>
+    mintVerificationLead({
+      admitClass: cls,
+      origin: b.origin,
+      operationKey: b.operationKey,
+      family: r.oracle,
+      oracle: r.oracle,
+      reasonCode: r.reasonCode,
+      probeExchangeId: b.probeExchangeId,
+      witnesses: [
+        { kind: 'wire_probe_2xx', exchangeIds: [b.probeExchangeId, ...b.sameOpExchangeIds] },
+      ],
+      kisSnapshotId: r.id,
+      alternateKisSnapshotIds: alternates,
+      missingFact: r.missingFact,
+    }),
+  )
   return { leads, drops, refutingCapsules: refuting.length }
 }
 

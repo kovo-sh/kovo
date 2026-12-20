@@ -24,6 +24,7 @@ import {
   type WireLeadAccumulator,
   type WireLeadSelection,
 } from '../verify/leads/lead-admission.ts'
+import { ALTERNATE_WITNESSES_EVIDENCE_KEY } from '../verify/policy-corroboration/attorney-runner.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
 
 /** Durable run event; a closed store is surfaced on the `seam.lead.event_dropped` trace counter, never swallowed. */
@@ -70,6 +71,9 @@ function leadRowInput(runId: string, lead: VerificationLead): VerificationLeadIn
     evidence: {
       leadId: lead.leadId,
       witnesses: lead.witnesses.map(w => ({ kind: w.kind, exchangeIds: [...w.exchangeIds] })),
+      ...(lead.kisSnapshotId === null
+        ? {}
+        : { [ALTERNATE_WITNESSES_EVIDENCE_KEY]: [...lead.alternateKisSnapshotIds] }),
     },
   }
 }

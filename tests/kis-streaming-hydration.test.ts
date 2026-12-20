@@ -372,6 +372,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
           method: 'post',
           pathTemplate: '/api/orgs/{id}/api-keys/rotate',
           kisSnapshotId: 'kis-lead',
+          evidence: {},
         },
       ] as unknown as StoredVerificationLead[],
     listKernelInputSnapshots: () =>
