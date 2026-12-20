@@ -3,9 +3,10 @@
  * owner canary (no seed mint, no adopted baseline) cannot reach the legacy tenancy kernel, but a served write that
  * flips a small-domain field of an entity another principal created is still a causal claim: this module settles it
  * through `armCausalTenancyDelta` -> `evaluateCausalProofWithKis` (the untouched pure causal kernel), BEFORE the
- * settlement's `missing_host_victim_canary` exit. A round that minted an owner canary which never bound keeps the
- * legacy canary diagnostics (that round is not canary-less: its own binding gap is the actionable fault). The host only
- * cites recorded exchanges:
+ * settlement's `missing_host_victim_canary` exit. A round with an HTTP `victimSetup` that minted a `mutationCanary` which
+ * never bound keeps the legacy canary diagnostics (that round is the canary-write lane: its own binding gap is the
+ * actionable fault), as does an owner `victimCanary` whose setup the app refused (non-2xx); one minted into a served
+ * setup alone (PULSE4: a state-transition probe carries no attacker mint) still settles here on that setup anchor. The host only cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
  *    script tagged `role: 'victimSetup'` (several: `unarmed`). With none, a pre-seeded entity anchors on the owner's
  *    earliest tagged pre-probe `beforeRead` (one owner persona, else `unarmed`) ONLY when the bound run log holds the
@@ -30,8 +31,8 @@
  * is a host-recorded pre-probe re-read of the anchor's exact request (the host's CONTROL_FIRST `owner_baseline_reread`
  * and `post_control_reread`), so a compact script never repeats the owner GET by hand (`plantedReReadOf`, mint-aware);
  * none stays `planted_row_reread_missing`.
- * A round that minted an owner canary which never bound still settles here on such a planted anchor (the planted row,
- * not the unbound mint, is the owner object), and only then.
+ * A setup-less round that minted an owner canary which never bound still settles here on such a planted anchor (the
+ * planted row, not the unbound mint, is the owner object), and only then.
  * DJ-DBDIFF S2: where no owner anchor exists (a blind write) or no owner readback does, a probe the host bracketed with
  * signed lab DB row snapshots (`prove-db-row-bracket.ts`) settles on the kernel's DB row-diff plane instead; with an
  * `unavailable` snapshot port (or no bracket) both exits stand exactly as before.
@@ -53,6 +54,7 @@ import { armDbRowDiffRequest, buildDbRowDiffBracket } from './prove-db-row-brack
 import { anonControlOf } from './prove-cross-tenant-control-planner.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
@@ -97,7 +99,12 @@ export async function settleCanarylessCausalWrite(
     const facts = causalTransitionGapOf(state.exchanges, probe, reason)
     return { kind: 'settled', result: withRejectFacts(rejected, facts) }
   }
-  if (minted && setups.length > 0) return NOT_APPLICABLE
+  // PULSE4: an unbound `mutationCanary` is the canary-write lane's own claim (its binding gap is the actionable fault),
+  // and so is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`); an
+  // owner `victimCanary` minted into a served HTTP `victimSetup` alone is still a canary-less causal claim on it.
+  const canaryWrite = state.canaries.some(c => c.kind === 'mutationCanary')
+  const refusedSetup = minted && setups.some(e => !isHttp2xx(e.status))
+  if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
   if (setups.length > 1) return unarmed('victim_setup_ambiguous')
   const [setup] = setups
   const seeded =
