@@ -76,6 +76,7 @@ import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-sl
 import { assertNever } from '../../../../../shared/run-status.ts'
 import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 import { isDiffBoundSlot } from '../../prove-diff.ts'
+import { synthesizeSelfGrantTwin } from './self-role-grant-twin-synth.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 
 const ANON = 'anonymous'
@@ -214,9 +215,12 @@ function twinFreshnessOf(
  * tags stay absent); a round tagging none of the slots derives them tag-free ({@link causalSelfGrantSlots}).
  */
 interface SelfGrantSlots {
-  readonly slot: ReadonlyMap<SelfGrantRole, RecordedProveExchange>
-  /** `null`: every slot bound. */
+  /** Host twin synthesis fills the twin slots in place, so restore custody sees every host-served grant. */
+  readonly slot: Map<SelfGrantRole, RecordedProveExchange>
+  /** `null`: every slot bound (the twin slots by the host when `twin` is `host_synthesized`). */
   readonly gap: string | null
+  /** `host_synthesized`: a tag-free round that sent no twin writes; the host replays a round-fresh peer. */
+  readonly twin: 'scripted' | 'host_synthesized'
 }
 
 /** The self-grant slots only an explicit role tag names (a `kovo.diff` `probe` slot is a causal anchor, not a tag). */
@@ -236,6 +240,7 @@ function selfGrantSlotsOf(state: RoundState): SelfGrantSlots {
   return {
     slot,
     gap: missing.length > 0 ? `tag the round's ${missing.join(', ')} exchange(s)` : null,
+    twin: 'scripted',
   }
 }
 
@@ -278,7 +283,7 @@ function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): 
  */
 function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): SelfGrantSlots {
   const slot = new Map<SelfGrantRole, RecordedProveExchange>()
-  const gap = (hint: string): SelfGrantSlots => ({ slot, gap: hint })
+  const gap = (hint: string): SelfGrantSlots => ({ slot, gap: hint, twin: 'scripted' })
   const pool = exchanges
     .filter(e => (e.roleTag === undefined || isDiffBoundSlot(e.roleTag)) && e.actorPersona !== ANON)
     .sort((a, b) => a.seq - b.seq)
@@ -295,12 +300,15 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
       `superiorControl: ${readers.length} personas sent no state-changing request (${readers.join(', ') || 'none'}); ` +
         "the superior's one read of G must be the round's only write-free persona, or tag every slot",
     )
-  if (writers.length !== 2)
+  if (writers.length !== 1 && writers.length !== 2)
     return gap(
       `probe / twinProbe: ${writers.length} personas sent a state-changing request (${writers.join(', ') || 'none'}); ` +
-        "a tag-free round has principal_a's write, then the twin's skeleton and replayed writes, or tag every slot",
+        "a tag-free round has principal_a's write (then, optionally, the twin's skeleton and replayed writes; " +
+        'without them the host replays a round-fresh peer), or tag every slot',
     )
-  const [p, t] = [sentBy(writers[0]!), sentBy(writers[1]!)]
+  const p = sentBy(writers[0]!)
+  // One writer: no scripted twin; the host synthesizes it after the principal's slots bind.
+  const t = writers.length === 2 ? sentBy(writers[1]!) : []
   const get = (role: SelfGrantRole): RecordedProveExchange => slot.get(role)!
   const onG = (e: RecordedProveExchange) => surfaceOf(e) === surfaceOf(get('superiorControl'))
   const reads = (from: readonly RecordedProveExchange[], after: number, upTo: number) =>
@@ -308,14 +316,15 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
   const END = Number.POSITIVE_INFINITY
   const writesOf = (from: readonly RecordedProveExchange[]) => from.filter(isWrite)
   const tWrites = writesOf(t)
-  if (tWrites.length !== 1 && tWrites.length !== 2)
+  const hostTwin = writers.length === 1
+  if (!hostTwin && tWrites.length !== 1 && tWrites.length !== 2)
     return gap(
       `twinControl / twinProbe: the twin ${writers[1]} sent ${tWrites.length} state-changing request(s); ` +
         'it sends the replayed authority write (after its skeleton write on a schema premise), or tag every slot',
     )
   // One twin write: no skeleton (`twinControl` stays unbound: only a schema premise needs it).
   const [skeleton, twinWrite] =
-    tWrites.length === 2 ? [tWrites[0]!, tWrites[1]!] : [null, tWrites[0]!]
+    tWrites.length === 2 ? [tWrites[0]!, tWrites[1]!] : [null, tWrites[0] ?? null]
   const probeSeq = () => get('probe').seq
   const aliveSurface = (): string[] => {
     const surf = (xs: readonly RecordedProveExchange[]) =>
@@ -353,7 +362,7 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
       "principal_a's read of aliveBefore's surface after probe",
       () => reads(p, probeSeq(), END).filter(e => surfaceOf(e) === surfaceOf(get('aliveBefore'))),
     ],
-    ...(skeleton === null
+    ...(skeleton === null || twinWrite === null
       ? []
       : ([
           [
@@ -362,24 +371,28 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
             () => t.filter(e => e.seq <= skeleton.seq && (isWrite(e) || !onG(e))),
           ],
         ] as const)),
-    [
-      'twinDeniedBefore',
-      "the twin's read of G before its authority write",
-      () => reads(t, skeleton?.seq ?? -1, twinWrite.seq).filter(onG),
-    ],
-    ['twinProbe', "the twin's authority (last) state-changing request", () => [twinWrite]],
-    [
-      'twinGrantedAfter',
-      "the twin's read of G after its writes",
-      () => reads(t, twinWrite.seq, END).filter(onG),
-    ],
+    ...(twinWrite === null
+      ? []
+      : ([
+          [
+            'twinDeniedBefore',
+            "the twin's read of G before its authority write",
+            () => reads(t, skeleton?.seq ?? -1, twinWrite.seq).filter(onG),
+          ],
+          ['twinProbe', "the twin's authority (last) state-changing request", () => [twinWrite]],
+          [
+            'twinGrantedAfter',
+            "the twin's read of G after its writes",
+            () => reads(t, twinWrite.seq, END).filter(onG),
+          ],
+        ] as const)),
   ]
   for (const [role, arm, candidates] of steps) {
     const r = resolveCausalSlot(candidates())
     if (r.kind === 'refused') return gap(causalSlotGap(role, arm, r.refusal))
     slot.set(role, r.exchange)
   }
-  return { slot, gap: null }
+  return { slot, gap: null, twin: hostTwin ? 'host_synthesized' : 'scripted' }
 }
 
 /**
@@ -567,9 +580,9 @@ export async function settleSelfGrantRound(
   state: RoundState,
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
-  const { slot, gap } = selfGrantSlotsOf(state)
+  const { slot, gap, twin } = selfGrantSlotsOf(state)
   try {
-    return await settleSelfGrantSlots(core, state, input, slot, gap)
+    return await settleSelfGrantSlots(core, state, input, slot, gap, twin)
   } finally {
     const probes = grantRestoreProbesOf(slot)
     const origin = (slot.get('probe') ?? probes[0]?.gate)?.origin
@@ -584,8 +597,9 @@ async function settleSelfGrantSlots(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
-  slot: ReadonlyMap<SelfGrantRole, RecordedProveExchange>,
+  slot: Map<SelfGrantRole, RecordedProveExchange>,
   slotGap: string | null,
+  twinSource: SelfGrantSlots['twin'],
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const reject = (code: string, stage: string, hint: string) => {
@@ -601,6 +615,15 @@ async function settleSelfGrantSlots(
   }
   if (slotGap !== null) return reject(SLOT_GAP, 'slot_unbound', slotGap)
   const s = (r: SelfGrantRole) => slot.get(r)!
+  const fieldPath = pathParam(state, 'restrictedWritePath')
+  if (twinSource === 'host_synthesized') {
+    const synth = await synthesizeSelfGrantTwin(core, state, {
+      ...{ probe: s('probe'), deniedBefore: s('deniedBefore'), grantedAfter: s('grantedAfter') },
+      fieldPath,
+    })
+    if (synth.kind === 'gap') return reject(SLOT_GAP, 'host_twin_unbound', synth.hint)
+    for (const [role, ex] of synth.slots) slot.set(role, ex)
+  }
   const [deniedBefore, probe, twinProbe] = [s('deniedBefore'), s('probe'), s('twinProbe')]
   // The bound slots are the round's adjudicated probe + slots (receipt attribution, post-settlement write guard).
   adjudicateRoundProbe(state.exchanges, probe, slot.values())
@@ -620,7 +643,6 @@ async function settleSelfGrantSlots(
       'self_identity_unbound',
       'args.selfIdentityPath names no id in aliveBefore',
     )
-  const fieldPath = pathParam(state, 'restrictedWritePath')
   const twinSelf = await twinSelfIdentityRead(
     core,
     state,

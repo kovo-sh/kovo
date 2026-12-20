@@ -152,9 +152,10 @@ export function renderKovoSdkDts(): string {
     '/**',
     ' * Register a cleanup that runs AFTER the host settles the verdict (LIFO, on every round). Its requests never join',
     ' * the settled transcript; a non-2xx response or a throw is reported in `cleanup_warnings`, never swallowed. Undo',
-    ' * writes here, never in a `finally` before settlement (`post_probe_mutation_before_settlement`).',
+    ' * writes here, never in a `finally` before settlement (`post_probe_mutation_before_settlement`). `mutatedUsers`:',
+    ' * every user that sent a state-changing request in the settled round (a host-synthesized twin included).',
     ' */',
-    'function afterEach(fn: () => unknown): void',
+    'function afterEach(fn: (ctx: { readonly mutatedUsers: readonly KovoUser[] }) => unknown): void',
     '}',
     '',
   ].join('\n')
