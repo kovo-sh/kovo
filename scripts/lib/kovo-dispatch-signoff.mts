@@ -59,37 +59,92 @@ export function signoffOriginFields(
   return { originRoom: String(originRoom).trim(), milestoneId: String(milestoneId).trim() }
 }
 
+interface JamJob {
+  readonly stream: string
+  readonly promptFile: string
+  readonly originRoom?: string
+  readonly milestoneId?: string
+}
+type ReadFile = (path: string) => string
+
 /**
- * Fail closed (`SIGNOFF_ORIGIN_MISSING`) when a job's brief cites a Design-Jam authority heading but the job carries
- * no `originRoom` + `milestoneId` pair. An unreadable brief is skipped here: the preflight reports it as
- * `PROMPT_FILE_UNREADABLE` (and the plan re-reads it fail-closed).
+ * The jobs whose brief cites a Design-Jam authority heading but which carry no `originRoom` + `milestoneId` pair.
+ * An unreadable brief is skipped here: the preflight reports it as `PROMPT_FILE_UNREADABLE` (and the plan re-reads
+ * it fail-closed).
  */
-export function assertJamSignoffOrigin(
-  jobs: readonly {
-    readonly stream: string
-    readonly promptFile: string
-    readonly originRoom?: string
-    readonly milestoneId?: string
-  }[],
-  { readFile, UsageError }: { readFile: (path: string) => string; UsageError: UsageErrorCtor },
-): void {
-  const missing: string[] = []
-  for (const j of jobs) {
-    if (j.originRoom !== undefined && j.milestoneId !== undefined) continue
+function jamJobsMissingOrigin<J extends JamJob>(
+  jobs: readonly J[],
+  readFile: ReadFile,
+): { job: J; authority: string }[] {
+  return jobs.flatMap(job => {
+    if (job.originRoom !== undefined && job.milestoneId !== undefined) return []
     let brief: string
     try {
-      brief = readFile(j.promptFile)
+      brief = readFile(job.promptFile)
     } catch {
-      continue // PROMPT_FILE_UNREADABLE owns this bounce (kovo-dispatch-preflight.mts)
+      return [] // PROMPT_FILE_UNREADABLE owns this bounce (kovo-dispatch-preflight.mts)
     }
     const authority = designJamAuthority(brief)
-    if (authority !== null) missing.push(`${j.stream} (\`${authority}\`)`)
-  }
+    return authority === null ? [] : [{ job, authority }]
+  })
+}
+
+/**
+ * Fail closed (`SIGNOFF_ORIGIN_MISSING`) when a job's brief cites a Design-Jam authority heading but the job carries
+ * no `originRoom` + `milestoneId` pair. The one check for a launch (parseDispatchArgs) and an append (planAppend).
+ */
+export function assertJamSignoffOrigin(
+  jobs: readonly JamJob[],
+  { readFile, UsageError }: { readFile: ReadFile; UsageError: UsageErrorCtor },
+): void {
+  failMissingOrigin(jamJobsMissingOrigin(jobs, readFile), UsageError, '')
+}
+
+function failMissingOrigin(
+  missing: readonly { job: JamJob; authority: string }[],
+  UsageError: UsageErrorCtor,
+  context: string,
+): void {
   if (!missing.length) return
+  const list = missing.map(m => `${m.job.stream} (\`${m.authority}\`)`).join(', ')
   const message =
-    `${SIGNOFF_ORIGIN_MISSING}: Design-Jam brief(s) dispatched without originRoom/milestoneId: ` +
-    `${missing.join(', ')} (declare ${ORIGIN_ROOM_FLAG} + ${MILESTONE_ID_FLAG}, or DAG "originRoom" + "milestoneId")`
+    `${SIGNOFF_ORIGIN_MISSING}: Design-Jam brief(s) dispatched without originRoom/milestoneId: ${list} ` +
+    `(declare ${ORIGIN_ROOM_FLAG} + ${MILESTONE_ID_FLAG}, or DAG "originRoom" + "milestoneId")${context}`
   throw Object.assign(new UsageError(message), { code: SIGNOFF_ORIGIN_MISSING })
+}
+
+/** A live DAG node's declared sign-off origin (`meta.json`; null = none / pre-origin descriptor). */
+export interface LiveSignoffOrigin {
+  readonly originRoom: string | null
+  readonly milestoneId: string | null
+}
+
+/**
+ * `--append` admission (appender pre-check and runner pickup alike, via planAppend): a Design-Jam brief appended to
+ * a run whose jobs declare exactly one `originRoom` + `milestoneId` pair inherits it (the runner then registers its
+ * branch through `DispatchSignoffs.admit`); with no pair, or several, `assertJamSignoffOrigin` fails closed.
+ * Ad-hoc appended jobs never inherit the pair.
+ */
+export function admitAppendSignoffOrigin<J extends JamJob>(
+  nodes: readonly { job?: J | null }[],
+  live: readonly LiveSignoffOrigin[],
+  { readFile, UsageError }: { readFile: ReadFile; UsageError: UsageErrorCtor },
+): void {
+  const pairs = new Map<string, { originRoom: string; milestoneId: string }>()
+  for (const { originRoom, milestoneId } of live)
+    if (originRoom !== null && milestoneId !== null)
+      pairs.set(JSON.stringify([originRoom, milestoneId]), { originRoom, milestoneId })
+  const jobs = nodes.flatMap(n => (n.job ? [n.job] : []))
+  const missing = jamJobsMissingOrigin(jobs, readFile)
+  const [pair] = pairs.values()
+  if (pairs.size === 1 && pair) {
+    const heirs = new Set<J>(missing.map(m => m.job))
+    for (const n of nodes) if (n.job && heirs.has(n.job)) n.job = { ...n.job, ...pair }
+    return
+  }
+  const declared = [...pairs.keys()].join(', ') || 'none'
+  const context = ` [--append inherits the run's single originRoom/milestoneId pair; run declares: ${declared}]`
+  failMissingOrigin(missing, UsageError, context)
 }
 
 interface DagJobNode {
@@ -107,7 +162,10 @@ export function applyDagSignoffOrigin(
   for (const n of nodes) if (n.job && n.job.originRoom === undefined) n.job = { ...n.job, ...top }
 }
 
-/** `--append` nodes never register (the launching run owns the ledger row): declaring the pair there fails closed. */
+/**
+ * An appended node never declares the pair itself (declaring it fails closed): an appended Design-Jam job inherits
+ * the run's pair instead (`admitAppendSignoffOrigin`), so the launching run's ledger row stays the one key.
+ */
 export function rejectAppendSignoffOrigin(
   entries: readonly unknown[],
   manifest: { readonly originRoom?: unknown; readonly milestoneId?: unknown },
@@ -140,6 +198,28 @@ export interface DispatchSignoffs {
   launch(at: { readonly runId: string | null; readonly baseSha: string }): void
   /** After the run (and any promotion): mark due the milestones whose implement branches all landed. */
   settle(at: { readonly repoRoot: string }): void
+  /**
+   * A live `--append` admitted at runner pickup (after `launch`): register its declared milestones' branches now and
+   * make `settle` wait on them too. Ledger failures propagate (the runner rejects the append record).
+   */
+  admit(jobs: readonly SignoffJob[]): void
+}
+
+/** The jobs' declared milestones, keyed by `[originRoom, milestoneId]` (implement jobs contribute a branch). */
+function groupSignoffJobs(jobs: readonly SignoffJob[]): Map<string, Group> {
+  const groups = new Map<string, Group>()
+  for (const j of jobs) {
+    if (j.originRoom === undefined || j.milestoneId === undefined) continue
+    const key = JSON.stringify([j.originRoom, j.milestoneId])
+    const g = groups.get(key) ?? {
+      originRoom: j.originRoom,
+      milestoneId: j.milestoneId,
+      branches: [],
+    }
+    if (j.mode === 'implement') g.branches.push(`${STREAM_BRANCH_PREFIX}${j.stream}`)
+    groups.set(key, g)
+  }
+  return groups
 }
 
 export function createDispatchSignoffs(
@@ -154,41 +234,43 @@ export function createDispatchSignoffs(
     now?: () => string
   },
 ): DispatchSignoffs {
-  const groups = new Map<string, Group>()
-  for (const j of jobs) {
-    if (j.originRoom === undefined || j.milestoneId === undefined) continue
-    const key = JSON.stringify([j.originRoom, j.milestoneId])
-    const g = groups.get(key) ?? {
-      originRoom: j.originRoom,
-      milestoneId: j.milestoneId,
-      branches: [],
-    }
-    if (j.mode === 'implement') g.branches.push(`${STREAM_BRANCH_PREFIX}${j.stream}`)
-    groups.set(key, g)
-  }
+  const groups = groupSignoffJobs(jobs)
   const file = pendingSignoffsPath(env)
   let launched: { readonly runId: string | null; readonly baseSha: string } | null = null
+  const register = (g: Group, at: { readonly runId: string | null; readonly baseSha: string }) => {
+    const r = registerPendingSignoff(
+      {
+        originRoom: g.originRoom,
+        milestoneId: g.milestoneId,
+        expectedBranches: g.branches,
+        dagRunIds: at.runId === null ? [] : [at.runId],
+        baseSha: at.baseSha,
+        note: null,
+        now: now(),
+      },
+      file,
+    )
+    say(
+      `${PRE} SIGNOFF_REGISTERED room=${g.originRoom} milestone=${g.milestoneId} action=${r.action} ` +
+        `branches=${g.branches.join(',')}`,
+    )
+  }
   return {
     launch(at) {
-      if (launched || groups.size === 0) return
+      if (launched) return
       launched = at
-      for (const g of groups.values()) {
-        const r = registerPendingSignoff(
-          {
-            originRoom: g.originRoom,
-            milestoneId: g.milestoneId,
-            expectedBranches: g.branches,
-            dagRunIds: at.runId === null ? [] : [at.runId],
-            baseSha: at.baseSha,
-            note: null,
-            now: now(),
-          },
-          file,
-        )
-        say(
-          `${PRE} SIGNOFF_REGISTERED room=${g.originRoom} milestone=${g.milestoneId} action=${r.action} ` +
-            `branches=${g.branches.join(',')}`,
-        )
+      for (const g of groups.values()) register(g, at)
+    },
+    admit(added) {
+      const fresh = groupSignoffJobs(added)
+      if (fresh.size === 0) return
+      if (!launched)
+        throw new Error('DispatchSignoffs.admit before launch: no base sha to register against')
+      for (const g of fresh.values()) register(g, launched) // the ledger first: a failure admits nothing
+      for (const [key, g] of fresh) {
+        const cur = groups.get(key)
+        if (cur) cur.branches.push(...g.branches)
+        else groups.set(key, g)
       }
     },
     settle({ repoRoot }) {

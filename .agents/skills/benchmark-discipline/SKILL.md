@@ -21,7 +21,7 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
   - Rejected target → file immediately as an SDK/host/kernel blocker in
     `@coordinator`; **never** misattribute a failing proof stack to LLM discovery.
   - Confirmed clean twin → halt-the-line `FP_P0` (stop the cohort immediately).
-- **Latest-release OSS hunts (Audit-First, Fix Seeding, Distill, Prove):** before
+- **Latest-release OSS verification audits (Audit-First, Fix Seeding, Distill, Prove):** before
   spending DeepSeek Flash live-scan tokens on a new OSS app, run a `$0`
   read-only Opus white-box audit plus seeding-gap verification and record it in
   `~/runs/diagnostic-reports/CENSUS.md`; fix seeding gaps first, auto-promote

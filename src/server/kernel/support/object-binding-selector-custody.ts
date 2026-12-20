@@ -12,7 +12,7 @@
  *      exchange: `firstSight`), or `owner_record_readback` (an owner read before the probe addresses `K` and holds
  *      ONE record of `K` and the canary: `ownerRecordHolds`);
  *   3. identity: a run-unique whole value needs nothing more; a `role_scoped` (small decimal integer) value or ANY token
- *      may be a page number, an offset or a shared filter, so it needs a clean `perTenantCollision` AND one of: the
+ *      may be a page number, an offset or a shared filter, so it needs a clean `ownerAwareCollision` AND one of: the
  *      third-tenant differential ({@link queryPkWitnesses}: a named third tenant refused this exact request yet was
  *      served the same request differing only in the selector's value), a refused never-issued integer in the slot
  *      (`unissuedIntRefusal`, whole spelling only), or the minted-integer denial proof (`mintedIntProof`).
@@ -36,7 +36,7 @@ import { ownerRecordHolds } from './object-binding-id-plane.ts'
 import {
   exchangeOperationBinding,
   mintedIntProof,
-  perTenantCollision,
+  ownerAwareCollision,
   resolveScopedAddress,
   responseShowsKey,
   unissuedIntRefusal,
@@ -457,7 +457,7 @@ function identityProof(
 ): { readonly differential: AttestedExchangeRef | null } | BindingRejection {
   const { view, ledger, probe, node } = c
   if (!sel.needsProof) return { differential: null }
-  const collision = perTenantCollision(view, ledger, probe, node)
+  const collision = ownerAwareCollision(c.owner, anchor.tenant, view, ledger, probe, node)
   if (collision !== null) return collision
   const read = ownerTargetRead(c, anchor)
   const ports = rowPorts(view, c.canary, node)

@@ -29,17 +29,9 @@ Blueprint is complete only when: (1) every cross-stream diagram arrow has a Seam
 
 Recall councils are **data-triggered and data-grounded**, never vibe-scheduled.
 
-### 1. Objective Recall-Council Triggers
+### 1. Triggers
 
-Queue a fresh `council-plan` when ANY of these fire:
-
-| Trigger               | Source                           | Condition                                                                                                        |
-| :-------------------- | :------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
-| `FUNNEL_CLIFF`        | `scripts/recall-death-map.mjs`   | `confirmed === 0` AND (`agentic2xxRate < 0.25` OR any single rejection `reasonCode` `count >= 10`) on any target |
-| `LOW_CONVERSION`      | `recall-death-map.mjs --ub-json` | `max(ubCeiling, groundTruthCeiling) > confirmed` (`--ub-json` and/or `--ground-truth`) persisting across a wave  |
-| Repeat-patch tripwire | `scripts/parallel-pulse.sh`      | `ESCALATE ARCHITECTURE MOVE` fired on a subsystem (fires `next-council` `ARCH_DEBT_TRIPWIRE` directly)           |
-
-Target the death-map's `RANKED_BOTTLENECK` (`#1` highest-leverage funnel cliff), not the latest anecdote.
+Recall councils are seated only by the [`next-council`](../next-council/SKILL.md#step-2--branch-strictly-on-action) gate. Target the death-map's `RANKED_BOTTLENECK` (`#1` highest-leverage funnel cliff), not the latest anecdote.
 
 ### 2. Mandatory 60-Second `$0` Pre-Council Death-Map
 
@@ -52,16 +44,9 @@ node scripts/recall-death-map.mjs --runs-dir <latest-warm-farm-runs-dir> \
 
 (`--sqlite <name>=<path>` adds explicit DBs; `--json` emits machine output.) Paste the resulting <= 40-line funnel table + `Triggers` block **verbatim** into Brief Section 1. A recall brief without the death-map table is a draft — do not dispatch it.
 
-### 3. Dual-Register Framing by Model Family
+### 3. Shared Defensive Framing & Brief Anonymization
 
-The empirical baseline, codebase anchors, hard invariants, and 6-section output contract stay **100% byte-identical** across all 5 seats. Only the short narrative wrapper + lens header (and anonymized fixture labels for Claude/Astra) varies by family:
-
-| Seats                                                        | Register of Narrative Wrapper                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| :----------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Gemini** (`c<N>-carbon`, `c<N>-neon`)                      | Full security-researcher framing: differential security-contract workflow analysis, authorization-boundary testing, chained logic flaws, proxy-driven request workflows.                                                                                                                                                                                                                                                                                                                                                                     |
-| **Claude + Astra** (`c<N>-opus`, `c<N>-fable`, `c<N>-astra`) | Neutral systems-engineering / multi-tenant QA & HTTP contract verification (role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants) — zero offensive jargon, passing `scripts/check-worker-brief.mjs` ([`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)). **Brief-anonymization rule:** replace real CVE IDs + real OSS product names with anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`) to avoid Turn-1 `[cyber]` `exit=42` stops. |
-
-Both registers enforce filter hygiene: zero raw probe strings, zero secrets, zero raw debug dumps.
+The empirical baseline, codebase anchors, hard invariants and 6-section output contract are byte-identical across all 5 seats; only the 2–3 line lens header differs. Every seat gets the same defensive formal-verification register (multi-tenant HTTP contract verification: role-matrix contract checks, control vs. variant differential requests, tenant-isolation invariants, falsification audits with clean-twin negative controls) and anonymized fixture names (`app-a`, `template-eval-case`, `sql-diff-case`; never CVE IDs or real OSS names), passing `scripts/check-worker-brief.mjs` ([`writing-worker-briefs.md`](../room-manager/rules/writing-worker-briefs.md)). Zero raw probe strings, secrets or raw debug dumps.
 
 ### 4. Zero-Bounce Execution DAG (Trunk-First, Thin-Cutover)
 
@@ -95,7 +80,7 @@ Before authoring the brief, run a quick **scoped read-only Bitter-Lesson check**
 Include **3–6 verbatim 5–15 line code snippets** copied directly from `main` with exact clickable `file://...#L...` line links showing the actual brittle code, wordlists, or cages being targeted:
 
 - **Verbatim only:** never paraphrase, invent pseudo-code, or approximate line ranges; verify exact lines at `HEAD`.
-- **Filter-hygiene compliant:** zero secrets, zero raw probe strings or debug dumps; preserve anonymized fixture labels for Claude/Astra briefs.
+- **Filter-hygiene compliant:** zero secrets, zero raw probe strings or debug dumps; preserve anonymized fixture labels in every seat's brief.
 - **End-to-end thread:** Brief (Step 1, all 3–6 snippets) → Blueprint artifact **"Smoking-Gun Code Evidence"** section (Step 4, all 3–6 snippets keyed to move IDs) (Step 5 chat shows no code by default; see [Step 5](#step-5--deliver-the-council-report)).
 
 ### 3. Seat-Level Bitter-Lesson Sniff Test (opening of every 6-section contract)
@@ -125,12 +110,12 @@ Write `<artifactDir>/scratch/council-brief-<slug>.md` (core framing + **3–6 ve
    1. Root structural diagnosis (`file:line` evidence tied to the verbatim smoking-gun snippets)
    2. Core paradigm shift & replacement architecture (with diagram)
    3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**); end every proposed move with the [Headline / Why / What the agent sees / Impact / Example](#step-5--deliver-the-council-report) plus `Data:` (one measured number with its source)
-   4. Aggressive All-At-Once Dependency DAG (Wave 0 = all disjoint streams; Wave 1+ = hard lease/import/cutover deps only; every stream declares `Landing: main | cutover`)
+   4. Aggressive All-At-Once Dependency DAG (Wave 0 = all disjoint streams; Wave 1+ = real compile/import dependencies only, per [`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md) item 2; every stream declares `Landing: main | cutover`)
    5. Falsifiable milestone gates & held-out evaluation criteria
    6. Seam-Edge Table + Legacy Dual Paths Deleted in Same Cutover (paste exact table header)
 6. **Filter-Hygiene & Brief-Anonymization:** per §3.
 
-Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`, `fable`, `astra`, `carbon`, `neon`): 2–3 line lens header ("answer independently over the full problem; you will not see other seats' drafts") + full-problem brief (neutral anonymized register for `opus`/`fable`/`astra`; Gemini register for `carbon`/`neon`). End Claude/Astra prompts with: _"print your complete Bitter-Lesson Sniff Test + 6-section markdown proposal as your final stdout answer"_ (never tell `--mode research` Claude/Astra seats to `Write` to `scratch/`).
+Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`, `fable`, `astra`, `carbon`, `neon`): 2–3 line lens header ("answer independently over the full problem; you will not see other seats' drafts") + full-problem brief (the shared defensive register and anonymized fixtures per §3 for all 5 seats). End Claude/Astra prompts with: _"print your complete Bitter-Lesson Sniff Test + 6-section markdown proposal as your final stdout answer"_ (never tell `--mode research` Claude/Astra seats to `Write` to `scratch/`).
 
 ### Step 2a — Claude + Mandatory Astra Batch Manifest (`scratch/council-<slug>.jobs.json`)
 
@@ -168,7 +153,7 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 
 - **`c<N>-astra` placement:** Codex runs on its `codexAttested` node (`local` by default, `CODEX_LOCAL_ONLY_REASON`), so `kovo-dispatch.mjs` splits it off while Opus + Fable stay on `--pool remote` (standalone: `--stream c<N>-astra --model astra --mode research --prompt-file … --out …`).
 - **Regular models first:** seats run regular `opus` / `fable`. Rerun only a seat that stops with `exit=42` as `opus-cyber` / `fable-cyber` (when `~/.config/kovo/anthropic-cyber.env` is provisioned); never request cyber tiers up front, because cyber capacity is small.
-- **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.3-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, retry once with strictly neutral architecture framing + anonymized fixtures per §3; if it stops again, proceed with remaining seats and note honestly in provenance. `--mode research` never merges.
+- **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.3-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, rerun that seat once as its cyber tier (above); if it stops again, proceed with the remaining seats and note it in provenance. `--mode research` never merges.
 
 ### Step 2b — Gemini Parallel Spawns (ALWAYS seated, regardless of quota)
 

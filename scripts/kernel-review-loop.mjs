@@ -55,6 +55,7 @@ import { gitTrailerLines, isConcreteReviewId, isRejectingFpCase } from './lib/ke
 import { AUTHOR_LAUNCH, proxyModelRefusal, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-review-launcher.mts'
 import { POOL_PREFLIGHT_GATE, runPoolPreflight } from './lib/kernel-review-pool-preflight.mts'
 import { recutCloserPreflightTip } from './lib/kernel-review-closer-preflight.mts'
+import { closureScanFailures, resetTeedLog } from './lib/kernel-review-closure-scan.mts'
 import { redblueReceiptLines } from './lib/r305-review-receipt.mts'
 import { formatFinding, gatedVerdictDoc, parseVerdict, renderFindings, sanitizeText, summarizeTestFailure } from './lib/kernel-review-verdict.mts'
 import { REPRO_TIMEOUT_MS, gateRepros } from './lib/kernel-review-repro-gate.mts'
@@ -656,21 +657,14 @@ export async function runRedBlueLoop(options, deps = {}) {
 
   /** The gate's own backlog scan is the closure authority: the review must be listed CLOSED at HEAD. */
   const postReviewClosureFailures = async () => {
+    const scanLog = join(logDir, `list-pending-r${reviewRounds}.log`)
+    resetTeedLog(scanLog)
     const res = await run(process.execPath, ['scripts/check-kernel-review.ts', '--list-pending', '--json'],
-      { cwd: worktree, env, logPath: join(logDir, `list-pending-r${reviewRounds}.log`), timeoutMs: opts.stepTimeoutMs })
+      { cwd: worktree, env, logPath: scanLog, timeoutMs: opts.stepTimeoutMs })
     const label = 'check-kernel-review.ts --list-pending --json'
     const code = checkStep(res, label, opts.stepTimeoutMs, PASS_FAIL_EXITS)
-    const start = res.output.search(/^\{$/m)
-    let scan = null
-    try { scan = start >= 0 ? JSON.parse(res.output.slice(start)) : null } catch { scan = null }
-    if (code !== 0 || !scan || !Array.isArray(scan.closed) || !Array.isArray(scan.open)) {
-      return [`${label} exited ${code} without a parseable scan (closure unverified)`]
-    }
-    if (scan.closed.some((e) => e?.reviewId === opts.reviewId)) return []
-    const open = scan.open.find((e) => e?.reviewId === opts.reviewId)
-    if (!open) return [`post-review ${opts.reviewId} is not pending in the scanned history (${String(scan.window)})`]
-    const why = (Array.isArray(open.closeFailures) ? open.closeFailures : []).slice(0, 2).join(' | ')
-    return [`post-review ${opts.reviewId} is still OPEN at HEAD${why ? `: ${why}` : ''}`]
+    // The whole teed scan, never the in-memory tail (OUTPUT_TAIL_BYTES): lib/kernel-review-closure-scan.mts.
+    return closureScanFailures({ logPath: scanLog, code, label, reviewId: opts.reviewId })
   }
 
   /**
