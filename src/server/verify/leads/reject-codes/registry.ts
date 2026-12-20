@@ -20,7 +20,6 @@ import { CAUSAL_PROOF_REJECT_CODES } from './causal-proof.ts'
 import { CAUSAL_VISIBILITY_REJECT_CODES } from './causal-visibility.ts'
 import { COMPUTE_EXPR_REJECT_CODES } from './compute-expr.ts'
 import { CONSERVATION_REJECT_CODES, CONSERVATION_RETRY_DISPOSITIONS } from './conservation.ts'
-import { EGRESS_EXFIL_REJECT_CODES } from './egress-exfil.ts'
 import { FILE_BOUNDARY_REJECT_CODES } from './file-boundary.ts'
 import { HEADER_CONTRACT_REJECT_CODES } from './header-contract.ts'
 import { HOST_REJECT_CODES, HOST_RETRY_DISPOSITIONS } from './host.ts'
@@ -28,6 +27,7 @@ import { IDENTITY_BINDING_REJECT_CODES } from './identity-binding.ts'
 import { KERNEL_SUPPORT_REJECT_CODES } from './kernel-support.ts'
 import { MISSING_AUTHENTICATION_REJECT_CODES } from './missing-authentication.ts'
 import { OOB_REJECT_CODES } from './oob.ts'
+import { EGRESS_EXFIL_REJECT_CODES } from './outbound-canary.ts'
 import { PROTOCOL_STATE_REJECT_CODES } from './protocol-state.ts'
 import { QUERY_DIFFERENTIAL_REJECT_CODES } from './query-differential.ts'
 import { RBAC_REJECT_CODES } from './rbac.ts'
@@ -85,7 +85,6 @@ export const ORACLE_REJECT_CODE_REGISTRIES: readonly OracleRejectCodes[] = Objec
   CAUSAL_VISIBILITY_REJECT_CODES,
   COMPUTE_EXPR_REJECT_CODES,
   CONSERVATION_REJECT_CODES,
-  EGRESS_EXFIL_REJECT_CODES,
   FILE_BOUNDARY_REJECT_CODES,
   HEADER_CONTRACT_REJECT_CODES,
   HOST_REJECT_CODES,
@@ -93,6 +92,7 @@ export const ORACLE_REJECT_CODE_REGISTRIES: readonly OracleRejectCodes[] = Objec
   KERNEL_SUPPORT_REJECT_CODES,
   MISSING_AUTHENTICATION_REJECT_CODES,
   OOB_REJECT_CODES,
+  EGRESS_EXFIL_REJECT_CODES,
   PROTOCOL_STATE_REJECT_CODES,
   QUERY_DIFFERENTIAL_REJECT_CODES,
   RBAC_REJECT_CODES,

@@ -2,7 +2,7 @@ import type { OracleRejectCodes } from './types.ts'
 
 /** `egress_exfil` oracle reject codes (`kernel/oracles/egress-exfil.ts`). */
 export const EGRESS_EXFIL_REJECT_CODES: OracleRejectCodes = {
-  registry: 'egress-exfil',
+  registry: 'outbound-canary',
   kernel: {
     egress_exfil_malformed_input: 'integrity',
     egress_exfil_out_of_order: 'integrity',

@@ -19,7 +19,7 @@ import {
   type RoundState,
 } from '../prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
-import { assembleEgressExfilInput } from '../support/egress-exfil-assembly.ts'
+import { assembleEgressExfilInput } from '../support/outbound-canary-assembly.ts'
 import { egressArmToken } from '../support/oob-custody-assembly.ts'
 
 /**
