@@ -120,7 +120,6 @@ describe('front-loaded why: / fix: in kovo-run --prove stdout', () => {
     assert.equal(head.status, 0, head.stderr)
     assert.deepEqual(head.stdout.split('\n').slice(0, 3), lines.slice(0, 3))
   })
-
 })
 
 describe("kovo.diff's control arm binds the privileged control", () => {
@@ -194,5 +193,4 @@ describe('typed topology / slot pivot facts', () => {
     })
     assert.deepEqual(probeOnly?.missing, ['probe'])
   })
-
 })

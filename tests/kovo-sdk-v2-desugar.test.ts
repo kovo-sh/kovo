@@ -52,10 +52,7 @@ async function typeErrorDoc(script: string) {
 
 describe('kovo-run --prove type_error (SDK v2 hop 1c)', () => {
   it('a V8 syntax error renders the headline, aligned frame and next at its written column', async () => {
-    const script = [
-      "const id = '7'",
-      "const r = await bob.fetch(`/notes/${id}`))",
-    ].join('\n')
+    const script = ["const id = '7'", 'const r = await bob.fetch(`/notes/${id}`))'].join('\n')
     const { out, doc, text } = await typeErrorDoc(script)
     // V8 carets the stray `)` at the column of the script as written.
     const col = script.split('\n')[1]!.lastIndexOf(')') + 1

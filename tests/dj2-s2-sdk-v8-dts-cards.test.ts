@@ -115,7 +115,6 @@ describe('2. DOMParser / FormData types under tsc --strict with the standard DOM
     const script = `const owner = kovo.users.owner\nif (!owner) throw new Error('x')\n${body}`
     assert.deepEqual(strictDomDiagnostics(script), [])
   })
-
 })
 
 const declared = (value: string) => ({ source: 'declared_routing', value }) as const

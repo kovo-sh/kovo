@@ -218,8 +218,7 @@ export interface ProofRegistryContract {
   readonly lines: readonly string[]
 }
 
-const listOf = (label: string, xs: readonly string[]): string =>
-  `${label} [${xs.join(', ')}]`
+const listOf = (label: string, xs: readonly string[]): string => `${label} [${xs.join(', ')}]`
 
 /**
  * The `ORACLE_SPEC_REGISTRY` mode contracts of an (oracle, mode) call, verbatim: no script scan, no round, no request,
@@ -245,7 +244,10 @@ export function proofRegistryContractOf(input: ProofScriptInput): ProofRegistryC
       m =>
         `mode ${m.mode} (${m.dialectId}): ${listOf('roles', m.requiredRoles)} ` +
         `${listOf('host', m.hostRoles)}; ${listOf('mints', m.requiredMints)}; ` +
-        `${listOf('params', m.requiredParams.map(p => p.name))}`,
+        `${listOf(
+          'params',
+          m.requiredParams.map(p => p.name),
+        )}`,
     ),
   }
 }

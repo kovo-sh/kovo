@@ -189,7 +189,11 @@ describe('first-miss zero-turn recipe card', () => {
     assert.match(doc.contract[1]!, /^mode read \(tenancy_read\)/)
     const gaps = renderProveRun(req, out('dry_run_contract_gaps'), new KovoRunRecipeCards())
     assert.equal(gaps.exitCode, 2, 'no registry contract is a preflight refusal: 0 requests sent')
-    assert.equal(gaps.recipe, undefined, 'a dry run carries the contract itself, never a recipe card')
+    assert.equal(
+      gaps.recipe,
+      undefined,
+      'a dry run carries the contract itself, never a recipe card',
+    )
   })
 })
 
@@ -382,7 +386,10 @@ describe('read-only /kovo-sdk mount', () => {
       assert.ok(docs.includes('oracles/cross_tenant_read.md'))
       assert.ok(docs.includes('examples/index.md'))
       // The retired `/kovo-sdk/errors/*` rejection cards are never mounted (rejections project raw typed facts).
-      assert.equal(docs.some(d => d.startsWith('errors/')), false)
+      assert.equal(
+        docs.some(d => d.startsWith('errors/')),
+        false,
+      )
       for (const doc of docs)
         assert.equal(readFileSync(join(sdkDir, doc), 'utf8'), KOVO_SDK_DOCS[doc]!(), doc)
       assert.equal(readFileSync(join(sdkDir, 'kovo.d.ts'), 'utf8'), renderKovoSdkDts())

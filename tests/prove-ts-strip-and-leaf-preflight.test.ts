@@ -20,7 +20,6 @@ import { normalizeConfigureInput } from '../src/server/verify/coding-prove/prove
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 
-
 describe('TypeScript annotations are erased at the sandbox compile seam', () => {
   it('an annotated statement body runs and returns its value', async () => {
     const source = [

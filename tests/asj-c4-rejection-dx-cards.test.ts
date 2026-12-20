@@ -60,7 +60,6 @@ describe('ASJ-C4 rejection witness and guidance lines: tag-free SDK v2', () => {
       'Cited arms: control POST /api/a; probe POST /api/b. ',
     )
   })
-
 })
 
 /** `kovo.http(..)` calls and every call passing an object literal with a `role` key, outside `kovo.browser.visit`. */

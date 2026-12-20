@@ -48,7 +48,6 @@ function countingHost(runId: string) {
 }
 
 describe('pre-flight call-shape and compile catches', () => {
-
   it('syntax errors report line:column and the offending source', () => {
     const out = lint(`const a = 1\nconst b = kovo.http('alice', '/x'\n`)
     assert.equal(out?.diagnostic.code, 'script_error')

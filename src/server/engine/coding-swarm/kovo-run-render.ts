@@ -527,7 +527,12 @@ export function renderProveRun(
       reasonCode: out.reasonCode,
       contract: out.hint?.split('\n'),
     }
-    return { text: proveDocument(view), confirmed: false, diagnostics: false, exitCode: ready ? 0 : 2 }
+    return {
+      text: proveDocument(view),
+      confirmed: false,
+      diagnostics: false,
+      exitCode: ready ? 0 : 2,
+    }
   }
   const recipe = cards.firstMiss(req.oracle, req.mode, out)
   // Threshold-free identical-rejection counter: a `type_error` refusal counts like every other rejection.
@@ -554,11 +559,7 @@ function receiptModeOf(out: ProofScriptOutcome): string | null {
   return typeof mode === 'string' ? mode : null
 }
 
-function textViewOf(
-  req: KovoRunProveRequest,
-  out: ProofScriptOutcome,
-  recipe: string | null,
-) {
+function textViewOf(req: KovoRunProveRequest, out: ProofScriptOutcome, recipe: string | null) {
   const oracle = out.oracle || req.oracle
   return {
     disposition: proveDispositionOf({ oracle, ...(req.op ? { opId: req.op } : {}) }, out),

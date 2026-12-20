@@ -122,7 +122,11 @@ describe('victim_object_binding_missing: one typed witness, projected verbatim',
     const why = lines.find(l => l.startsWith('why: fact object_binding_gap '))
     assert.ok(why, r.text)
     assert.ok(why.includes('anchorRootIds=["id:string(36):self"]'), why)
-    assert.equal(lines.some(l => l.startsWith('docs: ')), false, r.text)
+    assert.equal(
+      lines.some(l => l.startsWith('docs: ')),
+      false,
+      r.text,
+    )
     assert.equal(r.text.includes('/kovo-sdk/errors/'), false, r.text)
   })
 })

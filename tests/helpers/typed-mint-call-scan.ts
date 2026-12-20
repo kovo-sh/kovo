@@ -38,7 +38,9 @@ function typedMintKindOf(
   const mapped = TYPED_MINT_METHOD_KINDS[method as TypedMintMethod]
   if (mapped !== 'canary') return mapped
   const k = canaryKind.kind === 'absent' ? 'mutation' : canaryKind.value
-  return Object.hasOwn(CANARY_KIND_MINTS, k) ? CANARY_KIND_MINTS[k as keyof typeof CANARY_KIND_MINTS] : null
+  return Object.hasOwn(CANARY_KIND_MINTS, k)
+    ? CANARY_KIND_MINTS[k as keyof typeof CANARY_KIND_MINTS]
+    : null
 }
 
 /**

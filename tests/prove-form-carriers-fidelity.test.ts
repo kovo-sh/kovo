@@ -23,9 +23,7 @@ import {
 } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
-import {
-  buildProveSandboxGlobals,
-} from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 import {
   ProveRoundClock,

@@ -15,9 +15,7 @@ import {
   type CodingProveHostOptions,
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/index.ts'
-import {
-  buildProveSandboxGlobals,
-} from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'

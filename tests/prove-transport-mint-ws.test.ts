@@ -195,5 +195,4 @@ describe('kovo.mint.* typed methods (one keyed mint path)', () => {
       assert.deepEqual(got, want, src)
     }
   })
-
 })
