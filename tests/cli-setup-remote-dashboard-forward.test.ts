@@ -103,8 +103,15 @@ test('a local agent session gets no link: the first scan leads and kovo login --
   const report = readyReport({ env: {} }, { dashboardUrl: 'http://127.0.0.1:8000' }, 'agent')
   assert.equal(report.data.signInUrl, null)
   assert.equal(report.data.forwardCommand, null)
-  assert.ok(report.message.startsWith('Kovo is ready. Next, set up the test accounts and run the first scan'))
-  assert.match(report.message, /No browser opened: the dashboard \(http:\/\/127\.0\.0\.1:8000\) is optional/)
+  assert.ok(
+    report.message.startsWith(
+      'Kovo is ready. Next, set up the test accounts and run the first scan',
+    ),
+  )
+  assert.match(
+    report.message,
+    /No browser opened: the dashboard \(http:\/\/127\.0\.0\.1:8000\) is optional/,
+  )
   assert.deepEqual(
     report.fixes.map(f => f.command),
     ['kovo persona list --json'],

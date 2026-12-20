@@ -17,7 +17,12 @@ const windows = (await import('../packages/cli/src/runtime/windows.mjs' as strin
 }
 const jobs = (await import('../packages/cli/src/setup-jobs.mjs' as string)) as {
   runJobTask: (...args: unknown[]) => Promise<void>
-  stepJobStatus: (home: string, state: unknown, step: string, now: number) => { kind: string; message: string } | null
+  stepJobStatus: (
+    home: string,
+    state: unknown,
+    step: string,
+    now: number,
+  ) => { kind: string; message: string } | null
 }
 const ROOT = resolve(import.meta.dirname, '..')
 

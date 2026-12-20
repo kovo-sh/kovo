@@ -21,10 +21,22 @@ const REJECTED = 'OpenRouter rejected that key; sign in again or paste a differe
 const LISTENER_URL = 'https://openrouter.ai/auth?callback_url=http%3A%2F%2F127.0.0.1%3A3999'
 
 /** prepareOpenRouter fakes: OpenRouter refuses the typed key, or takes it (and the typed key is what was read). */
-const refused = async () => ({ kind: 'needs_human', stage: 'key_check', reason: REJECTED, action: 'Retry.', url: null })
+const refused = async () => ({
+  kind: 'needs_human',
+  stage: 'key_check',
+  reason: REJECTED,
+  action: 'Retry.',
+  url: null,
+})
 const accepted = async (_ctx: unknown, options: { readStdin: () => Promise<string> }) => {
   assert.equal(await options.readStdin(), KEY)
-  return { kind: 'prepared', key: KEY, source: 'stdin', credit: { kind: 'ok', balanceUsd: 2 }, answer: () => {} }
+  return {
+    kind: 'prepared',
+    key: KEY,
+    source: 'stdin',
+    credit: { kind: 'ok', balanceUsd: 2 },
+    answer: () => {},
+  }
 }
 
 type Parked = ReturnType<typeof parkedWindows>
@@ -42,9 +54,20 @@ async function agentParked(t: Parameters<typeof parkedWindows>[0]) {
   const h = parkedWindows(t)
   h.setup.browserSignIn = async () => {
     mkdirSync(join(h.home, 'run'), { recursive: true })
-    const waiting = { kind: 'waiting', pid: process.pid, sink: 'stage', url: LISTENER_URL, expiresAt: Date.now() + 600_000 }
+    const waiting = {
+      kind: 'waiting',
+      pid: process.pid,
+      sink: 'stage',
+      url: LISTENER_URL,
+      expiresAt: Date.now() + 600_000,
+    }
     writeFileSync(join(h.home, 'run', 'openrouter-signin.json'), JSON.stringify(waiting))
-    return { kind: 'needs_human', reason: `Sign in to OpenRouter at ${LISTENER_URL}.`, action: 'Sign in.', url: LISTENER_URL }
+    return {
+      kind: 'needs_human',
+      reason: `Sign in to OpenRouter at ${LISTENER_URL}.`,
+      action: 'Sign in.',
+      url: LISTENER_URL,
+    }
   }
   const parked = await h.cli(['setup', '--json'])
   assert.equal(parked.code, 3, JSON.stringify(parked.data))
@@ -53,7 +76,8 @@ async function agentParked(t: Parameters<typeof parkedWindows>[0]) {
   return h
 }
 
-const noQuestion = async (question: string) => assert.fail(`no question in the user's terminal: ${question}`)
+const noQuestion = async (question: string) =>
+  assert.fail(`no question in the user's terminal: ${question}`)
 
 test('agent-driven, restart pending: a refused typed key stops at once in plain words, no app menu or restart question', async t => {
   const h = await agentParked(t)
@@ -61,7 +85,10 @@ test('agent-driven, restart pending: a refused typed key stops at once in plain 
     setup: { promptKey: typedKey, prepareOpenRouter: refused, ask: noQuestion },
   })
   assert.equal(result.code, 3, result.stderr)
-  assert.match(result.stderr, /^OpenRouter did not accept that key\. Run this line again with a valid key: .*setup --key-prompt/m)
+  assert.match(
+    result.stderr,
+    /^OpenRouter did not accept that key\. Run this line again with a valid key: .*setup --key-prompt/m,
+  )
   assert.match(result.stderr, /Or go back to your coding agent and tell it the key did not work\./)
   assert.doesNotMatch(result.stderr, /undefined/)
   assert.doesNotMatch(result.stderr, /kovo setup --json|Restart Windows|Which app/)
@@ -80,10 +107,18 @@ test('agent-driven, restart pending: a refused typed key stops at once in plain 
 test('agent-driven, restart pending: an accepted typed key is kept and setup stops with the go-back line', async t => {
   const h = await agentParked(t)
   const result = await h.cli(['setup', '--key-prompt'], {
-    setup: { promptKey: typedKey, prepareOpenRouter: accepted, stageModel: stageFake(h), ask: noQuestion },
+    setup: {
+      promptKey: typedKey,
+      prepareOpenRouter: accepted,
+      stageModel: stageFake(h),
+      ask: noQuestion,
+    },
   })
   assert.equal(result.code, 0, result.stderr)
-  assert.match(result.stdout, /^OpenRouter key saved\. Go back to your coding agent and tell it you're done\./)
+  assert.match(
+    result.stdout,
+    /^OpenRouter key saved\. Go back to your coding agent and tell it you're done\./,
+  )
   assert.ok(existsSync(signin.pendingKeyFile(h.home)))
   assert.deepEqual(h.win, [])
   assert.ok(!result.stdout.includes(KEY) && !result.stderr.includes(KEY))
@@ -127,20 +162,27 @@ test('no agent, restart pending: a refused typed key asks to run the line again,
     setup: { promptKey: typedKey, prepareOpenRouter: refused, ask: noQuestion },
   })
   assert.equal(result.code, 3, result.stderr)
-  assert.match(result.stderr, /^OpenRouter did not accept that key\. Run this line again with a valid key: /m)
+  assert.match(
+    result.stderr,
+    /^OpenRouter did not accept that key\. Run this line again with a valid key: /m,
+  )
   assert.doesNotMatch(result.stderr, /coding agent|undefined/)
 })
 
 test('a refused piped key before the restart offers the waiting link or none, never "undefined"', async t => {
   const h = await agentParked(t)
-  const withListener = await h.cli(['setup', '--json', '--key-stdin'], { setup: { prepareOpenRouter: refused } })
+  const withListener = await h.cli(['setup', '--json', '--key-stdin'], {
+    setup: { prepareOpenRouter: refused },
+  })
   assert.equal(withListener.code, 3)
   assert.doesNotMatch(withListener.data.message, /undefined/)
   assert.ok(withListener.data.message.includes(`Or sign in to OpenRouter at ${LISTENER_URL}`))
   assert.equal(withListener.data.signInUrl, LISTENER_URL)
 
   const bare = parkedWindows(t)
-  const parked = await bare.cli(['setup', '--json', '--key-stdin'], { setup: { prepareOpenRouter: refused } })
+  const parked = await bare.cli(['setup', '--json', '--key-stdin'], {
+    setup: { prepareOpenRouter: refused },
+  })
   assert.equal(parked.code, 3)
   assert.doesNotMatch(parked.data.message, /undefined|Or sign in to OpenRouter at/)
   assert.equal(parked.data.signInUrl, null)
@@ -161,20 +203,37 @@ test('without a restart, a typed key OpenRouter refuses reads as plain words in 
   const h = harness(t)
   await h.cli(['setup', '--json'], {
     setup: {
-      browserSignIn: async () => ({ kind: 'needs_human', reason: 'Waiting.', action: 'Sign in.', url: LISTENER_URL }),
+      browserSignIn: async () => ({
+        kind: 'needs_human',
+        reason: 'Waiting.',
+        action: 'Sign in.',
+        url: LISTENER_URL,
+      }),
     },
   })
   const result = await h.cli(['setup', '--key-prompt'], {
     setup: {
       promptKey: typedKey,
-      connectOpenRouter: async () => ({ kind: 'needs_human', stage: 'key_check', reason: REJECTED, action: 'Retry.', url: null }),
+      connectOpenRouter: async () => ({
+        kind: 'needs_human',
+        stage: 'key_check',
+        reason: REJECTED,
+        action: 'Retry.',
+        url: null,
+      }),
       ask: noQuestion,
     },
   })
   assert.equal(result.code, 3, result.stderr)
-  assert.match(result.stderr, /^OpenRouter did not accept that key\. Run this line again with a valid key: ~\/\.kovo\/bin\/kovo setup --key-prompt/m)
+  assert.match(
+    result.stderr,
+    /^OpenRouter did not accept that key\. Run this line again with a valid key: ~\/\.kovo\/bin\/kovo setup --key-prompt/m,
+  )
   assert.match(result.stderr, /Or go back to your coding agent/)
-  assert.doesNotMatch(result.stderr, /kovo setup --json|--key-stdin|--skip-model-key|Or sign in to OpenRouter at/)
+  assert.doesNotMatch(
+    result.stderr,
+    /kovo setup --json|--key-stdin|--skip-model-key|Or sign in to OpenRouter at/,
+  )
 })
 
 test('after a Windows restart the resume window ends with a back-to-your-agent toast and opens no dashboard', async t => {
@@ -185,7 +244,9 @@ test('after a Windows restart the resume window ends with a back-to-your-agent t
   h.toasts.length = 0
   const done = await h.cli(['setup', '--resume'], { env: { KOVO_SETUP_WINDOW: '1' } })
   assert.equal(done.code, 0, done.stderr)
-  assert.deepEqual(h.toasts, [{ title: 'Kovo is ready', body: 'Go back to your coding agent to continue.', url: undefined }])
+  assert.deepEqual(h.toasts, [
+    { title: 'Kovo is ready', body: 'Go back to your coding agent to continue.', url: undefined },
+  ])
   assert.ok(h.win.includes('unregister_task'))
   assert.match(done.stdout, /Kovo is ready\. Go back to your coding agent/)
 })

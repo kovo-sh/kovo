@@ -12,7 +12,10 @@ test('setup ends in the chat: no browser opens, and the dashboard waits for kovo
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.data.delivered, undefined)
   assert.equal(result.data.dashboardUrl, 'http://127.0.0.1:8000')
-  assert.match(result.data.message, /^Kovo is ready\. Next, set up the test accounts and run the first scan/)
+  assert.match(
+    result.data.message,
+    /^Kovo is ready\. Next, set up the test accounts and run the first scan/,
+  )
   assert.match(result.data.message, /Only if the user asks for it, run `kovo login --json`/)
   assert.equal(result.envelope?.remediation[0]?.command, 'kovo persona list --json')
 })
@@ -21,7 +24,10 @@ test('a person at a terminal reads a plain ready line pointing at their agent an
   const { cli } = harness(t)
   const result = await cli(['setup', '--skip-model-key', '--app-current'])
   assert.equal(result.code, 0, result.stderr)
-  assert.match(result.stdout, /^Kovo is ready\. Go back to your coding agent: it sets up the test accounts/)
+  assert.match(
+    result.stdout,
+    /^Kovo is ready\. Go back to your coding agent: it sets up the test accounts/,
+  )
   assert.match(result.stdout, /To open the dashboard, run `kovo login`/)
   assert.doesNotMatch(result.stdout, /kovo persona list --json|kovo login --json/)
   assert.match(result.stderr, /\[kovo\] Finishing setup/)
