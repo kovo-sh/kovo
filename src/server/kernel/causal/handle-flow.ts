@@ -767,10 +767,11 @@ function hopVeto(
     // W1.9: the issuer's own request arguments issue handle-shaped values only (never a field name or, W1.11 Fix C, a
     // calendar date phrase). R4: a presented value ties issuer values AND keys whatever its lexical shape (a code an
     // issuer serves only as a JSON object key may have been handed over); a presented field name (`asKey`) matches
-    // issuer values alone, and (W1.11 Fix A′) a plain-word one only an opaque body's text.
+    // issuer values alone, again whatever its lexical shape: a digit-free single-case bearer code an issuer served as
+    // a structured value may be presented key-only (`?code` flag, JSON key), and no lexical test tells it from a word.
     const issues = (t: Presented): boolean =>
       t.asKey
-        ? occursHandle(t.token, isHandleShaped(t.token) ? hay.issuedValues : hay.issuedOpaque)
+        ? occursHandle(t.token, hay.issuedValues)
         : occursHandle(t.token, hay.issuedAll) ||
           (isHandleShaped(t.token) &&
             !isCalendarDatePhrase(t.token) &&

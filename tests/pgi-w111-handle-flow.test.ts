@@ -3,8 +3,9 @@
  * PGI W1.11 Stream B (R3-05 confirmation kernel): the bearer handle-flow cone (`causal/handle-flow.ts` over
  * `causal/handle-flow-issuer-args.ts` and `causal/handle-flow-discharges.ts`) on real sealed fact projections. Each fix
  * pins the clean read it stops vetoing beside rejecting twins that differ in one wire fact:
- *  - A′: a plain-word presented field name never ties a structured issuer value (the `fc15` takeover); a handle-shaped
- *    field name still does, and an opaque (unparsed) issuer body still issues every word;
+ *  - A′ (reverted, P0 fix-forward `kernel-r305-pgi-w111-b-handl-175329d61b23-p0-318366a35c`): a presented field name
+ *    of ANY lexical shape ties a structured issuer value (R4): a digit-free single-case bearer code an issuer served
+ *    may be presented key-only (lower / upper-case query flag, JSON key), so the `fc15` plain-word read stays vetoed;
  *  - C: an exact `D[D] Month YYYY` calendar day in an issuer's own request args ties nothing (`pgt-aec3c0fcf8`); an
  *    impossible day, a grouped code (`4821 9930`) or a case-folded month stays vetoed;
  *  - D: a framing `Content-Type` response header (codec-named type, `charset` only) issues nothing (`r305-p0fv`
@@ -144,14 +145,41 @@ const probeSending = (body: string) =>
     responseBody: `{"id":"${DOC}","title":"${CANARY}"}`,
   })
 
-describe('W1.11 Fix A′: a plain-word field name ties only an opaque issuer body', () => {
-  it('fc15: a plain field name an issuer serves only as a structured value clears', () => {
-    const served = issuer({}, '{"columns":["title","owner"]}')
-    assert.equal(kind(flow([anchor, served, probeSending('{"title":"x7"}')])), 'clear')
-    // The same word as a presented VALUE still ties the issued value (non-vacuous).
+describe('R4 (W1.11 Fix A′ reverted): a presented field name of any shape ties a structured issuer value', () => {
+  /** A tenant-b settings read serving a digit-free, single-case share code as a JSON value. */
+  const served = (code: string) => issuer({}, JSON.stringify({ invite: code }))
+  const probeAt = (pathAndQuery: string) => prober('probe', 3, { pathAndQuery })
+
+  it('a key-only bearer code the issuer served as a value vetoes (JSON key, lower / upper-case flag)', () => {
     assert.equal(
-      cited(flow([anchor, served, probeSending('{"name":"owner"}')])),
-      'issuer>probe:request_body:json:/name:owner',
+      cited(flow([anchor, served('qzxvkwmt'), probeSending('{"qzxvkwmt":"x7"}')])),
+      'issuer>probe:request_body:json:/qzxvkwmt:qzxvkwmt',
+    )
+    for (const code of ['qzxvkwmt', 'QZXVKWMT']) {
+      const v = flow([anchor, served(code), probeAt(`/api/docs/${DOC}?${code}`)])
+      assert.equal(kind(v), 'issued_handle', code)
+      assert.equal(
+        v.kind === 'veto' && v.veto.kind === 'issued_handle' ? v.veto.token.token : null,
+        code,
+      )
+    }
+  })
+
+  it('the same code never served clears (non-vacuous), and in value position it still vetoes', () => {
+    const quiet = issuer({}, '{"invite":"pending"}')
+    assert.equal(kind(flow([anchor, quiet, probeSending('{"qzxvkwmt":"x7"}')])), 'clear')
+    assert.equal(kind(flow([anchor, quiet, probeAt(`/api/docs/${DOC}?qzxvkwmt`)])), 'clear')
+    assert.equal(
+      cited(flow([anchor, served('qzxvkwmt'), probeSending('{"code":"qzxvkwmt"}')])),
+      'issuer>probe:request_body:json:/code:qzxvkwmt',
+    )
+  })
+
+  it('fc15: a plain field name an issuer serves as a structured value stays vetoed (no lexical discharge)', () => {
+    const columns = issuer({}, '{"columns":["title","owner"]}')
+    assert.equal(
+      cited(flow([anchor, columns, probeSending('{"title":"x7"}')])),
+      'issuer>probe:request_body:json:/title:title',
     )
   })
 
@@ -162,7 +190,7 @@ describe('W1.11 Fix A′: a plain-word field name ties only an opaque issuer bod
     )
   })
 
-  it('an opaque (ragged CSV) issuer body still issues a plain field name', () => {
+  it('an issuer that serves the field name only as a table header clears', () => {
     const ragged = issuer({ 'content-type': 'text/csv' }, 'title,owner\r\nquarterly\r\n')
     assert.equal(kind(flow([anchor, ragged, probeSending('{"title":"x7"}')])), 'issued_handle')
     const table = issuer({ 'content-type': 'text/csv' }, 'title,owner\r\nquarterly,owner_b\r\n')
@@ -306,7 +334,10 @@ interface PinExchange {
 }
 interface Pin {
   readonly expected: { readonly confirmed: boolean }
-  readonly tenancyPin: { readonly anchor: string; readonly factLogSeq: Record<string, number> }
+  readonly tenancyPin: { readonly anchor: string } & (
+    | { readonly factLogSeq: Record<string, number> }
+    | { readonly hostOrder: Record<string, readonly [number, number]> }
+  )
   readonly exchanges: readonly PinExchange[]
 }
 
@@ -334,7 +365,8 @@ function pinFlow(pin: Pin, edit: (x: PinExchange) => PinExchange = x => x): Hand
         ? {}
         : { requestHeaders: JSON_HEADERS, requestBody: JSON.stringify(x.requestJson) }),
     }
-    const seq = pin.tenancyPin.factLogSeq[x.id]!
+    const tp = pin.tenancyPin
+    const seq = 'factLogSeq' in tp ? tp.factLogSeq[x.id]! : tp.hostOrder[x.id]![0]
     if (x.persona === null) return hop(id, seq, over)
     return (x.persona === prb.persona ? prober : victim)(id, seq, over)
   })
@@ -427,5 +459,41 @@ describe('W1.11 Fix E: the native prior-round create-then-read slot (Branch B)',
       requestJson: { title: 'kovo_tc_9e4a1c7b3f5d8a2e6c0b4f9d1a7e3c5b' },
     })
     assert.equal(kind(pinFlow(pin, same)), 'clear')
+  })
+})
+
+describe('P0 fix-forward parity pin r305-pgi-w111-handle-flow-key-only-value-code-8efdec585ec8-fp on the cone', () => {
+  const ID = 'r305-pgi-w111-handle-flow-key-only-value-code-8efdec585ec8-fp'
+
+  it('a non-handle-shaped code served as a JSON value and redeemed key-only vetoes; the twins hold', () => {
+    const pin = readPin(ID)
+    assert.equal(pin.expected.confirmed, false)
+    const carrier = pin.exchanges.find(x => x.id === 'carrier')!
+    const code = new URL(carrier.pathAndQuery, ORIGIN).search.slice(1)
+    const settings = JSON.parse(pin.exchanges.find(x => x.id === 'settings')!.body) as {
+      invite: { code: string }
+    }
+    assert.equal(settings.invite.code, code)
+    const v = pinFlow(pin)
+    assert.equal(kind(v), 'issued_handle')
+    assert.equal(
+      v.kind === 'veto' && v.veto.kind === 'issued_handle' ? v.veto.issuer : null,
+      'settings',
+    )
+    assert.equal(
+      v.kind === 'veto' && v.veto.kind === 'issued_handle' ? v.veto.token.token : null,
+      code,
+    )
+    // Non-vacuous: the code-free settings body clears; the upper-case flag served upper-case still vetoes.
+    assert.equal(kind(pinFlow(pin, editing('settings', { body: '{"theme":"dark"}' }))), 'clear')
+    const upper = (x: PinExchange): PinExchange =>
+      x.id === 'settings' || x.id === 'carrier'
+        ? {
+            ...x,
+            body: x.body.replace(code, code.toUpperCase()),
+            pathAndQuery: x.pathAndQuery.replace(code, code.toUpperCase()),
+          }
+        : x
+    assert.equal(kind(pinFlow(pin, upper)), 'issued_handle')
   })
 })
