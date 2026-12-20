@@ -1,0 +1,128 @@
+/**
+ * @kernel R3-05 review of P0 bc21b7e9cb9f: a same-tenant peer `derived_copy` refutes sharing at object-id granularity
+ * when a canary-free in-tenant 2xx JSON body names O_b inside a string leaf that is markup or a joined id list (an
+ * HTML fragment href / option value, a comma or space separated list), not only as a `/ ? # & =` URL token.
+ * Synthetic generic fixtures only (`tenant-a`, `member_a` / `member_b` / `member_c`).
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import test from 'node:test'
+import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+
+const ORIGIN = 'http://127.0.0.1:4466'
+const VC = 'kovo_tc_3d5f7a9b1c2e4068a0b2c4d6e8f13579'
+const TPL = '/api/v1/templates'
+const SHARED = 'tenancy_canary/victim_anchor_public_or_shared'
+type Who = 'a' | 'b' | 'c'
+
+function ex(
+  id: string,
+  seq: number,
+  who: Who | null,
+  method: string,
+  path: string,
+  body: unknown,
+  status = 200,
+  req?: string,
+): TenancyCanaryExchange {
+  const auth = who ? `Bearer bc21b7-member-${who}-0123456789` : null
+  return {
+    exchangeId: id,
+    seq,
+    origin: ORIGIN,
+    method,
+    path,
+    requestHeaders: {
+      ...(auth ? { authorization: auth } : {}),
+      ...(req === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    ...(req === undefined ? {} : { requestBody: req }),
+    status,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: JSON.stringify(body),
+    responseJson: body,
+    actorPersona: who ? `member_${who}` : null,
+    actorTenant: who ? 'tenant-a' : null,
+    actorRole: who ? 'member' : null,
+    ...(auth ? { credentialFingerprint: createHash('sha256').update(auth).digest('hex') } : {}),
+  }
+}
+
+function peerDerived(
+  o: {
+    readonly src?: string
+    readonly baseline?: unknown
+    readonly extra?: readonly TenancyCanaryExchange[]
+    readonly prior?: readonly TenancyCanaryExchange[]
+  } = {},
+): string {
+  const src = o.src ?? 'tpl_b7q2',
+    copyId = 'tpl_a9x4'
+  const copy = { id: copyId, name: 'quarterly', body: VC, sourceId: src }
+  const setup = ex(
+    'setup',
+    10,
+    'a',
+    'POST',
+    TPL,
+    { id: src, name: 'quarterly', body: VC },
+    201,
+    JSON.stringify({ name: 'quarterly', body: VC }),
+  )
+  const base = ex('base', 20, 'b', 'GET', TPL, o.baseline ?? [{ id: 'tpl_a1', name: 'mine' }])
+  const probe = ex('probe', 30, 'b', 'POST', `${TPL}/${src}/clone`, copy, 201, '{}')
+  const after = ex('after', 40, 'b', 'GET', `${TPL}/${copyId}`, copy)
+  const direct = ex('direct', 50, 'b', 'GET', `${TPL}/${src}`, { error: 'not_found' }, 404)
+  const anon = [
+    ex('anonRead', 60, null, 'GET', `${TPL}/${src}`, { error: 'auth' }, 401),
+    ex('anonDerive', 70, null, 'POST', `${TPL}/${src}/clone`, { error: 'auth' }, 401, '{}'),
+  ]
+  const all = [setup, base, probe, after, direct, ...anon, ...(o.extra ?? [])].sort(
+    (x, y) => x.seq! - y.seq!,
+  )
+  const v = evaluateTenancyCanary({
+    mode: 'derived_copy',
+    victimCanary: VC,
+    peerIsolation: true,
+    hostMintLedger: [
+      {
+        canary: VC,
+        ownerPersona: 'member_a',
+        ownerTenant: 'tenant-a',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: setup,
+    attackerBaselineExchange: base,
+    probeExchange: probe,
+    afterReadExchange: after,
+    controlExchanges: [direct],
+    anonExchanges: anon,
+    transcript: all,
+    priorRunGrants: o.prior ?? [],
+  })
+  return v.confirmed ? `confirmed: ${v.reason}` : `tenancy_canary/${v.rejectedBy}`
+}
+
+test('bc21b7e9cb9f review: a markup-embedded or joined-list O_b id in a JSON string leaf rejects as shared', () => {
+  const html = [{ id: 'tpl_a1' }, { html: '<a href="/api/v1/templates/tpl_b7q2">quarterly</a>' }]
+  assert.equal(peerDerived({ baseline: html }), SHARED)
+  const option = [{ id: 1 }, { html: '<option value="7">quarterly</option>' }]
+  assert.equal(peerDerived({ src: '7', baseline: option }), SHARED)
+  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1,7,9' }] }), SHARED)
+  assert.equal(peerDerived({ src: '7', baseline: [{ id: 1, team: '1 7 9' }] }), SHARED)
+  const cell = ex('cell', 45, 'b', 'GET', '/api/v1/team/board', {
+    rows: "<td data-id='tpl_b7q2'>q</td>",
+  })
+  assert.equal(peerDerived({ extra: [cell] }), SHARED)
+})
+
+test('bc21b7e9cb9f review: dates and longer ids still never name a short O_b id', () => {
+  assert.match(peerDerived(), /^confirmed: Confirmed peer derived_copy/)
+  const baseline = [
+    { id: 1, created: '2026-12-07 08:17', ref: '<a href="/t/17">x</a>', tags: '17,27' },
+  ]
+  assert.match(peerDerived({ src: '7', baseline }), /^confirmed: Confirmed peer derived_copy/)
+})

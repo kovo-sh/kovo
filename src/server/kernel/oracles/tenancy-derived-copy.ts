@@ -82,11 +82,12 @@ const namesRecord = (node: unknown, id: string): boolean =>
 const recordNaming = (node: unknown, id: string): BodyNaming =>
   namesRecord(node, id) ? 'names' : 'absent'
 /**
- * R3-05 P0 bc21b7e9cb9f (veto polarity): a decoded body may name `id` as a scalar leaf, as a whole `/ ? # & =`-delimited
- * token of a string leaf (an href or link) or as an object key (an id-keyed map); a walk past the budget is `unknown`.
+ * R3-05 P0 bc21b7e9cb9f (veto polarity): a decoded body may name `id` as a scalar leaf, as a whole token of a string leaf
+ * (an href or link, a markup attribute or cell, a comma / space joined id list: `/ ? # & = " ' < > , ;` or whitespace
+ * delimited) or as an object key (an id-keyed map); a walk past the budget is `unknown`.
  */
 const mayNameIdToken = (root: unknown, id: string): BodyNaming => {
-  const tok = (t: string): boolean => t === id || t.split(/[/?#&=]/).includes(id)
+  const tok = (t: string): boolean => t === id || t.split(/[/?#&="'<>,;\s]/).includes(id)
   let hit = false
   const walk = walkJsonBounded(
     root,
