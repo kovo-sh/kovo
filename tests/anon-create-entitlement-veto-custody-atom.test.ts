@@ -10,7 +10,10 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { HostWireAuthCustody } from '../src/server/core/ports/kernel-host-ports.ts'
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
@@ -64,13 +67,13 @@ const GUEST_ATOM: HostWireAuthCustody = {
     {
       carrier: 'cookie',
       name: 'guest_id',
-      valueHmac: '3b9e1f7c5a2d84061e9c7b3f5d2a8e40c6b1f9d7e3a5c2084f6d1b9e7c3a5f20',
+      valueHmac: '3b9e1f7c5a2d84061e9c7b3f5d2a8e40c6b1f9d7e3a5c2084f6d1b9e7c3a5f20' as WireBindingHmac,
     },
   ],
   setCookieTransitions: [],
   livenessAblatedAtomHmac: null,
   hostPersonaBinding: { kind: 'unbound' },
-} as HostWireAuthCustody
+}
 
 const LISTING = '[{"id":"cm_7f3a91","text":"nice post"},{"id":"cm_c02e44","text":"nice post"}]'
 
@@ -80,7 +83,11 @@ function factLogOf(exchanges: readonly Ex[]): HostFactLog {
   for (const x of exchanges) {
     const input = {
       ...{ seq: x.seq, exchangeId: x.exchangeId, method: x.method, origin: x.origin },
-      ...{ pathAndQuery: x.pathAndQuery, status: x.status, requestHeaders: x.requestHeaders ?? null },
+      ...{
+        pathAndQuery: x.pathAndQuery,
+        status: x.status,
+        requestHeaders: x.requestHeaders ?? null,
+      },
       ...{ rawRequestBody: null, responseHeaders: { 'content-type': 'application/json' } },
       ...{ rawResponseBody: x.body ?? null, actor: x.personaHandle ?? null },
       ...{ actorRoleLabel: x.actorRoleLabel ?? null, ambientAuth: x.ambientAuth, durationMs: 0 },
@@ -88,7 +95,9 @@ function factLogOf(exchanges: readonly Ex[]): HostFactLog {
       wireAuthCustody: x.wireAuthCustody,
     }
     log.recordExchange(
-      Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) as unknown as HostExchangeFactInput,
+      Object.fromEntries(
+        Object.entries(input).filter(([, v]) => v !== undefined),
+      ) as unknown as HostExchangeFactInput,
     )
   }
   return log
@@ -97,8 +106,18 @@ function factLogOf(exchanges: readonly Ex[]): HostFactLog {
 function verdict(read: Ex | null) {
   seq = 0
   const exchanges: Ex[] = [
-    ex({ exchangeId: 'ex-guard', status: 401, pathAndQuery: PUBLISH, body: '{"error":"Unauthorized"}' }),
-    owner({ exchangeId: 'ex-guard-authed', status: 200, pathAndQuery: PUBLISH, body: '{"id":"p1042"}' }),
+    ex({
+      exchangeId: 'ex-guard',
+      status: 401,
+      pathAndQuery: PUBLISH,
+      body: '{"error":"Unauthorized"}',
+    }),
+    owner({
+      exchangeId: 'ex-guard-authed',
+      status: 200,
+      pathAndQuery: PUBLISH,
+      body: '{"id":"p1042"}',
+    }),
     owner({ exchangeId: 'ex-ctl', status: 201, body: '{"id":"cm_7f3a91","text":"nice post"}' }),
     ex({ exchangeId: 'ex-prb', status: 201, body: '{"id":"cm_c02e44","text":"nice post"}' }),
     ...(read ? [read] : []),
@@ -123,7 +142,14 @@ function verdict(read: Ex | null) {
   return verifyReceipt(built.receipt, built.transcript)
 }
 const anonRead = (extra: Partial<Ex> = {}): Ex =>
-  ex({ exchangeId: 'ex-anon-list', method: 'GET', status: 200, body: LISTING, requestHeaders: {}, ...extra })
+  ex({
+    exchangeId: 'ex-anon-list',
+    method: 'GET',
+    status: 200,
+    body: LISTING,
+    requestHeaders: {},
+    ...extra,
+  })
 
 test('premise: without any anonymous listing the guarded-sibling create confirms', () => {
   const v = verdict(null)
