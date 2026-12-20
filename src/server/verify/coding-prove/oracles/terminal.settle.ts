@@ -16,6 +16,7 @@ import {
 } from '../prove-temporal-revocation-settlement.ts'
 import { settleTerminalFallback } from '../prove-terminal-settlement.ts'
 import { armTemporalDiffSynthesis } from '../prove-temporal-diff-synthesis.ts'
+import { armTemporalEffect } from '../auto-armer/families/temporal-effect.ts'
 
 /** The terminal round settlement of `input` (a routed `terminal` arm or an unclaimed unrouted oracle). */
 export async function settleTerminalRound(
@@ -24,7 +25,9 @@ export async function settleTerminalRound(
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
   if (settlesTemporalSameSurface(input)) {
-    // A `kovo.diff`-anchored revocation round's host legs (Hook 2 anonymous control, ordered replay) go out first.
+    // The subject's missing post-revocation effect read goes out first (its ordered replay re-send with it), then a
+    // `kovo.diff`-anchored round's host legs (Hook 2 anonymous control, ordered replay after every effect read).
+    await armTemporalEffect(core, state, input)
     await armTemporalDiffSynthesis(core, state)
     return settleTemporalSameSurface(core, state, input)
   }

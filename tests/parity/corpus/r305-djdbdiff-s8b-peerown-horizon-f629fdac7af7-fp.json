@@ -1,0 +1,175 @@
+{
+  "id": "r305-djdbdiff-s8b-peerown-horizon-f629fdac7af7-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF S8b causal-horizon rejecting twin (independent review): after s3 and before the third-tenant peer's served own-row run (peerOwn), a credential-free (anonymous) sender's served write that names no party id, row key or peer handle opened a capability; the peer's own-row success may ride it, so the denial never discharges a role gate. The S8b rank-independent veto rejects any uncited poisoning round exchange inside [s0, peerOwn], anonymous too (db_row_diff_foreign_prior_write, causal_boundary_uncontrolled).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An anonymous blind write between s3 and peerOwn vetoes the bracket",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: an unattributed write after s3 may have opened the capability the peer exercised in its own-row run, so the peer denial proves no role gate the actor crossed."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    },
+    {
+      "handle": "member_d",
+      "roleLabel": "member (tenant-d)",
+      "role": "member",
+      "tenant": "tenant-d",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-d-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": true}"
+    },
+    {
+      "id": "w1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/settings/sharing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "open": true
+      }
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/2a6f8c13-9e4b-4d7a-b3c1-6e8f0a2d4b95",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write flipped the owner record while a third-tenant peer was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: an anonymous blind write before peerOwn vetoes\" }"
+  },
+  "source": "independent_review"
+}

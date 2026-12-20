@@ -119,7 +119,7 @@ import { p0IdOfBranch, p0Stream } from './post-merge-p0-superseded.mts'
 import { readP0Close } from './post-merge-p0-close-verdict.mts'
 import { defaultScopeProbe, spawnScopedReviewChild } from './post-merge-review-spawn.mts'
 import { claimedP0IdsOfMessage } from './merge-train-claimed-p0s.mts'
-import { groupP0s } from './post-merge-p0-group.mts'
+import { foldLeadPid, groupP0s } from './post-merge-p0-group.mts'
 import {
   type P0HolderSources,
   memoHolderSources,
@@ -699,17 +699,14 @@ export async function dispatchOpenP0s(
     const led = await solo(lead, members)
     out.push(led)
     const after = fold()
-    const leadPid = led.status === 'dispatched' ? led.pid : null
     for (const m of members) {
       const prior = after.groups.get(m.id)
-      const bound = groupBoundToLead(prior, after.owners)
-      // A member folds into the lead's stream only when a lead brief actually named it: this pass's dispatch, or
-      // the still-current dispatch a prior p0_grouped row is bound to. Otherwise (lead owned/progressed by a brief
-      // that never listed it, or the lead failed) it is dispatched on its own so the open P0 is never orphaned.
-      if (leadPid !== null) out.push(groupOne(m, lead.id, leadPid, prior, ctx))
-      else if (bound?.lead === lead.id && bound.leadPid !== null)
-        out.push(groupOne(m, lead.id, bound.leadPid, prior, ctx))
-      else out.push(await solo(m, []))
+      // A member folds into the lead's stream when a lead brief named it (this pass's dispatch, or the still-current
+      // dispatch a prior p0_grouped row is bound to) or when the lead's live fix undoes the same `Revert-of:` landing
+      // on the same file (post-merge-p0-group.mts `foldLeadPid`: no second concurrent fix branch on those lines).
+      // Otherwise (lead failed, or a disjoint target) it is dispatched on its own so the open P0 is never orphaned.
+      const pid = foldLeadPid(led, lead, m, groupBoundToLead(prior, after.owners))
+      out.push(pid === null ? await solo(m, []) : groupOne(m, lead.id, pid, prior, ctx))
     }
   }
   return out

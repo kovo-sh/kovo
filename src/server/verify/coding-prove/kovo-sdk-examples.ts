@@ -141,6 +141,27 @@ console.log('location', variant_arm.headers.get('location'))
 `,
   },
   {
+    file: 'a01-open-redirect-submit.ts',
+    owasp: 'A01',
+    title: 'open redirect that follows a form submit (post-login next=), as two plain script pages',
+    oracle: 'header_contract',
+    mode: 'open_redirect',
+    body: `// No kovo.bind: the canary-entry page is the variant, the later same-path benign page is the control.
+const canary = kovo.mint('redirectCanary')
+for (const next of [canary + '/landing', '/home']) {
+  const page = await kovo.users.anon.newPage()
+  await page.goto('/fixture-b/login?next=' + encodeURIComponent(next))
+  await page.getByLabel('Email').fill('qa@example.test')
+  // Never await page.waitForURL(canary): the host intercepts the off-grant navigation itself.
+  await Promise.all([
+    page.waitForResponse('**/fixture-b/login'),
+    page.getByRole('button', { name: 'Sign in' }).click(),
+  ])
+  await page.close()
+}
+`,
+  },
+  {
     file: 'a01-file-boundary-traversal.ts',
     owasp: 'A01',
     title: 'path traversal reading the host-planted sentinel outside the served root',

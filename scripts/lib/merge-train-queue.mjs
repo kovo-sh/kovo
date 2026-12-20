@@ -990,8 +990,9 @@ export async function drainRollingTrain(opts, deps) {
     let coalesce
     try {
       coalesce = await (
-        deps.coalesce ?? (() => coalesceSingleTicket({ file: deps.file, stopped: deps.stopped }))
-      )()
+        deps.coalesce ??
+        (y => coalesceSingleTicket({ file: deps.file, stopped: deps.stopped, ...y }))
+      )({ fastLaneWait: () => fastLaneWaitBeside(deps.redLock) }) // the wait yields to a fast lane too
       r = await deps.runCycle(opts)
     } finally {
       lock.release()
@@ -1036,7 +1037,7 @@ export async function runRollingTrain(opts, deps) {
   mkdirSync(dirname(file), { recursive: true })
   const stopped = () => stopping
   const windowMs = opts.coalesceMs ?? coalesceWindowMs()
-  const coalesce = () => coalesceSingleTicket({ file, windowMs, stopped })
+  const coalesce = y => coalesceSingleTicket({ file, windowMs, stopped, ...y })
   const sweepOrphans = async () => {
     const { sweepOrphanRepairs } = await import('./merge-train-orphan-sweep.mts') // claim lib imports us
     try {

@@ -36,7 +36,8 @@ import { wireHeaderValues, type WitnessedWireExchange } from '../../kernel/wire-
 import type { ProveBrowserPort } from './prove-browser.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { rendersAsBrowserDocument } from './prove-explore-redirect-canary.ts'
-import { pairScriptPageArms } from './prove-live-nav-arms.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { pairScriptPageArms, type ScriptArmGap } from './prove-live-nav-arms.ts'
 import { roundWireAuthCustodyOf } from './support/seal-round-exchange.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -232,29 +233,32 @@ export interface ScriptPageRedirectSettlement extends OpenRedirectNavSettlement 
   readonly exchangeIds: readonly [string, string]
 }
 
-/** Script pages that judged nothing: `hint` names the pairing gap (`''` = no entered page carries the canary). */
-export interface ScriptPageRedirectUnpaired {
-  readonly kind: 'unpaired'
-  readonly hint: string
-}
+/**
+ * Script-page `open_redirect` outcome: `judged` (the kernel's verdict), `unpaired` (no entered script page carries the
+ * round's canary: the round has no script-page arms), or `gap` (script-page arms the host could not pair, by code).
+ */
+export type ScriptPageRedirectOutcome =
+  | ScriptPageRedirectSettlement
+  | { readonly kind: 'unpaired' }
+  | { readonly kind: 'gap'; readonly code: ScriptArmGap; readonly detail: string }
 
 /**
- * `open_redirect` over the round's script pages: `unpaired` when no entered script page carries the round's canary or
- * its pairing has a gap (the caller keeps its missing-arms rejection, with the gap as hint); else the kernel's verdict
- * over the sealed entries, the whole round transcript (`seal` = the round's exchange seal) and the minted
- * `live_submit_nav` witness.
+ * `open_redirect` over the round's script pages: `unpaired` when no entered script page carries the round's canary,
+ * `gap` when its pairing has a gap (the caller rejects with the gap's own code); else the kernel's verdict over the
+ * sealed entries, the whole round transcript (`seal` = the round's exchange seal) and the minted `live_submit_nav`
+ * witness.
  */
 export function settleOpenRedirectScriptPages(
   core: ProveHostCore,
   state: RoundState,
   canaryOrigin: string,
   seal: (e: RoundState['exchanges'][number]) => WitnessedWireExchange,
-): ScriptPageRedirectSettlement | ScriptPageRedirectUnpaired {
+): ScriptPageRedirectOutcome {
   const paired = pairScriptPageArms(state, canaryOrigin, id => roundWireAuthCustodyOf(core, id))
-  if (paired.kind === 'none') return { kind: 'unpaired', hint: '' }
+  if (paired.kind === 'none') return { kind: 'unpaired' }
   if (paired.kind === 'gap') {
     core.onCounter?.(`coding_prove.live_submit_nav.${paired.code}`)
-    return { kind: 'unpaired', hint: ` [script pages: ${paired.code} (${paired.detail})]` }
+    return { kind: 'gap', code: paired.code, detail: paired.detail }
   }
   const { variant, control, witness } = paired
   // The two entries' round-ledger commits are the sealed arms themselves (one record per id); every other exchange stays.
@@ -280,4 +284,42 @@ export function settleOpenRedirectScriptPages(
     variantPath: variant.path,
     exchangeIds: [control.hostWitness.signedExchangeId, variant.hostWitness.signedExchangeId],
   }
+}
+
+/**
+ * A rejected HTTP-arm `open_redirect` round whose typed wire facts say the redirect may only follow a form submit, so the
+ * worker can resend it as plain script pages (`/kovo-sdk/examples/a01-open-redirect-submit.ts`). A hint only, never
+ * a verdict input:
+ *   - `render_no_input_navigation`: the live render of a sealed 2xx HTML variant never navigated (no input ran);
+ *   - `answer_echoes_canary`: a non-3xx, non-document answer to an unsafe-method variant echoes the canary host.
+ */
+export type SubmitNavCue = 'render_no_input_navigation' | 'answer_echoes_canary'
+
+export interface SubmitNavCueInput {
+  /** The kernel's rejection code of the round (`null` when it confirmed). */
+  readonly rejectedBy: string | null
+  readonly variant: Pick<
+    RecordedProveExchange,
+    'method' | 'status' | 'responseHeaders' | 'responseBody'
+  >
+  readonly canaryOrigin: string
+}
+
+export function submitNavCueOf(input: SubmitNavCueInput): SubmitNavCue | null {
+  const { rejectedBy, variant } = input
+  if (rejectedBy === null) return null
+  const document = rendersAsBrowserDocument(variant)
+  if (rejectedBy === 'redirect_browser_variant_no_navigation' && document)
+    return 'render_no_input_navigation'
+  const host = URL.parse(input.canaryOrigin)?.host
+  const redirected = variant.status >= 300 && variant.status <= 399
+  if (
+    host &&
+    !redirected &&
+    !document &&
+    !isReplaySafeReadMethod(variant.method) &&
+    variant.responseBody.toLowerCase().includes(host.toLowerCase())
+  )
+    return 'answer_echoes_canary'
+  return null
 }

@@ -3,7 +3,8 @@
  * auto-armer settles through.
  *
  * A sub-round is a fresh transcript seeded with exactly the exchanges the armer names (its own arm ledger: no script
- * canaries, adopt bindings or probe tags), sharing the parent round's host seq counter so host order stays total.
+ * canaries, adopt bindings, probe tags or browser navigation slots), sharing the parent round's host seq counter so
+ * host order stays total.
  * Every hop the sub-round sends joins the parent transcript afterwards (success, rejection or throw alike), so the
  * parent's later settlements and diagnostics see every wire fact the host produced; nothing is dropped.
  */
@@ -18,6 +19,8 @@ function cloneSubRound(state: RoundState, seed: readonly RecordedProveExchange[]
     exchanges: [...seed],
     canaries: [],
     bindings: newProveRoundBindings(state.bindings.cliArgs),
+    // Its own navigation slots: a parent's manual `probe` / `control` never shadows a navigation the armer judges.
+    browserAttestations: [],
   }
   Object.defineProperty(sub, 'seq', {
     get: () => state.seq,

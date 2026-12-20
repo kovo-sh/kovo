@@ -102,6 +102,8 @@ export {
   coalesceWindowMs,
   countFeederLeases,
 } from './merge-train-coalesce.mts'
+/** What drainRollingTrain hands its coalesce step: the fast-lane wait beside its red lock. */
+export type CoalesceYield = Pick<CoalesceOpts, 'fastLaneWait'>
 /** coalesceSingleTicket (merge-train-coalesce.mts) over this queue file's claimable tickets and target batch. */
 export declare function coalesceSingleTicket(
   opts: { readonly file?: string } & Omit<CoalesceOpts, 'claimable' | 'targetBatchSize' | 'log'>,
@@ -130,7 +132,8 @@ export declare function drainRollingTrain<O>(
     readonly lockPath: string
     readonly redLock: string
     readonly stopped: () => boolean
-    readonly coalesce: () => Promise<unknown>
+    /** Called with the fast-lane reader the coalesce wait must poll (merge-train-coalesce.mts `fast_lane_wait`). */
+    readonly coalesce: (y: CoalesceYield) => Promise<unknown>
     readonly runCycle: (opts: O) => Promise<ConsumeCycleResult>
     /** Orphan-repair sweep before each cycle (`cycle_start`) and right after a cycle settled a ticket failed. */
     readonly sweepOrphans: (point: 'cycle_start' | 'after_failure') => Promise<void>

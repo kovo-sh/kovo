@@ -6,7 +6,8 @@
  *   - Skips (no LLM call, no workspace): `--no-llm` (`no_llm`, uncounted so the floor-only run stays identical),
  *     `--focus-report`, black-box (no repo), a runtime without workspaces, or a run already stopped.
  *   - Wall: `resolveRepoMapWallMs` (a registered proportional share of the run's remaining wall) is the only bound: no
- *     turn limit, one soft `[host notice]` near the wall (`repoMapWrapUpNotice`). The run's stop signal aborts it too.
+ *     turn limit, one soft `[host notice]` by 55% elapsed recon wall (`repoMapWrapUpNotice`: write a valid partial map
+ *     now, refine it if time remains). The run's stop signal aborts it too.
  *   - A sandbox fault (the workspace shell itself is unavailable) ends the recon at once: `failed: workspace_error`.
  *   - Settlement: on every reply without a tool call the host reads `/kovo-scratch/repo-map.json` and validates it
  *     (`validateRepoMapArtifact` against `/kovo-shared/repo-files.txt` + host line counts); a missing / malformed file

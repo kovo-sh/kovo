@@ -21,8 +21,16 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { RuntimeHttpResponse } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import {
+  buildProveHostCore,
+  dispatchPersonaOf,
+} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { sendablePersonasOf } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -57,7 +65,13 @@ const GRANT = [
   grantPersona('prove_p1', 'tenant-a', 'prove_lane', 'member'),
   grantPersona('prove_p2', 'tenant-b', 'prove_lane', 'owner'),
 ]
-const BY_ID = new Map(GRANT.map(p => [p.id, p]))
+/** PULSE4: two dedicated `recon_only` seats (tenant-e, tenant-f) beside a `shared_any` admin and the prove lane. */
+const RECON = [
+  grantPersona('recon_r1', 'tenant-e', 'recon_only', 'member'),
+  grantPersona('recon_r2', 'tenant-f', 'recon_only', 'member'),
+  ...GRANT.filter(p => p.id !== 'admin_d'),
+]
+const BY_ID = new Map([...GRANT, ...RECON].map(p => [p.id, p]))
 
 let server: Server
 let origin = ''
@@ -136,11 +150,15 @@ async function hop(
   }
 }
 
-/** The run grant through the production persona projection (`resolvePersonas(...).prove`: custody included). */
+/**
+ * The run grant through the production persona projection (`projectV9Principals` declared roles +
+ * `resolvePersonas(...).prove`: custody included).
+ */
 function provePersonasOf(grant: readonly ResolvedPersona[]) {
+  const personas = new Map(grant.map(p => [p.id, p]))
   const seam = {
-    swarmRuntime: { personas: new Map(grant.map(p => [p.id, p])) },
-    principals: [],
+    swarmRuntime: { personas },
+    principals: projectV9Principals(personas).principals,
   } as unknown as V9Option7ExecutionSeam
   return attestedPersonas(resolvePersonas(seam).prove)
 }
@@ -149,7 +167,7 @@ function provePersonasOf(grant: readonly ResolvedPersona[]) {
  * An interactive worker's explore round on a real prove host: it lists `kovo.personas`, reads the admin role as every
  * authenticated one, then tries the prober directly. Every hop the host dispatches is replayed on the loopback server.
  */
-async function interactiveExplore(grant: readonly ResolvedPersona[]) {
+async function interactiveExplore(grant: readonly ResolvedPersona[], direct = 'prove_p1') {
   const sent: TenancyCanaryExchange[] = []
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
@@ -177,7 +195,7 @@ async function interactiveExplore(grant: readonly ResolvedPersona[]) {
       const listed = kovo.personas.map(p => p.id)
       for (const p of kovo.personas.filter(p => p.authenticated)) await kovo.http(p.id, '${ROLE_PATH}')
       let direct = 'sent'
-      try { await kovo.http('prove_p1', '${ROLE_PATH}') } catch (e) { direct = e.reasonCode ?? e.message }
+      try { await kovo.http('${direct}', '${ROLE_PATH}') } catch (e) { direct = e.reasonCode ?? e.message }
       return { listed, direct }`,
   })
   assert.equal(out.ok, true, JSON.stringify(out.error))
@@ -244,5 +262,49 @@ describe('clean twin: the prober own explore read or a real in-lane grant still 
     const v = await settle([...sent, assign])
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+  })
+})
+
+describe('PULSE4: shared_any admins stay out of explore beside dedicated recon_only seats', () => {
+  it('explore lists and sends as the recon_only seats only; a shared_any admin send is refused', async () => {
+    const { listed, direct, sent } = await interactiveExplore(RECON, 'admin_c')
+    assert.deepEqual([...listed].sort(), ['anonymous', 'recon_r1', 'recon_r2'])
+    assert.equal(direct, 'persona_reserved_for_prove')
+    assert.deepEqual(
+      sent.map(e => e.actorPersona),
+      ['recon_r1', 'recon_r2'],
+    )
+    const v = await settle(sent)
+    assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
+  })
+
+  it('with no recon_only seat the shared_any admins stay sendable in explore', async () => {
+    const { listed, direct } = await interactiveExplore(GRANT, 'admin_c')
+    assert.ok(listed.includes('admin_c') && listed.includes('admin_d'))
+    assert.equal(direct, 'sent')
+  })
+
+  it('a --prove round still admits the shared_any admin beside the recon_only seats', () => {
+    const core = buildProveHostCore({
+      ...proveHostTestPorts(),
+      runId: `explore-recon-custody-prove-${factLogSeq}`,
+      targetOrigin: origin,
+      personas: provePersonasOf(RECON),
+      send: async () => ({ status: 200, headers: {}, body: '' }),
+    })
+    const { state: prove } = openRoundSandbox(
+      core,
+      1,
+      1,
+      { args: {} },
+      new Set(),
+      new Map(),
+      [],
+      PROOF_ROUND_IO,
+      null,
+    )
+    assert.equal(prove.explore, false)
+    assert.ok(sendablePersonasOf(core, prove).some(p => p.id === 'admin_c'))
+    assert.equal(dispatchPersonaOf(core, prove, 'admin_c'), 'admin_c')
   })
 })

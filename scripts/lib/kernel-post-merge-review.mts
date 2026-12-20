@@ -275,7 +275,7 @@ export async function dispatchKernelPostReviews(
     // `records` is this pass's snapshot: an id dispatched earlier in the pass (one id on several commits) is in flight.
     const claimed = new Set<string>()
     for (const { reviewId: id, commit, supersession } of scan.open) {
-      // A covered superseding review reviews this id's kernel files in ONE tip-diff review; it closes with it.
+      // A superseding review whose window contains this id's commits reviews them in ONE tip-diff review.
       if (supersession.kind === 'pending') {
         out.push({ kind: 'superseded', id, by: supersession.by })
         continue

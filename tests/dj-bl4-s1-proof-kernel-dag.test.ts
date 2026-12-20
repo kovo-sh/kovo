@@ -1,9 +1,9 @@
 // @kernel
 /**
- * DJ-BL4 S1: the proof kernel imports only pure leaves (F2 allowlist) and sits in no value-import cycle (F1-value).
+ * DJ-BL4 S1: the proof kernel imports only pure leaves (F2 allowlist) and sits in no import cycle (F1; S3: all edges).
  *
  *  1. `checkProofKernelDagFence` pairs: flat barrels, invariant / oracle / receipt modules and high-layer support hubs
- *     fail `PROOF_KERNEL_UPWARD_IMPORT`; a value SCC through a proof-kernel file fails `PROOF_KERNEL_VALUE_CYCLE`.
+ *     fail `PROOF_KERNEL_UPWARD_IMPORT`; any SCC through a proof-kernel file fails `PROOF_KERNEL_CYCLE`.
  *  2. The real `scripts/check-layer-boundaries.ts` fails a fixture tree breaking both rules and passes its clean twin.
  *  3. Live kernel parity over the extracted leaves: control legitimacy (`isPreCreationNonexistenceControl`,
  *     `bindOperationPair`) and the boolean status contrast (`normalizedReadTarget`) keep their verdicts.
@@ -122,32 +122,36 @@ describe('checkProofKernelDagFence: F2 strict import allowlist', () => {
   })
 })
 
-describe('checkProofKernelDagFence: F1 value acyclicity', () => {
+describe('checkProofKernelDagFence: F1 acyclicity over every edge', () => {
   const leaf = 'src/server/kernel/support/leaf.ts'
-  test('a value-import SCC through a proof-kernel file fails PROOF_KERNEL_VALUE_CYCLE', () => {
+  test('a value-import SCC through a proof-kernel file fails PROOF_KERNEL_CYCLE', () => {
     const violations = checkProofKernelDagFence({
       edges: [edge(`${PK}/b.ts`, leaf), edge(leaf, `${PK}/b.ts`)],
     })
     assert.deepEqual(violations, [
       {
-        code: 'PROOF_KERNEL_VALUE_CYCLE',
+        code: 'PROOF_KERNEL_CYCLE',
         file: `${PK}/b.ts`,
         members: [leaf, `${PK}/b.ts`],
-        detail: `value-import cycle through proof-kernel {${leaf}, ${PK}/b.ts}`,
+        detail: `import cycle (value or type-only) through proof-kernel {${leaf}, ${PK}/b.ts}`,
       },
     ])
   })
 
-  test('a type-only back edge or a value cycle outside the proof kernel never fails F1', () => {
+  test('S3: a type-only back edge into the proof kernel closes a cycle and fails PROOF_KERNEL_CYCLE', () => {
+    assert.deepEqual(
+      checkProofKernelDagFence({
+        edges: [edge(`${PK}/b.ts`, leaf), edge(leaf, `${PK}/b.ts`, 'typeOnly')],
+      }).map(v => [v.code, v.file]),
+      [['PROOF_KERNEL_CYCLE', `${PK}/b.ts`]],
+    )
+  })
+
+  test('a cycle outside the proof kernel never fails F1', () => {
     const other = 'src/server/kernel/support/other.ts'
     assert.deepEqual(
       checkProofKernelDagFence({
-        edges: [
-          edge(`${PK}/b.ts`, leaf),
-          edge(leaf, `${PK}/b.ts`, 'typeOnly'),
-          edge(leaf, other),
-          edge(other, leaf),
-        ],
+        edges: [edge(`${PK}/b.ts`, leaf), edge(leaf, other), edge(other, leaf, 'typeOnly')],
       }),
       [],
     )
@@ -236,7 +240,7 @@ describe('real scripts/check-layer-boundaries.ts enforces the proof-kernel DAG f
         .map(v => [v.file, v.detail.split(':', 1)[0]]),
       [
         ['src/server/proof-kernel/a.ts', 'PROOF_KERNEL_UPWARD_IMPORT'],
-        ['src/server/proof-kernel/b.ts', 'PROOF_KERNEL_VALUE_CYCLE'],
+        ['src/server/proof-kernel/b.ts', 'PROOF_KERNEL_CYCLE'],
       ],
     )
   })

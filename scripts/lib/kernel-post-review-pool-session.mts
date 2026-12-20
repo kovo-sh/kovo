@@ -10,12 +10,15 @@
  *
  * Wire: the host ships one gzip tarball (the node-side driver kernel-post-review-node-session.mts + its runner
  * modules + the host-built prompt) inside the remote command; the node runs the same dispatch-worker argv in its
- * remote worktree at the loop's HEAD and frames back `{ code, timedOut, ended, stdout, dispatchLog, verdict }`. The
- * host writes those files where the local run would have (the loop's log dir), and fast-forwards its worktree to the
+ * remote worktree at the loop's HEAD and sends back the session's files (stdout, dispatch log, verdict) as bounded
+ * nonce-framed part lines, then one small frame `{ code, timedOut, ended, files: { <file>: { bytes, parts, sha256 } } }`
+ * (kernel-post-review-node-session.mts). The host rebuilds each file, checks it against the frame, writes it
+ * where the local run would have (the loop's log dir), and fast-forwards its worktree to the
  * commit remote-exec pulled back (`resultSha`, e.g. the reviewer's corpus-pin commit), so the loop's approval gates,
  * the verdict, the ledger rows, the branch and the enqueue are unchanged.
  *
- * Fail closed: no pool node, a transport fault, a missing / malformed frame, a driver fault or a failed fast-forward
+ * Fail closed: no pool node, a transport fault, a missing / malformed frame, a session file whose parts do not
+ * rebuild the frame's byte count and sha256 (cut or garbled in transit), a driver fault or a failed fast-forward
  * returns the infra exit (75, no verdict: the loop stops `inconclusive`) and is recorded in `faults`; the caller
  * ledgers it as `review_error { errorClass: transport_failed }` (re-dispatched on the next landing). So is a placed
  * session that timed out after the pool wait left it less than its full `--dispatch-timeout-ms`: the shortened clock,
@@ -26,7 +29,14 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } 
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { SESSION_FRAME } from './kernel-post-review-node-session.mts'
+import {
+  SESSION_FILES,
+  SESSION_FRAME,
+  SESSION_PART,
+  type SessionFileDigest,
+  type SessionFileName,
+  sha256Hex,
+} from './kernel-post-review-node-session.mts'
 import { CYBER_ENV_MISSING_REASON, PROXY_MODEL_MISMATCH_REASON } from './dispatch-cyber-env.mts'
 import type { SessionLaunch } from './kernel-review-launcher.mts'
 import { REVIEWER_SAFETY_STOP_EXIT, parseOpusQuotaOutage } from './kernel-review-route.mts'
@@ -84,42 +94,106 @@ interface RedblueDispatchSpec {
 }
 type RedblueDispatch = (spec: RedblueDispatchSpec) => Promise<RunProcessResult>
 
+/** The node's result frame: the run's typed end; the session's files arrive beside it as part lines. */
 interface SessionFrame {
   readonly code: number
   readonly timedOut: boolean
   readonly ended: RunEnded
+}
+/** The session's files, rebuilt on the host; `stdout` is always sent, the others only when the node had them. */
+interface SessionFiles {
   readonly stdout: string
   readonly dispatchLog: string | null
   readonly verdict: string | null
 }
+/** Why a node's output carries no usable session: every kind is an infra fault (retried), never a verdict. */
+type SessionFault = 'no_frame' | 'unparsable_frame' | 'malformed_frame' | 'incomplete_file'
+type SessionRead =
+  | { readonly kind: 'session'; readonly frame: SessionFrame; readonly files: SessionFiles }
+  | { readonly kind: 'fault'; readonly fault: SessionFault; readonly detail: string }
 
-function parseFrame(output: string, nonce: string): SessionFrame | string {
-  const prefix = `${SESSION_FRAME} ${nonce} `
-  const line = output
-    .split('\n')
-    .filter(l => l.startsWith(prefix))
-    .at(-1)
-  if (line === undefined) return 'no session frame in the node output'
+const sessionFault = (fault: SessionFault, detail: string): SessionRead => ({
+  kind: 'fault',
+  fault,
+  detail,
+})
+
+function isDigest(x: unknown): x is SessionFileDigest {
+  if (typeof x !== 'object' || x === null) return false
+  const { bytes, parts, sha256 } = x as Record<string, unknown>
+  const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+  return count(bytes) && count(parts) && typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256)
+}
+
+/** One file's part lines, in index order, checked whole against its frame digest; a gap or mismatch is a fault. */
+function rebuildFile(
+  parts: ReadonlyMap<string, string>,
+  name: SessionFileName,
+  digest: SessionFileDigest,
+): string | { fault: string } {
+  const chunks: Buffer[] = []
+  for (let i = 0; i < digest.parts; i += 1) {
+    const b64 = parts.get(`${name} ${i}`)
+    if (b64 === undefined) return { fault: `${name} part ${i}/${digest.parts} missing` }
+    chunks.push(Buffer.from(b64, 'base64'))
+  }
+  const data = Buffer.concat(chunks)
+  if (data.length !== digest.bytes || sha256Hex(data) !== digest.sha256)
+    return { fault: `${name} rebuilt ${data.length}/${digest.bytes} bytes, sha256 mismatch` }
+  return data.toString('utf8')
+}
+
+/** The node's session: the LAST nonce frame, and every file it names rebuilt from its part lines. */
+function readSession(output: string, nonce: string): SessionRead {
+  const framePrefix = `${SESSION_FRAME} ${nonce} `
+  const partPrefix = `${SESSION_PART} ${nonce} `
+  const parts = new Map<string, string>() // `<file> <index>` -> base64
+  let line: string | undefined
+  for (const l of output.split('\n')) {
+    if (l.startsWith(framePrefix)) line = l
+    else if (l.startsWith(partPrefix)) {
+      const [name, index, b64] = l.slice(partPrefix.length).split(' ')
+      if (name !== undefined && index !== undefined && b64 !== undefined)
+        parts.set(`${name} ${index}`, b64.trim())
+    }
+  }
+  if (line === undefined) return sessionFault('no_frame', 'no session frame in the node output')
   let doc: unknown
   try {
-    doc = JSON.parse(Buffer.from(line.slice(prefix.length).trim(), 'base64').toString('utf8'))
+    doc = JSON.parse(Buffer.from(line.slice(framePrefix.length).trim(), 'base64').toString('utf8'))
   } catch (err) {
-    return `unparsable session frame (${(err as Error).message})`
+    return sessionFault('unparsable_frame', `unparsable session frame (${(err as Error).message})`)
   }
   const d = (typeof doc === 'object' && doc !== null ? doc : {}) as Record<string, unknown>
-  const strOrNull = (x: unknown): x is string | null => x === null || typeof x === 'string'
-  const { code, timedOut, ended, stdout, dispatchLog, verdict } = d
+  const { code, timedOut, ended, files } = d
+  const f = (typeof files === 'object' && files !== null ? files : {}) as Record<string, unknown>
   if (
     typeof code !== 'number' ||
     !Number.isInteger(code) ||
     typeof timedOut !== 'boolean' ||
     !isEnded(ended) ||
-    typeof stdout !== 'string' ||
-    !strOrNull(dispatchLog) ||
-    !strOrNull(verdict)
+    !isDigest(f.stdout) ||
+    SESSION_FILES.some(n => f[n] !== null && !isDigest(f[n]))
   )
-    return 'malformed session frame'
-  return { code, timedOut, ended, stdout, dispatchLog, verdict }
+    return sessionFault('malformed_frame', 'malformed session frame')
+  const text: Record<SessionFileName, string | null> = {
+    stdout: '',
+    dispatchLog: null,
+    verdict: null,
+  }
+  for (const name of SESSION_FILES) {
+    const digest = f[name]
+    if (!isDigest(digest)) continue // null: the node had no such file
+    const got = rebuildFile(parts, name, digest)
+    if (typeof got !== 'string') return sessionFault('incomplete_file', `session file ${got.fault}`)
+    text[name] = got
+  }
+  const { stdout, dispatchLog, verdict } = text
+  return {
+    kind: 'session',
+    frame: { code, timedOut, ended },
+    files: { stdout: stdout ?? '', dispatchLog, verdict },
+  }
 }
 
 /** The remote-exec summary (the last stdout line): the branch / sha of the commits it pulled back, if any. */
@@ -224,8 +298,8 @@ function shippedTarball(promptFile: string): string | { fault: string } {
  * file is missing (dispatch-worker's own `cyber-env-missing` refusal) or pins a model other than the reviewer model
  * the session command carried (`proxy-model-mismatch`): never a verdict, never a review on another model.
  */
-function sessionOutage(route: SessionLaunch['route'], frame: SessionFrame): string | null {
-  const text = `${frame.stdout}\n${frame.dispatchLog ?? ''}`
+function sessionOutage(route: SessionLaunch['route'], files: SessionFiles): string | null {
+  const text = `${files.stdout}\n${files.dispatchLog ?? ''}`
   const typed = parseOpusQuotaOutage(text)
   if (typed !== null || route === 'opus') return typed
   const refusal = [CYBER_ENV_MISSING_REASON, PROXY_MODEL_MISMATCH_REASON].find(r =>
@@ -274,11 +348,13 @@ function poolRedblueDispatch(o: {
     if (run.kind === 'defer') return fault(`not placed (${run.reason})`)
     if (run.kind === 'error') return fault(run.detail)
     if (run.rc !== 0) return fault(`node session driver exited ${run.rc} on ${run.node}`)
-    const frame = parseFrame(run.output, run.nonce)
-    if (typeof frame === 'string') return fault(`${frame} from ${run.node}`)
-    appendFileSync(spec.stdoutLog, frame.stdout)
-    if (frame.dispatchLog !== null) writeFileSync(spec.dispatchLog, frame.dispatchLog)
-    const outage = frame.code === 0 ? null : sessionOutage(spec.route, frame)
+    const session = readSession(run.output, run.nonce)
+    if (session.kind === 'fault')
+      return fault(`session_${session.fault}: ${session.detail} from ${run.node}`)
+    const { frame, files } = session
+    appendFileSync(spec.stdoutLog, files.stdout)
+    if (files.dispatchLog !== null) writeFileSync(spec.dispatchLog, files.dispatchLog)
+    const outage = frame.code === 0 ? null : sessionOutage(spec.route, files)
     if (outage !== null) {
       o.opusOutages.push(outage)
       o.say(
@@ -296,8 +372,8 @@ function poolRedblueDispatch(o: {
         `session timed out on ${run.node} after ${grantedMs}ms of its ${spec.timeoutMs}ms --dispatch-timeout-ms (pool wait)`,
       )
     const hostVerdict = spec.extraEnv.KOVO_REDBLUE_VERDICT_FILE
-    if (hostVerdict !== undefined && frame.verdict !== null)
-      writeFileSync(hostVerdict, frame.verdict)
+    if (hostVerdict !== undefined && files.verdict !== null)
+      writeFileSync(hostVerdict, files.verdict)
     const back = pulledBack(run.output)
     if (back !== null) {
       const ff = git(spec.worktree, ['merge', '--ff-only', '--quiet', back.sha])
@@ -312,7 +388,7 @@ function poolRedblueDispatch(o: {
     o.say(
       `[kernel-post-review] R305_POOL_REVIEW_SESSION role=${role} reviewer=${spec.route} node=${run.node} code=${frame.code} ended=${frame.ended}`,
     )
-    const output = frame.stdout.slice(-OUTPUT_TAIL_BYTES)
+    const output = files.stdout.slice(-OUTPUT_TAIL_BYTES)
     return { code: frame.code, output, timedOut: frame.timedOut, ended: frame.ended }
   }
 }

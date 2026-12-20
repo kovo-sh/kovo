@@ -522,8 +522,16 @@ describe('PGT5-K6 canary-less write settlement (settleCanarylessCausalWrite)', (
     assert.equal(settled.kind, 'not_applicable')
   })
 
-  test('a minted victim canary that never bound keeps the legacy canary diagnostics', async () => {
+  test('PULSE4: an owner victim canary beside the HTTP victim setup still settles canary-less', async () => {
     const { settled, captured } = await settleRound({}, {}, [{ kind: 'victimCanary' }])
+    assert.ok(settled.kind === 'settled')
+    assert.equal(settled.result.confirmed, true, JSON.stringify(settled.result))
+    assert.equal(captured.length, 1)
+  })
+
+  test('a minted mutation canary that never bound keeps the legacy canary diagnostics', async () => {
+    const mints = [{ kind: 'victimCanary' }, { kind: 'mutationCanary' }]
+    const { settled, captured } = await settleRound({}, {}, mints)
     assert.equal(settled.kind, 'not_applicable')
     assert.equal(captured.length, 0)
   })

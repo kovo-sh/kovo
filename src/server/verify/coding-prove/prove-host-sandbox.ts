@@ -80,7 +80,12 @@ import {
   type RoundSessionLifecycle,
   sessionEndingAutoReauth,
   sessionEndingPersonaSession,
+  temporalPersonaRoleOf,
 } from './prove-session-lifecycle-custody.ts'
+import { temporalSharedSubjectPreWireRefusal } from './prove-temporal-subject-custody.ts'
+
+const SHARED_SUBJECT_USAGE =
+  "kovo.users.disposableUser as the revoked subject, then kovo.bind({ params: { revocationKind: '<kind>' } })"
 import { roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { runProveWebsocket } from './prove-ws-dispatch.ts'
@@ -249,11 +254,13 @@ function roundSessionPlan(
 /**
  * The round's view of `core` whose sends key each persona's transport session once, on its first hop (so all of one
  * persona's hops share a single credential binding): a session-ending round's persona mints its own upstream login
- * unless `sessionEndingPersonaSession` rides it on the plain round jar (a temporal revoker whose bound
- * `revocationKind`, `--args` + `kovo.bind` so far, never ends its own login). Every send path that circumvents this view
- * keeps `state.session` (the isolated key). The plain jar is released at round end. Every send after the round's
+ * unless `sessionEndingPersonaSession` rides it on the plain round jar (a temporal revoker, `temporalPersonaRoleOf`,
+ * whose bound `revocationKind`, `--args` + `kovo.bind` so far, never ends its own login; the subject always rides its
+ * own login). `state.personaSessionOf` exposes the keyed session, so a host replay (`prepareExchange`) of a persona
+ * rides the session its script hops rode. The plain jar is released at round end. Every send after the round's
  * session-end cause arm rides with broker auto re-auth disabled (`sessionEndingAutoReauth`), so the end reaches the
- * kernel as the target's real denial.
+ * kernel as the target's real denial. An account-scoped revocation of a shared subject is refused before the wire
+ * (`temporalSharedSubjectPreWireRefusal`).
  */
 function scopeSessionEndingLogins(
   core: ProveHostCore,
@@ -266,16 +273,24 @@ function scopeSessionEndingLogins(
   state.deferred.push(() => {
     if ([...personaSessions.values()].includes(plan.roundJar)) core.wire.endSession(plan.roundJar)
   })
+  const boundKind = () => effectiveProveArgs(state.bindings)['revocationKind']
   const sessionOf = (persona: string): string => {
     const known = personaSessions.get(persona)
     if (known !== undefined) return known
-    const bound = effectiveProveArgs(state.bindings)['revocationKind']
-    const rides = sessionEndingPersonaSession(plan.lifecycle, bound)
+    const role = temporalPersonaRoleOf(state.exchanges, persona)
+    const rides = sessionEndingPersonaSession(plan.lifecycle, boundKind(), role)
     const session = rides === 'round_jar' ? plan.roundJar : plan.session
     personaSessions.set(persona, session)
     return session
   }
+  state.personaSessionOf = persona => personaSessions.get(persona) ?? plan.session
   const send: ProveHostCore['sendFn'] = (persona, req, signal, custody) => {
+    const round = { exchanges: state.exchanges, boundKind: boundKind() }
+    const shared = temporalSharedSubjectPreWireRefusal(core, plan.lifecycle, round, {
+      persona,
+      method: req.method,
+    })
+    if (shared !== null) throw new ProveSandboxApiMisuseError(shared, SHARED_SUBJECT_USAGE)
     const reauth = sessionEndingAutoReauth(plan.lifecycle, state.exchanges)
     if (reauth.kind === 'disabled') core.onCounter?.(reauth.counter)
     const disable = reauth.kind === 'disabled' ? { disableAutoReauth: true } : {}

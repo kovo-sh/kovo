@@ -21,6 +21,7 @@ import {
 import {
   settleOpenRedirectLiveNav,
   settleOpenRedirectScriptPages,
+  submitNavCueOf,
   tapHeaderContract,
 } from '../prove-header-contract-settlement.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
@@ -84,8 +85,11 @@ export async function settleHeaderContract(
     // The latest exchange under the variant's tag: a resend after an edge turn-away (503 + Retry-After) is the arm, and
     // the kernel admits the earlier copies only as byte-identical turned-away retries.
     const redirectVariant = variant && state.exchanges.findLast(e => e.roleTag === variant.roleTag)
+    // Script pages first: a round whose root script pages navigated is judged on them alone, so the host never sends
+    // its planned HTTP twin into it (that traffic would sit outside the script-page arms).
+    const scripted = roundScriptPagesNavigated(state) > 0
     let control = firstRoleArm(state.exchanges, contracts, 'control')
-    if (redirectVariant && !control) {
+    if (!scripted && redirectVariant && !control) {
       // No scripted benign control: the planner's `'/'` twin of the variant (the kernel judges it like a scripted one).
       await armPlannedNegControls(core, state, {
         family: 'open_redirect',
@@ -94,7 +98,12 @@ export async function settleHeaderContract(
       })
       control = firstRoleArm(state.exchanges, contracts, 'control')
     }
-    if (!redirectVariant || !control || redirectVariant.exchangeId === control.exchangeId) {
+    if (
+      scripted ||
+      !redirectVariant ||
+      !control ||
+      redirectVariant.exchangeId === control.exchangeId
+    ) {
       // Plain Playwright script pages as the arms (Gap 2B Track 5A): judged with their `live_submit_nav` witness.
       const pages = settleOpenRedirectScriptPages(core, state, canary, e =>
         sealRoundExchange(core, state, e),
@@ -109,6 +118,18 @@ export async function settleHeaderContract(
           '',
         )
       }
+      if (pages.kind === 'gap')
+        return rejectedSettlement(pathTemplate, pages.code, pages.detail, 'header_contract')
+      // The kernel's round transcript holds only the round's `kovo.http` exchanges, never a script page's traffic: a
+      // page that rewrote the state the arms read (e.g. a stored landing preference) between them would go unseen.
+      if (scripted && redirectVariant)
+        return rejectedSettlement(
+          normalizePathTemplate(redirectVariant.path),
+          'redirect_http_arms_side_page',
+          `${roundScriptPagesNavigated(state)} root script page(s) navigated in this open_redirect round besides its ` +
+            'kovo.http arms; resend the arms in a fresh round without script pages.',
+          'header_contract',
+        )
       const slots = { variant: redirectVariant, control }
       return withRejectFacts(
         rejectedSettlement(
@@ -116,23 +137,12 @@ export async function settleHeaderContract(
           'missing_header_contract_arms',
           'open_redirect needs a kovo.bind({ variant: res }) carrying the redirect canary in a query or form parameter (the host ' +
             'sends its benign "/" twin as the control), or a canary-entry script page then a benign same-path ' +
-            `script page.${pages.hint}`,
+            'script page.',
           'header_contract',
         ),
         roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', slots),
       )
     }
-    // The kernel's round transcript holds only the round's `kovo.http` exchanges, never a script page's traffic: a page
-    // that rewrote the state the arms read (e.g. a stored landing preference) between them would go unseen.
-    const sidePages = roundScriptPagesNavigated(state)
-    if (sidePages > 0)
-      return rejectedSettlement(
-        normalizePathTemplate(redirectVariant.path),
-        'redirect_http_arms_side_page',
-        `${sidePages} root script page(s) navigated in this open_redirect round besides its kovo.http arms; resend the ` +
-          'arms in a fresh round without script pages.',
-        'header_contract',
-      )
     // A 2xx HTML variant with no proven carrier is re-judged with the live two-lease browser navigation witness.
     const arms = {
       mode: 'open_redirect' as const,
@@ -147,12 +157,18 @@ export async function settleHeaderContract(
     })
     tapHeaderContract(core, nav.input, nav.verdict)
     const ids = [control.exchangeId, redirectVariant.exchangeId]
+    const cue = submitNavCueOf({
+      rejectedBy: nav.verdict.rejectedBy,
+      variant: redirectVariant,
+      canaryOrigin: canary,
+    })
+    const diagnostics = [nav.witnessGap, cue === null ? '' : `submit_nav_cue: ${cue}`]
     return relayHeaderContract(
       nav.verdict,
       redirectVariant.path,
       'open_redirect',
       ids,
-      nav.witnessGap,
+      diagnostics.filter(Boolean).join('; '),
     )
   }
 
@@ -268,7 +284,7 @@ function relayHeaderContract(
   variantPath: string,
   vulnClass: 'open_redirect' | 'cors_credentialed_read',
   exchangeIds: readonly string[],
-  /** Host diagnostic of a missing browser witness (`''` when none), appended to the rejection hint. */
+  /** Host diagnostics (a missing browser witness, a submit-nav cue; `''` when none), appended to the rejection hint. */
   witnessGap: string,
 ): RoundExecutionResult {
   const pathTemplate = normalizePathTemplate(variantPath)

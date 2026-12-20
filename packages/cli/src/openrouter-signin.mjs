@@ -231,12 +231,12 @@ export async function browserSignIn(ctx, home, options) {
   if (isRemoteSession(ctx.env) && !options.forceBrowser) {
     stopSignInListener(home)
     // The hidden-prompt line leads (never a key pasted into chat); OPENROUTER_API_KEY stays the fallback.
-    const steps = remoteKeySteps(ctx.platform)
+    const steps = remoteKeySteps(ctx)
     return {
       kind: 'remote',
       reason: `This looks like a remote (SSH) session, so the browser sign-in cannot finish. ${steps}`,
       action: `${steps} To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.`,
-      command: keyPromptCommand(ctx.platform),
+      command: keyPromptCommand(ctx),
     }
   }
   const state = readSignInState(home)

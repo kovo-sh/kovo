@@ -5,10 +5,14 @@
  * it; the async dispatcher (`kernel-post-merge-review.mts`) then never starts a separate review of `<old-id>`.
  *
  * Fail closed on BOTH invariants (any doubt keeps `<old-id>` open and reviewable on its own):
- *   1. Coverage: EVERY kernel-manifest file the review window of `<old-id>` touched (its `landingRange` at HEAD:
- *      the diff its own post-merge reviewer reads) is touched by the superseding commit's review window. One
- *      omitted kernel file, an unresolvable window, a missing manifest, or a superseding commit that is a strict
- *      ancestor of the pending commit (or whose ancestry git cannot answer) rejects the claim.
+ *   1. Coverage: the superseding review reads ONLY its own window (`landingRange` at HEAD, `base..head`: the diff its
+ *      post-merge reviewer reads), so `<old-id>`'s changes are reviewed only when they are IN that diff. EVERY commit
+ *      of `<old-id>`'s own review window must lie inside the superseding window (commit-set containment: e.g. both
+ *      land in one merge), and EVERY kernel-manifest file the old window touched must be touched by it. Touching the
+ *      same file names is never enough: an old id landed by an earlier merge sits in the superseding window's base,
+ *      so its changed lines never show up as diff lines. One commit outside the window, one omitted kernel file, an
+ *      unresolvable window, a missing manifest, or a superseding commit that is a strict ancestor of the pending
+ *      commit (or whose ancestry git cannot answer) rejects the claim.
  *   2. Closure order: `<old-id>` closes ONLY once EVERY id the superseding commit registers is itself closed by a
  *      valid `Closes-post-review:` + `Reviewed-by:` closer (the review loop lands a closer only on approval, so a
  *      pending or rejected superseding review never closes `<old-id>`). Chains resolve to a fixpoint seeded by
@@ -111,6 +115,8 @@ export interface SupersedableEntry {
 }
 
 interface ReviewWindow {
+  /** Every commit in `base..head` (the commits whose changes the window's diff shows). */
+  readonly commits: ReadonlySet<string>
   readonly files: ReadonlySet<string>
   readonly kernelFiles: readonly string[]
 }
@@ -151,6 +157,9 @@ export function resolvePostReviewSupersessions<E extends SupersedableEntry>(o: {
       return `${at}: review window of ${entry.reviewId} unresolved (${before})`
     const after = windowOf(claim.commit)
     if (typeof after === 'string') return `${at}: superseding review window unresolved (${after})`
+    const outside = [...before.commits].filter(c => !after.commits.has(c))
+    if (outside.length)
+      return `${at}: superseding review window omits commit(s) ${outside.map(c => c.slice(0, 12)).join(', ')} of ${entry.reviewId} (already in its base: never shown as diff lines)`
     const omitted = before.kernelFiles.filter(f => !after.files.has(f))
     if (omitted.length)
       return `${at}: superseding review window omits kernel file(s) ${omitted.join(', ')} of ${entry.reviewId}`
@@ -194,7 +203,7 @@ export function resolvePostReviewSupersessions<E extends SupersedableEntry>(o: {
   return { open: open.map(pending), closed }
 }
 
-/** The files of `sha`'s landing review window at HEAD, and those that are kernel files at HEAD / either window end. */
+/** The commits and files of `sha`'s landing review window at HEAD, and those that are kernel files at HEAD / either window end. */
 function reviewWindow(
   rootDir: string,
   git: Git,
@@ -207,10 +216,15 @@ function reviewWindow(
   const diff = git(['diff', '--no-renames', '--name-only', range.base, range.head])
   if (!diff.ok) return `git diff ${range.base.slice(0, 12)}..${range.head.slice(0, 12)} failed`
   const files = new Set(diff.out.split('\n').filter(Boolean))
+  const revs = git(['rev-list', `${range.base}..${range.head}`])
+  if (!revs.ok) return `git rev-list ${range.base.slice(0, 12)}..${range.head.slice(0, 12)} failed`
+  const commits = new Set(revs.out.split('\n').filter(Boolean))
+  if (commits.size === 0)
+    return `empty review window ${range.base.slice(0, 12)}..${range.head.slice(0, 12)}`
   // Over-approximate the kernel set (HEAD ∪ both window ends): a wider old-id set only makes coverage stricter.
   const sets = [headKernel, ...[range.base, range.head].map(r => kernelManifestAt(rootDir, r))]
   const kernelFiles = [...files]
     .filter(f => sets.some(s => typeof s !== 'string' && s.has(f)))
     .sort()
-  return { files, kernelFiles }
+  return { commits, files, kernelFiles }
 }

@@ -22,7 +22,14 @@
  *                                justification line (a new seam symbol can otherwise land with zero non-test callers)
  *   DJ_FP_REDTEAM_MISSING        a lease row touching a `scripts/kernel-manifest.json` file without a
  *                                `Pre-Code FP Red-Team` / `Adversarial FP Red-Team` heading carrying >= 2 concrete
- *                                list/table items (clean-twin bypass / seal cases)
+ *                                list/table items (clean-twin bypass / seal cases). A brief with NO `Lease` heading
+ *                                falls back to the Deliverable Check `must_exist` paths (`path` / `file` / non-default
+ *                                `callerGlob`) and the `Caller Fan-Out Table` rows, so dropping the heading never
+ *                                silently skips the gate
+ *   DJ_KERNEL_INPUT_HOST_CALLER_MISSING
+ *                                a `must_exist` `export` / `member` rule on a `src/server/kernel/**` file whose paired
+ *                                `production_caller` / `member_caller` rules exist but none is rooted under a host dir
+ *                                (`HOST_CALLER_DIRS`), without a "`<name>`: kernel-internal-only — <why>" line
  *   DELIVERABLE_VACUOUS_ON_BASE  (`vacuousDeliverableFinding`) every `must_exist` AND `must_not_exist` rule already
  *                                holds on the base checkout: the manifest pins nothing the stream ships
  *
@@ -36,6 +43,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { matchesGlob } from 'node:path'
 import {
+  DEFAULT_PRODUCTION_CALLER_GLOB,
   designJamAuthority,
   parseDeliverableCheck,
   staticRulesHoldOn,
@@ -51,6 +59,7 @@ export const DESIGN_JAM_GATE_CODES = Object.freeze([
   'DJ_FLASH_DX_RECEIPT_MISSING',
   'DJ_PRODUCTION_CALLER_MISSING',
   'DJ_FP_REDTEAM_MISSING',
+  'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
   'DELIVERABLE_VACUOUS_ON_BASE',
   'LEASE_REGENERATED_BASELINE',
 ] as const)
@@ -292,7 +301,8 @@ export function designJamGateFindings(brief: string): DesignJamGateFinding[] {
       ),
     )
   out.push(...productionCallerFindings(lines, brief))
-  const kernelLease = leaseTokens(lines).find(touchesKernel)
+  out.push(...kernelHostCallerFindings(lines, brief))
+  const kernelLease = kernelScopeTokens(lines, brief).find(touchesKernel)
   if (kernelLease !== undefined && !fpRedTeamPresent(lines))
     out.push(
       finding(
@@ -309,8 +319,10 @@ export function designJamGateFindings(brief: string): DesignJamGateFinding[] {
 /** A `src/` export / member a Deliverable Check `must_exist` declares, with the caller rule that pairs it. */
 type DeclaredSymbol = {
   readonly label: string
+  readonly file: string
   readonly name: string
-  readonly paired: (m: DeliverableManifest) => boolean
+  /** `callerGlob` of every paired `production_caller` / `member_caller` rule. */
+  readonly callerGlobs: (m: DeliverableManifest) => string[]
 }
 
 function declaredSrcSymbols(m: DeliverableManifest): DeclaredSymbol[] {
@@ -319,10 +331,13 @@ function declaredSrcSymbols(m: DeliverableManifest): DeclaredSymbol[] {
       return [
         {
           label: `export ${r.name} in ${r.file}`,
+          file: r.file,
           name: r.name,
-          paired: o =>
-            o.must_exist.some(
-              c => c.kind === 'production_caller' && c.file === r.file && c.export === r.name,
+          callerGlobs: o =>
+            o.must_exist.flatMap(c =>
+              c.kind === 'production_caller' && c.file === r.file && c.export === r.name
+                ? [c.callerGlob]
+                : [],
             ),
         },
       ]
@@ -330,14 +345,16 @@ function declaredSrcSymbols(m: DeliverableManifest): DeclaredSymbol[] {
       return [
         {
           label: `member ${r.container}.${r.name} in ${r.file}`,
+          file: r.file,
           name: r.name,
-          paired: o =>
-            o.must_exist.some(
-              c =>
-                c.kind === 'member_caller' &&
-                c.file === r.file &&
-                c.container === r.container &&
-                c.name === r.name,
+          callerGlobs: o =>
+            o.must_exist.flatMap(c =>
+              c.kind === 'member_caller' &&
+              c.file === r.file &&
+              c.container === r.container &&
+              c.name === r.name
+                ? [c.callerGlob]
+                : [],
             ),
         },
       ]
@@ -345,15 +362,12 @@ function declaredSrcSymbols(m: DeliverableManifest): DeclaredSymbol[] {
   })
 }
 
-/** A prose line naming `name` (whole token) and carrying "non-runtime" followed by a written reason. */
-function nonRuntimeJustified(lines: readonly BriefLine[], name: string): boolean {
-  return lines.some(
-    l =>
-      !l.fenced &&
-      /\bnon-runtime\b\W+[A-Za-z]{3,}/i.test(l.text) &&
-      l.text.split(/[^\w$]+/).includes(name),
-  )
+/** A prose line naming `name` (whole token) and carrying `marker` followed by a written reason. */
+function markerJustified(lines: readonly BriefLine[], marker: RegExp, name: string): boolean {
+  return lines.some(l => !l.fenced && marker.test(l.text) && l.text.split(/[^\w$]+/).includes(name))
 }
+const NON_RUNTIME = /\bnon-runtime\b\W+[A-Za-z]{3,}/i
+const KERNEL_INTERNAL_ONLY = /\bkernel-internal-only\b\W+[A-Za-z]{3,}/i
 
 function productionCallerFindings(
   lines: readonly BriefLine[],
@@ -362,7 +376,10 @@ function productionCallerFindings(
   const parsed = parseDeliverableCheck(brief)
   if (parsed.kind !== 'present') return []
   return declaredSrcSymbols(parsed.manifest)
-    .filter(s => !s.paired(parsed.manifest) && !nonRuntimeJustified(lines, s.name))
+    .filter(
+      s =>
+        s.callerGlobs(parsed.manifest).length === 0 && !markerJustified(lines, NON_RUNTIME, s.name),
+    )
     .map(s =>
       finding(
         'DJ_PRODUCTION_CALLER_MISSING',
@@ -374,6 +391,50 @@ function productionCallerFindings(
     )
 }
 
+const KERNEL_DIR = 'src/server/kernel/'
+/** Host-side layers that feed the kernel its sealed inputs (a kernel-input symbol needs a caller rooted in one). */
+const HOST_CALLER_DIRS = Object.freeze([
+  'src/server/verify/',
+  'src/server/boundary/',
+  'src/server/runtime/',
+  'src/server/engine/',
+])
+
+/** A `callerGlob` whose literal root lies inside a host dir (`src/**\/*.ts` spans the kernel too: not host-rooted). */
+function hostRooted(glob: string): boolean {
+  const g = glob.replace(/^\.\//, '')
+  return HOST_CALLER_DIRS.some(d => g.startsWith(d))
+}
+
+/**
+ * `DJ_KERNEL_INPUT_HOST_CALLER_MISSING`: a new `src/server/kernel/**` export / member whose paired caller rules
+ * search only outside the host layers, so it can land read solely by the kernel itself. Unpaired symbols are owned by
+ * DJ_PRODUCTION_CALLER_MISSING; a "`<name>`: kernel-internal-only — <why>" line opts a symbol out.
+ */
+function kernelHostCallerFindings(
+  lines: readonly BriefLine[],
+  brief: string,
+): DesignJamGateFinding[] {
+  const parsed = parseDeliverableCheck(brief)
+  if (parsed.kind !== 'present') return []
+  return declaredSrcSymbols(parsed.manifest)
+    .filter(s => s.file.replace(/^\.\//, '').startsWith(KERNEL_DIR))
+    .flatMap(s => {
+      const globs = s.callerGlobs(parsed.manifest)
+      if (globs.length === 0 || globs.some(hostRooted)) return []
+      if (markerJustified(lines, KERNEL_INTERNAL_ONLY, s.name)) return []
+      return [
+        finding(
+          'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
+          parsed.line,
+          `${s.label}: caller rules [${globs.join(', ')}] reach no host dir (${HOST_CALLER_DIRS.join(', ')})`,
+          `a paired caller rule for ${s.name} with "callerGlob" rooted under a host dir ` +
+            `(e.g. "src/server/verify/**/*.ts"), or a line "\`${s.name}\`: kernel-internal-only — <why>"`,
+        ),
+      ]
+    })
+}
+
 const LIST_ITEM = /^\s*(?:[-*+]\s|\d+[.)]\s)/
 const LEASE_TOKEN = /[\w.@~$*/-]+/g
 
@@ -381,12 +442,43 @@ const LEASE_TOKEN = /[\w.@~$*/-]+/g
 function leaseTokens(lines: readonly BriefLine[]): string[] {
   return lines.flatMap((l, i) =>
     headingLevel(l) > 0 && /\blease\b/i.test(l.text)
-      ? sectionAfter(lines, i)
-          .filter(r => !r.fenced && LIST_OR_TABLE_ROW.test(r.text))
-          .flatMap(r => (r.text.match(LEASE_TOKEN) ?? []).filter(t => t.includes('/')))
-          .map(t => t.replace(/^\.\//, '').replace(/[.]+$/, ''))
+      ? rowPathTokens(
+          sectionAfter(lines, i).filter(r => !r.fenced && LIST_OR_TABLE_ROW.test(r.text)),
+        )
       : [],
   )
+}
+
+function rowPathTokens(rows: readonly BriefLine[]): string[] {
+  return rows
+    .flatMap(r => (r.text.match(LEASE_TOKEN) ?? []).filter(t => t.includes('/')))
+    .map(t => t.replace(/^\.\//, '').replace(/[.]+$/, ''))
+}
+
+/**
+ * Paths whose kernel overlap decides DJ_FP_REDTEAM_MISSING: the `Lease` rows, or (no `Lease` heading at all) the
+ * Deliverable Check `must_exist` paths plus the `Caller Fan-Out Table` rows. The parser-filled default `callerGlob`
+ * (`src/**\/*.ts`) names no stream path and is skipped.
+ */
+function kernelScopeTokens(lines: readonly BriefLine[], brief: string): string[] {
+  if (lines.some(l => headingLevel(l) > 0 && /\blease\b/i.test(l.text))) return leaseTokens(lines)
+  const parsed = parseDeliverableCheck(brief)
+  const manifestPaths =
+    parsed.kind === 'present'
+      ? parsed.manifest.must_exist.flatMap(r => {
+          if (r.kind === 'file') return [r.path]
+          if (r.kind === 'export' || r.kind === 'member') return [r.file]
+          return r.callerGlob === DEFAULT_PRODUCTION_CALLER_GLOB ? [r.file] : [r.file, r.callerGlob]
+        })
+      : []
+  const fanOut = lines.flatMap((l, i) =>
+    !l.fenced && /\bcaller\s+fan[\s-]?out\s+table\b/i.test(l.text)
+      ? rowPathTokens(
+          sectionAfter(lines, i).filter(r => !r.fenced && r.text.trim().startsWith('|')),
+        )
+      : [],
+  )
+  return [...manifestPaths, ...fanOut].map(t => t.replace(/^\.\//, ''))
 }
 
 let kernelFiles: readonly string[] | null = null

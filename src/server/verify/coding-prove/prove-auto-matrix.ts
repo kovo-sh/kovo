@@ -57,7 +57,7 @@ import {
 import type { MissingOwnerCanaryCode } from './prove-tenant-choreography.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
-import { parentCollectionOf } from './prove-causal-arm-broker.ts'
+import { parentCollectionOf } from './prove-request-targets.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import {

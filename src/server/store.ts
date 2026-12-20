@@ -35,6 +35,54 @@ import {
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
+import { openReadOnlySqlite } from './storage/sqlite-read-only.ts'
+
+/** Store open mode: `exclusive` holds the data dir's process lock; `read_only` takes no lock and writes nothing. */
+type StoreProcessLock = { readonly kind: 'exclusive'; readonly db: DatabaseSync } | { readonly kind: 'read_only' }
+
+function acquireProcessLock(directory: string): StoreProcessLock {
+  const db = new DatabaseSync(join(directory, 'process-lock.sqlite'))
+  try {
+    db.exec('BEGIN EXCLUSIVE')
+  } catch {
+    db.close()
+    throw new Error('Another Kovo server is using this data directory.')
+  }
+  return { kind: 'exclusive', db }
+}
+
+function releaseProcessLock(lock: StoreProcessLock): void {
+  if (lock.kind === 'read_only') return
+  try { lock.db.exec('ROLLBACK') } catch { /* the lock transaction may already be gone */ }
+  try { lock.db.close() } catch { /* teardown is best-effort */ }
+}
+
+/**
+ * Read-only open (`kovo inspect`): no mkdir, no process lock, no migrations / FTS DDL / settings writes / recovery.
+ * The handle is `immutable=1` when no `-wal` / `-shm` exists, so any write attempt fails with SQLITE_READONLY.
+ * A schema that drifts from `schema.ts` (e.g. a DB a newer or older kovo has not migrated) fails closed.
+ */
+function openStoreReadOnly(path: string, ftsMode: FtsMode): {
+  client: DatabaseSync; report: MigrationRunReport; ftsAvailable: boolean; ftsTableExists: boolean
+} {
+  const client = openReadOnlySqlite(path)
+  try {
+    assertSqliteJsonSupport(client)
+    verifyStoreSchema(client)
+    const version = Number((client.prepare('PRAGMA user_version').get() as { user_version?: unknown }).user_version ?? 0)
+    const ftsTableExists = client
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'broker_exchanges_fts'").get() !== undefined
+    return {
+      client,
+      report: { fromVersion: version, toVersion: version, applied: [] },
+      ftsAvailable: ftsTableExists && ftsMode !== 'off',
+      ftsTableExists,
+    }
+  } catch (error) {
+    client.close()
+    throw error
+  }
+}
 
 export {
   RunDeleteBusyError,
@@ -256,13 +304,16 @@ export class Store {
   readonly verificationLeads: VerificationLeadsRepository
   /** c111 Tier 2 Judged assessments (advisory; never findings, never a CI exit code). */
   readonly policyCorroborated: PolicyCorroboratedAssessmentsRepository
-  private readonly processLock: DatabaseSync
+  private readonly processLock: StoreProcessLock
+  /** `true` when opened with `readOnly: true` (`kovo inspect`): every write path fails with SQLITE_READONLY. */
+  readonly readOnly: boolean
   private readonly emitter = new EventEmitter()
   private ftsAvailable = false
   /** True whenever the FTS5 virtual table exists, even if the active mode is `off`. */
   private ftsTableExists = false
-  constructor(directory: string, options: StoreOptions & { autoRecover?: boolean } = {}) {
+  constructor(directory: string, options: StoreOptions & { autoRecover?: boolean; readOnly?: boolean } = {}) {
     this.directory = directory
+    this.readOnly = options.readOnly === true
     const requestedMode = options.ftsMode ?? DEFAULT_FTS_MODE
     if (!ftsModes.includes(requestedMode)) {
       throw new Error(`Invalid ftsMode '${String(requestedMode)}' (expected ${ftsModes.join('|')}).`)
@@ -274,23 +325,20 @@ export class Store {
     ))
     this.maxFullFtsDbBytes = Math.max(0, options.maxFullFtsDbBytes ?? DEFAULT_MAX_FULL_FTS_DB_BYTES)
     this.emitter.setMaxListeners(256)
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
-    mkdirSync(join(directory, 'artifacts'), { recursive: true, mode: 0o700 })
-    mkdirSync(kovoCredentialsDir(directory), { recursive: true, mode: 0o700 })
-    this.processLock = new DatabaseSync(join(directory, 'process-lock.sqlite'))
-    try {
-      this.processLock.exec('BEGIN EXCLUSIVE')
-    } catch {
-      this.processLock.close()
-      throw new Error('Another Kovo server is using this data directory.')
+    if (!this.readOnly) {
+      mkdirSync(directory, { recursive: true, mode: 0o700 })
+      mkdirSync(join(directory, 'artifacts'), { recursive: true, mode: 0o700 })
+      mkdirSync(kovoCredentialsDir(directory), { recursive: true, mode: 0o700 })
     }
+    this.processLock = this.readOnly ? { kind: 'read_only' } : acquireProcessLock(directory)
     let rawClient: DatabaseSync | null = null
     try {
       const path = join(directory, 'kovo.sqlite')
+      const readOnlyOpen = this.readOnly ? openStoreReadOnly(path, this.ftsMode) : null
       // Unified SQLite connection hygiene: WAL keeps readers non-blocking under the batched writer;
       // NORMAL skips per-commit fsync; busy_timeout = 5000 lets concurrent readers wait cleanly;
       // journal_size_limit = 64 MiB bounds WAL file size after checkpoints; foreign_keys = ON.
-      rawClient = openSqliteDatabase(path, {
+      rawClient = readOnlyOpen?.client ?? openSqliteDatabase(path, {
         busyTimeoutMs: SQLITE_DEFAULT_BUSY_TIMEOUT_MS,
         journalSizeLimitBytes: SQLITE_JOURNAL_SIZE_LIMIT_BYTES,
         foreignKeys: true,
@@ -314,28 +362,37 @@ export class Store {
         },
       }) as DatabaseSync
       this.db = drizzle({ client: this.client })
-      assertSqliteJsonSupport(rawClient)
-      this.migrationReport = runSqliteMigrations(rawClient, STORE_MIGRATIONS)
-      // v15 post-commit half: unlink the duplicate model key files the committed migration retired.
-      sweepRetiredModelCredentials(rawClient, directory)
-      applyAdditiveStoreTables(sqliteMigrationContext(rawClient))
-      repairKnownSchemaDrift(rawClient, installConfirmationGuards)
-      Store.verifySchema(rawClient)
-      // v6.2 full-body FTS size guard: refuse to switch on an expensive index over a database that is
-      // already large unless the operator explicitly forced it. Release the process lock so a
-      // subsequent correctly-configured reopen can proceed.
-      if (this.ftsMode === 'full' && !options.forceFullFts) {
-        const dbBytes = safeFileSize(path)
-        if (dbBytes > this.maxFullFtsDbBytes) {
-          throw new FtsModeRefusedError(dbBytes, this.maxFullFtsDbBytes)
+      if (readOnlyOpen) {
+        this.migrationReport = readOnlyOpen.report
+        this.ftsAvailable = readOnlyOpen.ftsAvailable
+        this.ftsTableExists = readOnlyOpen.ftsTableExists
+        const current = this.db.select().from(tables.workspaces).limit(1).get()
+        if (!current) throw new Error(`Read-only Store: ${path} has no workspace row (never opened by a writable kovo).`)
+        this.workspace = current
+      } else {
+        assertSqliteJsonSupport(rawClient)
+        this.migrationReport = runSqliteMigrations(rawClient, STORE_MIGRATIONS)
+        // v15 post-commit half: unlink the duplicate model key files the committed migration retired.
+        sweepRetiredModelCredentials(rawClient, directory)
+        applyAdditiveStoreTables(sqliteMigrationContext(rawClient))
+        repairKnownSchemaDrift(rawClient, installConfirmationGuards)
+        Store.verifySchema(rawClient)
+        // v6.2 full-body FTS size guard: refuse to switch on an expensive index over a database that is
+        // already large unless the operator explicitly forced it. Release the process lock so a
+        // subsequent correctly-configured reopen can proceed.
+        if (this.ftsMode === 'full' && !options.forceFullFts) {
+          const dbBytes = safeFileSize(path)
+          if (dbBytes > this.maxFullFtsDbBytes) {
+            throw new FtsModeRefusedError(dbBytes, this.maxFullFtsDbBytes)
+          }
         }
+        const fts = initStoreFts(this.client, this.ftsMode)
+        this.ftsAvailable = fts.ftsAvailable
+        this.ftsTableExists = fts.ftsTableExists
+        const current = this.db.select().from(tables.workspaces).limit(1).get()
+        this.workspace = current ?? this.db.insert(tables.workspaces).values({ id: randomUUID(), actorId: randomUUID(), name: 'Personal workspace', createdAt: Date.now() }).returning().get()
+        recordStoreSettings(this.client, this.ftsMode, this.ftsMaxBodyBytes)
       }
-      const fts = initStoreFts(this.client, this.ftsMode)
-      this.ftsAvailable = fts.ftsAvailable
-      this.ftsTableExists = fts.ftsTableExists
-      const current = this.db.select().from(tables.workspaces).limit(1).get()
-      this.workspace = current ?? this.db.insert(tables.workspaces).values({ id: randomUUID(), actorId: randomUUID(), name: 'Personal workspace', createdAt: Date.now() }).returning().get()
-      recordStoreSettings(this.client, this.ftsMode, this.ftsMaxBodyBytes)
       this.session = new StoreSession({
         db: this.db, client: this.client, rawClient, workspace: this.workspace, directory: this.directory,
         emitter: this.emitter, ftsMode: this.ftsMode, ftsMaxBodyBytes: this.ftsMaxBodyBytes,
@@ -352,13 +409,12 @@ export class Store {
       this.runTelemetryRows = new RunTelemetryRowsRepository(this)
       this.verificationLeads = new VerificationLeadsRepository(this)
       this.policyCorroborated = new PolicyCorroboratedAssessmentsRepository(this)
-      if (options.autoRecover !== false) recordStoreStartupReclaimedContainers(this, this.recover().reclaimedContainers)
+      if (!this.readOnly && options.autoRecover !== false) recordStoreStartupReclaimedContainers(this, this.recover().reclaimedContainers)
     } catch (error) {
       if (rawClient) {
         try { rawClient.close() } catch { /* teardown is best-effort */ }
       }
-      try { this.processLock.exec('ROLLBACK') } catch { /* ignore */ }
-      try { this.processLock.close() } catch { /* ignore */ }
+      releaseProcessLock(this.processLock)
       throw error
     }
   }
@@ -366,8 +422,7 @@ export class Store {
   close() {
     try { this.flushNow() } catch { /* teardown is best-effort */ }
     try { this.client.close() } catch { /* ignore */ }
-    try { this.processLock.exec('ROLLBACK') } catch { /* ignore */ }
-    try { this.processLock.close() } catch { /* ignore */ }
+    releaseProcessLock(this.processLock)
     const registry = (globalThis as Record<symbol, Map<string, Store> | undefined>)[STORE_SINGLETON_SYMBOL]
     const resolvedDir = resolve(this.directory)
     if (registry?.get(resolvedDir) === this) {

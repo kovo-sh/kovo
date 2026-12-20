@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useRun, useRunModel } from '../data.tsx'
 import { Disclosure, EmptyState, HostLabel, LinkRow, Props, Section, Tag } from '../display.tsx'
-import { deriveRound0PipelineState, fmtAgo, fmtDate, fmtFullDateTime, fmtN, fmtRel, host, isRound0ThreatModelWorker, plural, sharedApex } from '../format.ts'
+import { fmtAgo, fmtDate, fmtFullDateTime, fmtN, fmtRel, host, plural, sharedApex } from '../format.ts'
 import type { Round0PipelineState, Round0PipelineStep } from '../format.ts'
 import { LiveGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
@@ -20,7 +20,9 @@ import { fmtTurns, LocalTime, localTimeText, useHydrated } from '../turn-format.
 import { isLive, nodeLineage, QUEUE_ID, queuedSteps, requestCamera, setExpanded, useExpanded, useWorkflowLayout } from './workflow-layout.ts'
 import { RunFilesViewer, WorkerArtifacts } from './run-files-viewer.tsx'
 import { WF_H2, WF_META, WF_NONE, OriginList, FailureCallout, WF_TG, WF_CTX, FindingRows, LineageRow, FactItem, CancelFooter, CopyWorkerLink, ExchangeRows } from './workflow-inspector-parts.tsx'
-import { useWorkerSession, Transcript } from './workflow-inspector-transcript.tsx'
+import { Transcript } from './workflow-inspector-transcript.tsx'
+import { useWorkerInspectorData } from './worker-session-hook.ts'
+import { InspectDevPanel } from '../dev-mode.tsx'
 
 // ---------------------------------------------------------------- Round-0 recon pipeline summary
 
@@ -268,27 +270,16 @@ function Round0PipelineSummary({
 type ITab = 'summary' | 'transcript' | 'evidence'
 
 export function WorkerInspector({ sel }: InspectorProps) {
-  const { detail, events } = useRun()
-  const model = useRunModel()
+  const w = useWorkerInspectorData(sel.id)
   const L = useWorkflowLayout()
-  const expanded = useExpanded(detail.run.id)
+  const expanded = useExpanded(w.detail.run.id)
   const [tab, setTab] = useViewState<ITab>('wf.itab', 'summary')
   const hydrated = useHydrated()
-  const a = model.workerById.get(sel.id)
-  const session = useWorkerSession(detail.run.id, a)
-  const round0 = useMemo(
-    () => (a && isRound0ThreatModelWorker(a) ? deriveRound0PipelineState({ assignment: a, detail, events }) : null),
-    [a, detail, events],
-  )
-  if (!a) {
+  if (w.kind === 'missing') {
     return <><PaneHeader title="Worker" sub={<span title={`Worker ${sel.id}`}>Not found</span>} />
       <PaneBody><EmptyState icon="workers" title="Worker not found">It is not part of this run’s current data.</EmptyState></PaneBody></>
   }
-  const step = a.stepId ? model.stepById.get(a.stepId) : model.stepByWorker.get(a.id)
-  const msgs = detail.messages.filter(m => m.threadId === a.id)
-  const exs = (model.exchangesByWorker.get(a.id) ?? []).slice().sort((x, y) => x.createdAt - y.createdAt)
-  const facts = model.factsByWorker.get(a.id) ?? []
-  const fs = model.workerFindings.get(a.id) ?? []
+  const { detail, model, a, session, round0, step, msgs, exs, facts, fs, nTurns, nArts, reqCount } = w
   const turns = fmtTurns(a.turnsUsed, a.maxTurns)
   const pct = turns.pct / 100
   const rid = L.byId.has(a.id) ? a.id : L.stacks.of.get(a.id) ?? a.id
@@ -298,10 +289,7 @@ export function WorkerInspector({ sel }: InspectorProps) {
   const grp = L.stacks.of.get(a.id)
   const g = grp ? L.stacks.groups.get(grp) : undefined
   const hist = L.history.get(a.id)
-  const nTurns = session.data ? session.data.turns.length : null
   const failure = a.status === 'failed' && a.outcome ? a.outcome : null
-  const nArts = session.data?.artifacts.length ?? 0
-  const reqCount = round0 ? round0.counts.requests : a.requestsUsed
   return <>
     <PaneHeader
       title="Worker"
@@ -393,7 +381,10 @@ export function WorkerInspector({ sel }: InspectorProps) {
         {msgs.length > 0 && <Section title="Worker report">{msgs.map(m => <pre key={m.id} className={cn(RW.pre, 'break-words font-sans text-[12.5px] leading-[19px]')}>{m.content}</pre>)}</Section>}
         {!round0 && !a.objective && !a.outcome && !ups.length && !downs.length && !fs.length && !msgs.length && <p className={WF_NONE}>Nothing recorded yet.</p>}
       </>}
-      {tab === 'transcript' && <Transcript a={a} s={session} />}
+      {tab === 'transcript' && <>
+        <InspectDevPanel runId={detail.run.id} sessionId={session.data?.sessionId ?? null} turns={nTurns ?? 0} />
+        <Transcript a={a} s={session} />
+      </>}
       {tab === 'evidence' && <>
         {facts.length > 0 && <Section title="Facts" right={facts.length}><div className={WF_CTX}>{facts.map(f => <FactItem key={f.id} f={f} />)}</div></Section>}
         <WorkerArtifacts arts={session.data?.artifacts ?? []} />

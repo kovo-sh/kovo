@@ -69,6 +69,22 @@ export function protocolStateSubOracleNamed(name: string): string | null {
  */
 export const CROSS_OP_GUARD_ROLE = 'guardedFactorless'
 
+/**
+ * Every legal `step_up_bypass` `effect` param, in the settlement's switch order (`prove-protocol-step-up-settlement.ts`
+ * checks it `satisfies` the kernel effect union, so a kernel effect rename is a compile error here).
+ */
+export const STEP_UP_EFFECT_VALUES = [
+  'factor_removal',
+  'resource_deletion',
+  'secret_rotation',
+  'identity_rebind',
+  'session_elevation',
+  'credential_rotation',
+] as const
+
+/** The legal `effect` values as the usage hint names them. */
+const STEP_UP_EFFECT_USAGE = `params.effect is one of: ${STEP_UP_EFFECT_VALUES.join(' | ')}`
+
 export const CROSS_OP_FACTOR_GUARD_GAP =
   'the guardedFactorless slot (a refused factorless call on another operation) does not attest the factor gate on its ' +
   "own: its refusal is not tied to the probe's effect, so it cannot stand in for wrongFactor. Either bind " +
@@ -77,7 +93,7 @@ export const CROSS_OP_FACTOR_GUARD_GAP =
   'beforeRead): after beforeRead and before the probe, bind guardedFactorless (same session, another operation) and, ' +
   'on ONE kovo.jar(), loginCheckBefore (anonymous login, mints nothing) then blockedReadBefore (the beforeRead route, ' +
   'denied); after afterRead, on that jar, loginCheckAfter (the byte-identical login, mints a session) then ' +
-  'elevatedReadAfter (the beforeRead route, riding only that session)'
+  `elevatedReadAfter (the beforeRead route, riding only that session). ${STEP_UP_EFFECT_USAGE}`
 
 // ===== Shared variant kit of `oracles/protocol-state.settle.ts` =====
 

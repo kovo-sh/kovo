@@ -9,8 +9,9 @@
  *     gate is already running, so a sibling finishing meanwhile rides the speculative pipeline, which now stays open
  *     until the head settles (merge-train-speculative.mts), instead of a window that only delays this claim);
  *   - otherwise poll every COALESCE_POLL_MS and claim at once when the target fills (`batch_full`), every in-flight
- *     sibling has arrived or finished (`siblings_arrived`), a P0 arrives (`p0`), a gate starts (`gate_in_flight`), or
- *     the window elapses.
+ *     sibling has arrived or finished (`siblings_arrived`), a P0 arrives (`p0`), a gate starts (`gate_in_flight`), an
+ *     operator `--fast-lane` waits on the consumer flock this wait holds (`fast_lane_wait`, merge-train-fast-lane-wait.mts:
+ *     the caller's drainRollingTrain then yields it the flock at the cycle boundary), or the window elapses.
  * Every call logs one `COALESCE_DECISION waited_ms=<n> queued=<n> active_pre_enqueue=<n> reason=<r>` line.
  */
 import { setTimeout as delay } from 'node:timers/promises'
@@ -18,6 +19,7 @@ import { readLeaseSnapshot } from './pool-leases.mjs'
 import { claimLaneOf, entryPriority } from './merge-train-priority.mts'
 import { activeDrumId, readActiveDrum } from './merge-train-drum.mts'
 import { POST_JOB_KIND } from './post-job-placement.mts'
+import type { FastLaneWait } from './merge-train-fast-lane-wait.mts'
 
 /** Smart coalesce window ceiling (KOVO_MERGE_COALESCE_MS overrides; an operator tunable, not a feature flag). */
 export const COALESCE_WINDOW_MS = 60_000
@@ -62,6 +64,7 @@ export type CoalesceReason =
   | 'solo'
   | 'siblings_arrived'
   | 'gate_in_flight'
+  | 'fast_lane_wait'
   | 'window_elapsed'
   | 'stopped'
   | 'lease_ledger_error'
@@ -79,6 +82,8 @@ export interface CoalesceOpts {
   /** The batch size the next claim would take (merge-train-batch-size.mts coalesceTargetSize). */
   readonly targetBatchSize: () => number
   readonly log: (msg: string) => void
+  /** The live fast-lane wait on the consumer flock this wait holds (drainRollingTrain: fastLaneWaitBeside). */
+  readonly fastLaneWait: () => FastLaneWait | null
   readonly windowMs?: number
   /** The DBR engine's active drum id (null = none): a lone ticket feeding it never waits. */
   readonly activeDrum?: () => string | null
@@ -103,6 +108,7 @@ export async function coalesceSingleTicket({
   claimable,
   targetBatchSize,
   log,
+  fastLaneWait,
   windowMs = coalesceWindowMs(),
   activeDrum = () => activeDrumId(readActiveDrum(process.env)),
   feeders = countFeederLeases,
@@ -169,6 +175,11 @@ export async function coalesceSingleTicket({
       break
     }
     await sleep(Math.min(pollMs, Math.max(1, deadline - now())))
+    // The flock this wait holds is what a waiting `--fast-lane` needs: end the wait, never sit the window out.
+    if (fastLaneWait()) {
+      reason = 'fast_lane_wait'
+      break
+    }
     tickets = claimable()
     target = targetBatchSize()
     if (hasP0(tickets)) {

@@ -11,7 +11,12 @@
  * other member that already owns its own stream stays standalone (no live stream is orphaned). Fails closed: a
  * finding without a non-empty `file` is never grouped, and one without a non-empty `reviewId` never by edge.
  */
-import { type FoldedFinding, type FoldedOwner } from './post-merge-review-ledger.mts'
+import {
+  type FoldedFinding,
+  type FoldedGroup,
+  type FoldedOwner,
+} from './post-merge-review-ledger.mts'
+import { type P0DispatchOutcome } from './post-merge-p0-outcome.mts'
 import { p0IdOfStream } from './post-merge-p0-superseded.mts'
 
 export type GroupableP0 = Pick<FoldedFinding, 'id' | 'reviewId' | 'file' | 'edge' | 'proof'>
@@ -94,4 +99,42 @@ export function groupP0s<F extends GroupableP0>(
     for (const f of rest) if (ownsOwnStream(f.id, owners)) out.push({ lead: f, members: [] })
   }
   return out
+}
+
+/** What a fix-forward for one P0 undoes: the blamed landing its `Revert-of:` trailer names (post-merge-p0-brief.mts). */
+export type FixTargetP0 = Pick<FoldedFinding, 'file' | 'base' | 'head' | 'branch'>
+
+/**
+ * The same `Revert-of:` landing: the same landed range blamed on the same branch (`p0LandingOf` derives the trailer
+ * from exactly these fields). Fails closed: an empty range is never the same landing.
+ */
+export function sameRevertTarget(a: FixTargetP0, b: FixTargetP0): boolean {
+  return (
+    nonEmpty(a.base) &&
+    nonEmpty(a.head) &&
+    a.base === b.base &&
+    a.head === b.head &&
+    (a.branch ?? '') === (b.branch ?? '')
+  )
+}
+
+/**
+ * PMR fix-forward dispatch dedup: the lead pid a group member folds into, else null (dispatched on its own).
+ *   - the lead was dispatched this pass: its brief named every member;
+ *   - a prior `p0_grouped` row still binds the member to this lead's current dispatch (`groupBoundToLead`);
+ *   - the lead's fix-forward is already live (`owned`) and undoes the same `Revert-of:` landing on the same file:
+ *     a second concurrent `fix-p0-*` worker would only rewrite the same lines on a conflicting branch, so the
+ *     member's id folds behind the live worker (released for its own dispatch once the lead closes without it).
+ * Disjoint files or a different `Revert-of:` landing keep parallel dispatch. Pure.
+ */
+export function foldLeadPid(
+  led: P0DispatchOutcome,
+  lead: FixTargetP0 & { readonly id: string },
+  member: FixTargetP0,
+  bound: FoldedGroup | null,
+): number | null {
+  if (led.status === 'dispatched') return led.pid
+  if (bound?.lead === lead.id && bound.leadPid !== null) return bound.leadPid
+  const overlap = nonEmpty(lead.file) && lead.file === member.file
+  return led.status === 'owned' && overlap && sameRevertTarget(lead, member) ? led.pid : null
 }

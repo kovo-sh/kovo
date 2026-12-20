@@ -25,6 +25,7 @@ import {
   setCookieEntries,
 } from '../../core/http/html-wire-codec.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
+import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import type { IntraTenantRolePremise } from '../../kernel/index.ts'
 import { sealFactTranscript } from '../../kernel/oracles/tenancy-location-id.ts'
@@ -48,7 +49,7 @@ import {
   type RbacMemberAlivePort,
 } from './prove-rbac-cutover-wiring.ts'
 import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
-import { ensureMarkupAliveTriad } from './prove-rbac-witness-plumbing.ts'
+import { ensureMarkupAliveTriad, sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
 import { ensurePreProbeRoleWitness } from './auto-armer/families/rbac.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -245,7 +246,7 @@ export async function completeRbacCausalArms(
 ): Promise<RbacCausalArms | null> {
   const ledger = ledgerWitnessesOf(deps.roleWitnesses, { origin: probe.origin, tenant })
   if (ledger === null) return null
-  const witnesses = ledger.list
+  let witnesses = ledger.list
   const resolve = (): DynamicPremiseOutcome =>
     resolveProbeLivePremise(
       probe,
@@ -256,6 +257,24 @@ export async function completeRbacCausalArms(
       outranks,
     )
   let resolved = resolve()
+  if (resolved.unresolved === 'soft_denial_single_operation' && deps.memberAlive.kind === 'bound') {
+    // One non-adaptive second-operation read; the kernel's >= 2 operation-distinct rule judges the refreshed ledger.
+    const corroboration = await corroborateSingleSoftDenial({
+      port: deps.memberAlive,
+      witnesses,
+      probe,
+      tenant,
+      outranks,
+    })
+    deps.onCounter(
+      `coding_prove.rbac.soft_denial_corroboration.${corroborationLabel(corroboration)}`,
+    )
+    if (corroboration.kind === 'sent') {
+      witnesses =
+        ledgerWitnessesOf(deps.roleWitnesses, { origin: probe.origin, tenant })?.list ?? witnesses
+      resolved = resolve()
+    }
+  }
   if (isLivenessMiss(resolved.unresolved)) {
     // No post-denial liveness read: one host-brokered `memberAlive` read joins the round, then re-resolve.
     const alive = await probeMemberAlive(
@@ -365,4 +384,86 @@ function bindLivePremise(
   deps.onCounter(`coding_prove.rbac.live_denial_alive.${resolved.aliveSource}`)
   if (merge.inRound > 0) deps.onCounter('coding_prove.rbac.live_denial_witness_in_round')
   return { kind: 'bound', premise: resolved.premise, merged: merge }
+}
+
+/** Outcome of the one non-adaptive soft-200 corroboration read. */
+type SoftDenialCorroboration =
+  | { readonly kind: 'sent'; readonly exchange: RecordedRequestExchange }
+  | { readonly kind: 'skipped'; readonly reason: 'already_corroborated' | 'no_owner_route' }
+  | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
+
+const corroborationLabel = (c: SoftDenialCorroboration): string =>
+  c.kind === 'skipped' ? c.reason : c.kind
+
+/**
+ * `(origin, member)` pairs already corroborated, per broker send seam: the seam lives exactly as long as its run, so
+ * the WeakMap disposes with it and no pair is ever corroborated twice in one run.
+ */
+const CORROBORATED = new WeakMap<object, Set<string>>()
+
+/** The pathname of a recorded `pathAndQuery` (cut at the first `?` or `#`). */
+function pathOf(pathAndQuery: string): string {
+  const cuts = [pathAndQuery.indexOf('?'), pathAndQuery.indexOf('#')].filter(i => i >= 0)
+  return cuts.length === 0 ? pathAndQuery : pathAndQuery.slice(0, Math.min(...cuts))
+}
+const opKeyOf = (method: string, pathAndQuery: string): string =>
+  canonicalLeadOperationKey(method, pathOf(pathAndQuery))
+const setsCookie = (ex: RecordedRequestExchange): boolean =>
+  (ex.setCookies?.length ?? 0) > 0 ||
+  Object.keys(ex.responseHeaders ?? {}).some(k => k.toLowerCase() === 'set-cookie')
+
+/**
+ * DJ-VIS S3 non-adaptive single-candidate soft-200 corroboration: when the resolver's only gap is a soft-200 template
+ * seen on ONE operation, send ONE `GET` as the probe persona on a second operation an outranking same-tenant owner was
+ * already served `200` on (the ledger's recorded owner reads). The route is fixed before any response is seen: the
+ * lexicographically first eligible owner path (safe `GET`, `200`, no `Set-Cookie`, an operation distinct from the
+ * probe's and from every operation the probe persona already holds a ledger receipt on), never chosen by skeleton.
+ * At most one send per `(origin, member)` per run, on the held `EXCLUSIVE_PROVE` seam under its registered budget.
+ * Only sends: the untouched kernel's `>= 2` operation-distinct soft-denial rule judges the refreshed ledger.
+ */
+export async function corroborateSingleSoftDenial(input: {
+  readonly port: Extract<RbacMemberAlivePort, { readonly kind: 'bound' }>
+  readonly witnesses: readonly LiveDynamicDenialWitness[]
+  readonly probe: Pick<RecordedProveExchange, 'origin' | 'method' | 'path' | 'actorPersona'>
+  readonly tenant: string
+  readonly outranks: (persona: string, than: string, tenant: string | null) => boolean
+}): Promise<SoftDenialCorroboration> {
+  const { port, probe, tenant } = input
+  const member = norm(probe.actorPersona)
+  const done = CORROBORATED.get(port.send) ?? new Set<string>()
+  CORROBORATED.set(port.send, done)
+  const pairKey = JSON.stringify([norm(probe.origin), member])
+  if (done.has(pairKey)) return { kind: 'skipped', reason: 'already_corroborated' }
+  const held = new Set([
+    opKeyOf(probe.method, probe.path),
+    ...input.witnesses
+      .filter(w => norm(w.memberExchange.persona) === member)
+      .map(w => opKeyOf(w.memberExchange.method, w.memberExchange.pathAndQuery)),
+  ])
+  const route = input.witnesses
+    .map(w => w.ownerExchange)
+    .filter(
+      o =>
+        o.method.trim().toUpperCase() === 'GET' &&
+        o.status === 200 &&
+        !setsCookie(o) &&
+        norm(o.persona) !== member &&
+        input.outranks(o.persona ?? '', probe.actorPersona, tenant) &&
+        !held.has(opKeyOf('GET', o.pathAndQuery)),
+    )
+    .map(o => o.pathAndQuery)
+    .sort()[0]
+  if (route === undefined) return { kind: 'skipped', reason: 'no_owner_route' }
+  done.add(pairKey)
+  return sendWithinBudget(port.send, {
+    origin: probe.origin,
+    method: 'GET',
+    pathAndQuery: route,
+    credKey: probe.actorPersona,
+    disableAutoReauth: true,
+    followRedirects: false,
+    quiesceMode: 'EXCLUSIVE_PROVE',
+    timeoutMs: port.budgetMs(),
+    completion: [],
+  })
 }

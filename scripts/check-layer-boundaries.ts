@@ -474,7 +474,7 @@ export function checkLayerBoundaries(options: CheckLayerBoundariesOptions = {}):
   for (const v of checkScriptEngineImports(ctx.config)) violations.push({ kind: 'check-script-engine-import', ...v })
   // 11. EP-W1 M4c: the kernel never names the telemetry-only `ExchangeOriginKind` (`lib/kernel-origin-kind-fence.ts`).
   for (const v of kernelOriginKindReferences(files, textOf)) violations.push({ kind: 'kernel-origin-kind-reference', ...v })
-  // 12. DJ-BL4 S1: proof-kernel F2 import allowlist + F1 value acyclicity (`lib/proof-kernel-dag-fence.ts`; never baselined).
+  // 12. DJ-BL4: proof-kernel F2 import allowlist + F1 all-edge acyclicity (`lib/proof-kernel-dag-fence.ts`; never baselined).
   const localEdges = files.flatMap(from =>
     importsOf(from).flatMap(({ isLocal, resolved: to, kind, line }) =>
       isLocal && to && SOURCE_FILE_RE.test(to) ? [{ from, to, kind, line }] : [],
