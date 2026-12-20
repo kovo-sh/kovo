@@ -19,11 +19,13 @@ import {
   planModelProvider,
   recordProviderKeyFailure,
   recordProviderKeySuccess,
+  removeModelProvider,
   type ModelProviderRef,
   type ProviderKeyReader,
   type ProviderPlan,
   type ProviderResolution,
 } from './model-providers.ts'
+import { assertSafeCredentialId } from './model-settings-credentials.ts'
 import { normalizeModelProfilePricingInput } from './model-settings-pricing.ts'
 import { persistWorkspaceProfileFailureMeta, readWorkspaceProfileFailureMap } from './model-settings-profile-failures.ts'
 import type { Store } from '../../store.ts'
@@ -538,11 +540,23 @@ export function setModelProfileEnabled(
   return { ok: true as const, id: row.id, enabled }
 }
 
-/** Delete a model profile. Its provider (and the provider's key) stays: other models may use it. */
+/**
+ * Delete a model profile. When it was the last model on its provider, the provider and its saved API key (file and
+ * `.pin`) go too, so a confirmed delete never leaves an unreachable secret on disk; a shared provider key stays.
+ */
 export function deleteModelProfile(profileId: string, storage: Store = defaultStore()): { ok: true; id: string } {
   const row = storage.modelProfileRows.find(profileId)
   if (!row) throw new Error('Model profile not found.')
+  const provider = storage.modelProviderRows.find(row.providerId)
+  const orphansProvider =
+    provider !== undefined && storage.modelProfileRows.listByProvider(provider.id).every(model => model.id === row.id)
+  // Fail closed before any mutation: a tampered credential identifier must never reach an unlink path.
+  if (orphansProvider) assertSafeCredentialId(provider.credentialId)
   storage.modelProfileRows.delete(row.id)
   transientFailures.delete(row.id)
+  if (orphansProvider) {
+    const removed = removeModelProvider({ providerId: provider.id }, storage)
+    if (removed.kind !== 'removed') throw new Error(removed.message)
+  }
   return { ok: true as const, id: row.id }
 }

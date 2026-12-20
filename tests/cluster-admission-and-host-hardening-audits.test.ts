@@ -54,7 +54,6 @@ import {
   privateModelProfiles,
   saveModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
-import { removeModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import { buildSarifLog } from '../src/server/sarif-export.ts'
 import { modelProfiles, modelProviders } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
@@ -839,18 +838,13 @@ describe('medium-severity audit fixes', () => {
     assert.equal(loadedAfterRotate[0]!.key, rotatedKey)
     assert.equal(loadedAfterRotate[0]!.endpoint, attackerProvider.endpoint)
 
-    // Deleting the model keeps its provider key; removing the now unused provider cleans credential + .pin sidecar
+    // Deleting the provider's last model removes the provider and cleans credential + .pin sidecar
     const newRow = storage.db.select().from(modelProfiles).where(eq(modelProfiles.id, saved.id)).get()!
     assert.notEqual(newRow.providerId, row.providerId)
     const newProvider = storage.db.select().from(modelProviders).where(eq(modelProviders.id, newRow.providerId)).get()!
     const newPinPath = join(dir, 'credentials', `${newProvider.credentialId}.pin`)
     assert.equal(existsSync(newPinPath), true)
     deleteModelProfile(saved.id, storage)
-    assert.equal(existsSync(newPinPath), true, 'the provider owns the key, not the model')
-    assert.deepEqual(removeModelProvider({ providerId: newRow.providerId }, storage), {
-      kind: 'removed',
-      providerId: newRow.providerId,
-    })
     assert.equal(existsSync(newPinPath), false)
     assert.equal(existsSync(join(dir, 'credentials', newProvider.credentialId)), false)
   })

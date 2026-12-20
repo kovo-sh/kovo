@@ -322,14 +322,42 @@ test('removing a provider is refused while models use it, then removes its key f
   assert.match(refused.message, /still used by 1 model \(Uses A\)/)
   assert.equal(existsSync(credentialFile(dir, credentialId)), true)
 
+  const second = await saveModelProfile({ ...model('Also uses A'), providerId }, storage, {
+    skipConnectionCheck: true,
+  })
   deleteModelProfile(saved.id, storage)
   assert.equal(
     existsSync(credentialFile(dir, credentialId)),
     true,
-    'deleting a model keeps the provider key',
+    'deleting one of two models keeps the shared provider key',
   )
-  assert.deepEqual(removeModelProvider({ providerId }, storage), { kind: 'removed', providerId })
+  deleteModelProfile(second.id, storage)
+  assert.equal(
+    existsSync(credentialFile(dir, credentialId)),
+    false,
+    'the last model takes the provider key with it',
+  )
+  assert.deepEqual(listModelProviders(storage), [])
+})
+
+test('deleting the last model on a provider deletes its key file and .pin (the delete dialog promise)', async t => {
+  const dir = tempDir(t)
+  const storage = openStore(t, dir)
+  const saved = await saveModelProfile(
+    { ...model('Only model'), endpoint: E1, protocol: 'responses', key: K1 },
+    storage,
+    {
+      skipConnectionCheck: true,
+    },
+  )
+  const [provider] = listModelProviders(storage)
+  const credentialId = providerCredentialId(storage, provider!.id)
+  assert.equal(existsSync(credentialFile(dir, credentialId)), true)
+  assert.equal(existsSync(`${credentialFile(dir, credentialId)}.pin`), true)
+
+  deleteModelProfile(saved.id, storage)
   assert.equal(existsSync(credentialFile(dir, credentialId)), false)
+  assert.equal(existsSync(`${credentialFile(dir, credentialId)}.pin`), false)
   assert.deepEqual(listModelProviders(storage), [])
 })
 
