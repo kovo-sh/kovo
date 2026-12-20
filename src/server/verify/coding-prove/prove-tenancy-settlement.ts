@@ -238,6 +238,13 @@ export async function settleTenancy(
     tenant: ownerTenant,
   })
   const victimCanary = ownerMint ? ownerMint.plaintext : baseline!.canary
+  // PULSE8: an adopted `DbPlant` seed owner (`grantSeedOwnerMint`) with no probe-carried mutationCanary is a canary-less
+  // write / delete claim: the causal kernel (its DB row-diff plane) judges it before the legacy kernel would refuse the
+  // absent canary, so no spurious `mutation_canary_missing_or_weak` KIS reject is written; `not_applicable` falls through.
+  if (grantSeed && !mutationMint && (mode === 'write' || mode === 'delete')) {
+    const causal = await dispatchCanarylessRound(core, state, input, mode, selected, pathTemplate)
+    if (causal.kind === 'settled') return causal.result
+  }
   // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
   await armPlannedNegControls(core, state, {
     family: 'tenancy_canary',

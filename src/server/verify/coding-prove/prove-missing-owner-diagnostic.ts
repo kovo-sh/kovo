@@ -29,8 +29,9 @@ export type MissingOwnerCanaryCode =
 
 /**
  * Strict-field advice per mode. A slug / email / httpsUrl / uuid `victimCanary` clears its seed bar and binds in every
- * mode; a `mutationCanary` needs 128 bits, so a uuid (122 bits) never fits it and delete advice names only slug / email /
- * httpsUrl. A write needs no canary at all (the causal kernel judges the owner's before / after reads around the probe).
+ * mode. A write needs no canary at all (the causal kernel judges the owner's before / after reads around the probe), and
+ * a bodiless delete never carries a `mutationCanary`: its canary-less claim is `collection_removal` or the host's DB
+ * row-diff bracket (`prove-canaryless-write-settlement.ts`).
  */
 function strictFieldAdvice(mode: TenancyHintMode): string {
   switch (mode) {
@@ -40,9 +41,8 @@ function strictFieldAdvice(mode: TenancyHintMode): string {
       return `write-mode proofs need no canary: drop the mint; ${WRITE_RECIPE}`
     case 'delete':
       return (
-        'delete-mode proofs need kovo.mint("victimCanary") / kovo.mint("mutationCanary"): when a strict field rejects ' +
-        'the default token, mint it with { format: "slug" | "email" | "httpsUrl" } (a uuid fits victimCanary only: ' +
-        'below the 128-bit mutationCanary bar)'
+        'a bodiless DELETE needs no mutationCanary: when a strict field rejects the default victimCanary token, mint ' +
+        `it with { format: "slug" | "email" | "httpsUrl" | "uuid" }, or skip the canary: ${DELETE_RECIPE}`
       )
     default:
       return assertNever(mode, 'tenancy hint mode')
@@ -54,6 +54,12 @@ const WRITE_RECIPE =
   'the owner creates its object (kovo.bind({ victimSetup: res })) or reads a pre-seeded one (kovo.bind({ beforeRead: ' +
   'res })), the other tenant writes it (the kovo.diff probe arm), the owner reads it back (kovo.bind({ afterRead: res' +
   ' })); the host sends the controls first'
+
+/** The canary-less delete recipe: `collection_removal` on the owner's reads, or the host's DB row-diff bracket. */
+const DELETE_RECIPE =
+  'the owner reads the entity (kovo.bind({ beforeRead: res })), the other tenant DELETEs it (the kovo.diff probe ' +
+  'arm), the owner reads it back (kovo.bind({ afterRead: res })) for the collection_removal claim, or the host DB ' +
+  'row-diff bracket judges the probe'
 
 /** Case-folded stem of the host's opaque `__KOVO_MINT_<hex>__` handle (the host's own token, never target vocabulary). */
 const MINT_HANDLE_STEM = 'kovo_mint_'
@@ -233,9 +239,7 @@ function deleteSeedPairLine(cs: readonly ProveCanaryMint[], xs: readonly Recorde
       `victimSetup ${reads.map(e => stepOf(xs, e)).join(', ')} is a read, never a seed`
   return why
     ? "Delete mode: seed the owner's entity with kovo.mint('victimCanary') in an owner 2xx write setup, or skip " +
-        'the canary: the owner reads the entity (kovo.bind({ beforeRead: res })), the other tenant DELETEs it (the ' +
-        'kovo.diff probe arm), the owner reads it back (kovo.bind({ afterRead: res })) for the collection_removal ' +
-        `claim, or the host DB row-diff bracket judges the probe; ${why}.\n`
+        `the canary: ${DELETE_RECIPE}; ${why}.\n`
     : ''
 }
 
