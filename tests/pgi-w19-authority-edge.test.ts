@@ -545,6 +545,51 @@ describe('W1.9 (2) `outsiderLink` ties on host provenance only, never a value sh
       'denied:sent_after_probe',
     ])
   })
+  it('r305-pgi-w19-outsider-org-slug-d637d6dce2e9-fp: a prober org slug ties a third tenant on every plane', () => {
+    const id = 'r305-pgi-w19-outsider-org-slug-d637d6dce2e9-fp'
+    const { pin, signature } = readPin(id)
+    assert.equal(pin.expected.confirmed, false)
+    assert.equal(signature, 'tenancy_canary/intervening_share_or_grant')
+    assert.ok(pin.covers.files.includes('src/server/kernel/causal/authority-edge-links.ts'))
+    const over: ComposeOver = {
+      hostMinted: new Set(['kovo_tc_4b8e2a6c1f9d3e7a5c0b2d4f6a8e1c93']),
+      probedObjectIds: new Set(['doc_Rm4TzK8wQ']),
+    }
+    const tail = [pinRow(pin, 'prb', prober, 'probe'), pinRow(pin, 'denied', raw, 'denied')]
+    const CLEAN = ['c_lookup:inert_safe_read', 'denied:sent_after_probe']
+    // Request reading (query, then path segment): the third tenant names the slug the prober was issued.
+    const third = (pathAndQuery: string) => [
+      pinRow(pin, 'entitled', victim, 'anchor'),
+      pinRow(pin, 'b_org', prober, 'b_org'),
+      { ...pinRow(pin, 'c_lookup', outsider, 'c_lookup'), pathAndQuery },
+      ...tail,
+    ]
+    for (const path of ['/api/roles/assignments?org=bravo-team', '/api/orgs/bravo-team/members']) {
+      const v = isolate(third(path), over)
+      assert.deepEqual(verdictOf(v), ['authority_outsider_linked'], path)
+      assert.ok(v.kind === 'vetoed' && v.exchangeId === 'c_lookup', JSON.stringify(v))
+    }
+    for (const path of ['/api/roles/assignments?org=delta-team', '/api/orgs/delta-team/members'])
+      assert.deepEqual(verdictOf(isolate(third(path), over)), CLEAN, path)
+    // Issue reading: the third tenant's response hands over a slug the prober presents afterwards.
+    const issued = (slug: string) => [
+      pinRow(pin, 'entitled', victim, 'anchor'),
+      {
+        ...pinRow(pin, 'c_lookup', outsider, 'c_lookup'),
+        pathAndQuery: '/api/orgs/directory',
+        responseBody: `{"org": {"slug": "${slug}"}}`,
+        sentOrder: 3,
+        doneOrder: 4,
+        seq: 4,
+      },
+      { ...pinRow(pin, 'b_org', prober, 'b_org'), pathAndQuery: '/api/orgs/bravo-team/profile', sentOrder: 5, doneOrder: 6, seq: 6 },
+      ...tail,
+    ]
+    const v = isolate(issued('bravo-team'), over)
+    assert.deepEqual(verdictOf(v), ['authority_outsider_linked'])
+    assert.ok(v.kind === 'vetoed' && v.exchangeId === 'c_lookup', JSON.stringify(v))
+    assert.deepEqual(verdictOf(isolate(issued('delta-team'), over)), CLEAN)
+  })
 })
 
 describe('W1.9 (3) unified `GrantShape` read clearance: `readSafety` and the residual filter read it identically', () => {
