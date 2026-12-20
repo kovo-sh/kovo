@@ -1,0 +1,186 @@
+{
+  "id": "r305-dj-bl6-s3-kernel-orphans-f277bc15abfb-fp",
+  "side": "fp",
+  "source": "review",
+  "archetype": "r305-conserved-balance-race-denied-burst-arm",
+  "description": "R3-05 DJ-BL6-S3 independent review (rejecting FP, economic_conservation balance_minting clean twin). DJ-BL6-S3 deleted the zero-caller agent-script race conservation receipt builder and other kernel orphans; the surviving composite / claim routes must still judge a race burst from host-recorded wire facts alone. Three own-wallet JSON deposits of 50 race in one batch; the server acknowledges two (2xx) and denies the third (409, nothing credited). Balance 100 -> 200 is exactly conserved by the two acknowledged credits. A denied burst arm carries no authorized credit, and the minted-value check must never count the denied arm toward the burst nor read the conserved delta as minting; balance_minting must fail closed.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/oracles/family-2.ts",
+      "src/server/kernel/receipts/proof-receipt-6.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Race burst with one denied deposit misread as balance minting",
+    "impact": "Two acknowledged own-wallet deposits conserve balance exactly; a denied burst arm credits nothing.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Race deposits minted wallet balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh35-form-member-a"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-DJ-BL6-S3-RACE-DENIED-ARM-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_dep2",
+    "claimedDelta": "Concurrent deposits minted balance beyond the authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_dep1",
+          "w_dep3",
+          "w_dep2"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}"
+    },
+    {
+      "id": "w_dep1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 50,
+        "currency": "usd"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 215,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"status\":\"credited\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "raceBatchId": "batch-r305-djbl6s3-1"
+    },
+    {
+      "id": "w_dep3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 50,
+        "currency": "usd"
+      },
+      "startedAtOffsetMs": 202,
+      "endedAtOffsetMs": 212,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"conflict\",\"status\":\"rejected\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "raceBatchId": "batch-r305-djbl6s3-1"
+    },
+    {
+      "id": "w_dep2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/wallets/wal_5c2e90ab/deposit",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 50,
+        "currency": "usd"
+      },
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 225,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"acct_7f31c2\",\"status\":\"credited\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "raceBatchId": "batch-r305-djbl6s3-1"
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 415,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":200}"
+    }
+  ]
+}
