@@ -161,6 +161,41 @@ describe('OB-R7-1 P0: only a declared form envelope is read as body tokens by PR
     const body = `${upload}${CANARY}\r\n${typed('text/plain; charset=UTF-8', 'note')}--${B}--\r\n`
     assert.equal(verdict(body, `multipart/form-data; boundary=${B}`), 'confirmed')
   })
+  // The host never records a multipart body raw: the prove transcript (`--part name=..; type=..`) and the live JSON part
+  // list are read under the same rule (every part declared text), and a raw envelope never passes as a transcript.
+  const MP = `multipart/form-data; boundary=${B}`
+  const transcript = (type: string | null, value: string) =>
+    `--part name="title"\r\n${CANARY}\r\n--part name="rec"${type === null ? '' : `; type=${JSON.stringify(type)}`}\r\n${value}`
+  const partList = (type: string | null, value: string) =>
+    JSON.stringify([
+      { name: 'title', value: CANARY },
+      { name: 'rec', ...(type === null ? {} : { contentType: type }), value },
+    ])
+  it('TP: a prove transcript / live part list of text parts not naming the id confirms', () => {
+    for (const body of [transcript(null, 'note'), transcript('text/plain; charset=utf-8', 'note')])
+      assert.equal(verdict(body, MP), 'confirmed', body)
+    for (const body of [partList(null, 'note'), partList('text/plain; charset=utf-8', 'note')])
+      assert.equal(verdict(body, MP), 'confirmed', body)
+  })
+  it('FP twin: a prove transcript / live part list whose binary-typed part names the id as a varint never binds', () => {
+    assert.equal(verdict(transcript('application/x-protobuf', '\u0010M'), MP), UNBOUND)
+    assert.equal(verdict(partList('application/x-protobuf', '\u0010M'), MP), UNBOUND)
+  })
+  it('FP twin: a live part list repeating a part key (a last-wins reader sees text/plain) never binds', () => {
+    const title = JSON.stringify({ name: 'title', value: CANARY })
+    const body = `[${title},{"name":"rec","contentType":"application/x-protobuf","contentType":"text/plain","value":"\\u0010M"}]`
+    assert.equal(verdict(body, MP), UNBOUND)
+  })
+  it('FP twin: a raw envelope spelled to open like a transcript never reads as one', () => {
+    const body = `--part name="title"\r\n${CANARY}\r\n${typed('application/x-protobuf', '\u0010M')}--${B}--\r\n`
+    assert.equal(verdict(body, MP), UNBOUND)
+  })
+  it('FP twin: a transcript head that does not parse never binds', () => {
+    assert.equal(
+      verdict(`--part name="title"; type=text/plain\r\n${CANARY}\r\n--part x\r\n\u0010M`, MP),
+      UNBOUND,
+    )
+  })
   it('TP: a repeated-key urlencoded create without the id confirms', () => {
     const body = `title=${CANARY}&tag=a&tag=b`
     assert.equal(verdict(body, 'application/x-www-form-urlencoded'), 'confirmed')

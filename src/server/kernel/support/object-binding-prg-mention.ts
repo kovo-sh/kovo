@@ -25,6 +25,7 @@
  */
 import { decodeRecordedBody } from '../../core/http/body-observation.ts'
 import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { bodyPresence } from './body-presence.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
 import { carriesToken } from './carries-token.ts'
@@ -101,12 +102,14 @@ function slotMention(
 
 /**
  * OB-R7-1 P0: every byte of the body is declared form TEXT, so a whole ASCII token reading sees every spelling of an
- * id the server can read in it: an `application/x-www-form-urlencoded` body, or a well-formed `multipart/form-data`
- * envelope (RFC 7578) whose every part is a text part ({@link isTextPart}). The essence is read exactly as the slot
- * decoder's `bodyPlane` reads it. Any other body (an undeclared or unknown media type, a JSON gap, a part declaring a
- * binary or nested media type, a non-ASCII-compatible charset, an unparsed part header or an envelope this grammar does
- * not split exactly) can name an id in a spelling no ASCII token reading sees (a binary varint), so it stays
- * `unreadable`, never a token-read `absent`.
+ * id the server can read in it: an `application/x-www-form-urlencoded` body, or a `multipart/form-data` body (one
+ * declared `boundary`) whose every part is declared text. The essence is read exactly as the slot decoder's
+ * `bodyPlane` reads it. A multipart body is read in the one spelling it was recorded in: the wire envelope when the
+ * declared delimiter (any letter case) occurs in it ({@link wireEnvelopeText}), else a host part record
+ * ({@link hostPartsText}). Any other body (an undeclared or unknown media type, a JSON gap, a part declaring a binary or
+ * nested media type, a non-ASCII-compatible charset, an unparsed part head or an envelope no grammar splits exactly)
+ * can name an id in a spelling no ASCII token reading sees (a binary varint), so it stays `unreadable`, never a
+ * token-read `absent`.
  */
 function declaresFormText(headers: ReadonlyMap<string, string>, body: string): boolean {
   const declared = headers.get('content-type')
@@ -119,13 +122,100 @@ function declaresFormText(headers: ReadonlyMap<string, string>, body: string): b
   const boundaries = params.filter(([k]) => k === 'boundary')
   if (boundaries.length !== 1 || !params.every(p => p[0] === 'boundary' || isTextCharset(p)))
     return false
-  const parts = `\r\n${body}`.split(`\r\n--${boundaries[0]![1]}`)
+  const boundary = boundaries[0]![1]
+  return body.toLowerCase().includes(`--${boundary.toLowerCase()}`)
+    ? wireEnvelopeText(body, boundary)
+    : hostPartsText(body)
+}
+
+/** A well-formed RFC 7578 envelope (empty preamble, closed) whose every part head is declared text ({@link isTextPart}). */
+function wireEnvelopeText(body: string, boundary: string): boolean {
+  const parts = `\r\n${body}`.split(`\r\n--${boundary}`)
   const close = parts.pop()
   if (parts.length < 2 || parts[0] !== '' || (close !== '--' && close !== '--\r\n')) return false
   return parts.slice(1).every(part => {
     const split = part.indexOf('\r\n\r\n')
     return part.startsWith('\r\n') && split > 2 && isTextPart(part.slice(2, split))
   })
+}
+
+/** The prove recorder's part head (`prove-wire-body.ts` `multipartObservation`). */
+const TRANSCRIPT_HEAD = '--part '
+const PART_FIELDS: ReadonlySet<string> = new Set(['name', 'filename', 'contentType', 'value'])
+
+/**
+ * A host part record whose every part is declared text: the prove transcript (`--part name="n"[; filename="f"]
+ * [; type="t"]` + CRLF + content per part, an untyped part sent with no `Content-Type`: RFC 7578 `text/plain`) or the
+ * live JSON part list (`live-wire-body.ts` `recordedRequestBody`: `{ name, filename?, contentType?, value }`, an
+ * untyped text part sent as `text/plain; charset=utf-8`). A hashed (`content`) part, any other field, or a transcript
+ * head line (a value spelling one included) that does not parse reads as not text.
+ */
+function hostPartsText(body: string): boolean {
+  if (body.startsWith(TRANSCRIPT_HEAD))
+    return `\r\n${body}`
+      .split(`\r\n${TRANSCRIPT_HEAD}`)
+      .slice(1)
+      .every(seg => {
+        const type = transcriptHeadType(seg.split('\r\n')[0]!)
+        return type !== null && (type === undefined || isTextType(type))
+      })
+  const list = jsonReading(body)
+  return (
+    Array.isArray(list) &&
+    list.length > 0 &&
+    list.every((p: unknown) => {
+      if (typeof p !== 'object' || p === null || Array.isArray(p)) return false
+      const part = p as Record<string, unknown>
+      const type = part['contentType']
+      return (
+        Object.keys(part).every(k => PART_FIELDS.has(k)) &&
+        typeof part['name'] === 'string' &&
+        typeof part['value'] === 'string' &&
+        (type === undefined || (typeof type === 'string' && isTextType(type)))
+      )
+    })
+  )
+}
+
+/**
+ * The declared type of a prove transcript part head (after `--part `): `undefined` when untyped, `null` when the head
+ * is not exactly `name=` then optional `filename=` and `type=`, each a JSON string, joined by `; `.
+ */
+function transcriptHeadType(head: string): string | undefined | null {
+  const fields = new Map<string, unknown>()
+  let at = 0
+  for (const key of ['name', 'filename', 'type']) {
+    if (!head.startsWith(`${key}=`, at)) continue
+    const from = at + key.length + 1
+    let end = from + 1
+    while (head[from] === '"' && end < head.length && head[end] !== '"')
+      end += head[end] === '\\' ? 2 : 1
+    if (head[from] !== '"' || end >= head.length) return null
+    fields.set(key, jsonReading(head.slice(from, end + 1)))
+    at = end + 1
+    if (at < head.length && !head.startsWith('; ', at)) return null
+    if (at < head.length) at += 2
+  }
+  const type = fields.get('type')
+  if (at !== head.length || typeof fields.get('name') !== 'string') return null
+  if (fields.has('filename') && typeof fields.get('filename') !== 'string') return null
+  return type === undefined ? undefined : typeof type === 'string' ? type : null
+}
+
+/**
+ * `text` read as one unambiguous JSON document (the lossless wire decoder), or `null`: malformed, truncated or with a
+ * repeated key (a second `contentType` a last-wins reader would hide) is never a reading the caller takes as text.
+ */
+const jsonReading = (text: string): unknown => creditReading(parseWireJsonText(text))?.value ?? null
+
+/** A `text/plain` media type whose every parameter is an ASCII-compatible charset ({@link isTextCharset}). */
+function isTextType(value: string): boolean {
+  const params = mediaParams(value)
+  return (
+    value.split(';')[0]!.trim().toLowerCase() === 'text/plain' &&
+    params !== null &&
+    params.every(isTextCharset)
+  )
 }
 
 /**
@@ -142,10 +232,7 @@ function isTextPart(head: string): boolean {
     if (name === 'content-disposition') return true
     if (name !== 'content-type' || typed) return false
     typed = true
-    const value = line.slice(colon + 1)
-    const params = mediaParams(value)
-    const media = value.split(';')[0]!.trim().toLowerCase()
-    return media === 'text/plain' && params !== null && params.every(isTextCharset)
+    return isTextType(line.slice(colon + 1))
   })
 }
 
