@@ -26,7 +26,10 @@ import {
   type StageOk,
   type StageResult,
 } from '../core/result/stage-result.ts'
-import { obligationWalkExts, collectDataAccessObligations } from '../discovery/audit/data-access-obligations.ts'
+import {
+  obligationWalkExts,
+  collectDataAccessObligations,
+} from '../discovery/audit/data-access-obligations.ts'
 import { buildRepoSourceIndex, type RepoSourceFile } from '../discovery/repo-walk.ts'
 import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
 import { POLYGLOT_ORM_ADAPTERS } from '../discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'

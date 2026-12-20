@@ -72,12 +72,15 @@ export interface BuildCoverageGapOptions {
  * failure, cross-persona session state, and custody-confirmed unrecoverable session death. WAF: broker circuit-open
  * audits and target-throttle load events. OOB: canary relay stage faults.
  */
+// @syntactic-regex: host-emitted structured event-kind discriminants (closed internal enum), never message text
 const authGapEventKinds: ReadonlySet<string> = new Set([
   'persona.auth_failed',
   'broker.persona_scope_mismatch',
   'broker.persona_auth.degraded',
 ])
+// @syntactic-regex: host-emitted structured event-kind discriminants (closed internal enum), never message text
 const wafGapEventKinds: ReadonlySet<string> = new Set(['broker.circuit_open', 'broker.target_throttled'])
+// @syntactic-regex: host-emitted structured event-kind discriminants (closed internal enum), never message text
 const oobGapEventKinds: ReadonlySet<string> = new Set(['canary.stage_degraded'])
 
 type RunEvent = RunCoverageTelemetry['events'][number]

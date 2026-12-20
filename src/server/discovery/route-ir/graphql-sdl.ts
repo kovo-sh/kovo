@@ -87,7 +87,15 @@ export function parseGraphqlSdlOperations(text: string, file: string): GraphqlSd
       if (idx < 0) break
       from = idx + 5
       const after = text[idx + 5 + type.length]
-      if (after !== undefined && after !== ' ' && after !== '{' && after !== '\n' && after !== '\r' && after !== '@') continue
+      if (
+        after !== undefined &&
+        after !== ' ' &&
+        after !== '{' &&
+        after !== '\n' &&
+        after !== '\r' &&
+        after !== '@'
+      )
+        continue
       const open = text.indexOf('{', idx)
       if (open < 0) break
       const body = braceBody(text, open, 40_000)
@@ -97,7 +105,8 @@ export function parseGraphqlSdlOperations(text: string, file: string): GraphqlSd
         const t = rawLine.trim()
         if (depth === 0 && t && !t.startsWith('#') && !t.startsWith('"')) {
           const name = firstIdentifier(t)
-          if (name && declaresField(t, name)) out.push({ type, field: name, file, line: at(offset) })
+          if (name && declaresField(t, name))
+            out.push({ type, field: name, file, line: at(offset) })
         }
         for (const ch of rawLine) {
           if (ch === '(') depth += 1

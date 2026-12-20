@@ -39,7 +39,10 @@ export function parseGraphqlOperationSuffix(rawPath: string): { readonly transpo
 }
 
 /** Lift route / policy-lead operation suffixes into SDL-equivalent ops (`file` = owning transport path, e.g. `/metadata`). */
-export function deriveSuffixGraphqlOperations(routes: readonly GridRoute[], policyLeads?: readonly RouteHintedLead[]): GraphqlSdlOperation[] {
+export function deriveSuffixGraphqlOperations(
+  routes: readonly GridRoute[],
+  policyLeads?: readonly RouteHintedLead[],
+): GraphqlSdlOperation[] {
   const out: GraphqlSdlOperation[] = [], seen = new Set<string>()
   const take = (raw: string): void => {
     const parsed = parseGraphqlOperationSuffix(raw); if (!parsed) return
@@ -71,7 +74,13 @@ export function collapseSuffixedGraphqlRoutes(routes: readonly GridRoute[]): Gri
  * Single sweep-stage entry: merge suffix-derived ops into `sdlOperations` (SDL first, deduped by `type:field`) and hand back
  * transport-only routes. Idempotent, so every stage may call it on its own deps without double counting.
  */
-export function withSuffixGraphqlOperations<T extends { readonly routes?: readonly GridRoute[]; readonly sdlOperations?: readonly GraphqlSdlOperation[]; readonly policyLeads?: readonly RouteHintedLead[] }>(deps: T): T {
+export function withSuffixGraphqlOperations<
+  T extends {
+    readonly routes?: readonly GridRoute[]
+    readonly sdlOperations?: readonly GraphqlSdlOperation[]
+    readonly policyLeads?: readonly RouteHintedLead[]
+  },
+>(deps: T): T {
   const routes = deps.routes ?? [], derived = deriveSuffixGraphqlOperations(routes, deps.policyLeads)
   const collapsed = collapseSuffixedGraphqlRoutes(routes), routesChanged = collapsed.length !== routes.length || collapsed.some((r, i) => r !== routes[i])
   const sdl = deps.sdlOperations ?? [], have = new Set(sdl.map(op => `${op.type}:${op.field}`)), extra = derived.filter(op => !have.has(`${op.type}:${op.field}`))
