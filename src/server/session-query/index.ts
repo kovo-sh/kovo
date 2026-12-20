@@ -38,7 +38,10 @@ export interface SessionQuery {
   session(sessionId: SessionId): SessionRead
   /** Turn `turn` (1-based, commit order) of one worker session. */
   turn(sessionId: SessionId, turn: number): TurnLookup
-  /** One tool call joined to its turn and to the explore rounds / browser visits its sidecars attribute to it. */
+  /**
+   * One tool call joined to its turn, the explore rounds its `r<N>.call.json` sidecars attribute to it, and the browser
+   * visits sharing an exchange id with those rounds (`kovo inspect tool-call`, `/api/inspect/sessions/:id/tool-calls/:id`).
+   */
   toolCall(sessionId: SessionId, scratch: ScratchScope, toolCallId: string): ToolCallJoin
   /** One exchange row joined to the explore rounds / browser visits citing it. */
   exchange(runId: string, exchangeId: string, scratch: ScratchScope): ExchangeJoin
