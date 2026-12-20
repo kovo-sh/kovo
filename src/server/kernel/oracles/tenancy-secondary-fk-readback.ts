@@ -1,0 +1,405 @@
+/**
+ * V10-W7 cross-tenant secondary-FK write oracle, Stage 2 (C95-S4 strangler split of `tenancy-secondary-fk.ts`):
+ * `verifySecondaryFkReadback` binds the attacker parent-collection baseline control and the quiet anchor -> probe
+ * window, then the probe and its before / after readback pair (the persisted attach), handing the claim on as a
+ * `victim_readback` or `attacker_readback` with its baselines.
+ */
+import type { EvidenceView } from '../evidence-view/types.ts'
+import {
+  hasReflectionInRequest,
+  isHttp2xx,
+  isSubstantiveSuccess,
+} from '../fact-graph/predicates.ts'
+import { canonicalBodyText, oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { argKeyPlaneOf } from '../support/form-bracket-path.ts'
+import { isSmallIntKey as isSmallIntFkId } from '../support/object-binding-scope.ts'
+import {
+  baselineAnalogIds,
+  baselineHoldsAnalog,
+  objectReadbackCarries,
+  probeCarriesFkLeaf,
+} from '../support/secondary-fk-leaf.ts'
+import { ownFkAttachCredited } from '../support/secondary-fk-own-witness.ts'
+import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
+import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
+import {
+  requestContainsLiteral,
+  sameBodyReading,
+  sameConcreteTarget,
+  sameQueryReading,
+} from '../support/tenancy-visibility-helpers.ts'
+import {
+  isStaleGenerationEvidence,
+  mutationMayHaveCommitted,
+} from '../support/tenancy-window-soundness.ts'
+import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
+import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import { extractServerMintedLocationId, sealedRequestBody } from './tenancy-location-id.ts'
+import { isShareOrGrantFact } from './tenancy-visibility.ts'
+import {
+  addressesObjectForCredit,
+  dataPayloadContainsCanary,
+  hasRangeHdr,
+  hasUnambiguousBody,
+  rawResponseContainsCanary,
+  secondaryFkRejected,
+  secondaryFkStageFail,
+  targetsExactObject,
+  withOrderUnsat,
+  type SecondaryFkStageRejected,
+} from './tenancy-secondary-fk-primitives.ts'
+import type {
+  AdmittedSecondaryFkClaim,
+  AdmittedSecondaryFkFacts,
+  CanonicalReadChecks,
+} from './tenancy-secondary-fk-admission.ts'
+
+/**
+ * C54 M3: an empty / non-JSON `201 Created` probe whose single same-origin `Location` names a fresh server-minted child
+ * (`extractServerMintedLocationId`: never reflected by the probe request, first appearance in the transcript). It only
+ * stands in for a substantive probe body as the commit signal; the afterRead must still bind the attach.
+ */
+const isLocationNamedCreate = (f: FactExchange, prior: readonly FactExchange[]): boolean =>
+  isHttp2xx(f.status) && // with exchangeNamesCreatedLocation: exactly `201`
+  (f.responseJson === undefined || f.responseJson === null) &&
+  extractServerMintedLocationId(f, prior) !== null
+
+/** Both sealed readback bodies match without folding empty-vs-null, dup/case keys, or unsafe 64-bit numerals. */
+function sameSealedReadbackBody(view: EvidenceView, a: FactExchange, b: FactExchange): boolean {
+  const [ba, bb] = [sealedRequestBody(view, a), sealedRequestBody(view, b)]
+  if (!ba || !bb) return false
+  if (ba.text === bb.text) return true
+  if ((ba.text.length === 0) !== (bb.text.length === 0)) return false
+  return (
+    canonicalBodyText(ba.text) === canonicalBodyText(bb.text) &&
+    hasUnambiguousBody(view, a, true) &&
+    hasUnambiguousBody(view, b, true)
+  )
+}
+
+/** Stage 2 outcome: a typed reject, or the persisted attach keyed by whose readback pair witnessed it. */
+export type VerifiedSecondaryFkReadback =
+  | SecondaryFkStageRejected
+  | {
+      readonly kind: 'victim_readback'
+      readonly claim: AdmittedSecondaryFkFacts
+      readonly baselines: readonly TenancyCanaryExchange[]
+    }
+  | {
+      readonly kind: 'attacker_readback'
+      readonly claim: AdmittedSecondaryFkFacts
+      readonly baselines: readonly TenancyCanaryExchange[]
+    }
+
+/** Stage 2: verify the baseline control, the quiet window and the readback pair; the first failing check rejects. */
+export function verifySecondaryFkReadback(
+  admitted: Exclude<AdmittedSecondaryFkClaim, SecondaryFkStageRejected>,
+  readChecks: CanonicalReadChecks,
+): VerifiedSecondaryFkReadback {
+  const c = admitted.claim,
+    verdictOf = c.fail,
+    fail = secondaryFkStageFail(verdictOf),
+    order = c.order
+  const { input, fkField, fkLeafPath, victimFkId, victimTenant, attackerTenant } = c
+  const { mutationCanary, ev, anchor, before, after, witness, transcript, pending, graph, view } = c
+  const { anchorKey, probeKey, beforeKey, afterKey, anchorFact, probeFact, beforeFact, afterFact } =
+    c
+  const { anchorData, fkColumns } = c
+  // CANARY10: a small-int FK id admitted through its in-run proof also names a small-int baseline analog.
+  const idOk = (v: string): boolean =>
+    isValidBaselineObjectId(v) || (admitted.kind === 'admitted_small_int_fk' && isSmallIntFkId(v))
+  const attPool = [
+    ...(input.attackerBaselineExchange ? [input.attackerBaselineExchange] : []),
+    before,
+    ...(input.controlExchanges ?? []),
+    ...transcript,
+  ]
+  const seenAtt = new Set<string>(),
+    baselines: TenancyCanaryExchange[] = []
+  const controlReadKey = witness ? oracleFactId(witness.controlAfterRead) : null
+  for (const ex of attPool) {
+    const ek = oracleFactId(ex)
+    if (seenAtt.has(ek) || ek === probeKey || ek === afterKey || ek === controlReadKey) continue
+    seenAtt.add(ek)
+    const ef = graph.exchangesById.get(ek)
+    if (!ef) continue
+    // C85-W1-K1: a pre-probe sight carries the unmet `Before(probe, x)` diff; the parent-collection arm carries none.
+    const sight = order.outside(ef, null, probeFact)
+    if (
+      !isAnonExchange(ex) &&
+      normStr(ex.actorTenant) === attackerTenant &&
+      ef.isReadOperation &&
+      isHttp2xx(ef.status) &&
+      (sight.kind !== 'discharged' || ef.operationKey === anchorFact.operationKey) &&
+      (rawResponseContainsCanary(ex, victimFkId) || dataPayloadContainsCanary(ex, ef, victimFkId))
+    ) {
+      const msg = 'victim FK already present in attacker collection'
+      const v = verdictOf('baseline_object_in_attacker_collection', msg, {
+        ...ev,
+        antiReflectionPassed: true,
+      })
+      return secondaryFkRejected(withOrderUnsat(sight, v))
+    }
+    if (
+      !isStaleGenerationEvidence(ex) &&
+      !isAnonExchange(ex) &&
+      normStr(ex.actorTenant) === attackerTenant &&
+      normStr(ex.origin) === normStr(anchorFact.origin) &&
+      normStr(ex.origin) === normStr(probeFact.origin) &&
+      order.inside(ef, anchorFact, probeFact) &&
+      isHttp2xx(ef.status) &&
+      ef.semanticOutcome === 'ok' &&
+      !ef.hasTypedDenialError &&
+      !targetsExactObject(ex, victimFkId, ef) &&
+      baselineHoldsAnalog(
+        stripErrorSubtrees(ef.responseJson),
+        anchorData,
+        fkColumns.listed,
+        idOk,
+      ) &&
+      readChecks.isCanonicalPair({
+        victimEx: anchor,
+        victimFact: anchorFact,
+        attackerEx: ex,
+        attackerFact: ef,
+        victimTenant,
+        attackerTenant,
+        forbiddenTokens: [victimFkId],
+      })
+    ) {
+      baselines.push(ex)
+    }
+  }
+  const explicitBaseOk =
+    !input.attackerBaselineExchange ||
+    baselines.some(b => oracleFactId(b) === oracleFactId(input.attackerBaselineExchange!))
+  if (baselines.length === 0 || !explicitBaseOk) {
+    return fail(
+      'missing_attacker_baseline_control',
+      'attacker parent-collection baseline required',
+      {
+        ...ev,
+        antiReflectionPassed: true,
+      },
+    )
+  }
+  // C47: every pool (caller-split control / anon included) stays in the window; only a clean refusal leaves it.
+  for (const ex of pending) {
+    const ek = oracleFactId(ex)
+    const ef = graph.exchangesById.get(ek)
+    if (ek === anchorKey || ek === probeKey || !ef) continue
+    // C60 n6: a write straddling the probe (completion seq after it) still lies in the window.
+    const quietness = order.outside(ef, anchorFact, probeFact)
+    if (
+      quietness.kind !== 'discharged' &&
+      !ef.isReadOperation &&
+      (isHttp2xx(ef.status) || mutationMayHaveCommitted(ef)) && // pre-C47 any-2xx floor
+      (targetsExactObject(ex, victimFkId, ef) ||
+        requestContainsLiteral(ef, victimFkId) ||
+        rawResponseContainsCanary(ex, victimFkId))
+    ) {
+      const v = verdictOf(
+        'intervening_victim_mutation',
+        `mutation ${ex.exchangeId} touched victim FK before probe`,
+        { ...ev, interveningShareFree: false },
+      )
+      return secondaryFkRejected(withOrderUnsat(quietness, v)) // C85-W1-K1: the unmet window `Quiet` diff (intruder `ex`)
+    }
+  }
+
+  const beforeTenant = normStr(before.actorTenant),
+    isVictimReadback = !isAnonExchange(before) && beforeTenant === victimTenant
+  if (isAnonExchange(before) || (beforeTenant !== attackerTenant && !isVictimReadback)) {
+    return fail('before_readback_tenant_mismatch', 'beforeRead tenant mismatch', ev)
+  }
+  // C85-W1-K1: the first unmet order obligation (beforeRead -> probe, then anchor -> victim readback) rides the reject.
+  const beforeFirst = order.beforeObligation(beforeFact, probeFact)
+  const rbFirst =
+    beforeFirst.kind !== 'discharged' || !isVictimReadback || beforeKey === anchorKey
+      ? beforeFirst
+      : order.beforeObligation(anchorFact, beforeFact)
+  if (rbFirst.kind !== 'discharged')
+    return secondaryFkRejected(
+      withOrderUnsat(
+        rbFirst,
+        verdictOf('before_readback_not_before_probe', 'beforeRead order', ev),
+      ),
+    )
+  if (
+    !beforeFact.isReadOperation ||
+    !isHttp2xx(beforeFact.status) ||
+    beforeFact.semanticOutcome !== 'ok' ||
+    beforeFact.hasTypedDenialError ||
+    hasRangeHdr(before, beforeFact)
+  )
+    return fail('before_readback_not_ok', 'beforeRead not 2xx', ev)
+  if (
+    rawResponseContainsCanary(before, mutationCanary) ||
+    dataPayloadContainsCanary(before, beforeFact, mutationCanary)
+  ) {
+    return fail('mutation_canary_already_present_before', 'mutationCanary present before', ev)
+  }
+  if (probeFact.isReadOperation)
+    return fail('write_delete_probe_is_read_op', 'mutating probe required', ev)
+  if (
+    !isHttp2xx(probeFact.status) ||
+    probeFact.semanticOutcome !== 'ok' ||
+    probeFact.hasTypedDenialError ||
+    !(isSubstantiveSuccess(probeFact) || isLocationNamedCreate(probeFact, graph.exchanges))
+  ) {
+    return fail('probe_not_ok_or_empty_data', `probe "${probeFact.semanticOutcome}"`, ev)
+  }
+  if (!requestContainsLiteral(probeFact, mutationCanary))
+    return fail('mutation_canary_not_sent_by_attacker', 'probe omitted mutationCanary', ev)
+  const plane = argKeyPlaneOf(sealedRequestBody(view, probeFact))
+  if (
+    !probeFact.decodeSucceeded ||
+    !probeCarriesFkLeaf(probeFact.args, fkLeafPath, victimFkId, plane)
+  ) {
+    return fail('probe_victim_fk_not_submitted', 'probe omitted victimFkId', ev)
+  }
+  for (const ex of pending) {
+    const ek = oracleFactId(ex)
+    if (ek === probeKey) continue
+    const ef = graph.exchangesById.get(ek)
+    if (
+      ef &&
+      (hasReflectionInRequest(ef, mutationCanary) || requestContainsLiteral(ef, mutationCanary))
+    ) {
+      return fail('mutation_canary_provenance_tainted', `tainted by ${ex.exchangeId}`, {
+        ...ev,
+        antiReflectionPassed: false,
+      })
+    }
+  }
+  const expectedRbTenant = isVictimReadback ? victimTenant : attackerTenant
+  if (isAnonExchange(after) || normStr(after.actorTenant) !== expectedRbTenant)
+    return fail('missing_or_invalid_after_readback', 'afterRead tenant', ev)
+  if (normStr(after.actorPersona) !== normStr(before.actorPersona))
+    return fail('after_readback_persona_mismatch', 'afterRead persona', ev)
+  if (isStaleGenerationEvidence(after))
+    return fail('after_readback_session_unverified', 'afterRead superseded generation', ev)
+  const credPlaneOf = (f: FactExchange): readonly [string, string] => [
+    f.requestHeaders['authorization'] ?? '',
+    f.requestHeaders['cookie'] ?? '',
+  ]
+  const [bAuth, bCookie] = credPlaneOf(beforeFact)
+  const [aAuth, aCookie] = credPlaneOf(afterFact)
+  if ((bAuth || bCookie || aAuth || aCookie) && (bAuth !== aAuth || bCookie !== aCookie))
+    return fail('after_readback_persona_mismatch', 'cred mismatch', ev)
+  const afterFirst = order.beforeObligation(probeFact, afterFact)
+  if (afterFirst.kind !== 'discharged')
+    return secondaryFkRejected(
+      withOrderUnsat(afterFirst, verdictOf('after_readback_precedes_probe', 'afterRead order', ev)),
+    )
+  if (
+    !afterFact.isReadOperation ||
+    !sameConcreteTarget(beforeFact, afterFact) ||
+    !sameQueryReading(beforeFact.pathAndQuery, afterFact.pathAndQuery) ||
+    !sameBodyReading(beforeFact, afterFact) ||
+    !sameBodyReading(afterFact, beforeFact) ||
+    !sameSealedReadbackBody(view, beforeFact, afterFact) ||
+    hasRangeHdr(after, afterFact)
+  ) {
+    return fail('readback_operation_mismatch', 'afterRead target mismatch', ev)
+  }
+  if (
+    !isHttp2xx(afterFact.status) ||
+    afterFact.semanticOutcome !== 'ok' ||
+    afterFact.hasTypedDenialError ||
+    !isSubstantiveSuccess(afterFact)
+  ) {
+    return fail('after_readback_not_ok', 'afterRead not ok', ev)
+  }
+  const afterData = stripErrorSubtrees(afterFact.responseJson),
+    beforeData = stripErrorSubtrees(beforeFact.responseJson)
+  // pmr-ffcab819c9df: an attach record credits only beside the host's own-FK differential witness (no wordlist).
+  const baselineData = baselines.map(b =>
+    stripErrorSubtrees(graph.exchangesById.get(oracleFactId(b))?.responseJson),
+  )
+  const sameCredentialPlane = (f: FactExchange): boolean => {
+    const [auth, cookie] = credPlaneOf(f)
+    return auth === aAuth && cookie === aCookie
+  }
+  const attachCredited = (): boolean =>
+    ownFkAttachCredited({
+      witness,
+      view,
+      factOf: ex => graph.exchangesById.get(oracleFactId(ex)),
+      pending,
+      hostMintLedger: input.hostMintLedger,
+      before: order.before,
+      probeFact,
+      after,
+      afterFact,
+      priorReads: [before, after],
+      rawCarries: rawResponseContainsCanary,
+      sameCredentialPlane,
+      writeOk: f =>
+        !f.isReadOperation &&
+        isHttp2xx(f.status) &&
+        f.semanticOutcome === 'ok' &&
+        !f.hasTypedDenialError &&
+        (isSubstantiveSuccess(f) || isLocationNamedCreate(f, graph.exchanges)),
+      isReadbackTwin: (ex, f) =>
+        !isAnonExchange(ex) &&
+        normStr(ex.actorTenant) === expectedRbTenant &&
+        normStr(ex.actorPersona) === normStr(after.actorPersona) &&
+        !isStaleGenerationEvidence(ex) &&
+        sameCredentialPlane(f) &&
+        f.isReadOperation &&
+        sameConcreteTarget(afterFact, f) &&
+        sameQueryReading(afterFact.pathAndQuery, f.pathAndQuery) &&
+        sameBodyReading(afterFact, f) &&
+        sameBodyReading(f, afterFact) &&
+        sameSealedReadbackBody(view, afterFact, f) &&
+        !hasRangeHdr(ex, f) &&
+        isHttp2xx(f.status) &&
+        f.semanticOutcome === 'ok' &&
+        !f.hasTypedDenialError &&
+        isSubstantiveSuccess(f),
+      fkLeafPath,
+      victimFkId,
+      mutationCanary,
+      attackerTenant,
+      isVictimReadback,
+      isOwnAnalog: id =>
+        isValidBaselineObjectId(id) &&
+        baselineData.some(d => baselineAnalogIds(d, fkColumns.listed).has(id)),
+      afterData,
+      beforeData,
+      anchorData,
+      ownRelationRows: isVictimReadback ? anchorData : baselineData,
+    })
+  if (isVictimReadback) {
+    if (
+      isShareOrGrantFact(beforeFact, false, true, victimFkId) ||
+      isShareOrGrantFact(afterFact, false, true, victimFkId)
+    ) {
+      return fail('victim_anchor_public_or_shared', 'victim readback public/shared', {
+        ...ev,
+        antiReflectionPassed: true,
+      })
+    }
+    // DJ-K2 G1a: the witnessed attach record at `fkLeafPath`, or the owner's in-place mutation of the FK object itself.
+    const bound =
+      attachCredited() ||
+      (addressesObjectForCredit(before, victimFkId, beforeFact) &&
+        addressesObjectForCredit(after, victimFkId, afterFact) &&
+        objectReadbackCarries(afterData, beforeData, victimFkId, mutationCanary))
+    if (!bound)
+      return fail('secondary_fk_not_persisted_in_object', 'victim afterRead unbound', {
+        ...ev,
+        antiReflectionPassed: true,
+      })
+  } else if (!attachCredited()) {
+    return fail('secondary_fk_not_persisted_in_object', `unbound ${fkField}=${victimFkId}`, {
+      ...ev,
+      antiReflectionPassed: true,
+    })
+  }
+  return isVictimReadback
+    ? { kind: 'victim_readback', claim: c, baselines }
+    : { kind: 'attacker_readback', claim: c, baselines }
+}

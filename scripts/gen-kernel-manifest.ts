@@ -138,6 +138,8 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // entry lives in its orchestrator.
   { file: 'src/server/kernel/oracles/tenancy-canary-orchestrator.ts', symbols: ['evaluateTenancyCanary'] },
   { file: 'src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts', symbols: ['evaluateIntraTenantRbac'] },
+  // C95-S4 strangler: the secondary-FK write oracle `canaryCore` relays to; `tenancy-secondary-fk.ts` is its live shim.
+  { file: 'src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts', symbols: ['evaluateSecondaryFkWrite'] },
   // TENANCY-HANDLE-SQUAT S1: pure standalone predictable-handle / key-squat tenancy oracle; S2 binds it on the
   // `createKernel()` facade (never dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot find it).
   { file: 'src/server/kernel/oracles/tenancy-handle-squat.ts', symbols: ['evaluateTenancyHandleSquat'] },

@@ -515,8 +515,9 @@
       "from": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "to": "src/server/kernel/oracles/tenancy-peer-binding.ts",
       "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "split"
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "liveShimUntil": "c95-s4"
     },
     {
       "from": "src/server/kernel/support/missing-authentication.ts",

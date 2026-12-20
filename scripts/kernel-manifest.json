@@ -213,6 +213,11 @@
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
     "src/server/kernel/oracles/tenancy-probe-window.ts",
     "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
+    "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
+    "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts",
+    "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
+    "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
+    "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
     "src/server/kernel/oracles/tenancy-secondary-fk.ts",
     "src/server/kernel/oracles/tenancy-server-defaults.ts",
     "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
@@ -506,6 +511,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -552,6 +558,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -583,7 +590,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -595,7 +603,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -621,6 +630,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -665,6 +675,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -717,6 +728,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
@@ -748,6 +760,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -793,6 +806,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -826,6 +840,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
@@ -847,6 +862,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessMarkupImpact",
         "src/server/proof-receipt.ts::verifyReceipt",
@@ -877,6 +893,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
@@ -890,7 +907,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -917,6 +935,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -963,6 +982,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -1018,6 +1038,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
@@ -1046,6 +1067,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
@@ -1073,6 +1095,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
@@ -1087,7 +1110,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -1123,6 +1147,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
@@ -1144,6 +1169,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -1182,6 +1208,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -1795,7 +1822,8 @@
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -1820,6 +1848,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -1861,6 +1890,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -1902,6 +1932,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -1946,6 +1977,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -1990,6 +2022,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -2032,6 +2065,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -2078,6 +2112,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -2122,6 +2157,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -2153,6 +2189,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
@@ -2175,6 +2212,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -2200,7 +2238,8 @@
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -2229,6 +2268,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -2258,6 +2298,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -2273,6 +2314,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -2340,6 +2382,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
@@ -2369,6 +2412,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -2411,6 +2455,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -2472,6 +2517,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -2563,6 +2609,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
@@ -2721,6 +2768,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -2747,6 +2795,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -2980,6 +3029,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
@@ -3014,6 +3064,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -3045,6 +3096,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -3075,6 +3127,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
@@ -3575,7 +3628,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -3673,15 +3727,71 @@
       ]
     },
     {
-      "file": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "file": "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
       "reasons": [
         "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "confirmation_entrypoint"
+      ],
+      "matchedExports": [
+        "evaluateSecondaryFkWrite"
+      ],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/oracles/tenancy-server-defaults.ts",
@@ -3710,7 +3820,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -3770,6 +3881,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -3793,6 +3905,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -3924,6 +4037,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -3950,6 +4064,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -3976,6 +4091,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -4132,7 +4248,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4143,7 +4260,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4228,6 +4346,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/support/observed-baseline.ts::baselineSettlement",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -4270,7 +4389,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4282,7 +4402,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4299,6 +4420,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
@@ -4310,7 +4432,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4321,7 +4444,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4377,6 +4501,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -4434,7 +4559,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4459,6 +4585,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/proof-receipt.ts::verifyReceipt",
@@ -4490,6 +4617,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
@@ -4519,6 +4647,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -4559,6 +4688,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -4594,7 +4724,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4614,7 +4745,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4703,6 +4835,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -4744,6 +4877,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
@@ -4784,6 +4918,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -4811,7 +4946,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4821,7 +4957,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -4864,6 +5001,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -4890,6 +5028,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -4927,6 +5066,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -4953,6 +5093,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -4987,7 +5128,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5012,6 +5154,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -5063,7 +5206,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5115,6 +5259,7 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
@@ -5133,6 +5278,7 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
@@ -5146,7 +5292,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5156,7 +5303,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5166,7 +5314,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5176,7 +5325,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5186,7 +5336,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5196,7 +5347,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5246,7 +5398,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5256,7 +5409,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5293,6 +5447,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -5351,7 +5506,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5365,6 +5521,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt"
@@ -5432,6 +5589,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -5637,6 +5795,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -5689,6 +5848,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -5729,6 +5889,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
@@ -5797,7 +5958,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5807,7 +5969,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -5822,6 +5985,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -5952,6 +6116,7 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -5974,7 +6139,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6006,7 +6172,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6018,7 +6185,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6059,7 +6227,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6071,7 +6240,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6105,7 +6275,8 @@
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6116,7 +6287,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6129,7 +6301,8 @@
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6143,7 +6316,8 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6190,6 +6364,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
@@ -6219,6 +6394,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -6276,6 +6452,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -6337,6 +6514,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -6378,6 +6556,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -6389,7 +6568,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6433,7 +6613,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6457,7 +6638,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6479,7 +6661,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {
@@ -6504,6 +6687,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -6549,6 +6733,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
@@ -6586,6 +6771,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
@@ -6826,6 +7012,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -6872,6 +7059,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -6918,6 +7106,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -6964,6 +7153,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -7009,6 +7199,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -7054,6 +7245,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -7100,6 +7292,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -7146,6 +7339,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -7192,6 +7386,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -7237,6 +7432,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
@@ -7280,6 +7476,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -7316,6 +7513,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -7362,6 +7560,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -7408,6 +7607,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::ctlRead",
@@ -7460,6 +7660,7 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt"
