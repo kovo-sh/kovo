@@ -96,6 +96,47 @@ export function isHostFreshTenantAttestation(a: unknown): a is HostFreshTenantAt
   return a === HOST_FRESH_TENANT_ATTESTATION
 }
 
+/**
+ * DJ-DBDIFF G3: the host's planted-row custody of a DB row-diff bracket's judged row, the row-scoped premise a stage
+ * credit stands on when no fresh-tenant attestation exists. The host releases it only for a row its own lab plant
+ * sealed as the owner's custody (`ownerFkWalk: 'owned'` under at least one declared owner FK parent) whose FK parents
+ * no other tenant's sealed custody row shares: the row exists because the host planted it under the owner's own
+ * anchors, so no row-level share predates it and no tenant link through its planted parents reaches the actor. The
+ * kernel still vetoes the credit when the actor already reads the row on the sealed wire (`actor_reads_row`). Like
+ * the fresh-tenant seal it is object identity with a module-private frozen value: a structurally identical record
+ * (decoded JSON, agent args, a spread copy, a Proxy) is never that object and stays unattested.
+ */
+declare const HOST_PLANTED_ROW_SEAL: unique symbol
+export type HostPlantedRowCustody = { readonly kind: 'host_planted_row' } & {
+  readonly [HOST_PLANTED_ROW_SEAL]: true
+}
+/** The bracket's row-scoped grant premise: the host's sealed planted-row custody, or none (fail closed). */
+export type DbRowGrantPremise = HostPlantedRowCustody | { readonly kind: 'unattested' }
+const DB_ROW_GRANT_UNATTESTED: DbRowGrantPremise = Object.freeze({ kind: 'unattested' })
+const HOST_PLANTED_ROW_CUSTODY = Object.freeze({
+  kind: 'host_planted_row' as const,
+}) as HostPlantedRowCustody
+
+/** The judged row's sealed plant custody as the host attests it (`foreignParent`: another tenant shares a parent). */
+export interface PlantedRowCustodyClaim {
+  readonly ownerFkWalk: 'owned' | 'owner_fk_foreign'
+  readonly fkParents: readonly unknown[]
+  readonly foreignParent: boolean
+}
+
+/** The host producer: the sealed premise for an owned planted row under unshared owner parents, else unattested. */
+export function hostPlantedRowCustodyOf(row: PlantedRowCustodyClaim | null): DbRowGrantPremise {
+  return row !== null &&
+    row.ownerFkWalk === 'owned' &&
+    row.fkParents.length > 0 &&
+    !row.foreignParent
+    ? HOST_PLANTED_ROW_CUSTODY
+    : DB_ROW_GRANT_UNATTESTED
+}
+export function isHostPlantedRowCustody(a: unknown): a is HostPlantedRowCustody {
+  return a === HOST_PLANTED_ROW_CUSTODY
+}
+
 /** One sealed timeline exchange as the caller's custody view reads it. */
 export interface ProvenanceExchange {
   readonly id: string

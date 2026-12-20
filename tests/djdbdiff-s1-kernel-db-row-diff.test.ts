@@ -4,8 +4,10 @@
  * `evaluateDbRowDiffStage`), plus the stage itself under the host signing key. Six vulnerable shapes credit at the stage
  * (boolean, enum, integer, FK link, delete, blind text marker); every clean twin rejects with its exact `db_row_diff_*`
  * reason. pmr-9e3a10416070: the kernel route keeps the cross-tenant request's fail-closed premises, so a stage credit
- * without the host's fresh-tenant attestation (CE-03: a pre-run grant on the row) and a request naming no canary custody
- * (Gap 2A Blocker 2) never confirm.
+ * without the host's fresh-tenant attestation or its sealed planted-row custody of the judged row (CE-03 / DJ-DBDIFF
+ * G3: a pre-run grant on the row), a credit the actor's own served read of the row vetoes, and a request naming no
+ * canary custody (Gap 2A Blocker 2) never confirm. Every vulnerable shape confirms through the kernel route under the
+ * host's planted-row custody.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -22,22 +24,27 @@ import {
   sealLedger,
   type CrossTenantDeltaRequest,
 } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import {
-  dbRowDiffEvaluation,
-  evaluateDbRowDiffStage,
-} from '../src/server/kernel/causal/db-row-diff-stage.ts'
+import { evaluateDbRowDiffStage } from '../src/server/kernel/causal/db-row-diff-stage.ts'
 import type {
   DbRowDiffBracket,
   DbRowDiffOriginQuiesce,
 } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
+import { hostPlantedRowCustodyOf } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { DB_ROW_DIFF_REJECT_CODES } from '../src/server/verify/leads/reject-codes/db-row-diff.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 
 const KEY = 'djdbdiff-s1-test-host-signing-key'
 const ORIGIN = 'https://app.example.test'
-const TARGET = '/api/records/r-5'
+/** principal_b's row key: a high-entropy object id (a small serial key never addresses a row). */
+const PK = '3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f'
+const TARGET = `/api/records/${PK}`
+/** principal_a's own row (its calibration target) and its request target. */
+const OWN_PK = '9d2e4b6a-1c3f-4a8e-b7d5-0e6f2a4c8b1d'
+const OWN_TARGET = `/api/records/${OWN_PK}`
+const ASSIGNEE_0 = 'usr-3b9d7e1c5a'
+const ASSIGNEE_1 = 'usr-8f2a6c4e0d'
 const MARKER = 'kovo_tc_9f2c4a7e1b6d3085c4e7a29f1d6b8e30'
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'sentOrder' | 'doneOrder'>
 
@@ -79,6 +86,7 @@ const BASE: Cells = {
   status: ['enum', 'pending'],
   amount: ['signed_int', '100'],
   office_id: ['unsigned_int', '2'],
+  assignee_id: ['uuid', ASSIGNEE_0],
   note: ['text', 'hello'],
   updated_at: ['temporal', '2026-01-01T00:00:00Z'],
 }
@@ -122,22 +130,42 @@ interface Scenario {
   readonly owner?: RowOwnerCustody
   /** Extra rows per snapshot (an audit insert, an owner sibling row). */
   readonly extra?: Partial<Record<Snap, readonly DbRowObservation[]>>
-  /** The whole host timeline (default: s0, anon, outsider, s1, probe, s2, s3). */
+  /** The whole host timeline (default: s0, anon / outsider denied replays of the probe, s1, probe, s2, s3). */
   readonly timeline?: (probe: Raw) => readonly Entry[]
   readonly controls?: readonly string[]
   readonly marker?: string
   readonly calibration?: { readonly actorPk: string; readonly pre: Cells; readonly post: Cells }
+  /** The judged row's key (default: the high-entropy `PK`). */
+  readonly pk?: string
   readonly quiesce?: Partial<DbRowDiffOriginQuiesce>
   readonly patch?: (tag: Snap, fact: HostDbRowSnapshotFact) => HostDbRowSnapshotFact
   readonly prior?: readonly Raw[]
+  /** The host's sealed planted-row custody of the judged row (default: unattested). */
+  readonly planted?: boolean
 }
+
+/** The host producer's sealed premise: an owned planted row under one owner FK parent no other tenant shares. */
+/** The host producer's fail-closed premise (no sealed planted row). */
+const UNATTESTED = hostPlantedRowCustodyOf(null)
+const PLANTED = hostPlantedRowCustodyOf({
+  ownerFkWalk: 'owned',
+  fkParents: [{ parentTable: 'offices', parentPk: '2' }],
+  foreignParent: false,
+})
 
 const patchTarget = (status: number, body?: unknown): Raw =>
   wire(ACTOR, 'PATCH', TARGET, status, body)
+/** A denied replay of the probe's own request by `who` (bodyless when the served probe answered bodyless). */
+function deniedReplay(who: Who | null, probe: Raw, status: number): Raw {
+  const body = typeof probe.requestBody === 'string' ? JSON.parse(probe.requestBody) : undefined
+  assert.ok(typeof probe.pathAndQuery === 'string', 'a probe names its request target')
+  const denial = wire(who, probe.method, probe.pathAndQuery, status, body)
+  return probe.responseBody === '' ? { ...denial, responseHeaders: {}, responseBody: '' } : denial
+}
 const DEFAULT_TIMELINE = (probe: Raw): readonly Entry[] => [
   snap('s0'),
-  ex('anon', wire(null, 'PATCH', TARGET, 401, { exported: true })),
-  ex('outsider', wire(PEER, 'PATCH', TARGET, 403, { exported: true })),
+  ex('anon', deniedReplay(null, probe, 401)),
+  ex('outsider', deniedReplay(PEER, probe, 403)),
   snap('s1'),
   ex('probe', probe),
   snap('s2'),
@@ -163,7 +191,7 @@ function scenario(o: Scenario = {}): {
               tag === 'calPre' ? o.calibration!.pre : o.calibration!.post,
             ),
           ]
-        : [row('records', 'r-5', owner, target[tag])]
+        : [row('records', o.pk ?? PK, owner, target[tag])]
     return [...own, ...(o.extra?.[tag] ?? [])]
   }
   const timeline = (o.timeline ?? DEFAULT_TIMELINE)(probe)
@@ -190,7 +218,7 @@ function scenario(o: Scenario = {}): {
         epochId: 'epoch-1',
         span: { startOrder: sent, endOrder: done },
         catalogDigest: 'catalog-1',
-        tables: ['records', 'audit_log'],
+        tables: ['records', 'audit_log', 'tasks'],
         capture: {
           kind: 'complete',
           rows,
@@ -209,7 +237,7 @@ function scenario(o: Scenario = {}): {
   }
   const bracket: DbRowDiffBracket = {
     targetTable: 'records',
-    targetPk: 'r-5',
+    targetPk: o.pk ?? PK,
     s0PreControl: get('s0'),
     s1PreProbe: get('s1'),
     s2PostProbe: get('s2'),
@@ -236,6 +264,7 @@ function scenario(o: Scenario = {}): {
       epochDelta: 3,
       ...o.quiesce,
     },
+    grantPremise: o.planted === true ? PLANTED : UNATTESTED,
   }
   const priorRunExchanges = (o.prior ?? []).map((r, i) => ({
     origin: ORIGIN,
@@ -266,6 +295,27 @@ function scenario(o: Scenario = {}): {
   return { req, bracket }
 }
 
+/** principal_a's own-row calibration of the probe's PATCH `body`: the same command on `OWN_PK`, read before / after. */
+const calibratedPatch = (body: unknown, post: Cells): Scenario => ({
+  probe: patchTarget(200, body),
+  target: { s2: post, s3: post },
+  calibration: { actorPk: OWN_PK, pre: BASE, post },
+  timeline: probe => [
+    snap('calPre'),
+    ex('calibrate', wire(ACTOR, 'PATCH', OWN_TARGET, 200, body)),
+    snap('calPost'),
+    ...DEFAULT_TIMELINE(probe),
+  ],
+})
+/** The judged row's FK re-linked to a high-entropy id the probe's body carried. */
+const RELINKED: Cells = { ...BASE, assignee_id: ['uuid', ASSIGNEE_1] }
+const relinkProbe = (status: number): Raw => patchTarget(status, { assignee_id: ASSIGNEE_1 })
+/** The default timeline without the anonymous replay (only the third-tenant peer denial is cited). */
+const PEER_ONLY: Pick<Scenario, 'controls' | 'timeline'> = {
+  controls: ['outsider'],
+  timeline: probe => DEFAULT_TIMELINE(probe).filter(e => e.kind !== 'ex' || e.tag !== 'anon'),
+}
+
 const settle = (o: Scenario = {}) => createKernel().evaluateCausalProof(scenario(o).req)
 /** The rejected evaluation's primitive miss (its `reason` is the closed `db_row_diff_*` code). */
 function miss(r: ReturnType<typeof settle>): {
@@ -281,16 +331,15 @@ function miss(r: ReturnType<typeof settle>): {
 const PRIOR_GRANT_REASON = 'causal_prior_grant_unproven:fresh_tenant_unattested'
 
 /**
- * A vulnerable shape: the stage credits it under the host signing key, while the kernel route still fails closed on the
- * unattested fresh-tenant premise (no host producer attests fresh tenants yet). Returns the stage's causal evaluation.
+ * A vulnerable shape: the kernel route confirms it under the host's sealed planted-row custody of the judged row, and
+ * fails closed without that premise (no host producer attests fresh tenants). Returns the kernel's evaluation.
  */
 function vulnerable(o: Scenario) {
-  const { req, bracket } = scenario(o)
-  const kernel = createKernel().evaluateCausalProof(req)
-  assert.equal(kernel.confirmed, false)
-  assert.equal(kernel.ok || kernel.rejectCode, 'causal_premise_unmet')
-  assert.equal(miss(kernel).reason, PRIOR_GRANT_REASON)
-  return dbRowDiffEvaluation(stage(req, bracket, KEY))
+  const unattested = createKernel().evaluateCausalProof(scenario(o).req)
+  assert.equal(unattested.confirmed, false)
+  assert.equal(unattested.ok || unattested.rejectCode, 'causal_premise_unmet')
+  assert.equal(miss(unattested).reason, PRIOR_GRANT_REASON)
+  return createKernel().evaluateCausalProof(scenario({ ...o, planted: true }).req)
 }
 
 const AUDIT_INSERT: readonly DbRowObservation[] = [
@@ -303,15 +352,15 @@ const AUDIT_INSERT: readonly DbRowObservation[] = [
 ]
 const TOUCHED = '2026-01-02T00:00:00Z'
 
-describe('DJ-DBDIFF S1 vulnerable shapes credit at the stage; the kernel route fails closed unattested', () => {
-  test('boolean flip bound to the probe body credits; the temporal bump and an audit insert never matter', () => {
+describe('DJ-DBDIFF S1 vulnerable shapes confirm under planted-row custody; fail closed unattested', () => {
+  test('calibrated boolean flip credits; the temporal bump and an audit insert never matter', () => {
     const after: Cells = {
       ...BASE,
       exported: ['boolean', 'true'],
       updated_at: ['temporal', TOUCHED],
     }
     const r = vulnerable({
-      target: { s2: after, s3: after },
+      ...calibratedPatch({ exported: true }, after),
       extra: { s2: AUDIT_INSERT, s3: AUDIT_INSERT },
     })
     assert.equal(r.confirmed, true)
@@ -320,71 +369,35 @@ describe('DJ-DBDIFF S1 vulnerable shapes credit at the stage; the kernel route f
 
   test('enum transition by a bodyless command credits through principal_a own-row calibration', () => {
     const approved: Cells = { ...BASE, status: ['enum', 'approved'] }
-    const command = (who: Who, id: number) => wire(who, 'POST', `/api/records/${id}/approve`, 200)
+    const command = (who: Who, pk: string) => wire(who, 'POST', `/api/records/${pk}/approve`, 200)
     const r = vulnerable({
-      probe: command(ACTOR, 5),
+      probe: command(ACTOR, PK),
       target: { s2: approved, s3: approved },
-      calibration: { actorPk: 'r-9', pre: BASE, post: approved },
+      calibration: { actorPk: '9', pre: BASE, post: approved },
       timeline: probe => [
         snap('calPre'),
-        ex('calibrate', command(ACTOR, 9)),
+        ex('calibrate', command(ACTOR, '9')),
         snap('calPost'),
-        ...DEFAULT_TIMELINE(probe).map(e =>
-          e.kind === 'ex' && e.tag !== 'probe'
-            ? ex(
-                e.tag,
-                wire(
-                  e.tag === 'anon' ? null : PEER,
-                  'POST',
-                  '/api/records/5/approve',
-                  e.tag === 'anon' ? 401 : 403,
-                ),
-              )
-            : e,
-        ),
+        ...DEFAULT_TIMELINE(probe),
       ],
     })
     assert.equal(r.confirmed, true)
   })
 
-  test('integer amount written from the probe body credits', () => {
+  test('calibrated integer amount written from the probe body credits', () => {
     const after: Cells = { ...BASE, amount: ['signed_int', '250'] }
-    const r = vulnerable({
-      probe: patchTarget(200, { amount: 250 }),
-      target: { s2: after, s3: after },
-    })
+    const r = vulnerable(calibratedPatch({ amount: 250 }, after))
     assert.equal(r.confirmed, true)
   })
 
-  test('FK re-link written from the probe body credits', () => {
-    const after: Cells = { ...BASE, office_id: ['unsigned_int', '7'] }
-    const r = vulnerable({
-      probe: patchTarget(200, { office_id: 7 }),
-      target: { s2: after, s3: after },
-    })
+  test('FK re-link to a high-entropy id the probe body carried credits uncalibrated', () => {
+    const r = vulnerable({ probe: relinkProbe(200), target: { s2: RELINKED, s3: RELINKED } })
     assert.equal(r.confirmed, true)
   })
 
   test('blind delete answered 204 with no HTTP readback credits from the row going absent', () => {
     const del = wire(ACTOR, 'DELETE', TARGET, 204)
-    const r = vulnerable({
-      probe: del,
-      target: { s2: 'absent', s3: 'absent' },
-      timeline: probe =>
-        DEFAULT_TIMELINE(probe).map(e =>
-          e.kind === 'ex' && e.tag !== 'probe'
-            ? ex(
-                e.tag,
-                wire(
-                  e.tag === 'anon' ? null : PEER,
-                  'DELETE',
-                  TARGET,
-                  e.tag === 'anon' ? 401 : 403,
-                ),
-              )
-            : e,
-        ),
-    })
+    const r = vulnerable({ probe: del, target: { s2: 'absent', s3: 'absent' } })
     assert.equal(r.confirmed, true)
   })
 
@@ -394,17 +407,20 @@ describe('DJ-DBDIFF S1 vulnerable shapes credit at the stage; the kernel route f
       probe: patchTarget(200, { note: `ticket ${MARKER}` }),
       target: { s2: after, s3: after },
       marker: MARKER,
+      ...PEER_ONLY,
     })
     assert.equal(r.confirmed, true)
     assert.equal(r.ok && r.evidence.entropyBits, 128)
   })
 
-  test('the stage verifies host signatures under the signing key and confirms the boolean flip', () => {
-    const after: Cells = { ...BASE, exported: ['boolean', 'true'] }
-    const { req, bracket } = scenario({ target: { s2: after, s3: after } })
+  test('the stage verifies host signatures under the signing key and confirms the FK re-link', () => {
+    const { req, bracket } = scenario({
+      probe: relinkProbe(200),
+      target: { s2: RELINKED, s3: RELINKED },
+    })
     const out = stage(req, bracket, KEY)
     assert.equal(out.confirmed, true)
-    assert.deepEqual(out.confirmed && out.credit, { kind: 'typed_intent', column: 'exported' })
+    assert.deepEqual(out.confirmed && out.credit, { kind: 'typed_intent', column: 'assignee_id' })
   })
 })
 
@@ -446,7 +462,7 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
 
   test('clean twin: background drift on another owner row between s0 and s1', () => {
     const sibling = (v: string) => [
-      row('records', 'r-6', owned(OWNER), { ...BASE, amount: ['signed_int', v] }),
+      row('records', '6', owned(OWNER), { ...BASE, amount: ['signed_int', v] }),
     ]
     const r = settle({
       target: { s2: FLIPPED, s3: FLIPPED },
@@ -529,7 +545,7 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
       target: { s2: FLIPPED, s3: FLIPPED },
       patch: (tag, f) =>
         tag === 's2' && f.capture.kind === 'complete'
-          ? { ...f, capture: { ...f.capture, rows: [row('records', 'r-5', owned(OWNER), BASE)] } }
+          ? { ...f, capture: { ...f.capture, rows: [row('records', PK, owned(OWNER), BASE)] } }
           : f,
     })
     assert.equal(r.confirmed, false)
@@ -594,7 +610,7 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
   test('clean twin: the owner shared the row on the wire earlier in the run', () => {
     const r = settle({
       target: { s2: FLIPPED, s3: FLIPPED },
-      prior: [wire(OWNER, 'POST', '/api/records/r-5/shares', 201, { with: 'attacker' })],
+      prior: [wire(OWNER, 'POST', `${TARGET}/shares`, 201, { with: 'attacker' })],
     })
     assert.equal(r.confirmed, false)
     assert.equal(miss(r).reason, 'db_row_diff_victim_wire_write')
@@ -604,7 +620,8 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
     // The actor already reads the foreign row in an earlier round (a pre-run share the stage cannot see): the stage alone
     // credits the flip, but the kernel route keeps CE-03 and fails closed without the host's fresh-tenant attestation.
     const { req, bracket } = scenario({
-      target: { s2: FLIPPED, s3: FLIPPED },
+      probe: relinkProbe(200),
+      target: { s2: RELINKED, s3: RELINKED },
       prior: [wire(ACTOR, 'GET', TARGET, 200)],
     })
     assert.equal(stage(req, bracket, KEY).confirmed, true)
@@ -670,16 +687,11 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
       probe: patchTarget(200, { note: MARKER }),
       target: { s2: marked, s3: marked },
       marker: MARKER,
-      timeline: probe =>
-        DEFAULT_TIMELINE(probe).map(e =>
-          e.kind === 'ex' && e.tag === 'outsider'
-            ? ex(e.tag, wire(PEER, 'PATCH', TARGET, 403, { note: MARKER }))
-            : e,
-        ),
+      prior: [wire(PEER, 'GET', `/api/search?q=${MARKER}`, 200)],
     })
     assert.equal(shared.confirmed, false)
     assert.equal(miss(shared).reason, 'db_row_diff_marker_not_probe_only')
-    const sibling = [row('records', 'r-6', owned(OWNER), marked)]
+    const sibling = [row('records', '6', owned(OWNER), marked)]
     const preexisting = settle({
       probe: patchTarget(200, { note: MARKER }),
       target: { s2: marked, s3: marked },
@@ -707,20 +719,20 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
     const command = (who: Who | null, pk: string, status: number) =>
       wire(who, 'POST', `/api/records/${pk}/approve`, status)
     const r = settle({
-      probe: command(ACTOR, 'r-5', 200),
+      probe: command(ACTOR, PK, 200),
       target: { s2: approved, s3: approved },
-      calibration: { actorPk: 'r-9', pre: BASE, post: approved },
+      calibration: { actorPk: '9', pre: BASE, post: approved },
       quiesce: { ownMutatingExchanges: 4, epochDelta: 4 },
       timeline: probe => [
         snap('s0'),
-        ex('anon', command(null, 'r-5', 401)),
-        ex('outsider', command(PEER, 'r-5', 403)),
+        ex('anon', command(null, PK, 401)),
+        ex('outsider', command(PEER, PK, 403)),
         snap('s1'),
         ex('probe', probe),
         snap('s2'),
         snap('s3'),
         snap('calPre'),
-        ex('calibrate', command(ACTOR, 'r-9', 200)),
+        ex('calibrate', command(ACTOR, '9', 200)),
         snap('calPost'),
       ],
     })
@@ -729,9 +741,189 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
   })
 })
 
+describe('DJ-DBDIFF S1 fix-forward: control and probe bind to the judged row', () => {
+  const relinked = { target: { s2: RELINKED, s3: RELINKED } } as const
+
+  test('the relink control case: probe on the row, third-tenant bound denial, high-entropy value confirms', () => {
+    assert.equal(vulnerable({ probe: relinkProbe(200), ...relinked, ...PEER_ONLY }).confirmed, true)
+  })
+
+  test('clean twin: an anonymous denial alone never discharges (a shared row any signed-in principal may write)', () => {
+    const r = settle({
+      probe: relinkProbe(200),
+      ...relinked,
+      controls: ['anon'],
+      timeline: probe =>
+        DEFAULT_TIMELINE(probe).filter(e => e.kind !== 'ex' || e.tag !== 'outsider'),
+    })
+    assert.equal(r.confirmed, false)
+    assert.equal(miss(r).reason, 'db_row_diff_control_not_denied')
+  })
+
+  test('clean twin: a probe on the actor own object never speaks for a victim row a side effect moved', () => {
+    const own = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { assignee_id: ASSIGNEE_1 })
+    const r = settle({ probe: own, ...relinked })
+    assert.equal(r.confirmed, false)
+    assert.equal(miss(r).reason, 'db_row_diff_target_unobserved')
+  })
+
+  test('clean twin: a write to the actor own object whose body links the victim row id never addresses it', () => {
+    const own = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { assignee_id: ASSIGNEE_1, parent_id: PK })
+    const r = settle({ probe: own, ...relinked })
+    assert.equal(r.confirmed, false)
+    assert.equal(miss(r).reason, 'db_row_diff_target_unobserved')
+  })
+
+  test('clean twin: a low-entropy serial key never addresses the row, even in the request target', () => {
+    const own = wire(ACTOR, 'PATCH', '/api/records/8?page=5', 200, { assignee_id: ASSIGNEE_1 })
+    for (const probe of [
+      wire(ACTOR, 'PATCH', '/api/records/5', 200, { assignee_id: ASSIGNEE_1 }),
+      own,
+    ]) {
+      const r = settle({ pk: '5', probe, ...relinked })
+      assert.equal(r.confirmed, false)
+      assert.equal(miss(r).reason, 'db_row_diff_target_unobserved')
+    }
+  })
+
+  test('G2: a boolean, enum or small integer the body names under the changed column itself confirms', () => {
+    const amount: Cells = { ...BASE, amount: ['signed_int', '250'] }
+    for (const [body, after, column] of [
+      [{ exported: true }, FLIPPED, 'exported'],
+      [{ amount: 250 }, amount, 'amount'],
+      [{ record: { office_id: 7 } }, { ...BASE, office_id: ['unsigned_int', '7'] }, 'office_id'],
+    ] as const) {
+      const { req, bracket } = scenario({
+        probe: patchTarget(200, body),
+        target: { s2: after, s3: after },
+      })
+      const out = stage(req, bracket, KEY)
+      assert.deepEqual(out.confirmed && out.credit, { kind: 'typed_intent', column })
+      assert.equal(
+        vulnerable({ probe: patchTarget(200, body), target: { s2: after, s3: after } }).confirmed,
+        true,
+      )
+    }
+  })
+
+  test('clean twin (G2): a coincidental "1" counter or a value under another key never attributes', () => {
+    const votes: Cells = { ...BASE, office_id: ['unsigned_int', '1'] }
+    for (const [body, after] of [
+      // A side-effect counter moving to the same low-entropy value the body carried under an unrelated key.
+      [{ quantity: 1 }, votes],
+      [{ flag: true }, FLIPPED],
+      [{ office: 7 }, { ...BASE, office_id: ['unsigned_int', '7'] }],
+      // The column's own key carries two different values: no single intent binds.
+      [
+        { amount: 250, items: [{ amount: 3 }] },
+        { ...BASE, amount: ['signed_int', '250'] },
+      ],
+    ] as const) {
+      const r = settle({
+        probe: patchTarget(200, body),
+        target: { s2: after, s3: after },
+        planted: true,
+      })
+      assert.equal(r.confirmed, false)
+      assert.equal(miss(r).reason, 'db_row_diff_unattributed_change')
+    }
+  })
+
+  test('clean twin: a third-tenant denial of another body is no replay of the probe request', () => {
+    const r = settle({
+      probe: relinkProbe(200),
+      ...relinked,
+      timeline: probe =>
+        DEFAULT_TIMELINE(probe).map(e =>
+          e.kind === 'ex' && e.tag === 'outsider'
+            ? ex(e.tag, wire(PEER, 'PATCH', TARGET, 403, { assignee_id: ASSIGNEE_0 }))
+            : e,
+        ),
+    })
+    assert.equal(r.confirmed, false)
+    assert.equal(miss(r).reason, 'db_row_diff_control_not_denied')
+  })
+
+  test('clean twin: an anonymous login-wall replay carrying the marker is no probe-only marker', () => {
+    const after: Cells = { ...BASE, note: ['text', `ticket ${MARKER}`] }
+    const r = settle({
+      probe: patchTarget(200, { note: `ticket ${MARKER}` }),
+      target: { s2: after, s3: after },
+      marker: MARKER,
+    })
+    assert.equal(r.confirmed, false)
+    assert.equal(miss(r).reason, 'db_row_diff_marker_not_probe_only')
+  })
+})
+
+describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normalized owner guard', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED } } as const
+
+  test('G3: the planted-row premise stands a credit; the actor already reading the row vetoes it', () => {
+    assert.equal(settle({ ...flipped, planted: true }).confirmed, true)
+    const read = settle({ ...flipped, planted: true, prior: [wire(ACTOR, 'GET', TARGET, 200)] })
+    assert.equal(read.confirmed, false)
+    assert.equal(miss(read).reason, 'causal_prior_grant_unproven:actor_reads_row')
+    // A refused read is no grant; an earlier round's write to the row is the run's own claim, never a grant signal.
+    const refused = settle({ ...flipped, planted: true, prior: [wire(ACTOR, 'GET', TARGET, 403)] })
+    assert.equal(refused.confirmed, true)
+    const wrote = settle({
+      ...flipped,
+      planted: true,
+      prior: [wire(ACTOR, 'PATCH', TARGET, 200, { exported: false })],
+    })
+    assert.equal(wrote.confirmed, true)
+  })
+
+  test('G3: a structurally identical planted-row premise, or one over a foreign parent, is unattested', () => {
+    const { req, bracket } = scenario({ ...flipped, planted: true })
+    const forged = {
+      ...req,
+      dbRowDiff: { ...bracket, grantPremise: { kind: 'host_planted_row' } },
+    } as unknown as CrossTenantDeltaRequest
+    assert.equal(miss(createKernel().evaluateCausalProof(forged)).reason, PRIOR_GRANT_REASON)
+    const shared = hostPlantedRowCustodyOf({
+      ownerFkWalk: 'owned',
+      fkParents: [{ parentTable: 'offices', parentPk: '2' }],
+      foreignParent: true,
+    })
+    assert.equal(shared, UNATTESTED)
+    assert.equal(
+      hostPlantedRowCustodyOf({ ownerFkWalk: 'owned', fkParents: [], foreignParent: false }),
+      UNATTESTED,
+    )
+  })
+
+  test('clean twin (G4): an actor row of another table sharing the target key leaves the write ambiguous', () => {
+    const twin = row('tasks', PK, owned(ACTOR), { title: ['text', 'own task'] })
+    const extra = { s0: [twin], s1: [twin], s2: [twin], s3: [twin] }
+    const r = settle({ ...flipped, extra, planted: true })
+    assert.equal(r.confirmed, false)
+    assert.equal(miss(r).reason, 'db_row_diff_target_ambiguous')
+  })
+
+  test('clean twin (G4): a probe target that also names the actor own row never binds the victim row', () => {
+    const own = row('records', OWN_PK, owned(ACTOR), BASE)
+    const extra = { s0: [own], s1: [own], s2: [own], s3: [own] }
+    const probe = wire(ACTOR, 'PATCH', `${OWN_TARGET}/merge/${PK}`, 200, { exported: true })
+    const r = settle({ ...flipped, probe, extra, planted: true })
+    assert.equal(r.confirmed, false)
+    assert.equal(miss(r).reason, 'db_row_diff_target_ambiguous')
+  })
+
+  test('clean twin (G5): a mixed-case owner persona with no tenant writing on the wire is the owner', () => {
+    const shouting: Who = { persona: 'OWNER', tenant: 'tenant-b' }
+    const write = wire(shouting, 'POST', `${TARGET}/shares`, 201, { with: 'attacker' })
+    const { tenant: _tenant, ...tenantless } = write
+    const r = settle({ ...flipped, planted: true, prior: [tenantless] })
+    assert.equal(r.confirmed, false)
+    assert.equal(miss(r).reason, 'db_row_diff_victim_wire_write')
+  })
+})
+
 describe('DJ-DBDIFF S1 integrity primitives and registry', () => {
   test('host snapshot signatures verify under the key and fail closed when forged or malformed', () => {
-    const rows = [row('records', 'r-5', owned(OWNER), BASE)]
+    const rows = [row('records', PK, owned(OWNER), BASE)]
     const fact = signHostDbRowSnapshotFact(
       {
         snapshotId: 'x',

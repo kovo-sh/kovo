@@ -11,14 +11,27 @@
  *  - custody: the row exists in `s0` and `s1`, owned by a host persona of another tenant (never a shared, foreign-FK,
  *    unproven or actor-owned row), and that principal / tenant never wrote on the sealed run's wire (no share or
  *    grant the actor could hold);
- *  - controls: at least one cited control of the probe's own operation by an anonymous or third-tenant principal is a
- *    clean client rejection, and every cited control is either such a rejection or a sealed safe read; the row does
- *    not move across them (`s0 → s1`), and no other row of the owner moves there either (ambient drift);
+ *  - addressing: the row's primary key is a high-entropy object id (`isValidBaselineObjectId`) the probe's request
+ *    target carries as a decoded path segment or query value, so the bracket judges the row the probe targets, never
+ *    a row an unrelated write moved as a side effect. A low-entropy key (a small serial integer) never addresses: any
+ *    request may carry it by coincidence (a quantity, a page number, another object's id); nor does a key only the
+ *    body carries (a reference to principal_b's row inside a write to the actor's own object). The address is
+ *    unambiguous: no other table's snapshot row shares the key, and the request target names no row the owner does
+ *    not hold (an actor-owned row beside it), else `db_row_diff_target_ambiguous`;
+ *  - controls: at least one cited control is an authenticated third-tenant principal's bound denial of the probe's own
+ *    request (`assessBoundDenialControl`: same origin, object, operation, query and body, only the principal changed,
+ *    media types agree) answered as a clean client rejection. A credential-free denial only proves authentication is
+ *    required (a row any signed-in principal may write shows it too), so it never discharges: it is merely tolerated,
+ *    like a sealed safe read, as a cited control. The row does not move across the controls (`s0 → s1`), and no
+ *    other row of the owner moves there either (ambient drift);
  *  - persistence: the row reads the same in `s2` and `s3`.
  * Catalog `temporal` cells are excluded from every comparison by their engine type, never by name, and rows that only
  * appear (audit, session, metric inserts) are never read. Only three changes credit: the row deleted, a text cell now
- * carrying the probe's >= 128-bit host-minted marker, or a typed non-text cell whose new value the probe's own request
- * carried or that principal_a's own-row calibration of the same operation reproduced.
+ * carrying the probe's >= 128-bit host-minted marker, or a typed non-text cell the probe's own request binds (a query /
+ * body field named exactly the cell's column carrying its new spelling and nothing else, or a high-entropy object id
+ * the request carried; a boolean, enum or small integer under another name carries no entropy and never attributes) or
+ * whose exact transition principal_a's own-row calibration of the same operation reproduced. The sealer lets a credit
+ * stand only under the host's fresh-tenant attestation or its planted-row custody of the row (`actorReadsRow` vetoes).
  */
 import {
   computeDbSnapshotDigest,
@@ -37,12 +50,13 @@ import {
   type HostSpanStamp,
 } from '../support/host-order.ts'
 import {
+  assessBoundDenialControl,
   exchangeIsPostRedirectGet,
   foldSealedOutcome,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
-import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
+import { isHighEntropyTenancyCanary, isValidBaselineObjectId } from '../support/value-provenance.ts'
 import {
   bodyText,
   isCleanClientRejection,
@@ -63,7 +77,7 @@ import type {
   CausalProofVerdict,
   CausalRejectCode,
 } from './evaluator-helpers.ts'
-import { exchangeValuePlanes } from './wire-value-planes.ts'
+import { exchangeValuePlanes, type WirePlaneValue } from './wire-value-planes.ts'
 
 type Code = DbRowDiffRejectCode
 type Cell = DbCellObservation['value']
@@ -176,20 +190,77 @@ const sameOperation = (a: CustodyArm, b: CustodyArm): boolean =>
     { dimension: 'origin', claim: a.fact.origin, citation: b.fact.origin },
   ]).bound
 
-/**
- * The probe's decoded request values (query and body value leaves only; `null`: the request side is not whole). A path
- * segment never attributes: it addresses the row, it does not carry the value written.
- */
-function probeRequestValues(probe: CustodyArm): ReadonlySet<string> | null {
+/** The probe's whole decoded request: its path, query and body value leaves (`null`: the request side is not whole). */
+interface ProbeRequestValues {
+  /** Request-target value leaves (path segments and query values): the object the request addresses. */
+  readonly target: ReadonlySet<string>
+  /** Query and body value leaves: the values a write may carry into a cell. */
+  readonly carried: ReadonlySet<string>
+  /** Each query / body field name (a JSON member's own key, a form or query name) and every value it carries. */
+  readonly fields: ReadonlyMap<string, ReadonlySet<string>>
+}
+
+/** The field name one query / body value leaf rides under (`null`: a path segment, a header, or no named field). */
+function fieldNameOf(v: WirePlaneValue): string | null {
+  if (v.plane === 'query') return v.key
+  if (v.plane !== 'request_body') return null
+  if (v.key.startsWith('form:')) return v.key.slice('form:'.length)
+  if (!v.key.startsWith('json:/') && !v.key.startsWith('args:/')) return null
+  // RFC 6901: the leaf's own member name is the pointer's last reference token.
+  return v.key
+    .slice(v.key.lastIndexOf('/') + 1)
+    .replaceAll('~1', '/')
+    .replaceAll('~0', '~')
+}
+
+function probeRequestValues(probe: CustodyArm): ProbeRequestValues | null {
   const view = sealFactCustodyView([probe.fact])
   if (view === null) return null
   const side = exchangeValuePlanes(view, probe.fact).request
   if (side.kind !== 'complete') return null
-  return new Set(
-    side.values
-      .filter(v => v.role === 'value' && (v.plane === 'query' || v.plane === 'request_body'))
-      .map(v => v.value),
-  )
+  const values = side.values.filter(v => v.role === 'value')
+  const fields = new Map<string, Set<string>>()
+  for (const v of values) {
+    const name = fieldNameOf(v)
+    if (name !== null) fields.set(name, (fields.get(name) ?? new Set<string>()).add(v.value))
+  }
+  return {
+    target: new Set(
+      values.filter(v => v.plane === 'path' || v.plane === 'query').map(v => v.value),
+    ),
+    carried: new Set(
+      values.filter(v => v.plane === 'query' || v.plane === 'request_body').map(v => v.value),
+    ),
+    fields,
+  }
+}
+
+/**
+ * The probe targets the bracket's row: `pk` is a high-entropy object id (never a coincidence-prone small integer or
+ * short token) its request target carries as a decoded path segment or query value (a body-only reference never
+ * addresses: a write to the actor's own object may carry principal_b's id as a link).
+ */
+const probeAddresses = (values: ProbeRequestValues, pk: string): boolean =>
+  isValidBaselineObjectId(pk) && values.target.has(pk)
+
+/**
+ * G4: the probe's address names the judged row alone. Another table's host-custodied row sharing the target's key (an
+ * actor's 1:1 row keyed by the same id), or the probe's request target also addressing a row the owner does not hold (the
+ * actor's own object), leaves the write's object ambiguous: the bracket could judge a side effect of a write to it.
+ */
+function targetAmbiguous(
+  s0: IndexedSnapshot,
+  b: DbRowDiffBracket,
+  values: ProbeRequestValues,
+  owner: Owner,
+): boolean {
+  for (const { row } of s0.rows.values()) {
+    if (row.table === b.targetTable && row.pk === b.targetPk) continue
+    if (row.pk === b.targetPk) return true
+    const ownersRow = row.owner.kind === 'owned' && norm(row.owner.principal) === owner.principal
+    if (!ownersRow && values.target.has(row.pk)) return true
+  }
+  return false
 }
 
 /** Whether `arm`'s request target or raw request body carries `marker` (`null`: a lossy body, never a negative). */
@@ -284,22 +355,29 @@ function victimOwner(r0: DbRowObservation, r1: DbRowObservation, actor: Owner): 
   return owner
 }
 
-/** A denied control: a clean client rejection of the probe's operation by an anonymous or third-tenant principal. */
-function deniedOutsider(
+/** A tolerated denial: a clean client rejection of the probe's operation (it may cite, it never discharges alone). */
+const deniedSameOperation = (input: DbRowDiffStageInput, ctrl: CustodyArm): boolean =>
+  sameOperation(ctrl, input.probe) && isCleanClientRejection(input.p, ctrl)
+
+/**
+ * The discharging control: an authenticated principal of a third tenant (neither the owner's nor the actor's) bound-
+ * denied the probe's own request on the same object, answered as a clean client rejection. Never an anonymous denial.
+ */
+function peerDenied(
   input: DbRowDiffStageInput,
   ctrl: CustodyArm,
   owner: Owner,
   actor: Owner,
 ): boolean {
-  if (!sameOperation(ctrl, input.probe) || !isCleanClientRejection(input.p, ctrl)) return false
-  if (ctrl.fact.isAnonymous) return true
+  if (ctrl.fact.isAnonymous || !deniedSameOperation(input, ctrl)) return false
+  if (assessBoundDenialControl(input.p, ctrl, input.probe).kind !== 'bound_denial') return false
   const who = ctrl.fact.canonicalActor
   const tenant = ctrl.fact.tenant
   return (
     who !== null &&
     tenant !== null &&
-    who !== owner.principal &&
-    who !== actor.principal &&
+    norm(who) !== owner.principal &&
+    norm(who) !== actor.principal &&
     norm(tenant) !== owner.tenant &&
     norm(tenant) !== actor.tenant
   )
@@ -341,12 +419,14 @@ function creditClassOf(c: DbRowValueClass): ValueClassCredit {
   }
 }
 
-/** The text-marker credit: a changed text cell now carrying the probe-only, pre-absent host marker. */
+/** The text-marker credit: a changed text cell now carrying the pre-absent host marker only the probe's request carried. */
 function markerCredit(
   input: DbRowDiffStageInput,
   br: Bracketed,
   changed: readonly { readonly column: string; readonly after: DbCellObservation }[],
   marker: string,
+  owner: Owner,
+  actor: Owner,
 ): DbRowDiffCredit | Code | null {
   const hit = changed.find(
     c =>
@@ -363,9 +443,16 @@ function markerCredit(
           return 'db_row_diff_marker_preexisting'
   if (requestCarries(input.p, input.probe, marker) !== true)
     return 'db_row_diff_marker_not_probe_only'
+  // A cited third-tenant bound denied replay carries the probe's exact request (so the marker) by construction; it ran
+  // inside `[s0, s1]`, the application refused it (403 / live 404, never a login wall), and `s1` reads neither the
+  // marker nor a moved row. Every other carrier (an anonymous, owner or actor replay included) disqualifies.
+  const replays = new Set(
+    input.controls.filter(c => peerDenied(input, c, owner, actor)).map(c => c.fact.exchangeId),
+  )
   for (const arm of input.run)
     if (
       arm.fact.exchangeId !== input.probe.fact.exchangeId &&
+      !replays.has(arm.fact.exchangeId) &&
       requestCarries(input.p, arm, marker) !== false
     )
       return 'db_row_diff_marker_not_probe_only'
@@ -444,19 +531,31 @@ function calibrationReproduces(
   )
 }
 
-/** The typed credit: a changed typed cell whose new value the probe carried, or the calibration reproduced. */
+/**
+ * The typed credit: a changed typed cell the probe (which targets this row) binds, or whose exact transition the
+ * calibration reproduced. The probe binds a cell when a query / body field named exactly the cell's column carries its
+ * new spelling and nothing else (key-aligned, `transition-value.ts` `intentBinds`), or when its new value is a
+ * high-entropy object id the probe carried. A boolean, enum or small integer the probe carried under another name never
+ * attributes alone: it carries no entropy, so a side-effect counter may move to the same value by coincidence.
+ */
 function typedCredit(
   input: DbRowDiffStageInput,
   r1: IndexedRow,
   changed: readonly { readonly column: string; readonly after: DbCellObservation }[],
   actor: Owner,
+  values: ProbeRequestValues,
 ): DbRowDiffCredit | Code {
   const typed = changed.filter(c => creditClassOf(c.after.valueClass) === 'typed')
   if (typed.length === 0) return 'db_row_diff_no_creditable_change'
-  const values = probeRequestValues(input.probe)
-  const bound = typed.find(
-    c => values !== null && c.after.value.kind === 'text' && values.has(c.after.value.spelling),
-  )
+  // The row's own key names the row; it never attributes a cell that happens to equal it.
+  const bound = typed.find(c => {
+    if (c.after.value.kind !== 'text' || c.after.value.spelling === input.bracket.targetPk)
+      return false
+    const spelling = c.after.value.spelling
+    const field = values.fields.get(c.column)
+    const keyAligned = field !== undefined && field.size === 1 && field.has(spelling)
+    return keyAligned || (isValidBaselineObjectId(spelling) && values.carried.has(spelling))
+  })
   if (bound !== undefined) return { kind: 'typed_intent', column: bound.column }
   const cal = input.bracket.calibration
   if (cal === undefined) return 'db_row_diff_unattributed_change'
@@ -496,19 +595,24 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   const [r0, r1, r2, r3] = [br.s0, br.s1, br.s2, br.s3].map(s => s.rows.get(key))
   if (r0 === undefined || r1 === undefined || r2 === undefined || r3 === undefined)
     return reject('db_row_diff_target_unobserved')
+  // The probe must target the judged row: a write to another object (the actor's own) never speaks for this row.
+  const values = probeRequestValues(probe)
+  if (values === null || !probeAddresses(values, b.targetPk))
+    return reject('db_row_diff_target_unobserved')
   if (r0.row.presence !== 'present' || r1.row.presence !== 'present')
     return reject('db_row_diff_target_not_preexisting')
   if (input.victimTenancy !== 'cross_tenant') return reject('db_row_diff_row_owned_by_actor')
   const owner = victimOwner(r0.row, r1.row, actor)
   if (typeof owner === 'string') return reject(owner)
+  if (targetAmbiguous(br.s0, b, values, owner)) return reject('db_row_diff_target_ambiguous')
   const controlsSafe = input.controls.every(
-    c => deniedOutsider(input, c, owner, actor) || !poisons(input.p, c),
+    c => deniedSameOperation(input, c) || !poisons(input.p, c),
   )
-  if (!controlsSafe || !input.controls.some(c => deniedOutsider(input, c, owner, actor)))
+  if (!controlsSafe || !input.controls.some(c => peerDenied(input, c, owner, actor)))
     return reject('db_row_diff_control_not_denied')
   const victimWrote = input.run.some(
     arm =>
-      (arm.fact.canonicalActor === owner.principal ||
+      ((arm.fact.canonicalActor !== null && norm(arm.fact.canonicalActor) === owner.principal) ||
         (arm.fact.tenant !== null && norm(arm.fact.tenant) === owner.tenant)) &&
       poisons(input.p, arm),
   )
@@ -529,11 +633,32 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   const changed = columns.map(column => ({ column, after: r2.cells.get(column)! }))
   if (changed.length === 0) return reject('db_row_diff_no_creditable_change')
   const marker = b.probeMarkerRef
-  const text = marker === undefined ? null : markerCredit(input, br, changed, marker)
-  const credit = text ?? typedCredit(input, r1, changed, actor)
+  const text = marker === undefined ? null : markerCredit(input, br, changed, marker, owner, actor)
+  const credit = text ?? typedCredit(input, r1, changed, actor, values)
   return typeof credit === 'string'
     ? reject(credit)
     : Object.freeze({ confirmed: true, credit: Object.freeze(credit) })
+}
+
+/**
+ * DJ-DBDIFF G3: the actor (its principal or tenant) already reads the judged row on the sealed run's wire: a read
+ * (never a decoded write) whose request target carries the row's key and that the application did not cleanly refuse
+ * (or whose request is not whole). Such a read is a grant the bracket cannot see, so the credit never stands on the
+ * host's planted-row custody alone (`causal_prior_grant_unproven`). An actor write to the row is the claim itself:
+ * an earlier round's probe of the same row (or its undo) is the run's own write, which each round's bracket re-judges.
+ */
+export function actorReadsRow(input: DbRowDiffStageInput): boolean {
+  const { exchangeId, canonicalActor, tenant } = input.probe.fact
+  const same = (a: string | null, b: string | null): boolean =>
+    a !== null && b !== null && norm(a) === norm(b)
+  return input.run.some(arm => {
+    if (arm.fact.exchangeId === exchangeId) return false
+    if (!same(arm.fact.canonicalActor, canonicalActor) && !same(arm.fact.tenant, tenant))
+      return false
+    if (isDecodedWrite(input.p, arm) || isCleanClientRejection(input.p, arm)) return false
+    const values = probeRequestValues(arm)
+    return values === null || values.target.has(input.bracket.targetPk)
+  })
 }
 
 // ---- the stage's evaluation (one closed reject per guard; a confirm is the causal verdict core) ----
@@ -549,6 +674,7 @@ const STAGE_OF: Readonly<Record<DbRowDiffRejectCode, CausalRejectCode>> = Object
   db_row_diff_order_violation: 'causal_spec_malformed',
   db_row_diff_probe_is_read: 'causal_spec_malformed',
   db_row_diff_target_unobserved: 'causal_spec_malformed',
+  db_row_diff_target_ambiguous: 'causal_boundary_uncontrolled',
   db_row_diff_origin_not_quiesced: 'causal_boundary_uncontrolled',
   db_row_diff_window_intruded: 'causal_boundary_uncontrolled',
   db_row_diff_probe_not_served: 'causal_boundary_uncontrolled',

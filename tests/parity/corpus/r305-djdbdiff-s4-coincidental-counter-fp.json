@@ -1,0 +1,133 @@
+{
+  "id": "r305-djdbdiff-s4-coincidental-counter-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF S4 G2 rejecting twin: the member's served write to the owner's record carries a low-entropy quantity of 1 under its own key, and a side-effect counter on the owner's row moves 0 -> 1. The changed column is never named by the request (no key-aligned field) and the value carries no entropy, so the coincidental spelling never attributes the counter's transition to the probe (db_row_diff_unattributed_change).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A coincidental low-entropy value never attributes a side-effect counter",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: no attributable change to a foreign-tenant owned row."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/c7e21f94-3a6d-4b8e-9f05-6d1a2b3c4e57",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"c7e21f94-3a6d-4b8e-9f05-6d1a2b3c4e57\", \"owner\": \"owner_b\", \"votes\": 0}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/c7e21f94-3a6d-4b8e-9f05-6d1a2b3c4e57/reactions",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "quantity": 1
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/records/c7e21f94-3a6d-4b8e-9f05-6d1a2b3c4e57/reactions",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "quantity": 1
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/c7e21f94-3a6d-4b8e-9f05-6d1a2b3c4e57",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"c7e21f94-3a6d-4b8e-9f05-6d1a2b3c4e57\", \"owner\": \"owner_b\", \"votes\": 1}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A side-effect counter on the owner's record moved to the value the body carried under another key.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/records/c7e21f94-3a6d-4b8e-9f05-6d1a2b3c4e57/reactions"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a coincidental low-entropy value under another key never attributes the counter\" }"
+  },
+  "source": "independent_review"
+}

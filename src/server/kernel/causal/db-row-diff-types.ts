@@ -16,6 +16,7 @@ export type {
   HostDbRowSnapshotFact,
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
+import type { DbRowGrantPremise } from '../support/tenancy-grant-provenance.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import type { PersonaTenancy } from './neg-control.ts'
 
@@ -55,6 +56,11 @@ export interface DbRowDiffBracket {
   /** principal_a's own-row calibration of the command (absent: only the probe's own request values attribute). */
   readonly calibration?: DbRowDiffCalibration
   readonly originQuiesce: DbRowDiffOriginQuiesce
+  /**
+   * The host's sealed planted-row custody of the judged row (`hostPlantedRowCustodyOf`), or `unattested`: without it
+   * (or the run's fresh-tenant attestation) a stage credit never stands (a pre-run grant on the row is not ruled out).
+   */
+  readonly grantPremise: DbRowGrantPremise
 }
 
 /** Every closed reject the stage emits (registered in `verify/leads/reject-codes/db-row-diff.ts`). */
@@ -72,6 +78,7 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_probe_not_served'
   | 'db_row_diff_probe_actor_unattested'
   | 'db_row_diff_target_unobserved'
+  | 'db_row_diff_target_ambiguous'
   | 'db_row_diff_target_not_preexisting'
   | 'db_row_diff_row_owner_unattested'
   | 'db_row_diff_row_owned_by_actor'
