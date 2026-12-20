@@ -7,7 +7,9 @@
  * response JSON and every other exchange's credential values, fail closed:
  *   - `outOfBandCredential`: a query, URL userinfo, non-transport header (bar a proven anonymous-session `Cookie` and its
  *     sealed host-mirrored anti-forgery header, ABN R6), an
- *     unread body, a response past the JSON walk ceiling, or any principal credential value echoed into the probe;
+ *     unread body, a response past the JSON walk ceiling, or any principal credential value echoed into the probe
+ *     (c60-a1: on its observed body text leaves, and on a hashed file part through the host attestation
+ *     `binaryUploadMayCarry`, never the stand-in's spelling);
  *   - `credentialLifecycleReason`: a credential-issuance / enrollment / public-share route, credential body material
  *     (proven form synchronizers aside) or session/token material minted in the anonymous response.
  * A `Set-Cookie` on the anonymous response is NOT judged here: every cookie the probe sends or is served joins the
@@ -34,6 +36,7 @@ import {
   malformedTrace,
   isCookie,
 } from './missing-authentication-anon-carriers.ts'
+import { carrierBodyMayCarry, type CarrierBody } from './missing-authentication-binary-upload.ts'
 
 /** Shared kernel primitives the lifecycle rules read, injected by `causal/anon-create-entitlement.ts` (all required). */
 export interface LifecyclePorts {
@@ -49,6 +52,8 @@ export interface LifecyclePorts {
   readonly bodyFields: (step: ImpactStep) => unknown
   readonly bodyText: (step: ImpactStep) => string | null
   readonly bodyUnread: (step: ImpactStep) => boolean
+  /** c60-a1: the body as the credential-carrier scan reads it (`carrierBodyOf` over the body custody text). */
+  readonly carrierBody: (step: ImpactStep) => CarrierBody
   /** A credential-issuance / session-listing route (`isCredentialIssuanceSegments`). */
   readonly issuanceSegments: (segments: readonly string[]) => boolean
   /** A public / share-link route (`PUBLIC_ROUTE_RE`). */
@@ -107,18 +112,23 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
       )
     )
       return 'a non-transport request header'
-    if (bodyUnread(step))
+    const body = ports.carrierBody(step)
+    if (bodyUnread(step) || body.kind === 'unobserved')
       return 'an unobservable request body (a lossy record or a repeated JSON key)'
     // QA-4C9322568 n10: a response past the walk ceiling may hold an unseen minted credential (fail closed).
     if (entries.some(e => e !== probe && jsonLeaves(parsedJson(e.step)) === null))
       return 'a possible credential value (a transcript response past the JSON walk ceiling is unseen)'
-    // The mirrored header's value is the copied cookie's, which the `Cookie` header still contributes here.
-    const sent = [
-      raw,
-      JSON.stringify(headers.filter(h => !mirrored(h))),
-      requestBodyText(step),
-      JSON.stringify(stepBodyFields(step) ?? ''),
-    ].join('\n')
+    // The mirrored header's value is the copied cookie's, which the `Cookie` header still contributes here. c60-a1: the
+    // body reads as its observed text leaves (JSON fields decoded from them), a hashed file part through the attestation.
+    const sent: CarrierBody = {
+      kind: body.kind,
+      text: [
+        raw,
+        JSON.stringify(headers.filter(h => !mirrored(h))),
+        body.text,
+        JSON.stringify(stepBodyFields({ ...step, requestBody: body.text }) ?? ''),
+      ].join('\n'),
+    }
     const secrets = entries
       .filter(e => e !== probe)
       .flatMap(e => [
@@ -137,7 +147,9 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
           .flatMap(([, v]) => credentialParts(String(v).split(';', 1)[0]!)),
       ])
       .filter(v => v.trim().length >= 8)
-    return secrets.some(v => sent.includes(v.trim())) ? 'a principal credential value' : null
+    return secrets.some(v => carrierBodyMayCarry(sent, probe.binaryUploadCanariesCarried, v.trim()))
+      ? 'a principal credential value'
+      : null
   }
 
   /** Rule 3 on the request plane and minted response JSON; `exempt` body keys are proven form synchronizers. */
@@ -178,7 +190,6 @@ export function missingAuthLifecycle(ports: LifecyclePorts) {
   return {
     isCredentialFree,
     requestBodyFields,
-    requestBodyText,
     nonTransport,
     outOfBandCredential,
     credentialLifecycleReason,

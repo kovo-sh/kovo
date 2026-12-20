@@ -13,7 +13,8 @@
  * the `composite-terminal.ts` cycle behind it).
  * S1d: the production adapters (`LiveSealSource`: witnessed wire exchanges, fact-graph exchanges, hydratable transcript
  * entries) and the request-plane accessors live here because this is the one module that may read raw custody
- * fields. A body kept only pre-parsed stays `pre_parsed_lossy` (never re-serialized into wire text).
+ * fields. A body kept only pre-parsed stays `pre_parsed_lossy` (never re-serialized into wire text), as does a body
+ * with a digest-only leaf (`observedRequest`: its stand-in spelling is never read as wire text; recorded bytes are).
  */
 import { createHash } from 'node:crypto'
 import type {
@@ -24,6 +25,7 @@ import type {
   ExhaustiveWalkProof,
   RegisteredWireCheck,
 } from '../../../shared/brands.ts'
+import { observedCustodyText } from '../../core/http/body-observation.ts'
 import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
@@ -458,7 +460,7 @@ function sealView(
       kind: 'exchange',
       x,
       arm: { seq: x.seq, hostOrder: hostOrderOf(x.sent, x.done) },
-      req: 'request' in x ? x.request : null,
+      req: 'request' in x ? observedRequest(x.request) : null,
       wire: 'wire' in x ? x.wire : null,
       auth: auth.get(x.exchangeId) ?? null,
     })
@@ -830,6 +832,17 @@ function custodyResponseBody(custody: WireBodyCustody | null, frame: ResponseFra
   const text = read.kind === 'text' ? read.text : null
   return frameResponseWireBody(text, null, frame, read.kind === 'text' && read.cut)
 }
+
+/**
+ * c60-9eb05ce9a4: the request as the host observed it. A sealed body text holding any digest-only leaf
+ * (`observedCustodyText`: bytes the host hashed but never read) seals as `pre_parsed_lossy`, so no reader of this view
+ * (raw text, decode, walk, operation / object binding, event custody) ever reads its stand-in spelling as wire text.
+ * Host-recorded bytes (raw archive bytes with NUL bytes, a transfer-encoded part) are the recorded wire: observed.
+ */
+const observedRequest = (r: SealInputRequest): SealInputRequest =>
+  typeof r.body === 'string' && observedCustodyText(r.body) === null
+    ? { ...r, body: LOSSY_BODY }
+    : r
 
 /** A recorded request body: raw text, a pre-parsed-only record (lossy, never re-serialized), or none sent. */
 const recordedRequestBody = (

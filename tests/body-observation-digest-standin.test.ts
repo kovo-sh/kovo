@@ -150,6 +150,11 @@ const CANARY = 'kovo_tc_3e8b1d6f0a2c47e9b5d1f8a3c6e0b2d4'
 const OWNER = { persona: 'principal_b', tenant: 'tenant-b', role: 'owner' }
 const PEER = { persona: 'principal_a', tenant: 'tenant-a', role: 'owner' }
 const UNBOUND = 'victim_object_binding_missing'
+/**
+ * c60-9eb05ce9a4: a victim create whose own request carries a hashed part seals `pre_parsed_lossy`, so its anchor's
+ * share / publish reading is unobserved and the anchor veto rejects first (still rejected; an earlier upload stays unbound).
+ */
+const CREATE_UNREAD = 'victim_anchor_public_or_shared'
 
 interface Spec {
   readonly id: string
@@ -267,7 +272,7 @@ describe('PRG create: an id the client may have sent inside its own hashed uploa
   })
   for (const [label, body] of createBodies(true))
     it(`FP twin: a ${label} carrying a hashed file part never binds`, () => {
-      for (const ct of CONTENT_TYPES) assert.equal(verdict([], [body, ct]), UNBOUND, `${ct}`)
+      for (const ct of CONTENT_TYPES) assert.equal(verdict([], [body, ct]), CREATE_UNREAD, `${ct}`)
     })
 })
 
@@ -403,28 +408,35 @@ describe('c60-fb45 parity pins: each rejecting pin replays to its signature; its
     if (cut > 0) return body.slice(0, cut - 2)
     return JSON.stringify((JSON.parse(body) as { name: string }[]).filter(p => p.name !== 'file'))
   }
-  const pins: readonly (readonly [string, (p: Pin) => string])[] = [
+  const pins: readonly (readonly [string, string, (p: Pin) => string])[] = [
     [
       'r305-c60-fb45-prg-create-prove-multipart-digest-fp',
+      CREATE_UNREAD,
       p => pinVerdict(p, [], { setup: textOnly(p) }),
     ],
     [
       'r305-c60-fb45-prg-create-live-json-parts-digest-fp',
+      CREATE_UNREAD,
       p => pinVerdict(p, [], { setup: textOnly(p) }),
     ],
     [
       'r305-c60-fb45-prg-create-live-legacy-json-parts-digest-fp',
+      CREATE_UNREAD,
       p => pinVerdict(p, [], { setup: textOnly(p) }),
     ],
-    ['r305-c60-fb45-created-id-earlier-multipart-digest-fp', p => pinVerdict(p, ['attach'])],
+    [
+      'r305-c60-fb45-created-id-earlier-multipart-digest-fp',
+      UNBOUND,
+      p => pinVerdict(p, ['attach']),
+    ],
   ]
-  for (const [id, twin] of pins)
+  for (const [id, rejectedBy, twin] of pins)
     it(`FP ${id}`, () => {
       const pin = readPin('corpus', id) as Pin
       const { signature } = readPin('pin-signatures', id) as { readonly signature: string }
       assert.equal(pin.side, 'fp')
       assert.equal(pin.expected.confirmed, false)
-      assert.equal(signature, `tenancy_canary/${UNBOUND}`)
+      assert.equal(signature, `tenancy_canary/${rejectedBy}`)
       assert.equal(pinVerdict(pin), signature)
       assert.equal(twin(pin), 'confirmed', 'the twin without the upload confirms')
     })

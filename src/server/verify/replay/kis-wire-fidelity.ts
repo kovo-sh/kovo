@@ -8,6 +8,7 @@ import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import { redact } from '../../redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { digestStandInRuns } from './kis-digest-stand-ins.ts'
 
 const PLACEHOLDER = '[redacted]'
 const shieldToken = (i: number): string => `KISCANARYSHIELD${i}X`
@@ -85,10 +86,15 @@ function restoreOverwrittenShields(input: string, output: string, live: number):
   return straddles ? null : out
 }
 
-/** `redact()` with host-minted canaries shielded (they are kernel evidence, never credentials), even as a secret key's value. */
+/**
+ * `redact()` with host-minted canaries and recorded digest stand-ins shielded (kernel evidence, never credentials: a
+ * stand-in is the host's mark that a slot was hashed, never read), even as a secret key's value.
+ */
 export function redactKeepingCanaries(text: string, canaries: readonly string[]): string {
   if (!text) return text
-  const live = canaries.filter(c => c.length >= 8 && text.includes(c))
+  const live = [...canaries, ...digestStandInRuns(text)].filter(
+    c => c.length >= 8 && text.includes(c),
+  )
   if (live.length === 0) return redact(text)
   let shielded = text
   live.forEach((c, i) => {

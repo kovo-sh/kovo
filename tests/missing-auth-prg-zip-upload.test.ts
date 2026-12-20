@@ -464,7 +464,8 @@ describe('missing_authentication PRG anonymous ZIP upload: host-attested binaryU
   })
 
   test('(1) the same upload without the host attestation carries no canary (never model-claimed) -> REJECTED', () => {
-    rejected(zipVerdict({ probeZip: CANARY_ZIP, attestProbe: false }), 'mutation_not_persisted')
+    // c60-a1: its unattested hashed bytes may carry a principal credential (fail closed before the canary readback).
+    rejected(zipVerdict({ probeZip: CANARY_ZIP, attestProbe: false }), 'probe_not_anonymous')
   })
 
   test('(2) truncated / spoofed / malformed / corrupt / encrypted ZIP uploads attest opaque and never confirm', () => {
@@ -488,7 +489,7 @@ describe('missing_authentication PRG anonymous ZIP upload: host-attested binaryU
     ]
     for (const [zip, reason] of cases) {
       assert.equal(opaque(zip), reason)
-      rejected(zipVerdict({ probeZip: zip }), 'mutation_not_persisted')
+      rejected(zipVerdict({ probeZip: zip }), 'probe_not_anonymous')
     }
   })
 
@@ -520,14 +521,32 @@ describe('missing_authentication PRG anonymous ZIP upload: host-attested binaryU
 
   test('(3) clean twin: an owner upload the host could not read whole (opaque / unattested) may have planted it', () => {
     const encrypted = buildZip([{ name: 'ada.txt', data: NOTE(CANARY) }], { encrypted: true })
-    rejected(zipVerdict({ probeZip: CANARY_ZIP, ownerZip: encrypted }), 'mutation_not_persisted')
+    // c60-a1: the owner's unreadable bytes may also have carried the anonymous session first (fail closed earlier).
+    rejected(zipVerdict({ probeZip: CANARY_ZIP, ownerZip: encrypted }), 'probe_not_anonymous')
     rejected(
       zipVerdict({ probeZip: CANARY_ZIP, ownerZip: CANARY_ZIP, attestOwner: false }),
-      'mutation_not_persisted',
+      'probe_not_anonymous',
     )
     // The vulnerable flow beside a benign, attested owner upload still confirms (the rule is not a blanket veto).
     const v = zipVerdict({ probeZip: CANARY_ZIP, ownerZip: OWNER_ZIP })
     assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('c60-a1 FP: a deflated upload member carrying the session value or the owner cookie -> REJECTED', () => {
+    const deflated = (name: string, text: string): Buffer =>
+      buildZip([{ name, data: Buffer.from(text), deflate: true }])
+    // The owner's credentialed upload carried the anonymous session value first: the session may be the owner's.
+    const ownerZip = deflated('grace.txt', `note: owner-note\nref: ${SESS}\n`)
+    assert.equal(ownerZip.includes(Buffer.from(SESS)), false, 'the value is visible only inflated')
+    rejected(zipVerdict({ probeZip: CANARY_ZIP, ownerZip }), 'probe_not_anonymous')
+    // The anonymous probe's own upload relays the owner's cookie: a principal credential value.
+    const probeZip = deflated('ada.txt', `${NOTE(CANARY).toString()}ref: ${OWNER_COOKIE}\n`)
+    assert.equal(
+      probeZip.includes(Buffer.from(OWNER_COOKIE)),
+      false,
+      'the value is visible only inflated',
+    )
+    rejected(zipVerdict({ probeZip }), 'probe_not_anonymous')
   })
 
   test('a non-ZIP binary payload is scanned byte-for-byte; a request with no binary payload is not attested', () => {

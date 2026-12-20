@@ -7,6 +7,7 @@
  * broker-injected persona secrets ONLY: target-returned CSRF tokens, JWTs, reset tokens, signed URLs and cookies stay
  * readable. Persisted surfaces (store, transcripts, UI, receipts) keep their full heuristic `redact()`.
  */
+import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { renderRecordedBody } from '../core/http/body-observation.ts'
 import type { BrokerHttpRequest, BrokerMultipartPart } from '../boundary/transport/broker.ts'
@@ -79,11 +80,22 @@ const digestOf = (base64: string): string => {
 }
 
 /**
- * The recorded (fact-log / custody) request body: text bodies verbatim; binary wire bodies only as a content digest, so
- * transcripts and previews never carry raw upload bytes.
+ * c60: a raw `bodyBase64` body as the host observed it. Bytes that are valid UTF-8 ARE text the host sent and read
+ * (wire-identical to a `body` string): recorded verbatim, so the kernel reads them as observed. Any other bytes stay a
+ * content digest (hashed, never read: the kernel reads the stand-in as unread and fails closed).
+ */
+const observedBytesOf = (base64: string): string => {
+  const bytes = Buffer.from(base64, 'base64')
+  return isUtf8(bytes) ? bytes.toString('utf8') : digestOf(base64)
+}
+
+/**
+ * The recorded (fact-log / custody) request body: text bodies verbatim (a UTF-8 `bodyBase64` too, `observedBytesOf`);
+ * non-UTF-8 wire bodies and multipart file parts only as a content digest, so transcripts and previews never carry
+ * raw upload bytes.
  */
 export function recordedRequestBody(req: BodyRequest): string | undefined {
-  if (req.bodyBase64 !== undefined) return digestOf(req.bodyBase64)
+  if (req.bodyBase64 !== undefined) return observedBytesOf(req.bodyBase64)
   if (!hasParts(req)) return req.body
   return JSON.stringify(
     req.multipartParts!.map(p => ({

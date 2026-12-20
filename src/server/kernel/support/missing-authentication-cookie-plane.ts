@@ -22,6 +22,11 @@ import type {
   WireCsrfBinding,
 } from '../../core/ports/kernel-host-ports.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
+import {
+  carrierBodyMayCarry,
+  type BinaryUploadCanariesCarried,
+  type CarrierBody,
+} from './missing-authentication-binary-upload.ts'
 
 /** The transcript entry fields this codec reads (structurally an `AnonCarrierEntry`). */
 interface CookiePlaneEntry {
@@ -30,6 +35,8 @@ interface CookiePlaneEntry {
   readonly wireCredentialProvenance?: Readonly<WireCredentialProvenance>
   readonly wireAuthCustody?: Readonly<HostWireAuthCustody>
   readonly csrfWireBinding?: Readonly<WireCsrfBinding>
+  /** c60-a1: host attestation of the request's hashed binary upload bytes (`binaryUploadMayCarry`). */
+  readonly binaryUploadCanariesCarried?: BinaryUploadCanariesCarried
 }
 type Entry = CookiePlaneEntry
 
@@ -146,20 +153,24 @@ export function carriesSession(e: Entry): boolean {
 
 /**
  * The cookie value `v` (plaintext on `plane: 'plain'`, an HMAC on `plane: 'atoms'`) may ride on the request of `e`,
- * whose joined request plane is `text` (null = unobserved, may carry anything). A plaintext value may ride on any
- * custody cookie the `Cookie` header no longer shows; an HMAC may ride on any request without custody atoms.
+ * whose joined request plane is `sent` (unobserved: may carry anything; c60-a1: a hashed file part is read through the
+ * host binary-upload attestation, never its stand-in). A plaintext value may ride on any custody cookie the `Cookie`
+ * header no longer shows; an HMAC may ride on any request without custody atoms.
  */
 export function requestMayCarry(
   e: Entry,
-  text: string | null,
+  sent: CarrierBody,
   plane: CookiePlane,
   v: string,
 ): boolean {
   const view = cookieViewOf(e),
     atoms = e.wireAuthCustody?.wireCredentialAtoms
   if (plane === 'plain')
-    return text === null || text.includes(v) || (!!cookieAtoms(e)?.length && view?.kind !== 'plain')
-  return text === null || !atoms || atoms.some(a => a.valueHmac === v)
+    return (
+      carrierBodyMayCarry(sent, e.binaryUploadCanariesCarried, v) ||
+      (!!cookieAtoms(e)?.length && view?.kind !== 'plain')
+    )
+  return sent.kind === 'unobserved' || !atoms || atoms.some(a => a.valueHmac === v)
 }
 
 /** `e`'s response may have issued the cookie value `v` (plaintext `Set-Cookie`, or a custody `minted` transition). */
