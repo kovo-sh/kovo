@@ -320,7 +320,7 @@ function isPrincipal<F extends QueryPkFact>(
  * The cross-tenant floors of a swap read of `probe` by `prb` over owner `own`, else the refusal: no public / shared
  * target (no principal but the owner and the prober, anonymous included, got a 2xx on the probe's target), no membership
  * (no principal of the prober's persona or tenant acts under the owner's tenant or got a 2xx on a target spelling the
- * owner's tenant ref). Returns the quiet-window predicate: every mutation on the probe's origin that may have committed
+ * owner's tenant ref, the probe itself aside: it is the claimed read). Returns the quiet-window predicate: every mutation on the probe's origin that may have committed
  * (bar the window's own exchanges) is host-ordered before, or after, ALL of `xs`.
  */
 function floors<F extends QueryPkFact>(
@@ -337,7 +337,10 @@ function floors<F extends QueryPkFact>(
   const member = (f: F): boolean => {
     const c = p.principal(f)
     return (
-      !!c && (c[0] === prb[0] || c[1] === prb[1]) && (c[1] === own[1] || (ownScoped(f) && p.ok(f)))
+      f !== probe &&
+      !!c &&
+      (c[0] === prb[0] || c[1] === prb[1]) &&
+      (c[1] === own[1] || (ownScoped(f) && p.ok(f)))
     )
   }
   if (all.some(member)) return 'swap_prober_membership'
@@ -362,7 +365,7 @@ function floors<F extends QueryPkFact>(
  *      tenant (neither the owner's nor the prober's) was `refused` exactly that target host-ordered after `mint`, the
  *      anchor, probe and witness in one quiet window;
  *   3. otherwise the compound `/<tenantA>/<parentA>/<coll>/<pk>/<tail>` -> `/<tenantB>/<parentB>/<coll>/<pk>/<tail>`:
- *      the pk is ONE whole segment at the same index `idIdx` (the probe's only segment containing it; the owner's only
+ *      the pk is ONE whole segment at the same index `idIdx` (the probe's only segment equal to it; the owner's only
  *      other one may be the whole-pk parent the probe swapped); exactly one segment of each target spells its principal's
  *      tenant ref at the same `tIdx < idIdx - 1`, neither spells the other side's and the pk spells neither; at most ONE
  *      other differing segment `pIdx` (`tIdx < pIdx < idIdx - 1`), a digit-bearing id segment on both sides; the static
@@ -414,13 +417,11 @@ export function factPathSwap<F extends QueryPkFact>(
   }
   const [a, b] = [plainSegments(anchor.pathAndQuery), plainSegments(probe.pathAndQuery)]
   if (!a || !b) return refused('swap_shape')
-  const [ha, hb] = [indicesOf(a, s => s.includes(pk)), indicesOf(b, s => s.includes(pk))]
+  const [ha, hb] = [indicesOf(a, s => s === pk), indicesOf(b, s => s === pk)]
   const idIdx = hb[0] ?? -1
   // The probe names the pk once; the owner's ONE other hit may only be the swapped parent colliding with it (pinned below).
   const clash = ha.length === 2 && ha[1] === idIdx ? ha[0]! : null
   if (hb.length !== 1 || (ha.length !== 1 && clash === null) || ha.at(-1) !== idIdx)
-    return refused('swap_shape')
-  if (a[idIdx] !== pk || b[idIdx] !== pk || (clash !== null && a[clash] !== pk))
     return refused('swap_shape')
   const [ta, tb] = [a.slice(idIdx + 1), b.slice(idIdx + 1)]
   if (idIdx < 2 || !p.staticSegment(a[idIdx - 1]!)) return refused('swap_adjacent_collection')

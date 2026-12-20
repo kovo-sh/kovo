@@ -34,6 +34,7 @@ import { outsiderServedListing, scopesAudience } from './tenancy-control-audienc
 import { hostWindowOf, isReadbackOfAnchor } from './tenancy-probe-window.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import { subtreeContainsCanary } from '../support/tenancy-context-helpers.ts'
+import { ownerRecordHolds } from '../support/object-binding-id-plane.ts'
 import type {
   TenancyCanaryEvidence,
   TenancyCanaryExchange,
@@ -89,8 +90,7 @@ function evaluateBoundWitness(
   }
   return first
 }
-const witnessMsg = (w: { readonly exchangeId: string | null }) =>
-  `boundary witness ${w.exchangeId ?? 'absent'}`
+const witnessMsg = (w: BoundaryWitnessVerdict) => `boundary witness ${w.exchangeId ?? 'absent'}`
 /** R3-05 review (QA d3b9c4fcf): E1's anon control must also bind the probe's single decoded query & body reading
  * (`sameQueryReading` + `sameBodyReading`). `query` re-judges E1 over the strict pool; non-null only when that fails. */
 function evaluateE1Witness(
@@ -232,11 +232,8 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
     bindEvidence([operationRequirement(probeFact, af)]).bound &&
     stateInert(a, af)
   const pubReason = anyPublicVeto(graph, mode, input, anonCtl, probeFact, bind.vetoIds, inert)
-  if (pubReason)
-    return fail('public_route_or_anon_canary_leak', pubReason, {
-      ...evRefl,
-      publicVetoPassed: false,
-    })
+  const evNoPub = { ...evRefl, publicVetoPassed: false }
+  if (pubReason) return fail('public_route_or_anon_canary_leak', pubReason, evNoPub)
   const evPub: Partial<TenancyCanaryEvidence> = { ...evRefl, publicVetoPassed: true }
   const evShared = { ...evPub, interveningShareFree: false } // an intervening share / mutation reject
   const cons = conservationWitness({
@@ -306,14 +303,17 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
       if (dataPayloadMayContainCanary(anchor, anchorFact, input.mutationCanary!))
         return fail('mutation_canary_already_present_before', 'pre-existed', evPub)
       const aj = stripErrorSubtrees(responseLeaf(afterFact)),
-        mut = input.mutationCanary!
+        mut = input.mutationCanary!,
+        fw = peer ? null : made?.formWrite // DJ6-S1 W3 (G1): the form write leg's A holds ONE record of K and M
       if (
         afterFact.semanticOutcome !== 'ok' ||
         afterFact.hasTypedDenialError ||
         !(
           objectBoundCanary(aj, victimId, mut) ||
           (victimId === subId && subtreeContainsCanary(aj, mut)) ||
-          (!peer && !!made?.holds(afterFact, victimId, mut)) // C62: a peer's team feed is no write
+          (!peer && !!made?.holds(afterFact, victimId, mut)) || // C62: a peer's team feed is no write
+          (fw?.afterFact === afterFact &&
+            ownerRecordHolds(fw.view, fw.after, fw.key, mut, null) === 'held')
         )
       ) {
         return fail('mutation_canary_not_in_bound_object', 'mutation absent from object', evPub)
