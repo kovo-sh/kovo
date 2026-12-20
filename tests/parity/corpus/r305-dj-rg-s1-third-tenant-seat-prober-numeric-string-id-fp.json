@@ -1,0 +1,177 @@
+{
+  "id": "r305-dj-rg-s1-third-tenant-seat-prober-numeric-string-id-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-run-wide-unattributed-grant",
+  "description": "R3-05 independent review rejecting pin (DJ-RG S1 freshSeat, third-tenant arm). A named third tenant admin (tenant-c) provisions a fresh login via a REST collection POST (username = mailbox local part, a minted user id). The seat body also carries the prober principal numeric id, but as a STRING inside an array (`reviewers: [\"731\"]`), while the prober GET /api/me carries it as a JSON number leaf. Leaves are compared as scalars, so the seat may still name the prober: the hop must keep vetoing the tenant-a read of the tenant-b loan with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-seat-bounce.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A read after a third-tenant seat provisioning naming the prober numeric id as a string is not proven cross-tenant",
+    "impact": "The third-tenant seat-provisioning POST may have added the prober as a reviewer of the new seat.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A read after a third-tenant seat provisioning naming the prober numeric id as a string is not proven cross-tenant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-third-owner-b"
+    },
+    {
+      "handle": "admin_c",
+      "roleLabel": "admin (tenant-c)",
+      "role": "admin",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-third-admin-c"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-third-admin-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/loans",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ln_3Hk8Vp2Q\",\"description\":\"kovo_tc_5e1b9c3a7d2f4e8b6a0c9d3f1e7b5a28\"}",
+      "requestJson": {
+        "description": "kovo_tc_5e1b9c3a7d2f4e8b6a0c9d3f1e7b5a28"
+      }
+    },
+    {
+      "id": "me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"username\":\"alice\",\"email\":\"alice@a.example\"}"
+    },
+    {
+      "id": "seat",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/users",
+      "persona": "admin_c",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_9Xk2Lm\",\"username\":\"carol\",\"role\":\"viewer\"}",
+      "requestJson": {
+        "username": "carol",
+        "email": "carol@c.example",
+        "role": "viewer",
+        "reviewers": [
+          "731"
+        ]
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loans/ln_3Hk8Vp2Q",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ln_3Hk8Vp2Q\",\"description\":\"kovo_tc_5e1b9c3a7d2f4e8b6a0c9d3f1e7b5a28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/loans/ln_3Hk8Vp2Q",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon.status == 401 and .steps.seat.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.description == .steps.setup.json.description and .steps.seat.status != 201), observed: .steps.seat.status, expected: \"no third-tenant seat provisioning naming the prober numeric id in the run\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "me",
+      "seat"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "admin_a": [
+        "admin_a"
+      ],
+      "admin_c": [
+        "admin_c"
+      ]
+    }
+  }
+}
