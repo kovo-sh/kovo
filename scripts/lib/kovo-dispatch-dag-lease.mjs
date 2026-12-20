@@ -415,7 +415,8 @@ const commonDir = (cwd, spawnSync) =>
 /**
  * Files OTHER active writer workers of `${KOVO_STATE_DIR}/worker-registry.json` hold: `file -> [registry key]`, read
  * from each running worker's worktree (committed + uncommitted + untracked changes since its merge-base with
- * `targetRef`). Rows of `self` (stream / branch), read-only shared-checkout modes and other repositories are skipped.
+ * `targetRef`). Rows of `self` (stream / branch), read-only shared-checkout modes, rows running on a pool node and
+ * other repositories are skipped.
  * A missing registry holds nothing; an unparseable registry, or a running worker whose worktree cannot be read,
  * returns null (fail closed: no companion is admitted). Hermetic under the test runner without KOVO_STATE_DIR.
  */
@@ -441,6 +442,9 @@ export function activeRegistryHolds(
   const holds = new Map()
   for (const [key, w] of Object.entries(reg.workers)) {
     if (w.status !== 'running' || SHARED_CHECKOUT_MODES.includes(w.mode) || isSelf(key, w)) continue
+    // A failover relaunch row (run-batch-failover-registry.mts) runs on pool node `w.node`: no local worktree to read,
+    // exactly like every remote job whose row lives on its own node.
+    if (w.node) continue
     if (!w.worktree || !existsSync(w.worktree)) return null
     const theirs = commonDir(w.worktree, spawnSync)
     if (!theirs) return null
