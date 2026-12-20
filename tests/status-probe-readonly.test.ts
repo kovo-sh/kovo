@@ -6,7 +6,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -43,7 +51,10 @@ test('--status reports the consumer lock and a repair claim held, and the holder
   const shimDir = join(dir, 'bin')
   const shimLog = join(dir, 'flock.log')
   mkdirSync(shimDir)
-  writeFileSync(join(shimDir, 'flock'), `#!/bin/sh\necho "$*" >> '${shimLog}'\nexec '${realFlock}' "$@"\n`)
+  writeFileSync(
+    join(shimDir, 'flock'),
+    `#!/bin/sh\necho "$*" >> '${shimLog}'\nexec '${realFlock}' "$@"\n`,
+  )
   chmodSync(join(shimDir, 'flock'), 0o755)
   const flockCalls = () => (existsSync(shimLog) ? readFileSync(shimLog, 'utf8').trim() : '')
   const env: NodeJS.ProcessEnv = {
@@ -72,7 +83,14 @@ test('--status reports the consumer lock and a repair claim held, and the holder
       schema: 'kovo.merge-train-queue/v1',
       updatedAt,
       entries: [
-        { branch: `agents/${STREAM}`, stream: STREAM, sha, state: 'failed', status: 'gate_failed', updatedAt },
+        {
+          branch: `agents/${STREAM}`,
+          stream: STREAM,
+          sha,
+          state: 'failed',
+          status: 'gate_failed',
+          updatedAt,
+        },
       ],
     }),
   )
@@ -104,9 +122,17 @@ test('--status reports the consumer lock and a repair claim held, and the holder
     assert.deepEqual(s.unownedFailed, [], 'the held repair claim owns the failed ticket')
     assert.equal(flockCalls(), '', 'status never attempts the consumer lock or the claim flock')
 
-    assert.equal(readFileSync(`${queueLock}.owner`, 'utf8'), queueOwner, 'consumer .owner untouched')
+    assert.equal(
+      readFileSync(`${queueLock}.owner`, 'utf8'),
+      queueOwner,
+      'consumer .owner untouched',
+    )
     assert.equal(readFileSync(`${claimPath}.owner`, 'utf8'), claimOwner, 'claim .owner untouched')
-    assert.equal(readFileSync(`${claimPath}.holder`, 'utf8'), claimHolder, 'claim .holder untouched')
+    assert.equal(
+      readFileSync(`${claimPath}.holder`, 'utf8'),
+      claimHolder,
+      'claim .holder untouched',
+    )
     assert.ok(heldElsewhere(queueLock), 'the holder still holds the consumer lock')
     assert.ok(heldElsewhere(claimPath), 'the holder still holds the repair claim')
 

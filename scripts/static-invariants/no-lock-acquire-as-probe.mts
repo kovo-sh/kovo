@@ -12,6 +12,7 @@
  * do work before releasing (`try { work() } finally { x.release() }`), so they never match.
  */
 import ts from 'typescript-v6'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 
 const ACQUIRERS: ReadonlySet<string> = new Set([
@@ -24,8 +25,7 @@ const SCRIPT_FILE = /\.(mjs|mts|js|ts)$/
 const DECL_FILE = /\.d\.m?ts$/
 
 const calleeName = (e: ts.Expression): string => {
-  let n: ts.Expression = e
-  while (ts.isParenthesizedExpression(n)) n = n.expression
+  const n = unwrapExpression(e)
   if (ts.isIdentifier(n)) return n.text
   if (ts.isPropertyAccessExpression(n)) return n.name.text
   return ''
@@ -106,14 +106,17 @@ function violations(ctx: RepoInvariantContext): string[] {
     const src = ctx.read(rel)
     if (!src.includes('.release(') || ![...ACQUIRERS].some(a => src.includes(`${a}(`))) continue
     for (const hit of lockAcquireProbes(src, rel))
-      out.push(`${rel}:${hit} (probe held/free with the read-only flockHeld, never acquire-and-release)`)
+      out.push(
+        `${rel}:${hit} (probe held/free with the read-only flockHeld, never acquire-and-release)`,
+      )
   }
   return out
 }
 
 export const invariant: RepoInvariant = {
   id: 'no-lock-acquire-as-probe',
-  description: 'a held/free lock probe reads /proc/locks (flockHeld), never acquires and releases the lock',
+  description:
+    'a held/free lock probe reads /proc/locks (flockHeld), never acquires and releases the lock',
   check: violations,
   fixtures: {
     clean: {
