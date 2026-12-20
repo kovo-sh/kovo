@@ -293,6 +293,7 @@
     "src/server/kernel/support/fetch-cors-safelist.ts",
     "src/server/kernel/support/field-scope-membership.ts",
     "src/server/kernel/support/first-sight.ts",
+    "src/server/kernel/support/followed-login-bounce.ts",
     "src/server/kernel/support/forgery-plane-drift.ts",
     "src/server/kernel/support/form-bracket-path.ts",
     "src/server/kernel/support/formatted-canary-custody.ts",
@@ -4855,6 +4856,18 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/followed-login-bounce.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/forgery-plane-drift.ts",
       "reasons": [
         "call_graph_reachable"
@@ -5091,6 +5104,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
@@ -6130,6 +6144,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },

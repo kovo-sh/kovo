@@ -339,7 +339,7 @@ function sameObjectAnonControl(
       continue
     if (af.transport === 'graphql' && gqlPartialSurvivingData(af.responseJson, 'control') !== null)
       continue
-    const arm = anonArmOf(anon, af)
+    const arm = anonArmOf(anon, af, graph)
     const leaked = isBaseline
       ? dataPayloadMayContainCanary(anon, af, victimCanary)
       : rawResponseContainsCanary(anon, victimCanary)
