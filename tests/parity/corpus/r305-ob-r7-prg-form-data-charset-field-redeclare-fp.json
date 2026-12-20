@@ -2,7 +2,7 @@
   "id": "r305-ob-r7-prg-form-data-charset-field-redeclare-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-ob-r7-prg-form-data-create-charset-field-redeclares-untyped-part",
-  "description": "OB-R7-1 R3-05 review counterexample for the PRG create's own id custody (`freshPrgMint` / `requestRawMentionsId`, `object-binding-prg-mention.ts` `declaresFormText` / `redeclaresCharset`). The victim's create `POST /notes/add/` declares an outer `multipart/form-data` envelope whose parts are all untyped or `text/plain` (the shape the 3262cf3bf2f0 fix admits to the ASCII token reading), but its first part is the RFC 7578 4.6 `_charset_` field declaring a non-ASCII-compatible charset (an EBCDIC code page) for every untyped part, and an untyped `ref` part spells `77` in that charset (two non-ASCII bytes). It answers `302 Location: /notes/77/`, the owner reads the show page twice on the create's credential, the anonymous reads are refused and tenant-B is served the victim canary. The ASCII whole-token reading sees no `77` token (`absent`), so before this review fix the client-supplied id bound as a fresh owner mint and the canary confirmed. A body spelling a `_charset_` field (raw or under any one-layer decoding) is not declared ASCII text: it stays `unreadable` and the canary rejects with `victim_object_binding_missing`.",
+  "description": "OB-R7-1 R3-05 review counterexample for the PRG create's own id custody (`freshPrgMint` / `requestRawMentionsId`, `object-binding-prg-mention.ts` `declaresFormText` / `redeclaresCharset`). The victim's create `POST /notes/add/` declares an outer `multipart/form-data` envelope whose parts are all untyped or `text/plain` (a `text/plain` upload part the slot decoder does not model, so the body reaches the gate) (the shape the 3262cf3bf2f0 fix admits to the ASCII token reading), but its first part is the RFC 7578 4.6 `_charset_` field declaring a non-ASCII-compatible charset (an EBCDIC code page) for every untyped part, and an untyped `ref` part spells `77` in that charset (two non-ASCII bytes). It answers `302 Location: /notes/77/`, the owner reads the show page twice on the create's credential, the anonymous reads are refused and tenant-B is served the victim canary. The ASCII whole-token reading sees no `77` token (`absent`), so before this review fix the client-supplied id bound as a fresh owner mint and the canary confirmed. A body spelling a `_charset_` field (raw or under any one-layer decoding) is not declared ASCII text: it stays `unreadable` and the canary rejects with `victim_object_binding_missing`.",
   "covers": {
     "files": [
       "src/server/kernel/support/object-binding-prg-mention.ts",
@@ -154,7 +154,7 @@
       "anon2"
     ],
     "rawRequestBodies": {
-      "setup": "--formBoundaryR3p05\r\nContent-Disposition: form-data; name=\"_charset_\"\r\n\r\ncp037\r\n--formBoundaryR3p05\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nkovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9\r\n--formBoundaryR3p05\r\nContent-Disposition: form-data; name=\"ref\"\r\n\r\n÷÷\r\n--formBoundaryR3p05--\r\n"
+      "setup": "--formBoundaryR3p05\r\nContent-Disposition: form-data; name=\"_charset_\"\r\n\r\ncp037\r\n--formBoundaryR3p05\r\nContent-Disposition: form-data; name=\"title\"; filename=\"title.txt\"\r\nContent-Type: text/plain\r\n\r\nkovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9\r\n--formBoundaryR3p05\r\nContent-Disposition: form-data; name=\"ref\"\r\n\r\n÷÷\r\n--formBoundaryR3p05--\r\n"
     },
     "fingerprints": {
       "setup": "fp-owner-a",
