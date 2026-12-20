@@ -81,7 +81,10 @@ describe('WRU Gap 2: RBAC premise and control/budget cards', () => {
   })
 
   it('uncalibrated_opaque_capability routes to its card: an object-free admin 200 / probe 403 pair', () => {
-    assert.equal(rejectCodeCardOf('uncalibrated_opaque_capability'), 'uncalibrated_opaque_capability')
+    assert.equal(
+      rejectCodeCardOf('uncalibrated_opaque_capability'),
+      'uncalibrated_opaque_capability',
+    )
     const ex = exampleOf('uncalibrated_opaque_capability')
     const pair = ex.split('\n').filter(l => l.includes("fetch('/fixture-a/users')"))
     assert.deepEqual(

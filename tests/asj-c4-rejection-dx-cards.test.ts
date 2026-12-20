@@ -124,7 +124,9 @@ describe('ASJ-C4 error cards: verbatim, compact, tag-free', () => {
     const md = KOVO_SDK_ERROR_DOCS['errors/role_premise_gap.md']!()
     assert.ok(md.includes("kovo.user('<probePersona>')"), md)
     assert.ok(
-      md.includes('await kovo.diff({ observe: () => admin.fetch(url), probe: () => probe.fetch(url, w()) })'),
+      md.includes(
+        'await kovo.diff({ observe: () => admin.fetch(url), probe: () => probe.fetch(url, w()) })',
+      ),
       md,
     )
   })

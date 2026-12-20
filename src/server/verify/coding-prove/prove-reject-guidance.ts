@@ -6,6 +6,7 @@
  */
 import type { ProveRejectionFactsWire } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { roleSlotArmOf } from './prove-rejection-browser-checklist.ts'
 import type { RoundRejectFacts, RoundRejectKind } from './prove-reject-facts-types.ts'
 
@@ -30,9 +31,6 @@ const userOf = (id: string | undefined, slot: string): string =>
 const diffCall = (control: string, probe: string): string =>
   `kovo.diff({ control: () => ${control}.fetch(url, init), probe: () => ${probe}.fetch(url, init) })`
 
-/** HTTP read methods (RFC 9110 safe methods that carry no write): a read probe licenses no role premise. */
-const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
-
 /**
  * The fix of a role premise gap is a wire premise, never a zero-send `--premise` query (no guard anchors bind on stacks
  * the AST resolver cannot read): a denied parent read the admin is served (target id listed) plus a post-denial
@@ -41,7 +39,7 @@ const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
 function rolePremise(f: FactsOf<'role_premise_gap'>): RejectGuidance {
   const p = f.peerPivot
   const probe = userOf(f.probePersona, 'probe')
-  const isRead = READ_METHODS.has(f.probeMethod.toUpperCase())
+  const isRead = isSafeMethod(f.probeMethod)
   return {
     why: [
       `premise unresolved=${f.unresolved ?? 'none'} probe=${f.probeMethod} denials=${f.denialWitnessCount} ` +
