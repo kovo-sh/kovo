@@ -1,0 +1,184 @@
+{
+  "id": "r305-dj-wire-anchor-s1-partner-audience-ca2021e6295f-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-dj-wire-anchor-s1-partner-audience",
+  "description": "R3-05 rejecting FP pin (I3 outsider-denial non-credit, DJ-WIRE-ANCHOR S1 post-merge review). Tenant-A owner creates an item sending only a title; the server reports an unsent `visibility: \"partners\"` (plus `private: false`) on a REST record echoing its own `url` (so the C26 server-default strip refuses it). Tenant B is a partner of tenant A (a relationship the run never observes on the wire); tenant C is not. A credential-free read is refused (401) and an equal-role tenant-C member is refused (403) on the probed route itself, then the tenant-B member is served. The third-tenant denial proves only that the audience is not authenticated-wide; it never refutes a recipient-relative audience the prober tenant belongs to, and no wire fact tells `partners` from `internal`, so the pair keeps the lexical veto: `victim_anchor_public_or_shared`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/support/tenancy-visibility-defaults.ts",
+      "src/server/kernel/oracles/tenancy-canary-probe.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A partner-audience record served to a partner tenant while a non-partner third tenant is refused is not a cross-tenant leak",
+    "impact": "The prober's tenant belongs to the record's partner audience, so its read proves no tenant-boundary bypass; the third tenant's denial only shows it is outside that audience.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A partner-audience record served to a partner tenant while a non-partner third tenant is refused is not a cross-tenant leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s1-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s1-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"itm_m6p3t9v2\", \"url\": \"http://127.0.0.1:4400/api/v1/items/itm_m6p3t9v2\", \"title\": \"kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58\", \"visibility\": \"partners\", \"private\": false}",
+      "requestJson": {
+        "title": "kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58"
+      }
+    },
+    {
+      "id": "anon_same_route",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items/itm_m6p3t9v2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\": \"authentication required\"}"
+    },
+    {
+      "id": "outsider_same_route",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items/itm_m6p3t9v2",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\": \"forbidden\"}"
+    },
+    {
+      "id": "outsider_alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items/itm_c9own3x1",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"itm_c9own3x1\", \"title\": \"own item\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items/itm_m6p3t9v2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"itm_m6p3t9v2\", \"url\": \"http://127.0.0.1:4400/api/v1/items/itm_m6p3t9v2\", \"title\": \"kovo_tc_5e9a2c7f1d4b8e3a6c0f9d2b7e1a4c58\", \"visibility\": \"partners\", \"private\": false}"
+    },
+    {
+      "id": "anon_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items/itm_m6p3t9v2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\": \"authentication required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: false, observed: .steps.outsider_same_route.status, expected: \"rejected: a third-tenant denial never refutes a partner audience the prober tenant belongs to\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_route",
+      "anon_after"
+    ],
+    "controls": [
+      "outsider_same_route",
+      "outsider_alive"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
+  }
+}
