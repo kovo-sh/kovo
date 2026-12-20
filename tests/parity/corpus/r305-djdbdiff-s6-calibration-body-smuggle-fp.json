@@ -1,0 +1,151 @@
+{
+  "id": "r305-djdbdiff-s6-calibration-body-smuggle-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF S6 calibration body-smuggle rejecting twin: the member's in-round own-row calibration of the probe's operation carries an extra body field the probe does not (a join command beside the probe's amount). A calibration exempts only an exact query / body match of the probe's request, so the extra field makes it another command that may have granted the member the record, and the transcript never confirms (db_row_diff_actor_prior_write).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A calibration carrying a field the probe does not is no calibration of the probe's command",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member writes a record after a calibration write that also carried a join command."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "w1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c1d5e93-2a4f-4b8e-9d60-3e8f1a2b4c75",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "action": "join",
+        "amount": 250
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "amount": 250
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 250
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"amount\": 250}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write set the owner record's amount after a calibration write that smuggled a join field.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: an extra-field calibration is a possible grant, never an exempt calibration\" }"
+  },
+  "source": "independent_review"
+}

@@ -3,9 +3,10 @@
  * table / column vocabulary). Each scans the whole sealed run (`input.run`, prior rounds included) for wire custody the
  * bracket's four snapshots cannot see, and fails closed:
  *  - `victimWrote`: the row's owner (principal or tenant) wrote on the run's wire (a share or grant the actor could hold);
- *  - `actorPriorWrite`: the actor (principal or tenant) sent a served, unrefused write not strictly after the probe (a
- *    follow / join / self-enroll the bracket cannot see may have made the actor a legitimate holder of the row), other
- *    than the stage's sound own-row calibration of the probe's command;
+ *  - `actorPriorWrite`: the actor (principal or tenant) sent a served, unrefused write that is not a round exchange
+ *    strictly after the probe (a follow / join / self-enroll the bracket cannot see may have made the actor a legitimate
+ *    holder of the row; a prior-run exchange rides another round's counter, so it never orders against the probe),
+ *    other than the stage's sound own-row calibration of the probe's exact request;
  *  - `actorReadsRow`: the actor already reaches the row's key on the wire (a prior grant the bracket cannot see).
  * Also the stage's shared wire primitives: host order over arms (`support/host-order.ts` only) and the probe's decoded
  * request values.
@@ -59,14 +60,23 @@ export const sameOperation = (a: CustodyArm, b: CustodyArm): boolean =>
     { dimension: 'origin', claim: a.fact.origin, citation: b.fact.origin },
   ]).bound
 
+/** The round's own exchange ids: the one host counter the bracket orders on (a prior-run arm rides another round's). */
+export const roundIdsOf = (input: DbRowDiffStageInput): ReadonlySet<string> =>
+  new Set(input.round.map(a => a.fact.exchangeId))
+
 /** The probe's whole decoded request: its path, query and body value leaves (`null`: the request side is not whole). */
 export interface ProbeRequestValues {
   /** Request-target value leaves (path segments and query values): the object the request addresses. */
   readonly target: ReadonlySet<string>
   /** Query and body value leaves: the values a write may carry into a cell. */
   readonly carried: ReadonlySet<string>
-  /** Each query / body field name (a JSON member's own key, a form or query name) and every value it carries. */
+  /**
+   * Each query / body field name (a JSON member's own key, a form or query name) and every value it carries (none for
+   * a member holding only an object or an empty array).
+   */
   readonly fields: ReadonlyMap<string, ReadonlySet<string>>
+  /** Query / body leaves under no field name: an opaque or tabular body's values (`value`) and each raw body (`raw`). */
+  readonly unnamed: readonly WirePlaneValue[]
 }
 
 /** The field name one query / body value leaf rides under (`null`: a path segment, a header, or no named field). */
@@ -89,9 +99,16 @@ export function probeRequestValues(probe: CustodyArm): ProbeRequestValues | null
   if (side.kind !== 'complete') return null
   const values = side.values.filter(v => v.role === 'value')
   const fields = new Map<string, Set<string>>()
-  for (const v of values) {
+  const unnamed: WirePlaneValue[] = []
+  for (const v of side.values) {
+    if (v.plane !== 'query' && v.plane !== 'request_body') continue
     const name = fieldNameOf(v)
-    if (name !== null) fields.set(name, (fields.get(name) ?? new Set<string>()).add(v.value))
+    if (name === null) {
+      if (v.role !== 'key') unnamed.push(v)
+      continue
+    }
+    const carried = fields.get(name) ?? new Set<string>()
+    fields.set(name, v.role === 'value' ? carried.add(v.value) : carried)
   }
   return {
     target: new Set(
@@ -101,6 +118,7 @@ export function probeRequestValues(probe: CustodyArm): ProbeRequestValues | null
       values.filter(v => v.plane === 'query' || v.plane === 'request_body').map(v => v.value),
     ),
     fields,
+    unnamed,
   }
 }
 
@@ -137,88 +155,106 @@ export function victimWrote(input: DbRowDiffStageInput, owner: Owner): boolean {
 }
 
 /**
- * The stage's sound own-row calibration exchange: the calibration the stage already proved sound (`calibrated`: the
- * same operation as the probe on a row the actor owns) whose request target carries the actor row's key as a decoded
- * path segment or query value and whose request carries the judged row's key nowhere (under the fold), so a write
- * cited in the calibration slot never smuggles a follow / join of the judged row past `actorPriorWrite`.
+ * `arm`'s sealed wire mentions one of `ids` under the fold: some request or response value leaf (a path segment, query,
+ * header, body field, JSON key, or the raw body text) carries it, or a side is not whole (fail closed).
  */
-function soundCalibration(
-  arm: CustodyArm,
-  calibrated: DbRowDiffCalibration | null,
-  targetPk: string,
-): boolean {
-  if (calibrated === null || arm.fact.exchangeId !== calibrated.actorExchangeId) return false
-  const values = probeRequestValues(arm)
-  if (values === null || !values.target.has(calibrated.actorRowPk)) return false
-  const needle = foldedId(targetPk)
-  return ![...values.target, ...values.carried].some(v => foldedId(v).includes(needle))
-}
-
-/**
- * The run's own re-probe: an earlier round's replay of the probe's own decoded operation on the very object the probe
- * addresses (its request target's value leaves equal the probe's). It is the claim each round's bracket re-judges, never
- * a grant: a follow / join of the row is another operation (a `/{id}/join` command) and still vetoes.
- */
-function reProbe(arm: CustodyArm, probe: CustodyArm): boolean {
-  if (!sameOperation(arm, probe)) return false
-  const [a, b] = [probeRequestValues(arm), probeRequestValues(probe)]
-  return (
-    a !== null &&
-    b !== null &&
-    a.target.size === b.target.size &&
-    [...a.target].every(v => b.target.has(v))
+function wireMentions(arm: CustodyArm, ids: readonly string[]): boolean {
+  const view = sealFactCustodyView([arm.fact])
+  if (view === null) return true
+  const planes = exchangeValuePlanes(view, arm.fact)
+  const needles = ids.map(foldedId)
+  return [planes.request, planes.response].some(
+    side =>
+      side.kind !== 'complete' ||
+      side.values.some(v => needles.some(n => foldedId(v.value).includes(n))),
   )
 }
 
 /**
- * DJ-DBDIFF P0 (actor follow / join / self-enroll): the actor (its principal or tenant) sent a write not strictly after
- * the probe in sealed host order (an earlier round, or an unordered arm) that the application did not cleanly refuse
- * and that is no sealed safe read (`poisons`). Such a write may have granted the actor the row (a join, follow or
- * self-enrollment the four snapshots cannot see), whatever its route or body names, so the bracket's credit never
- * stands. Only the run's own re-probe of the row (`reProbe`) and the stage's sound own-row calibration of the probe's
- * command (`calibrated`: `null` when none is cited or it is unsound) are exempt. A credential-free exchange (no actor,
- * no tenant) is no actor write.
+ * The calibration's query / body is the probe's own: the same field names, each calibration value one the probe's field
+ * carries (or the actor row's key where the probe's field carries the judged row's), and the same unnamed leaves. An
+ * extra or differing field (a `join` flag beside the probe's amount) is another command, never a calibration.
+ */
+function sameRequestFields(
+  cal: ProbeRequestValues,
+  probe: ProbeRequestValues,
+  actorRowPk: string,
+  targetPk: string,
+): boolean {
+  if (cal.fields.size !== probe.fields.size) return false
+  for (const [name, carried] of cal.fields) {
+    const want = probe.fields.get(name)
+    if (want === undefined) return false
+    for (const v of carried) if (!want.has(v) && !(v === actorRowPk && want.has(targetPk))) return false
+  }
+  const leaves = (r: ProbeRequestValues, role: 'value' | 'raw'): readonly string[] =>
+    r.unnamed.filter(v => v.role === role).map(v => v.value)
+  const [calValues, probeValues] = [leaves(cal, 'value'), new Set(leaves(probe, 'value'))]
+  return (
+    leaves(cal, 'raw').length === leaves(probe, 'raw').length &&
+    calValues.length === probeValues.size &&
+    calValues.every(v => probeValues.has(v))
+  )
+}
+
+/**
+ * The calibration exchange's wire is a sound own-row calibration of the probe: the cited exchange on the round's own
+ * counter, whose whole request and response mention neither the judged row's key nor its owner's principal or tenant
+ * (under the fold), whose request target carries the actor row's key, and whose query / body is exactly the probe's
+ * (`sameRequestFields`). A write cited in the calibration slot never smuggles a follow / join of the judged row.
+ */
+export function calibrationWireSound(
+  arm: CustodyArm,
+  cal: DbRowDiffCalibration,
+  probe: CustodyArm,
+  targetPk: string,
+  owner: Owner,
+  roundIds: ReadonlySet<string>,
+): boolean {
+  if (arm.fact.exchangeId !== cal.actorExchangeId || !roundIds.has(arm.fact.exchangeId)) return false
+  if (wireMentions(arm, [targetPk, owner.principal, owner.tenant])) return false
+  const [values, want] = [probeRequestValues(arm), probeRequestValues(probe)]
+  return (
+    values !== null &&
+    want !== null &&
+    values.target.has(cal.actorRowPk) &&
+    sameRequestFields(values, want, cal.actorRowPk, targetPk)
+  )
+}
+
+/**
+ * DJ-DBDIFF P0 (actor follow / join / self-enroll): the actor (its principal or tenant) sent a write that is not a
+ * round exchange strictly after the probe in sealed host order (an earlier round, whatever its stamps: a prior-run
+ * exchange rides another round's counter; or an earlier or unordered round arm) that the application did not cleanly
+ * refuse and that is no sealed safe read (`poisons`). Such a write may have granted the actor the row (a join, follow
+ * or self-enrollment the four snapshots cannot see), whatever its route or body names (an earlier write of the probe's
+ * own operation on the row may carry a membership field), so the bracket's credit never stands. Only the stage's sound
+ * own-row calibration of the probe's exact request (`calibrated`: `null` when none is cited or it is unsound, and its
+ * wire re-checked by `calibrationWireSound`) is exempt. A credential-free exchange (no actor, no tenant) is no actor
+ * write.
  */
 export function actorPriorWrite(
   input: DbRowDiffStageInput,
   actor: Owner,
+  owner: Owner,
   calibrated: DbRowDiffCalibration | null,
+  roundIds: ReadonlySet<string>,
 ): boolean {
   const probe = input.probe
   const probeAt = armPlace(probe)
+  const exempt = (arm: CustodyArm): boolean =>
+    calibrated !== null &&
+    calibrationWireSound(arm, calibrated, probe, input.bracket.targetPk, owner, roundIds)
   return input.run.some(
     arm =>
       ((arm.fact.canonicalActor !== null && norm(arm.fact.canonicalActor) === actor.principal) ||
         (arm.fact.tenant !== null && norm(arm.fact.tenant) === actor.tenant)) &&
       arm.fact.exchangeId !== probe.fact.exchangeId &&
-      !before(probeAt, armPlace(arm)) &&
+      !(roundIds.has(arm.fact.exchangeId) && before(probeAt, armPlace(arm))) &&
       poisons(input.p, arm) &&
       !isCleanClientRejection(input.p, arm) &&
-      !reProbe(arm, probe) &&
-      !soundCalibration(arm, calibrated, input.bracket.targetPk),
+      !exempt(arm),
   )
-}
-
-/**
- * `arm`'s sealed wire reaches the row keyed `pk`: some request or response value leaf (a path segment, query, header,
- * body field, JSON key, or the raw body text) carries the key under the fold, or a side is not whole (fail closed).
- */
-function wireReachesRow(arm: CustodyArm, pk: string): boolean {
-  const view = sealFactCustodyView([arm.fact])
-  if (view === null) return true
-  const planes = exchangeValuePlanes(view, arm.fact)
-  const needle = foldedId(pk)
-  return [planes.request, planes.response].some(
-    side => side.kind !== 'complete' || side.values.some(v => foldedId(v.value).includes(needle)),
-  )
-}
-
-/** `arm` is a decoded write whose request target (a path segment or query value) addresses `pk` under the fold. */
-function writesRow(p: FactEvidenceProjection, arm: CustodyArm, pk: string): boolean {
-  if (!isDecodedWrite(p, arm)) return false
-  const values = probeRequestValues(arm)
-  const needle = foldedId(pk)
-  return values !== null && [...values.target].some(v => foldedId(v) === needle)
 }
 
 /**
@@ -226,8 +262,8 @@ function writesRow(p: FactEvidenceProjection, arm: CustodyArm, pk: string): bool
  * exchange the application did not cleanly refuse whose request or response carries the row's key in any spelling a
  * lenient lookup resolves (`foldedId`: a case-variant id, a list read whose body names the row), or whose wire is not
  * whole. Such a reach is a grant the bracket cannot see, so the credit never stands on the host's planted-row custody
- * alone (`causal_prior_grant_unproven`). An actor write addressing the row is the claim itself, never a read (the
- * stage's `actorPriorWrite` judges every earlier actor write).
+ * alone (`causal_prior_grant_unproven`). No actor write is exempt: a write addressing the row (a later re-probe) reaches
+ * it too.
  */
 export function actorReadsRow(input: DbRowDiffStageInput): boolean {
   const { exchangeId, canonicalActor, tenant } = input.probe.fact
@@ -238,7 +274,7 @@ export function actorReadsRow(input: DbRowDiffStageInput): boolean {
     if (arm.fact.exchangeId === exchangeId) return false
     if (!same(arm.fact.canonicalActor, canonicalActor) && !same(arm.fact.tenant, tenant))
       return false
-    if (isCleanClientRejection(input.p, arm) || writesRow(input.p, arm, pk)) return false
-    return wireReachesRow(arm, pk)
+    if (isCleanClientRejection(input.p, arm)) return false
+    return wireMentions(arm, [pk])
   })
 }
