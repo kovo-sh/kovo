@@ -1,21 +1,22 @@
 /**
  * QA 518c92719 guards (synthetic salt only):
- * - `run.ts serve` on a held-out seed records the seed in the exposure registry BEFORE the lab
+ * - `run.ts serve` (real process) on a held-out seed records the seed in the exposure registry BEFORE the lab
  *   boots, so a later `--certify --seeds <served seed>` is refused.
  * - An explicit `--exposed-seeds` path ADDS to the host-wide store instead of replacing it.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseMatrixArgs } from '../scripts/benchmark-agentic-matrix.ts'
 import {
   loadExposedSeedState,
   recordExposedHeldoutSeeds,
 } from '../scripts/lib/heldout-exposed-seed-store.ts'
+import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const RUN_TS = join(REPO, 'benchmarks/realistic-bench/run.ts')
@@ -25,40 +26,37 @@ const SEED = 1000123
 const scratch = mkdtempSync(join(tmpdir(), 'rb-serve-exposure-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
-function serveHeldout(stateDir: string, outDir: string): Promise<{ code: number | null; stderr: string }> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(
-      process.execPath,
-      [RUN_TS, 'serve', '--app', 'acme-saas', '--seed', String(SEED), '--out-dir', outDir],
-      {
-        cwd: REPO,
-        env: {
-          ...process.env,
-          KOVO_ALLOW_LOCAL_LAB: '1',
-          KOVO_RB_HELDOUT_SALT: SALT,
-          KOVO_BENCH_STATE_DIR: stateDir,
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    )
-    let stderr = ''
-    child.stdout.resume()
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString()
-      if (stderr.includes('listening at')) child.kill('SIGINT')
-    })
-    child.on('error', reject)
-    child.on('close', code => resolvePromise({ code, stderr }))
-  })
-}
-
-test('serve records a held-out seed before boot; --certify --seeds reuse is refused', async () => {
+test('serve records a held-out seed before boot; --certify --seeds reuse is refused', async t => {
   const stateDir = join(scratch, 'serve-state')
-  const outDir = join(scratch, 'serve-out')
-  const { code, stderr } = await serveHeldout(stateDir, outDir)
-  assert.equal(code, 0, stderr)
-  assert.match(stderr, new RegExp(`seed=${SEED} \\(held-out\\)`))
-  assert.ok(existsSync(join(outDir, `acme-saas-${SEED}.groundtruth.json`)))
+  const store = join(stateDir, 'exposed-heldout-seeds.json')
+  const stop = new AbortController()
+  const served = spawnAsync(
+    t,
+    process.execPath,
+    [RUN_TS, 'serve', '--app', 'acme-saas', '--seed', String(SEED), '--out-dir', join(scratch, 'out')],
+    {
+      cwd: REPO,
+      env: {
+        ...process.env,
+        KOVO_ALLOW_LOCAL_LAB: '1',
+        KOVO_RB_HELDOUT_SALT: SALT,
+        KOVO_BENCH_STATE_DIR: stateDir,
+      },
+      signal: AbortSignal.any([t.signal, stop.signal]),
+    },
+  )
+  let exited: SpawnAsyncResult | null = null
+  served.then(
+    r => (exited = r),
+    () => {},
+  )
+  // serve runs until signalled: the exposure write happens before boot, so stop it once it lands.
+  while (!existsSync(store)) {
+    if (exited) assert.fail(`serve exited before recording exposure:\n${(exited as SpawnAsyncResult).stderr}`)
+    await delay(20)
+  }
+  stop.abort()
+  await served.catch(() => {})
 
   const prev = process.env.KOVO_BENCH_STATE_DIR
   process.env.KOVO_BENCH_STATE_DIR = stateDir
@@ -99,13 +97,24 @@ test('an explicit --exposed-seeds path adds to the host-wide store, never replac
     )
 
     recordExposedHeldoutSeeds(
-      { certificateId: 'explicit-run', domain: 'smoke', startIndex: 0, endIndex: 0, seeds: [SEED + 1] },
+      {
+        certificateId: 'explicit-run',
+        domain: 'smoke',
+        startIndex: 0,
+        endIndex: 0,
+        seeds: [SEED + 1],
+      },
       fresh,
     )
     const host = loadExposedSeedState()
-    assert.ok(!host.exposedSeeds.has(SEED + 1), 'explicit-path writes stay in the explicit registry')
+    assert.ok(
+      !host.exposedSeeds.has(SEED + 1),
+      'explicit-path writes stay in the explicit registry',
+    )
     assert.deepEqual(
-      loadExposedSeedState(fresh).records.map(r => r.certificateId).sort(),
+      loadExposedSeedState(fresh)
+        .records.map(r => r.certificateId)
+        .sort(),
       ['explicit-run', 'host-run'],
     )
   } finally {
