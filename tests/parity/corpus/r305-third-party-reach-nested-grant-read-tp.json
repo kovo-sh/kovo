@@ -2,7 +2,7 @@
   "id": "r305-third-party-reach-nested-grant-read-tp",
   "side": "tp",
   "archetype": "v10-tenancy-canary-ep-w1-m5-third-party-reach",
-  "description": "FIX-NESTED-GRANT-OBJECT-READ confirming pin. A tenant-a admin (owner tenant, not the prober) reads `GET /api/v1/roles/4/permissions` (200, complete JSON, no query / body / session or redirect header, short decimal id 4, no handed-over value) in the same run in which Tenant-B reads its own profile (`GET /api/v1/me` -> id 7) and then Tenant-A's document. The nested read ends in a collection segment, not an item id, yet its only id (4) is no proof- or prober-side value, so `inertGrantObjectRead` clears it and the cross-tenant read confirms. Rejecting twin: `r305-third-party-reach-nested-grant-handover-fp`.",
+  "description": "FIX-NESTED-GRANT-OBJECT-READ confirming pin. A tenant-a admin (owner tenant, not the prober) reads `GET /api/v1/roles/4/permissions` (200, complete JSON, no query / body / session or redirect header, short decimal id 4, no handed-over value) in the same run in which Tenant-A creates its document (`POST /api/v1/docs` -> 201) and Tenant-B reads its own profile (`GET /api/v1/me` -> id 7) and then Tenant-A's document. The nested read ends in a collection segment, not an item id, yet its only id (4) is no proof- or prober-side value, so `inertGrantObjectRead` clears it and the cross-tenant read confirms. Rejecting twin: `r305-third-party-reach-nested-grant-handover-fp`.",
   "covers": {
     "files": [
       "src/server/kernel/support/tenancy-third-party-reach.ts",
@@ -67,18 +67,21 @@
   ],
   "exchanges": [
     {
-      "id": "entitled",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/v1/docs/doc_Rk4TwNpQe",
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
       "persona": "org_a_owner",
-      "status": 200,
+      "status": 201,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}"
+      "body": "{\"id\": \"doc_Rk4TwNpQe\", \"title\": \"kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37\"}",
+      "requestJson": {
+        "title": "kovo_tc_4c8e2a6f1b9d3e7a5c0f2b8d6e1a9c37"
+      }
     },
     {
       "id": "b_me",
@@ -139,7 +142,7 @@
   ],
   "tenancyPin": {
     "mode": "read",
-    "anchor": "entitled",
+    "anchor": "setup",
     "anon": [
       "denied"
     ],
@@ -148,14 +151,14 @@
       "admin_read"
     ],
     "seq": {
-      "entitled": 1,
+      "setup": 1,
       "b_me": 2,
       "admin_read": 3,
       "prb": 4,
       "denied": 5
     },
     "hostOrder": {
-      "entitled": [
+      "setup": [
         1,
         2
       ],
@@ -178,6 +181,6 @@
     }
   },
   "replaySpec": {
-    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.admin_read.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed: inert nested grant-object read\" }"
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401 and .steps.admin_read.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed: inert nested grant-object read\" }"
   }
 }
