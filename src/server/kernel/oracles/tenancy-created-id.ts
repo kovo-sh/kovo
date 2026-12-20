@@ -360,6 +360,7 @@ function createdRecordHolds(
  * id-less collection page listing the canary ({@link collectionPageBinding}, `collection`). C62 `peer` claims bind
  * only a server-DECLARED id (an owner page may be a team-visible view, R3-05 review): no HTML-seed or owner-readback binding,
  * and PRG only for a `read` with an owner-exclusive denial witness ({@link ownerExclusiveDenials}, COHORT-B-N3-HTML-PEER).
+ * OB-R6: a refused PRG is final ({@link NonEchoingVerdict} `prg_refused`): no later leg of the chain may bind.
  */
 export function createdObjectBinding(
   graph: EvidenceFactGraph,
@@ -367,27 +368,52 @@ export function createdObjectBinding(
   w: CreatedBindingInput,
   peer: boolean,
 ): CreatedObjectBinding | null {
-  const asObject = (e: ReturnType<typeof echoedCreateBinding>) => e && { ...e, collection: false }
-  return (
-    nonEchoingCreatedBinding(graph, mintKey, w, peer) ??
-    asObject(echoedCreateBinding(graph, mintKey, w)) ??
-    (peer
-      ? null
-      : (htmlSeedPathBinding(graph, mintKey, w) ??
-        htmlSeedReadBinding(graph, mintKey, w, pk => swapPorts(graph, w.victimCanary, pk)) ??
-        collectionPageBinding(graph, mintKey, w)))
-  )
+  const v = nonEchoingCreatedBinding(graph, mintKey, w, peer)
+  switch (v.kind) {
+    case 'bound':
+      return v.binding
+    case 'prg_refused':
+      return null
+    case 'unbound': {
+      const e = echoedCreateBinding(graph, mintKey, w)
+      return (
+        (e && { ...e, collection: false }) ??
+        (peer
+          ? null
+          : (htmlSeedPathBinding(graph, mintKey, w) ??
+            htmlSeedReadBinding(graph, mintKey, w, pk => swapPorts(graph, w.victimCanary, pk)) ??
+            collectionPageBinding(graph, mintKey, w)))
+      )
+    }
+    default: {
+      const unreachable: never = v
+      return unreachable
+    }
+  }
 }
+/**
+ * {@link nonEchoingCreatedBinding}'s verdict (OB-R6, "a refused PRG is final", `tenancy-graph-binding.ts`): the ONE
+ * non-echoing binding, a refused PRG (the k2 PRG leg judged the mint's PRG create and refused: nothing binds, never a
+ * later leg), or unbound (the echoed-create and HTML legs decide).
+ */
+type NonEchoingVerdict =
+  | { readonly kind: 'bound'; readonly binding: CreatedObjectBinding }
+  | { readonly kind: 'prg_refused' }
+  | { readonly kind: 'unbound' }
+const UNBOUND: NonEchoingVerdict = { kind: 'unbound' }
+const PRG_REFUSED: NonEchoingVerdict = { kind: 'prg_refused' }
+const verdictOf = (b: CreatedObjectBinding | null): NonEchoingVerdict =>
+  b === null ? UNBOUND : { kind: 'bound', binding: b }
 function nonEchoingCreatedBinding(
   graph: EvidenceFactGraph,
   mintKey: string,
   w: CreatedBindingInput,
   peer: boolean,
-): CreatedObjectBinding | null {
+): NonEchoingVerdict {
   const { beforeReadExchange: b, probeExchange: p } = w
   const mf = graph.exchangesById.get(mintKey),
     pf = graph.exchangesById.get(oracleFactId(p))
-  if (!mf || !pf) return null
+  if (!mf || !pf) return UNBOUND
   // C54 review: a fresh static view segment (`Location: /posts/recent`) passes every Location veto, so every record tied to a
   // Location-named id (read probe, write/delete before-read, write after-read) must own it with the canary ON that record
   // (`objectBoundCanary`: never in an array element or embedded foreign-id record, e.g. a feed `{id: "trending", posts: [...]}`).
@@ -410,11 +436,12 @@ function nonEchoingCreatedBinding(
       'request_plane',
     )
     // A JSON probe stays on the record-owned binding; only a non-JSON (HTML / text) probe may bind via the PRG readback.
-    if (id !== null && !(viaLocation && !holds(pf, id, w.victimCanary))) return bound(id)
+    if (id !== null && !(viaLocation && !holds(pf, id, w.victimCanary))) return verdictOf(bound(id))
     // OB-B2: the k2 PRG leg decides alone; a refused PRG never falls through to the legacy HTML readback (sign-off gap 2).
     const prg = prgBinding(graph, mintKey, w, viaLocation)
-    if (prg.kind === 'bound') return prg.binding
-    if (prg.kind === 'refused' || peer) return null
+    if (prg.kind === 'bound') return verdictOf(prg.binding)
+    if (prg.kind === 'refused') return PRG_REFUSED
+    if (peer) return UNBOUND
     const raw = [...(w.victimSetupExchange ? [w.victimSetupExchange] : []), ...(w.transcript ?? [])]
     const before = hostOrder(graph)
     const reads = lineageAfter(graph, mf, raw)
@@ -424,16 +451,14 @@ function nonEchoingCreatedBinding(
     const anchored = htmlAnchorReadId(mf, pf, w, graph.exchanges, reads, seen)
     const viaAnchor =
       anchored === null ? null : { id: anchored, holds: () => false, collection: false }
-    return ownerReadbackBinding(graph, mf, pf, w) ?? viaAnchor
+    return verdictOf(ownerReadbackBinding(graph, mf, pf, w) ?? viaAnchor)
   }
-  const prgWrite =
-    !peer && w.mode === 'write' && viaLocation ? prgBinding(graph, mintKey, w, true) : null
-  if (prgWrite?.kind === 'bound') return prgWrite.binding
-  if (prgWrite?.kind === 'refused') return null
-  const prgDelete =
-    !peer && w.mode === 'delete' && viaLocation ? prgBinding(graph, mintKey, w, true) : null
-  if (prgDelete?.kind === 'bound') return prgDelete.binding
-  if (prgDelete?.kind === 'refused') return null
+  const prgMutation =
+    !peer && (w.mode === 'write' || w.mode === 'delete') && viaLocation
+      ? prgBinding(graph, mintKey, w, true)
+      : null
+  if (prgMutation?.kind === 'bound') return verdictOf(prgMutation.binding)
+  if (prgMutation?.kind === 'refused') return PRG_REFUSED
   const bf = b && graph.exchangesById.get(oracleFactId(b))
   if (
     (w.mode !== 'write' && w.mode !== 'delete') ||
@@ -446,16 +471,18 @@ function nonEchoingCreatedBinding(
     !tenantRefPathMatch(b.path, p.path, bf, pf) ||
     ![bf, pf].every(queryFree)
   )
-    return null
+    return UNBOUND
   const id = createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges),
     segs = pathSegments(p.path)
-  return bound(
-    id &&
-      segs.indexOf(id) === segs.length - 1 &&
-      addressesObjectForCredit(b, id, bf) &&
-      holds(bf, id, w.victimCanary)
-      ? id
-      : null,
+  return verdictOf(
+    bound(
+      id &&
+        segs.indexOf(id) === segs.length - 1 &&
+        addressesObjectForCredit(b, id, bf) &&
+        holds(bf, id, w.victimCanary)
+        ? id
+        : null,
+    ),
   )
 }
 /** The `tenancy_canary` input fields the W10 created-object binding reads (the raw transcript plus the PRG run). */
