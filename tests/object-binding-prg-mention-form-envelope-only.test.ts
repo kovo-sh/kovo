@@ -9,6 +9,8 @@
  *     non-ASCII spelling (and, as before, as ASCII digits); a multipart create naming it in a part.
  *   - P0 3262cf3bf2f0 FP twins: a `multipart/form-data` create whose part declares a binary / nested media type, a
  *     non-ASCII charset or an extra coding header, naming the id in a non-ASCII spelling.
+ *   - P0 59c955bc77 FP twins: a live JSON part list whose value JSON-escapes a control char (`\\n`, `\\u0007`) right
+ *     before the id is read as its decoded leaf (the id is a whole token), and a NUL byte in a leaf reads `unreadable`.
  *   - TPs: a multipart create of text parts and a repeated-key urlencoded create whose bodies never name the id still
  *     confirm.
  */
@@ -194,6 +196,59 @@ describe('OB-R7-1 P0: only a declared form envelope is read as body tokens by PR
     assert.equal(
       verdict(`--part name="title"; type=text/plain\r\n${CANARY}\r\n--part x\r\n\u0010M`, MP),
       UNBOUND,
+    )
+  })
+  // P0 59c955bc77: a live JSON part list is read as its JSON-DECODED leaves. A control escape ends in a letter, so the raw
+  // wrapper `"\\n77"` hid the token `77` (`n77`) while the server reads `<LF>77`; the same value vetoes in every spelling.
+  for (const [label, esc] of [
+    ['\\n', '\n'],
+    ['\\r', '\r'],
+    ['\\t', '\t'],
+    ['\\b', '\b'],
+    ['\\f', '\f'],
+    ['\\u0007', '\u0007'],
+  ] as const) {
+    it(`FP twin: a live part list whose part value spells ${label} before the id never binds`, () => {
+      const body = partList(null, `prefix${esc}77`)
+      assert.ok(body.includes(`${label}77`), body)
+      assert.equal(verdict(body, MP), UNBOUND)
+      assert.equal(verdict(transcript(null, `prefix${esc}77`), MP), UNBOUND)
+      assert.equal(
+        verdict(
+          `title=${CANARY}&ref=prefix${esc}77&tag=a&tag=b`,
+          'application/x-www-form-urlencoded',
+        ),
+        UNBOUND,
+      )
+    })
+  }
+  it('FP twin: a live part list whose part name or filename JSON-escapes a control char before the id never binds', () => {
+    const named = JSON.stringify([
+      { name: 'title', value: CANARY },
+      { name: 'r\n77', value: 'note' },
+    ])
+    assert.equal(verdict(named, MP), UNBOUND)
+    const filed = JSON.stringify([
+      { name: 'title', value: CANARY },
+      { name: 'r', filename: 'f\t77', value: 'x' },
+    ])
+    assert.equal(verdict(filed, MP), UNBOUND)
+  })
+  it('FP twin: a live part list whose part value carries a NUL byte (lossy) never binds', () => {
+    assert.equal(verdict(partList(null, 'note\u0000'), MP), UNBOUND)
+  })
+  it('FP twin: a live part list with an unknown part field never binds', () => {
+    const body = JSON.stringify([
+      { name: 'title', value: CANARY },
+      { name: 'r', value: 'x', note: '77' },
+    ])
+    assert.equal(verdict(body, MP), UNBOUND)
+  })
+  it('TP: the clean twin live part list whose control-escaped value names another id confirms', () => {
+    assert.equal(verdict(partList(null, 'prefix\n78'), MP), 'confirmed')
+    assert.equal(
+      verdict(partList('text/plain; charset=utf-8', 'line1\r\nline2\tx'), MP),
+      'confirmed',
     )
   })
   it('TP: a repeated-key urlencoded create without the id confirms', () => {
