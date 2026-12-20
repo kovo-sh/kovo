@@ -403,7 +403,10 @@ export function planSecondaryFkSettlement(args: {
   // The kernel admits a canonical small-int FK id under its own fail-closed in-run proof: never pre-reject it here.
   if (!isValidBaselineObjectId(victimFkId) && !isSmallIntFkId(victimFkId))
     return ineligibleFkIdRejection(victimFkId, fkLeafPath, exchanges, anchor)
-  const mutationMint = bindMutationCanary(canaries, probe, anchor.actorTenant)
+  const mutationMint = bindMutationCanary(canaries, probe, {
+    kind: 'owner_exchange',
+    exchange: anchor,
+  })
   const ownerMint: HostCanaryMintRecord = {
     canary: victimFkId,
     ownerPersona: anchor.actorPersona,

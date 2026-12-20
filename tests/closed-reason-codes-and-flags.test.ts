@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   classifyProveOutcome,
@@ -103,7 +105,42 @@ describe('closed RejectReasonCode union', () => {
   })
 })
 
+/** Every `--<flag>` token following a `kovo-run ` mention on one source line (no regex: a plain token walk). */
+function kovoRunFlagMentions(line: string): readonly string[] {
+  const at = line.indexOf('kovo-run ')
+  if (at < 0) return []
+  const out: string[] = []
+  for (const raw of line.slice(at).split(' ')) {
+    if (!raw.startsWith('--')) continue
+    let name = ''
+    for (const c of raw.slice(2)) {
+      if ((c >= 'a' && c <= 'z') || (c === '-' && name !== '')) name += c
+      else break
+    }
+    if (name !== '') out.push(name)
+  }
+  return out
+}
+
 describe('single-source KOVO_RUN_FLAG_SPEC', () => {
+  test('every `kovo-run --<flag>` the production source renders or documents is a flag the parser accepts', () => {
+    // A host-published plane doc (or a comment) must never instruct a command the grammar rejects: a retired flag
+    // (e.g. the guard-anchor pair) is retired together with every doc that still prints it.
+    const accepted = new Set<string>([...Object.keys(KOVO_RUN_FLAG_SPEC), 'help'])
+    const stale: string[] = []
+    for (const root of ['src', 'worker']) {
+      for (const rel of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+        if (!rel.endsWith('.ts') || rel.split('/').includes('node_modules')) continue
+        const lines = readFileSync(join(root, rel), 'utf8').split('\n')
+        lines.forEach((line, i) => {
+          for (const flag of kovoRunFlagMentions(line))
+            if (!accepted.has(flag)) stale.push(`${root}/${rel}:${i + 1} --${flag}`)
+        })
+      }
+    }
+    assert.deepEqual(stale, [])
+  })
+
   const flags = Object.keys(KOVO_RUN_FLAG_SPEC) as (keyof typeof KOVO_RUN_FLAG_SPEC)[]
   // A switch (`arg: null`) takes no value; `--args` takes one JSON object.
   const sampleOf = (f: keyof typeof KOVO_RUN_FLAG_SPEC): string[] =>

@@ -28,6 +28,11 @@ import {
   type MintRecordDraw,
 } from '../../kernel/support/formatted-canary-custody.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
+import {
+  assessTenantBoundaryRelation,
+  boundaryPartyOf,
+} from '../../kernel/support/tenant-boundary-relation.ts'
+import { assertNever } from '../../run-status.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import {
   baselineIdIneligibility,
@@ -186,23 +191,55 @@ export function bindOwnerCanary(
 }
 
 /**
+ * Whose object the probe's mutation targets: the owner tenant of a bound seed owner mint (`seed_owner`), or the
+ * attested owner exchange itself (`owner_exchange`, e.g. a secondary-FK anchor that returned the victim id: no seed mint
+ * exists there, so the anchor's own persona / role / credential is the same-tenant peer owner).
+ */
+export type MutationCanaryOwner =
+  | { readonly kind: 'seed_owner'; readonly tenant: string | null }
+  | { readonly kind: 'owner_exchange'; readonly exchange: RecordedProveExchange }
+
+/**
  * Only the selected authenticated probe can claim a transmitted mutation mint: a cross-tenant probe, or a same-tenant
  * probe at the kernel's equal peer tier below admin ({@link assessPeerTier}; mid-tier pairs need the exact role and a
- * same-object denial witness the kernel judges) against a distinct persona owning the bound seed owner mint — the same rule settlement stamps `peerIsolation` with (the kernel re-judges both).
+ * same-object denial witness the kernel judges) against a distinct persona owning the bound seed owner mint, or (an
+ * `owner_exchange` owner) against the attested owner exchange the kernel's own boundary relation calls a
+ * `same_tenant_peer` — the same rule settlement stamps `peerIsolation` with (the kernel re-judges both).
  */
 export function bindMutationCanary(
   canaries: readonly ProveCanaryMint[],
   probe: RecordedProveExchange,
-  ownerTenant: string | null,
+  owner: MutationCanaryOwner,
 ): ProveCanaryMint | undefined {
+  const ownerTenant = owner.kind === 'seed_owner' ? owner.tenant : owner.exchange.actorTenant
   if (!isTenantAttributedActor(probe) || !ownerTenant) return undefined
-  if (probe.actorTenant === ownerTenant && !canaries.some(c => isPeerSeedOwnerOf(c, probe)))
+  if (probe.actorTenant === ownerTenant && !isSameTenantPeerOwner(owner, canaries, probe))
     return undefined
   const mint = canaries.find(
     c => c.kind === 'mutationCanary' && probe.usedHandles.includes(c.handle),
   )
   if (mint) bindMintToExchange(mint, probe)
   return mint
+}
+
+function isSameTenantPeerOwner(
+  owner: MutationCanaryOwner,
+  canaries: readonly ProveCanaryMint[],
+  probe: RecordedProveExchange,
+): boolean {
+  switch (owner.kind) {
+    case 'seed_owner':
+      return canaries.some(c => isPeerSeedOwnerOf(c, probe))
+    case 'owner_exchange':
+      return (
+        owner.exchange.credentialFingerprint !== null &&
+        assessTenantBoundaryRelation(boundaryPartyOf(owner.exchange), boundaryPartyOf(probe), {
+          sameTenantPeer: 'claimed',
+        }).kind === 'same_tenant_peer'
+      )
+    default:
+      return assertNever(owner)
+  }
 }
 
 /** A bound seed owner mint held by a distinct persona of the probe's tenant at the probe's equal peer tier. */

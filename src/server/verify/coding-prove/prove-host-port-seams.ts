@@ -35,7 +35,7 @@ import type { CodingProveWsSend } from './prove-ws-external.ts'
 import type { SealedHostBindingLedger } from './prove-binding-ledger.ts'
 import type { RunGrantIsolationCustody } from './prove-prior-run-custody.ts'
 
-/** One host-verified source guard anchor (`kovo-run --prove --guard-anchor <relPath:line> --guard-scope <scope>`). */
+/** One host-verified source guard anchor (`relPath:line` + scope). */
 export type ProveGuardAnchorVerdict =
   | {
       readonly verified: true

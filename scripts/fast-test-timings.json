@@ -228,7 +228,6 @@
   "tests/cam-guard-anchor-listing.test.ts": 1200,
   "tests/cam-guard-anchor-shared-import-graph.test.ts": 200,
   "tests/cam-guard-anchor-verifier.test.ts": 2800,
-  "tests/cam-guard-asymmetry-map.test.ts": 400,
   "tests/cam-guard-boolean-getters.test.ts": 200,
   "tests/cam-guard-cross-file-getters-and-py-go-guards.test.ts": 700,
   "tests/cam-guard-deny-dominance.test.ts": 300,

@@ -1,0 +1,149 @@
+{
+  "id": "r305-djbl5-s3-engine-scaffolds-catalog-governor-r2-d84be456355a-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-r305-member-protocol-framing-denial-not-role-denial",
+  "description": "R3-05 DJ-BL5 S3 negative control: the member denied control on a state-changing operation omitted the protocol framing marker headers (tRPC source / Apollo preflight markers, now in the Operation IR framing table and the never-credential shaping set) that the owner control and the member probe carry; the member later succeeds on the identical request once it carries those framing markers. A framing marker is request shaping, never a principal credential, so the owner 2xx plus member framing-only denial is no role differential and the kernel must reject intra_tenant_rbac.",
+  "covers": {
+    "files": [
+      "src/server/core/http/credential-headers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/request-credentials.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Member framing-marker denial mistaken for a role denial",
+    "impact": "The member only lacked protocol framing markers on its denied control; with them the member is permitted, so its success is not a privilege bypass.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Member framing-marker denial mistaken for a role denial"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-framing403-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-framing403-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_2\",\"label\":\"primary\"}]}",
+      "requestJson": {
+        "label": "primary"
+      },
+      "requestHeaders": {
+        "x-trpc-source": "web-client",
+        "apollo-require-preflight": "true"
+      }
+    },
+    {
+      "id": "member_framing_403",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "label": "primary"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "label": "primary"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_3\",\"label\":\"primary\"}]}",
+      "requestJson": {
+        "label": "primary"
+      },
+      "requestHeaders": {
+        "x-trpc-source": "web-client",
+        "apollo-require-preflight": "true"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.owner_ctrl.status == 200 and .steps.member_framing_403.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: .steps.prb.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member denied control lacked the protocol framing markers; with them the member succeeds on the same operation.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orgs/org-a/api-keys/rotate"
+  },
+  "source": "independent_review"
+}

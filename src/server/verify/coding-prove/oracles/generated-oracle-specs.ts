@@ -5,7 +5,7 @@
  * `canSettle`), listed in `menuRank` order (`oracle-spec-registry.ts`). A new oracle is one new route row plus a
  * regen (`oracle-module-contract.ts`), never a hand-edited hub.
  */
-import type { RouteCanSettleIndex } from '../oracle-module-contract.ts'
+import type { CandidateRoleSlotsIndex, RouteCanSettleIndex } from '../oracle-module-contract.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import {
   canSettle as cross_tenant_read_can_settle,
@@ -116,6 +116,10 @@ import {
   spec as browser_sso_route,
 } from './browser_sso.route.ts'
 import { canSettle as xss_stored_can_settle, spec as xss_stored_route } from './xss_stored.route.ts'
+import {
+  canSettle as cryptographic_scope_replay_can_settle,
+  roleSlots as cryptographic_scope_replay_role_slots,
+} from './cryptographic_scope_replay.candidate.ts'
 
 const ROUTE_SPECS = {
   cross_tenant_read: cross_tenant_read_route,
@@ -180,7 +184,19 @@ const ROUTE_CAN_SETTLE = {
   browser_clickjacking: browser_clickjacking_can_settle,
   browser_sso: browser_sso_can_settle,
   xss_stored: xss_stored_can_settle,
+  cryptographic_scope_replay: cryptographic_scope_replay_can_settle,
 }
 
-/** Every route row's universal candidate predicate, keyed by canonical name in `menuRank` order. */
+/**
+ * Every universal candidate predicate: each route row's, keyed by canonical name in `menuRank` order, then each
+ * kernel v8 family candidate `oracles/<family>.candidate.ts` by name.
+ */
 export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)
+
+const CANDIDATE_ROLE_SLOTS = {
+  cryptographic_scope_replay: cryptographic_scope_replay_role_slots,
+}
+
+/** Every kernel v8 family candidate's marked-arm -> kernel role-field map, keyed by family name. */
+export const GENERATED_CANDIDATE_ROLE_SLOTS: CandidateRoleSlotsIndex =
+  Object.freeze(CANDIDATE_ROLE_SLOTS)
