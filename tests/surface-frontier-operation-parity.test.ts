@@ -22,10 +22,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
 import { extractResponseDiscoveryEdges } from '../src/server/discovery/blackbox/response-frontier-extractor.ts'
-import {
-  coverageFrontierTemplates,
-  createRuntimeCoverageBinding,
-} from '../src/server/engine/runtime-coverage-binding.ts'
+import { createRuntimeCoverageBinding } from '../src/server/engine/runtime-coverage-binding.ts'
 import type { HostExchangeFact, HostFactLog } from '../src/server/host-fact-log.ts'
 import { stampOperation } from '../src/server/protocol/operation-stamp.ts'
 
@@ -199,15 +196,10 @@ describe('surface frontier operation parity', () => {
 
   it('(c) the coverage frontier lists the black-box Link route and no advisory declared route', () => {
     const { binding } = seededCoverage(surfaceDir())
-    assert.ok(
-      coverageFrontierTemplates(binding.port, []).some(
-        t => t.method === 'GET' && t.pathTemplate === LINKED,
-      ),
-    )
     const { pending, blocked } = binding.port.frontier()
     const open = [...pending, ...blocked]
     assert.ok(
-      open.some(o => o.pathTemplate === LINKED),
+      open.some(o => o.method.toUpperCase() === 'GET' && o.pathTemplate === LINKED),
       'frontier black-box Link route listed',
     )
     const advisory = new Set(ROUTE_IR.map(r => r.pathTemplate))

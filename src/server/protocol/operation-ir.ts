@@ -101,6 +101,23 @@ import type {
   SemanticOutcome,
 } from './operation-types.ts'
 
+/**
+ * The ONE protocol framing header table: request headers that select or frame a protocol operation (Next.js Server
+ * Action / RSC routing, tRPC / Apollo transport markers). They are wire grammar, never credentials, tenant context, or
+ * mutable entity slots: the slot codec keeps them immutable and the credential vocabulary never promotes them to a
+ * principal. Exact lowercase wire names.
+ */
+// @syntactic-regex: wire-grammar
+export const PROTOCOL_FRAMING_HEADERS: readonly string[] = Object.freeze([
+  'next-action',
+  'next-router-state-tree',
+  'next-router-prefetch',
+  'next-url',
+  'rsc',
+  'x-trpc-source',
+  'apollo-require-preflight',
+])
+
 const hasOwn = Object.prototype.hasOwnProperty
 
 function toResponseView(res: ProtocolResponseInput): ProtocolResponseView {

@@ -21,7 +21,6 @@ import {
 import type { RuntimeWireTemplate } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   createRuntimeCoverageBinding,
-  coverageFrontierTemplates,
   ledgerTemplatePath,
 } from '../src/server/engine/runtime-coverage-binding.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -121,13 +120,7 @@ describe('multiplexed wire templates seed the host coverage ledger', () => {
     assert.deepEqual(protocols(ACTION_FAMILY), ['next-action'])
     assert.deepEqual(protocols('/graphql#graphql'), ['graphql'])
     assert.deepEqual(protocols('/api/trpc/team.delete'), ['trpc'])
-
-    // Engines fold the wire rows first: the id-normalized ledger rows of those same operations are not re-emitted.
-    const reEmitted = coverageFrontierTemplates(binding.port, TEMPLATES).map(t => t.pathTemplate)
-    assert.deepEqual(reEmitted, [], 'every seeded row is a wire operation the engine already holds')
-    assert.ok(
-      coverageFrontierTemplates(binding.port, []).some(t => t.pathTemplate.startsWith('/graphql#')),
-    )
+    assert.ok(pending.some(o => o.pathTemplate.startsWith('/graphql#')))
   })
 
   test('an unreadable projection snapshot fails closed', () => {

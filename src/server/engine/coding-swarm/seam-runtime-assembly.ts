@@ -73,12 +73,9 @@ import type { SeamProveSend } from './seam-kernel-port.ts'
 import { createSeamSandbox, type SeamSandbox } from './seam-workspace.ts'
 import { personaLabelOf } from './seam-surface.ts'
 import { personaSignInSurfaceOf } from './host-signin-seed-read.ts'
-import type { SwarmFloorPersona } from './swarm-floor.ts'
+import { EXCHANGE_ID_HEADER, type SwarmFloorPersona } from './swarm-floor.ts'
 import { readTranscriptToolCalls, type TranscriptTurnCalls } from './transcript-tool-calls.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
-
-/** Response header carrying the run fact-log exchange id an engine cites back as `kernel.prove` evidence. */
-const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
 /** Persona summary engines read off the runtime (`rt.personas`): the floor / prompt shape, tenant + role kept. */
 export type SeamSwarmPersona = SwarmFloorPersona
