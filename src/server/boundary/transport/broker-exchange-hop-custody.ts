@@ -13,6 +13,7 @@ import type { BrokerLocalDenialCode } from './broker-http.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import {
   jarCookieSupersedesVault,
   parseCookieHeaderPairs,
@@ -36,6 +37,15 @@ import { type JarCaptureHost, syncObservedJarCsrf } from './broker-exchange-cook
 import { BrokerWsBase } from './broker-ws.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 import type { PersonaRoundLease } from './persona-round-lease.ts'
+import type { ExchangeCtx } from './spi.ts'
+import {
+  bumpJarOnPersonaDrift,
+  computeNonCookieContextHeaderDigest,
+  computeSentCookieSources,
+  type ExchangeJarLineage,
+  type HopJarLineageFacts,
+} from './broker-jar-incarnation.ts'
+import type { JarCookieEntry } from './broker-jar-types.ts'
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
 
@@ -81,6 +91,13 @@ export interface ExchangeHopState {
   evidenceInvalid: 'stale_generation' | null
   /** The persona round lease the exchange rides (`null` = no persona, or the shared persona session). */
   personaLease: PersonaRoundLease | null
+  /** DJ-RCP S2: the exchange's jar lineage across its hops (`stampHopJarLineage`, minted at projection). */
+  readonly lineage: ExchangeJarLineage
+  /** DJ-RCP S2: the current hop's cookie merge + every jar entry eligible to ride it (`bindHopCookies`). */
+  hopCookieLineage: {
+    readonly binding: HopCookieBinding
+    readonly eligibleJarEntries: ReadonlyMap<string, readonly JarCookieEntry[]>
+  } | null
   /** Secrets minted during this exchange (isolated re-mint, rotated/retired jar values) to redact too. */
   readonly extraSecrets: NamedSecret[]
   readonly defaultRps: number
@@ -120,6 +137,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   protected jarCaptureHost(): JarCaptureHost {
     return {
       maxCookiesPerJar: this.options.maxCookiesPerJar ?? 32,
+      lineage: this.lineageRegistry,
       decodeToken: raw => this.decodeCsrfToken(raw),
       releaseSlot: (jar, slot, retired) => this.releaseJarSecretSlot(jar, slot, retired),
       bindSlot: (jar, slot, label, value, opts) =>
@@ -268,6 +286,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       personaVaultUpdatedAtMs(personaHandle ? grant.personas?.get(personaHandle) : undefined),
       s.effectivePersona.isolatedMintedAt,
     )
+    // DJ-RCP S2 (CE-6): a refreshed persona credential moves the jar incarnation before this hop's `atSend` read.
+    if (jar) bumpJarOnPersonaDrift(this.lineageRegistry, jar, personaUpdatedAtMs)
     const jarVaultRefreshedAtMs = jar?.vaultRefreshedAt ?? 0
     const binding = mergeJarAndVaultCookieMaps({
       jarCookieByName,
@@ -282,6 +302,68 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         [...binding.mergedCookies.entries()].map(([k, v]) => `${k}=${v}`).join('; '),
       )
     }
+    const eligibleJarEntries = new Map<string, JarCookieEntry[]>()
+    for (const entry of jar?.cookies.values() ?? []) {
+      const one = {
+        cookies: [entry],
+        url,
+        isCrossOriginHop: hop.isCrossOriginHop,
+        activeMethod: hop.activeMethod,
+      }
+      if (selectEligibleJarCookies(one).size === 0) continue
+      eligibleJarEntries.set(entry.name, [...(eligibleJarEntries.get(entry.name) ?? []), entry])
+    }
+    s.hopCookieLineage = { binding, eligibleJarEntries }
     return binding
+  }
+
+  /**
+   * DJ-RCP S2: open the hop's principal interval right before its wire dispatch (persona hops only) and settle it on
+   * every wire exit (`ctx.hop.release` runs in the `wire` stage's `finally`, `BrokerDenied` / errors included). The
+   * settle bumps the persona's `principalEpoch` when the hop's response carried `Set-Cookie` (jar-less and
+   * `frozen_jar` hops too, CE-22) or no response landed (unknown server effect).
+   */
+  protected stampHopJarLineage(
+    s: ExchangeHopState,
+    ctx: ExchangeCtx,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    injectedCsrfHeaderName: string | undefined,
+  ): void {
+    if (s.url.origin !== s.initialOrigin) s.lineage.gap('cross_origin_hop')
+    if (!s.includePersona || !s.personaHandle) return
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const hmac = (value: string) => this.wireAuthCustody.bind(runKey, value)
+    const cookies = s.hopCookieLineage
+    const facts: HopJarLineageFacts | null =
+      s.jar && cookies
+        ? {
+            jarId: hmac(JSON.stringify(['jar_id', s.jar.jarKey])),
+            cell: s.jar.lineage,
+            sent: computeSentCookieSources({
+              wireCookieHeader: headerCI(s.outboundHeaders, 'cookie'),
+              mergedCookies: cookies.binding.mergedCookies,
+              jarCookieNames: cookies.binding.jarCookieNames,
+              eligibleJarEntries: cookies.eligibleJarEntries,
+              hmac,
+            }),
+            nonCookieContextHeaderDigest: computeNonCookieContextHeaderDigest({
+              headers: s.outboundHeaders,
+              requestOrigin: s.url.origin,
+              browserOriginated: req.browserInitiator !== undefined,
+              injectedCsrfHeaderName,
+              hmac,
+            }),
+          }
+        : null
+    const hop = s.lineage.beginHop(this.lineageRegistry, runKey, s.personaHandle, facts)
+    const prior = ctx.response
+    const release = ctx.hop.release
+    ctx.hop.release = () => {
+      release?.()
+      const res = ctx.response
+      const landed = res !== null && res !== prior && res.protocol !== 'ws' ? res.raw : null
+      hop.settle({ bumpEpoch: landed === null || landed.headers['set-cookie'] !== undefined })
+    }
   }
 }

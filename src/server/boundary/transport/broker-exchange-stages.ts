@@ -58,7 +58,12 @@ import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange
 import { capturedBodyText, readCompleteBrokerBody } from './broker-captured-body.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
-import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
+import type { JarLineage, WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
+import {
+  type BrokerJarLineageGap,
+  ExchangeJarLineage,
+  mintJarLineage,
+} from './broker-jar-incarnation.ts'
 
 export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-session-sentinel.ts'
 export { projectRequestBody }
@@ -73,6 +78,9 @@ export type {
   HopCookieBinding,
   VaultHeaderNames,
 } from './broker-exchange-hop-custody.ts'
+
+/** Storage event: a persona exchange's session-jar lineage is unattested (its broker-stated `JarLineageGap`). */
+const JAR_LINEAGE_UNATTESTED_EVENT = 'broker.jar_lineage.unattested'
 
 /** Exchange-stage layer of `RequestBroker` (shared H1/H2 hop steps + jar/CSRF capture). */
 export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyBase {
@@ -92,6 +100,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       signal: AbortSignal
       /** The caller's `executePreparedHttp` concurrency option (H2 never bypasses). */
       slot: Pick<Parameters<RequestBroker['executePreparedHttp']>[4], 'bypassConcurrency'>
+      /** The hop's broker-injected CSRF header (excluded from the jar-lineage context digest). */
+      injectedCsrfHeaderName: string | undefined
     },
   ): Promise<PublicAddress> {
     s.hopRouteTemplate = routeScopeForHop(lease.method, s.url.pathname, s.outboundHeaders)
@@ -171,6 +181,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       throw err
     })
     ctx.hop.release = () => (slotRelease(), quiesce.release())
+    this.stampHopJarLineage(s, ctx, req, grant, lease.injectedCsrfHeaderName)
     s.signal ??= lease.signal
     s.deadline = AbortSignal.any([lease.signal, AbortSignal.timeout(s.timeoutMs)]) // wire clock starts after admission
     return chosenAddress
@@ -264,6 +275,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     super.disposeRun(runId)
     this.personaKeeper?.disposeRun(normalizeRunKey(runId))
     this.vaultCookieReissues.disposeRun(normalizeRunKey(runId))
+    this.lineageRegistry.disposeRun(normalizeRunKey(runId))
   }
 
   /**
@@ -378,6 +390,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     method: BrokerHttpRequest['method'],
     body: string | Buffer | undefined,
   ): void {
+    // DJ-RCP S2 (CE-22): the persona's `principalEpoch` already moved at this hop's wire settle on ANY `Set-Cookie`
+    // (`stampHopJarLineage`), jar-less and `frozen_jar` hops included; a cut raw line leaves the jar state unattested.
+    if (s.response.setCookieLineTruncated === true) s.lineage.gap('header_truncated')
     if (s.includePersona && s.personaHandle) {
       const issued = parseSetCookieHeaderEntries(s.response.headers, s.url).map(i => ({
         ...i.entry,
@@ -545,7 +560,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       personaHandle: personaHandle ?? null,
       provenance: s.wireCredentialProvenance,
     })
-    return {
+    const result: BrokerExchangeResult = {
       origin: s.initialOrigin,
       finalOrigin: url.origin,
       redirectOrigins: hops.redirectOrigins,
@@ -589,10 +604,37 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       observation: obs,
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
+      jarLineage: this.mintExchangeJarLineage(s, runKey),
+      ...(response.setCookieLineTruncated === true
+        ? { responseSetCookieHeaderTruncated: true }
+        : {}),
       ...projectBrokerSseCapture(store, runKey, response.sseCapture, effectiveSecrets, sseOpen),
       ...wire,
       wireAuth,
     }
+    // DJ-RCP S2: a persona exchange the broker could not attest names its gap on the run log (truncation telemetry).
+    const lineage = result.jarLineage
+    if (lineage?.kind === 'unattested' && lineage.reason !== 'no_persona')
+      store?.event(
+        runKey === 'default' ? null : runKey,
+        JAR_LINEAGE_UNATTESTED_EVENT,
+        'Jar lineage unattested.',
+        {
+          reason: lineage.reason,
+        },
+      )
+    return result
+  }
+
+  /** DJ-RCP S2: the exchange's sealed jar lineage (a typed gap whenever the broker cannot attest it). */
+  private mintExchangeJarLineage(s: ExchangeHopState, runKey: string): JarLineage {
+    const prov = s.wireCredentialProvenance
+    const gap = (reason: BrokerJarLineageGap): JarLineage => mintJarLineage({ kind: 'gap', reason })
+    if (!s.includePersona || !s.personaHandle) return gap('no_persona')
+    if (!s.jar) return gap('no_jar')
+    if (prov.authMutated) return gap('auth_mutated')
+    if (prov.callerAuthHeaderNames.length > 0) return gap('caller_credential')
+    return s.lineage.mint(this.lineageRegistry, runKey, s.personaHandle, s.jar)
   }
 
   /**
@@ -626,6 +668,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       personaLease: null,
       rawBody: '',
       wireRequestBody: null,
+      lineage: new ExchangeJarLineage(),
+      hopCookieLineage: null,
       extraSecrets: [],
       defaultRps: (grant.tier ?? 1) === 3 ? 3 : defaultMaxRpsPerOrigin,
     }

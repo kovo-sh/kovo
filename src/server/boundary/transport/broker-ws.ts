@@ -21,6 +21,7 @@ import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-helpers.ts'
 import { BrokerHttpBase } from './broker-http.ts'
 import { parseCookieHeaderPairs } from './broker-jar-cookies.ts'
+import { openPersonaChannel } from './broker-jar-incarnation.ts'
 import type {
   WsConversationCustody,
   WsResultCredentialCustody,
@@ -675,8 +676,9 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           quiesce.release()
           throw err
         })
-        // The slot is held for the whole live session; the upgrade's quiesce hop only until its `101` settles.
-        ctx.hop.release = () => (releaseSlot(), quiesce.release())
+        const channel = openPersonaChannel(this.lineageRegistry, wsScopeRunKey, personaHandle) // DJ-RCP S2 CE-16
+        const sentFrames = sendMessages.length + gqlFrames.length > 0
+        ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel.close(sentFrames)) // slot: session; quiesce: `101`
         const gate: WsMutationGate = {
           releaseUpgrade: () => quiesce.release(),
           enterFrame: frameSignal =>

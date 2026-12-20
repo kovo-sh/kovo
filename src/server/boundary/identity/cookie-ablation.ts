@@ -68,7 +68,8 @@ const jwtShape = /^[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*$/
 const urlShape = /^(?:[a-z][a-z0-9+.-]*:\/\/|\/)/i
 const booleanShape = /^(?:true|false)$/i
 
-function decodeCookieValue(raw: string): string {
+/** Unquote + percent-decode one cookie value (undecodable percent escapes keep the unquoted bytes). */
+export function decodeCookieValue(raw: string): string {
   const unquoted = raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw
   try {
     return decodeURIComponent(unquoted)

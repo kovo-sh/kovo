@@ -300,6 +300,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
           body: hopBody(),
           signal: boundSignal(ctx),
           slot: { bypassConcurrency: false },
+          injectedCsrfHeaderName: csrf?.injectedHeaderName,
         })
 
         const maxResponseBytes = Math.min(req.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)

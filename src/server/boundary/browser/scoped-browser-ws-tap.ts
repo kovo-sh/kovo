@@ -14,6 +14,7 @@
  * (`framesOmitted`) and never kept.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { principalLineage } from '../transport/broker-jar-types.ts'
 
 export type BrowserWsFrameDirection = 'c2s' | 's2c'
 
@@ -172,6 +173,30 @@ export interface BrowserWsConnectionObservation {
     | { readonly kind: 'visit_teardown' }
 }
 
+/**
+ * DJ-RCP S2 (CE-16): whose principal a visit's page sockets ride. A persona page socket bypasses the broker's HTTP hops,
+ * so each one is a principal lineage channel: opened with the connection, closed when it settles, and bumping the
+ * persona's `principalEpoch` when the page sent any client frame.
+ */
+export type BrowserWsPrincipal =
+  | {
+      readonly kind: 'persona'
+      readonly openChannel: () => { close(sentClientActivity: boolean): void }
+    }
+  | { readonly kind: 'anonymous' }
+
+/** The page-socket principal of a visit: its persona's channel on the shared lineage registry (`runKey` as its hops'). */
+export function browserWsPrincipalOf(
+  runKey: string,
+  persona: string | null | undefined,
+): BrowserWsPrincipal {
+  if (!persona) return { kind: 'anonymous' }
+  return {
+    kind: 'persona',
+    openChannel: () => principalLineage.beginExternalChannel(runKey, persona),
+  }
+}
+
 // kovo-cap: physical:BROWSER_WS_TAP_FRAME_DIGESTS — per-visit retained frame digests (surplus counted, never kept).
 const BROWSER_WS_TAP_FRAME_DIGESTS = 2_048
 
@@ -180,16 +205,23 @@ interface OpenConnection {
   readonly frames: BrowserObservedWsFrame[]
   frameCount: number
   framesOmitted: number
+  readonly channel: { close(sentClientActivity: boolean): void } | null
+  clientFrames: boolean
 }
 
 /** Per-visit host tap: folds relayed frames per connection and emits one observation per connection. */
 export class BrowserWsVisitLedger implements BrowserWsFrameTap {
   readonly #open = new Map<string, OpenConnection>()
   readonly #sink: (observation: BrowserWsConnectionObservation) => void
+  readonly #principal: BrowserWsPrincipal
   #retained = 0
 
-  constructor(sink: (observation: BrowserWsConnectionObservation) => void) {
+  constructor(
+    sink: (observation: BrowserWsConnectionObservation) => void,
+    principal: BrowserWsPrincipal,
+  ) {
     this.#sink = sink
+    this.#principal = principal
   }
 
   open(connection: { readonly connectionId: string; readonly url: string }): void {
@@ -198,6 +230,8 @@ export class BrowserWsVisitLedger implements BrowserWsFrameTap {
       frames: [],
       frameCount: 0,
       framesOmitted: 0,
+      channel: this.#principal.kind === 'persona' ? this.#principal.openChannel() : null,
+      clientFrames: false,
     })
   }
 
@@ -208,6 +242,7 @@ export class BrowserWsVisitLedger implements BrowserWsFrameTap {
         `browser WebSocket frame for unknown or settled connection ${frame.connectionId}`,
       )
     conn.frameCount += 1
+    if (frame.direction === 'c2s') conn.clientFrames = true
     if (this.#retained >= BROWSER_WS_TAP_FRAME_DIGESTS) {
       conn.framesOmitted += 1
       return
@@ -231,6 +266,7 @@ export class BrowserWsVisitLedger implements BrowserWsFrameTap {
     const conn = this.#open.get(connectionId)
     if (!conn) return
     this.#open.delete(connectionId)
+    conn.channel?.close(conn.clientFrames)
     this.#sink({
       provenance: 'browser_observed',
       connectionId,

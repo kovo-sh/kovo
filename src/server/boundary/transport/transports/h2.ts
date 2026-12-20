@@ -58,6 +58,7 @@ export function createH2Transport(deps: H2TransportDeps): Transport {
           rawBytes: h2.rawBytes,
           locationCount: h2.locationCount,
           headerTruncated: h2.headerTruncated,
+          setCookieLineTruncated: h2.setCookieLineTruncated,
           trailers: h2.trailers,
           ...(h2.egressIp ? { egressIp: h2.egressIp } : {}),
           // Native pinned H2 settles SSE through the same bounded reader: its capture rides like H1's.

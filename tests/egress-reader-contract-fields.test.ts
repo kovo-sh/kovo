@@ -24,7 +24,7 @@ import type { Grant, RawHttpResponse } from '../src/server/boundary/transport/br
 import { readProxiedHttp1Response } from '../src/server/boundary/transport/transport-proxy-h1.ts'
 import { withEnv } from './helpers/with-env.ts'
 
-const CUSTODY = ['rawBytes', 'locationCount', 'headerTruncated']
+const CUSTODY = ['rawBytes', 'locationCount', 'headerTruncated', 'setCookieLineTruncated']
 /** `EgressRawHttp1Response` members (gateway-types.ts); `tls` / `egressIp` are optional. */
 const RAW_HTTP1_CONTRACT = new Set([
   'status',

@@ -5,7 +5,9 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
-import type { JarCookieEntry } from './broker-jar.ts'
+import type { BrowserMirrorCookie, JarCookieEntry } from './broker-jar-types.ts'
+import { jarCookieRidesToOrigin } from '../../broker-session-isolation.ts'
+import { storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
 
 export function normalizeCookiePath(rawPath: string | undefined, requestPathname: string): string {
   if (rawPath && rawPath.startsWith('/')) {
@@ -90,4 +92,31 @@ export function jarCookieSupersedesVault(
   if (jarVaultRefreshedAtMs > 0 && entry.setAt < jarVaultRefreshedAtMs) return false
   if (vaultUpdatedAtMs > 0 && Math.floor(vaultUpdatedAtMs) > entry.setAt) return false
   return true
+}
+
+/** Browser-safe projection of the live, non-HttpOnly jar cookies riding to `parsed` (mirrored into Playwright). */
+export function browserMirrorCookiesOf(
+  cookies: Iterable<JarCookieEntry>,
+  parsed: URL,
+): BrowserMirrorCookie[] {
+  const now = Date.now()
+  const out: BrowserMirrorCookie[] = []
+  for (const entry of cookies) {
+    if (entry.httpOnly) continue
+    if (!storedCookieHostAdmits(entry, parsed)) continue
+    if (entry.expiresAt !== undefined && entry.expiresAt <= now) continue
+    if (!jarCookieRidesToOrigin(entry, parsed)) continue
+    const sameSite = entry.sameSite?.toLowerCase()
+    out.push({
+      name: entry.name,
+      value: entry.value,
+      domain: entry.hostOnly ? parsed.hostname : entry.domain,
+      path: entry.path,
+      secure: entry.secure,
+      httpOnly: false,
+      sameSite: sameSite === 'strict' ? 'Strict' : sameSite === 'none' ? 'None' : 'Lax',
+      ...(entry.expiresAt !== undefined ? { expires: Math.floor(entry.expiresAt / 1000) } : {}),
+    })
+  }
+  return out
 }

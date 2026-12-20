@@ -407,6 +407,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
           body: s.activeBody,
           signal: s.signal,
           slot: options,
+          injectedCsrfHeaderName: s.injectedCsrfHeaderName,
         })
         const hopRawPath = s.redirect === 0 ? s.prepared.rawPath : undefined
         const wireUrl = hopRawPath ? bindRawWirePath(new URL(s.url.href), hopRawPath) : s.url

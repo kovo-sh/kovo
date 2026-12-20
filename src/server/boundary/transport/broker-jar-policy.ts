@@ -19,6 +19,11 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { BrokerDenied } from './broker-types.ts'
 import { csrfMapsOf } from './broker-jar-csrf.ts'
 import type { ResolvedJarKey, SessionJar } from './broker-jar.ts'
+import {
+  bumpJarIncarnation,
+  type PrincipalLineageRegistry,
+  writeJarCookies,
+} from './broker-jar-incarnation.ts'
 
 /** Why a jar left the table for good (scope revoke, run purge, round release) — never stateless eviction. */
 export type JarTeardownCause =
@@ -109,8 +114,12 @@ export function jarBudgetExhausted(
   )
 }
 
-/** Fresh empty jar for `resolved` at `scopeRevision` (seed clones are filled by the caller). */
+/**
+ * Fresh empty jar for `resolved` at `scopeRevision` (seed clones are filled by the caller), stamped with a fresh
+ * run-global incarnation (DJ-RCP S2 CE-6a: a torn-down and recreated jar of the same key never re-reads an old value).
+ */
 export function newSessionJar(
+  registry: PrincipalLineageRegistry,
   resolved: Pick<
     ResolvedJarKey,
     'jarKey' | 'assignmentKey' | 'runId' | 'assignmentId' | 'role' | 'runScoped'
@@ -121,6 +130,7 @@ export function newSessionJar(
   },
 ): SessionJar {
   return {
+    lineage: { value: registry.nextJarIncarnation(resolved.runId) },
     jarKey: resolved.jarKey,
     assignmentKey: resolved.assignmentKey,
     runId: resolved.runId,
@@ -150,6 +160,7 @@ export type JarSlotRelease = (jar: SessionJar, slotId: string, retired: NamedSec
  * the table: its writes land in that jar as if they had been written there (newest wins), moving each secret-slot ref.
  */
 export function mergeDetachedJar(
+  registry: PrincipalLineageRegistry,
   into: SessionJar,
   from: SessionJar,
   release: JarSlotRelease,
@@ -167,11 +178,9 @@ export function mergeDetachedJar(
     into.secretSlots.set(slot, value)
     from.secretSlots.delete(slot)
   }
-  for (const [key, entry] of from.cookies) {
-    moveSlot(`cookie:${key}`)
-    into.cookies.delete(key)
-    into.cookies.set(key, entry)
-  }
+  for (const [key] of from.cookies) moveSlot(`cookie:${key}`)
+  const moved = [...from.cookies].map(([key, entry]) => ({ kind: 'set' as const, key, entry }))
+  writeJarCookies(registry, into, moved, 'bump')
   for (const [key, token] of from.csrfTokens) {
     moveSlot(`csrf:${key}`)
     moveSlot(`csrf_raw:${key}`)
@@ -179,8 +188,10 @@ export function mergeDetachedJar(
     into.csrfTokens.set(key, token)
   }
   for (const slot of [...from.secretSlots.keys()]) release(from, slot, retired)
-  from.cookies.clear()
+  writeJarCookies(registry, from, [{ kind: 'clear' }], 'bump')
   from.csrfTokens.clear()
+  // The merged jar's cookie + CSRF custody changed as one unit (a token-only merge moves it too).
+  bumpJarIncarnation(registry, into.runId, into)
   into.lastUsedAt = Date.now()
 }
 
