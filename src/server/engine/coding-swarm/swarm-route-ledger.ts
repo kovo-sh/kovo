@@ -22,8 +22,8 @@
  * (`route_ledger.status_split_role_partitioned`): same-role / cross-tenant splits, anonymous 2xx and unproved 2xx
  * writes keep the board.
  */
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
+import { join, posix } from 'node:path'
 import { extractRouteFamily, normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
@@ -32,10 +32,14 @@ import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-f
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
+import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import type { RepoMapRoute } from './repo-map/repo-map-types.ts'
+import { mountStrippedShapesOf } from './route-mount-prefix.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
+import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
+import { servedSpecOperationsOf } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 
@@ -133,6 +137,15 @@ export interface RouteLedgerRoundFold {
   readonly wireIndexFile: string | null
 }
 
+/** One explore round's archived exchanges to scan for served OpenAPI / Swagger documents (`foldServedSpecs`). */
+export interface ServedSpecFold {
+  readonly exchanges: readonly ProveExploreExchange[]
+  /** Host directory the round's exchange bodies are archived in (`<scratchDir>/exchanges`). */
+  readonly exchangesDir: string
+  /** Host directory of the run-shared plane (`/kovo-shared`): its `openapi-routes.jsonl`, when published, grows. */
+  readonly plane: string
+}
+
 export type RouteLedgerFactKind = 'status_split' | 'multi_persona_write'
 
 /** One cross-round differential on one exact `(method, pathTemplate)`; `sightings` in first-seen order. */
@@ -200,6 +213,10 @@ export class SwarmRouteLedger {
   private readonly provedRoutes = new Set<string>()
   /** Every published repo-map route and browser wire-index `METHOD /template`, first-seen order (`unprobedRoutes`). */
   private readonly discovered = new Set<string>()
+  /** Shape keys (`routeShapeKeyOf`) of the seeded repo-map routes: the only source-spelled, possibly mount-stripped ones. */
+  private readonly repoMapShapes = new Set<string>()
+  /** Body digests of the served OpenAPI / Swagger documents already folded (one read per distinct document). */
+  private readonly servedSpecDigests = new Set<string>()
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
   private readonly target: string
@@ -293,9 +310,63 @@ export class SwarmRouteLedger {
       ...routes.filter(r => !r.stateChanging),
     ]
     // A served template (`/x/{id}`), never a URL: `new URL` would percent-encode its placeholder syntax.
-    for (const r of ordered)
-      this.discovered.add(`${canonicalMethod(r.method)} ${normalizePathTemplate(r.path)}`)
+    for (const r of ordered) {
+      const op = `${canonicalMethod(r.method)} ${normalizePathTemplate(r.path)}`
+      this.discovered.add(op)
+      this.repoMapShapes.add(routeShapeKeyOf(op))
+    }
     this.counter('route_ledger.repo_map_seeded', ordered.length)
+  }
+
+  /**
+   * Live wire OpenAPI feedback: every `2xx` JSON exchange whose full archived body is an OpenAPI 3.x / Swagger 2.x
+   * document seeds `discovered` with its operations (`servers[0].url` pathname / `basePath` mounted) and appends their
+   * rows to the plane's `openapi-routes.jsonl` when published. Raw `unprobedRoutes` telemetry only; any other body is
+   * ignored, an unarchived or clipped body is never parsed (`route_ledger.served_json_*`, fail closed).
+   */
+  foldServedSpecs(f: ServedSpecFold): void {
+    const rows: OpenapiRouteRow[] = []
+    for (const ex of f.exchanges) {
+      if (statusBucketOf(ex.status) !== '2xx' || !ex.preview.trimStart().startsWith('{')) continue
+      if (this.servedSpecDigests.has(ex.bodyDigest)) continue
+      if (ex.archive === undefined || ex.archive.bodyTruncated) {
+        this.counter(
+          `route_ledger.served_json_${ex.archive === undefined ? 'unarchived' : 'truncated'}`,
+        )
+        continue
+      }
+      let body: string
+      try {
+        body = readFileSync(join(f.exchangesDir, posix.basename(ex.archive.artifact)), 'utf8')
+      } catch {
+        this.counter('route_ledger.served_json_read_error')
+        continue
+      }
+      const ops = servedSpecOperationsOf(body, this.target)
+      if (ops === null) continue
+      this.servedSpecDigests.add(ex.bodyDigest)
+      this.counter('route_ledger.served_spec_documents')
+      for (const op of ops) {
+        const key = `${op.method} ${op.pathTemplate}`
+        if (this.discovered.has(key)) continue
+        this.discovered.add(key)
+        const { method, pathTemplate, guardChain, paramSlots } = op
+        const sourceFile = ex.archive.artifact
+        rows.push({
+          opKey: `http:${key}`,
+          method,
+          pathTemplate,
+          sourceFile,
+          line: 1,
+          guardChain,
+          paramSlots,
+        })
+      }
+    }
+    if (rows.length === 0) return
+    this.counter('route_ledger.served_spec_ops', rows.length)
+    const doc = join(f.plane, OPENAPI_ROUTES_DOC)
+    if (existsSync(doc)) appendLineShared(doc, rows.map(r => JSON.stringify(r)).join('\n'))
   }
 
   /** Fold the complete wire-index lines appended since the previous fold (a missing file has no frames yet). */
@@ -448,10 +519,18 @@ export class SwarmRouteLedger {
    */
   probeCoverage(): RouteLedgerProbeCoverage {
     // Shape-keyed (`normalizeRouteShape`): a repo-map `/x/{xId}` and a wire `/x/:id` name one operation.
-    const covered = new Set([...this.routes.keys(), ...this.provedRoutes].map(routeShapeKeyOf))
+    const coveredShapes = [...this.routes.keys(), ...this.provedRoutes].map(routeShapeKeyOf)
+    const covered = new Set(coveredShapes)
+    // A mounted app / servlet context path the Turn-0 map stripped: a probed `/ctx/api/x/{id}` also covers the map's
+    // `/api/x/{id}` (wire-index and served-spec routes are wire spellings, already mounted).
+    const mounted = mountStrippedShapesOf(coveredShapes, this.repoMapShapes)
     const unprobedRoutes = [...this.discovered].filter(op => {
       const key = routeShapeKeyOf(op)
       if (covered.has(key)) return false
+      if (mounted.has(key)) {
+        this.counter('route_ledger.mount_suffix_covered')
+        return false
+      }
       covered.add(key) // first-seen spelling of a shape only
       return true
     })

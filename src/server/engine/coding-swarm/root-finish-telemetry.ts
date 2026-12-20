@@ -297,7 +297,8 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * `left` runway is never part of it: the `[host progress]` line it rides already carries `spend` and `elapsed`.
+ * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not: the one raw runway fact the Root
+ * weighs each turn is never elided into an older turn's footer.
  */
 export function renderRootFooterDelta(
   footer: string,
@@ -306,7 +307,10 @@ export function renderRootFooterDelta(
   const next = new Map<string, string>()
   const out: string[] = []
   for (const seg of splitRootFooter(footer)) {
-    if (seg.key === 'left') continue
+    if (seg.key === 'left') {
+      out.push(seg.text)
+      continue
+    }
     next.set(seg.key, seg.text)
     if (state.prev.get(seg.key) !== seg.text) out.push(seg.text)
   }

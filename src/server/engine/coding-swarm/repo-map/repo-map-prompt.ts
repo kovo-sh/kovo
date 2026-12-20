@@ -26,7 +26,7 @@ function refRule(source: RepoMapRefSource): string {
   }
 }
 
-/** The `kovo-repo-map/v1` document shape and its 4 validated rules. */
+/** The `kovo-repo-map/v1` document shape and its 5 rules. */
 export function renderRepoMapContract(source: RepoMapRefSource): string {
   return `{
   "schema": "${REPO_MAP_SCHEMA}",
@@ -46,7 +46,9 @@ Rules:
 1. Every {file, line} MUST be ${refRule(source)}. Never invent paths or line numbers.
 2. Compare sibling handlers in the same controller/router: whenever one state-changing handler lacks a role, voter, or tenant-scope check that its sibling enforces, list it in \`routes\` (stateChanging: true) AND in \`highValue\` pointing to the handler line.
 3. Include middleware/filter/voter/base-controller files in \`authFiles\`, and capture the exact tenant identifier name in \`tenancy.tenantKey\`.
-4. When a handler restricts HTTP methods inside its body (e.g., \`if request.method != "POST"\`), set \`method\` to the specific allowed HTTP verb (\`"POST"\`), not \`"ALL"\`.`
+4. When a handler restricts HTTP methods inside its body (e.g., \`if request.method != "POST"\`), set \`method\` to the specific allowed HTTP verb (\`"POST"\`), not \`"ALL"\`.
+5. Each \`routes[].path\` is the full served path: prefix it with the app's mounted context path or router
+mount prefix (e.g. \`/app-context/api/v1/items/:id\`) whenever the config you read or a response shows one.`
 }
 
 /** The recon's system prompt (run-constant, so the conversation prefix is KV-stable). */
