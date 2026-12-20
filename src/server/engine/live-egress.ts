@@ -500,7 +500,9 @@ function recordV9Exchange(
   e: V9EgressCtx,
   req: V9EngineHttpRequest,
   usePersona: boolean,
-  sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery' | 'csrfBind'> & { readonly assignmentId: string },
+  sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery' | 'csrfBind'> & {
+    readonly assignmentId: string
+  },
   wire: BrokerExchangeResult,
   raw: RawResponseCapture | null,
   sent0: { readonly atMs: number; readonly ledgerOrder: number },

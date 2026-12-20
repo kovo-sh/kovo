@@ -358,7 +358,8 @@ function writeVisitMeta(dir: string, meta: HarVisitMeta): void {
     try {
       unlinkSync(tmpPath)
     } catch (cleanup) {
-      if ((cleanup as NodeJS.ErrnoException).code !== 'ENOENT') throw withCloseErrors(err, [cleanup])
+      if ((cleanup as NodeJS.ErrnoException).code !== 'ENOENT')
+        throw withCloseErrors(err, [cleanup])
     }
     throw err
   }
