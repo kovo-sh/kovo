@@ -90,14 +90,24 @@ describe('KV-shared static head, one-line opening tail', () => {
       const tail = SESSION_OPENING_TAIL[kind]
       assert.ok(opening.indexOf('Your area lease:') < opening.indexOf(tail), kind)
       assert.equal(tail.includes('\n'), false, kind)
-      assert.ok(estimatePromptTokens(tail) < 40, `${kind} tail: ${estimatePromptTokens(tail)} tokens`)
-      assert.ok(head.includes('blind empty-body ({}) POST / PUT / PATCH'), `${kind}: settings-write safety bullet`)
+      assert.ok(
+        estimatePromptTokens(tail) < 40,
+        `${kind} tail: ${estimatePromptTokens(tail)} tokens`,
+      )
+      assert.ok(
+        head.includes('blind empty-body ({}) POST / PUT / PATCH'),
+        `${kind}: settings-write safety bullet`,
+      )
       for (const hint of DELETED_HINTS) {
         assert.equal(head.includes(hint), false, `${kind} head: ${hint}`)
         assert.equal(opening.includes(hint), false, `${kind} opening: ${hint}`)
       }
       // No static doctrine leaks into the per-worker (uncached) opening turn.
-      for (const line of [renderWorkerProgressLegend(), renderRootProgressLegend(), 'kovo-board fact'])
+      for (const line of [
+        renderWorkerProgressLegend(),
+        renderRootProgressLegend(),
+        'kovo-board fact',
+      ])
         assert.equal(opening.includes(line), false, `${kind} opening: ${line.slice(0, 40)}`)
     }
     for (const kind of ['child_audit', 'child_verify'] as const) {
@@ -110,10 +120,15 @@ describe('KV-shared static head, one-line opening tail', () => {
   test('the session prompt token pins hold (in process and through the real script)', async t => {
     assert.deepEqual(checkSessionPromptTokenBudget(), { ok: true, violations: [] })
     assert.deepEqual(Object.keys(SESSION_PROMPT_TOKEN_CEILINGS), KINDS)
-    const res = await spawnAsync(t, process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
-      cwd: REPO_ROOT,
-      signal: t.signal,
-    })
+    const res = await spawnAsync(
+      t,
+      process.execPath,
+      ['scripts/lib/session-prompt-token-budget.mts'],
+      {
+        cwd: REPO_ROOT,
+        signal: t.signal,
+      },
+    )
     assert.equal(res.status, 0, res.stderr)
     assert.match(res.stdout, /^PASS session prompt tokens /)
   })
@@ -166,7 +181,10 @@ describe('typed Root footer legend + delta footer', () => {
     assert.equal(first.text, footer.slice(footer.indexOf(' active_children=') + 1))
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
     // Spend moved (left only) and nothing else: an empty delta.
-    assert.equal(renderRootFooterDelta(renderRootFooter({ ...fullFacts, spendUsd: 4 }), first.state).text, '')
+    assert.equal(
+      renderRootFooterDelta(renderRootFooter({ ...fullFacts, spendUsd: 4 }), first.state).text,
+      '',
+    )
     const changed = renderRootFooterDelta(
       renderRootFooter({ ...fullFacts, activeChildren: 2, unproved2xxOps: 0 }),
       first.state,

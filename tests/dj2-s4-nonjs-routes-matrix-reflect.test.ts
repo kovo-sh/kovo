@@ -189,7 +189,10 @@ describe('(c) live doctrine cues', () => {
 
   it('no opening tail or static head carries a strata / redirect-sink hunting hint (DJ-BL5 prompt diet)', () => {
     for (const kind of ['root', 'child_audit', 'child_verify'] as const) {
-      for (const text of [SESSION_OPENING_TAIL[kind], buildWorkerSystemPrompt(runtime(true), TARGET, kind)]) {
+      for (const text of [
+        SESSION_OPENING_TAIL[kind],
+        buildWorkerSystemPrompt(runtime(true), TARGET, kind),
+      ]) {
         assert.ok(!text.includes('kovo.users.all.map(u => u.fetch(url))'), kind)
         assert.doesNotMatch(text, /redirect \/ returnTo \/ next sinks/, kind)
         assert.ok(!text.includes('kovo.matrix'), kind)

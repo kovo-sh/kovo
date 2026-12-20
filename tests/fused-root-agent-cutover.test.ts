@@ -335,7 +335,11 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       'audit opening never instructs kovo-run',
     )
     const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[1]!.content ?? ''
-    assert.match(w2Opening, /probe your area live with kovo-run/, 'verify child keeps the live opening tail')
+    assert.match(
+      w2Opening,
+      /probe your area live with kovo-run/,
+      'verify child keeps the live opening tail',
+    )
     assert.ok(
       seen.some(s => s.id === 'w2' && s.turn === 2),
       'w2 read the Root message in the same session',

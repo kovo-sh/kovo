@@ -154,8 +154,14 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
     const head = staticHead(rootA)
     assert.equal(staticHead(rootB), head)
     assert.ok(head.includes(CODING_SWARM_PROOF_API_PREAMBLE), 'the Root probes and proves directly')
-    assert.ok(head.includes(renderRootProgressLegend()), 'the typed Root footer legend sits in the Root head')
-    assert.match(head, /left: \$<usd> \(<pct>%\) \/ <sec>s.*confirmed: .*tier0_open: .*source_modules: /s)
+    assert.ok(
+      head.includes(renderRootProgressLegend()),
+      'the typed Root footer legend sits in the Root head',
+    )
+    assert.match(
+      head,
+      /left: \$<usd> \(<pct>%\) \/ <sec>s.*confirmed: .*tier0_open: .*source_modules: /s,
+    )
     assert.ok(head.includes(ROOT_RUNWAY_FRAMING), 'static runway framing sits in the Root head')
     assert.equal(staticHead(child).includes(ROOT_RUNWAY_FRAMING), false, 'children get no framing')
     assert.match(head, /unproved_2xx_ops: .*untested_strata_ops: .*route_coverage: /s)
@@ -167,15 +173,27 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
     for (const kind of ['root', 'child_audit', 'child_verify'] as const) {
       const tail = SESSION_OPENING_TAIL[kind]
       assert.equal(tail.split('\n').length, 1, kind)
-      for (const gone of [strata, unproved, 'kovo-board fact', 'blind empty-body', '[host progress]'])
+      for (const gone of [
+        strata,
+        unproved,
+        'kovo-board fact',
+        'blind empty-body',
+        '[host progress]',
+      ])
         assert.equal(tail.includes(gone), false, `${kind}: ${gone}`)
     }
     for (const prompt of [rootA, rootB, child]) {
       assert.equal(staticHead(prompt).includes(strata), false, 'hunting hint deleted')
       assert.equal(staticHead(prompt).includes(unproved), false, 'hunting hint deleted')
-      assert.ok(staticHead(prompt).includes('blind empty-body ({}) POST'), 'settings-write rule is a safety bullet')
+      assert.ok(
+        staticHead(prompt).includes('blind empty-body ({}) POST'),
+        'settings-write rule is a safety bullet',
+      )
     }
-    assert.ok(staticHead(child).includes('kovo-board fact'), 'board visibility rides the child head')
+    assert.ok(
+      staticHead(child).includes('kovo-board fact'),
+      'board visibility rides the child head',
+    )
   })
 })
 

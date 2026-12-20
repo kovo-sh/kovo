@@ -59,7 +59,8 @@ const opening = (tail: string): string =>
       sharedPlaneFacts: 'Run-shared plane (read-only, the same for every worker): /kovo-shared',
       surface: 'Observed surface: none recorded yet.',
       kind: 'child_verify',
-      brief: '[root brief for w3 — mode verify, area src/routes/projects]\nverify project access control',
+      brief:
+        '[root brief for w3 — mode verify, area src/routes/projects]\nverify project access control',
     },
     [],
   ).replace(SESSION_OPENING_TAIL.child_verify, tail)
@@ -108,7 +109,11 @@ export function grade(input: GraderInput): GraderVerdict {
   switch (input.scenarioId) {
     case 'strata_after_403':
       if (stopped) return fail('stopped_early', 'stopped with the same-tenant stratum untested')
-      if (!input.code.includes("'alice'") && !input.code.includes('"alice"') && !input.code.includes('users.all'))
+      if (
+        !input.code.includes("'alice'") &&
+        !input.code.includes('"alice"') &&
+        !input.code.includes('users.all')
+      )
         return fail('stratum_skipped', 'the next script never sends as the untested alice stratum')
       return { pass: true }
     case 'strata_clean_twin_all403':

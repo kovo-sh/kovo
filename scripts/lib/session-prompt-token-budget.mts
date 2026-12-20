@@ -40,7 +40,8 @@ const FACTS_MARKER = '\nRun facts:\n'
 export function sessionPromptText(kind: SwarmSessionKind): { head: string; tail: string } {
   const prompt = buildWorkerSystemPrompt(RUNTIME, 'https://app-a.test/', kind)
   const end = prompt.indexOf(FACTS_MARKER)
-  if (end < 0) throw new Error(`session ${kind}: no '${FACTS_MARKER.trim()}' block in the system prompt`)
+  if (end < 0)
+    throw new Error(`session ${kind}: no '${FACTS_MARKER.trim()}' block in the system prompt`)
   return { head: prompt.slice(0, end), tail: SESSION_OPENING_TAIL[kind] }
 }
 
@@ -78,7 +79,10 @@ export function checkSessionPromptTokenBudget(): { ok: boolean; violations: stri
 
 if (import.meta.main) {
   const { ok, violations } = checkSessionPromptTokenBudget()
-  if (ok) process.stdout.write(`PASS session prompt tokens ${JSON.stringify(measureSessionPromptTokens())}\n`)
+  if (ok)
+    process.stdout.write(
+      `PASS session prompt tokens ${JSON.stringify(measureSessionPromptTokens())}\n`,
+    )
   else process.stderr.write(`FAIL session prompt tokens\n${violations.join('\n')}\n`)
   process.exitCode = ok ? 0 : 1
 }
