@@ -129,6 +129,7 @@ function makeReplayContext(sqlBreakout?: SqlBooleanBreakout): {
     notes: new Map(),
     console: new ProveConsoleBuffer(text => text),
     session: 'replay-sql-breakout-test',
+    personaSessionOf: () => 'replay-sql-breakout-test',
     caller: { kind: 'run_session' as const },
     bindings: newProveRoundBindings(),
     ...newRoundExecLedgers(),

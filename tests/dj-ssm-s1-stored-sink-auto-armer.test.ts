@@ -171,6 +171,7 @@ function newState(): RoundState {
     ...{ mathChallenges: [], booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [] },
     ...{ oobMints: [], seq: 0, signal: new AbortController().signal, clock: new ProveRoundClock() },
     ...{ notes: new Map(), console: new ProveConsoleBuffer(t => t), session: 'r1:1' },
+    personaSessionOf: () => 'r1:1',
     caller: { kind: 'run_session' as const },
     bindings: newProveRoundBindings({}),
     ...newRoundExecLedgers(),
