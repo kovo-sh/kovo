@@ -145,7 +145,13 @@ describe('host: live bracket_span producer with broker-attested wireHeaders (OB 
       sealed.entries.map(x => x.observation),
       [
         { kind: 'owner_create', owner: ALICE_HOST, create: 'mint' },
-        { kind: 'bracket_span', listBefore: 'l0', create: 'mint', listAfter: 'l1', owner: ALICE_HOST },
+        {
+          kind: 'bracket_span',
+          listBefore: 'l0',
+          create: 'mint',
+          listAfter: 'l1',
+          owner: ALICE_HOST,
+        },
       ],
     )
   })
@@ -357,7 +363,7 @@ describe('kernel: ledgerBracketOrigin admits a bracket only on one broker-attest
     return ledgerBracketOrigin(c, c.nodeMint!, c.node)
   }
 
-  it('a fully custodied bracket on one broker-attested credential is the node\'s list_bracket_created origin', () => {
+  it("a fully custodied bracket on one broker-attested credential is the node's list_bracket_created origin", () => {
     const s = sealed(BRACKET)
     assert.deepEqual(originOf(bracketLedger(OWNED)), {
       kind: 'list_bracket_created',
@@ -385,7 +391,10 @@ describe('kernel: ledgerBracketOrigin admits a bracket only on one broker-attest
   it('L0 / L1 on different broker-attested credential values, or a blank one, admit no bracket', () => {
     const rotated = { l1: [{ name: 'authorization', value: 'kovo-credential:wire:other' }] }
     assert.equal(originOf(bracketLedger(OWNED, rotated)), null)
-    const blank = { l0: [{ name: 'authorization', value: ' ' }], l1: [{ name: 'authorization', value: ' ' }] }
+    const blank = {
+      l0: [{ name: 'authorization', value: ' ' }],
+      l1: [{ name: 'authorization', value: ' ' }],
+    }
     assert.equal(originOf(bracketLedger(OWNED, blank)), null)
   })
 
@@ -454,7 +463,12 @@ function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
   const personas = c.personas.map(p => ({ ...personaOf(p.handle), tenant: p.tenant, role: p.role }))
   const core = { personaMap: new Map(personas.map(p => [p.id, p])) } as unknown as ProveHostCore
   const setup = exchanges.find(x => x.exchangeId === 'setup')
-  const hops = { victimCanary: E2E_CANARY, victimSetup: setup, beforeRead: undefined, afterRead: undefined }
+  const hops = {
+    victimCanary: E2E_CANARY,
+    victimSetup: setup,
+    beforeRead: undefined,
+    afterRead: undefined,
+  }
   return tenancyBindingLedgerOf(core, state, hops)
 }
 

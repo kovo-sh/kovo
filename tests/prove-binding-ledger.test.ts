@@ -84,7 +84,9 @@ function exchangeOf(h: Hop): RecordedProveExchange {
     actorRole: h.role === undefined ? 'member' : h.role,
     credentialFingerprint: h.fp === undefined ? `fp-${persona}` : h.fp,
     usedHandles: [],
-    ...(h.brokerAdded ? { wireRequest: { hostAddedHeaders: h.brokerAdded, csrf: 'not_bound' } } : {}),
+    ...(h.brokerAdded
+      ? { wireRequest: { hostAddedHeaders: h.brokerAdded, csrf: 'not_bound' } }
+      : {}),
     ...(h.stale ? { evidenceInvalid: 'stale_generation' as const } : {}),
   }
 }
@@ -630,7 +632,12 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
     brokerAdded: ['cookie', 'user-agent'],
     role: 'owner',
   }
-  const read: Hop = { ...READ, wireHeaders: { cookie: COOKIE }, brokerAdded: ['cookie'], role: 'owner' }
+  const read: Hop = {
+    ...READ,
+    wireHeaders: { cookie: COOKIE },
+    brokerAdded: ['cookie'],
+    role: 'owner',
+  }
   const STAMP_ALICE = credentialStamp('wire', 'fp-alice')
   const carrier: Hop = {
     id: 'carrier',
@@ -702,12 +709,27 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
       [
         // OB R6: the broker's host-added credential carriers valued with the host credential stamp; never the
         // script-authored raw header values, never a volatile transport header, nothing for an unattested hop.
-        ['create', 'alice\u0000tenant-a', 'owner', [{ name: 'cookie', value: STAMP_ALICE }], 'fp-alice'],
-        ['read', 'alice\u0000tenant-a', 'owner', [{ name: 'cookie', value: STAMP_ALICE }], 'fp-alice'],
+        [
+          'create',
+          'alice\u0000tenant-a',
+          'owner',
+          [{ name: 'cookie', value: STAMP_ALICE }],
+          'fp-alice',
+        ],
+        [
+          'read',
+          'alice\u0000tenant-a',
+          'owner',
+          [{ name: 'cookie', value: STAMP_ALICE }],
+          'fp-alice',
+        ],
         ['carrier', 'bob\u0000tenant-b', null, [], 'fp-bob'],
       ],
     )
-    assert.ok(!JSON.stringify(sealed.principals).includes(COOKIE), 'no script-authored credential value')
+    assert.ok(
+      !JSON.stringify(sealed.principals).includes(COOKIE),
+      'no script-authored credential value',
+    )
     assert.ok(Object.isFrozen(sealed.principals[0]?.wireHeaders))
   })
 

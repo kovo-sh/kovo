@@ -386,11 +386,21 @@ export function ledgerBracketOrigin(
   const k: LedgerCustodyCase = { ...c, sealed: c.bindingLedger.ledger }
   const origins = k.sealed.entries.flatMap(({ observation: o }): BracketOrigin[] => {
     if (o.kind !== 'bracket_span') return []
-    const [l0, m, l1] = [o.listBefore, o.create, o.listAfter].map(id => ledgerOwnerRow(k, id, o.owner))
+    const [l0, m, l1] = [o.listBefore, o.create, o.listAfter].map(id =>
+      ledgerOwnerRow(k, id, o.owner),
+    )
     if (l0 == null || m == null || l1 == null || m.ref !== mint.ref) return []
     if (!sameWireCredential(k.sealed, [o.listBefore, l0], [o.listAfter, l1])) return []
     const { ref: listBefore } = l0
-    return [{ kind: 'list_bracket_created', listBefore, mintRef: m.ref, listAfter: l1.ref, mintedId: node }]
+    return [
+      {
+        kind: 'list_bracket_created',
+        listBefore,
+        mintRef: m.ref,
+        listAfter: l1.ref,
+        mintedId: node,
+      },
+    ]
   })
   return origins.length === 1 ? origins[0]! : null
 }
