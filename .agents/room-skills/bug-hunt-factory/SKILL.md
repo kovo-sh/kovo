@@ -27,7 +27,7 @@ node scripts/bug-hunt-gate.mjs --json
 
 ## Step 2 — Wide fan-out cadence dispatch (`RUN_FULL`)
 
-All audit lenses run regular `--model opus --mode research --effort high` ([routine-audit rule](../room-manager/rules/routing-ladder.md)); zero Gemini on the recurring cadence.
+All audit lenses run regular `--model opus --mode research --effort high` ([effort policy](../room-manager/rules/routing-ladder.md#opus-reasoning-effort-policy---effort-lowmediumhigh)); zero Gemini on the recurring cadence.
 
 First precompute the delta files on the **host** (`--mode research` has no shell; [`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)):
 
@@ -38,7 +38,7 @@ git log --no-merges --format='%h %s' <range> -- src scripts packages worker > "$
 git diff -w <range> -- <shard-paths> ':!**/*.test.*' ':!tests' > "$SCRATCH/delta-shard-<id>.diff"
 ```
 
-Dispatch **Lens A (`deltaShards`) with `--pool remote`**, giving each shard job `"attach": ["$SCRATCH/delta-commits.txt", "$SCRATCH/delta-shard-<id>.diff"]` (remote workers cannot see untracked scratch files; `--pool local` fails closed with `LOCAL_POOL_DISABLED` on the devbox) alongside the `--pool auto` `--dag` batch
+Dispatch **Lens A (`deltaShards`) with `--pool remote`**, giving each shard job `"attach": ["$SCRATCH/delta-commits.txt", "$SCRATCH/delta-shard-<id>.diff"]` (remote workers cannot see untracked scratch files) alongside the `--pool auto` `--dag` batch
 ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)) while running Lens D locally (`$0`).
 
 | Lens                 | Pool                         | Scope                                                                                                                              |

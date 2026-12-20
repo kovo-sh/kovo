@@ -29,7 +29,7 @@ Hard if/then operating triggers. Complements [`test-ladder.md`](../../../rules/t
 
 - **If** a micro-app sweep or live SaaS run is in flight, **then**:
   1. **Stream mid-run confirmations** as they occur instead of waiting for end-of-batch scorecards, and run continuous DeepSeek Flash SaaS sweeps across `w2`/`w3` without hoarding fixes.
-  2. **Early-exit `vuln` twins on first confirm** (never burn extra turns/minutes after first confirmation).
+  2. **Early-exit seeded-defect (true-positive) twins on first confirm** (never burn extra turns/minutes after first confirmation).
   3. **Auto-diagnose the first completed `FN`** immediately via read-only forensics (`file:line` + failure class) without waiting for a wave barrier.
 - **If** selecting a model/provider tier for verification, **then** prefer healthy free endpoints first and fail over immediately onto cheap OpenRouter DeepSeek Flash rather than burning wall-clock on stalled free endpoints (preserving `0.0%` clean-twin FP, R3-05, Bitter-Lesson, and off-`local` benchmarks):
   1. `$0` (Rung 1 kernel fuzzer, Rung 2 web-quirk matrix, cassette playback) — for `<20s` wall-clock speed

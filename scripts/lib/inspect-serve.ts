@@ -1,17 +1,25 @@
 /**
- * `kovo inspect serve`: a read-only localhost JSON server over one data dir, plus the canonical inspect route table the
- * `kovo inspect` CLI resolves every query subcommand through (one path for CLI and server).
+ * `kovo inspect serve`: a read-only localhost web UI + JSON API over one data dir, plus the canonical inspect route
+ * table the `kovo inspect` CLI resolves every query subcommand through (one path for CLI and server).
  *
  * - Binds `127.0.0.1` only; any other host is refused before a socket opens, and a request whose `Host` header is not
- *   that loopback address is refused (DNS-rebinding guard).
+ *   that loopback address is refused (DNS-rebinding guard). Only `GET` / `HEAD` are served: there is no mutation,
+ *   login, or cookie route.
+ * - `GET /` is a self-contained read-only inspect page (CSP: only its own hash-pinned inline script, same-origin
+ *   `fetch`). It turns inspect dev mode on solely through the same-origin `/api/inspect/capabilities` probe — the
+ *   route normal `kovo serve` does not have.
  * - Every query is the read-only `SessionQuery` core (`src/server/session-query/`); `/api/inspect/workspace` reads a
  *   `readOnly` Store via `initializeInspect` (no lock, migrations, recovery, or Execution).
- * - `--overlay <path>`: a JSON object mapping canonical inspect paths to RFC 7386 JSON Merge Patches, applied to the
- *   response in memory only — never written to SQLite or any file.
+ * - Every answer is `{ result, overlay }` (`inspect-overlay.ts`): `result` is the untouched query result, `overlay` the
+ *   validated `--overlay` annotation (or `{ kind: 'none' }`).
+ * - Scratch sidecars (explore rounds, browser visits) join from `--scratch <dir>`, else from `<data-dir>/scratch` when
+ *   that directory exists, else the query is DB-only.
  */
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { join, resolve } from 'node:path'
 import { initializeInspect } from '../../src/server.ts'
 import { parseSessionId } from '../../src/server/core/ids/custody-ids.ts'
 import {
@@ -19,106 +27,89 @@ import {
   type ScratchScope,
   type SessionQuery,
 } from '../../src/server/session-query/index.ts'
+import {
+  envelopeOf,
+  InspectUsageError,
+  type InspectEnvelope,
+  type InspectOverlay,
+} from './inspect-overlay.ts'
 
 /** The only address `kovo inspect serve` binds. */
 export const INSPECT_LOOPBACK_HOST = '127.0.0.1'
 const INSPECT_API_PREFIX = '/api/inspect/'
-
-/** In-memory response overlay: canonical path -> JSON Merge Patch. */
-export type InspectOverlay =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'overlay'
-      readonly path: string
-      readonly patches: ReadonlyMap<string, unknown>
-    }
-
-export class InspectUsageError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'InspectUsageError'
-  }
-}
+/** Worker scratch dir auto-discovered under the data dir when `--scratch` is not given. */
+const DATA_DIR_SCRATCH = 'scratch'
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** RFC 7386 JSON Merge Patch: returns a new value; `target` is never mutated. */
-function applyMergePatch(target: unknown, patch: unknown): unknown {
-  if (!isObject(patch)) return patch
-  const out: Record<string, unknown> = isObject(target) ? { ...target } : {}
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === null) delete out[key]
-    else out[key] = applyMergePatch(out[key], value)
-  }
-  return out
-}
-
-/** Read an overlay file once into memory. Fails closed on unreadable JSON or a key outside the inspect API. */
-export function loadInspectOverlay(path: string): InspectOverlay {
-  let parsed: unknown
+function isDirectory(path: string): boolean {
   try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'))
+    return statSync(path).isDirectory()
   } catch (error) {
-    throw new InspectUsageError(
-      `--overlay ${path}: ${error instanceof Error ? error.message : String(error)}`,
-    )
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
   }
-  if (!isObject(parsed))
-    throw new InspectUsageError(
-      `--overlay ${path}: expected a JSON object of { "<path>": <patch> }`,
-    )
-  for (const key of Object.keys(parsed)) {
-    if (!key.startsWith(INSPECT_API_PREFIX)) {
-      throw new InspectUsageError(
-        `--overlay ${path}: key ${JSON.stringify(key)} is not an ${INSPECT_API_PREFIX}* path`,
-      )
-    }
-  }
-  return { kind: 'overlay', path, patches: new Map(Object.entries(parsed)) }
 }
 
-function withOverlay(overlay: InspectOverlay, path: string, body: unknown): unknown {
-  if (overlay.kind === 'none' || !overlay.patches.has(path)) return body
-  return applyMergePatch(body, overlay.patches.get(path))
+/**
+ * The scratch scope every inspect query joins sidecars from: `--scratch <dir>` (must be a directory), else
+ * `<dataDir>/scratch` when present, else DB-only.
+ */
+export function resolveInspectScratch(dataDir: string, explicit: string | undefined): ScratchScope {
+  if (explicit !== undefined) {
+    const dir = resolve(explicit)
+    if (!isDirectory(dir)) throw new InspectUsageError(`--scratch ${dir}: not a directory`)
+    return { kind: 'scratch', dir }
+  }
+  const discovered = join(dataDir, DATA_DIR_SCRATCH)
+  return isDirectory(discovered) ? { kind: 'scratch', dir: discovered } : { kind: 'db_only' }
 }
 
-/** Canonical inspect path of a query (the CLI and the overlay keys address queries by it). */
+/** Canonical inspect path of a query (the CLI addresses queries by it). */
 export const inspectPath = (...segments: readonly string[]): string =>
   INSPECT_API_PREFIX + segments.map(s => encodeURIComponent(s)).join('/')
 
-/** A resolved inspect query: `missing` when the body is a not-found / absent lookup. */
+/** A resolved inspect query: `missing` when the result is a not-found / absent lookup. */
 type InspectAnswer =
-  | { readonly kind: 'answer'; readonly missing: boolean; readonly body: unknown }
+  | { readonly kind: 'answer'; readonly missing: boolean; readonly body: InspectEnvelope }
   | { readonly kind: 'no_route' }
   | { readonly kind: 'bad_request'; readonly reason: string }
 
 const MISSING_KINDS: ReadonlySet<unknown> = new Set(['not_found', 'session_absent', 'absent'])
-function isMissing(body: unknown): boolean {
-  if (!isObject(body)) return false
-  if (MISSING_KINDS.has(body.kind)) return true
-  return isObject(body.record) && MISSING_KINDS.has(body.record.kind)
+function isMissing(result: unknown): boolean {
+  if (!isObject(result)) return false
+  if (MISSING_KINDS.has(result.kind)) return true
+  // `ExchangeJoin.record` / `ToolCallJoin.turn` carry the lookup of a join.
+  return [result.record, result.turn].some(v => isObject(v) && MISSING_KINDS.has(v.kind))
 }
+
+type QueryResult =
+  | { readonly kind: 'result'; readonly result: unknown }
+  | Exclude<InspectAnswer, { kind: 'answer' }>
+const ok = (result: unknown): QueryResult => ({ kind: 'result', result })
 
 function querySegments(
   sq: SessionQuery,
   segs: readonly string[],
   scratch: ScratchScope,
-): InspectAnswer {
+): QueryResult {
   const [root, id, leaf, ...rest] = segs
   if (root === 'runs' && id !== undefined) {
-    if (leaf === 'summary' && rest.length === 0) return answer(sq.summary(id))
-    if (leaf === 'timeline' && rest.length === 0) return answer(sq.timeline(id))
-    if (leaf === 'why' && rest.length === 0) return answer(sq.why(id))
-    if (leaf === 'exchanges' && rest.length === 1) return answer(sq.exchange(id, rest[0]!, scratch))
-    if (leaf === 'diff' && rest.length === 2) return answer(sq.diff(id, rest[0]!, rest[1]!))
+    if (leaf === 'summary' && rest.length === 0) return ok(sq.summary(id))
+    if (leaf === 'timeline' && rest.length === 0) return ok(sq.timeline(id))
+    if (leaf === 'why' && rest.length === 0) return ok(sq.why(id))
+    if (leaf === 'exchanges' && rest.length === 1) return ok(sq.exchange(id, rest[0]!, scratch))
+    if (leaf === 'diff' && rest.length === 2) return ok(sq.diff(id, rest[0]!, rest[1]!))
     return { kind: 'no_route' }
   }
   if (root === 'sessions' && id !== undefined) {
     const sessionId = parseSessionId(id)
     if (sessionId === null)
       return { kind: 'bad_request', reason: `invalid session id ${JSON.stringify(id)}` }
-    if (leaf === undefined) return answer(sq.session(sessionId))
+    if (leaf === undefined) return ok(sq.session(sessionId))
+    if (leaf === 'tool-calls' && rest.length === 1 && rest[0] !== '')
+      return ok(sq.toolCall(sessionId, scratch, rest[0]!))
     if (leaf === 'turns' && rest.length === 1) {
       const turn = Number(rest[0])
       if (!Number.isSafeInteger(turn) || turn < 1) {
@@ -127,14 +118,13 @@ function querySegments(
           reason: `turn must be a positive integer, got ${JSON.stringify(rest[0])}`,
         }
       }
-      return answer(sq.turn(sessionId, turn))
+      return ok(sq.turn(sessionId, turn))
     }
   }
   return { kind: 'no_route' }
 }
-const answer = (body: unknown): InspectAnswer => ({ kind: 'answer', missing: false, body })
 
-/** Resolve one canonical inspect path through `SessionQuery`, then apply the in-memory overlay. */
+/** Resolve one canonical inspect path through `SessionQuery` and wrap it in the overlay envelope. */
 export function answerInspectPath(
   sq: SessionQuery,
   path: string,
@@ -152,9 +142,12 @@ export function answerInspectPath(
     return { kind: 'bad_request', reason: 'malformed percent-encoding in path' }
   }
   const resolved = querySegments(sq, segs, scratch)
-  if (resolved.kind !== 'answer') return resolved
-  const body = withOverlay(overlay, path, resolved.body)
-  return { kind: 'answer', missing: isMissing(body), body }
+  if (resolved.kind !== 'result') return resolved
+  return {
+    kind: 'answer',
+    missing: isMissing(resolved.result),
+    body: envelopeOf(resolved.result, overlay),
+  }
 }
 
 /** Refuse every bind address except `127.0.0.1` (no `0.0.0.0`, `::`, LAN, or hostname binds). */
@@ -171,6 +164,7 @@ interface InspectServeOptions {
   readonly host: string
   readonly port: number
   readonly overlay: InspectOverlay
+  readonly scratch: ScratchScope
 }
 
 interface InspectServer {
@@ -179,6 +173,7 @@ interface InspectServer {
 }
 
 const ROUTES = [
+  'GET /',
   'GET /api/inspect/capabilities',
   'GET /api/inspect/workspace',
   'GET /api/inspect/runs/:runId/summary',
@@ -188,17 +183,104 @@ const ROUTES = [
   'GET /api/inspect/runs/:runId/diff/:a/:b',
   'GET /api/inspect/sessions/:sessionId',
   'GET /api/inspect/sessions/:sessionId/turns/:turn',
+  'GET /api/inspect/sessions/:sessionId/tool-calls/:toolCallId',
 ] as const
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body)
+/**
+ * The read-only inspect page's only script. Dev mode turns on only from the same-origin capabilities contract; every
+ * value reaches the DOM through `textContent` (never HTML), and the page issues GETs only.
+ */
+const INSPECT_PAGE_SCRIPT = `
+const el = id => document.getElementById(id)
+async function show(path) {
+  try {
+    const res = await fetch(path, { headers: { accept: 'application/json' } })
+    el('out').textContent = 'GET ' + path + ' -> ' + res.status + '\\n' + JSON.stringify(await res.json(), null, 2)
+  } catch (error) {
+    el('out').textContent = 'GET ' + path + ' failed: ' + String(error)
+  }
+}
+async function probe() {
+  let res
+  try {
+    res = await fetch('/api/inspect/capabilities', { headers: { accept: 'application/json' } })
+  } catch (error) {
+    return { on: false, detail: 'probe failed: ' + String(error) }
+  }
+  if (!res.ok) return { on: false, detail: '/api/inspect/capabilities returned ' + res.status }
+  let caps
+  try {
+    caps = await res.json()
+  } catch (error) {
+    return { on: false, detail: 'capabilities are not JSON: ' + String(error) }
+  }
+  const on = caps !== null && caps.enabled === true && caps.mode === 'inspect-serve' && caps.readOnly === true
+  return on ? { on, caps } : { on, detail: 'not a kovo inspect serve capabilities contract' }
+}
+const boot = (async () => {
+  const mode = await probe()
+  document.documentElement.dataset.inspectDevMode = mode.on ? 'on' : 'off'
+  el('mode').textContent = mode.on ? 'Inspect · read-only · ' + mode.caps.host : 'Inspect dev mode is off: ' + mode.detail
+  if (!mode.on) return
+  for (const route of mode.caps.routes) {
+    const item = document.createElement('li')
+    item.textContent = route
+    el('routes').append(item)
+  }
+  el('query').addEventListener('submit', event => {
+    event.preventDefault()
+    void show(el('path').value)
+  })
+  await show('/api/inspect/workspace')
+})()
+`
+const INSPECT_PAGE_SCRIPT_HASH = createHash('sha256').update(INSPECT_PAGE_SCRIPT).digest('base64')
+const INSPECT_PAGE_HTML = `<!doctype html>
+<html lang="en" data-inspect-dev-mode="pending">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kovo inspect (read-only)</title></head>
+<body>
+<header><strong>kovo inspect</strong> <span id="mode">probing /api/inspect/capabilities</span></header>
+<form id="query"><input id="path" name="path" size="80" value="/api/inspect/workspace"> <button>GET</button></form>
+<ul id="routes"></ul>
+<pre id="out"></pre>
+<script>${INSPECT_PAGE_SCRIPT}</script>
+</body>
+</html>
+`
+const INSPECT_PAGE_CSP = [
+  "default-src 'none'",
+  `script-src 'sha256-${INSPECT_PAGE_SCRIPT_HASH}'`,
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ')
+
+function send(
+  res: ServerResponse,
+  status: number,
+  type: string,
+  text: string,
+  headers: Readonly<Record<string, string>> = {},
+): void {
   res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
+    'content-type': type,
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
     'content-length': Buffer.byteLength(text),
+    ...headers,
   })
   res.end(text)
+}
+const sendJson = (res: ServerResponse, status: number, body: unknown): void =>
+  send(res, status, 'application/json; charset=utf-8', JSON.stringify(body))
+
+/** The capabilities `overlay` member: file path + annotation keys. */
+function overlayInfo(overlay: InspectOverlay) {
+  return overlay.kind === 'annotation'
+    ? { kind: 'overlay', path: overlay.path, keys: Object.keys(overlay.annotation) }
+    : { kind: 'none' }
 }
 
 /** Start the read-only inspect server on `127.0.0.1:<port>` (`0` = ephemeral). */
@@ -206,17 +288,14 @@ export async function startInspectServer(options: InspectServeOptions): Promise<
   assertInspectLoopbackHost(options.host)
   const runtime = initializeInspect(options.dataDir)
   const sq = createSessionQuery(options.dataDir)
-  const scratch: ScratchScope = { kind: 'db_only' }
   let allowedHosts: ReadonlySet<string> = new Set()
   const capabilities = {
     enabled: true,
     mode: 'inspect-serve',
     readOnly: true,
     host: INSPECT_LOOPBACK_HOST,
-    overlay:
-      options.overlay.kind === 'overlay'
-        ? { kind: 'overlay', path: options.overlay.path, keys: [...options.overlay.patches.keys()] }
-        : { kind: 'none' },
+    overlay: overlayInfo(options.overlay),
+    scratch: options.scratch,
     routes: ROUTES,
   }
 
@@ -228,15 +307,16 @@ export async function startInspectServer(options: InspectServeOptions): Promise<
       return sendJson(res, 405, { error: 'method_not_allowed', readOnly: true })
     }
     const { pathname } = new URL(req.url ?? '/', `http://${INSPECT_LOOPBACK_HOST}`)
-    if (pathname === `${INSPECT_API_PREFIX}capabilities`) return sendJson(res, 200, capabilities)
-    if (pathname === `${INSPECT_API_PREFIX}workspace`) {
-      return sendJson(
-        res,
-        200,
-        withOverlay(options.overlay, pathname, runtime.store.workspaceSummary()),
-      )
+    if (pathname === '/') {
+      return send(res, 200, 'text/html; charset=utf-8', INSPECT_PAGE_HTML, {
+        'content-security-policy': INSPECT_PAGE_CSP,
+        'referrer-policy': 'no-referrer',
+      })
     }
-    const result = answerInspectPath(sq, pathname, scratch, options.overlay)
+    if (pathname === `${INSPECT_API_PREFIX}capabilities`) return sendJson(res, 200, capabilities)
+    if (pathname === `${INSPECT_API_PREFIX}workspace`)
+      return sendJson(res, 200, envelopeOf(runtime.store.workspaceSummary(), options.overlay))
+    const result = answerInspectPath(sq, pathname, options.scratch, options.overlay)
     switch (result.kind) {
       case 'answer':
         return sendJson(res, result.missing ? 404 : 200, result.body)

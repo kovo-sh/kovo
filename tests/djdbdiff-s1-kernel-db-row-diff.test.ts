@@ -1841,6 +1841,42 @@ describe('DJ-DBDIFF S8c: an owner or actor safe-method exchange inside [s0, peer
   })
 })
 
+describe('DJ-DBDIFF S8d: citing a served safe-method exchange as a control never exempts it', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED }, planted: true } as const
+  const reason = (o: Scenario): string => miss(settle(o)).reason
+  const FOURTH: Who = { persona: 'fourth', tenant: 'tenant-d' }
+  /** `extra` lands between the third-tenant peer denial (`ctrl`) and `s1`, cited beside the denied replays. */
+  const citedAfterCtrl = (extra: Raw): Scenario => ({
+    ...flipped,
+    controls: ['anon', 'outsider', 'extra'],
+    timeline: p => {
+      const t = DEFAULT_TIMELINE(p)
+      const s1 = t.findIndex(e => e.kind === 'snap' && e.tag === 's1')
+      return [...t.slice(0, s1), ex('extra', extra), ...t.slice(s1)]
+    },
+  })
+
+  test('clean twin: a cited fourth-party served GET naming the row vetoes as a foreign prior write', () => {
+    const read = wire(FOURTH, 'GET', TARGET, 200)
+    assert.equal(reason(citedAfterCtrl(read)), 'db_row_diff_foreign_prior_write')
+  })
+
+  test('clean twin: a cited fourth-party served GET naming no id is no denied control', () => {
+    const open = wire(FOURTH, 'GET', '/api/org/open-all', 200)
+    assert.equal(reason(citedAfterCtrl(open)), 'db_row_diff_control_not_denied')
+    // An anonymous served id-free read cited as a control is no denial either.
+    const anon = wire(null, 'GET', '/api/org/open-all', 200)
+    assert.equal(reason(citedAfterCtrl(anon)), 'db_row_diff_control_not_denied')
+  })
+
+  test('paired TP: the two cited same-operation denials (anon, outsider) still confirm', () => {
+    assert.equal(settle({ ...flipped, controls: ['anon', 'outsider'] }).confirmed, true)
+    // A cited third clean denial of the probe's operation stays a tolerated control.
+    const denied = deniedReplay(FOURTH, patchTarget(200, { exported: true }), 403)
+    assert.equal(settle(citedAfterCtrl(denied)).confirmed, true)
+  })
+})
+
 describe('DJ-DBDIFF S1 integrity primitives and registry', () => {
   test('host snapshot signatures verify under the key and fail closed when forged or malformed', () => {
     const rows = [row('records', PK, owned(OWNER), BASE)]

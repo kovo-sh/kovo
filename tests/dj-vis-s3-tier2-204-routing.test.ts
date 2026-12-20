@@ -136,7 +136,13 @@ test('TP: premise-verified bodyless 204 RBAC write -> structural_block, admitted
       'structural_block',
     )
   }
-  const probe = { method: 'DELETE', status: 204, responseBody: '', responseJson: undefined }
+  const probe = {
+    method: 'DELETE',
+    status: 204,
+    responseHeaders: {},
+    responseBody: '',
+    responseJson: undefined,
+  }
   assert.match(
     readbackless204Hint('missing_state_readback', probe, false),
     /readbackless_tier2_ceiling=true/,
@@ -193,6 +199,7 @@ test('TP: premise-verified markup_readback_unbound read back by a distinct owner
   const probe = {
     method: 'POST',
     status: 200,
+    responseHeaders: {},
     responseBody: '<html></html>',
     responseJson: undefined,
   }
@@ -260,6 +267,32 @@ test('clean twin: a public 204 (anon served, or no anon denial) never admits', (
   ])
   assert.equal(noAnon.leads.length, 0)
   assert.deepEqual(Object.fromEntries(noAnon.drops), { reject_class_not_admissible: 1 })
+})
+
+test('pmr-ad63f79fc1bb: the readbackless hint never claims a Tier 2 routing the lattice may hard-drop', () => {
+  // The prove host cannot see the sealed capsule's same-object anonymous denial (or CE-11's after-read persona), and
+  // the lattice hard-drops a public 204 or a prober-only markup echo: the hint must not say the attempt is queued, nor
+  // forbid the retry that adds the missing anonymous control; it names the precondition instead.
+  const probe = {
+    method: 'DELETE',
+    status: 204,
+    responseHeaders: {},
+    responseBody: '',
+    responseJson: undefined,
+  }
+  for (const [code, p, hasReadback] of [
+    ['missing_state_readback', probe, false],
+    ['markup_readback_unbound', { ...probe, status: 200, responseBody: '<html></html>' }, true],
+  ] as const) {
+    const hint = readbackless204Hint(code, p, hasReadback)
+    assert.match(hint, /readbackless_tier2_ceiling=true/, code)
+    assert.doesNotMatch(hint, /queued|do not retry/i, code)
+    assert.match(hint, /anonymous 401\/403 on the exact same method \+ object/, code)
+    assert.match(hint, /named persona other than the probe persona/, code)
+  }
+  // A broker-cut 204 is truncated custody, not a bodyless write (lead-admission `isBodyless204WriteNoReadback`).
+  const cut = { ...probe, responseHeaders: { 'X-Kovo-Truncated': '1' } }
+  assert.equal(readbackless204Hint('missing_state_readback', cut, false), '')
 })
 
 // ------------------------------------------------------------------------------------------------

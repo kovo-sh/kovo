@@ -14,6 +14,7 @@
  *     must be re-witnessed AFTER the privilegedControl.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import type { IntraTenantRbacVerdict } from '../../kernel/oracles/intra-tenant-rbac.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
@@ -77,18 +78,30 @@ export function kernelSubReasonNote(
   return ''
 }
 
+/**
+ * The Tier 1 ceiling fact plus the lead lattice's Tier 2 admission preconditions (`readbacklessCeilingClass`,
+ * `wireEffectRefutes` CE-11). The prove host cannot see the sealed capsule the lattice decides on at run close, so the
+ * note never claims the attempt is queued and never forbids a retry: it names the controls the capsule must carry.
+ */
 const READBACKLESS_TIER2_CEILING_NOTE =
   ' readbackless_tier2_ceiling=true: bodyless 204 / unbound markup write cannot confirm on Tier 1 without an ' +
-  'HTTP-readable state delta; sealed attempt is queued for Tier 2 judged review at run close — do not retry ' +
-  'unchanged Tier 1 proves'
+  'HTTP-readable state delta; Tier 2 judged review admits the sealed attempt only when the SAME prove also records an ' +
+  'anonymous 401/403 on the exact same method + object as the probe (and, for a markup readback, the after-read is ' +
+  'made by a named persona other than the probe persona); add the missing control instead of re-running the ' +
+  'unchanged prove'
+
+type ReadbacklessProbe = Pick<
+  RecordedProveExchange,
+  'method' | 'status' | 'responseHeaders' | 'responseBody' | 'responseJson'
+>
 
 /**
- * The write has no Tier 1 readback to bind: a readback gap on a complete bodyless `204` write with no recorded
- * readback, or a recorded markup readback the kernel binds to no record (the lead selector re-derives the same routing).
+ * The write has no Tier 1 readback to bind: a readback gap on a complete (never broker-cut) bodyless `204` write with
+ * no recorded readback, or a recorded markup readback the kernel binds to no record.
  */
 function isReadbacklessCeiling(
   code: string,
-  probe: Pick<RecordedProveExchange, 'method' | 'status' | 'responseBody' | 'responseJson'>,
+  probe: ReadbacklessProbe,
   hasReadback: boolean,
 ): boolean {
   if (code === 'markup_readback_unbound') return hasReadback
@@ -98,6 +111,7 @@ function isReadbacklessCeiling(
     !hasReadback &&
     probe.status === 204 &&
     !isReplaySafeReadMethod(probe.method) &&
+    !carriesBrokerCutMark(probe.responseHeaders) &&
     probe.responseBody === '' &&
     (probe.responseJson === undefined || probe.responseJson === null)
   )
@@ -105,12 +119,12 @@ function isReadbacklessCeiling(
 
 /**
  * DJ-VIS S3: the one raw host fact of a premise-verified RBAC write without an HTTP-readable state delta (`''`
- * otherwise); the same fact for every such code, so retries stop instead of re-running unchanged Tier 1 proves. The
- * caller passes only rejections that carried a host-verified premise.
+ * otherwise), with the Tier 2 admission preconditions it still needs. The caller passes only rejections that carried
+ * a host-verified premise.
  */
 export function readbackless204Hint(
   code: string,
-  probe: Pick<RecordedProveExchange, 'method' | 'status' | 'responseBody' | 'responseJson'>,
+  probe: ReadbacklessProbe,
   hasReadback: boolean,
 ): string {
   const ceiling = isReadbacklessCeiling(code, probe, hasReadback)
