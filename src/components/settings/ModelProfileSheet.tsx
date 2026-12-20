@@ -7,7 +7,7 @@ import {
   roleAffinities,
   thinkingLevels,
 } from '../../domain.ts'
-import type { PublicModelProfile, RoleAffinity, ThinkingLevel } from '../../domain.ts'
+import type { PublicModelProfile, PublicModelProvider, RoleAffinity, ThinkingLevel } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
@@ -26,6 +26,13 @@ import {
   PROTOCOL_LABEL,
   readAutoLimitFields,
 } from './model-profile-form.ts'
+import {
+  defaultSetupProvider,
+  NEW_PROVIDER,
+  pickerProviders,
+  ProviderPicker,
+  SavedDefaultKey,
+} from './ModelProviderPicker.tsx'
 import { CLOSE_ICON_CLASS } from './settings-ui-shared.tsx'
 import { useServerDraft } from './useServerDraft.ts'
 
@@ -33,6 +40,8 @@ export interface ModelProfileSheetProps {
   open: boolean
   editing: PublicModelProfile | undefined
   profiles: PublicModelProfile[]
+  /** Saved providers: a model on one of them reuses its API key (never asked for again). */
+  providers: readonly PublicModelProvider[]
   onClose: () => void
   onSaved: (message: string) => void | Promise<void>
 }
@@ -108,8 +117,8 @@ const DEFAULT_PROVIDER_AUTO_LIMITS: Required<Pick<ProfileFormDefaults, AutoLimit
 
 /** Editable configuration of a profile (no health fields), used to detect edits made elsewhere. */
 function profileConfigKey(profile: PublicModelProfile): string {
-  const { name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens, thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } = profile
-  return JSON.stringify([name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens, thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok])
+  const { providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens, thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } = profile
+  return JSON.stringify([providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens, thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok])
 }
 
 /**
@@ -132,11 +141,14 @@ export function ModelProfileSheet({
   open,
   editing,
   profiles,
+  providers,
   onClose,
   onSaved,
 }: ModelProfileSheetProps) {
   const action = useAction()
   const [mode, setMode] = useState<SetupMode>('default')
+  // The provider the model uses (`NEW_PROVIDER` = add one inline with endpoint, protocol and key).
+  const [providerId, setProviderId] = useState(NEW_PROVIDER)
   const [feedback, setFeedback] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(Boolean(editing))
   const [formKey, setFormKey] = useState(0)
@@ -157,6 +169,7 @@ export function ModelProfileSheet({
       return
     }
     setMode(editing ? 'custom' : 'default')
+    setProviderId(editing ? editing.providerId : defaultSetupProvider(providers)?.id ?? NEW_PROVIDER)
     setFeedback('')
     setAdvancedOpen(Boolean(editing))
     setFormSource(undefined)
@@ -166,6 +179,10 @@ export function ModelProfileSheet({
 
   const isEditing = Boolean(editing)
   const isDefaultMode = !isEditing && mode === 'default'
+  const choices = pickerProviders(providers, editing)
+  const savedDefault = isDefaultMode ? defaultSetupProvider(providers) : undefined
+  const reusedDefault = savedDefault && providerId === savedDefault.id ? savedDefault : undefined
+  const newProvider = providerId === NEW_PROVIDER
 
   const nextPriority = profiles.length === 0 ? 100 : Math.max(10, Math.min(...profiles.map(p => p.priority)) - 10)
   const suggestedName = isDefaultMode || profiles.length === 0
@@ -193,12 +210,14 @@ export function ModelProfileSheet({
   function selectMode(next: SetupMode) {
     if (next === mode) return
     setMode(next)
+    setProviderId(next === 'default' ? defaultSetupProvider(providers)?.id ?? NEW_PROVIDER : NEW_PROVIDER)
     setFeedback('')
     setFormKey(k => k + 1)
   }
 
   function reloadFromServer() {
     setFormSource(liveEditing)
+    if (liveEditing) setProviderId(liveEditing.providerId)
     serverDraft.acceptServer()
     setFeedback('')
     setFormKey(k => k + 1)
@@ -271,13 +290,11 @@ export function ModelProfileSheet({
             setFeedback('')
             const form = new FormData(event.currentTarget)
             const command = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
-            const data = {
+            const chosenProvider = String(form.get('providerId') ?? NEW_PROVIDER)
+            const model = {
               ...(editing ? { id: editing.id } : {}),
               name: String(form.get('name') ?? '').trim() || defaults.name,
-              endpoint: String(form.get('endpoint') ?? DEFAULT_PROVIDER.endpoint),
               model: String(form.get('model') ?? DEFAULT_PROVIDER.model),
-              protocol: pickOption(providerProtocols, form.get('protocol'), DEFAULT_PROVIDER.protocol),
-              key: String(form.get('key') ?? ''),
               priority: Number(form.get('priority') ?? nextPriority),
               enabled: form.has('enabled'),
               maxTokens: Number(form.get('maxTokens') ?? DEFAULT_PROVIDER.maxTokens),
@@ -285,6 +302,15 @@ export function ModelProfileSheet({
               roleAffinity: pickOption(roleAffinities, form.get('roleAffinity'), DEFAULT_PROVIDER.roleAffinity),
               ...readAutoLimitFields(form),
             }
+            // A saved provider supplies endpoint, protocol and key; a new one sends them (the server creates it).
+            const data = chosenProvider === NEW_PROVIDER
+              ? {
+                  ...model,
+                  endpoint: String(form.get('endpoint') ?? DEFAULT_PROVIDER.endpoint),
+                  protocol: pickOption(providerProtocols, form.get('protocol'), DEFAULT_PROVIDER.protocol),
+                  key: String(form.get('key') ?? ''),
+                }
+              : { ...model, providerId: chosenProvider }
             const element = event.currentTarget
             void action.submit(
               () => command === 'test' ? testModel({ data }) : saveModel({ data }),
@@ -376,6 +402,9 @@ export function ModelProfileSheet({
                   <Badge variant="neutral" className="font-medium">{PROTOCOL_LABEL[DEFAULT_PROVIDER.protocol]}</Badge>
                 </div>
 
+                {reusedDefault ? (
+                  <SavedDefaultKey provider={reusedDefault} onUseNewKey={() => setProviderId(NEW_PROVIDER)} />
+                ) : (
                 <label className={FIELD_CLASS}>
                   <span className="flex items-center justify-between gap-2">
                     <span>OpenRouter API key</span>
@@ -400,9 +429,12 @@ export function ModelProfileSheet({
                     placeholder="sk-or-v1-..."
                   />
                   <small className="text-[11.5px] font-normal text-fg-subtle" title="Stored privately on this machine">
-                    Stored privately on your machine; never returned to the browser or target environments.
+                    {savedDefault
+                      ? `Replaces the saved key of ${savedDefault.name} for every model on it.`
+                      : 'Stored privately on your machine; never returned to the browser or target environments.'}
                   </small>
                 </label>
+                )}
 
                 <div className="overflow-hidden rounded-lg border border-line bg-sunk">
                   <Disclosure>
@@ -421,49 +453,50 @@ export function ModelProfileSheet({
               <>
                 <ProfileBasicsFields defaults={defaults} />
 
-                <label className={FIELD_CLASS}>
-                  Base URL
-                  <Input className="w-full font-mono" name="endpoint" type="url" required defaultValue={defaults.endpoint} />
-                </label>
+                <ProviderPicker providers={choices} value={providerId} onChange={setProviderId} />
+
+                {newProvider && (
+                  <label className={FIELD_CLASS}>
+                    Base URL
+                    <Input className="w-full font-mono" name="endpoint" type="url" required defaultValue={defaults.endpoint} />
+                  </label>
+                )}
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <label className={FIELD_CLASS}>
                     Model ID
                     <Input className="w-full font-mono" name="model" required defaultValue={defaults.model} />
                   </label>
-                  <label className={FIELD_CLASS}>
-                    Protocol
-                    <NativeSelect className={SELECT_CLASS} name="protocol" defaultValue={defaults.protocol}>
-                      {providerProtocols.map(protocol => (
-                        <option key={protocol} value={protocol}>{PROTOCOL_LABEL[protocol]}</option>
-                      ))}
-                    </NativeSelect>
-                  </label>
+                  {newProvider && (
+                    <label className={FIELD_CLASS}>
+                      Protocol
+                      <NativeSelect className={SELECT_CLASS} name="protocol" defaultValue={defaults.protocol}>
+                        {providerProtocols.map(protocol => (
+                          <option key={protocol} value={protocol}>{PROTOCOL_LABEL[protocol]}</option>
+                        ))}
+                      </NativeSelect>
+                    </label>
+                  )}
                 </div>
 
-                <label className={FIELD_CLASS}>
-                  <span>
-                    API key{' '}
-                    {isEditing && (
-                      <small className="text-[11.5px] font-normal text-fg-subtle">
-                        (optional — leave blank to keep stored key)
-                      </small>
-                    )}
-                  </span>
-                  <Input
-                    className="w-full"
-                    name="key"
-                    type="password"
-                    required={!isEditing}
-                    minLength={isEditing ? undefined : 8}
-                    maxLength={512}
-                    autoComplete="off"
-                    placeholder={isEditing ? 'Leave blank to keep existing API key' : 'Enter your provider key'}
-                  />
-                  <small className="text-[11.5px] font-normal text-fg-subtle" title="Stored privately on this machine">
-                    Stored privately on your machine; never returned to the browser or target environments.
-                  </small>
-                </label>
+                {newProvider && (
+                  <label className={FIELD_CLASS}>
+                    API key
+                    <Input
+                      className="w-full"
+                      name="key"
+                      type="password"
+                      required
+                      minLength={8}
+                      maxLength={512}
+                      autoComplete="off"
+                      placeholder="Enter your provider key"
+                    />
+                    <small className="text-[11.5px] font-normal text-fg-subtle" title="Stored privately on this machine">
+                      Stored privately on your machine; never returned to the browser or target environments.
+                    </small>
+                  </label>
+                )}
 
                 <EnabledCheckbox defaultChecked={defaults.enabled} />
 

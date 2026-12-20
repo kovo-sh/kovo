@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { listModels } from '../../actions.ts'
-import type { PublicModelProfile } from '../../domain.ts'
+import { listModels, listProviders } from '../../actions.ts'
+import type { PublicModelProfile, PublicModelProvider } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { Icon } from '../run/icons.tsx'
 import { ModelProfileSheet } from './ModelProfileSheet.tsx'
@@ -21,17 +21,22 @@ export function useQuickAddModel(onConfigured: () => unknown) {
   const [open, setOpen] = useState(false)
   const [opening, setOpening] = useState(false)
   const [profiles, setProfiles] = useState<PublicModelProfile[]>([])
+  const [providers, setProviders] = useState<PublicModelProvider[]>([])
 
   async function openSheet() {
     if (open || opening) return
     setOpening(true)
     try {
-      // Existing (possibly disabled) profiles only seed unique-name/priority suggestions; if the
-      // list cannot be read, the sheet still opens and the save path reports any real error.
-      setProfiles(await listModels())
+      // Existing (possibly disabled) profiles only seed unique-name/priority suggestions, and saved providers let the
+      // new model reuse a key; if either list cannot be read, the sheet still opens (asking for a key) and the save
+      // path reports any real error.
+      const [nextProfiles, nextProviders] = await Promise.all([listModels(), listProviders()])
+      setProfiles(nextProfiles)
+      setProviders(nextProviders)
     } catch (err) {
-      console.warn('Quick-add model: could not load existing model profiles.', err)
+      console.warn('Quick-add model: could not load existing model profiles or providers.', err)
       setProfiles([])
+      setProviders([])
     } finally {
       setOpening(false)
     }
@@ -43,6 +48,7 @@ export function useQuickAddModel(onConfigured: () => unknown) {
       open={open}
       editing={undefined}
       profiles={profiles}
+      providers={providers}
       onClose={() => setOpen(false)}
       onSaved={async () => {
         setOpen(false)

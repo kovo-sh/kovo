@@ -69,6 +69,7 @@ function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow): Publ
       : row.healthState
   return {
     id: row.id,
+    providerId: provider.id,
     name: row.name,
     endpoint: provider.endpoint,
     model: row.model,

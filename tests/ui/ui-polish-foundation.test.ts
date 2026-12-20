@@ -944,6 +944,9 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
         // A failed Test renders its alert in the sticky footer, inside the viewport, wrapped.
         // The stress fixture's $1,234.56 price is above the form's max; use a valid one so the submit is not blocked natively.
         await sheet.locator('input[name="inputCostPerMtok"]').fill('1.5')
+        // The endpoint belongs to the provider: move the model to a new provider (endpoint + key) inline.
+        await sheet.getByTestId('model-provider-select').selectOption({ label: 'Add a new provider…' })
+        await sheet.locator('input[name="key"]').fill('sk-test-unreachable-gateway')
         await sheet.locator('input[name="endpoint"]').fill('http://127.0.0.1:9/' + 'unreachable-gateway-path-'.repeat(8))
         await sheet.getByRole('button', { name: 'Test connection' }).click()
         const alert = sheet.getByRole('alert')

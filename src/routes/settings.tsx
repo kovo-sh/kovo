@@ -5,6 +5,7 @@ import {
   getGithubStatus,
   listGithubRepositories,
   listModels,
+  listProviders,
   removeModelProfile,
   saveGithubToken,
   testModel,
@@ -28,6 +29,7 @@ import {
 import type { GithubStatusData } from '../components/settings/GithubConnectionParts.tsx'
 import { ModelPoolTable, ModelProfilesEmptyIllustration } from '../components/settings/ModelPoolTable.tsx'
 import { ModelProfileSheet } from '../components/settings/ModelProfileSheet.tsx'
+import { ProvidersSection } from '../components/settings/ProvidersSection.tsx'
 import { poolSummary, toneDotClass, useLiveProfiles } from '../components/settings/model-pool-live.ts'
 import { CLOSE_ICON_CLASS, DANGER_OUTLINE_BTN, UpdatedElsewhereHint } from '../components/settings/settings-ui-shared.tsx'
 import { TelemetrySettingsBand } from '../components/settings/TelemetrySettingsCard.tsx'
@@ -47,15 +49,16 @@ export { HEALTH_POLL_MS } from '../components/settings/model-pool-live.ts'
 export const Route = createFileRoute('/settings')({
   validateSearch: (search): { runId?: string } => ({ runId: id.safeParse(search.runId).data }),
   loader: async () => {
-    const [profiles, githubStatus, workspaceSummary, telemetry, codeAuditor] = await Promise.all([
+    const [profiles, providers, githubStatus, workspaceSummary, telemetry, codeAuditor] = await Promise.all([
       listModels(),
+      listProviders(),
       getGithubStatus(),
       workspaceData(),
       // Telemetry must never break Settings: an unreadable state renders as "Unavailable".
       getTelemetryStateAction().catch(() => null),
       loadCodeAuditorBackend(),
     ])
-    return { profiles, githubStatus, workspace: workspaceSummary.workspace, telemetry, codeAuditor }
+    return { profiles, providers, githubStatus, workspace: workspaceSummary.workspace, telemetry, codeAuditor }
   },
   component: SettingsWorkbenchPage,
 })
@@ -450,7 +453,7 @@ function WorkspaceSettingsBand({ workspace }: { workspace: { id: string; name: s
 }
 
 function SettingsWorkbenchPage() {
-  const { profiles: loaderProfiles, githubStatus, workspace, telemetry, codeAuditor } = Route.useLoaderData()
+  const { profiles: loaderProfiles, providers, githubStatus, workspace, telemetry, codeAuditor } = Route.useLoaderData()
   const live = useLiveProfiles(loaderProfiles)
   const profiles = live.profiles
   const { runId } = Route.useSearch()
@@ -482,14 +485,13 @@ function SettingsWorkbenchPage() {
     setPageStatus('')
     setTestingId(profile.id)
     void poolAction.submit(
+      // The model's provider supplies endpoint, protocol and key; no key ever leaves the server.
       () => testModel({
         data: {
           id: profile.id,
+          providerId: profile.providerId,
           name: profile.name,
-          endpoint: profile.endpoint,
           model: profile.model,
-          protocol: profile.protocol,
-          key: '',
           priority: profile.priority,
           enabled: profile.enabled,
           contextWindow: profile.contextWindow,
@@ -622,6 +624,7 @@ function SettingsWorkbenchPage() {
           ) : (
             <ModelPoolTable
               profiles={profiles}
+              providers={providers}
               now={live.now}
               busy={poolAction.pending}
               reordering={live.reordering}
@@ -650,6 +653,7 @@ function SettingsWorkbenchPage() {
           )}
         </section>
 
+        <ProvidersSection providers={providers} onStatus={setPageStatus} />
         <CodeAuditorBackendCard load={codeAuditor} profiles={profiles} />
         <GithubConnectionBand initialStatus={githubStatus} />
         <WorkspaceSettingsBand workspace={workspace} />
@@ -661,6 +665,7 @@ function SettingsWorkbenchPage() {
         open={sheetOpen}
         editing={editing}
         profiles={profiles}
+        providers={providers}
         onClose={() => {
           setSheetOpen(false)
           setEditing(undefined)
@@ -707,7 +712,7 @@ function SettingsWorkbenchPage() {
           <DialogBody className="p-4 text-[12.5px] leading-5 text-fg-muted">
             {confirmDelete && (
               <p className="m-0">
-                Remove <strong className="text-fg">{confirmDelete.name}</strong> from the failover pool. Its saved API key is deleted from this machine and cannot be recovered.
+                Remove <strong className="text-fg">{confirmDelete.name}</strong> from the failover pool. Its provider and API key stay saved under Providers.
               </p>
             )}
           </DialogBody>

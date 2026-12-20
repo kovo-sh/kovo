@@ -24,7 +24,7 @@ export type AutoLimitField = (typeof AUTO_LIMIT_FIELDS)[number]
 /** Prefilled sheet values; an `undefined` auto field renders blank so the server decides it. */
 export type ProfileFormDefaults = Omit<
   PublicModelProfile,
-  'id' | 'healthState' | 'cooldownUntil' | 'lastError' | 'updatedAt' | AutoLimitField
+  'id' | 'providerId' | 'healthState' | 'cooldownUntil' | 'lastError' | 'updatedAt' | AutoLimitField
 > &
   Partial<Pick<PublicModelProfile, AutoLimitField>>
 
