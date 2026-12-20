@@ -45,38 +45,15 @@
     "src/server/core/text/unicode-tokens.ts::hunkTokens",
     "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
-    "src/server/host-fact-log.ts::deriveRecordAuthMeta",
-    "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
-    "src/server/kernel/causal/wire-value-planes.ts::codecNamedMediaType",
     "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
     "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
     "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
     "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
-    "src/server/kernel/invariants/oracle-invariants-1.ts::ACTIVE_MARKUP_RE",
-    "src/server/kernel/invariants/oracle-invariants-1.ts::classifyImpactDescriptor",
-    "src/server/kernel/invariants/oracle-invariants-9.ts::assessBoundary",
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
-    "src/server/kernel/oracles/family-2.ts::serverBoundGrantTenant",
-    "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
-    "src/server/kernel/oracles/tenancy-count-delta-witness.ts::AGGREGATE_COUNT_ORACLE_ID",
-    "src/server/kernel/oracles/tenancy-count-delta-witness.ts::evaluateAggregateCountWitness",
-    "src/server/kernel/receipts/composite-receipt-1.ts::CAUSAL_EDGE_KINDS",
-    "src/server/kernel/receipts/composite-receipt-1.ts::REPLAY_MODES",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
-    "src/server/kernel/receipts/proof-receipt-6.ts::buildRaceConservationReceipt",
-    "src/server/kernel/support/conversion-guards.ts::isSelfMintedAuthBypassProbe",
-    "src/server/kernel/support/host-window.ts::mayLieInWindow",
     "src/server/kernel/support/planted-row-target.ts::plantedRowSlot",
-    "src/server/kernel/support/structural-diff.ts::MAX_STRUCTURAL_NORMALIZE_BYTES",
-    "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential",
-    "src/server/kernel/support/structural-diff.ts::normalizeStructuralTokens",
-    "src/server/kernel/wire-leaves.ts::extractWireLeaves",
-    "src/server/oracle-spec.ts::evaluateRegisteredOracleClaim",
-    "src/server/oracle-spec.ts::registerOracleClaimEvaluator",
-    "src/server/oracle-spec.ts::sealOracleClaimEvaluators",
-    "src/server/proof-kernel/control-legitimacy.ts::impactStepToControlExchange",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
     "src/server/retest-health.ts::observeRetestArm",
@@ -196,24 +173,6 @@
       "expires": "2027-01-15"
     },
     {
-      "key": "src/server/host-fact-log.ts::deriveRecordAuthMeta",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/causal/wire-value-planes.ts::codecNamedMediaType",
-      "owner": "pgi-w16-handle-flow-r8-framing",
-      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
       "owner": "c60-s1a-evidence-view-core",
       "ticket": "C60-W1-S1B-WIRING",
@@ -244,63 +203,9 @@
       "expires": "2026-12-26"
     },
     {
-      "key": "src/server/kernel/invariants/oracle-invariants-1.ts::ACTIVE_MARKUP_RE",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/invariants/oracle-invariants-1.ts::classifyImpactDescriptor",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/invariants/oracle-invariants-9.ts::assessBoundary",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/oracles/family-2.ts::serverBoundGrantTenant",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/oracles/tenancy-count-delta-witness.ts::AGGREGATE_COUNT_ORACLE_ID",
-      "owner": "dj-prove-s3-delete-dead-heuristics",
-      "ticket": "DJ-PROVE-KERNEL-AGGREGATE-COUNT-DELETE",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/oracles/tenancy-count-delta-witness.ts::evaluateAggregateCountWitness",
-      "owner": "dj-prove-s3-delete-dead-heuristics",
-      "ticket": "DJ-PROVE-KERNEL-AGGREGATE-COUNT-DELETE",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/receipts/composite-receipt-1.ts::CAUSAL_EDGE_KINDS",
-      "owner": "bl-w5-3-dead-storage-writers",
-      "ticket": "BL-W5-3-KERNEL-CAUSAL-EDGE-KINDS-UNEXPORT",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/kernel/receipts/composite-receipt-1.ts::REPLAY_MODES",
-      "owner": "bl-w10k-kernel-dead-exports",
-      "ticket": "BL-W10K-REPLAY-MODES-UNEXPORT",
       "expires": "2027-01-31"
     },
     {
@@ -316,75 +221,9 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/kernel/receipts/proof-receipt-6.ts::buildRaceConservationReceipt",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/conversion-guards.ts::isSelfMintedAuthBypassProbe",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/host-window.ts::mayLieInWindow",
-      "owner": "c60-final-capability-lattice-and-outcome",
-      "ticket": "C60-FCO-B3",
-      "expires": "2027-01-12"
-    },
-    {
       "key": "src/server/kernel/support/planted-row-target.ts::plantedRowSlot",
       "owner": "c106-w0-k2-planes-sight",
       "ticket": "C106-W1-PLANTED-ROW-SLOT-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/structural-diff.ts::MAX_STRUCTURAL_NORMALIZE_BYTES",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/structural-diff.ts::normalizeStructuralTokens",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/wire-leaves.ts::extractWireLeaves",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/oracle-spec.ts::evaluateRegisteredOracleClaim",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/oracle-spec.ts::registerOracleClaimEvaluator",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/oracle-spec.ts::sealOracleClaimEvaluators",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/proof-kernel/control-legitimacy.ts::impactStepToControlExchange",
-      "owner": "bl-w12-k2-delete-evaluate-claims-engine",
-      "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
       "expires": "2027-01-31"
     },
     {

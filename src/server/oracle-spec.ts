@@ -1448,8 +1448,6 @@ export function resolveReceiptRule(
 
 export const isSignedUrlMintLabel = (vulnClass: string): boolean =>
   resolveSh(vulnClass)?.id === 'impact:signed_url_mint'
-export const isConservedBalanceLabel = (vulnClass: string): boolean =>
-  resolveSh(vulnClass)?.id === 'conserved_balance'
 export const isOobLabel = (vulnClass: string): boolean =>
   resolveSh(vulnClass)?.id === 'oob' && vulnClass.trim().toLowerCase() !== 'webhook_forgery'
 
@@ -1516,19 +1514,10 @@ export function buildImpactClassCwes(): Record<string, number[]> {
   return out
 }
 
-/** Derived typed-vulnClass descriptor impact resolver for `oracle-invariants.ts` (strict label-only). */
-export function resolveDescriptorImpactClass(vulnClass: string): OracleImpactClass | null {
-  const norm = vulnClass.trim().toLowerCase()
-  if (!norm) return null
-  const spec = DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(norm, { scope: 'all' })
-  if (!spec) return null
-  const overrides = spec.descriptorImpactLabelOverrides
-  return overrides && Object.hasOwn(overrides, norm) ? overrides[norm]! : spec.descriptorImpactClass
-}
+// Registered claim-evaluator dispatch table (read by `terminal-oracle-registry.ts`; the claim-engine registrar and
+// dispatcher were deleted with `evaluateClaims`, so no evaluator binds here today).
 
-// Registered Claim Evaluator Dispatch (verify-claims.ts -> OracleSpec, fail-closed & sealed)
-
-export type OracleClaimEvaluator<
+type OracleClaimEvaluator<
   TStore = unknown,
   TClaim = unknown,
   TContext = unknown,
@@ -1542,21 +1531,8 @@ interface RegisteredClaimDispatchEntry {
 
 class ClaimEvaluatorRegistryStore {
   readonly #entries = new Map<OracleClaimKind, RegisteredClaimDispatchEntry>()
-  #sealed = false
-  get isSealed(): boolean {
-    return this.#sealed
-  }
-  seal(): void {
-    this.#sealed = true
-  }
-  has(kind: OracleClaimKind): boolean {
-    return this.#entries.has(kind)
-  }
   get(kind: OracleClaimKind): RegisteredClaimDispatchEntry | undefined {
     return this.#entries.get(kind)
-  }
-  bind(kind: OracleClaimKind, entry: RegisteredClaimDispatchEntry): void {
-    this.#entries.set(kind, entry)
   }
   keys(): IterableIterator<OracleClaimKind> {
     return this.#entries.keys()
@@ -1566,88 +1542,8 @@ const claimEvaluatorRegistry: Readonly<ClaimEvaluatorRegistryStore> = Object.fre
   new ClaimEvaluatorRegistryStore(),
 )
 
-/** Bind a claim-kind evaluator in `verify-claims.ts` to its registered `OracleSpec` ID(s) (fail-closed & sealed). */
-export function registerOracleClaimEvaluator<TStore, TClaim, TContext, TResult>(
-  specIds: string | readonly string[],
-  claimKind: OracleClaimKind,
-  evaluator: OracleClaimEvaluator<TStore, TClaim, TContext, TResult>,
-): void {
-  if (claimEvaluatorRegistry.isSealed) {
-    throw new Error(`Oracle claim evaluator registry is sealed; cannot register "${claimKind}".`)
-  }
-  if (claimEvaluatorRegistry.has(claimKind)) {
-    throw new Error(
-      `Oracle claim evaluator for "${claimKind}" is already registered; duplicate overwrite forbidden.`,
-    )
-  }
-  const ids = typeof specIds === 'string' ? [specIds] : [...specIds]
-  if (ids.length === 0)
-    throw new Error(
-      `registerOracleClaimEvaluator("${claimKind}") requires at least one OracleSpec id.`,
-    )
-  for (const specId of ids) {
-    const spec = DEFAULT_ORACLE_SPEC_REGISTRY.get(specId)
-    if (!spec)
-      throw new Error(`Cannot register claim evaluator for unknown OracleSpec "${specId}".`)
-    if (!spec.claimKinds.includes(claimKind)) {
-      throw new Error(`OracleSpec "${specId}" does not declare claimKind "${claimKind}".`)
-    }
-  }
-  claimEvaluatorRegistry.bind(claimKind, {
-    specIds: Object.freeze(ids),
-    evaluator: evaluator as OracleClaimEvaluator,
-  })
-}
-
-export const sealOracleClaimEvaluators = (): void => {
-  claimEvaluatorRegistry.seal()
-}
 export const listRegisteredClaimEvaluatorKinds = (): readonly OracleClaimKind[] => [
   ...claimEvaluatorRegistry.keys(),
 ]
 export const getRegisteredClaimEvaluatorSpecs = (claimKind: OracleClaimKind): readonly string[] =>
   claimEvaluatorRegistry.get(claimKind)?.specIds ?? []
-
-interface ClaimDispatchHint {
-  readonly kind: string
-  readonly impactClass?: unknown
-  readonly vulnClass?: unknown
-  readonly terminalVulnClass?: unknown
-  readonly boundaryClass?: unknown
-}
-
-function resolveSpecForClaimDispatch(
-  claim: ClaimDispatchHint,
-  boundSpecIds: readonly string[],
-): OracleSpec | null {
-  const boundSet = new Set(boundSpecIds)
-  const pick = (spec: OracleSpec | null | undefined): OracleSpec | null =>
-    spec && boundSet.has(spec.id) ? spec : null
-  for (const label of [claim.vulnClass, claim.terminalVulnClass]) {
-    if (typeof label === 'string') {
-      const exact = pick(DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(label, { scope: 'all' }))
-      if (exact) return exact
-    }
-  }
-  if (typeof claim.impactClass === 'string') {
-    const byImpact = pick(DEFAULT_ORACLE_SPEC_REGISTRY.get(`impact:${claim.impactClass}`))
-    if (byImpact) return byImpact
-  }
-  if (claim.boundaryClass === 'access') {
-    const authz = pick(DEFAULT_ORACLE_SPEC_REGISTRY.get('impact:authorization'))
-    if (authz) return authz
-  }
-  return DEFAULT_ORACLE_SPEC_REGISTRY.get(boundSpecIds[0]!) ?? null
-}
-
-export function evaluateRegisteredOracleClaim<
-  TStore,
-  TClaim extends { readonly kind: string },
-  TContext,
-  TResult,
->(store: TStore, claim: TClaim, context: TContext): TResult | null {
-  const entry = claimEvaluatorRegistry.get(claim.kind as OracleClaimKind)
-  if (!entry) return null
-  const spec = resolveSpecForClaimDispatch(claim as ClaimDispatchHint, entry.specIds)
-  return spec ? (entry.evaluator(store, claim, context, spec) as TResult) : null
-}

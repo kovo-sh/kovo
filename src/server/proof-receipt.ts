@@ -64,7 +64,6 @@ export { timingArmIdentityOf } from './kernel/receipts/proof-receipt-5.ts'
 export {
   verifySignedUrlMintPair,
   buildProofReceipt,
-  buildRaceConservationReceipt,
   buildOobReceipt,
 } from './kernel/receipts/proof-receipt-6.ts'
 export type { ScriptProofExchange } from './kernel/receipts/proof-receipt-6.ts'

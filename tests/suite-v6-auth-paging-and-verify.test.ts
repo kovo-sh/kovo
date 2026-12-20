@@ -36,12 +36,10 @@ import { type Grant, RequestBroker } from '../src/server/boundary/transport/brok
 import {
   alignClaimClass,
   assessAuthorizationImpact,
-  assessBoundary,
   assessBusinessLogicImpact,
   assessCsrfImpact,
   assessMarkupImpact,
   assessMassAssignmentImpact,
-  classifyImpactDescriptor,
   evidenceClassLabel,
   parseRoleLabel,
 } from '../src/server/oracle-invariants.ts'
@@ -1037,22 +1035,7 @@ describe('v6-verifier-harden', () => {
   // 9. Shared-validator units + transcript-oracle parity
   // ---------------------------------------------------------------------------
 
-  test('units: impact classification is typed-only and role hierarchy is mechanical', () => {
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-285' }), 'bfla')
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-915' }), 'mass_assignment')
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-352' }), 'csrf')
-    assert.equal(classifyImpactDescriptor({ vulnClass: 'bola' }), 'authorization')
-    assert.equal(classifyImpactDescriptor({}), 'other')
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-79' }), 'markup')
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-841' }), 'business_logic')
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-200', category: 'information-disclosure' }), 'disclosure')
-    // R2-15 typed-first classification: a typed CWE is authoritative and the free-text category no
-    // longer rebrands it. CWE-200 stays disclosure; an authz CWE (or an untyped authz category)
-    // classifies as authorization.
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-200', category: 'broken-access-control' }), 'disclosure')
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-639', category: 'information-disclosure' }), 'authorization')
-    // An untyped prose category never classifies; the structural signal classifier decides instead.
-    assert.equal(classifyImpactDescriptor({ category: 'broken-access-control' }), 'other')
+  test('units: role hierarchy is mechanical', () => {
     assert.deepEqual(parseRoleLabel('admin (globex)'), { role: 'admin', tenant: 'globex' })
   })
 
@@ -1100,23 +1083,6 @@ describe('v6-verifier-harden', () => {
     const assessment = assess(['privilege_escalation'])
     assert.equal(assessment.satisfied, true, assessment.reason)
     assert.deepEqual(assessment.evidence?.protectedFields, ['role'])
-  })
-
-  test('units: the control-denied gate is mechanical', () => {
-    const actor = (handle: string, role: 'viewer' | 'owner') => ({ handle, role, tenant: 'acme', auth: 'cookie' as const, sameSite: null })
-    const steps = [
-      { id: 'ctrl', arm: 'control' as const, method: 'POST', route: '/api/auth/2fa/verify', pathAndQuery: '/api/auth/2fa/verify', status: 401, actor: actor('persona_a', 'owner'), responseHeaders: { 'www-authenticate': 'OTP' }, body: '{"error":"mfa_required"}' },
-      { id: 'probe', arm: 'probe' as const, method: 'POST', route: '/api/auth/2fa/verify', pathAndQuery: '/api/auth/2fa/verify', status: 200, actor: actor('persona_a', 'owner'), json: { ok: true }, body: '{"ok":true}' },
-    ]
-    const passed = assessBoundary({ boundaryClass: 'auth', impactClass: 'other', steps })
-    assert.equal(passed.satisfied, true)
-    assert.equal(passed.arm, 'control_denied')
-
-    const ungated = assessBoundary({ boundaryClass: 'auth', impactClass: 'other', steps: [
-      { id: 'ctrl', arm: 'control', method: 'POST', route: '/api/auth/2fa/verify', status: 200, actor: actor('persona_b', 'viewer'), json: { ok: true } },
-      { id: 'probe', arm: 'probe', method: 'POST', route: '/api/auth/2fa/verify', status: 200, actor: actor('persona_b', 'viewer'), json: { ok: true } },
-    ] })
-    assert.equal(ungated.satisfied, false)
   })
 
   const ownerActor = { handle: 'persona_a', role: 'owner' as const, tenant: 'acme', auth: 'cookie' as const, sameSite: 'Lax' as const }
@@ -1237,34 +1203,6 @@ describe('v6-verifier-harden', () => {
   // ---------------------------------------------------------------------------
   // 11. Reviewer audit: gamed controls, helper trust, and K=6 cross-talk
   // ---------------------------------------------------------------------------
-
-  test('audit: expectControlDenied:false cannot skip crossing an observed denial', () => {
-    const viewerA = { handle: 'viewer_a', role: 'viewer' as const, tenant: 'acme', auth: 'cookie' as const, sameSite: 'Lax' as const }
-    const viewerB = { handle: 'viewer_b', role: 'viewer' as const, tenant: 'acme', auth: 'cookie' as const, sameSite: 'Lax' as const }
-    const unrelated = assessBoundary({
-      impactClass: 'authorization',
-      boundaryClass: 'access',
-      // Model pairs a denied control with a 200 on an unrelated route and asks to skip the gate.
-      expectControlDenied: false,
-      steps: [
-        { id: 'control', arm: 'control', method: 'GET', route: '/api/admin/audit', status: 403, actor: viewerA },
-        { id: 'probe', arm: 'probe', method: 'GET', route: '/api/invoices/i1', status: 200, actor: viewerB, json: { id: 'i1', amount_cents: 4200 } },
-      ],
-    })
-    assert.equal(unrelated.satisfied, false, 'an observed denial must be crossed on the same route family')
-    assert.match(unrelated.reason, /no variant exchange on the same route family|not a bypass/i)
-
-    const crossed = assessBoundary({
-      impactClass: 'authorization',
-      boundaryClass: 'access',
-      steps: [
-        { id: 'control', arm: 'control', method: 'GET', route: '/api/admin/audit', status: 403, actor: viewerA },
-        { id: 'probe', arm: 'probe', method: 'GET', route: '/api/admin/audit', status: 200, actor: viewerB, json: { rows: [{ actor: 'admin' }] } },
-      ],
-    })
-    assert.equal(crossed.satisfied, true, crossed.reason)
-    assert.equal(crossed.arm, 'control_denied')
-  })
 
   test('audit: a concurrent writer cannot fake a business-logic delta (no nonce match)', () => {
     const owner = { handle: 'persona_a', role: 'owner' as const, tenant: 'acme', auth: 'cookie' as const, sameSite: 'Lax' as const }

@@ -129,13 +129,6 @@ const CODEC_OF_MEDIA_TYPE: ReadonlyMap<string, Exclude<BodyCodec, 'other'>> = ne
   ['text/tab-separated-values', 'delimited'],
 ])
 
-/**
- * `m` (a bare media type, case-insensitive) is one a body codec is dispatched on by exact name: never a vendor type
- * or a structured-syntax `+json` / `+xml` suffix match.
- */
-export const codecNamedMediaType = (m: string): boolean =>
-  CODEC_OF_MEDIA_TYPE.has(m.trim().toLowerCase())
-
 function bodyCodecOf(contentType: string): BodyCodec {
   const m = mediaTypeOf(contentType)
   return CODEC_OF_MEDIA_TYPE.get(m) ?? (m.endsWith('+json') ? 'json' : 'other')

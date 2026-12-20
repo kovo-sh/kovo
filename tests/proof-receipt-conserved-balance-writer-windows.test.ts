@@ -7,12 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import {
   buildRaceConservationReceipt,
-  verifyReceipt,
-  type ScriptProofExchange,
-} from '../src/server/proof-receipt.ts'
-import { factLogFromScriptExchanges } from './helpers/agent-script-receipt.ts'
+  factLogFromScriptExchanges,
+} from './helpers/agent-script-receipt.ts'
 
 const ORIGIN = 'http://127.0.0.1:4520'
 const BATCH = 'race_batch_bh72_1'

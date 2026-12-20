@@ -2,7 +2,7 @@
  * Pure R3-05 universal impact oracle: economic / quota conservation under concurrency (Council 23 Move 3).
  *
  * Synchronous, deterministic, zero-I/O, fail-closed. NEVER accepts caller-supplied balances or deltas: every number is
- * read from Plane-1 host-witnessed read responses via `extractWireLeaves` at ONE declared canonical leaf path (exactly
+ * read from Plane-1 host-witnessed read responses via `extractWireLeafSet` at ONE declared canonical leaf path (exactly
  * one numeric leaf per read, else reject). Requires:
  *   - host-asserted `zeroInterveningMutations === true` and host event order (`before < every mutation < after` per
  *     twin, serial mutations strictly sequential, the two twins' windows never interleave). `seq` is completion-ordered,

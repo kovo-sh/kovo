@@ -35,8 +35,6 @@
         "isUnknownDerivedPrincipal",
         "deniedControlTenantCompatible",
         "assessPublicness",
-        "ACTIVE_MARKUP_RE",
-        "classifyImpactDescriptor",
         "matchRegisteredCanary",
         "isProtectedField",
         "isPriceField",
@@ -164,7 +162,7 @@
       "wave": "W5",
       "shimExpiresWave": "W5",
       "kind": "split",
-      "symbols": ["MfaAssessment", "assessMfaBypass", "assessBoundary"],
+      "symbols": ["MfaAssessment", "assessMfaBypass"],
       "liveShimUntil": "c63-w1z"
     }
   ]

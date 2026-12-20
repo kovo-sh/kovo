@@ -9,7 +9,7 @@
  *
  * Structural only: method (every RFC 9110 non-replay-safe method — `POST`/`PUT`/`PATCH`/`DELETE`/extension methods; only
  * `GET`/`HEAD`/`OPTIONS` are exempt), caller tenant, and a whole-value match of a foreign scan-persona identifier
- * (canonical `extractWireLeaves` body leaf — JSON at any depth, form, multipart, XML, … — or query leaf, a quoted token
+ * (canonical `extractWireLeafSet` body leaf — JSON at any depth, form, multipart, XML, … — or query leaf, a quoted token
  * inside a text leaf, or a `PUT`/`PATCH` path segment; an email-shaped value also
  * matches by its local-part, so `<handle>@<any-domain>` names persona `<handle>`). Free-text mentions never
  * match. Enforced for EVERY authenticated persona with a tenant, regardless of its role/privilege label (no role

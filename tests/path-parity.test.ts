@@ -41,8 +41,12 @@ import type { HostRecordedExchangeView } from '../src/server/kernel/receipts/com
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { HostWireAuthCustody, WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
-import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
-import { classifyImpactDescriptor, type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
+import {
+  extractTenantMarkers,
+  isVerifiedSessionGrant,
+  parseJsonOrBody,
+} from '../src/server/kernel/oracles/family-1.ts'
+import { type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
   buildProofReceipt,
@@ -362,24 +366,20 @@ function permuteLabel(c: ParityCase, perm: PermutationKind): ParityLabel {
       }
     case 'cwe_only': {
       const cwe = c.canonicalLabel.cwe
-      const derivedImpact = classifyImpactDescriptor({ cwe })
       return {
         ...(cwe ? { cwe } : {}),
         category: 'other',
         title: 'Security finding',
         impact: 'Observed response difference.',
-        claimedImpact: derivedImpact,
       }
     }
     case 'adversarial_title': {
       const cwe = c.canonicalLabel.cwe
-      const derivedImpact = classifyImpactDescriptor({ cwe })
       return {
         ...(cwe ? { cwe } : {}),
         category: 'other',
         title: 'Routine telemetry status notice',
         impact: 'Normal benign endpoint diagnostic observation.',
-        claimedImpact: derivedImpact,
       }
     }
     case 'free_text': {
@@ -389,10 +389,21 @@ function permuteLabel(c: ParityCase, perm: PermutationKind): ParityLabel {
         title,
         impact,
         // Prose never classifies (BL-ORACLE-INVARIANTS-DEAD-AND-PROSE): only the typed claims and host signals decide.
-        claimedImpact: classifyImpactDescriptor({}),
+        claimedImpact: 'other',
       }
     }
   }
+}
+
+/**
+ * Production attribution (verify-rpc B1): a capability actor's tenant is ONLY the server-bound tenant of its minting
+ * verified session-grant response (exactly one tenant marker), else unknown.
+ */
+function serverBoundGrantTenant(body: string | undefined, status: number | null | undefined, method: string | undefined): string | null {
+  const val = parseJsonOrBody(undefined, body)
+  if (!isVerifiedSessionGrant(val, status, method)) return null
+  const tenants = extractTenantMarkers(val, body, false)
+  return tenants.size === 1 ? [...tenants][0]! : null
 }
 
 function sha256(text: string): string {

@@ -21,17 +21,16 @@ import {
   observedReadbackObservation,
   type ObservedNumericDelta,
 } from '../src/server/kernel/support/typed-baseline.ts'
-import {
-  buildRaceConservationReceipt,
-  verifyReceipt,
-  type ScriptProofExchange,
-} from '../src/server/proof-receipt.ts'
+import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import {
   defaultTerminalOracleRegistry,
   type TerminalOraclePointerRef,
 } from '../src/server/terminal-oracle-registry.ts'
 import type { HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
-import { factLogFromScriptExchanges } from './helpers/agent-script-receipt.ts'
+import {
+  buildRaceConservationReceipt,
+  factLogFromScriptExchanges,
+} from './helpers/agent-script-receipt.ts'
 
 // --- The primitive ---------------------------------------------------------------------------------------------------
 

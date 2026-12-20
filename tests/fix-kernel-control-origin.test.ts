@@ -32,7 +32,7 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { assessAuthorizationImpact, assessBoundary, assessBusinessLogicImpact, type ImpactStep } from '../src/server/oracle-invariants.ts'
+import { assessAuthorizationImpact, assessBusinessLogicImpact, type ImpactStep } from '../src/server/oracle-invariants.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import { assertLegitimateControl, transcriptEntryToControlExchange } from '../src/server/proof-kernel/control-legitimacy.ts'
 import { buildProofReceipt, verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
@@ -457,7 +457,7 @@ test('@kernel R3-05 Neon Bug 1.1: verifyStateTransitionBinding rejects cross-ori
   assert.ok((res.reason ?? '').includes('control_origin_mismatch'), res.reason)
 })
 
-test('@kernel R3-05 Neon Bug 1.2: HostFactLog.toImpactStep propagates origin and assessBoundary/assessBusinessLogicImpact reject cross-origin controls', () => {
+test('@kernel R3-05 Neon Bug 1.2: HostFactLog.toImpactStep propagates origin and assessBusinessLogicImpact rejects cross-origin controls', () => {
   const factLog = new HostFactLog({ signingKey: SIGNING_KEY })
   factLog.recordExchange({
     exchangeId: 'ctl_idp', origin: IDP, method: 'PATCH', pathAndQuery: '/v1/orgs/quanta', status: 404,
@@ -473,9 +473,6 @@ test('@kernel R3-05 Neon Bug 1.2: HostFactLog.toImpactStep propagates origin and
   const prbStep = factLog.toImpactStep('prb_edge', { arm: 'probe' })!
   assert.equal(ctlStep.origin, IDP)
   assert.equal(prbStep.origin, EDGE)
-  const boundary = assessBoundary({ boundaryClass: 'access', impactClass: 'authorization', steps: [ctlStep, prbStep] })
-  assert.equal(boundary.satisfied, false)
-  assert.ok(boundary.reason.includes('control_origin_mismatch'), boundary.reason)
   const bl = assessBusinessLogicImpact({ impactClass: 'business_logic', steps: [ctlStep, prbStep] })
   assert.equal(bl.satisfied, false)
   assert.ok(bl.reason.includes('control_origin_mismatch'), bl.reason)

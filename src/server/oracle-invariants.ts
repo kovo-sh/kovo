@@ -27,8 +27,6 @@ export {
   isUnknownDerivedPrincipal,
   deniedControlTenantCompatible,
   assessPublicness,
-  ACTIVE_MARKUP_RE,
-  classifyImpactDescriptor,
   matchRegisteredCanary,
   isProtectedField,
   isPriceField,
@@ -110,7 +108,7 @@ export type {
   BoundaryAssessment,
   BoundaryInput,
 } from './kernel/invariants/oracle-invariants-8.ts'
-export { assessMfaBypass, assessBoundary } from './kernel/invariants/oracle-invariants-9.ts'
+export { assessMfaBypass } from './kernel/invariants/oracle-invariants-9.ts'
 export type { MfaAssessment } from './kernel/invariants/oracle-invariants-9.ts'
 export { flattenJson } from './proof-kernel/reflection.ts'
 export type {

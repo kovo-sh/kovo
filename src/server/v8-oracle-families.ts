@@ -18,7 +18,6 @@ export type {
   HostAuthzDimension,
 } from './kernel/oracles/family-1.ts'
 export {
-  serverBoundGrantTenant,
   intermediateLifecycleState,
   isJobOrHandleStub,
   hasSubstantivePayload,

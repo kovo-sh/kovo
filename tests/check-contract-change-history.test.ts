@@ -372,6 +372,11 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     'src/server/kernel/causal/handle-flow-types.ts',
     'src/server/kernel/causal/authority-edge.ts',
     'src/server/kernel/causal/authority-edge-links.ts',
+    // DJ-BL6-S3: zero-caller kernel orphans (count-only aggregate witness, structural differential, unused oracle-spec
+    // IR) were deleted outright; their pins keep citing them as evidence of the fail-closed cases they bound.
+    'src/server/kernel/oracles/tenancy-count-delta-witness.ts',
+    'src/server/kernel/support/structural-diff.ts',
+    'src/server/kernel/ir/oracle-spec.ts',
   ])
 
   // Conserved live-shim coverage: a covers.files entry citing a validated live-shim split's `from` (its pure re-export

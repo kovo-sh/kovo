@@ -3,7 +3,7 @@
  *
  * Kernel `seq` is stamped when a response lands, so `open.seq < x.seq < close.seq` misses an exchange that commits
  * inside a window but responds after it (BH83, BH94). Windows and chronology route through the shared host event-order
- * primitive (`src/server/kernel/support/host-window.ts`: `mayLieInWindow` / `precedes`). AST rule: a placed exchange
+ * primitive (`src/server/kernel/support/host-window.ts`: `precedes`). AST rule: a placed exchange
  * (a parameter or `for..of` variable) whose `.seq` is relationally compared within one top-level function against a
  * lower AND an upper bound, or against two distinct bounds, is a seq-only window. Numeric-literal bounds (range
  * validation) are not window arms. `scripts/kernel-seq-window-baseline.json` lists the exact ticketed residuals
@@ -132,9 +132,7 @@ describe('kernel windows compare host event order, never completion-ordered seq 
     )
     assert.deepEqual(flagged('function o(f, r) { return f.seq < r.seq }'), [])
     assert.deepEqual(
-      flagged(
-        'function h(xs, c, r) { return xs.some(x => mayLieInWindow(x, c, r) && precedes(c, x)) }',
-      ),
+      flagged('function h(xs, c, r) { return xs.some(x => precedes(c, x) && precedes(x, r)) }'),
       [],
     )
   })
@@ -148,11 +146,7 @@ describe('kernel windows compare host event order, never completion-ordered seq 
     const listed = new Set(Object.keys(baseline.residuals))
     const added = [...found].filter(k => !listed.has(k)).sort()
     const stale = [...listed].filter(k => !found.has(k)).sort()
-    assert.deepEqual(
-      added,
-      [],
-      `seq-only kernel window(s): route through mayLieInWindow / precedes (${PRIMITIVE})`,
-    )
+    assert.deepEqual(added, [], `seq-only kernel window(s): route through precedes (${PRIMITIVE})`)
     assert.deepEqual(
       stale,
       [],

@@ -22,7 +22,6 @@ import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.t
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   assessBusinessLogicImpact,
-  classifyImpactDescriptor,
 } from '../src/server/oracle-invariants.ts'
 import {
   buildProofReceipt,
@@ -431,14 +430,8 @@ test('TerminalOracleRegistry: dispatches single-hop ProofReceipt rules (incl. 1-
 // 4. Fail-closed receipt gate & oracle-invariants regressions
 // ============================================================================
 
-test('receipt gate: strict default proofReceiptMode, open_redirect / oracleDeclared fixes', () => {
+test('receipt gate: strict default proofReceiptMode, oracleDeclared fixes', () => {
   assert.equal(canonicalProofReceiptMode({} as NodeJS.ProcessEnv), 'strict')
-
-  // oracle-invariants: open_redirect (CWE-601) must never be misclassified as disclosure even with "exposure"/"leak" text
-  assert.equal(
-    classifyImpactDescriptor({ cwe: 'CWE-601', category: 'open-redirect' }),
-    'other',
-  )
 
   // oracle-invariants: labels.oracleDeclared evaluated before attributability rejection
   const workflowRes = assessBusinessLogicImpact({

@@ -28,7 +28,6 @@ import {
   hasTenantRoleAtLeast,
   isJobOrHandleStub,
   resolveTenantRole,
-  serverBoundGrantTenant,
   type CrossSurfacePivotInput,
   type CryptographicScopeReplayInput,
   type DualTenantActor,
@@ -1094,7 +1093,6 @@ describe('Cut C5m: fail-closed batch envelopes, dual-polarity headers, and proto
 
     // Item 5: unwrap1 checks PROTO_KEY_RE on the root object BEFORE unwrapping single-key envelopes
     const protoWrappedGrant = '{"__proto__":{"polluted":true},"session":{"token":"sess_abcd1234","tenantId":"org-a","role":"member"}}'
-    assert.equal(serverBoundGrantTenant(protoWrappedGrant, 200, 'POST'), null)
     assert.equal(isJobOrHandleStub(JSON.parse(protoWrappedGrant), protoWrappedGrant, 200, 'POST', '/api/v1/sessions', undefined, true), true)
 
     const protoMintedTerm = evaluateOwnScopeTerminalGuard({

@@ -2,7 +2,7 @@
  * Universal impact oracle dispatcher (Council 23 Move 3; R3-05 confirmation kernel).
  *
  * One synchronous entry point over the protocol-agnostic impact oracles that read Plane-1 host-witnessed exchanges
- * through the canonical `extractWireLeaves` codec. Unknown oracles, malformed requests, or any thrown error reject.
+ * through the canonical `extractWireLeafSet` codec. Unknown oracles, malformed requests, or any thrown error reject.
  */
 import { evaluateEconomicConservation, type EconomicConservationInput } from './conservation.ts'
 import { evaluateHeaderContract, type HeaderContractInput } from './header-contract.ts'

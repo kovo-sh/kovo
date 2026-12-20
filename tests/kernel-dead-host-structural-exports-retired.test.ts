@@ -2,15 +2,15 @@
  * Retired prod-dead confirmation-kernel exports stay deleted (BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF): the
  * host-origin / persistence-gate helpers of `kernel/receipts/composite-host.ts` and the worker-digest / single-pair
  * wrappers of `kernel/support/structural-diff.ts` had no production caller (only test-facing re-exports). No module
- * under `src/server/kernel/` may export them again, and both files keep exactly their live surface.
+ * under `src/server/kernel/` may export them again; composite-host keeps exactly its live surface, and the zero-caller
+ * structural-diff core itself was deleted by DJ-BL6-S3.
  */
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import test, { describe } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as compositeHost from '../src/server/kernel/receipts/composite-host.ts'
-import * as structuralDiff from '../src/server/kernel/support/structural-diff.ts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const RETIRED_EXPORTS = [
@@ -23,6 +23,8 @@ const RETIRED_EXPORTS = [
   'structuralDiff',
   'structuralDiffNormalized',
   'assessStructuralEquivalence',
+  'assessStructuralDifferential',
+  'normalizeStructuralTokens',
 ] as const
 
 function kernelModules(rel: string): string[] {
@@ -36,13 +38,9 @@ function kernelModules(rel: string): string[] {
 }
 
 describe('retired dead composite-host / structural-diff kernel exports', () => {
-  test('composite-host and structural-diff keep exactly their live runtime exports', () => {
+  test('composite-host keeps exactly its live runtime exports and structural-diff stays deleted', () => {
     assert.deepEqual(Object.keys(compositeHost).sort(), ['normalizeMethodToken'])
-    assert.deepEqual(Object.keys(structuralDiff).sort(), [
-      'MAX_STRUCTURAL_NORMALIZE_BYTES',
-      'assessStructuralDifferential',
-      'normalizeStructuralTokens',
-    ])
+    assert.equal(existsSync(join(root, 'src/server/kernel/support/structural-diff.ts')), false)
   })
 
   test('no module under src/server/kernel/ exports a retired symbol', async () => {
