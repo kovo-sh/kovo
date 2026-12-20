@@ -64,7 +64,6 @@
       "src/server/kernel/support/econ-binding.ts",
       "src/server/kernel/support/evidence-binding.ts",
       "src/server/kernel/support/observed-operation.ts",
-      "src/server/kernel/support/protocol-operation-agree.ts",
       "src/server/kernel/support/resource-identity.ts",
       "src/server/kernel/support/scoped-capability-lattice.ts",
       "src/server/kernel/support/signed-url-exchange.ts",
@@ -119,7 +118,6 @@
       ],
       "src/server/kernel/evidence-view/custody-view.ts": [
         "typeOnly:src/server/kernel/fact-graph/types.ts",
-        "typeOnly:src/server/kernel/support/evidence-binding.ts",
         "value:src/server/kernel/support/typed-outcome.ts"
       ],
       "src/server/kernel/evidence-view/seal.ts": [
@@ -172,9 +170,6 @@
         "value:src/server/composite-terminal.ts",
         "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
       ],
-      "src/server/kernel/support/protocol-operation-agree.ts": [
-        "typeOnly:src/server/composite-receipt.ts"
-      ],
       "src/server/kernel/support/stale-privilege-guard.ts": [
         "typeOnly:src/server/composite-receipt.ts",
         "value:src/server/v8-oracle-families.ts"
@@ -184,8 +179,6 @@
       ],
       "src/server/kernel/wire-leaves.ts": ["value:src/server/kernel/fact-graph/predicates.ts"],
       "src/server/oracle-invariants.ts": ["value:src/server/v8-oracle-families.ts"],
-      "src/server/proof-kernel/boolean-differential.ts": ["typeOnly:src/server/proof-receipt.ts"],
-      "src/server/proof-kernel/control-legitimacy.ts": ["value:src/server/v8-oracle-families.ts"],
       "src/server/v8-oracle-hydrate.ts": [
         "typeOnly:src/server/proof-receipt.ts",
         "value:src/server/v8-oracle-families.ts"

@@ -11,6 +11,14 @@ import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
 import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import {
+  DYNAMIC_SEG_RE,
+  compareChronoAsc,
+  finiteNum,
+  hostBefore,
+  originsCompat,
+  type GuardChronoEntry,
+} from '../support/hydrated-entry-primitives.ts'
 import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
 import {
@@ -28,7 +36,6 @@ import {
 import {
   credHeaderPairs,
   differentialReadings,
-  evaluateOriginParity,
   originsAgree,
   requestHeadersBound,
   responseCacheHit,
@@ -85,10 +92,18 @@ import {
   P_WIRE,
   wireControlError,
   decodeReq,
-  sealEntries,
   sealRecs,
   refIn,
 } from './family-2.ts'
+
+export {
+  DYNAMIC_SEG_RE,
+  compareChronoAsc,
+  finiteNum,
+  hostBefore,
+  originsCompat,
+  type GuardChronoEntry,
+} from '../support/hydrated-entry-primitives.ts'
 
 /** BH46: concrete target (route + object): normalized path segments plus the raw query. */
 export const concreteTarget = (r: OriginBearing, pq = r.pathAndQuery ?? r.route): string =>
@@ -465,8 +480,6 @@ const SENSITIVE_WORDS = words(
     'canary ssn card iban private_key access_token refresh_token auth_token session_token id_token bearer_token',
 )
 export const SLUG_LABEL_RE = /\bslug=([a-z0-9][a-z0-9._-]{0,63})(?![a-z0-9._-])/i
-export const DYNAMIC_SEG_RE =
-  /^(?:\d+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,}|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{8,}|[a-z]+[_-][\w-]*\d[\w-]*|:id|<scrubbed>)$/i
 function isSensitivePayloadKey(key: string): boolean {
   const lk = key.trim().toLowerCase(),
     norm = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
@@ -752,49 +765,3 @@ export function readbackStateFingerprint(json: unknown, body?: string): string |
 export const GUARD_ANON_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
 export const PRIV_MUT_KEY_RE =
   /^(?:roles?|permissions?|privileges?|admin|is_admin|isAdmin|acl|entitlements?|memberships?|tier)$/i
-export type GuardChronoEntry = HEntry & {
-  origin?: string
-  cleanSession?: boolean
-  replayAttempt?: string
-}
-export const finiteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const ORDER_STEP = Object.freeze({
-  arm: '',
-  method: 'GET',
-  pathAndQuery: '/',
-  status: 0,
-  actor: {},
-})
-const sealOrder = (es: Iterable<HEntry>) =>
-  sealEntries([...es].map(e => ({ ...e, step: ORDER_STEP })))
-/**
- * C60-S8b + QA-A1A78DA5D n5 host order (never raw `seq`): two entries order only by host-span causal order
- * (`host-order.ts`: `a` completed strictly before `b` was sent; an overlapping / straddling, malformed or one-sided span
- * never orders) on top of the base custody order: two sequenced entries through `view.order()` under a host clock that
- * never inverts it; a mixed pair (one side unsequenced) or a view the seal rejects never orders; a wholly unsequenced
- * pair keeps the strictly earlier clock. Completion order alone never credits a straddle.
- */
-export const hostBefore = (es: Iterable<HEntry>, v = sealOrder(es)) => {
-  type Arm = ClockArm & { readonly e: GuardChronoEntry }
-  const arm = (e: GuardChronoEntry): Arm => ({ ...clockArmOf(e), e })
-  const custody = (a: Arm, b: Arm): boolean => {
-    const [ra, rb] = [refIn(v, a.e.exchangeId), refIn(v, b.e.exchangeId)]
-    if (!v || !legacyClockBefore(a, b)) return false
-    return ra && rb ? v.order(ra, rb) === 'before' : !ra && !rb && !legacyClockBefore(b, a)
-  }
-  return (a: GuardChronoEntry, b: GuardChronoEntry): boolean =>
-    strictlyBeforeByHostOrder(arm(a), arm(b), custody)
-}
-/** Host clock ascending; a clock tie orders through the view (an unsequenced entry sorts last). */
-export const compareChronoAsc = (a: GuardChronoEntry, b: GuardChronoEntry): number => {
-  const ts = (e: GuardChronoEntry) =>
-    finiteNum(e.timestampMs) ? e.timestampMs : Number.MAX_SAFE_INTEGER
-  const v = ts(a) === ts(b) ? sealOrder([a, b]) : null,
-    [ra, rb] = [refIn(v, a.exchangeId), refIn(v, b.exchangeId)],
-    o = ra && rb ? v!.order(ra, rb) : null
-  return (
-    ts(a) - ts(b) || (o ? (o === 'before' ? -1 : Number(o === 'after')) : Number(!ra) - Number(!rb))
-  )
-}
-export const originsCompat = (a?: string, b?: string): boolean =>
-  evaluateOriginParity({ origin: a }, { origin: b }).ok

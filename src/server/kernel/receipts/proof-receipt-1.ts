@@ -10,8 +10,14 @@ import {
 import {
   buildBooleanPairChallengeBase,
   verifyHostBooleanPairShape,
-  type SqlBooleanBreakout,
 } from '../../proof-kernel/boolean-differential.ts'
+import type {
+  BooleanPairArm,
+  BooleanPairStyle,
+  HostMintedBooleanPairChallengeBase,
+  HostStampedBooleanPairBase,
+  SqlBooleanBreakout,
+} from '../ir/proof-receipt-types.ts'
 import { kernelOriginSchema } from '../support/conversion-guards.ts'
 
 export const receiptIdSchema = z.string().trim().min(1).max(128)
@@ -87,20 +93,9 @@ export interface HostMintedRedirectCanary {
   readonly nonceStamp?: NonceStamp
 }
 
-export type BooleanPairStyle = 'numeric' | 'single_quote' | 'double_quote'
-export type BooleanPairArm = 'baseline' | 'true' | 'false'
+export type { BooleanPairArm, BooleanPairStyle }
 
-export interface HostMintedBooleanPairChallenge {
-  readonly challengeId: string
-  readonly baseValue: string
-  readonly style: BooleanPairStyle
-  readonly sqlBreakout?: SqlBooleanBreakout
-  readonly param?: string | null
-  readonly trueSuffix: string
-  readonly falseSuffix: string
-  readonly trueValue: string
-  readonly falseValue: string
-  readonly mintedAtMs: number
+export interface HostMintedBooleanPairChallenge extends HostMintedBooleanPairChallengeBase {
   readonly nonceStamp?: NonceStamp
 }
 
@@ -110,16 +105,7 @@ export interface HostMintedBooleanPairChallenge {
  * enforces host-minted equal-length, same-character-multiset predicate pairs and rejects
  * worker-chosen boolean triangles on both `boolean` and `status_differential` rules.
  */
-export interface HostStampedBooleanPair {
-  readonly challengeId: string
-  readonly arm: BooleanPairArm
-  readonly mintedValue: string
-  readonly baseValue: string
-  readonly trueValue: string
-  readonly falseValue: string
-  readonly param?: string | null
-  readonly style?: BooleanPairStyle
-  readonly sqlBreakout?: SqlBooleanBreakout
+export interface HostStampedBooleanPair extends HostStampedBooleanPairBase {
   readonly nonceStamp?: NonceStamp
 }
 

@@ -25,6 +25,16 @@ import type { FactExchange } from '../fact-graph/types.ts'
 import { hostInstantOf, strictlyBeforeByHostOrder, type HostOrderArm } from './host-order.ts'
 import { foldRequestHeaders } from './object-address-planes.ts'
 
+/** Fixed low-entropy anon header-presence-only guard differential sentinel (local to preserve kernel -> boundary DAG). */
+export const KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL = 'kovo-invalid-probe'
+const SYNTHETIC_INVALID_PROBE_BEARER_RE = /^[ \t]*Bearer[ \t]+kovo-invalid-probe[ \t]*$/i
+
+/** True ONLY when `headerName` is exact `Authorization` and `headerValue` is exact `Bearer kovo-invalid-probe`. */
+export const isSyntheticProbeSentinelHeader = (headerName: string, headerValue: unknown): boolean =>
+  headerName.trim().toLowerCase() === 'authorization' &&
+  typeof headerValue === 'string' &&
+  SYNTHETIC_INVALID_PROBE_BEARER_RE.test(headerValue)
+
 /** RFC 9110 `token` grammar over lowercase names; anything else is not a header name and never attests. */
 const HEADER_TOKEN_RE = /^[!#$%&'*+.^_`|~0-9a-z-]+$/
 

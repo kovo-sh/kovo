@@ -9,11 +9,10 @@ import {
 import { isLoginBounce } from '../support/login-bounce.ts'
 import { SENSITIVE_DATA_KEY_RE, classifyTerminalEffect } from './effect-typing.ts'
 import { sameRecordOperation } from '../support/observed-operation.ts'
-import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { all, evaluateObligationTree, need } from '../primitives/index.ts'
 import { hostInstantOf } from '../support/host-order.ts'
+import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
-import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import {
   type V8OracleFamily,
@@ -60,7 +59,6 @@ import {
   type HostSignedRecord,
   type StrMap,
   mapReason,
-  type HEntry,
   originErr,
   normKey,
   type WithVerifier,
@@ -469,25 +467,6 @@ export const denyVia = (
   subRule?: string,
 ): FamDec => deny(family, mapReason(reasons, d.reason), subRule, d.evidence)
 export const tsOf = (r: HRec): number => r.timestampMs
-const LEGACY_ENTRIES = {
-  kind: 'hydratable_entries',
-  epoch: Object.freeze({ id: 'v8-family-transcript' }),
-  custody: 'legacy_host_window',
-} as const
-/** One legacy host-window view of `es`, last id wins (`null`: the seal rejects it, e.g. a malformed `seq`). */
-export function entriesView(es: Iterable<HEntry>): EvidenceView | null {
-  const entries = [...new Map([...es].map(e => [e.exchangeId, e])).values()]
-  try {
-    return sealLiveEvidenceView({ ...LEGACY_ENTRIES, entries })
-  } catch (err) {
-    if (err instanceof TypeError) return null
-    throw err
-  }
-}
-export const refIn = (v: EvidenceView | null, id: string): AttestedExchangeRef | null => {
-  const r = v?.ref(id)
-  return r && !('kind' in r) ? r : null
-}
 const recStep = (r: HRec) => ({
   ...r,
   ...{ arm: '', method: r.method ?? 'GET', status: r.status ?? 0, actor: {} },
@@ -502,7 +481,12 @@ export function recsView(rs: readonly (HRec | undefined)[], ranked = false): Evi
   )
 }
 /** C78-W3F: the view constructors keep their exported names for the family-3 / family-5 / family-6 importers. */
-export { entriesView as sealEntries, recsView as sealRecs }
+export { recsView as sealRecs }
+export {
+  entriesView,
+  refIn,
+  entriesView as sealEntries,
+} from '../support/hydrated-entry-primitives.ts'
 
 const AFTER_OPEN = need({ kind: 'before', a: 'open', b: 'x' }, 'window_not_after_open')
 const BEFORE_CLOSE = need({ kind: 'before', a: 'x', b: 'close' }, 'window_not_before_close')
