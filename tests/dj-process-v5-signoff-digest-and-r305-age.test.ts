@@ -33,13 +33,22 @@ const NOW = Date.parse('2026-12-20T12:00:00.000Z')
 // ── Sign-off hygiene digest (pure) ───────────────────────────────────────────────────────────────────────────────
 
 const changed = (path: string, lines: number): ChangedFile => ({ path, status: 'changed', lines })
-const digestOf = (files: ChangedFile[]) =>
+const digestOf = (files: ChangedFile[], texts: Record<string, string> = {}) =>
   signoffAuditDigest({
     base: 'a'.repeat(40),
     head: 'b'.repeat(40),
     files,
+    texts: new Map(
+      files.flatMap(f => (f.status === 'changed' ? [[f.path, texts[f.path] ?? '']] : [])),
+    ),
     ossScan: { kind: 'pass' },
   })
+// Parked-test markers spelled split, so this very file never trips its own digest.
+const TODO_CALL = '.to' + 'do('
+const SKIP_CALL = '.sk' + 'ip('
+const TODO_OPT = '{ to' + 'do:'
+const SKIP_OPT = '{ sk' + 'ip:'
+const CASES = 'scripts/lib/flash-gauntlet/cases/'
 
 test('digest: verdict.ts untouched vs touched (both verdict modules)', () => {
   const clean = digestOf([changed('scripts/lib/app-a.mts', 10)])
@@ -83,6 +92,82 @@ test(`digest: files > ${LARGE_FILE_LINES} lines are flagged; kernel count and ba
   assert.equal(countLines(''), 0)
   assert.equal(countLines('a\nb'), 2)
   assert.equal(countLines('a\nb\n'), 2)
+})
+
+test('digest: parked tests in changed tests/** are flagged with path, line and marker; clean files pass', () => {
+  const parked = [
+    `import { test } from 'node:test'`,
+    `test${TODO_CALL}'app-a later')`,
+    `test('app-b', ${SKIP_OPT} 'flaky' }, () => {})`,
+    `describe${SKIP_CALL}'app-c', () => test('x', ${TODO_OPT} true }, () => {}))`,
+  ].join('\n')
+  const d = digestOf(
+    [
+      changed('tests/app-a.test.ts', 4),
+      changed('tests/app-clean.test.ts', 1),
+      changed('scripts/lib/app-a.mts', 1),
+      { path: 'tests/app-gone.test.ts', status: 'deleted', lines: null },
+    ],
+    {
+      'tests/app-a.test.ts': parked,
+      'tests/app-clean.test.ts': `test('app-a', () => {})\n`,
+      'scripts/lib/app-a.mts': `x${SKIP_CALL})\n`,
+    },
+  )
+  assert.deepEqual(d.parkedTests, [
+    { path: 'tests/app-a.test.ts', line: 2, match: TODO_CALL },
+    { path: 'tests/app-a.test.ts', line: 3, match: SKIP_OPT },
+    { path: 'tests/app-a.test.ts', line: 4, match: SKIP_CALL },
+    { path: 'tests/app-a.test.ts', line: 4, match: TODO_OPT },
+  ])
+  assert.ok(
+    signoffAuditMarkdown(d).includes(
+      `- parked tests (todo/skip) in changed tests/**: tests/app-a.test.ts:2 \`${TODO_CALL}\``,
+    ),
+  )
+  const clean = digestOf([changed('tests/app-clean.test.ts', 1)], {
+    'tests/app-clean.test.ts': `test('app-a', () => {})\n`,
+  })
+  assert.deepEqual(clean.parkedTests, [])
+  assert.match(signoffAuditMarkdown(clean), /parked tests \(todo\/skip\) in changed tests\/\*\*: none/)
+})
+
+test('digest: gauntlet cases importing no kernel/broker/prove/kovo module are flagged (template imports ignored)', () => {
+  const mockOnly = [
+    `import type { GauntletCase } from '../types.mts'`,
+    `import { send } from '../wire-helpers.mts'`,
+    `const route = (): string => \`import { decide } from '../../../../src/server/kernel/app-a.ts'\``,
+  ].join('\n')
+  const d = digestOf(
+    [
+      changed(`${CASES}app-a.mts`, 3),
+      changed(`${CASES}app-b.mts`, 2),
+      changed(`${CASES}app-c.mts`, 1),
+      changed(`${CASES}nested/app-d.mts`, 1),
+      { path: `${CASES}app-e.mts`, status: 'deleted', lines: null },
+    ],
+    {
+      [`${CASES}app-a.mts`]: mockOnly,
+      [`${CASES}app-b.mts`]: `import { send } from '../wire-helpers.mts'\nimport { settle } from '../../../../src/server/kernel/app-b.ts'\n`,
+      [`${CASES}app-c.mts`]: `export { runProbe } from '../prove-host-app-c.mts'\n`,
+      [`${CASES}nested/app-d.mts`]: '',
+    },
+  )
+  assert.deepEqual(d.gauntletCasesWithoutKernelImport, [`${CASES}app-a.mts`])
+  assert.ok(
+    signoffAuditMarkdown(d).includes(
+      `- gauntlet cases with no kernel/broker/prove/kovo import (mock-only): ${CASES}app-a.mts`,
+    ),
+  )
+  const clean = digestOf([changed(`${CASES}app-b.mts`, 1)], {
+    [`${CASES}app-b.mts`]: `import { broker } from '../../broker/app-b.mts'\n`,
+  })
+  assert.deepEqual(clean.gauntletCasesWithoutKernelImport, [])
+  assert.match(signoffAuditMarkdown(clean), /\(mock-only\): none/)
+  assert.throws(
+    () => signoffAuditDigest({ base: 'a', head: 'b', files: [changed('tests/app-a.test.ts', 1)], texts: new Map(), ossScan: { kind: 'pass' } }),
+    /no head text for changed file tests\/app-a\.test\.ts/,
+  )
 })
 
 // ── Stale R3-05 review age (pure) ───────────────────────────────────────────────────────────────────────────────
@@ -198,6 +283,10 @@ test('pending-signoffs digest (real process): temp git repo, verdict touched + >
   put('src/server/verify/policy-corroboration/verdict.ts', 'export const v = 1\n')
   put('src/server/kernel/app-a.ts', 'x\n'.repeat(LARGE_FILE_LINES + 5))
   put('scripts/app-a-baseline.json', '{}\n')
+  put('tests/app-a.test.ts', `import { test } from 'node:test'\ntest${SKIP_CALL}'app-a', () => {})\n`)
+  put('tests/app-b.test.ts', `import { test } from 'node:test'\ntest('app-b', () => {})\n`)
+  put(`${CASES}app-a.mts`, `import { send } from '../wire-helpers.mts'\n`)
+  put(`${CASES}app-b.mts`, `import { settle } from '../../../../src/server/kernel/app-b.ts'\n`)
   git('add', '-A')
   git('commit', '-q', '-m', 'head')
   const r = spawnSync(
@@ -218,6 +307,8 @@ test('pending-signoffs digest (real process): temp git repo, verdict touched + >
     { path: 'src/server/kernel/app-a.ts', lines: LARGE_FILE_LINES + 5 },
   ])
   assert.deepEqual(d.ossScan, { kind: 'pass' })
+  assert.deepEqual(d.parkedTests, [{ path: 'tests/app-a.test.ts', line: 2, match: SKIP_CALL }])
+  assert.deepEqual(d.gauntletCasesWithoutKernelImport, [`${CASES}app-a.mts`])
   // A --head that is not the checkout never borrows the checkout's OSS verdict.
   const off = spawnSync(
     process.execPath,
@@ -229,6 +320,8 @@ test('pending-signoffs digest (real process): temp git repo, verdict touched + >
   assert.equal(off.status, 0, off.stderr)
   assert.match(off.stdout, /OSS-name scan: SKIPPED/)
   assert.match(off.stdout, /verdict\.ts untouched: yes/)
+  assert.match(off.stdout, /parked tests \(todo\/skip\) in changed tests\/\*\*: none/)
+  assert.match(off.stdout, /\(mock-only\): none/)
   const usage = spawnSync(process.execPath, [SIGNOFFS, 'digest', '--repo', repo], {
     encoding: 'utf8',
   })
