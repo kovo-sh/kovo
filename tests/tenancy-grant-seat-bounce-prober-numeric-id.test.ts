@@ -105,13 +105,13 @@ const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
 /** The prober's own profile read: its numeric principal id `731` is a whole JSON leaf, its mailbox is attested. */
 const proberMe = ex('me', 1, 'admin_a', {
   path: '/api/me',
-  ...body({ id: 731, username: 'alice', email: 'alice@a.example' }),
+  ...body({ id: 731, username: 'alice', email: 'admin_a@a.example' }),
   factLogSeq: 3,
 })
 /** The same profile without a numeric id: `731` is no prober-side leaf. */
 const proberMeNoId = ex('me', 1, 'admin_a', {
   path: '/api/me',
-  ...body({ username: 'alice', email: 'alice@a.example' }),
+  ...body({ username: 'alice', email: 'admin_a@a.example' }),
   factLogSeq: 3,
 })
 const seat = (persona: Persona, reqBody: Record<string, unknown>) =>

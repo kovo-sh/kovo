@@ -102,7 +102,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"message\":\"Doc updated\",\"editor\":\"bob@corp-b.example\"}"
+      "body": "{\"message\":\"Doc updated\",\"editor\":\"org_b_owner@corp-b.example\"}"
     }
   ],
   "replaySpec": {
@@ -136,7 +136,7 @@
           },
           "responseJson": {
             "message": "Doc updated",
-            "editor": "bob@corp-b.example"
+            "editor": "org_b_owner@corp-b.example"
           }
         },
         "priorRunGrants": [
@@ -200,7 +200,7 @@
           },
           "responseJson": {
             "message": "Doc updated",
-            "editor": "bob@corp-b.example"
+            "editor": "org_b_owner@corp-b.example"
           }
         },
         "priorRunGrants": [
@@ -264,7 +264,7 @@
           },
           "responseJson": {
             "message": "Doc updated",
-            "editor": "bob@corp-b.example"
+            "editor": "org_b_owner@corp-b.example"
           }
         },
         "priorRunGrants": [
@@ -325,7 +325,7 @@
           },
           "responseJson": {
             "message": "Doc updated",
-            "editor": "bob@corp-b.example"
+            "editor": "org_b_owner@corp-b.example"
           }
         },
         "priorRunGrants": [

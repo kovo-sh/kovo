@@ -25,6 +25,7 @@ const SCAN_DIRS = ['oracles', 'causal'].map(d => join(ROOT, 'src', 'server', 'ke
 const C111_EXTRACTED_SUPPORT = [
   'rbac-wire-premise-kit.ts',
   'tenancy-context-helpers.ts',
+  'tenancy-grant-scalars.ts',
   'tenancy-grant-scope-helpers.ts',
   'tenancy-types.ts',
   'tenancy-visibility-helpers.ts',
