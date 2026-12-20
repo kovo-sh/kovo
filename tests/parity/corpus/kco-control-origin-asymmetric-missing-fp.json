@@ -11,8 +11,7 @@
       "src/server/oracle-invariants.ts",
       "src/server/v8-oracle-families.ts",
       "src/server/composite-receipt.ts",
-      "src/server/composite-autodag.ts",
-      "src/server/kernel/receipts/composite-host.ts"
+      "src/server/composite-autodag.ts"
     ],
     "classes": [
       "broken_access_control",

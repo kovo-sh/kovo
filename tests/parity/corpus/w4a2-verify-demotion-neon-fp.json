@@ -5,7 +5,6 @@
   "description": "Independent R3-05 cross-family review guard (google-gemini/gemini-4-neon) for Stream W4-A2 Tier-A demotion (src/server/exec-verify.ts -> src/server/verify/inline/exec-verify.ts with pure verdicts extracted into src/server/kernel/receipts/{composite-host,script-replay}.ts): 2-hop composite whose declared terminal hop origin embeds the host-signed origin as URL userinfo (http://127.0.0.1:4300@kovo-parity.invalid). A naive prefix check would match the host-signed http://127.0.0.1:4300, whereas verifyCompositeReceipt must fail closed at schema and kernel composite-host.ts inspectCompositeHostOrigin must reject the authority mismatch so the chain never confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/receipts/composite-host.ts",
       "src/server/kernel/receipts/script-replay.ts",
       "src/server/composite-receipt.ts",
       "src/server/composite-terminal.ts"

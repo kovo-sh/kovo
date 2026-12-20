@@ -37,7 +37,6 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
-import type { HostRecordedExchangeView } from '../src/server/kernel/receipts/composite-host.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { HostWireAuthCustody, WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
@@ -81,6 +80,16 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(REPO_ROOT, 'tests', 'parity', 'corpus')
 const SIGNING_KEY = 'path-parity-corpus-signing-key-987654321'
+
+/** Host-recorded exchange view built from the signed fixture transcript (local to this harness). */
+interface HostRecordedExchangeView {
+  exchangeId: string
+  origin: string
+  method: string | null
+  pathAndQuery: string
+  status: number | null
+  sessionRole: string | null
+}
 
 interface ParityPersona {
   handle: string

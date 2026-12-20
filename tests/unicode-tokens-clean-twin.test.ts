@@ -12,7 +12,6 @@ import {
   alignTokenSequences,
   deriveRepeatDrift,
   RESPONSE_DIFF_MAX_TOKENS,
-  tokenSequenceSimilarity,
   unexplainedDrift,
   unicodeTokens,
 } from '../src/server/core/text/unicode-tokens.ts'
@@ -67,7 +66,7 @@ describe('unicode tokenizer', () => {
     assert.deepEqual(unicodeTokens('。、!?  '), [])
   })
 
-  it('bounds alignment by the registered ceiling and reports the order-aware fallback', () => {
+  it('bounds alignment by the registered ceiling', () => {
     const words = (n: number, p: string): string[] =>
       Array.from({ length: n }, (_, i) => `${p}${i}`)
     assert.equal(
@@ -79,14 +78,6 @@ describe('unicode tokenizer', () => {
     )
     const over = alignTokenSequences(words(RESPONSE_DIFF_MAX_TOKENS + 1, 'a'), words(3, 'b'))
     assert.equal(over.kind, 'over_ceiling')
-    const shell = words(RESPONSE_DIFF_MAX_TOKENS * 2, 's')
-    const fallback = tokenSequenceSimilarity(
-      [...words(RESPONSE_DIFF_MAX_TOKENS + 1, 'a'), 'blue', 'red'],
-      [...words(RESPONSE_DIFF_MAX_TOKENS + 1, 'b'), 'red', 'blue'],
-    )
-    assert.equal(fallback.truncated, true)
-    assert.ok(fallback.similarity < 1)
-    assert.deepEqual(tokenSequenceSimilarity(shell, shell), { similarity: 1, truncated: false })
   })
 })
 

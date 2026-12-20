@@ -1,9 +1,8 @@
 /**
  * Unicode response tokens, bounded token-sequence alignment and repeat-read drift slots (core layer; C51 W0).
  *
- * The one tokenizer and diff primitive behind discovery similarity (`response-similarity.ts`), the control-vs-variant
- * summary (`response-diff.ts`) and the R3-05 kernel comparison (`kernel/oracles/query-differential.ts`); the kernel
- * call-graph walk pulls it into `scripts/kernel-manifest.json`.
+ * The one tokenizer and diff primitive behind the R3-05 kernel comparisons (`kernel/oracles/query-differential.ts`,
+ * `kernel/oracles/anti-abuse-parity.ts`); the kernel call-graph walk pulls it into `scripts/kernel-manifest.json`.
  *
  * - Tokens: NFC + default (locale-free) lower-casing. Unspaced scripts (Han / Hiragana / Katakana / Thai / Lao / Khmer
  *   / Myanmar, by `Script_Extensions`) emit overlapping character bigrams (a lone character emits itself); every other
@@ -21,8 +20,7 @@
  * DoS ceiling on the unaligned middle of a token-sequence diff: after the common prefix / suffix is trimmed, each
  * side's remaining tokens must fit under it before the quadratic LCS alignment runs (bounds work on large HTML shells).
  * Registered via the `run-safety-budgets.ts` facade; defined here because kernel files may value-import only kernel
- * members. Never silent: over it, similarity falls back to an order-aware shingle multiset with `truncated: true`, and
- * drift-masked comparisons fail closed (`over_ceiling`).
+ * members. Never silent: over it, alignment reports `over_ceiling` and drift-masked comparisons fail closed.
  */
 export const RESPONSE_DIFF_MAX_TOKENS = 1_500
 
@@ -156,49 +154,6 @@ export function alignTokenSequences(
   return { kind: 'aligned', common: pre + suf + lcs[0]!, hunks }
 }
 
-/** Order-aware multiset fallback: unigrams plus adjacent-pair shingles (linear; swapped order still differs). */
-function shingleCounts(tokens: readonly string[]): Map<string, number> {
-  const counts = new Map<string, number>()
-  const bump = (key: string): void => {
-    counts.set(key, (counts.get(key) ?? 0) + 1)
-  }
-  for (let i = 0; i < tokens.length; i += 1) {
-    bump(`1\u0000${tokens[i]}`)
-    if (i + 1 < tokens.length) bump(`2\u0000${tokens[i]}\u0000${tokens[i + 1]}`)
-  }
-  return counts
-}
-
-export interface TokenSimilarity {
-  /** Dice coefficient in [0, 1]; 1 only for identical sequences. */
-  readonly similarity: number
-  /** The alignment exceeded `RESPONSE_DIFF_MAX_TOKENS`; `similarity` is the shingle-multiset fallback. */
-  readonly truncated: boolean
-}
-
-/** Order-preserving similarity of two token sequences (two empty sequences are identical: 1). */
-export function tokenSequenceSimilarity(
-  left: readonly string[],
-  right: readonly string[],
-): TokenSimilarity {
-  if (left.length === 0 && right.length === 0) return { similarity: 1, truncated: false }
-  const aligned = alignTokenSequences(left, right)
-  if (aligned.kind === 'aligned') {
-    const dice = (2 * aligned.common) / (left.length + right.length)
-    return { similarity: Number(dice.toFixed(4)), truncated: false }
-  }
-  const a = shingleCounts(left)
-  const b = shingleCounts(right)
-  let shared = 0
-  let total = 0
-  for (const [key, count] of a) {
-    shared += Math.min(count, b.get(key) ?? 0)
-    total += count
-  }
-  for (const count of b.values()) total += count
-  return { similarity: Number(((2 * shared) / total).toFixed(4)), truncated: true }
-}
-
 /** A stretch `[start, end)` of one read that differed in a repeat read; `width` = widest side of that drift hunk. */
 export interface DriftSlot {
   readonly start: number
@@ -283,17 +238,4 @@ export function unexplainedDrift(left: DriftRead, right: DriftRead): DriftDelta 
       !touchesSlot(right.slots, h.rightStart, h.rightEnd),
   )
   return { kind: 'compared', unexplained, evidence }
-}
-
-/** Tokens on both sides of `hunks` (left side first), in order. */
-export function hunkTokens(
-  left: readonly string[],
-  right: readonly string[],
-  hunks: readonly TokenHunk[],
-): string[] {
-  const out: string[] = []
-  for (const h of hunks) {
-    out.push(...left.slice(h.leftStart, h.leftEnd), ...right.slice(h.rightStart, h.rightEnd))
-  }
-  return out
 }

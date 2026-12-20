@@ -38,8 +38,6 @@
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
-    "src/server/core/text/unicode-tokens.ts::hunkTokens",
-    "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
     "src/server/discovery/audit/cam-guard-control-flow.ts::passThroughBypasses",
     "src/server/discovery/audit/cam-guard-deny-dominance.ts::hasAnyDenyExit",
     "src/server/discovery/audit/cam-guard-go-capability.ts::goRouteCapabilityHits",
@@ -72,7 +70,6 @@
     "src/server/kernel/evidence-view/seal.ts::sealOfflineSnapshotForTests",
     "src/server/kernel/evidence-view/seal.ts::vetoFromClaim",
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
-    "src/server/kernel/receipts/composite-host.ts::normalizeMethodToken",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
     "src/server/kernel/support/planted-row-target.ts::plantedRowSlot",
@@ -149,18 +146,6 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/core/text/unicode-tokens.ts::hunkTokens",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/core/text/unicode-tokens.ts::tokenSequenceSimilarity",
-      "owner": "fix-p0-pmr-fcf6a4f13f31",
-      "ticket": "C57-W3-SEED-CLI-DISPATCH-CUTOVER",
-      "expires": "2026-12-25"
     },
     {
       "key": "src/server/discovery/audit/cam-guard-control-flow.ts::passThroughBypasses",
@@ -352,12 +337,6 @@
       "key": "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/receipts/composite-host.ts::normalizeMethodToken",
-      "owner": "dj-bl6-s2-nonkernel-orphans",
-      "ticket": "DJ-BL6-S3-KERNEL-ORPHANS",
       "expires": "2027-01-31"
     },
     {

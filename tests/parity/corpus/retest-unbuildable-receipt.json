@@ -6,7 +6,6 @@
   "covers": {
     "files": [
       "src/server/kernel/receipts/composite-script.ts",
-      "src/server/kernel/receipts/composite-host.ts",
       "src/server/kernel/floor/engine-verdicts.ts",
       "src/server/proof-receipt.ts",
       "src/server/retest-health.ts",

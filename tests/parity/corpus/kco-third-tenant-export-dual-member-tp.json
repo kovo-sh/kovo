@@ -10,8 +10,7 @@
       "src/server/composite-receipt.ts",
       "src/server/causal-proof-compiler.ts",
       "src/server/composite-autodag.ts",
-      "src/server/v8-oracle-families.ts",
-      "src/server/kernel/receipts/composite-host.ts"
+      "src/server/v8-oracle-families.ts"
     ],
     "classes": [
       "broken_access_control",

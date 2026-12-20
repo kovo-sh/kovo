@@ -5,7 +5,6 @@
   "description": "W4-A2 Tier-A demotion guard (inline verification shell demoted to src/server/verify/inline/exec-verify.ts; host-origin judgment kept in the R3-05 kernel at src/server/kernel/receipts/composite-host.ts, script-replay verdict core at src/server/kernel/receipts/script-replay.ts): 2-hop composite whose declared terminal hop origin keeps the host-signed host and port but switches the scheme (https vs the host-signed http). Scheme is part of the origin, so a host:port-only comparison would accept it; the kernel inspectCompositeHostOrigin and verifyCompositeReceipt must both fail closed at transcript_integrity and the chain must never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/receipts/composite-host.ts",
       "src/server/kernel/receipts/script-replay.ts",
       "src/server/composite-receipt.ts",
       "src/server/composite-terminal.ts"

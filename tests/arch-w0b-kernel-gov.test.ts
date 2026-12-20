@@ -1,7 +1,8 @@
 /**
  * W0-B kernel governance (R3-05 soundness gap; locked decisions D1=A, D5=B, D6=B):
- *  1. Explicit confirmation-entry roots (`src/server/kernel/receipts/composite-host.ts`) are kernel files whose
- *     edits require the independent kernel review lane; the deleted `verifyScript` runner (D3=A shim
+ *  1. Explicit confirmation-entry roots (`src/server/kernel/support/boolean-pair.ts`) are kernel files whose
+ *     edits require the independent kernel review lane; the zero-caller `kernel/receipts/composite-host.ts`
+ *     (DJ-BL6-S3B) stays deleted and out of the manifest; the deleted `verifyScript` runner (D3=A shim
  *     `src/server/verify-runner.ts` -> `src/server/verify/script/verify-runner.ts`) and its prod-dead
  *     `kernel/receipts/script-replay.ts` verdict core (BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR) stay out.
  *  2. `scripts/kernel-manifest.json` is the single fail-closed membership source for
@@ -47,7 +48,10 @@ import {
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const VERIFY_RUNNER = 'src/server/verify-runner.ts'
 const VERIFY_RUNNER_SHELL = 'src/server/verify/script/verify-runner.ts'
-const ENTRY_ROOT_KERNEL = 'src/server/kernel/receipts/composite-host.ts'
+const ENTRY_ROOT_KERNEL = 'src/server/kernel/support/boolean-pair.ts'
+const ENTRY_ROOT_SYMBOLS = ['mintHostBooleanPair', 'verifyBooleanArmBaseParity']
+// Zero-caller entry root deleted by DJ-BL6-S3B; it must never re-enter the kernel.
+const DELETED_COMPOSITE_HOST = 'src/server/kernel/receipts/composite-host.ts'
 // Prod-dead verdict core deleted by BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR; it must never re-enter the kernel.
 const DELETED_SCRIPT_REPLAY = 'src/server/kernel/receipts/script-replay.ts'
 
@@ -126,15 +130,18 @@ const BASE_B = 'export const unrelated = 7\n'
 // 1. Explicit entry roots are kernel; the deleted verifyScript runner and its verdict core stay out
 // ============================================================================
 
-test('W0-B.1: composite-host.ts is a confirmation-entry root, the deleted verify-runner/script-replay pair stays out, and kernel edits require review', () => {
+test('W0-B.1: boolean-pair.ts is a confirmation-entry root, the deleted composite-host/verify-runner/script-replay files stay out, and kernel edits require review', () => {
   const manifest = loadKernelManifestStrict(REPO_ROOT)
   assert.equal(manifest.origin, 'root')
-  assert.equal(manifest.files.has(ENTRY_ROOT_KERNEL), true, 'scripts/kernel-manifest.json must include kernel/receipts/composite-host.ts')
+  assert.equal(manifest.files.has(ENTRY_ROOT_KERNEL), true, 'scripts/kernel-manifest.json must include kernel/support/boolean-pair.ts')
+  assert.equal(manifest.files.has(DELETED_COMPOSITE_HOST), false, 'the deleted composite-host module must not re-enter the manifest')
+  assert.equal(existsSync(join(REPO_ROOT, DELETED_COMPOSITE_HOST)), false, 'DJ-BL6-S3B: the zero-caller composite-host module is deleted')
   assert.equal(manifest.files.has(DELETED_SCRIPT_REPLAY), false, 'the deleted script-replay verdict core must not re-enter the manifest')
   assert.equal(manifest.files.has(VERIFY_RUNNER), false, 'W4-A3: the verify-runner.ts shim left the kernel')
   assert.equal(manifest.files.has(VERIFY_RUNNER_SHELL), false, 'W4-A3: the demoted verify-runner I/O shell is outside R3-05')
   assert.equal(NON_KERNEL_INFRA_BOUNDARY_FILES.has(ENTRY_ROOT_KERNEL), false)
-  assert.deepEqual(CONFIRMATION_ENTRY_ROOTS.find(r => r.file === ENTRY_ROOT_KERNEL)?.symbols, ['normalizeMethodToken'])
+  assert.deepEqual(CONFIRMATION_ENTRY_ROOTS.find(r => r.file === ENTRY_ROOT_KERNEL)?.symbols, ENTRY_ROOT_SYMBOLS)
+  assert.equal(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === DELETED_COMPOSITE_HOST), false)
   assert.equal(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === DELETED_SCRIPT_REPLAY), false)
   assert.equal(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === VERIFY_RUNNER || r.file === VERIFY_RUNNER_SHELL), false)
   // DEL-LEGACY: the demoted verify-runner I/O shell is deleted; coding-prove is the only live script-verify path.
@@ -149,9 +156,9 @@ test('W0-B.1: composite-host.ts is a confirmation-entry root, the deleted verify
   assert.equal(manifest.files.size, raw.files.length)
   const entry = raw.entries.find(e => e.file === ENTRY_ROOT_KERNEL)
   assert.ok(entry?.reasons.includes('confirmation_entrypoint'))
-  assert.ok(entry?.matchedExports.includes('normalizeMethodToken'))
+  for (const sym of ENTRY_ROOT_SYMBOLS) assert.ok(entry?.matchedExports.includes(sym))
 
-  assert.equal(manifest.files.has('src/server/kernel/receipts/composite-host.test.ts'), false)
+  assert.equal(manifest.files.has('src/server/kernel/support/boolean-pair.test.ts'), false)
   const unreviewed = evaluateKernelReview({
     changedFiles: [ENTRY_ROOT_KERNEL],
     commitMessages: 'fix(verify): tweak fresh-run comparison\n\nAuthor-model: gemini-2.5-pro\n',
@@ -160,6 +167,19 @@ test('W0-B.1: composite-host.ts is a confirmation-entry root, the deleted verify
   assert.equal(unreviewed.ok, false)
   assert.deepEqual(unreviewed.kernelFilesTouched, [ENTRY_ROOT_KERNEL])
   assert.ok(unreviewed.violations[0]?.includes('Reviewed-by'))
+})
+
+test('W0-B.1b (W4-A2): the demoted inline verification shell and its deleted D3=A shim stay outside the kernel', () => {
+  const execVerifyShim = 'src/server/exec-verify.ts'
+  const execVerifyShell = 'src/server/verify/inline/exec-verify.ts'
+  const manifest = loadKernelManifestStrict(REPO_ROOT).files
+  assert.equal(manifest.has(execVerifyShim), false)
+  assert.equal(manifest.has(execVerifyShell), false)
+  assert.deepEqual([...manifest].filter(f => f.startsWith('src/server/verify/')), [], 'no src/server/verify/** shell may join the kernel')
+  assert.equal(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === execVerifyShim || r.file === execVerifyShell), false)
+  assert.equal(existsSync(join(REPO_ROOT, execVerifyShim)), false, `${execVerifyShim}: D3=A shim must be deleted after W4-D`)
+  const shellSrc = readFileSync(join(REPO_ROOT, execVerifyShell), 'utf8')
+  assert.deepEqual(scanSourceForVerdictTripwires(execVerifyShell, shellSrc), [], `${execVerifyShell} must not produce verdicts`)
 })
 
 // ============================================================================
