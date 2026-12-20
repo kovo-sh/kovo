@@ -153,9 +153,12 @@ function checkMergedTreeTimed(
   if (replay) return replay
   // A `src` change is graded by the base's $0 recall graders (pre-enqueue-recall-ratchet.mts; not on the test shard).
   const recall =
-    deps.shard === 'tests' ? conclusive(null) : recallRatchetFailure(wt, prep, { env: childEnv, spawn })
+    deps.shard === 'tests'
+      ? conclusive(null)
+      : recallRatchetFailure(wt, prep, { env: childEnv, spawn })
   if (recall.kind === 'inconclusive') return recall
-  if (recall.value) return conclusive({ ok: false, ...recall.value, ...stats(0, 0, 'recall-ratchet') })
+  if (recall.value)
+    return conclusive({ ok: false, ...recall.value, ...stats(0, 0, 'recall-ratchet') })
   if (typeof deps.shard === 'object' && tscSkip !== 'skipped:shard')
     deps.shard.checksPassed(tscSkip ?? 'ok')
   const { tests, selection } = deps.tests

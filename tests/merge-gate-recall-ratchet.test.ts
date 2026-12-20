@@ -46,7 +46,10 @@ function offlineEnv(): NodeJS.ProcessEnv {
 }
 
 /** A scratch repo whose base commit carries stub graders; the candidate working tree then rewrites them. */
-function stubRepo(name: string, base: { tier2: string; smoke: string }): { wt: string; sha: string } {
+function stubRepo(
+  name: string,
+  base: { tier2: string; smoke: string },
+): { wt: string; sha: string } {
   const wt = join(scratch, name)
   write(wt, 'scripts/eval-tier2-judged-replay.mts', base.tier2)
   write(wt, 'scripts/flash-gauntlet.mts', base.smoke)
@@ -72,7 +75,7 @@ test('the real base-pinned $0 graders pass on this tree, offline and inside the 
   assert.ok(r.value.elapsedMs < RECALL_RATCHET_BUDGET_MS, `${r.value.elapsedMs}ms`)
 })
 
-test("a failing base grader fails closed even when the candidate rewrites it to exit 0", () => {
+test('a failing base grader fails closed even when the candidate rewrites it to exit 0', () => {
   const { wt, sha } = stubRepo('fail', { tier2: FAIL, smoke: PASS })
   write(wt, 'scripts/eval-tier2-judged-replay.mts', PASS) // the branch's own copy is never the grader
   const r = runPreEnqueueRecallRatchet({ repoRoot: wt, base: sha, env: offlineEnv() })
@@ -89,15 +92,27 @@ test('the tree gate: src change fails typed `static`, non-src diff never spawns,
   const fail = recallRatchetFailure(wt, { main: sha, changedFiles: ['src/app.ts'] }, deps)
   assert.ok(fail.kind === 'conclusive' && fail.value, JSON.stringify(fail))
   assert.equal(fail.value.reason, 'static')
-  assert.match(fail.value.firstError, /^PRE_ENQUEUE_RECALL_RATCHET FAIL: node scripts\/flash-gauntlet\.mts@/)
+  assert.match(
+    fail.value.firstError,
+    /^PRE_ENQUEUE_RECALL_RATCHET FAIL: node scripts\/flash-gauntlet\.mts@/,
+  )
   assert.match(lines[0] ?? '', /status=fail tier2_replay=pass gauntlet_smoke=fail/)
 
   const spawn = () => assert.fail('a diff outside src must not spawn a grader')
-  const skip = recallRatchetFailure(wt, { main: sha, changedFiles: ['docs/x.md'] }, { ...deps, spawn })
+  const skip = recallRatchetFailure(
+    wt,
+    { main: sha, changedFiles: ['docs/x.md'] },
+    { ...deps, spawn },
+  )
   assert.deepEqual(skip, { kind: 'conclusive', value: null })
 
   const hung = stubRepo('hung', { tier2: 'setInterval(() => {}, 1000)\n', smoke: PASS })
-  const r = runPreEnqueueRecallRatchet({ repoRoot: hung.wt, base: hung.sha, env: offlineEnv(), budgetMs: 1500 })
+  const r = runPreEnqueueRecallRatchet({
+    repoRoot: hung.wt,
+    base: hung.sha,
+    env: offlineEnv(),
+    budgetMs: 1500,
+  })
   assert.equal(r.kind, 'inconclusive', JSON.stringify(r))
 })
 
@@ -135,9 +150,19 @@ test('no-live-llm-in-merge-gate: fixtures, a live gauntlet in a merge-train scri
   const bad = runInvariants([fence], createRepoContext(tree(fence.fixtures.violating)))
   const msgs = bad.rules.flatMap(r => r.violations)
   assert.equal(msgs.length, 4, msgs.join('\n'))
-  assert.ok(msgs.some(m => m.startsWith('scripts/run-fast-tests.sh:3: runs scripts/flash-gauntlet.mts --mode live')))
+  assert.ok(
+    msgs.some(m =>
+      m.startsWith('scripts/run-fast-tests.sh:3: runs scripts/flash-gauntlet.mts --mode live'),
+    ),
+  )
   const good = runInvariants([fence], createRepoContext(tree(fence.fixtures.clean)))
-  assert.deepEqual(good.rules.flatMap(r => r.violations), [])
+  assert.deepEqual(
+    good.rules.flatMap(r => r.violations),
+    [],
+  )
   const real = runInvariants([fence], createRepoContext(REPO))
-  assert.deepEqual(real.rules.flatMap(r => r.violations), [])
+  assert.deepEqual(
+    real.rules.flatMap(r => r.violations),
+    [],
+  )
 })
