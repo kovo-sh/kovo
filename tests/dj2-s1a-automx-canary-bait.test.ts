@@ -210,26 +210,49 @@ const exchange = (actorPersona: string, actorTenant: string) => ({
 })
 
 describe('canary reader rank', () => {
-  it('clean-twin trap: an outranking admin reading a subordinate seed or mint raises no foreign_canary', () => {
+  it('clean-twin trap: a same-tenant outranking admin reading a subordinate seed or mint raises no foreign_canary', () => {
     const roster = [
       persona('member_a', 't-a', 'member', [SEED]),
       persona('admin_a', 't-a', 'admin'),
-      persona('platform_admin', 't-root', 'admin'),
     ]
-    const seeds = ownedPlantedCanariesOf(roster)
-    for (const [actor, tenant] of [
-      ['admin_a', 't-a'],
-      ['platform_admin', 't-root'],
-    ] as const) {
-      const ex = exchange(actor, tenant)
-      assert.deepEqual(foreignCanaryHitsOf(ex, ex.responseBody, seeds), [], actor)
-    }
+    const ex = exchange('admin_a', 't-a')
+    assert.deepEqual(foreignCanaryHitsOf(ex, ex.responseBody, ownedPlantedCanariesOf(roster)), [])
     const mints = ownedPersonaCanariesOf(
       [{ handle: '$mint_1', plaintext: SEED, ownerPersona: 'member_a' }],
       roster,
     )
-    const adminRead = exchange('platform_admin', 't-root')
-    assert.deepEqual(foreignCanaryHitsOf(adminRead, adminRead.responseBody, mints), [])
+    assert.deepEqual(foreignCanaryHitsOf(ex, ex.responseBody, mints), [])
+  })
+
+  it('pmr-563476390e04: an admin of another tenant reading a lower-ranked seed or mint stays a foreign_canary', () => {
+    const roster = [
+      persona('member_a', 't-a', 'member', [SEED]),
+      persona('admin_b', 't-b', 'admin'),
+      persona('platform_admin', 't-root', 'admin'),
+    ]
+    const seeds = ownedPlantedCanariesOf(roster)
+    const mints = ownedPersonaCanariesOf(
+      [{ handle: '$mint_1', plaintext: SEED, ownerPersona: 'member_a' }],
+      roster,
+    )
+    for (const [actor, tenant] of [
+      ['admin_b', 't-b'],
+      ['platform_admin', 't-root'],
+    ] as const) {
+      const ex = exchange(actor, tenant)
+      const seedHits = foreignCanaryHitsOf(ex, ex.responseBody, seeds)
+      assert.deepEqual(
+        seedHits.map(h => [h.relation, h.source, h.persona]),
+        [['foreign_canary', 'grant_seed', 'member_a']],
+        actor,
+      )
+      assert.equal(grantSeedHitCountOf([{ foreignCanaryHits: seedHits }]), 1, actor)
+      assert.deepEqual(
+        foreignCanaryHitsOf(ex, ex.responseBody, mints).map(h => [h.relation, h.source, h.persona]),
+        [['foreign_canary', 'round_mint', 'member_a']],
+        actor,
+      )
+    }
   })
 
   it('a non-outranking cross-tenant reader still raises foreign_canary (the advisory keeps its recall)', () => {
