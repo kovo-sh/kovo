@@ -246,7 +246,11 @@ const PINNED_OBSERVATION_KEYS: Readonly<Record<string, readonly string[]>> = {
 }
 
 function isPinnedObservation(o: unknown): boolean {
-  if (!isPlainObject(o) || typeof o.kind !== 'string' || !Object.hasOwn(PINNED_OBSERVATION_KEYS, o.kind))
+  if (
+    !isPlainObject(o) ||
+    typeof o.kind !== 'string' ||
+    !Object.hasOwn(PINNED_OBSERVATION_KEYS, o.kind)
+  )
     return false
   const keys = PINNED_OBSERVATION_KEYS[o.kind]
   return hasExactKeys(o, ['kind', ...keys]) && keys.every(k => typeof o[k] === 'string')
@@ -265,7 +269,11 @@ function isPinnedPrincipal(p: unknown): boolean {
     isNullableString(p.credentialFingerprint) &&
     Array.isArray(p.wireHeaders) &&
     p.wireHeaders.every(
-      h => isPlainObject(h) && hasExactKeys(h, ['name', 'value']) && typeof h.name === 'string' && typeof h.value === 'string',
+      h =>
+        isPlainObject(h) &&
+        hasExactKeys(h, ['name', 'value']) &&
+        typeof h.name === 'string' &&
+        typeof h.value === 'string',
     )
   )
 }
