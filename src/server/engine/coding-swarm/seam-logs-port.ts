@@ -64,7 +64,8 @@ export function sessionTargetLogs(session: TargetLogsSession): ProveLogsPort {
       : isAttachableOrigin(origin)
         ? createTargetLogReader({
             secrets,
-            facts: (exec, signal) => resolveLiveLabLogContext(exec, { kind: 'attach', origin }, signal),
+            facts: (exec, signal) =>
+              resolveLiveLabLogContext(exec, { kind: 'attach', origin }, signal),
             engine: labTargetLogEngine(runtimeConfigEnv()),
           })
         : null
