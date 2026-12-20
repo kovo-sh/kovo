@@ -528,8 +528,7 @@ export function actorPriorWrite(
       calibrationWireSound(arm, calibrated, probe, input.bracket.targetPk, owner, roundIds))
   // S8d: a cited control is never exempt; only a clean refusal (gated below) is, cited or not.
   const anonIds = [input.bracket.targetPk, ...peerIds(discharges)]
-  const anonReach = (arm: CustodyArm): boolean =>
-    arm.fact.isAnonymous && wireMentions(arm, anonIds)
+  const anonReach = (arm: CustodyArm): boolean => arm.fact.isAnonymous && wireMentions(arm, anonIds)
   // S8c: inside `[s0, peerOwn]` any unrefused actor exchange vetoes, a safe-method one too (a mutating `GET` accept).
   const own = (arm: CustodyArm): boolean => ridesAs(arm, actor)
   return input.run.some(
