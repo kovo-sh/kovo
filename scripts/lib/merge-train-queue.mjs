@@ -92,6 +92,7 @@ import * as reslice from './merge-train-reslice.mts'
 import { enqueueRefusalOf, settleEnqueueRefusal } from './merge-train-enqueue-refusal.mts'
 import { DEFAULT_LANDING, ticketLanding } from './merge-batch-ticket-landing.mts'
 import { remergeFacts } from './merge-train-remerge-facts.mts'
+import { runEnqueueKernelLane } from './merge-train-enqueue-kernel-lane.mts'
 import {
   migrateLegacyDerivedLeases,
   ticketLeaseSource,
@@ -1274,6 +1275,7 @@ function cliArgs(argv) {
     else if (a === '--skip-preflight-review') o.skipPreflightReview = true
     else if (a === '--push') o.push = true
     else if (a === '--skip-check') o.skipCheck = true
+    else if (a === '--kernel-post-review') o.kernelPostReview = true
     else if (a === '--clear') o.clear = true
     else if (a.startsWith('--')) o[a.slice(2)] = argv[++i]
     else o._.push(a)
@@ -1347,10 +1349,21 @@ export async function cli(argv) {
       return (process.stderr.write(`merge-train: ${standing.line}\n`), 1)
     const rearm = rearmRefusal(current, sha, mainHead(repo), MAIN_MOVED_REARM) // enqueueBranch would no-op: say so
     if (rearm.kind === 'refused') return (process.stderr.write(`merge-train: ${rearm.line}\n`), 1)
+    // --kernel-post-review: the dispatcher's R3-05 async lane (stamp + fast-forward) before the pre-enqueue check.
+    const kernelLane = o.kernelPostReview
+      ? runEnqueueKernelLane(
+          { repo, branch: o.branch, sha, stream: o.stream || o.branch, env: process.env },
+          { say: log },
+        )
+      : { kind: 'enqueue', sha }
+    if (kernelLane.kind === 'refused')
+      return (
+        process.stderr.write(`merge-train: ${kernelLane.line}\n`), kernelLane.retryable ? 75 : 1
+      )
     const check = {
       repoRoot: repo,
       branch: o.branch,
-      sha,
+      sha: kernelLane.sha,
       skip: o.skipCheck === true,
       stream: o.stream || o.branch,
       ticket: current,
@@ -1417,7 +1430,7 @@ export async function cli(argv) {
   process.stderr.write(
     'usage: merge-train-queue.mjs enqueue --branch <b> [--sha s] [--skip-preflight-review]' +
       ' [--priority critical|high|normal|low|p0..p3] [--critical-reason merge-infra|main-red|p0] [--drum <id>]' +
-      ' [--reslice-of <stream>] [--skip-check]' +
+      ' [--reslice-of <stream>] [--skip-check] [--kernel-post-review]' +
       ' | status | red-lock-fields --run <id> [--gh bin]' +
       ' | hold --branch <b> --until-landed <b2> [--reason r] | release --branch <b> | drop --branch <b> --reason r' +
       ' | batch-band --min <n> --max <n> | batch-band --clear' +
