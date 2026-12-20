@@ -6,7 +6,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { classifyKernelRejectCode, isClassifiedRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import {
+  classifyKernelRejectCode,
+  isClassifiedRejectCode,
+} from '../src/server/verify/leads/reject-lattice.ts'
 import { mergeRetryDispositions } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {
   type CoachedRetryDisposition,
@@ -38,7 +41,10 @@ test('admission: every declared disposition names a classified code its lattice 
   for (const [code, d] of Object.entries(mergeRetryDispositions())) {
     assert.ok(isClassifiedRejectCode(code), `${code}: disposition on an unclassified code`)
     const admits: readonly string[] = RETRY_DISPOSITION_CLASSES[d]
-    assert.ok(admits.includes(classifyKernelRejectCode(code)), `${code}: ${d} on an incompatible class`)
+    assert.ok(
+      admits.includes(classifyKernelRejectCode(code)),
+      `${code}: ${d} on an incompatible class`,
+    )
   }
 })
 
