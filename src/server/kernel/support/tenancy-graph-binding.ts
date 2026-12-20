@@ -19,7 +19,8 @@
  * into `resolveObjectBindingGraph`, shared with the secondary-FK oracle), consumed in REFUTATION polarity only: a graph
  * code whose `GRAPH_CODE_ROLE` is `refutes` rejects the claim; every other graph verdict leaves the binding untouched, so
  * the graph never buys recall. Baseline ids (no wire mint) and credential-free probes (no prober principal) carry no
- * node the selector or the graph can refute.
+ * node the selector or the graph can refute. OB R6: a sealed ledger creation bracket of the mint (`ledgerBracketOrigin`)
+ * is replayed as a second `list_bracket_created` origin in the same refutation polarity.
  *
  * GEN10-W2 own-ID alias: a read probe addressing an own-ID alias of the bound id binds it only through
  * `bindOwnIdAlias` over the SAME sealed view the selector reads (`ownIdAlias`); the oracle supplies only its probe-side
@@ -39,6 +40,7 @@ import { hostTenantHandle, objectBindingKey, victimPrivateObjectHandle } from '.
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import type { AddressRequest } from './object-address-planes.ts'
 import type { ShareFlagPredicate } from './object-binding-audience.ts'
+import { ledgerBracketOrigin } from './object-binding-bracket.ts'
 import { bindOwnIdAlias, resolveObjectBindingGraph } from './object-binding-graph.ts'
 import { selectBoundObjectLeg } from './object-binding-legs.ts'
 import type { ObjectBindingLegsCase, PriorRunExchange } from './object-binding-legs.ts'
@@ -731,7 +733,7 @@ function graphRefutation(
 ): VictimNodeRefutation | null {
   if (replay === null) return null
   const { legs, effect, pool, rowOfFact } = inputs
-  return graphNodeRefutation({
+  const claim: GraphNodeClaim = {
     view: legs.view,
     ledger: legs.ledger,
     probe: legs.probe,
@@ -744,7 +746,10 @@ function graphRefutation(
     // Refutation polarity only: a share flag can never turn a graph rejection into a refutation (the share veto's code
     // is a `ladder` role).
     isShareFlag: lazyShareFlags(() => attestedShareFlags(pool, rowOfFact)),
-  })
+  }
+  // OB R6 Primitive 2: a sealed creation bracket of the mint is the node's second origin, replayed in the same polarity.
+  const bracket = ledgerBracketOrigin(legs, replay.mint, replay.node)
+  return graphNodeRefutation(claim) ?? (bracket && refutationAt(claim, bracket))
 }
 
 /** One owner-minted node an oracle replays through the graph for refutation (every member required). */
@@ -778,18 +783,15 @@ function wireCreatedOrigin(c: GraphNodeClaim): OriginProvenance {
  * oracle's FK node): the graph's rejection of the node when its code `refutes` (`GRAPH_CODE_ROLE`), else `null`. The
  * graph never credits a claim.
  */
-export function graphNodeRefutation(c: GraphNodeClaim): VictimNodeRefutation | null {
-  const verdict = resolveObjectBindingGraph({
-    view: c.view,
-    ledger: c.ledger,
-    probe: c.probe.ref,
-    owner: c.owner,
-    origin: wireCreatedOrigin(c),
-    canary: c.canary,
-    anchors: c.anchors,
-    effect: c.effect,
-    isShareFlag: c.isShareFlag,
-  })
+export const graphNodeRefutation = (c: GraphNodeClaim): VictimNodeRefutation | null =>
+  refutationAt(c, wireCreatedOrigin(c))
+
+/** The graph's refuting rejection of `c`'s node replayed from `origin`, else `null` (never a credit). */
+function refutationAt(c: GraphNodeClaim, origin: OriginProvenance): VictimNodeRefutation | null {
+  const { view, ledger, owner, canary, anchors, effect, isShareFlag } = c
+  const probe = c.probe.ref
+  const v = { view, ledger, probe, owner, origin, canary, anchors, effect, isShareFlag }
+  const verdict = resolveObjectBindingGraph(v)
   return verdict.kind === 'rejected' && GRAPH_CODE_ROLE[verdict.code] === 'refutes'
     ? { kind: 'refuted', code: verdict.code, detail: `object-binding graph: ${verdict.detail}` }
     : null

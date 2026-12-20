@@ -7,7 +7,8 @@
  *   - `owner_create`: a credentialed, non-replay-safe 2xx / 3xx send by an authenticated host persona (principal =
  *     host persona + tenant custody, never a role tag);
  *   - `owner_readback`: the same principal's replay-safe 2xx read, strictly after a recorded create in host order;
- *   - `bracket_span`: two owner reads `L0 < create < L1` of one origin + raw target on one recorded credential;
+ *   - `bracket_span`: two owner reads `L0 < create < L1` of one origin + raw target on one recorded credential
+ *     (live producer: `bracketSpanClaims`);
  *   - `id_lineage`: a fresh value first shown by a recorded create's response and later carried by a request plane
  *     (no exchange not strictly after the create carries it on any plane);
  *   - `containment_edge`: a child create whose request target carries its container's lineage-recorded id;
@@ -28,11 +29,13 @@ import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { foldIdentityText } from '../../kernel/support/entity-handle.ts'
 import type { PrincipalCustodyKey } from '../../kernel/support/first-sight.ts'
+import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import { plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { pathSegmentsOf } from './prove-request-targets.ts'
+import { credentialStamp } from './prove-round-credential-custody.ts'
 
 export type {
   BindingLedgerEntry,
@@ -58,6 +61,7 @@ import type {
   SealedBindingLedger,
   SealedBindingPrincipal,
   SealedHostBindingLedger,
+  WireHeaderLine,
 } from '../../kernel/support/binding-ledger-types.ts'
 
 type ExchangeSlot =
@@ -524,6 +528,21 @@ function citedIds(o: BindingObservation): readonly string[] {
   }
 }
 
+/**
+ * OB R6: the broker-attested credential carriers of one exchange (`wireHeaders`), never the script-authored
+ * `rawRequestHeaders`: each header name the broker attested it added to the wire (`wireRequest.hostAddedHeaders`) that
+ * the kernel's credential predicate accepts, valued with the host credential stamp of the exchange's attested
+ * fingerprint (`credentialStamp`: a digest, never a secret). An unattested or credential-free exchange carries none.
+ */
+function brokerCredentialLines(e: RecordedProveExchange): WireHeaderLine[] {
+  const added = e.wireRequest?.hostAddedHeaders ?? []
+  const fp = e.credentialFingerprint?.trim() ?? ''
+  if (fp === '') return []
+  const isCredential = exchangeAuthHeaderPredicate({ attestedAuthHeaders: added })
+  const value = credentialStamp('wire', fp)
+  return added.filter(isCredential).map(name => ({ name, value }))
+}
+
 function principalsOf(l: BindingLedger): SealedBindingPrincipal[] {
   const ids = new Set(l.entries.flatMap(x => citedIds(x.observation)))
   return [...ids].flatMap(id => {
@@ -535,7 +554,7 @@ function principalsOf(l: BindingLedger): SealedBindingPrincipal[] {
         span: slot.span,
         principal: principalOf(l, e),
         roleTier: e.actorRole,
-        wireHeaders: Object.entries(e.rawRequestHeaders).map(([name, value]) => ({ name, value })),
+        wireHeaders: brokerCredentialLines(e),
         credentialFingerprint: e.credentialFingerprint,
       },
     ]
@@ -549,8 +568,9 @@ const comparePrincipals = (a: SealedBindingPrincipal, b: SealedBindingPrincipal)
 
 /**
  * Seal the host binding ledger (OB-W1C): live, every claim is re-checked against host custody in order (refusals kept),
- * and each cited exchange's role tier, raw wire headers and credential fingerprint are sealed beside the stream; on
- * replay the recorded ledger is re-sealed into the same canonical order, so live and replay carry the identical value.
+ * and each cited exchange's role tier, broker-attested credential carriers (`brokerCredentialLines`) and credential
+ * fingerprint are sealed beside the stream; on replay the recorded ledger is re-sealed into the same canonical order,
+ * so live and replay carry the identical value.
  */
 export function sealHostBindingLedger(seal: HostBindingLedgerSeal): SealedHostBindingLedger {
   switch (seal.kind) {
@@ -675,6 +695,48 @@ export function containmentChainClaims(
         })
       }
     }
+  }
+  return claims
+}
+
+/**
+ * OB R6 live bracket producer: the `bracket_span` claims of owner create `create` for canary `canary`. Per recorded read
+ * plane (origin + raw target + credential fingerprint) of the create's own sender, the TIGHTEST bracket is claimed: the
+ * last replay-safe 2xx read recorded before the create (`L0`, its response not carrying the canary) and the first one
+ * recorded after it (`L1`, its response carrying the canary). Candidates only: the ledger re-checks principal, host
+ * order and the plane, the kernel admits the bracket only on one broker-attested credential (`wireHeaders`), and its
+ * creation bracket re-proves every wire leg (`bindCreationBracket`).
+ */
+export function bracketSpanClaims(
+  exchanges: readonly RecordedProveExchange[],
+  create: RecordedProveExchange,
+  canary: string,
+): BindingObservationClaim[] {
+  const at = exchanges.indexOf(create)
+  if (at < 0 || canary.trim() === '' || create.credentialFingerprint === null) return []
+  const planeOf = (e: RecordedProveExchange) =>
+    JSON.stringify([e.origin, e.pathAndQuery, e.credentialFingerprint])
+  const reads = exchanges.flatMap((e, i) =>
+    e.actorPersona === create.actorPersona &&
+    e.credentialFingerprint !== null &&
+    isReplaySafeReadMethod(e.method) &&
+    e.status >= 200 &&
+    e.status < 300
+      ? [{ e, i, plane: planeOf(e), shows: carriesCanaryBytes(e.responseBody, canary) }]
+      : [],
+  )
+  const claims: BindingObservationClaim[] = []
+  for (const plane of new Set(reads.map(r => r.plane))) {
+    const on = reads.filter(r => r.plane === plane)
+    const before = on.filter(r => r.i < at).at(-1)
+    const after = on.find(r => r.i > at)
+    if (before === undefined || after === undefined || before.shows || !after.shows) continue
+    claims.push({
+      kind: 'bracket_span',
+      listBefore: before.e.exchangeId,
+      create: create.exchangeId,
+      listAfter: after.e.exchangeId,
+    })
   }
   return claims
 }

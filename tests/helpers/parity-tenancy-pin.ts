@@ -71,8 +71,9 @@ export interface TenancyPin {
   /** pmr-ffcab819c9df: the host's `own_fk_differential` attach witness (exchange ids + own canaries). */
   ownFkWitness?: OwnFkWitnessPin
   /**
-   * OB R6-1: the sealed host binding ledger (`TenancyCanaryInput.bindingLedger`), passed verbatim. Only
-   * `containment_edge` observations (the one kind `derived_copy` reads) with empty refusals / principals validate.
+   * OB R6: the round's recorded sealed host binding ledger (`TenancyCanaryInput.bindingLedger`, re-sealed on replay).
+   * Only `containment_edge` (R6-1 `derived_copy`) and `owner_create` / `bracket_span` (R6-2 creation bracket)
+   * observations with exact keys, host order spans, exact-shape principals and empty refusals validate.
    */
   bindingLedger?: SealedHostBindingLedger
 }
@@ -229,29 +230,59 @@ const hasExactKeys = (v: Record<string, unknown>, keys: readonly string[]): bool
   Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k))
 const isOrderStamp = (n: unknown): boolean => typeof n === 'number' && Number.isSafeInteger(n)
 
-/** A sealed ledger of `containment_edge` entries only (exact keys, host order spans, no refusals / principals). */
-function isContainmentLedger(v: unknown): boolean {
+const isOrderSpan = (a: unknown): boolean =>
+  isPlainObject(a) &&
+  hasExactKeys(a, ['exchangeId', 'sentOrder', 'doneOrder']) &&
+  typeof a.exchangeId === 'string' &&
+  isOrderStamp(a.sentOrder) &&
+  isOrderStamp(a.doneOrder) &&
+  Number(a.sentOrder) < Number(a.doneOrder)
+
+/** The exact string-valued keys of each pinnable observation kind (`BindingObservation`). */
+const PINNED_OBSERVATION_KEYS: Readonly<Record<string, readonly string[]>> = {
+  containment_edge: ['owner', 'container', 'containerId', 'child'],
+  owner_create: ['owner', 'create'],
+  bracket_span: ['owner', 'listBefore', 'create', 'listAfter'],
+}
+
+function isPinnedObservation(o: unknown): boolean {
+  if (!isPlainObject(o) || typeof o.kind !== 'string' || !Object.hasOwn(PINNED_OBSERVATION_KEYS, o.kind))
+    return false
+  const keys = PINNED_OBSERVATION_KEYS[o.kind]
+  return hasExactKeys(o, ['kind', ...keys]) && keys.every(k => typeof o[k] === 'string')
+}
+
+const isNullableString = (v: unknown): boolean => v === null || typeof v === 'string'
+
+/** One sealed principal: host order span, custody key, role tier, `{ name, value }` wire lines, fingerprint. */
+function isPinnedPrincipal(p: unknown): boolean {
+  return (
+    isPlainObject(p) &&
+    hasExactKeys(p, ['span', 'principal', 'roleTier', 'wireHeaders', 'credentialFingerprint']) &&
+    isOrderSpan(p.span) &&
+    isNullableString(p.principal) &&
+    isNullableString(p.roleTier) &&
+    isNullableString(p.credentialFingerprint) &&
+    Array.isArray(p.wireHeaders) &&
+    p.wireHeaders.every(
+      h => isPlainObject(h) && hasExactKeys(h, ['name', 'value']) && typeof h.name === 'string' && typeof h.value === 'string',
+    )
+  )
+}
+
+/** A sealed ledger of pinnable entries (exact keys, host order spans, exact-shape principals, no refusals). */
+function isPinnedLedger(v: unknown): boolean {
   if (!isPlainObject(v) || !hasExactKeys(v, ['entries', 'refusals', 'principals'])) return false
   if (!Array.isArray(v.entries) || !Array.isArray(v.refusals) || !Array.isArray(v.principals))
     return false
-  if (v.refusals.length > 0 || v.principals.length > 0) return false
-  return v.entries.every(e => {
-    if (!isPlainObject(e) || !hasExactKeys(e, ['observation', 'anchor'])) return false
-    const o = e.observation,
-      a = e.anchor
-    return (
-      isPlainObject(o) &&
-      hasExactKeys(o, ['kind', 'owner', 'container', 'containerId', 'child']) &&
-      o.kind === 'containment_edge' &&
-      ['owner', 'container', 'containerId', 'child'].every(k => typeof o[k] === 'string') &&
-      isPlainObject(a) &&
-      hasExactKeys(a, ['exchangeId', 'sentOrder', 'doneOrder']) &&
-      typeof a.exchangeId === 'string' &&
-      isOrderStamp(a.sentOrder) &&
-      isOrderStamp(a.doneOrder) &&
-      Number(a.sentOrder) < Number(a.doneOrder)
-    )
-  })
+  if (v.refusals.length > 0 || !v.principals.every(isPinnedPrincipal)) return false
+  return v.entries.every(
+    e =>
+      isPlainObject(e) &&
+      hasExactKeys(e, ['observation', 'anchor']) &&
+      isPinnedObservation(e.observation) &&
+      isOrderSpan(e.anchor),
+  )
 }
 
 function fieldMatches(kind: FieldKind, v: unknown): boolean {
@@ -327,7 +358,7 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
     case 'canaryFormat':
       return CANARY_FORMATS.some(f => f === v)
     case 'bindingLedger':
-      return isContainmentLedger(v)
+      return isPinnedLedger(v)
     default: {
       const never: never = kind
       throw new Error(`unhandled tenancy pin field kind ${String(never)}`)

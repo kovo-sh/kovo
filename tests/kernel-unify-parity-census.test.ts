@@ -180,6 +180,8 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-gen10-p1-anon-soft200-delete-state-refused-tp/before/prb',
     'r305-gen10-p1-anon-soft200-delete-state-refused-tp/owner_readback/prb',
     'r305-gen10-p1-anon-soft200-write-state-refused-tp/before/prb',
+    'r305-ob-r6-bracket-span-tp/read1/prb',
+    'r305-ob-r6-bracket-span-tp/read2/prb',
     'r305-p0fv-bare-get-v1-sibling-empty-listing-tp/entitled/prb',
     'r305-qa-03aad72e4-cred-same-custody-reader-tombstone-tp/ctl_b_before/prb',
     'r305-tenancy-access-connection-mode-not-grant-tp/entitled/prb',
