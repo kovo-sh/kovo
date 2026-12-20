@@ -338,6 +338,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     untestedStrataOps: 0,
     unprobedRoutes: 0,
     notFoundOnlyRoutes: 0,
+    noWriteSiblingOps: 0,
     topThrash: null,
     routeCoverageFile: null,
   })

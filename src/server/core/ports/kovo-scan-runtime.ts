@@ -240,6 +240,8 @@ export interface KovoScanRuntime {
   readonly transcript: RuntimeTranscriptPort
   readonly telemetry: {
     recordCounter(name: string, delta?: number): void
+    /** Append one structured run event (`kovo.sqlite` `events` row) the host persists durably. */
+    recordEvent(kind: string, message: string, detail: Readonly<Record<string, unknown>>): void
     spendUsd(): number
     elapsedSec(): number
   }

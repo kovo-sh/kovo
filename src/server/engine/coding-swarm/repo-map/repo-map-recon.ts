@@ -10,16 +10,20 @@
  *   - A sandbox fault (the workspace shell itself is unavailable) ends the recon at once: `failed: workspace_error`.
  *   - Settlement: on every reply without a tool call the host reads `/kovo-scratch/repo-map.json` and validates it
  *     (`validateRepoMapArtifact` against `/kovo-shared/repo-files.txt` + host line counts); a missing / malformed file
- *     is answered with the raw reason (after the wrap-up notice, or when the model answered the previous notice
- *     without running a tool, the recon ends instead). A valid file written before the wall still publishes.
+ *     is answered with the raw reason. After the wrap-up notice, or when the model answered the previous notice
+ *     without running a tool, the host grants ONE final write turn (`repo_map.final_write_retry.<kind>`) so the
+ *     discovered map is never silently discarded; a reply after it without a valid file ends the recon (fail
+ *     closed, no loop). A valid file written before the wall still publishes.
  *   - Publication: the jailed artifact (redacted) is written atomically to `/kovo-shared/repo-map.json` (read-only in
  *     every workspace); route gaps are computed on the host once the floor settled (`computeRepoMapCoverageGaps` over
  *     `openapi-routes.jsonl` and the observed surface). The promise never rejects: every fault is a `failed` outcome.
+ *   - Telemetry: every launched recon appends ONE structured run event (`REPO_MAP_OUTCOME_EVENT`: outcome, reason,
+ *     routes, distinct admitted repo files its shell read, turns, wall ms) beside the `repo_map.outcome.*` counters.
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
-import type { KovoEngineConfig } from '../../../core/ports/kovo-scan-runtime.ts'
+import type { KovoEngineConfig, KovoScanRuntime } from '../../../core/ports/kovo-scan-runtime.ts'
 import {
   mkdirShared,
   SHARED_FILE_MODE,
@@ -34,6 +38,8 @@ import { type RunSharedPlane, type SwarmWorkspace, WorkerScratch } from '../run-
 import { SessionShell } from '../session-shell.ts'
 import { OPENAPI_ROUTES_DOC } from '../seam-surface.ts'
 import { observedSurfaceLines } from '../shared-plane-surface.ts'
+import { createSourceModulesTelemetry } from '../coordinator-coverage-facts.ts'
+import { assertNever } from '../seam-contracts.ts'
 import { emptyShellHealthTally, WorkerShellHealth } from '../shell-health.ts'
 import { runToolConversation } from '../tool-conversation.ts'
 import { CODING_SWARM_TOOLS } from '../tool-surface.ts'
@@ -56,6 +62,9 @@ import { computeRepoMapCoverageGaps, validateRepoMapArtifact } from './repo-map-
 /** The recon's workspace / conversation id suffix (`<runId>:repo-map`). */
 const REPO_MAP_WORKER_ID = 'repo-map'
 
+/** The run event kind of a launched recon's settled outcome (one `events` row per launched recon). */
+export const REPO_MAP_OUTCOME_EVENT = 'coding_swarm.repo_map.outcome'
+
 export interface RepoMapReconInput {
   readonly srt: MinimalSwarmRuntime
   readonly cfg: Pick<KovoEngineConfig, 'target' | 'deadlineMs' | 'focusReport'>
@@ -66,6 +75,8 @@ export interface RepoMapReconInput {
   /** Settles once the `$0` floor finished (route gaps read the observed surface after it). */
   readonly floorSettled: Promise<void>
   readonly counter: (name: string, delta?: number) => void
+  /** The run's durable event sink (`KovoScanRuntime.telemetry.recordEvent`). */
+  readonly event: KovoScanRuntime['telemetry']['recordEvent']
   readonly now: () => number
 }
 
@@ -140,6 +151,12 @@ async function checkRepoMapFile(hostFile: string, repo: RepoIndex): Promise<File
 const retryNotice = (c: Exclude<FileCheck, { kind: 'valid' }>): string =>
   `[host notice] ${c.detail}: write the ${REPO_MAP_SCHEMA} document there, then reply without a tool call.`
 
+/** The ONE final write turn's notice (raw reason + the fact that the next reply without a valid file ends it). */
+const finalWriteNotice = (c: Exclude<FileCheck, { kind: 'valid' }>): string =>
+  `[host notice] ${c.detail}. Final write turn: write the ${REPO_MAP_SCHEMA} document there now with what you ` +
+  'already found (one python3 or heredoc command), then reply without a tool call. The recon ends at your next ' +
+  'reply without a valid file, discarding the map.'
+
 /** What a launched recon runs on (every member narrowed: the skip arms never reach it). */
 interface ReconBinding {
   readonly llm: SwarmLlmPort
@@ -206,13 +223,37 @@ async function converse(
   ws: SwarmWorkspace,
   wall: { readonly startedMs: number; readonly wallMs: number; readonly wrapUpWindowMs: number },
   signal: AbortSignal,
-  spend: { usd: number },
+  tally: ReconTally,
 ): Promise<Settled> {
   const repo = repoIndexOf(ws.shared, b.repoRoot)
   if (repo === null)
     return failed('workspace_error', `${REPO_FILES_DOC} is absent on the run-shared plane`)
+  // The recon's own distinct admitted-file reads (the shared shell read-path observer). Its bump is a no-op: the run's
+  // `source_modules.*` counters already observe this workspace's reads through the seam's sandbox wrapper.
+  const reads = createSourceModulesTelemetry([...repo.files], () => undefined)
+  // Defined: the observer passes the given port through (wrapped whenever the admitted file list is non-empty).
+  const sandbox = reads.observeSandbox({ sandbox: ws.sandbox }).sandbox!
+  try {
+    return await converseObserved(i, b, ws, wall, signal, tally, repo, sandbox)
+  } finally {
+    tally.filesRead = reads.progress().inspected
+    reads.dispose()
+  }
+}
+
+async function converseObserved(
+  i: RepoMapReconInput,
+  b: ReconBinding,
+  ws: SwarmWorkspace,
+  wall: { readonly startedMs: number; readonly wallMs: number; readonly wrapUpWindowMs: number },
+  signal: AbortSignal,
+  tally: ReconTally,
+  repo: RepoIndex,
+  sandbox: SwarmWorkspace['sandbox'],
+): Promise<Settled> {
   const hostFile = join(ws.scratchDir, REPO_MAP_DOC)
   let noticed = false
+  let finalWriteGranted = false
   // The turn the last settle notice went out on: a text-only reply on the very next turn ran no tool, so the scratch
   // file cannot have changed and the same notice would only repeat (a model that declines it hot-loops otherwise).
   let retriedAtTurn: number | null = null
@@ -237,7 +278,7 @@ async function converse(
     llm: {
       complete: async req => {
         const res = await b.llm.complete(req)
-        spend.usd += res.usage.costUsd
+        tally.usd += res.usage.costUsd
         return res
       },
     },
@@ -246,16 +287,23 @@ async function converse(
     system: renderRepoMapSystemPrompt(),
     opening: renderRepoMapOpening(i.cfg.target, wall.wallMs),
     tools: CODING_SWARM_TOOLS,
-    sandbox: ws.sandbox,
+    sandbox,
     shell,
     counter,
     settle: async t => {
       const check = await checkRepoMapFile(hostFile, repo)
       if (check.kind === 'valid') return { kind: 'done', value: check }
-      if (noticed || retriedAtTurn === t.turn - 1) return null
-      i.counter(`repo_map.settle_retry.${check.kind}`)
+      if (!noticed && retriedAtTurn !== t.turn - 1) {
+        i.counter(`repo_map.settle_retry.${check.kind}`)
+        retriedAtTurn = t.turn
+        return { kind: 'retry', toolResult: retryNotice(check) }
+      }
+      // Past the wrap-up notice (or a notice answered without a tool): ONE final write turn, then fail closed.
+      if (finalWriteGranted) return null
+      finalWriteGranted = true
+      i.counter(`repo_map.final_write_retry.${check.kind}`)
       retriedAtTurn = t.turn
-      return { kind: 'retry', toolResult: retryNotice(check) }
+      return { kind: 'retry', toolResult: finalWriteNotice(check) }
     },
     wrapUpNotice: nowMs => {
       const notice = repoMapWrapUpNotice({
@@ -269,6 +317,7 @@ async function converse(
     signal,
   })
   i.counter('repo_map.turns', conv.turns)
+  tally.turns = conv.turns
   if (conv.kind === 'settled') return { ...conv.value, turns: conv.turns }
   if (conv.reason === 'provider_error') return failed('provider_error', conv.detail)
   if (conv.reason === 'sandbox_error') return failed('workspace_error', conv.detail)
@@ -285,23 +334,35 @@ async function converse(
   return failed(last.kind, last.detail)
 }
 
-async function recon(i: RepoMapReconInput, b: ReconBinding): Promise<RepoMapOutcome> {
+/** What a launched recon measured, outcome aside (written by `converse`, read once it settled). */
+interface ReconTally {
+  usd: number
+  filesRead: number
+  turns: number
+  wallMs: number
+}
+
+async function recon(
+  i: RepoMapReconInput,
+  b: ReconBinding,
+  tally: ReconTally,
+): Promise<RepoMapOutcome> {
   const startedMs = i.now()
   const remaining =
     i.cfg.deadlineMs === undefined ? Number.POSITIVE_INFINITY : i.cfg.deadlineMs - startedMs
   const { wallMs, wrapUpWindowMs } = resolveRepoMapWallMs(remaining)
   const signal = AbortSignal.any([i.signal, AbortSignal.timeout(wallMs)])
-  const spend = { usd: 0 }
   let ws: SwarmWorkspace
   try {
     ws = await b.openWorkspace(REPO_MAP_WORKER_ID, signal)
   } catch (err) {
+    tally.wallMs = i.now() - startedMs
     if (i.signal.aborted) return { kind: 'skipped', reason: 'stopped' }
     return { kind: 'failed', reason: 'workspace_error', detail: (err as Error).message }
   }
   let settled: Settled
   try {
-    settled = await converse(i, b, ws, { startedMs, wallMs, wrapUpWindowMs }, signal, spend)
+    settled = await converse(i, b, ws, { startedMs, wallMs, wrapUpWindowMs }, signal, tally)
     if (settled.kind === 'valid') {
       mkdirShared(ws.shared.hostDir)
       const body = `${JSON.stringify(redactJsonValue(settled.artifact), null, 2)}\n`
@@ -309,9 +370,10 @@ async function recon(i: RepoMapReconInput, b: ReconBinding): Promise<RepoMapOutc
     }
   } finally {
     await ws.release()
+    tally.wallMs = i.now() - startedMs // a thrown recon still reports its wall on the outcome event
   }
-  i.counter('repo_map.spend_micro_usd', Math.round(spend.usd * 1e6))
-  i.counter('repo_map.wall_ms', i.now() - startedMs)
+  i.counter('repo_map.spend_micro_usd', Math.round(tally.usd * 1e6))
+  i.counter('repo_map.wall_ms', tally.wallMs)
   if (settled.kind !== 'valid') return settled
   await i.floorSettled
   const gaps = computeRepoMapCoverageGaps(
@@ -325,6 +387,40 @@ async function recon(i: RepoMapReconInput, b: ReconBinding): Promise<RepoMapOutc
     gaps,
     turns: settled.turns,
     refsDropped: settled.refsDropped,
+  }
+}
+
+/** The ONE structured run event of a launched recon (raw facts; `reason` / `detail` only on a non-published outcome). */
+function recordOutcomeEvent(
+  o: RepoMapOutcome,
+  tally: ReconTally,
+  event: RepoMapReconInput['event'],
+): void {
+  const facts = { filesRead: tally.filesRead, turns: tally.turns, wallMs: tally.wallMs }
+  switch (o.kind) {
+    case 'published':
+      return event(
+        REPO_MAP_OUTCOME_EVENT,
+        `Turn-0 repo map published (${o.artifact.routes.length} routes).`,
+        {
+          outcome: o.kind,
+          routes: o.artifact.routes.length,
+          highValue: o.artifact.highValue.length,
+          refsDropped: o.refsDropped,
+          ...facts,
+        },
+      )
+    case 'failed':
+    case 'skipped':
+      return event(REPO_MAP_OUTCOME_EVENT, `Turn-0 repo map ${o.kind} (${o.reason}).`, {
+        outcome: o.kind,
+        reason: o.reason,
+        detail: o.kind === 'failed' ? o.detail : null,
+        routes: 0,
+        ...facts,
+      })
+    default:
+      return assertNever(o, 'RepoMapOutcome')
   }
 }
 
@@ -342,14 +438,18 @@ export async function launchRepoMapRecon(i: RepoMapReconInput): Promise<RepoMapO
   // `--no-llm` records nothing: the floor-only run stays identical with or without this stage.
   if (binding.kind === 'skip' && binding.reason === 'no_llm')
     return { kind: 'skipped', reason: 'no_llm' }
-  const outcome: RepoMapOutcome =
-    binding.kind === 'skip'
-      ? { kind: 'skipped', reason: binding.reason }
-      : await recon(i, binding.b).catch((err: unknown): RepoMapOutcome => ({
-          kind: 'failed',
-          reason: 'workspace_error',
-          detail: err instanceof Error ? err.message : String(err),
-        }))
+  if (binding.kind === 'skip') {
+    const skipped: RepoMapOutcome = { kind: 'skipped', reason: binding.reason }
+    countOutcome(skipped, i.counter)
+    return skipped
+  }
+  const tally: ReconTally = { usd: 0, filesRead: 0, turns: 0, wallMs: 0 }
+  const outcome = await recon(i, binding.b, tally).catch((err: unknown): RepoMapOutcome => ({
+    kind: 'failed',
+    reason: 'workspace_error',
+    detail: err instanceof Error ? err.message : String(err),
+  }))
   countOutcome(outcome, i.counter)
+  recordOutcomeEvent(outcome, tally, i.event)
   return outcome
 }

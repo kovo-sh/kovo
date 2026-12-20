@@ -56,6 +56,7 @@ export type ProveSandboxMisuseCode =
   | 'sandbox_api_misuse'
   | 'adopt_unusable_response'
   | 'unknown_persona'
+  | 'persona_reserved_for_prove'
   | 'browser_origin_denied'
   | 'browser_persona_denied'
   | 'match_regex_failed'
@@ -89,6 +90,7 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   sandbox_api_misuse: 'script_error',
   adopt_unusable_response: 'script_error',
   unknown_persona: 'script_error',
+  persona_reserved_for_prove: 'script_error',
   browser_origin_denied: 'script_error',
   browser_persona_denied: 'script_error',
   match_regex_failed: 'script_error',

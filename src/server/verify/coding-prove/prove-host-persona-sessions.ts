@@ -16,6 +16,7 @@ import type {
 } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { disposableUserVisible } from './prove-disposable-pool.ts'
+import { bootPersonasOf } from './support/boot-persona-custody.ts'
 import {
   attributeHostPersonaHop,
   HOST_PERSONA_FACT_ATTRIBUTED_COUNTER,
@@ -185,6 +186,25 @@ export function roundPersonasOf(
       !isForeignRoundPersona(core.hostPersonaSessions, round, p.id) &&
       disposableUserVisible(core.disposablePool, round, p.id),
   )
+}
+
+/**
+ * The personas one round's own script may send as or list (`kovo.http` / `kovo.ws` / `kovo.browser` / `kovo.personas`):
+ * a proof round's whole registry view; an explore round's view scoped to the recon lane the boot crawls as
+ * (`bootPersonasOf` over the configured roster: `recon_only` / `shared_any` accounts, reserved ones re-admitted only to
+ * the two-account floor) plus the pool user it drew itself. An explore hop is a run-wide fact every later tenancy proof
+ * reads as `priorRunGrants`, so a prove actor's own exploratory read would veto its own prove window; host-side sweeps
+ * settling in proof rounds keep {@link roundPersonasOf}.
+ */
+export function sendablePersonasOf(
+  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions' | 'disposablePool'>,
+  round: RoundState,
+): readonly CodingProvePersonaInfo[] {
+  const visible = roundPersonasOf(core, round)
+  if (!round.explore) return visible
+  const recon = new Set(bootPersonasOf([...core.personaMap.values()]).map(p => p.id))
+  // A visible pool user is one this round holds (`disposableUserVisible`): the one round that draws it sends as it.
+  return visible.filter(p => recon.has(p.id) || p.lifecycle === 'round_owned_disposable')
 }
 
 /**

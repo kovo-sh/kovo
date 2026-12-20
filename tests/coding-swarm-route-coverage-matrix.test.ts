@@ -252,7 +252,7 @@ describe('Root route-coverage spill and footer', () => {
     const before = root.hostFacts()
     assert.match(
       before,
-      / unproved_2xx_ops=1 untested_strata_ops=2$/,
+      / unproved_2xx_ops=1 untested_strata_ops=1 no_write_sibling=2$/,
       'no path cited before a spill',
     )
     const hostDir = tmp()
@@ -281,7 +281,10 @@ describe('Root route-coverage spill and footer', () => {
     root.bindSharedPlane({ hostDir: tmp(), mountedAt: '/kovo-shared' })
     root.spillRouteCoverage()
     const footer = root.hostFacts()
-    assert.doesNotMatch(footer, /unproved_2xx_ops|untested_strata_ops|route_coverage/)
+    assert.doesNotMatch(
+      footer,
+      /unproved_2xx_ops|untested_strata_ops|no_write_sibling|route_coverage/,
+    )
   })
 
   it('finish_scan spills route-coverage.json and is never held by its facts', async () => {
@@ -300,5 +303,35 @@ describe('Root route-coverage spill and footer', () => {
     assert.deepEqual(JSON.parse(readFileSync(join(hostDir, ROUTE_COVERAGE_FILE), 'utf8')), FACTS)
     const finish = JSON.parse(readFileSync(join(hostDir, 'finish-facts.json'), 'utf8'))
     assert.equal(finish.footer.routeCoverageFile, '/kovo-shared/route-coverage.json')
+  })
+
+  it('GET-only collections render their own raw no_write_sibling count and never hold finish_scan', async () => {
+    const { root } = rootOf({
+      ...FACTS,
+      unprovedLive2xxOps: [],
+      routeStrataGaps: FACTS.routeStrataGaps.filter(g => g.kind === 'no_write_sibling'),
+    })
+    assert.match(root.hostFacts(), / dirs_touched=1\/3 no_write_sibling=2$/)
+    assert.doesNotMatch(root.hostFacts(), /untested_strata_ops/)
+    const hostDir = tmp()
+    root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })
+    root.spillRouteCoverage()
+    assert.match(
+      root.hostFacts(),
+      / no_write_sibling=2 route_coverage=\/kovo-shared\/route-coverage\.json$/,
+    )
+    const out = await root.dispatch({
+      id: 'c-finish-nws',
+      type: 'function',
+      function: {
+        name: 'finish_scan',
+        arguments: JSON.stringify({ disposition: 'inconclusive', summary: 'covered' }),
+      },
+    })
+    assert.equal(out.kind, 'finished')
+    const finish = JSON.parse(readFileSync(join(hostDir, 'finish-facts.json'), 'utf8'))
+    assert.equal(finish.status, 'accepted')
+    assert.equal(finish.footer.noWriteSiblingOps, 2)
+    assert.equal(finish.footer.untestedStrataOps, 0)
   })
 })

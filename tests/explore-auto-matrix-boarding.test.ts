@@ -126,7 +126,12 @@ function workerRuntime(explores: KernelExploreInput[], llm: SwarmLlmPort): Minim
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     repo: null,
     transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
+    telemetry: {
+      recordEvent: () => undefined,
+      recordCounter: () => {},
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
     surface: { read: () => null },
   }
 }
@@ -179,7 +184,12 @@ describe('kovo-run explore: confirmed auto-matrix receipts board like a --prove 
     // Two settled proofs (confirmed + rejected); the deferred / pending rows were never proved.
     assert.equal(activity.proveCalls, 2)
     const summary = facts.summarize(
-      { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
+      {
+        recordEvent: () => undefined,
+        recordCounter: () => {},
+        spendUsd: () => 0,
+        elapsedSec: () => 1,
+      },
       {
         distinct2xxOps: 0,
         stopReason: 'completed',

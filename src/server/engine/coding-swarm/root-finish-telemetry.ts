@@ -24,7 +24,7 @@ import type { RunSharedPlane } from './run-artifacts.ts'
 import type { SourceModulesProgress } from './root-orchestration.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
-import type { RouteLedgerCoverage } from './swarm-route-ledger.ts'
+import type { RouteLedgerCoverage, RouteStrataGap } from './swarm-route-ledger.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
@@ -160,12 +160,14 @@ export interface RootFooterFacts {
   readonly unprobedRouteFamilies: number
   /** `RouteCoverageFacts.unprovedLive2xxOps` rows (`unproved_2xx_ops`). */
   readonly unproved2xxOps: number
-  /** Distinct operations with a `RouteCoverageFacts.routeStrataGaps` row (`untested_strata_ops`). */
+  /** Distinct operations with a `missing_strata` `RouteCoverageFacts.routeStrataGaps` row (`untested_strata_ops`). */
   readonly untestedStrataOps: number
   /** `RouteCoverageFacts.unprobedRoutes` rows (`unprobed_routes`). */
   readonly unprobedRoutes: number
   /** `RouteCoverageFacts.notFoundOnlyRoutes` rows (`notfound_only_routes`). */
   readonly notFoundOnlyRoutes: number
+  /** Distinct operations with a `no_write_sibling` `RouteCoverageFacts.routeStrataGaps` row (`no_write_sibling`). */
+  readonly noWriteSiblingOps: number
   /** The first `RouteCoverageFacts.thrashRoutes` row as `N(op)` (`prove_thrash_max`; `null`: none). */
   readonly topThrash: string | null
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
@@ -182,8 +184,12 @@ function renderRunway(f: RootFooterFacts): string {
 
 /** Any `route-coverage.json` list the footer counts is non-empty (its `route_coverage` pointer is worth reading). */
 const routeCoverageOpen = (f: RootFooterFacts): boolean =>
-  f.unproved2xxOps + f.untestedStrataOps + f.unprobedRoutes + f.notFoundOnlyRoutes > 0 ||
-  f.topThrash !== null
+  f.unproved2xxOps +
+    f.untestedStrataOps +
+    f.unprobedRoutes +
+    f.notFoundOnlyRoutes +
+    f.noWriteSiblingOps >
+    0 || f.topThrash !== null
 
 /** One rendered footer segment: its key and its exact text (`key=value`, `key(...)` or the runway). */
 interface RootFooterSegment {
@@ -202,7 +208,7 @@ const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
 /**
  * The footer's segments in render order. Elided segments (`transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads_unclaimed`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`, `unprobed_routes`,
- * `notfound_only_routes`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
+ * `notfound_only_routes`, `no_write_sibling`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
  * them, or before the first spill); `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
  */
 function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
@@ -246,6 +252,7 @@ function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...counted('untested_strata_ops', f.untestedStrataOps),
     ...counted('unprobed_routes', f.unprobedRoutes),
     ...counted('notfound_only_routes', f.notFoundOnlyRoutes),
+    ...counted('no_write_sibling', f.noWriteSiblingOps),
     ...(f.topThrash === null
       ? []
       : [{ key: 'prove_thrash_max' as const, text: `prove_thrash_max=${f.topThrash}` }]),
@@ -359,9 +366,17 @@ export interface RouteCoverageFacts extends RouteLedgerCoverage {
   readonly thrashRoutes: readonly ThrashRoute[]
 }
 
-/** Distinct operations carrying a strata gap (the footer's `untested_strata_ops`). */
+/** Distinct operations carrying a `kind` strata gap row (raw: complete, never a gate). */
+const strataGapOpCount = (f: RouteLedgerCoverage, kind: RouteStrataGap['kind']): number =>
+  new Set(f.routeStrataGaps.filter(g => g.kind === kind).map(g => g.op)).size
+
+/** Distinct operations missing a configured stratum (the footer's `untested_strata_ops`). */
 export const untestedStrataOpCount = (f: RouteLedgerCoverage): number =>
-  new Set(f.routeStrataGaps.map(g => g.op)).size
+  strataGapOpCount(f, 'missing_strata')
+
+/** Distinct GET collections with no write sibling sent (the footer's `no_write_sibling`). */
+export const noWriteSiblingOpCount = (f: RouteLedgerCoverage): number =>
+  strataGapOpCount(f, 'no_write_sibling')
 
 /** Atomically (re)write `route-coverage.json`; returns the path commands read it at. */
 export function writeRouteCoverage(plane: RunSharedPlane, facts: RouteCoverageFacts): string {

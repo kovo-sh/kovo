@@ -439,7 +439,12 @@ describe('run scratch producer -> run-file viewer loopback', () => {
         listFiles: async () => ['svc/big.txt'],
       },
       transcript: { recordTurn: () => undefined, flush: async () => undefined },
-      telemetry: { recordCounter: () => undefined, spendUsd: () => 0, elapsedSec: () => 1 },
+      telemetry: {
+        recordEvent: () => undefined,
+        recordCounter: () => undefined,
+        spendUsd: () => 0,
+        elapsedSec: () => 1,
+      },
       surface: { read: () => null },
     }
     // One operator-pinned slot: the Root alone spills, then ends via finish_scan.

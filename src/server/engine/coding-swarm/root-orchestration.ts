@@ -56,6 +56,7 @@ import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-p
 import { seededSessionLiveness, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import {
   isDisposition,
+  noWriteSiblingOpCount,
   renderRootFooter,
   splitTotal,
   untestedStrataOpCount,
@@ -484,6 +485,7 @@ export class RootOrchestrator {
       untestedStrataOps: untestedStrataOpCount(routes),
       unprobedRoutes: routes.unprobedRoutes.length,
       notFoundOnlyRoutes: routes.notFoundOnlyRoutes.length,
+      noWriteSiblingOps: noWriteSiblingOpCount(routes),
       topThrash: renderTopThrash(routes.thrashRoutes),
       routeCoverageFile: this.routeCoverageFile,
     }

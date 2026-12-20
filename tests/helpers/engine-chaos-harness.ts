@@ -185,6 +185,7 @@ export function chaosRuntime(o: ChaosRuntimeOptions) {
     },
     repo: null,
     telemetry: {
+      recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: o.spendUsd ?? (() => 0),
       elapsedSec: () => 1,

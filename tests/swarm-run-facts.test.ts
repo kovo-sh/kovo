@@ -31,6 +31,7 @@ function telemetry(spendUsd = 0.25, elapsedSec = 12.5) {
   return {
     counters,
     port: {
+      recordEvent: () => undefined,
       recordCounter: (name: string, delta = 1) =>
         void (counters[name] = (counters[name] ?? 0) + delta),
       spendUsd: () => spendUsd,

@@ -3,6 +3,7 @@
  * (dispatch, mints, settlement, sandbox) reads, plus the persona / oracle-routing lookups over it.
  */
 import type { PersonaPlantedRow } from '../../../domain.ts'
+import type { PersonaCustodyPolicy } from '../../../domain/persona.ts'
 import type {
   ProofScriptOutcome,
   RuntimeHttpRequest,
@@ -28,6 +29,7 @@ import {
   hostPersonaIncarnationAt,
   hostPersonaSessionSend,
   roundPersonasOf,
+  sendablePersonasOf,
   type HostPersonaSessions,
 } from './prove-host-persona-sessions.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -119,6 +121,11 @@ export interface CodingProvePersonaInfo {
   readonly routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>
   /** A vault pool user (`kovo.users.disposableUser`, `prove-disposable-pool.ts`); absent = a `shared` persona. */
   readonly lifecycle?: 'round_owned_disposable'
+  /**
+   * The grant's custody policy (`personaCustodyOf`); absent = `shared_any` (the vault's v1 / sidecar-less default, as
+   * `bootPersonasOf` reads it). Explore rounds send only as the recon lane it admits (`sendablePersonasOf`).
+   */
+  readonly custody?: PersonaCustodyPolicy
 }
 
 export interface CodingProveHostOptions {
@@ -469,7 +476,7 @@ export function sandboxPersonasOf(
   core: ProveHostCore,
   round: RoundState,
 ): readonly SandboxPersonaView[] {
-  return sandboxPersonaViews(roundPersonasOf(core, round))
+  return sandboxPersonaViews(sendablePersonasOf(core, round))
 }
 
 /** One persona's view: configured metadata plus its declared role rank. */
@@ -514,15 +521,25 @@ export function sandboxPersonaViews(
  * live round's) or unauthenticated aliases go on the wire.
  */
 export function dispatchPersonaOf(core: ProveHostCore, round: RoundState, persona: string): string {
-  // The round's own registry view: no foreign round's sign-in, no vault pool user another round holds.
-  const visible = (id: string) => roundPersonasOf(core, round).some(p => p.id === id)
+  // The round's own sendable view: no foreign round's sign-in, no vault pool user another round holds, and in an
+  // explore round only the recon lane (a reserved `prove_lane` account stays out of every explore send).
+  const sendable = sendablePersonasOf(core, round)
+  const visible = (id: string) => sendable.some(p => p.id === id)
   if (visible(persona)) return persona
   const canonical = canonicalPersonaId(persona)
   if (canonical === ANONYMOUS_PERSONA || visible(canonical)) return canonical
+  const valid = [...new Set([...sendable.map(p => p.id), ANONYMOUS_PERSONA])].sort()
+  const reserved = roundPersonasOf(core, round).find(p => p.id === persona || p.id === canonical)
+  if (reserved !== undefined) {
+    core.onCounter?.('coding_prove.explore.reserved_persona_refused')
+    throw new ProveSandboxApiMisuseError(
+      `persona_reserved_for_prove: "${reserved.id}" is a ${reserved.custody ?? 'shared_any'} account reserved for ` +
+        `proof rounds (kovo-run --prove); an explore round sends as the recon lane (valid: ${valid.join(', ')})`,
+      `kovo.http(persona, req) with persona in [${valid.join(', ')}]; send as "${reserved.id}" inside a --prove script`,
+      'persona_reserved_for_prove',
+    )
+  }
   core.onCounter?.('coding_prove.unknown_persona_refused')
-  const valid = [
-    ...new Set([...roundPersonasOf(core, round).map(p => p.id), ANONYMOUS_PERSONA]),
-  ].sort()
   if (isUrlShaped(persona)) {
     // `kovo.http(url, persona)`: the url sits in the persona slot — name the swap, not just the unknown id.
     core.onCounter?.('coding_prove.persona_url_swapped')

@@ -228,6 +228,7 @@ describe('coordinator host summary survives every exit', () => {
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       repo: null,
       telemetry: {
+        recordEvent: () => undefined,
         recordCounter: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
         spendUsd: () => 0.5,
         elapsedSec: () => 1,
@@ -289,6 +290,7 @@ describe('host summary always emits the terminal facts', () => {
     const facts = new PassiveRunFactsLedger()
     const summary = facts.emitHostSummary(
       {
+        recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void (counters[n] = (counters[n] ?? 0) + d),
         spendUsd: () => 0.002,
         elapsedSec: () => 1,

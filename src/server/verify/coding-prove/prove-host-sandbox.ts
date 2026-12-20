@@ -64,7 +64,7 @@ import {
   sandboxPersonaViewOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import { roundPersonasOf } from './prove-host-persona-sessions.ts'
+import { sendablePersonasOf } from './prove-host-persona-sessions.ts'
 import { oracleReadsQuiesceWindow } from './prove-quiet-window.ts'
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
@@ -608,7 +608,7 @@ export function openRoundSandbox(
       port: core.browser.kind === 'bound' ? core.browser.crossSite : core.browser,
       targetOrigin: core.targetOrigin,
       allowedOrigins: [...core.allowedOrigins],
-      hasPersona: id => roundPersonasOf(core, state).some(p => p.id === id),
+      hasPersona: id => sendablePersonasOf(core, state).some(p => p.id === id),
       custody: browserCustody,
       mask: t => scrubMintedSecretsFromBody(t, state),
       secrets: handshake.secretCustody,
@@ -632,7 +632,7 @@ export function openRoundSandbox(
     browser: roundBrowserApi(core.browser, op => callGate(op), io, {
       origin: core.targetOrigin,
       origins: core.allowedOrigins,
-      personas: roundPersonasOf(core, state).map(p => p.id),
+      personas: sendablePersonasOf(core, state).map(p => p.id),
       signal: state.signal,
       emitCounter: (name, delta) => core.onCounter?.(name, delta),
       custody: browserCustody,

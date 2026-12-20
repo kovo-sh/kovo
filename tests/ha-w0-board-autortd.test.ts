@@ -141,7 +141,12 @@ function workerRuntime(llm: SwarmLlmPort): MinimalSwarmRuntime {
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
     repo: null,
     transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
+    telemetry: {
+      recordEvent: () => undefined,
+      recordCounter: () => {},
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
     surface: { read: () => null },
   }
 }
@@ -201,7 +206,12 @@ describe('worker: auto refused-then-done receipts board like a --prove confirmat
     assert.equal(board.confirmedCount, 2)
     assert.deepEqual(ledger.confirmedByOracle, { [ORACLE]: 2 })
     const summary = facts.summarize(
-      { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
+      {
+        recordEvent: () => undefined,
+        recordCounter: () => {},
+        spendUsd: () => 0,
+        elapsedSec: () => 1,
+      },
       {
         distinct2xxOps: 0,
         stopReason: 'completed',
