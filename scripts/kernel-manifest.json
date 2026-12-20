@@ -166,7 +166,13 @@
     "src/server/kernel/oracles/flow-canary.ts",
     "src/server/kernel/oracles/header-contract.ts",
     "src/server/kernel/oracles/identity-binding.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
     "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+    "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts",
     "src/server/kernel/oracles/intra-tenant-rbac.ts",
     "src/server/kernel/oracles/oob-custody.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
@@ -471,7 +477,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -493,7 +499,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -539,7 +545,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -574,7 +580,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -586,7 +592,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -608,7 +614,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -652,7 +658,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -704,7 +710,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -735,7 +741,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -780,7 +786,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -815,7 +821,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -836,7 +842,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -866,7 +872,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -881,7 +887,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -904,7 +910,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -950,7 +956,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1005,7 +1011,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1033,7 +1039,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1060,7 +1066,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1078,7 +1084,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -1110,7 +1116,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1134,7 +1140,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
@@ -1169,7 +1175,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1324,7 +1330,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -1636,7 +1642,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -1670,7 +1676,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -1778,7 +1784,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -1799,7 +1805,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1840,7 +1846,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1881,7 +1887,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1925,7 +1931,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -1969,7 +1975,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2011,7 +2017,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2057,7 +2063,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2101,7 +2107,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2135,7 +2141,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
@@ -2157,7 +2163,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
@@ -2183,7 +2189,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -2208,7 +2214,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2240,7 +2246,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
@@ -2255,7 +2261,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
@@ -2273,7 +2279,6 @@
         "src/server/kernel/oracles/field-scope-rls.ts::re-export",
         "src/server/kernel/oracles/flow-canary.ts::re-export",
         "src/server/kernel/oracles/identity-binding.ts::re-export",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::re-export",
         "src/server/kernel/oracles/sca-corroborated-cve.ts::re-export",
         "src/server/kernel/oracles/signed-url-upload-policy.ts::re-export",
         "src/server/kernel/oracles/universal-impact.ts::re-export",
@@ -2320,7 +2325,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2349,7 +2354,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2391,7 +2396,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2452,7 +2457,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2543,7 +2548,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2701,7 +2706,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2727,7 +2732,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2960,7 +2965,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -2994,7 +2999,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -3025,7 +3030,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -3055,7 +3060,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -3158,17 +3163,17 @@
       "reachableFrom": []
     },
     {
-      "file": "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
       "reasons": [
         "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
-      "file": "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts",
       "reasons": [
         "call_graph_reachable",
         "confirmation_entrypoint"
@@ -3177,6 +3182,67 @@
         "evaluateIntraTenantRbac"
       ],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/index.ts::re-export"
+      ]
     },
     {
       "file": "src/server/kernel/oracles/oob-custody.ts",
@@ -3560,7 +3626,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -3572,7 +3638,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -3633,7 +3699,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -3692,7 +3758,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
@@ -3715,7 +3781,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
@@ -3843,7 +3909,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -3869,7 +3935,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -3895,7 +3961,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4056,7 +4122,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -4067,7 +4133,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -4098,7 +4164,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -4149,7 +4215,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -4205,7 +4271,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -4221,7 +4287,7 @@
         "assessCapabilityDominance"
       ],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/proof-receipt.ts::verifyReceipt"
@@ -4234,7 +4300,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -4245,7 +4311,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -4256,7 +4322,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -4296,7 +4362,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4358,7 +4424,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -4378,7 +4444,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4413,7 +4479,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -4438,7 +4504,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4478,7 +4544,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4518,7 +4584,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -4529,7 +4595,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -4580,7 +4646,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -4602,7 +4668,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
@@ -4622,7 +4688,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4663,7 +4729,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4703,7 +4769,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4735,7 +4801,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -4783,7 +4849,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4809,7 +4875,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4846,7 +4912,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4872,7 +4938,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4911,7 +4977,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -4931,7 +4997,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -4964,7 +5030,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -4976,7 +5042,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -4986,7 +5052,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -5038,7 +5104,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -5056,7 +5122,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -5212,7 +5278,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -5274,7 +5340,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -5287,7 +5353,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -5320,7 +5386,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -5351,7 +5417,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -5384,7 +5450,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5394,7 +5460,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5404,7 +5470,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5414,7 +5480,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5428,7 +5494,7 @@
         "assessRowRemovalSlotDelta"
       ],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5438,7 +5504,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5448,7 +5514,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5458,7 +5524,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5472,7 +5538,7 @@
         "assessMarkupReadback"
       ],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5486,7 +5552,7 @@
         "assessSoftDenial"
       ],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5556,7 +5622,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -5589,7 +5655,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -5608,7 +5674,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -5651,7 +5717,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/proof-receipt.ts::verifyReceipt"
@@ -5664,7 +5730,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
@@ -5675,7 +5741,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -5744,7 +5810,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
@@ -5874,7 +5940,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
@@ -5887,7 +5953,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -5941,7 +6007,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -5983,7 +6049,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
@@ -5994,7 +6060,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -6028,7 +6094,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -6052,7 +6118,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -6065,7 +6131,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
@@ -6109,7 +6175,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6138,7 +6204,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6155,7 +6221,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -6167,7 +6233,7 @@
       "reachableFrom": [
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
@@ -6195,7 +6261,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6256,7 +6322,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6299,7 +6365,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -6344,7 +6410,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -6356,7 +6422,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -6368,7 +6434,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -6380,7 +6446,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -6392,7 +6458,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
@@ -6402,7 +6468,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
@@ -6423,7 +6489,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6468,7 +6534,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6505,7 +6571,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6745,7 +6811,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6791,7 +6857,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6837,7 +6903,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6883,7 +6949,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6928,7 +6994,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -6973,7 +7039,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -7019,7 +7085,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -7065,7 +7131,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -7111,7 +7177,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -7156,7 +7222,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -7199,7 +7265,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -7235,7 +7301,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -7281,7 +7347,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -7327,7 +7393,7 @@
         "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
@@ -7383,7 +7449,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7397,7 +7463,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {

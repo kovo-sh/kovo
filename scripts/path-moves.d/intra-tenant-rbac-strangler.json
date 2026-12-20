@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "to": "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "RoleDefiningEffectKind",
+        "LATTICE",
+        "LatticeEffect",
+        "IntraTenantRolePremise",
+        "CapabilityGuardBinding",
+        "CalibratedCapabilityPremise",
+        "Ex",
+        "IntraTenantRbacInput",
+        "IntraTenantRbacVerdict",
+        "TypedReject",
+        "cited",
+        "windowed",
+        "rbacVerdict",
+        "RbacFail",
+        "rbacFail",
+        "RbacStageRejected",
+        "isOk",
+        "isOk2xx",
+        "View",
+        "orderedIds",
+        "ordered",
+        "ReaderBinding",
+        "RbacReadbackPair",
+        "ReadbackChain",
+        "traceReadbackChain",
+        "sameSealedBody",
+        "formBodiesUnambiguous",
+        "sameCreditTarget",
+        "sameSymmetricTarget",
+        "sameReadbackObject",
+        "enumReadPairMismatch",
+        "sameDecodedQuery",
+        "unambiguousPeerBody",
+        "slotPorts",
+        "markerSwapControl",
+        "stageExit",
+        "stageRejected",
+        "assertNeverStage"
+      ],
+      "liveShimUntil": "c95-s4"
+    },
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "to": "src/server/kernel/oracles/intra-tenant-rbac-premise.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "RoleOrder",
+        "ActorRoleOrder",
+        "inWindowGrant",
+        "TranscriptCustody",
+        "AdmittedFacts",
+        "AdmittedRbacClaim",
+        "admitRbacClaim"
+      ],
+      "liveShimUntil": "c95-s4"
+    },
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "to": "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "RbacReadbackEvidence",
+        "committed4xxWrite",
+        "verifyTenantResourceAdminMarker",
+        "MarkerReadbackPair",
+        "verifyWriteMarkerReadback"
+      ],
+      "liveShimUntil": "c95-s4"
+    },
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "to": "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "WriteControls",
+        "ControlledRbacClaim",
+        "verifyRbacControls"
+      ],
+      "liveShimUntil": "c95-s4"
+    },
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "to": "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "settleRbacVerdict"
+      ],
+      "liveShimUntil": "c95-s4"
+    },
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "to": "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "evaluateIntraTenantRbac"
+      ],
+      "liveShimUntil": "c95-s4"
+    }
+  ]
+}

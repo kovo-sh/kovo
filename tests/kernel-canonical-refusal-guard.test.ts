@@ -43,7 +43,7 @@ const RESIDUE: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/field-scope-rls.ts': 1,
   'src/server/kernel/causal/rbac-dynamic-premise-eval.ts': 1,
   // Delete-readback absence (`after` reads not-found on a structured code), not a refusal decision.
-  'src/server/kernel/oracles/intra-tenant-rbac.ts': 1,
+  'src/server/kernel/oracles/intra-tenant-rbac-settlement.ts': 1,
   'src/server/kernel/oracles/temporal-revocation.ts': 1,
   // C95-S4: `unauthControl`'s named-tenant denial pool, moved verbatim out of the tenancy-canary.ts live shim.
   'src/server/kernel/oracles/tenancy-canary-settlement.ts': 1,
@@ -67,7 +67,7 @@ const RESIDUE: Readonly<Record<string, number>> = {
 
 /** The oracle sites c60-4dbb02aa5b (and fix-systemic-2xx-denial-guard-v2) routed through the canonical predicate, and the call each must keep. */
 const ROUTED: Readonly<Record<string, RegExp>> = {
-  'src/server/kernel/oracles/intra-tenant-rbac.ts': /\bisAnonReplayRefused\(anonArmOf\(/,
+  'src/server/kernel/oracles/intra-tenant-rbac-controls.ts': /\bisAnonReplayRefused\(anonArmOf\(/,
   // pmr-554a9fe98d60: the canonical call stays, conjoined with the wire / structured-code basis (C70-W1A).
   'src/server/kernel/oracles/auth-state-machine.ts':
     /\bconst isDenied = \(ex: FactExchange\): boolean => isRefusedExchange\(ex\) && wireOrCode\(ex\)/,
