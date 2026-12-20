@@ -3,7 +3,7 @@
  * served by any response) that principal_a presents in the derivation must veto (`intervening_share_or_grant`). No
  * keyless principal_a derivation control exists, so a server enforcing that key by design is indistinguishable from a
  * cross-tenant derivation. The legacy `victimIssuedHandle` skips every token of the owner anchor request body and so
- * confirmed this clean twin; the causal handle-flow cone (`traceCausalHandleFlow`) vetoes it on the setup exchange.
+ * confirmed this clean twin; `assessDerivedCopy` now vetoes any owner-sent value it presents, on the setup exchange.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -34,6 +34,12 @@ describe('P0 cad31cdcf42c: an owner-sent capability presented by the prober veto
       v.citations?.exchangeIds.map(id => id.split('#')[0]),
       ['setup'],
     )
+  })
+
+  it('the same owner-sent key relayed on the clone query string rejects too (review near-miss)', () => {
+    const q = 'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-query-plane-fp.json'
+    const v = assessDerivedCopy(corpusTenancyInput(JSON.parse(readFileSync(q, 'utf8'))))
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
   })
 
   it('the keyless cross-tenant clone still confirms (recall kept)', () => {

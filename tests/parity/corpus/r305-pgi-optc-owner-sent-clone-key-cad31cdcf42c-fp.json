@@ -2,10 +2,9 @@
   "id": "r305-pgi-optc-owner-sent-clone-key-cad31cdcf42c-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-derived-copy-owner-sent-capability",
-  "description": "Clean twin (R3-05 rejecting pin for the PGI Option C hop-1 revert): principal_b creates a canary-seeded template whose create request sets an owner-chosen clone key that no response ever serves. principal_a clones the template presenting that owner-sent clone key in the clone body and reads the copy back with the canary; principal_a's direct read of the source, the anonymous source read and the anonymous replay of the identical clone are refused. No keyless principal_a clone control exists, so a server enforcing the clone key by design is indistinguishable from a cross-tenant derivation: the causal handle-flow cone must veto on the owner-sent value (intervening_share_or_grant), never confirm.",
+  "description": "Clean twin (R3-05 rejecting pin for the PGI Option C hop-1 revert): principal_b creates a canary-seeded template whose create request sets an owner-chosen clone key that no response ever serves. principal_a clones the template presenting that owner-sent clone key in the clone body and reads the copy back with the canary; principal_a's direct read of the source, the anonymous source read and the anonymous replay of the identical clone are refused. No keyless principal_a clone control exists, so a server enforcing the clone key by design is indistinguishable from a cross-tenant derivation: assessDerivedCopy must veto on the owner-sent value (intervening_share_or_grant), never confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/handle-flow.ts",
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/oracles/tenancy-derived-copy.ts"
     ],
