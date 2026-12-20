@@ -9,9 +9,8 @@
  *      no batch list); a `token` counts only when NO slot holds `K` whole and exactly ONE query / form value embeds it as
  *      one whole token, with no other slot, incidental key or path segment embedding it;
  *   2. provenance (host-attested, never claimed): `owner_wire_mint` (first sight of `K` is `server_minted` at that owner
- *      exchange: `firstSight`), `owner_record_readback` (an owner read before the probe addresses `K` and holds ONE
- *      record of `K` and the canary: `ownerRecordHolds`), or `creation_bracket` (two owner reads of one list on one
- *      plane: `K` absent from the first, shown with the canary by the second, both before the probe);
+ *      exchange: `firstSight`), or `owner_record_readback` (an owner read before the probe addresses `K` and holds
+ *      ONE record of `K` and the canary: `ownerRecordHolds`);
  *   3. identity: a run-unique whole value needs nothing more; a `role_scoped` (small decimal integer) value or ANY token
  *      may be a page number, an offset or a shared filter, so it needs a clean `perTenantCollision` AND one of: the
  *      third-tenant differential ({@link queryPkWitnesses}: a named third tenant refused this exact request yet was
@@ -67,11 +66,6 @@ export type SelectorSpelling = 'whole' | 'token'
 export type SelectorProvenance =
   | { readonly kind: 'owner_wire_mint'; readonly mint: AttestedExchangeRef }
   | { readonly kind: 'owner_record_readback'; readonly readback: AttestedExchangeRef }
-  | {
-      readonly kind: 'creation_bracket'
-      readonly listBefore: AttestedExchangeRef
-      readonly listAfter: AttestedExchangeRef
-    }
 
 /** The probe's proven selection of the owner object, or the typed reason it is none. */
 export type SelectorCustody =
@@ -259,21 +253,6 @@ function provenanceAnchor(c: SelectorCustodyInput): BindingExchange | BindingRej
             'victim_object_binding_missing',
             'the owner readback holds no one record of the id',
           )
-    }
-    case 'creation_bracket': {
-      const [before, after] = [exchangeOf(ledger, p.listBefore), exchangeOf(ledger, p.listAfter)]
-      const bracketed =
-        isOwnerRead(view, owner, before, probe) &&
-        isOwnerRead(view, owner, after, probe) &&
-        surelyBefore(view, before, after) &&
-        before.request.target === after.request.target &&
-        exchangeOperationBinding(before, after).bound &&
-        responseShowsKey(view, before, node) === 'absent' &&
-        responseShowsKey(view, after, node) === 'present' &&
-        responseCarries(view, after, canary) === 'present'
-      return bracketed
-        ? after
-        : rejected('victim_object_binding_missing', 'no owner creation bracket of the id')
     }
     default: {
       const unhandled: never = p
