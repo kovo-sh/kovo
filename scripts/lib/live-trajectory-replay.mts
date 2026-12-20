@@ -336,6 +336,7 @@ export function stubAttorney(citations: readonly SpanCitation[]): AttorneyPort {
     argue: async () => ({
       kind: 'submitted',
       args: {
+        violationCase: 'Offline replay stub: the cited source may restrict this access.',
         steelmanDefense:
           'Offline replay stub: the observed access may be intended by the cited source.',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',

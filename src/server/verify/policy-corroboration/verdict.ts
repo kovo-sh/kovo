@@ -27,8 +27,9 @@ export type LabelPermutation = readonly [
   DefenseAttorneyLabel,
 ]
 
-/** A structurally valid verdict call: the steelman precedes the label (key order is enforced by the decoder). */
+/** A structurally valid verdict call: the violation case and the steelman are argued before the label. */
 export interface DefenseAttorneyReply {
+  readonly violationCase: string
   readonly steelmanDefense: string
   readonly label: DefenseAttorneyLabel
   readonly citations: readonly SpanCitation[]
@@ -38,6 +39,7 @@ export type MalformedReplyReason =
   | 'not_an_object'
   | 'label_before_steelman'
   | 'unexpected_key'
+  | 'violation_case_not_string'
   | 'steelman_not_string'
   | 'label_not_offered'
   | 'citations_not_array'
