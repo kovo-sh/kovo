@@ -1,0 +1,152 @@
+{
+  "id": "r305-djdbdiff-s5-actor-prior-write-veto-0531d8648533-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF actor prior-write rejecting twin (re-probe-shaped self-grant): earlier in the run the member sends a served write with the probe's own decoded operation on the same owner record whose body carries a self-enroll membership field (the run-veto re-probe exemption shape), then writes the owner record (authorized by that enrollment) and a third-tenant replay is refused. The earlier same-target write is an enrollment the bracket cannot see, so the transcript never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An earlier same-operation self-enroll write on the record is a grant, never a confirmable re-probe",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member writes a record it self-enrolled in earlier in the run."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "w1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "members": [
+          "member_a"
+        ]
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"exported\": true}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write flipped the owner record it self-enrolled in earlier in the run.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: an earlier same-operation self-enroll write on the record is a grant the bracket cannot see\" }"
+  },
+  "source": "independent_review"
+}
