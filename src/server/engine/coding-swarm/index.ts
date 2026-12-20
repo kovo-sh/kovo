@@ -8,6 +8,9 @@
  *     seam's worker shell pool + repo bash closed) and the run's `rt.coverage` ledger is mirrored onto its durable frontier, so
  *     `closeRunSession` persists it in `reports.body.coverageSummary` (open rows = the `--resume-run` snapshot the
  *     next bridge re-owes);
+ *   - the run's read-only post-worker adjudicator (`post-worker-adjudicator.ts`) opens after `engine.run` settled and is
+ *     handed to `seam.onComplete` (the run session disposes it once the Tier 2 Judged pass settled); a failed run or a
+ *     seam without a completion receiver disposes it here;
  *   - `v9.option7.completed` (+ `seam.onComplete`) or `v9.option7.failed` (+ `seam.onError`, carrying the typed
  *     `settlement` of `run-failure-settlement.ts`) is emitted once; a failed run still reports the bridge's measured
  *     `brokerRefusals` / `engineCounters` (snapshotted before close);
@@ -22,6 +25,10 @@
 import type { KovoEngine, KovoEngineResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { V9Option7ExecutionSeam, V9Option7RunRef } from '../index.ts'
 import { codingSwarmEngine } from './coordinator-engine.ts'
+import {
+  disposePostWorkerAdjudicator,
+  type PostWorkerAdjudicator,
+} from '../../core/ports/post-worker-adjudicator.ts'
 import { projectSwarmRunMetrics } from '../swarm-wind-down.ts'
 import { swarmRunFailureSettlement } from './run-failure-settlement.ts'
 import { initialToolCounts } from '../tools/index.ts'
@@ -51,6 +58,8 @@ interface EngineRunOutcome {
   readonly result: KovoEngineResult
   readonly snapshot: SeamBridgeSnapshot
   readonly roleCost: SwarmRoleCost
+  /** The read-only live broker past `engine.run` (owned by `runCodingSwarmOnSeam` until handed to `onComplete`). */
+  readonly adjudicator: PostWorkerAdjudicator
 }
 
 /** Close the seam-owned resources (worker shell pool); a close failure is reported, never swallowed. */
@@ -93,7 +102,14 @@ async function runEngineBody(
     const { llm } = bridge.runtime
     const runtime = llm ? { ...bridge.runtime, llm: roleMeter.wrap(llm) } : bridge.runtime
     const result = await engine.run(runtime, bridge.config)
-    return { result, snapshot: await bridge.close(), roleCost: roleMeter.snapshot() }
+    const snapshot = await bridge.close()
+    // Every worker settled: the attorney's read-only broker opens only now (its own state outlives the bridge).
+    return {
+      result,
+      snapshot,
+      roleCost: roleMeter.snapshot(),
+      adjudicator: bridge.openPostWorkerAdjudicator(),
+    }
   } catch (err) {
     diag.snapshot = bridge?.snapshot() ?? null
     diag.roleCost = roleMeter.snapshot()
@@ -246,13 +262,19 @@ export async function runCodingSwarmOnSeam(
     snapshot: null,
     roleCost: swarmRoleCostOf(EMPTY_SWARM_ROLE_BREAKDOWN),
   }
+  let adjudicator: PostWorkerAdjudicator = { kind: 'unavailable', reason: 'engine_failed' }
   try {
     const outcome = await runEngineBody(engine, seam, run, diag)
+    adjudicator = outcome.adjudicator
     const projected = projectSeamRunResult(run.id, engine, outcome)
     emitCompleted(seam, run, engine, outcome, projected, startedAt)
-    seam.onComplete?.(projected)
+    // Ownership moves to the completion receiver (the run session disposes it after the Judged pass); none: dispose.
+    if (seam.onComplete) seam.onComplete(projected, adjudicator)
+    else disposePostWorkerAdjudicator(adjudicator)
     return true
   } catch (err) {
+    // Idempotent: a handle the receiver already owns fails its later rounds closed (`disposed`), never leaks.
+    disposePostWorkerAdjudicator(adjudicator)
     const m = seam.getMetrics?.()
     const message = seamFailureMessage(err)
     seam.storage.event(

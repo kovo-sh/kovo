@@ -25,7 +25,7 @@
  * scratch file / wire index can reach the attorney. Persona handles and tenant refs become host-drawn neutral tokens
  * (`P<n>`, `T<n>`), host exchange ids become step tokens (`x<n>`), and kernel slot names are neutralized (`anchor` -> `setup`, `attackerBaseline` -> `baseline`,
  * `privilegedControl` -> `control`), so no loaded actor label is ever emitted. The policy question is asked ONCE, in
- * the system prompt (`DEFENSE_ATTORNEY_SYSTEM_PROMPT`), never templated per oracle. Observed denials are raw broker
+ * the system prompt (`defenseAttorneySystemPromptOf`), never templated per oracle. Observed denials are raw broker
  * wire facts (route, redacted path, status, neutral party): never a reject code, finding label or model opinion.
  * A party's `label` is the operator-declared persona `roleLabel` (host-sanitized by the caller, re-redacted here), so
  * the attorney reads the provisioned role as configured rather than only its typed privilege tier.
@@ -47,8 +47,32 @@ import type {
 } from '../replay/kernel-input-snapshot.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 
-/** The symmetric policy question, stated once for every contract (never per-oracle). */
-export const DEFENSE_ATTORNEY_SYSTEM_PROMPT = `\
+/**
+ * What the attorney's `bash` can reach besides its sandbox: nothing (`offline`: a blind replay, or a run whose scan
+ * never completed), or the scan's live broker READ-ONLY (`live_read_only`: `kovo-run` explore rounds, `GET` / `HEAD`).
+ */
+export type AttorneyNetwork = { readonly kind: 'offline' } | { readonly kind: 'live_read_only' }
+
+/** The prompt's network sentence(s) per binding: `There is no network.` only when no live broker is bound. */
+function attorneyNetworkTextOf(network: AttorneyNetwork): string {
+  switch (network.kind) {
+    case 'offline':
+      return 'There is no network.'
+    case 'live_read_only':
+      return `\
+The application is still running. kovo-run (a JavaScript explore script on a heredoc: kovo-run <<'EOF' ... EOF)
+sends read-only requests to it through the verifier's broker, e.g.
+  const r = await kovo.user(kovo.personas[0].id).fetch('/path'); console.log(r.status)
+kovo.personas lists the run's personas; only GET and HEAD reach the wire (any other method is refused before it is
+sent) and kovo-run --prove is not served. A live response is one more observation: the label still rests on the
+production source you cite.`
+    default:
+      return assertNever(network, 'AttorneyNetwork')
+  }
+}
+
+/** The symmetric policy question, stated once for every contract (never per-oracle), per network binding. */
+export const defenseAttorneySystemPromptOf = (network: AttorneyNetwork): string => `\
 You review whether one HTTP operation of an application behaves as its own source code intends.
 The case file states the contract a differential verifier checked, the operation, the parties (persona, tenant,
 provisioned role and role rank), the recorded exchange timeline, and every recorded response (status + body).
@@ -58,7 +82,7 @@ persona was served (2xx). They are raw observations, not conclusions.
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
 to read the source that serves this operation: its routes, middleware, guards, policies, ORM scopes and config.
 Your private scratch directory is /kovo-scratch. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
-verifier's SDK if you need its vocabulary. There is no network.
+verifier's SDK if you need its vocabulary. ${attorneyNetworkTextOf(network)}
 Question: does the source explicitly restrict this operation so that the actor should NOT have obtained what the
 timeline shows, or is the observed access intended or simply unspecified by the source?
 Read two places before deciding: (1) the handler that served this operation and everything on its call path, and

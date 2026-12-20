@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DEFENSE_ATTORNEY_SYSTEM_PROMPT } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   decodeSubmitVerdict,
   submitVerdictRejectionText,
@@ -87,7 +87,7 @@ test('prompt/tool parity: both state the same symmetric pillar (b) standard', ()
   const description = submitVerdictTool(OFFERED).description
   const flat = (s: string) => s.replace(/\s+/g, ' ')
   for (const [name, text] of [
-    ['system prompt', flat(DEFENSE_ATTORNEY_SYSTEM_PROMPT)],
+    ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
     ['tool description', flat(description)],
   ] as const) {
     for (const phrase of [

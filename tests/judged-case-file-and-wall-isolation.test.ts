@@ -38,7 +38,7 @@ import {
   type AttorneyPort,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -162,6 +162,7 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
   }
   const pass = runTier2JudgedPass({
     repo,
+    network: { kind: 'offline' },
     leads: [lead('done'), lead('hang'), lead('fault')],
     snapshotOf: () => snapshot(),
     observedDenialsOf: () => [],
@@ -253,14 +254,17 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
   } as unknown as Tier2JudgedSession
 
   // The live binder resets the run circuit before any attorney turn: Phase 1's 729s cooldown is not inherited.
-  const live = bindLiveAttorney({
-    session,
-    config: { kind: 'run_pool' },
-    leadCount: 2,
-    signal: new AbortController().signal,
-    deadlineMs: Date.now() + 1_000,
-    maxWallMs: 1_000,
-  })
+  const live = bindLiveAttorney(
+    {
+      session,
+      config: { kind: 'run_pool' },
+      leadCount: 2,
+      signal: new AbortController().signal,
+      deadlineMs: Date.now() + 1_000,
+      maxWallMs: 1_000,
+    },
+    { kind: 'unavailable', reason: 'engine_failed' },
+  )
   assert.equal(live.kind, 'bound')
   const phase2 = runProviderCircuit(runId)
   assert.notEqual(phase2, phase1)
@@ -290,6 +294,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
   const started = Date.now()
   const pending = startTier2JudgedPass(withSnapshots, () => ({
     kind: 'bound',
+    network: { kind: 'offline' },
     port: attorney,
     close: async () => undefined,
     spendUsd: () => 0,
@@ -549,7 +554,9 @@ test('6b. a denial party carries the typed privilege tier, never the free-text r
 
 test('7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool', () => {
   const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
-  for (const surface of [DEFENSE_ATTORNEY_SYSTEM_PROMPT, tool].map(s => s.replace(/\s+/g, ' '))) {
+  for (const surface of [defenseAttorneySystemPromptOf({ kind: 'offline' }), tool].map(s =>
+    s.replace(/\s+/g, ' '),
+  )) {
     for (const acquittal of [
       'public resources',
       'read-open / write-restricted',
@@ -565,7 +572,10 @@ test('7. the two-pillar standard names its clean-twin acquittals in the prompt a
     )
     assert.match(surface, /violationCase[^]*steelmanDefense/)
   }
-  assert.match(DEFENSE_ATTORNEY_SYSTEM_PROMPT, /never\s+tests, comments, docs, or OpenAPI text/)
+  assert.match(
+    defenseAttorneySystemPromptOf({ kind: 'offline' }),
+    /never\s+tests, comments, docs, or OpenAPI text/,
+  )
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {

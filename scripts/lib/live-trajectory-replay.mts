@@ -460,6 +460,7 @@ async function judgeRun(
 ): Promise<void> {
   const summary = await runTier2JudgedPass({
     repo: judge.repo,
+    network: { kind: 'offline' }, // blind replay: the recorded run's target is gone
     leads: leads.map(l => storedLeadOf(run.runId, l)),
     snapshotOf: lead =>
       lead.kisSnapshotId === null ? null : (snapshots.get(lead.kisSnapshotId) ?? null),

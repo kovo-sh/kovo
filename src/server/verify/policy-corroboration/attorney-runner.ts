@@ -24,7 +24,8 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
   defenseCaseDocOf,
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
+  type AttorneyNetwork,
   projectDefenseCaseFile,
   type ObservedDenialFact,
 } from './case-file.ts'
@@ -118,6 +119,8 @@ export interface Tier2JudgedPass {
   readonly observedDenialsOf: (lead: StoredVerificationLead) => readonly ObservedDenialFact[]
   /** The host-sanitized operator `roleLabel` of a persona handle (`personaLabelOf`); `null` = none / withheld. */
   readonly personaLabelOf: (handle: string) => string | null
+  /** What the attorney's `bash` reaches beyond its sandbox: it picks the system prompt's network sentence. */
+  readonly network: AttorneyNetwork
   readonly record: (lead: StoredVerificationLead, verdict: JudgedAssessment) => void
   readonly attorney: AttorneyPort
   readonly liveness: SourceLiveness
@@ -182,7 +185,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
     const labels = labelsOf(draw)
     const brief: AttorneyBrief = {
       leadId: lead.id,
-      system: DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+      system: defenseAttorneySystemPromptOf(pass.network),
       caseFile: projectDefenseCaseFile(doc),
       verdictTool: submitVerdictTool(labels),
       labels,
