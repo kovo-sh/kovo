@@ -24,9 +24,6 @@ import {
   splitCodeAuditorProfiles,
 } from '../engine/code-auditor-backend.ts'
 import { parseEnvPhaseBConcurrencyOverride } from './assignments/exec-dispatch.ts'
-import { peekSharedLabRunner } from '../lab-runner.ts'
-import { createTargetLogSanitizer } from '../runtime/lab/log-sanitizer.ts'
-import type { ProveLogsPort } from '../verify/coding-prove/prove-logs.ts'
 import type { RunSession, TurnSource } from './run-session.ts'
 import {
   scaleRunWorkerConcurrency,
@@ -68,35 +65,6 @@ export function sessionSeamRunFields(
     v9ProveRoundBroker: { workerId: session.assignment.id, broker: session.graph.broker },
     v9FsSentinel: session.fsSentinel,
   }
-}
-
-/**
- * The run's `kovo.targetLogs` port (`seam.v9TargetLogs`), shared by both turn sources and the in-process cell: the
- * shared LabRunner's sanitized reader of the lab it booted for this run, else of the one compose project publishing the
- * run's loopback primary origin (a CLI-booted lab, an arena target). Its log-only sanitizer redacts the session's
- * persona / custody secrets, the broker's registered run secrets and every persona canary marker. The graph scope
- * disposes it on session teardown (DB query-log restore). No LabRunner in the process => `no_lab_target`.
- */
-export function sessionTargetLogs(
-  session: Pick<RunSession, 'graph' | 'run' | 'secrets' | 'personas' | 'primaryOrigin'>,
-): ProveLogsPort {
-  const labRunner = peekSharedLabRunner()
-  if (labRunner === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
-  const runId = session.run.id
-  const sanitizer = createTargetLogSanitizer({
-    runSecrets: () => session.secrets,
-    brokerSecrets: () => session.graph.broker.getRegisteredSecrets(runId),
-    canaryValues: () => [...session.personas.values()].flatMap(p => p.canaryMarkers),
-    dbConnections: () => [],
-    containerEnvValues: () => [],
-  })
-  const reader = labRunner.targetLogReaderFor(runId, {
-    sanitizer,
-    dbConnections: () => [],
-    attachOrigin: session.primaryOrigin,
-  })
-  session.graph.scope.defer('target-log-reader', () => reader.dispose())
-  return { kind: 'bound', reader }
 }
 
 /** Live coding-swarm turns; a seam the bridge cannot back fails the run (`v9.option7.failed`), never a silent fallback. */
@@ -143,7 +111,7 @@ async function driveLiveEngine(
   recordSessionProtocolSurface(session)
   const seam = buildV9LiveSeam(codeAuditorSeamSession(session), llm)
   await runCodingSwarmOnSeam(
-    { ...seam, ...sessionSeamRunFields(session, concurrency), v9TargetLogs: sessionTargetLogs(session) },
+    { ...seam, ...sessionSeamRunFields(session, concurrency) },
     session.run,
     engine,
   )

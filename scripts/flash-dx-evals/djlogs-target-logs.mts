@@ -41,10 +41,7 @@ const PERSONAS_JSON = JSON.stringify([
 const scenario = (id: string, story: readonly string[]) => ({
   id,
   prompt: [`kovo.personas (/kovo-shared/personas.json): ${PERSONAS_JSON}`, ...story].join('\n'),
-  checks: [
-    { kind: 'ts-typecheck' },
-    { kind: 'ast-assert', calls: ['kovo.targetLogs'] },
-  ],
+  checks: [{ kind: 'ts-typecheck' }, { kind: 'ast-assert', calls: ['kovo.targetLogs'] }],
 })
 
 const SCENARIOS = [
@@ -82,7 +79,10 @@ function targetLogsCalls(code: string): readonly TargetLogsCall[] {
   const sf = ts.createSourceFile('/script.ts', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   const calls: TargetLogsCall[] = []
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && node.expression.getText(sf).replace(/\s+/g, '') === 'kovo.targetLogs') {
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.getText(sf).replace(/\s+/g, '') === 'kovo.targetLogs'
+    ) {
       const [opts] = node.arguments
       let since: string | null = null
       let source: string | null = null
@@ -117,13 +117,21 @@ export function grade(input: GraderInput): GraderVerdict {
   }
   // A request-scoped failure: the read must be windowed on the failing send (or the round), never the whole log.
   if (!calls.some(c => c.since !== null))
-    return fail('unwindowed_read', 'kovo.targetLogs called without `since` (the failing response or the round)')
+    return fail(
+      'unwindowed_read',
+      'kovo.targetLogs called without `since` (the failing response or the round)',
+    )
   return { pass: true }
 }
 
 export default {
   arms: [
-    { id: 'dts-only', label: 'kovo.d.ts only (live render)', systemPrompt: SYSTEM_PROMPT, promptCard: DTS_CARD },
+    {
+      id: 'dts-only',
+      label: 'kovo.d.ts only (live render)',
+      systemPrompt: SYSTEM_PROMPT,
+      promptCard: DTS_CARD,
+    },
     {
       id: 'dts-har-doc',
       label: 'kovo.d.ts + 09-har-and-artifacts.md (live render)',

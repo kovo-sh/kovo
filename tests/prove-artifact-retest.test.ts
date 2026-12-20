@@ -169,6 +169,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
         v9AdjudicatorTransportOf: () => () =>
           Promise.reject(new Error('fixture: no adjudicator egress')),
         storage: {

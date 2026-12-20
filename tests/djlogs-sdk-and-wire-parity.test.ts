@@ -9,7 +9,7 @@
  *   (c) a `--prove` round answers `{ available: false, reason: 'proof_round' }` and never touches the reader;
  *   (d) a read past the inline window spills every redacted line to `/kovo-scratch/logs/r<N>-<k>.log`.
  * Negative controls: a foreign cursor fails closed (`read_error`), an unknown option is `sandbox_api_misuse`, an
- * undeclared seam binding is the counted `no_lab_target`.
+ * unbound port answers the typed `no_lab_target` and renders no hint.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -72,7 +72,10 @@ function startTarget(ring: LoopbackLogRing, variant: Variant): Promise<Server> {
         )
         res.writeHead(422).end()
       } else if (path === '/api/v2/invoices/512/pdf') {
-        log('server', "[server] TypeError: Cannot read properties of undefined (reading 'lineItems')")
+        log(
+          'server',
+          "[server] TypeError: Cannot read properties of undefined (reading 'lineItems')",
+        )
         res.writeHead(500, { 'content-type': 'text/html' }).end('<h1>Internal Server Error</h1>')
       } else if (path === `/api/v2/notes/${NOTE_ID}`) {
         const scope = variant === 'clean_twin' ? ` AND office_id = '${OFFICE_ID}'` : ''
@@ -155,9 +158,15 @@ function printed<T>(out: ExploreScriptOutcome): T {
 }
 
 function rendered(id: string, out: ExploreScriptOutcome, dir: string): string {
-  return renderExploreOutput(id, out, { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }, false, {
-    kind: 'none',
-  })
+  return renderExploreOutput(
+    id,
+    out,
+    { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' },
+    false,
+    {
+      kind: 'none',
+    },
+  )
 }
 
 const countOf = (text: string, needle: string) => text.split(needle).length - 1
@@ -198,11 +207,13 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
     const shareText = doc.shareLog.lines!.join('\n')
     assert.match(shareText, /ShareValidationError: recipients must be an array/)
     assert.ok(shareText.includes('[persona:alice:password]'), shareText)
-    assert.ok(!shareText.includes('stale line'), 'a line from before the send is outside its window')
-    assert.deepEqual(
-      doc.pdfLog.lines,
-      ["[server] TypeError: Cannot read properties of undefined (reading 'lineItems')"],
+    assert.ok(
+      !shareText.includes('stale line'),
+      'a line from before the send is outside its window',
     )
+    assert.deepEqual(doc.pdfLog.lines, [
+      "[server] TypeError: Cannot read properties of undefined (reading 'lineItems')",
+    ])
     const raw = JSON.stringify(out)
     for (const secret of [ALICE_PASSWORD, PRINCIPAL_B_CANARY])
       assert.ok(!raw.includes(secret), `${secret} reached the explore outcome`)
@@ -210,21 +221,28 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
     const text = rendered('r3', out, dir)
     assert.equal(countOf(text, HINT), 1, text)
     const json = JSON.parse(
-      renderExploreOutput('r3', out, { hostDir: dir, mountedAt: '/kovo-shared' }, true, { kind: 'none' }),
+      renderExploreOutput('r3', out, { hostDir: dir, mountedAt: '/kovo-shared' }, true, {
+        kind: 'none',
+      }),
     ) as { hint?: string }
     assert.equal(json.hint, HINT)
   })
 
   test('negative controls: a clean round and an unbound port carry no hint', async () => {
     const dir = scratch()
-    const clean = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript({
-      script: `await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')`,
-      archive: archiveOf(dir, 'r4'),
-    })
+    const clean = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript(
+      {
+        script: `await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')`,
+        archive: archiveOf(dir, 'r4'),
+      },
+    )
     assert.equal(clean.ok, true, JSON.stringify(clean.error))
     assert.equal(countOf(rendered('r4', clean, dir), 'hint:'), 0)
 
-    const unbound = await hostFor(originOf(server), proveHostTestPorts().targetLogs).runExploreScript({
+    const unbound = await hostFor(
+      originOf(server),
+      proveHostTestPorts().targetLogs,
+    ).runExploreScript({
       script: `
         await kovo.http('bob', '/api/v2/invoices/512/pdf')
         console.log(JSON.stringify(await kovo.targetLogs({ source: 'all' })))
@@ -257,12 +275,14 @@ describe('(b) source: sql shows the unscoped query beside its clean twin, litera
     const ring = createLoopbackLogRing(sanitizer())
     const server = await startTarget(ring, variant)
     try {
-      const out = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript({
-        script: `
+      const out = await hostFor(originOf(server), { kind: 'bound', reader: ring }).runExploreScript(
+        {
+          script: `
           await kovo.http('bob', '/api/v2/notes/${NOTE_ID}')
           console.log(JSON.stringify(await kovo.targetLogs({ source: 'sql' })))
         `,
-      })
+        },
+      )
       const read = printed<LogRead>(out)
       assert.equal(read.available, true, JSON.stringify(read))
       return read.lines!
@@ -302,7 +322,11 @@ describe('(c) a --prove round never reads target logs', () => {
       })
       assert.equal(out.confirmed, false)
       const text = consoleTextOf(out)
-      assert.match(text, /^logs \{"available":false,"source":"sql","reason":"proof_round"\}$/m, text)
+      assert.match(
+        text,
+        /^logs \{"available":false,"source":"sql","reason":"proof_round"\}$/m,
+        text,
+      )
       assert.equal(reader.reads, 0, 'a proof round must never call the reader')
     } finally {
       server.close()
@@ -331,7 +355,13 @@ describe('(d) an oversized read spills every redacted line to /kovo-scratch/logs
         `,
         archive: archiveOf(dir, 'r6'),
       })
-      const doc = printed<{ truncated: boolean; n: number; last: string; first: string; second: string }>(out)
+      const doc = printed<{
+        truncated: boolean
+        n: number
+        last: string
+        first: string
+        second: string
+      }>(out)
       assert.equal(doc.truncated, true)
       assert.ok(doc.n < NOISE_LINES)
       assert.equal(doc.first, '/kovo-scratch/logs/r6-1.log')
@@ -349,14 +379,18 @@ describe('(d) an oversized read spills every redacted line to /kovo-scratch/logs
   })
 })
 
-test('seamLogsPort: an undeclared seam binding is the counted no_lab_target, a declared one passes through', () => {
+test('seamLogsPort: the required seam binding passes through counted by kind; a cast seam without it fails closed', () => {
   const bumps: string[] = []
-  const undeclared = seamLogsPort({} as V9Option7ExecutionSeam, n => void bumps.push(n))
-  assert.deepEqual(undeclared, { kind: 'unavailable', reason: 'no_lab_target' })
-  assert.deepEqual(bumps, ['kernel.target_logs_undeclared'])
   const ring = createLoopbackLogRing(sanitizer())
-  const bound = seamLogsPort({ v9TargetLogs: { kind: 'bound', reader: ring } } as V9Option7ExecutionSeam, () =>
-    assert.fail('a declared binding is never counted undeclared'),
-  )
-  assert.equal(bound.kind, 'bound')
+  const bound: ProveLogsPort = { kind: 'bound', reader: ring }
+  assert.equal(seamLogsPort({ v9TargetLogs: bound }, n => void bumps.push(n)), bound)
+  const none: ProveLogsPort = { kind: 'unavailable', reason: 'no_lab_target' }
+  assert.equal(seamLogsPort({ v9TargetLogs: none }, n => void bumps.push(n)), none)
+  const undeclared = { v9TargetLogs: undefined } as unknown as Pick<V9Option7ExecutionSeam, 'v9TargetLogs'>
+  assert.deepEqual(seamLogsPort(undeclared, n => void bumps.push(n)), none)
+  assert.deepEqual(bumps, [
+    'kernel.target_logs_bound',
+    'kernel.target_logs_unavailable',
+    'kernel.target_logs_undeclared',
+  ])
 })

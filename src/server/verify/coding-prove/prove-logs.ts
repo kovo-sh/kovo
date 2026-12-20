@@ -14,7 +14,10 @@
  */
 import { join, posix } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import {
+  crossSiteHostNow,
+  type CrossSiteHostSpan,
+} from '../../boundary/browser/cross-site-wire-recorder.ts'
 import type {
   TargetLogQuery,
   TargetLogReaderPort,
@@ -28,9 +31,6 @@ import {
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
 import { assertNever } from '../../run-status.ts'
-import { exchangeHostSpanOf } from './prove-cross-site-settlement.ts'
-import { exchangeIdOf } from './prove-explicit-bindings.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** The run's target log binding (`CodingProveHostOptions.targetLogs`). */
@@ -62,7 +62,9 @@ export interface ProveLogScratch {
  * container root); a round without a worker script id (`runTag`) or scratch dir spills nothing.
  */
 export function exploreLogScratchOf(
-  archive: { readonly scratchDir: string; readonly containerDir?: string; readonly runTag?: string } | undefined,
+  archive:
+    | { readonly scratchDir: string; readonly containerDir?: string; readonly runTag?: string }
+    | undefined,
   defaultContainerDir: string,
 ): { readonly logScratch?: ProveLogScratch } {
   if (archive?.runTag === undefined) return {}
@@ -85,11 +87,16 @@ export type ProveLogsRoundPhase =
     }
   | { readonly kind: 'proof' }
 
+/**
+ * A `since` exchangeId as the round recorded it: its `kovo.http` host-clock span (`exchangeHostSpanOf`), `unstamped`
+ * (a `kovo.sync` / jar / browser hop carries none) or `unknown` (not an exchange of this round).
+ */
+export type ProveLogsExchangeSpan = CrossSiteHostSpan | 'unstamped' | 'unknown'
+
 export interface ProveLogsRoundContext {
   readonly port: ProveLogsPort
   readonly phase: ProveLogsRoundPhase
-  /** The round's recorded exchanges (a `since` response / exchangeId resolves against them). */
-  readonly exchanges: () => readonly RecordedProveExchange[]
+  readonly exchangeSpanOf: (exchangeId: string) => ProveLogsExchangeSpan
   /** The round's minted-value scrub (runs on every line and the spill). */
   readonly scrub: (text: string) => string
   readonly signal: AbortSignal
@@ -115,9 +122,18 @@ export type KovoTargetLogsResult =
 
 const USAGE =
   "await kovo.targetLogs({ source?: 'server' | 'sql' | 'all', since?: 'round' | res | cursor, tail?: number, grep?: string })"
-const SOURCES: ReadonlySet<string> = new Set<TargetLogSource>(['server', 'sql', 'all'])
-const OPTION_KEYS: ReadonlySet<string> = new Set(['source', 'since', 'tail', 'grep'])
-const SAFE_RUN_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+// Exhaustive typed tables (a new port source is a compile error until admitted here).
+const SOURCE_TABLE: Readonly<Record<TargetLogSource, true>> = { server: true, sql: true, all: true }
+const OPTION_TABLE: Readonly<Record<'source' | 'since' | 'tail' | 'grep', true>> = {
+  source: true,
+  since: true,
+  tail: true,
+  grep: true,
+}
+
+/** A run tag is one plain path segment (`r<N>`): never a separator, a dot-leading or an empty name. */
+const isPlainSegment = (tag: string): boolean =>
+  tag.length > 0 && !tag.startsWith('.') && posix.basename(tag) === tag && !tag.includes('\\')
 
 type SinceArg =
   | { readonly kind: 'round' }
@@ -136,16 +152,24 @@ const misuse = (problem: string): never => {
   throw new ProveSandboxApiMisuseError(`kovo.targetLogs: ${problem}`, USAGE)
 }
 
+/** A `since` response (its `exchangeId`) or exchangeId string; anything else is misuse. */
+function exchangeIdArg(raw: unknown): string {
+  const id = raw !== null && typeof raw === 'object' ? (raw as { exchangeId?: unknown }).exchangeId : raw
+  return typeof id === 'string' && id.length > 0
+    ? id
+    : misuse("since must be 'round', a response / exchangeId of this round, or a prior cursor")
+}
+
 function parseOptions(raw: unknown): ParsedOptions {
   if (raw === undefined)
     return { source: 'server', since: { kind: 'round' }, tail: undefined, grep: undefined }
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
     return misuse('expected an options object')
   const o = raw as Record<string, unknown>
-  const unknown = Object.keys(o).find(k => !OPTION_KEYS.has(k))
+  const unknown = Object.keys(o).find(k => !Object.hasOwn(OPTION_TABLE, k))
   if (unknown !== undefined) misuse(`unknown option ${JSON.stringify(unknown)}`)
   const { source = 'server', since, tail, grep } = o
-  if (typeof source !== 'string' || !SOURCES.has(source))
+  if (typeof source !== 'string' || !Object.hasOwn(SOURCE_TABLE, source))
     misuse(`source must be 'server', 'sql' or 'all'`)
   if (tail !== undefined && !(Number.isSafeInteger(tail) && (tail as number) > 0))
     misuse('tail must be a positive integer')
@@ -155,7 +179,7 @@ function parseOptions(raw: unknown): ParsedOptions {
       ? { kind: 'round' }
       : typeof since === 'string'
         ? { kind: 'string', value: since }
-        : { kind: 'exchange', id: exchangeIdOf(since, 'kovo.targetLogs since', USAGE) }
+        : { kind: 'exchange', id: exchangeIdArg(since) }
   return {
     source: source as TargetLogSource,
     since: sinceArg,
@@ -173,15 +197,7 @@ type SinceWindow = Pick<TargetLogQuery, 'sinceEpochMs' | 'cursor'>
 const wallClockOf = (hostMs: number): number => hostMs + (Date.now() - crossSiteHostNow())
 
 /** The host window of a `since` exchange: its send minus the lead, read once its flush grace has passed. */
-async function exchangeWindow(
-  exchange: RecordedProveExchange,
-  signal: AbortSignal,
-): Promise<SinceWindow> {
-  const span = exchangeHostSpanOf(exchange)
-  if (span === null)
-    return misuse(
-      `${exchange.exchangeId} has no host send time (a kovo.sync / jar / browser hop): use since: 'round'`,
-    )
+async function exchangeWindow(span: CrossSiteHostSpan, signal: AbortSignal): Promise<SinceWindow> {
   const wait = span.done + TARGET_LOG_EXCHANGE_FLUSH_GRACE_MS - crossSiteHostNow()
   if (wait > 0) await sleep(wait, undefined, { signal })
   return { sinceEpochMs: wallClockOf(span.sent - TARGET_LOG_EXCHANGE_LEAD_MS) }
@@ -195,15 +211,17 @@ function sinceWindow(
   switch (since.kind) {
     case 'round':
       return { sinceEpochMs: wallClockOf(startedAtMs) }
-    case 'exchange': {
-      const ex = ctx.exchanges().find(e => e.exchangeId === since.id)
-      return ex
-        ? exchangeWindow(ex, ctx.signal)
-        : misuse(`${since.id} is not a recorded exchange of this round`)
-    }
+    case 'exchange':
     case 'string': {
-      const ex = ctx.exchanges().find(e => e.exchangeId === since.value)
-      return ex ? exchangeWindow(ex, ctx.signal) : { cursor: since.value }
+      const id = since.kind === 'exchange' ? since.id : since.value
+      const span = ctx.exchangeSpanOf(id)
+      if (span === 'unknown')
+        return since.kind === 'string'
+          ? { cursor: since.value }
+          : misuse(`${id} is not a recorded exchange of this round`)
+      if (span === 'unstamped')
+        return misuse(`${id} has no host send time (a kovo.sync / jar / browser hop): use since: 'round'`)
+      return exchangeWindow(span, ctx.signal)
     }
     default:
       return assertNever(since, 'SinceArg')
@@ -225,7 +243,7 @@ export function createProveLogsApi(
       count('spill_unbound')
       return null
     }
-    if (!SAFE_RUN_TAG_RE.test(scratch.runTag)) throw new TypeError('invalid explore log run tag')
+    if (!isPlainSegment(scratch.runTag)) throw new TypeError('invalid explore log run tag')
     spills += 1
     const file = `${scratch.runTag}-${spills}.log`
     mkdirShared(scratch.hostDir)

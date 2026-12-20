@@ -107,6 +107,7 @@ import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
 import { offerCrossSiteTokensBeforeDispatch } from './prove-cross-site-redeemed-tokens.ts'
 import {
   buildCrossSiteDiffRecord,
+  exchangeHostSpanOf,
   recordCrossSiteClickjackingRound,
   recordCrossSitePage,
   recordCrossSiteRound,
@@ -432,8 +433,14 @@ export function openRoundSandbox(
   io.onTargetLogs(core.targetLogs.kind)
   const targetLogs = createProveLogsApi({
     port: core.targetLogs,
-    phase: round === 0 ? { kind: 'explore', startedAtMs: openedAtMs, scratch: io.logScratch ?? null } : { kind: 'proof' },
-    exchanges: () => state.exchanges,
+    phase:
+      round === 0
+        ? { kind: 'explore', startedAtMs: openedAtMs, scratch: io.logScratch ?? null }
+        : { kind: 'proof' },
+    exchangeSpanOf: id => {
+      const ex = state.exchanges.find(e => e.exchangeId === id)
+      return ex === undefined ? 'unknown' : (exchangeHostSpanOf(ex) ?? 'unstamped')
+    },
     scrub,
     signal: state.signal,
     onCounter: core.onCounter,

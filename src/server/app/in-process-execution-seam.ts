@@ -57,7 +57,6 @@ import { openRunSession, type RunSession } from '../orchestration/run-session.ts
 import {
   createLlmTurnSource,
   sessionSeamRunFields,
-  sessionTargetLogs,
 } from '../orchestration/run-session-turn-sources.ts'
 import { releaseScopedBrowserForRun } from '../orchestration/browser-lifecycle.ts'
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
@@ -718,7 +717,7 @@ export async function createInProcessExecutionSeam(
     const seam: V9Option7ExecutionSeam = {
       ...live,
       v9FsSentinel: fsSentinel,
-      v9TargetLogs: opts.targetLogs ?? sessionTargetLogs(bound),
+      v9TargetLogs: opts.targetLogs ?? live.v9TargetLogs,
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).
