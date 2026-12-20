@@ -371,6 +371,7 @@ describe('sealed outcome: non-REST transports never credit ok', () => {
             ['content-type', 'application/json'],
             ['Content-Type', 'text/html'],
           ],
+          responseSetCookieTruncated: false,
         },
       },
     ])

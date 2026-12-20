@@ -62,6 +62,7 @@ export type UnobservedRejectSuffix =
   | 'exchange_unsealable'
   | 'request_absent'
   | 'headers_unrecorded'
+  | 'header_truncated'
   | 'operation_undecodable'
   | 'operation_opaque'
   | EvidenceBindingUnobservedSuffix
@@ -179,6 +180,12 @@ export type WireHeaderLines = readonly (readonly [string, string])[]
 export interface SealInputWireCarrier {
   readonly requestHeaders: WireHeaderLines | null
   readonly responseHeaders: WireHeaderLines | null
+  /**
+   * DJ-RCP S0 (CE-13/CE-21): custody cut at least one raw response `Set-Cookie` line, so the recorded `set-cookie`
+   * lines are a partial reading: `wireHeaders(ref, 'response', 'set-cookie')` is `header_truncated`, never a value.
+   * Independent of the body cut (`x-kovo-truncated`); every other header name reads as recorded.
+   */
+  readonly responseSetCookieTruncated: boolean
 }
 
 /** An exchange sealed with its request. Response-only exchanges leave every request dimension of `bind()` unobserved. */

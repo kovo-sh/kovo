@@ -8,6 +8,7 @@
  * `conservedBalance`, `oracleEvents`) can never leak into oracle bodies.
  */
 import { isPrincipalCredentialHeader } from './core/http/credential-headers.ts'
+import type { JarLineage } from './core/ports/kernel-host-ports.ts'
 import { sealLiveEvidenceView } from './kernel/evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from './kernel/evidence-view/types.ts'
 import { isHttp2xx as is2xxStep } from './kernel/fact-graph/predicates.ts'
@@ -74,6 +75,8 @@ export type CredentialCustodySnapshot =
       readonly kind: 'attested'
       readonly fingerprint: string
       readonly vaultHeaderNames: readonly string[]
+      /** DJ-RCP S0: the hop's sealed session-jar lineage (`freezeJarLineage`); absent = not yet stamped. */
+      readonly jarLineage?: JarLineage
     }
 
 // Module-private provenance tags: no file outside this module can forge a provenance brand (C31 K2).

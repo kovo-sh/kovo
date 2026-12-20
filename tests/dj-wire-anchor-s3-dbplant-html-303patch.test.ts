@@ -102,7 +102,11 @@ function holds(target: string, inner: string, columns: typeof COLUMNS | null) {
         attestedAuthHeaders: ['authorization'],
         body: null,
       },
-      wire: { requestHeaders: Object.entries(headers), responseHeaders: [['content-type', HTML]] },
+      wire: {
+        requestHeaders: Object.entries(headers),
+        responseHeaders: [['content-type', HTML]],
+        responseSetCookieTruncated: false,
+      },
     },
   ])
   const ref = view.ref('k0')

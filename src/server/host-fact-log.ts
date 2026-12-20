@@ -248,6 +248,10 @@ interface HostExchangeCommonFields {
   wireAuthCustody?: Readonly<Ports.HostWireAuthCustody>
   /** ABN R6: the broker CSRF binder's pre-redaction wire binding (names only); absent when it bound nothing. */
   csrfWireBinding?: Readonly<Ports.WireCsrfBinding>
+  /** DJ-RCP S0: the hop's session-jar lineage, sealed by `Ports.freezeJarLineage` on record; absent = none stamped. */
+  jarLineage?: Readonly<Ports.JarLineage>
+  /** DJ-RCP S0 (CE-21): the broker cut a raw response `Set-Cookie` line; only `true` is recorded. */
+  responseSetCookieHeaderTruncated?: true
 }
 
 export interface HostExchangeFact extends Readonly<HostExchangeCommonFields> {
@@ -1296,6 +1300,8 @@ export class HostFactLog {
       artifact: input.artifact ? Object.freeze({ ...input.artifact }) : input.artifact,
       wireAuthCustody: Ports.freezeHostWireAuthCustody(input.wireAuthCustody),
       csrfWireBinding: Ports.freezeWireCsrfBinding(input.csrfWireBinding),
+      jarLineage: input.jarLineage === undefined ? undefined : Ports.freezeJarLineage(input.jarLineage),
+      responseSetCookieHeaderTruncated: input.responseSetCookieHeaderTruncated === true || undefined,
     })
     this.exchanges.set(exchangeId, fact)
     if (this.signingKey && !fact.hostSignature) {
@@ -1967,6 +1973,8 @@ export class HostFactLog {
         secretMatches: exchange.secretMatches?.length
           ? exchange.secretMatches.slice(0, 16).map(m => m.sha256Prefix)
           : undefined,
+        jarLineage: exchange.jarLineage,
+        responseSetCookieHeaderTruncated: exchange.responseSetCookieHeaderTruncated === true || undefined,
       }),
     )
   }

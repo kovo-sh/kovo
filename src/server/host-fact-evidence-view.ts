@@ -206,7 +206,12 @@ export function sealHostFactEvidence(
             ?.vaultHeaderNames ?? [],
         body: fact.rawRequestBody,
       },
-      wire: { requestHeaders, responseHeaders },
+      // DJ-RCP S0 (CE-21): a cut raw `Set-Cookie` line seals that header unobserved; never the body-cut mark.
+      wire: {
+        requestHeaders,
+        responseHeaders,
+        responseSetCookieTruncated: fact.responseSetCookieHeaderTruncated === true,
+      },
     })
   })
   return Object.freeze({ view: sealLiveEvidenceView(sealed), claimed, unplaced })
