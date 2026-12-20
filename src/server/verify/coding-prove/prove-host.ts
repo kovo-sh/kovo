@@ -382,7 +382,12 @@ export class CodingProveHost {
       scriptPhase: runRoundScriptPhase,
       // Every proof round settles through the shared settlement core (sys-contract-canary 5d pin).
       settle: async (core, state, input, used) =>
-        adjudicatedLaunderingReject(core, state, input, await settleRound(core, state, input, used)),
+        adjudicatedLaunderingReject(
+          core,
+          state,
+          input,
+          await settleRound(core, state, input, used),
+        ),
     }
     this.defaultRoundTimeoutMs = Math.max(
       DEFAULT_PROVE_ROUND_TIMEOUT_MS,

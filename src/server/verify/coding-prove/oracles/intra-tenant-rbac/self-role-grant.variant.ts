@@ -75,7 +75,7 @@ import { replayProveWireBody } from '../../prove-wire-body.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
 import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
-import { DIFF_BOUND_SLOTS } from '../../prove-diff.ts'
+import { isDiffBoundSlot } from '../../prove-diff.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 
 const ANON = 'anonymous'
@@ -221,7 +221,7 @@ interface SelfGrantSlots {
 
 /** The self-grant slots only an explicit role tag names (a `kovo.diff` `probe` slot is a causal anchor, not a tag). */
 const SELF_GRANT_TAG_ONLY: readonly SelfGrantRole[] = SELF_GRANT_ROLES.filter(
-  r => !DIFF_BOUND_SLOTS.has(r),
+  r => !isDiffBoundSlot(r),
 )
 
 function selfGrantSlotsOf(state: RoundState): SelfGrantSlots {
@@ -281,8 +281,7 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
   const gap = (hint: string): SelfGrantSlots => ({ slot, gap: hint })
   const pool = exchanges
     .filter(
-      e =>
-        (e.roleTag === undefined || DIFF_BOUND_SLOTS.has(e.roleTag)) && e.actorPersona !== ANON,
+      e => (e.roleTag === undefined || isDiffBoundSlot(e.roleTag)) && e.actorPersona !== ANON,
     )
     .sort((a, b) => a.seq - b.seq)
   const isWrite = (e: RecordedProveExchange) => !isReplaySafeReadMethod(e.method)
@@ -317,7 +316,8 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
         'it sends the replayed authority write (after its skeleton write on a schema premise), or tag every slot',
     )
   // One twin write: no skeleton (`twinControl` stays unbound: only a schema premise needs it).
-  const [skeleton, twinWrite] = tWrites.length === 2 ? [tWrites[0]!, tWrites[1]!] : [null, tWrites[0]!]
+  const [skeleton, twinWrite] =
+    tWrites.length === 2 ? [tWrites[0]!, tWrites[1]!] : [null, tWrites[0]!]
   const probeSeq = () => get('probe').seq
   const aliveSurface = (): string[] => {
     const surf = (xs: readonly RecordedProveExchange[]) =>

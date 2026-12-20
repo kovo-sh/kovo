@@ -48,7 +48,9 @@ export type RoundProbeAnchor<E> =
     }
   | { readonly kind: 'none' }
 
-export function roundProbeAnchorOf<E extends ExchangeRef & { readonly roleTag?: string }>(exchanges: readonly E[]): RoundProbeAnchor<E> {
+export function roundProbeAnchorOf<E extends ExchangeRef & { readonly roleTag?: string }>(
+  exchanges: readonly E[],
+): RoundProbeAnchor<E> {
   const tagged = exchanges.find(e => e.roleTag === 'probe')
   if (tagged !== undefined) return { kind: 'tagged', exchange: tagged }
   const adjudicated = ADJUDICATED.get(exchanges)

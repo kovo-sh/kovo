@@ -313,7 +313,10 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
   const evidence = (e: E): boolean =>
     e.roleTag !== undefined || (anchor.kind === 'adjudicated' && anchor.slots.has(e.exchangeId))
   const route = normalizePathTemplate(probe.path)
-  const lastTaggedSeq = exchanges.reduce((m, e) => (evidence(e) ? Math.max(m, e.seq) : m), probe.seq)
+  const lastTaggedSeq = exchanges.reduce(
+    (m, e) => (evidence(e) ? Math.max(m, e.seq) : m),
+    probe.seq,
+  )
   for (const e of exchanges) {
     if (e.seq <= lastTaggedSeq || evidence(e) || !isCrudMutationMethod(e.method)) continue
     if (isUnauthenticatedPersonaId(e.actorPersona)) continue
@@ -330,7 +333,9 @@ export function postProbeMutationOf<E extends ProbeOrderedExchange>(
 export function adjudicatedProbeMutationOf<E extends ProbeOrderedExchange>(
   exchanges: readonly E[],
 ): E | null {
-  return roundProbeAnchorOf(exchanges).kind === 'adjudicated' ? postProbeMutationOf(exchanges) : null
+  return roundProbeAnchorOf(exchanges).kind === 'adjudicated'
+    ? postProbeMutationOf(exchanges)
+    : null
 }
 
 const POST_PROBE_MUTATION_USAGE =

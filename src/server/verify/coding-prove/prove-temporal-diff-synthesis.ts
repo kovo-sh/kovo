@@ -15,7 +15,7 @@
  */
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { DIFF_BOUND_SLOTS } from './prove-diff.ts'
+import { isDiffBoundSlot } from './prove-diff.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
   dispatchPreparedExchange,
@@ -32,7 +32,7 @@ export const temporalSurfaceOf = (e: RecordedProveExchange): string =>
 
 /** An exchange a temporal settlement may derive an arm from: untagged, or bound by a `kovo.diff` call. */
 export const temporalCausalPoolMember = (e: RecordedProveExchange): boolean =>
-  e.roleTag === undefined || DIFF_BOUND_SLOTS.has(e.roleTag)
+  e.roleTag === undefined || isDiffBoundSlot(e.roleTag)
 
 /** The round's one `kovo.diff` revocation anchor: its `probe` and its post-probe `afterRead` (`null`: none, or two). */
 export interface TemporalDiffAnchor {
