@@ -131,6 +131,7 @@ import { classifySyntheticHandoff, formatTargetBranchPlan, readFreshHandoff, rep
 import { recordCooldownLease, retryPlacementLadder, targetBranchProblem, targetLockDir } from './lib/kovo-dispatch-helpers.mjs'
 import { ALLOW_RAW_SECURITY_TERMS_FLAG, formatBriefLintFailure, lintDispatchJobs } from './check-worker-brief.mjs'
 import { runDispatchValidate, VALIDATE_FLAG } from './lib/kovo-dispatch-validate.mts'
+import { applyDagSignoffOrigin, createDispatchSignoffs, MILESTONE_ID_FLAG, ORIGIN_ROOM_FLAG, signoffOriginFields } from './lib/kovo-dispatch-signoff.mts'
 import { SNIPER_VERIFY_FLAG, normalizeSniperVerify, parseSniperVerifyFlag } from './lib/kovo-dispatch-sniper-verify.mts'
 import { JOB_PROFILES, PoolConfigError, REMOTE_PATH_PREFIX, WAIT_EXIT_CODE, loadPoolConfig, shellQuote, validateBranchName } from './pool-scheduler.mjs'
 import { excludeBrokerNodes } from './lib/pool-registry.mts'
@@ -230,6 +231,7 @@ JOB_KEYS.add('priority').add('reviewModel').add('extraRef').add('resliceOf').add
 JOB_KEYS.add('criticalReason') // p0|merge-infra|main-red; a critical job without one defaults to p0 (jobCriticalReason)
 JOB_KEYS.add('sniperVerify') // warm-farm pre-merge live check (kovo-dispatch-sniper-verify.mts)
 JOB_KEYS.add('attach') // read-only input files shipped to the worker (dispatch-attachments.mts)
+JOB_KEYS.add('originRoom').add('milestoneId') // design-jam sign-off ledger key (kovo-dispatch-signoff.mts)
 /** Fleet lane: `critical|high|normal|low` or a case-insensitive `p0..p3` alias, normalized to the canonical lane. */
 const parseLane = (raw, where) => parseMergePriority(normalizeTicketPriority(raw), where, KovoDispatchUsageError)
 const criticalReasonOf = (raw) => {
@@ -364,6 +366,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          Defaults to p0 for a critical job (DAG job field "criticalReason"); critical never parks.
   --drum <id>            value-stream drum the single job's high merge-train ticket feeds (DAG job field "drum";
                          scripts/lib/merge-train-drum.mts). Needs --merge-priority/--priority high; else exit 2.
+  --origin-room <slug> --milestone-id <id>  design-jam room + milestone this job serves (declared together; DAG job
+                         or manifest-object fields "originRoom"/"milestoneId"): registers a pending sign-off at launch
+                         and prints SIGNOFF_DUE once its implement branches land (scripts/pending-signoffs.mts).
                          Before any merge, a clean branch failing check-oxfmt-changed on formatting only gets
                          a "style: auto-oxfmt before merge gate" commit (PRE_GATE_OXFMT, zero LLM), then a
                          PRE_ENQUEUE_CHECK (tsc + graph-selected tests on the branch merged with main; a failure
@@ -567,6 +572,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(sniper ? { sniperVerify: sniper } : {}),
     ...normalizeLabels(raw, `${where} (${stream})`, KovoDispatchUsageError),
     ...normalizeProofGtJobFields(raw, `${where} (${stream})`, KovoDispatchUsageError),
+    ...signoffOriginFields(raw, `${where} (${stream})`, KovoDispatchUsageError),
   }
 }
 
@@ -607,6 +613,7 @@ function normalizeAuditBranch(raw, mode, where) {
 const SINGLE_FLAGS = { '--stream': 'stream', '--prompt-file': 'promptFile', '--model': 'model', '--mode': 'mode', '--out': 'out' }
 Object.assign(SINGLE_FLAGS, { '--title': 'title', '--why': 'why' })
 SINGLE_FLAGS[AUDIT_BRANCH_FLAG] = 'auditBranch'
+Object.assign(SINGLE_FLAGS, { [ORIGIN_ROOM_FLAG]: 'originRoom', [MILESTONE_ID_FLAG]: 'milestoneId' })
 SINGLE_FLAGS['--prove-flip'] = 'proveFlip' // <case-id-csv>: the Proof-GT replay gate before R3-05 / enqueue
 Object.assign(SINGLE_FLAGS, { '--target-mirror': 'targetMirror', '--job-kind': 'jobKind', '--lane': 'lane', '--service-tier': 'serviceTier' })
 const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kernel-review': 'kernelReview', '--allow-kernel': 'allowKernel' }
@@ -715,6 +722,7 @@ export function parseDispatchArgs(
     const { path, list, waveTitle, allowDeepDagReason } = read
     opts.waveTitle ||= waveTitle
     opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
+    applyDagSignoffOrigin(opts.dag, read.signoffOrigin, KovoDispatchUsageError) // manifest-wide originRoom/milestoneId
     assertAgentDocsDispatchLeases(opts.dag, leaseGlobsOverlap, KovoDispatchUsageError, isGeminiAgentDocsAuthor)
     opts.allowDeepDagReason ??= allowDeepDagReason // the CLI flag wins over the manifest's
     opts.dagCriticalPath = gateDagParallelism(opts, notice)
@@ -2260,7 +2268,12 @@ export async function runKovoDispatch(argv, deps = {}) {
     const appendWindowSec = opts.appendWindowSec ?? APPEND_WINDOW_SEC
     const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob, say }
     live.UsageError = KovoDispatchUsageError
-    host.openLiveRun = (p) => openDagRun({ ...live, baseRef: p.baseSha })
+    const signoffs = createDispatchSignoffs(opts.jobs, { env, say })
+    host.openLiveRun = (p) => {
+      const run = openDagRun({ ...live, baseRef: p.baseSha })
+      signoffs.launch({ runId: run?.runId ?? null, baseSha: p.baseSha }) // before any node spawns
+      return run
+    }
     dagDeps.mergeTrain = mainMergeTrain(opts, repoRoot, deps, say)
     // Tip-keyed train re-merge; --target-branch has no train, so merge-stream.sh is then the only lander (an async
     // child: a blocking spawnSync here froze lease heartbeats and SIGTERM for the whole red-main wait).
@@ -2272,7 +2285,9 @@ export async function runKovoDispatch(argv, deps = {}) {
     } finally {
       sessions.close() // terminal: every ledgered stream's transcript (+ a landed job's clean worktree) is removed
     }
-    return promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
+    const dagCode = await promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
+    signoffs.settle({ repoRoot }) // SIGNOFF_DUE once every implement branch of a milestone is on the mainline
+    return dagCode
   }
   deps.compactOutput?.arm()
   if (!poolConfigOk(env, deps, stderr)) return rejected('pool_config')
@@ -2280,6 +2295,8 @@ export async function runKovoDispatch(argv, deps = {}) {
   if (!target.ok) return rejected('target_branch')
   if (target.moved || queueGated) plan = planFor(opts) // the job branches from the synced / post-park tip
   const mergeTrain = mainMergeTrain(opts, plan.repoRoot, deps, say)
+  const signoffs = createDispatchSignoffs(opts.jobs, { env, say })
+  signoffs.launch({ runId: null, baseSha: plan.baseSha })
   let res
   try {
     res = await executeRecorded(plan, opts, { ...deps, mergeTrain })
@@ -2288,7 +2305,9 @@ export async function runKovoDispatch(argv, deps = {}) {
   }
   const { exitCode, rows } = res
   stdout.write(formatSummary(rows, exitCode))
-  return promoteTargetToMain(opts, exitCode, { repoRoot: plan.repoRoot, env, deps, say })
+  const code = await promoteTargetToMain(opts, exitCode, { repoRoot: plan.repoRoot, env, deps, say })
+  signoffs.settle({ repoRoot: plan.repoRoot })
+  return code
 }
 
 /**

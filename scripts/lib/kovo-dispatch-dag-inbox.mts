@@ -36,6 +36,7 @@ import { ALLOW_PROACTIVE_CYBER_FLAG, proactiveCyberRefusal } from './dispatch-pr
 import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-dag-append-guard.mts'
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { ANY_ROOM_FLAG, dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
+import { rejectAppendSignoffOrigin } from './kovo-dispatch-signoff.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>
@@ -150,7 +151,12 @@ const { readDispatchManifest } = (await import(sibling('./dispatch-title-why.mjs
   readDispatchManifest(
     file: string,
     o: { cwd: string; readFile: (p: string) => string; UsageError: UsageErrorCtor },
-  ): { path: string; list: unknown; allowDeepDagReason?: string }
+  ): {
+    path: string
+    list: unknown
+    allowDeepDagReason?: string
+    signoffOrigin: { originRoom?: unknown; milestoneId?: unknown }
+  }
 }
 
 export const APPEND_FLAG = '--append'
@@ -802,6 +808,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
       if (!Array.isArray(m.list))
         throw new UsageError(`${APPEND_FLAG} --dag must be a JSON array or {"jobs": [...]}`)
       entries = m.list as RawEntry[]
+      rejectAppendSignoffOrigin(entries, m.signoffOrigin, UsageError) // the launching run owns the ledger row
       baseDir = dirname(m.path)
       args.allowDeepDagReason ??= m.allowDeepDagReason ?? null // the CLI flag wins over the manifest's
     } else entries = [args.single]

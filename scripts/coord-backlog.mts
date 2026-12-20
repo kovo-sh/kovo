@@ -5,12 +5,12 @@
  * `<state>/coord-backlog.jsonl` (scripts/lib/coord-backlog.mts holds the schema, store and ranking).
  *
  *   add  --json '<obj>' | --source <room> --track <t> --priority p0..p3 --urgency pull|interrupt --files a,b
- *        --summary <text> [--id <id>] [--ref <ref>] [--brief <path>] [--allow-kernel]
+ *        --summary <text> [--id <id>] [--ref <ref>] [--brief <path>] [--allow-kernel] [--origin-room <slug>]
  *   list [--track <t>] [--status open|claimed|done] [--source <s>] [--json]
  *   next [--track <t>] [--limit <n>] [--json] [--include-deferred] [--emit-dag <out.dag.json> ...]
  *   triage-c100 [--track <t>] [--json]
  *   claim <id...> [--by <name>]
- *   done  <id...> [--sha <sha>]
+ *   done  <id...> [--sha <sha>]   (the last open item of an `originRoom` closing prints SIGNOFF_DUE)
  *   prune-stale-merge-noise [--dry-run | --apply] [--older-than-hours <n>]
  *
  * Global: `--file <path>` overrides the store (hermetic tests). Exit 0 ok, 1 store/IO failure, 2 usage/validation.
@@ -32,6 +32,7 @@ import {
   writeFileAtomic,
 } from './lib/coord-backlog.mts'
 import type { BacklogItem, Priority, Status } from './lib/coord-backlog.mts'
+import { markSignoffDue, pendingSignoffsPath, signoffDueLine } from './pending-signoffs.mts'
 import { gateGitProbe, gateGitRead } from './lib/gate-git.mts'
 import {
   deferredFooter,
@@ -74,14 +75,14 @@ type Flags = Record<string, string | true>
 const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|claim|done|prune-stale-merge-noise> [options] [--file <path>]
   add   --json '<obj>' | --source <room> --track <t> --priority p0|p1|p2|p3 --urgency pull|interrupt
         --files a,b --summary <text> [--id <id>] [--ref <ref>] [--brief <path>] [--allow-kernel]
-        [--keep-track]  (QA friction reject:/proveResult: rows filed on systemic auto-route to recall/p0)
+        [--origin-room <slug>] [--keep-track]  (QA friction reject:/proveResult: rows filed on systemic auto-route to recall/p0)
   list  [--track <t>] [--status open|claimed|done] [--source <s>] [--json]
   next  [--track <t>] [--limit <n>] [--json] [--emit-dag <out.dag.json> [--brief-dir <dir>] [--model <m>]]
         Lane 0: open --track recall p0/p1 items rank ahead of every other track (c60, systemic, ...) at any priority.
         [--include-deferred]  also rank non-p0 pull items whose files are ALL on the C100 Wave 1-3 delete schedule
   triage-c100 [--track <t>] [--json]  open items: dispatch_now vs defer_to_causal_parity grouped by C100 wave
   claim <id...> [--by <name>]
-  done  <id...> [--sha <sha>]
+  done  <id...> [--sha <sha>]  (closing an originRoom's last open item marks its sign-off due: SIGNOFF_DUE)
   prune-stale-merge-noise [--dry-run | --apply] [--older-than-hours <n>]
         Preview by default. Close duplicate test classes or classes superseded by a green main commit.
         Only consider rows last updated more than 24 hours ago by default.
@@ -99,6 +100,7 @@ const VALUE_FLAGS: Record<string, readonly string[]> = {
     '--id',
     '--ref',
     '--brief',
+    '--origin-room',
   ],
   list: ['--track', '--status', '--source'],
   next: ['--track', '--limit', '--emit-dag', '--brief-dir', '--model'],
@@ -168,6 +170,7 @@ function addPayload(f: Flags): unknown {
       ref: val(f, '--ref'),
       briefPath: val(f, '--brief'),
       allowKernel: f['--allow-kernel'] === true ? true : undefined,
+      originRoom: val(f, '--origin-room'),
     }).filter(([, v]) => v !== undefined),
   )
 }
@@ -228,6 +231,22 @@ function latestGreenMain(cwd: string): { sha: string; committedAtMs: number } | 
   return { sha, committedAtMs: Number(seconds) * 1000 }
 }
 
+/** Each originRoom whose last open / claimed item just closed: its sign-off is due (pending-signoffs.mts). */
+function markRoomSignoffsDue(
+  closed: readonly BacklogItem[],
+  items: readonly BacklogItem[],
+  io: { env: Record<string, string | undefined>; now: string; stdout: Writable },
+): void {
+  const rooms = new Set(closed.flatMap(i => (i.originRoom === undefined ? [] : [i.originRoom])))
+  for (const room of rooms) {
+    const ofRoom = items.filter(i => i.originRoom === room)
+    if (ofRoom.some(i => i.status !== 'done')) continue
+    const landedShas = [...new Set(ofRoom.flatMap(i => (i.landedSha ? [i.landedSha] : [])))]
+    const input = { originRoom: room, milestoneId: null, landedShas, dagRunIds: [], now: io.now }
+    for (const r of markSignoffDue(input, pendingSignoffsPath(io.env))) io.stdout.write(`${signoffDueLine(r)}\n`)
+  }
+}
+
 export function main(
   argv: readonly string[] = process.argv.slice(2),
   {
@@ -269,15 +288,16 @@ export function main(
     }
     if (cmd === 'claim' || cmd === 'done') {
       const by = val(flags, '--by') ?? env.USER ?? 'coordinator'
-      const changed = mutateBacklog(file, items => {
+      const { changed, after } = mutateBacklog(file, items => {
         const out =
           cmd === 'claim'
             ? claimItems(items, ids, by, now())
             : doneItems(items, ids, val(flags, '--sha') ?? null, now())
-        return { items: out.items, result: out.changed }
+        return { items: out.items, result: { changed: out.changed, after: out.items } }
       })
       for (const i of changed)
         stdout.write(`${i.status} ${i.id}${i.landedSha ? ` @${i.landedSha}` : ''}\n`)
+      if (cmd === 'done') markRoomSignoffsDue(changed, after, { env, now: now(), stdout })
       return 0
     }
     if (cmd === PRUNE) {

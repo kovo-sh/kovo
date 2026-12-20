@@ -15,7 +15,7 @@ export const WORKER_TITLE_ENV = 'KOVO_JOB_TITLE'
 export const WORKER_WHY_ENV = 'KOVO_JOB_WHY'
 export const LABEL_KEYS = Object.freeze(['title', 'why'])
 const LABEL_ENV = Object.freeze({ title: WORKER_TITLE_ENV, why: WORKER_WHY_ENV })
-const MANIFEST_OBJECT_KEYS = new Set(['title', 'jobs', 'allowDeepDagReason'])
+const MANIFEST_OBJECT_KEYS = new Set(['title', 'jobs', 'allowDeepDagReason', 'originRoom', 'milestoneId'])
 
 /** One display line: control chars / newlines -> single space, whitespace collapsed, trimmed. */
 export function sanitizeLabel(value) {
@@ -88,8 +88,9 @@ export function labelEnvShellLines(labels = {}, shellQuote) {
 }
 
 /**
- * Read a DAG manifest as a bare job array or as jobs with an optional display title and DAG-wide
- * `allowDeepDagReason` (the audited dag-parallelism-gate override).
+ * Read a DAG manifest as a bare job array or as jobs with an optional display title, DAG-wide
+ * `allowDeepDagReason` (the audited dag-parallelism-gate override) and the raw DAG-wide sign-off pair
+ * `signoffOrigin` (`originRoom` / `milestoneId`, validated by kovo-dispatch-signoff.mts).
  */
 export function readDispatchManifest(file, { cwd, readFile, UsageError }) {
   const path = resolve(cwd, file)
@@ -100,11 +101,11 @@ export function readDispatchManifest(file, { cwd, readFile, UsageError }) {
     throw new UsageError(`cannot read --dag ${file}: ${err?.message ?? err}`)
   }
   if (Array.isArray(parsed) || !parsed || typeof parsed !== 'object')
-    return { path, list: parsed, waveTitle: '' }
+    return { path, list: parsed, waveTitle: '', signoffOrigin: {} }
   const unknown = Object.keys(parsed).filter(k => !MANIFEST_OBJECT_KEYS.has(k))
   if (unknown.length) {
     throw new UsageError(
-      `--dag manifest object has unknown key(s): ${unknown.join(', ')} (allowed: title, jobs, allowDeepDagReason)`,
+      `--dag manifest object has unknown key(s): ${unknown.join(', ')} (allowed: ${[...MANIFEST_OBJECT_KEYS].join(', ')})`,
     )
   }
   if (parsed.title !== undefined && typeof parsed.title !== 'string')
@@ -117,5 +118,6 @@ export function readDispatchManifest(file, { cwd, readFile, UsageError }) {
     list: parsed.jobs,
     waveTitle: sanitizeLabel(parsed.title),
     allowDeepDagReason: deep,
+    signoffOrigin: { originRoom: parsed.originRoom, milestoneId: parsed.milestoneId },
   }
 }

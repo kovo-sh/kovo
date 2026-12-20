@@ -35,6 +35,8 @@ export interface BacklogInput {
   ref?: string
   briefPath?: string
   allowKernel?: boolean
+  /** Design-jam room awaiting this item: its last item closing marks the room's sign-off due (pending-signoffs). */
+  originRoom?: string
 }
 export interface BacklogItem extends BacklogInput {
   id: string
@@ -82,6 +84,7 @@ const INPUT_KEYS: readonly string[] = [
   'ref',
   'briefPath',
   'allowKernel',
+  'originRoom',
 ]
 const STORED_KEYS: readonly string[] = [
   ...INPUT_KEYS,
@@ -153,6 +156,7 @@ export function validateInput(raw: unknown, cwd: string): BacklogInput {
     fail('allowKernel must be a boolean')
   const ref = optStr(raw.ref, 'ref')
   const brief = optStr(raw.briefPath, 'briefPath')
+  const originRoom = optStr(raw.originRoom, 'originRoom')
   return {
     ...(id !== undefined ? { id } : {}),
     source: str(raw.source, 'source'),
@@ -164,6 +168,7 @@ export function validateInput(raw: unknown, cwd: string): BacklogInput {
     ...(ref !== undefined ? { ref } : {}),
     ...(brief !== undefined ? { briefPath: resolve(cwd, brief) } : {}),
     ...(raw.allowKernel === true ? { allowKernel: true } : {}),
+    ...(originRoom !== undefined ? { originRoom } : {}),
   }
 }
 
@@ -321,6 +326,9 @@ export function addItem(
         ? { briefPath: input.briefPath }
         : {}),
       ...(input.allowKernel ? { allowKernel: true } : {}),
+      ...(match.originRoom === undefined && input.originRoom !== undefined
+        ? { originRoom: input.originRoom }
+        : {}),
       updatedAt: now,
     }
     return {
