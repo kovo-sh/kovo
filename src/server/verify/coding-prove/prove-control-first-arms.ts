@@ -223,7 +223,7 @@ function adoptedSingleRead(
  * custody is `unattested`: a verbatim replay of the prober's request could be a forgery-plane refusal of the PROBER's
  * token, never a peer authorization denial (H1), so no such control is ever recorded (fail closed).
  */
-async function peerControlArm(
+export async function peerControlArm(
   state: RoundState,
   hop: PreProbeHop,
   input: {

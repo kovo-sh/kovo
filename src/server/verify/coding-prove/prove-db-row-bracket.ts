@@ -26,7 +26,11 @@ import type {
   DbRowDiffBracket,
   DbRowDiffOriginQuiesce,
 } from '../../kernel/causal/db-row-diff-types.ts'
-import { FRESH_TENANTS_UNATTESTED } from '../../kernel/support/tenancy-grant-provenance.ts'
+import {
+  FRESH_TENANTS_UNATTESTED,
+  hostPlantedRowCustodyOf,
+  type DbRowGrantPremise,
+} from '../../kernel/support/tenancy-grant-provenance.ts'
 import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type {
@@ -38,6 +42,8 @@ import { rowKey, type OwnershipAnchors } from '../../runtime/lab/lab-db-seed-ado
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import { peerControlArm } from './prove-control-first-arms.ts'
+import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
@@ -52,18 +58,23 @@ import {
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { DbBracketPhase, DbBracketScope, RoundState } from './prove-round-state.ts'
+import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
 
 const PHASES: readonly DbBracketPhase[] = ['s0PreControl', 's1PreProbe', 's2PostProbe', 's3Persist']
 
 const norm = (s: string): string => s.trim().toLowerCase()
 
-/** Every host-planted row of every authenticated persona, its sole claimant as owner, and each owner's anchors. */
-function plantedScopeOf(core: ProveHostCore): Omit<DbBracketScope, 'target'> {
-  const personas = [...core.personaMap.values()].flatMap(p =>
+/** Every authenticated persona with a tenant: its normalized principal / tenant and its sealed planted rows. */
+const plantedPersonasOf = (core: ProveHostCore) =>
+  [...core.personaMap.values()].flatMap(p =>
     p.authenticated && p.tenant !== null
       ? [{ principal: norm(p.id), tenant: norm(p.tenant), rows: sealedRowsOf(p.seedRows) }]
       : [],
   )
+
+/** Every host-planted row of every authenticated persona, its sole claimant as owner, and each owner's anchors. */
+function plantedScopeOf(core: ProveHostCore): Omit<DbBracketScope, 'target'> {
+  const personas = plantedPersonasOf(core)
   const claims = new Map<string, { table: string; pk: string; owners: Set<string> }>()
   for (const p of personas)
     for (const r of p.rows) {
@@ -127,17 +138,65 @@ function addressedValues(url: URL, body: string | undefined): ReadonlySet<string
   return values
 }
 
-/** The ONE planted row of another principal the hop addresses (`null`: none or several). */
+/**
+ * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address). G4: the
+ * address is disambiguated against EVERY planted row before the actor's own rows are set aside, so a key the actor's
+ * row of another table shares (principal_a's `tasks/3` beside principal_b's `projects/3`), or an address that also
+ * names an actor-owned or co-owned row, fails closed instead of cross-binding to principal_b's row.
+ */
 function bracketTargetOf(
   targets: readonly DbRowTarget[],
   hop: Pick<PreProbeHop, 'persona' | 'resolvedUrl' | 'resolvedBody'>,
 ): DbRowTarget | null {
   const addressed = addressedValues(hop.resolvedUrl, hop.resolvedBody)
   const actor = norm(hop.persona)
-  const hits = targets.filter(
-    t => t.owner !== null && t.owner.principal !== actor && addressed.has(t.pk),
+  const hits = targets.filter(t => addressed.has(t.pk))
+  const foreign = hits.filter(t => t.owner !== null && t.owner.principal !== actor)
+  const target = foreign.length === 1 ? foreign[0]! : null
+  if (target === null) return null
+  if (targets.some(t => t !== target && t.pk === target.pk)) return null
+  return hits.length === 1 ? target : null
+}
+
+/**
+ * G3: the host's planted-row custody premise of `target`: its owner's sealed `owned` planted row, under declared FK
+ * parents no other tenant's planted row shares (`hostPlantedRowCustodyOf`); any miss is `unattested` (fail closed).
+ */
+function plantedRowPremiseOf(core: ProveHostCore, target: DbRowTarget): DbRowGrantPremise {
+  const owner = target.owner
+  const personas = plantedPersonasOf(core)
+  const row =
+    owner === null
+      ? undefined
+      : personas
+          .find(p => p.principal === owner.principal)
+          ?.rows.find(r => r.table === target.table && r.pk === target.pk)
+  if (owner === null || row === undefined) return hostPlantedRowCustodyOf(null)
+  const foreign = new Set(
+    personas
+      .filter(p => p.tenant !== owner.tenant)
+      .flatMap(p => p.rows.flatMap(r => r.fkParents))
+      .map(e => rowKey({ table: e.parentTable, pk: e.parentPk })),
   )
-  return hits.length === 1 ? hits[0]! : null
+  const foreignParent = row.fkParents.some(e =>
+    foreign.has(rowKey({ table: e.parentTable, pk: e.parentPk })),
+  )
+  return hostPlantedRowCustodyOf({ ...row, foreignParent })
+}
+
+/** The ONE third-tenant persona (neither the owner's nor the actor's live tenant) a bracket replays the probe as. */
+function bracketPeerOf(core: ProveHostCore, target: DbRowTarget, actor: string): string | null {
+  const owner = target.owner
+  const ownerPersona =
+    owner === null
+      ? undefined
+      : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
+  const ownerTenant =
+    ownerPersona === undefined ? null : liveTenantOf(core.personaMap, ownerPersona.id)
+  const actorTenant = liveTenantOf(core.personaMap, actor)
+  return ownerTenant === null || actorTenant === null
+    ? null
+    : thirdTenantPeerOf(core.personaMap, ownerTenant, actorTenant)
 }
 
 const port = (core: ProveHostCore) => (core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null)
@@ -190,8 +249,9 @@ export async function captureRoundDbSnapshot(
 
 /**
  * Bracket a probe hop's pre-probe window: `s0PreControl`, the round's own pre-probe arms (`arms`), the probe's
- * anonymous replay (adopted when an arm already sent that demand), then `s1PreProbe`. Any other hop, round or intent,
- * an unbound port, or a probe addressing no single foreign planted row only runs `arms`.
+ * anonymous replay and its third-tenant peer replay (G1: the authenticated non-entitled outsider the kernel requires;
+ * each adopted when an arm already sent that demand), then `s1PreProbe`. Any other hop, round or intent, an unbound
+ * port, or a probe addressing no single foreign planted row only runs `arms`.
  */
 export async function bracketDbRowPreWindow(
   core: ProveHostCore,
@@ -199,7 +259,7 @@ export async function bracketDbRowPreWindow(
   hop: PreProbeHop,
   signal: AbortSignal,
   arms: () => Promise<void>,
-  anonDispatch: ArmDispatch<CausalArm>,
+  dispatch: ArmDispatch<CausalArm>,
 ): Promise<void> {
   const intent = state.settlementIntent
   const eligible =
@@ -230,7 +290,22 @@ export async function bracketDbRowPreWindow(
   })
   const anon = anonDeleteControlArm(core, state, hop, decoded, onCounter)
   const arm: CausalArm = intent.mode === 'delete' ? anon : { ...anon, code: 'control_first_anon' }
-  await runArmSandwich(state.exchanges, { intent, arms: [arm], onCounter }, anonDispatch)
+  const peer = bracketPeerOf(core, target, hop.persona)
+  const demandKey = `${decoded.operationKey}\0${hop.resolvedHref}`
+  const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
+  const peerArm =
+    peer === null
+      ? null
+      : await peerControlArm(
+          state,
+          hop,
+          { peer, headers, operationKey: decoded.operationKey, demandKey },
+          dispatch,
+          onCounter,
+        )
+  if (peerArm === null) core.onCounter?.('coding_prove.db_row_bracket.peer_unarmed')
+  const controlArms = peerArm === null ? [arm] : [arm, peerArm]
+  await runArmSandwich(state.exchanges, { intent, arms: controlArms, onCounter }, dispatch)
   await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
 }
 
@@ -251,7 +326,7 @@ function phaseFacts(state: RoundState): Record<DbBracketPhase, HostDbRowSnapshot
  */
 export function buildDbRowDiffBracket(
   state: RoundState,
-  { probeId, controlIds, target, originQuiesce }: DbRowDiffBracketArgs,
+  { probeId, controlIds, target, originQuiesce, grantPremise }: DbRowDiffBracketArgs,
 ): DbRowDiffBracket | null {
   const ledger = state.dbRowSnapshots
   const scope = ledger.scope
@@ -269,6 +344,7 @@ export function buildDbRowDiffBracket(
     controlsInPreWindow: controlIds,
     probeExchangeId: probeId,
     originQuiesce,
+    grantPremise,
   }
 }
 
@@ -290,6 +366,8 @@ export interface DbRowDiffBracketArgs {
   readonly controlIds: readonly string[]
   readonly target: DbRowTarget
   readonly originQuiesce: DbRowDiffOriginQuiesce
+  /** The host's planted-row custody premise of `target` (G3, `plantedRowPremiseOf`). */
+  readonly grantPremise: DbRowGrantPremise
 }
 
 const UNQUIESCED: DbRowDiffOriginQuiesce = Object.freeze({
@@ -358,6 +436,11 @@ export async function armDbRowDiffRequest(
   })
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
+  // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
+  const peer = bracketPeerOf(core, scope.target, probe.actorPersona)
+  const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
+  if (peer === null || outsider === undefined)
+    return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }
   const owner = scope.target.owner
   const ownerPersona =
     owner === null
@@ -390,6 +473,7 @@ export async function armDbRowDiffRequest(
     controlIds: controls.map(e => e.exchangeId),
     target: scope.target,
     originQuiesce: originQuiesceOf(core, state, judged),
+    grantPremise: plantedRowPremiseOf(core, scope.target),
   }
   const request: Omit<CrossTenantDeltaRequest, 'dbRowDiff'> = {
     family: 'tenancy_canary',
@@ -402,7 +486,7 @@ export async function armDbRowDiffRequest(
     hostMints: [],
     rounds: [],
     otherWrites: [],
-    outsider: { exchangeId: anon.exchangeId, tenancy: tenancy.tenancy },
+    outsider: { exchangeId: outsider.exchangeId, tenancy: tenancy.tenancy },
     anon: anon.exchangeId,
     victimTenancy: tenancy.tenancy,
     anchor: { kind: 'owner_readback' },
