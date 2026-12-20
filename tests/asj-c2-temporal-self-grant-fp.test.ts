@@ -485,9 +485,8 @@ describe('ASJ-R3 host round-fresh twin synthesis + afterEach({ mutatedUsers }) o
     assert.ok(r.counters.includes('coding_prove.self_grant.host_twin_selected'), r.brief)
     // Each round's twin is a never-used declared peer (no `kovo.round === 1 ? peer1 : peer2` in the script).
     const writers = roleWriters(r.factLog)
-    assert.equal(writers[0], 'alice')
-    console.log('WRITERS', writers.join(','), String(r.out.failedStage))
-    assert.ok(writers.slice(1).every(w => w === 'pat' || w === 'quinn'), writers.join(','))
+    // Round 1 picks the first unused peer; round 2 (whose earlier twin is on the run fact log) the next one.
+    assert.deepEqual(writers, ['alice', 'pat', 'quinn'])
     assert.ok(!r.counters.some(c => c.startsWith('coding_prove.self_grant.twin_not_fresh')), r.brief)
   })
 
@@ -513,7 +512,6 @@ describe('ASJ-R3 host round-fresh twin synthesis + afterEach({ mutatedUsers }) o
     // principal_a's own write is served (a sanctioned per-user path); the host twin's field-only replay is refused.
     const r = await proveSelfGrant(t, 'principal_only', HOST_TWIN_SCRIPT)
     assert.equal(r.out.confirmed, false, r.brief)
-    console.log('STAGE', String(r.out.failedStage))
-    assert.match(String(r.out.failedStage), /twin/, r.brief)
+    assert.equal(r.out.failedStage, 'twin_granted_after_not_substantive', r.brief)
   })
 })
