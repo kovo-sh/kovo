@@ -1,5 +1,6 @@
 /**
- * Bounded, gitignore-aware source walker for the `RouteGuardIR` pass (Council 9, Wave 2A).
+ * Bounded, gitignore-aware declared-spec walker for the `RouteGuardIR` pass (Council 9, Wave 2A): it admits JSON /
+ * YAML documents carrying an OpenAPI / Swagger version marker (walked under {@link DECLARED_SPEC_ROUTE_IR_BUDGET}).
  *
  * One deterministic DFS (sorted entries, symlinks never followed) that honours nested `.gitignore` files
  * (anchored / unanchored globs, `**`, `!` negation, dir-only `/` suffix), always prunes vendored / build
@@ -10,7 +11,6 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
-import { POLYGLOT_SOURCE_EXTS } from '../../core/coverage/source-map-frontier.ts'
 import type {
   RouteIRBudget,
   RouteIRSourceFile,
@@ -41,12 +41,6 @@ export const DECLARED_SPEC_ROUTE_IR_BUDGET: RouteIRBudget = Object.freeze({
   maxFileBytes: DECLARED_SPEC_MAX_FILE_BYTES,
 })
 
-/**
- * Language-agnostic: the `source` kind admits the ONE shared polyglot server-source set (`POLYGLOT_SOURCE_EXTS`: the
- * repo topology digest's and the source-map frontier's set), so a Java / PHP / Python / Ruby / .NET / Go app is walked
- * exactly like a JS/TS one; never a per-language list here.
- */
-const SOURCE_EXTS: readonly string[] = [...POLYGLOT_SOURCE_EXTS]
 export const PRUNED_DIRS: ReadonlySet<string> = new Set([
   'node_modules', '.git', '.next', '.turbo', '.nuxt', '.svelte-kit', '.vercel', 'dist', 'build', 'out', 'coverage',
   '.cache', 'vendor', '__pycache__', '.venv', 'venv', 'site-packages',
@@ -62,47 +56,27 @@ export interface RouteIRWalkResult {
   readonly coverage: RouteIRWalkCoverage
 }
 
-/**
- * Which files a walk admits: `source` = polyglot server sources (`POLYGLOT_SOURCE_EXTS`; TS declarations and
- * minified bundles excluded);
- * `declared_spec` = JSON / YAML documents carrying an OpenAPI / Swagger version marker (walked under
- * {@link DECLARED_SPEC_ROUTE_IR_BUDGET}).
- */
-export type RouteIRFileKind = 'source' | 'declared_spec'
-
 const DECLARED_SPEC_EXTS: readonly string[] = ['.json', '.yaml', '.yml']
 /** Version marker of an OpenAPI 3.x / Swagger 2.0 document (JSON or YAML key followed by a version literal). */
 const SPEC_VERSION_MARKER_RE = /(?:^|[{,\s])["']?(?:openapi|swagger)["']?\s*:\s*["']?\d/m
 
 /**
- * Whether a read file's content is kept: every `source` file; a `declared_spec` file only when it carries a spec
- * version marker, so non-spec JSON / YAML (lockfiles, fixtures, dashboards) never holds the total byte budget.
+ * Whether a read file's content is kept: only a document carrying a spec version marker, so non-spec JSON / YAML
+ * (lockfiles, fixtures, dashboards) never holds the total byte budget.
  */
-const retainsContent = (kind: RouteIRFileKind, content: string): boolean =>
-  kind === 'source' || SPEC_VERSION_MARKER_RE.test(content)
+const retainsContent = (content: string): boolean => SPEC_VERSION_MARKER_RE.test(content)
 
 /** The ONE excluded-directory predicate of the disk walk, the listed read, and the in-memory selection. */
 const isExcludedDir = (name: string): boolean => PRUNED_DIRS.has(name) || NOISE_DIRS.has(name)
 const inExcludedDir = (path: string): boolean => path.split('/').some(isExcludedDir)
 
-function isRouteIRPath(path: string, kind: RouteIRFileKind): boolean {
-  if (path.includes('.min.') || inExcludedDir(path)) return false
-  switch (kind) {
-    case 'source':
-      return !/\.d\.[mc]?ts$/.test(path) && SOURCE_EXTS.some(ext => path.endsWith(ext))
-    case 'declared_spec':
-      return isDeclaredSpecPath(path)
-    default:
-      return assertNever(kind)
-  }
+function isRouteIRPath(path: string): boolean {
+  return !path.includes('.min.') && !inExcludedDir(path) && isDeclaredSpecPath(path)
 }
 
 /** A route-IR record anchored in a declared API document (JSON / YAML spec) rather than in code. */
 export const isDeclaredSpecPath = (path: string): boolean => DECLARED_SPEC_EXTS.some(ext => path.endsWith(ext))
 
-function assertNever(x: never): never {
-  throw new Error(`route-ir walker: unknown file kind ${String(x)}`)
-}
 
 type GlobToken =
   | { readonly t: 'lit'; readonly c: string }
@@ -213,7 +187,7 @@ class WalkBudget {
   readonly budget: RouteIRBudget
   constructor(budget: RouteIRBudget) { this.budget = budget }
 
-  /** Coverage counts: files of the walk's kind reached, and other non-ignored files reached. */
+  /** Coverage counts: declared-spec candidate files reached, and other non-ignored files reached. */
   eligible = 0
   ineligible = 0
 
@@ -222,7 +196,7 @@ class WalkBudget {
   noteUnreadable(cause: string): void { this.unreadable.set(cause, (this.unreadable.get(cause) ?? 0) + 1) }
   /** Return an admitted file's bytes when its read fails after `admit()` charged them. */
   refund(size: number): void { this.totalBytes -= size }
-  /** Admit one eligible source file of `size` bytes; returns false (and counts the drop) when over budget. */
+  /** Admit one eligible file of `size` bytes; returns false (and counts the drop) when over budget. */
   admit(size: number): boolean {
     if (size > this.budget.maxFileBytes) { this.dropped.maxFileBytes++; return false }
     if (this.files.length >= this.budget.maxFiles) { this.dropped.maxFiles++; return false }
@@ -252,10 +226,9 @@ class WalkBudget {
   }
 }
 
-/** Walk `root` (gitignore-aware, symlinks never followed) and read eligible sources within `budget`. */
+/** Walk `root` (gitignore-aware, symlinks never followed) and read eligible spec documents within `budget`. */
 export function walkRouteIRFiles(
   root: string,
-  kind: RouteIRFileKind,
   budget: RouteIRBudget = DEFAULT_ROUTE_IR_BUDGET,
   signal?: AbortSignal,
 ): RouteIRWalkResult {
@@ -284,9 +257,9 @@ export function walkRouteIRFiles(
         continue
       }
       if (!entry.isFile() || isIgnored(local, rel, false)) continue
-      if (!isRouteIRPath(rel, kind)) { acc.ineligible++; continue }
+      if (!isRouteIRPath(rel)) { acc.ineligible++; continue }
       acc.eligible++
-      readAdmitted(acc, join(abs, entry.name), rel, kind)
+      readAdmitted(acc, join(abs, entry.name), rel)
     }
   }
   visit('', 0, [])
@@ -297,7 +270,7 @@ export function walkRouteIRFiles(
  * Charge one on-disk file against the budget BEFORE reading it (never follows a symlink), then keep its content only
  * when `retainsContent` holds; non-retained or unreadable files refund their bytes. The one read path of every disk walk.
  */
-function readAdmitted(acc: WalkBudget, abs: string, rel: string, kind: RouteIRFileKind): void {
+function readAdmitted(acc: WalkBudget, abs: string, rel: string): void {
   let size: number
   try {
     const st = lstatSync(abs)
@@ -311,7 +284,7 @@ function readAdmitted(acc: WalkBudget, abs: string, rel: string, kind: RouteIRFi
     acc.noteUnreadable(fsErrorCode(error))
     return
   }
-  if (retainsContent(kind, content)) acc.files.push({ path: rel, content })
+  if (retainsContent(content)) acc.files.push({ path: rel, content })
   else acc.refund(size)
 }
 
@@ -323,7 +296,6 @@ function readAdmitted(acc: WalkBudget, abs: string, rel: string, kind: RouteIRFi
 export function readRouteIRPaths(
   root: string,
   paths: Iterable<string>,
-  kind: RouteIRFileKind,
   budget: RouteIRBudget = DEFAULT_ROUTE_IR_BUDGET,
   signal?: AbortSignal,
 ): RouteIRWalkResult {
@@ -334,10 +306,10 @@ export function readRouteIRPaths(
     if (rel.length === 0) continue
     const segs = rel.split('/')
     if (segs.some(seg => seg === '' || seg === '..' || isExcludedDir(seg))) continue
-    if (!isRouteIRPath(rel, kind)) { acc.ineligible++; continue }
+    if (!isRouteIRPath(rel)) { acc.ineligible++; continue }
     acc.eligible++
     if (segs.length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
-    readAdmitted(acc, join(root, rel), rel, kind)
+    readAdmitted(acc, join(root, rel), rel)
   }
   return acc.result()
 }
@@ -345,7 +317,6 @@ export function readRouteIRPaths(
 /** Apply the walker's eligibility + budget rules to in-memory sources (deterministic path order). */
 export function selectRouteIRFiles(
   input: Iterable<RouteIRSourceFile>,
-  kind: RouteIRFileKind,
   budget: RouteIRBudget = DEFAULT_ROUTE_IR_BUDGET,
 ): RouteIRWalkResult {
   const all: RouteIRSourceFile[] = [...input]
@@ -354,10 +325,10 @@ export function selectRouteIRFiles(
   for (const file of all) {
     const path = file.path.replace(/\\/g, '/').replace(/^\.\//, '')
     if (inExcludedDir(path)) continue
-    if (!isRouteIRPath(path, kind)) { acc.ineligible++; continue }
+    if (!isRouteIRPath(path)) { acc.ineligible++; continue }
     acc.eligible++
     if (path.split('/').length - 1 > budget.maxDepth) { acc.dropped.maxDepth++; continue }
-    if (!retainsContent(kind, file.content)) continue
+    if (!retainsContent(file.content)) continue
     if (acc.admit(file.content.length)) acc.files.push({ path, content: file.content })
   }
   return acc.result()

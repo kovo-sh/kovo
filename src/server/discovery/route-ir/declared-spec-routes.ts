@@ -88,7 +88,6 @@ function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
     case 'root':
       return walkRouteIRFiles(
         source.root,
-        'declared_spec',
         DECLARED_SPEC_ROUTE_IR_BUDGET,
         signal ?? undefined,
       )
@@ -96,12 +95,11 @@ function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
       return readRouteIRPaths(
         source.root,
         source.paths,
-        'declared_spec',
         DECLARED_SPEC_ROUTE_IR_BUDGET,
         signal ?? undefined,
       )
     case 'files':
-      return selectRouteIRFiles(source.files, 'declared_spec', DECLARED_SPEC_ROUTE_IR_BUDGET)
+      return selectRouteIRFiles(source.files, DECLARED_SPEC_ROUTE_IR_BUDGET)
     default: {
       const never: never = source
       throw new Error(`declared spec routes: unknown source ${String(never)}`)

@@ -2,18 +2,13 @@
  * C17 read-only host protocol surface (Move 4, seam C17-E9).
  *
  * `buildProtocolSurface` resolves the host-known protocol picture of the target from the run session's inputs (live
- * routes, policy role-guard leads, GraphQL SDL operations, runtime Server Actions, observed tenant headers, host role
- * premises) into ONE frozen, byte-stable `ProtocolSurface`. Both turn sources record it
+ * routes, GraphQL SDL operations, runtime Server Actions, observed tenant headers, host role premises) into ONE frozen, byte-stable `ProtocolSurface`. Both turn sources record it
  * (`session.protocol_surface` telemetry) and the REPL exploration catalog (`buildExploreProtocolSurface`) reads it.
  *
  * Strictly read-only: it never enqueues work and never pre-harvests the repo. Ranking is purely structural (guard
  * evidence, stable ordering) — no vocabulary lists or semantic regexes.
  */
 import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
-import {
-  bindServerActionsToPolicyLeads,
-  type MissingRoleGuardLead,
-} from '../discovery/audit/policy-model-extractor.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { rankGraphqlOperations, type RankedGraphqlOperation } from './graphql-op-priority.ts'
@@ -21,10 +16,7 @@ import { resolveGraphqlSurface } from './matrix-sweep-graphql-ops.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import type { GridRoute } from './proxy-grid.ts'
 import { resolveTrpcMountPrefix } from './trpc-mount-prefix.ts'
-import {
-  buildHostRolePremisesFromPolicy,
-  type IntraTenantRolePremise,
-} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
+import type { IntraTenantRolePremise } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 
 /**
  * Structural subset of the run session's `SessionStaticSurface` (`orchestration/session-static-surface.ts`) the live
@@ -39,8 +31,6 @@ export interface BriefingServerAction {
   readonly origin: string
   readonly exportName?: string
   readonly page?: string
-  /** A white-box role-guard lead binds to this action (`bindServerActionsToPolicyLeads`). */
-  readonly policyBound: boolean
 }
 
 export interface BriefingTrpcProcedure {
@@ -52,14 +42,14 @@ export interface BriefingTrpcProcedure {
 }
 
 export interface BriefingRolePremise {
-  /** `policy_lead`: a white-box missing-guard lead; `session_premise`: a session host premise no lead covers. */
-  readonly source: 'policy_lead' | 'session_premise'
+  /** `session_premise`: a session host premise. */
+  readonly source: 'session_premise'
   readonly leadId: string
   readonly operationKey: string
   readonly requiredRoles: readonly string[]
-  readonly reason: MissingRoleGuardLead['reason'] | IntraTenantRolePremise['kind']
-  readonly confidence: MissingRoleGuardLead['confidence']
-  /** True when `buildHostRolePremisesFromPolicy` (the kernel's premise builder) accepts the lead's premise. */
+  readonly reason: IntraTenantRolePremise['kind']
+  readonly confidence: 'high'
+  /** The premise's own host verification (`IntraTenantRolePremise.hostVerified`). */
   readonly hostVerified: boolean
   readonly file: string
   readonly line: number
@@ -77,7 +67,6 @@ export interface ProtocolSurface {
 
 export interface ProtocolSurfaceInput {
   readonly routes: readonly GridRoute[]
-  readonly policyLeads?: readonly MissingRoleGuardLead[]
   readonly sdlOperations?: readonly GraphqlSdlOperation[]
   readonly serverActions?: readonly RuntimeServerAction[]
   readonly observedTenantHeaders?: readonly string[]
@@ -147,37 +136,16 @@ function sessionPremiseRow(p: IntraTenantRolePremise): BriefingRolePremise {
   }
 }
 
-function surfaceRolePremises(
-  leads: readonly MissingRoleGuardLead[],
-  sessionPremises: readonly IntraTenantRolePremise[],
-): BriefingRolePremise[] {
-  const out: BriefingRolePremise[] = leads.map(lead => {
-    const host = buildHostRolePremisesFromPolicy([lead.rolePremise])[0]
-    return {
-      source: 'policy_lead',
-      leadId: lead.id,
-      operationKey: host?.operationKey ?? lead.routeHint ?? lead.operationHint,
-      requiredRoles: [...lead.requiredRoles],
-      reason: lead.reason,
-      confidence: lead.confidence,
-      hostVerified: host !== undefined,
-      file: lead.file,
-      line: lead.line,
-    }
-  })
-  const covered = new Set(
-    out.flatMap(p => p.requiredRoles.map(r => `${p.operationKey}|${r}`.toLowerCase())),
-  )
+function surfaceRolePremises(sessionPremises: readonly IntraTenantRolePremise[]): BriefingRolePremise[] {
+  const out: BriefingRolePremise[] = []
+  const covered = new Set<string>()
   for (const p of sessionPremises) {
     const key = `${p.operationKey}|${p.requiredRole}`.toLowerCase()
     if (covered.has(key)) continue
     covered.add(key)
     out.push(sessionPremiseRow(p))
   }
-  const rank = (p: BriefingRolePremise): number =>
-    (p.hostVerified ? 0 : 4) +
-    (p.confidence === 'high' ? 0 : 2) +
-    (p.reason === 'privileged_sibling_divergence' ? 0 : 1)
+  const rank = (p: BriefingRolePremise): number => (p.hostVerified ? 0 : 1)
   return out.sort(
     (a, b) => rank(a) - rank(b) || cmp(a.operationKey, b.operationKey) || cmp(a.leadId, b.leadId),
   )
@@ -196,36 +164,27 @@ function dedupeServerActions(list: readonly RuntimeServerAction[]): RuntimeServe
 }
 
 /**
- * Resolve the host-known protocol surfaces (`bindServerActionsToPolicyLeads`, `withSuffixGraphqlOperations` via
- * `resolveGraphqlSurface`, observed ledger tenant headers, `buildHostRolePremisesFromPolicy`) over the session inputs
+ * Resolve the host-known protocol surfaces (`withSuffixGraphqlOperations` via `resolveGraphqlSurface`, observed
+ * ledger tenant headers, session host role premises) over the session inputs
  * both turn sources share. Output order is stable (no input-order or locale dependence).
  */
 export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurface {
   const actions = dedupeServerActions(input.serverActions ?? [])
-  const leads = input.policyLeads ? bindServerActionsToPolicyLeads(input.policyLeads, actions) : []
-  const boundIds = new Set(
-    leads.map(l => l.nextActionId?.trim().toLowerCase()).filter((id): id is string => !!id),
-  )
   const live: BriefingServerAction[] = actions.map(a => {
     const page = a.pageRoute ?? a.pagePath
-    const id = a.actionId.trim().toLowerCase()
     return {
       actionId: a.actionId,
       origin: a.origin,
       ...(a.exportName ? { exportName: a.exportName } : {}),
       ...(page ? { page } : {}),
-      policyBound: boundIds.has(id),
     }
   })
-  // Risk-ranked: role-guard-bound first.
-  const risk = (a: BriefingServerAction): number => (a.policyBound ? 1 : 0)
   const serverActions = live.sort(
-    (a, b) => risk(b) - risk(a) || cmp(a.page ?? '', b.page ?? '') || cmp(a.actionId, b.actionId),
+    (a, b) => cmp(a.page ?? '', b.page ?? '') || cmp(a.actionId, b.actionId),
   )
   const graphql = resolveGraphqlSurface({
     routes: input.routes,
     ...(input.sdlOperations ? { sdlOperations: input.sdlOperations } : {}),
-    ...(input.policyLeads ? { policyLeads: input.policyLeads } : {}),
   })
   // Tenant headers are only what personas actually sent (wire/ledger observations), never a static source guess.
   const tenantHeaders = [
@@ -233,11 +192,11 @@ export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurfa
       (input.observedTenantHeaders ?? []).map(h => h.trim().toLowerCase()).filter(Boolean),
     ),
   ].sort()
-  const rolePremises = surfaceRolePremises(leads, input.hostRolePremises ?? [])
-  // Guard-bound (role-guard lead / role premise) privileged mutations rank first on every downstream surface.
+  const rolePremises = surfaceRolePremises(input.hostRolePremises ?? [])
+  // Role-premise-bound privileged mutations rank first on every downstream surface.
   const graphqlOperations = rankGraphqlOperations(
     graphql.operations,
-    input.policyLeads ?? [],
+    [],
     rolePremises.map(p => p.operationKey),
   )
   return Object.freeze({

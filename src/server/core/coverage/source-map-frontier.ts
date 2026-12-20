@@ -4,7 +4,7 @@
  * of aborting early.
  *
  * The walk is the shared bounded, symlink-free, secret-free repo walker (`buildRepoSourceIndex` in
- * `discovery/audit/data-access-obligations.ts`), injected as a structural port because `core` cannot import
+ * `discovery/repo-walk.ts`), injected as a structural port because `core` cannot import
  * `discovery`. It already skips `node_modules` / `.git` / build output / tests / fixtures and test-named files;
  * this module widens the extension set to every mainstream server language and skips extra toolchain dirs.
  *

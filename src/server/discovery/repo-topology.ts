@@ -7,7 +7,7 @@
  *
  *   repo-files.txt  every admitted repo-relative path, one per line (sorted walk order);
  *   repo-tree.md    byte-budgeted extension histogram + the folded directory tree (single-child chains collapsed into
- *                   one path line; raw subtree file / entrypoint counts; shallowest rows kept first, omissions counted).
+ *                   one path line; raw subtree file counts; shallowest rows kept first, omissions counted).
  *
  * Ceilings: the shared route-IR walk ceilings (`DEFAULT_ROUTE_IR_BUDGET` files / depth) plus the registered digest
  * guards (`core/budgets/run-safety-budgets-repo-topology.ts`). Every dropped entry (file ceiling, depth ceiling,
@@ -126,7 +126,7 @@ export function buildRepoTopologyDigest(
   const telemetry: RepoTopologyTelemetry = { files: files.length, truncated }
   return {
     repoFiles: files.map(f => `${f}\n`).join(''),
-    repoTree: renderRepoTree(files, telemetry, { kind: 'absent' }),
+    repoTree: renderRepoTree(files, telemetry),
     telemetry,
   }
 }
@@ -143,20 +143,11 @@ function countBy(keys: readonly string[]): Map<string, number> {
   return out
 }
 
-/**
- * Raw entrypoint rows per repo-relative file (the plane's `entrypoint-sink-index.jsonl`), or `absent` when no index
- * is on hand (the walk itself runs before the index is built).
- */
-export type RepoTreeEntrypoints =
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'indexed'; readonly byFile: ReadonlyMap<string, number> }
-
-/** One directory of the folded tree: its direct files' extensions, child dirs and whole-subtree raw counts. */
+/** One directory of the folded tree: its direct files' extensions, child dirs and whole-subtree raw file count. */
 interface DirNode {
   readonly exts: string[]
   readonly children: Set<string>
   files: number
-  entrypoints: number
 }
 
 /** Every ancestor directory of a repo-relative file (`''` = repo root, then `a/`, `a/b/`, ...). */
@@ -167,13 +158,13 @@ function ancestorDirs(file: string): string[] {
   return out
 }
 
-/** The directory tree over the admitted files, entrypoint rows attributed to every listed ancestor directory. */
-function dirTree(files: readonly string[], entrypoints: RepoTreeEntrypoints): Map<string, DirNode> {
+/** The directory tree over the admitted files. */
+function dirTree(files: readonly string[]): Map<string, DirNode> {
   const dirs = new Map<string, DirNode>()
   const node = (dir: string): DirNode => {
     const found = dirs.get(dir)
     if (found !== undefined) return found
-    const made: DirNode = { exts: [], children: new Set(), files: 0, entrypoints: 0 }
+    const made: DirNode = { exts: [], children: new Set(), files: 0 }
     dirs.set(dir, made)
     return made
   }
@@ -185,12 +176,6 @@ function dirTree(files: readonly string[], entrypoints: RepoTreeEntrypoints): Ma
     })
     node(chain.at(-1)!).exts.push(extOf(f))
   }
-  if (entrypoints.kind === 'indexed')
-    for (const [file, n] of entrypoints.byFile)
-      for (const dir of ancestorDirs(file)) {
-        const d = dirs.get(dir)
-        if (d !== undefined) d.entrypoints += n
-      }
   return dirs
 }
 
@@ -202,18 +187,16 @@ interface TreeRow {
 
 /**
  * Directory rows in path order with single-child chains folded (a directory with no direct file and exactly one child
- * directory renders as its descendant's one path line, like GitHub's tree view): `files` / `entrypoints` = whole
- * subtree, `·` histogram = files directly inside.
+ * directory renders as its descendant's one path line, like GitHub's tree view): `files` = whole subtree, `·` histogram = files directly inside.
  */
-function treeRows(dirs: ReadonlyMap<string, DirNode>, entrypoints: RepoTreeEntrypoints): TreeRow[] {
+function treeRows(dirs: ReadonlyMap<string, DirNode>): TreeRow[] {
   const rows: TreeRow[] = []
   const visit = (dir: string, depth: number): void => {
     const d = dirs.get(dir)!
     const folded = dir !== '' && d.exts.length === 0 && d.children.size === 1
     if (!folded) {
-      const ep = entrypoints.kind === 'indexed' ? ` entrypoints=${d.entrypoints}` : ''
       const direct = d.exts.length > 0 ? ` · ${histogram(d.exts)}` : ''
-      rows.push({ depth, line: `- \`${dir || './'}\` files=${d.files}${ep}${direct}` })
+      rows.push({ depth, line: `- \`${dir || './'}\` files=${d.files}${direct}` })
     }
     for (const child of [...d.children].sort()) visit(child, folded ? depth : depth + 1)
   }
@@ -229,25 +212,19 @@ function treeRows(dirs: ReadonlyMap<string, DirNode>, entrypoints: RepoTreeEntry
 export function renderRepoTree(
   files: readonly string[],
   t: RepoTopologyTelemetry,
-  entrypoints: RepoTreeEntrypoints,
 ): string {
-  const dirs = dirTree(files, entrypoints)
-  const rows = treeRows(dirs, entrypoints)
-  const indexed =
-    entrypoints.kind === 'indexed'
-      ? `entrypoints: ${[...entrypoints.byFile.values()].reduce((a, n) => a + n, 0)} (entrypoint index rows)`
-      : 'entrypoints: not indexed'
+  const rows = treeRows(dirTree(files))
   const head = [
     '# Repository topology (advisory, $0)',
     '',
     `files: ${t.files} · truncated: ${t.truncated}`,
-    `directories: ${rows.length} · ${indexed} · full path list: ${REPO_FILES_DOC}`,
+    `directories: ${rows.length} · full path list: ${REPO_FILES_DOC}`,
     '',
     '## Extensions',
     '',
     histogram(files.map(extOf)) || '(no text files)',
     '',
-    '## Directories (single-child chains folded; files / entrypoints = whole subtree; · = files directly inside)',
+    '## Directories (single-child chains folded; files = whole subtree; · = files directly inside)',
     '',
   ]
   const footer = (omitted: number): string =>
@@ -264,26 +241,6 @@ export function renderRepoTree(
   }
   const body = rows.flatMap((r, n) => (kept.has(n) ? [`${r.line}\n`] : [])).join('')
   return kept.size < rows.length ? out + body + footer(rows.length - kept.size) : out + body
-}
-
-/**
- * Recover the walk telemetry from a rendered tree's summary line (`files: <n> · truncated: <n>`), so a host that holds
- * only the published doc and `repo-files.txt` can re-render it; a tree without that line throws (never guessed).
- */
-export function repoTreeTelemetry(repoTree: string): RepoTopologyTelemetry {
-  const line = repoTree.split('\n').find(l => l.startsWith('files: ')) ?? ''
-  const [filesPart = '', truncatedPart = ''] = line.split(' · ')
-  const files = Number(filesPart.slice('files: '.length))
-  const truncated = Number(truncatedPart.slice('truncated: '.length))
-  if (
-    !truncatedPart.startsWith('truncated: ') ||
-    !Number.isSafeInteger(files) ||
-    !Number.isSafeInteger(truncated)
-  )
-    throw new Error(
-      `${REPO_TREE_DOC}: summary line 'files: <n> · truncated: <n>' missing or malformed`,
-    )
-  return { files, truncated }
 }
 
 /**

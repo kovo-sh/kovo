@@ -1,6 +1,5 @@
 /**
- * Agent-facing `kovo` subcommand dispatch (c58 Wave 2c): `kovo doctor --json`, `kovo agent-help` and the `$0`
- * `kovo index <repo-dir>` entrypoint -> sink index (`index-cli.ts`). `scripts/cli.ts`
+ * Agent-facing `kovo` subcommand dispatch (c58 Wave 2c): `kovo doctor --json` and `kovo agent-help`. `scripts/cli.ts`
  * routes these here ahead of the `kovo scan` parser; each prints exactly ONE redacted `kovo.agent/v1` envelope (`emitAgentEnvelope`) and its exit code is the
  * envelope's `exitCode`. A failure while binding the host ports is itself an `error` envelope, never a bare stack.
  *
@@ -31,7 +30,6 @@ import {
   type DoctorProbe,
   runDoctorCli,
 } from './doctor-cli.ts'
-import { runIndexCli } from './index-cli.ts'
 
 /** Wall-clock budget for each `kovo doctor` probe (the engine `info` round trip dominates). */
 const DOCTOR_PROBE_TIMEOUT_MS = 15_000
@@ -41,7 +39,6 @@ const AGENT_SKILL_REL = 'docs/agent/SKILL.md'
 const AGENT_COMMANDS = Object.freeze({
   doctor: 'kovo doctor',
   'agent-help': 'kovo agent-help',
-  index: 'kovo index',
 } as const)
 type AgentCommand = keyof typeof AGENT_COMMANDS
 
@@ -228,8 +225,6 @@ async function runAgentCommand(
       return (await runDoctor(argv, io, sink, env)).exitCode
     case 'agent-help':
       return runAgentHelp(argv, io, sink)
-    case 'index':
-      return runIndexCli(argv, io, sink)
     default:
       return assertNever(command)
   }

@@ -390,7 +390,6 @@ export function openRunSession(
     run,
     assignmentId: assignment.id,
     repoDir,
-    runtimeServerActions,
     deadlineMs,
   })
   const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
