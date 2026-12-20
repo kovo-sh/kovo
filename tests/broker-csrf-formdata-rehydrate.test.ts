@@ -68,7 +68,6 @@ function bind(hop: CsrfCarrierHop) {
   const ports = {
     decodeToken: (raw: string) => raw,
     registerSecret: (_label: string, value: string) => void secrets.push(value),
-    emit: () => undefined,
   }
   return { bound: bindCsrfCarrier(hop, ports), secrets }
 }

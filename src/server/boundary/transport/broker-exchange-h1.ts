@@ -23,11 +23,6 @@ import {
   type HopCookieBinding,
   type VaultHeaderNames,
 } from './broker-exchange-stages.ts'
-import {
-  type FormTokenConsumedFact,
-  rejectedFormSubmit,
-  harvestFormCompanions,
-} from './broker-jar-csrf.ts'
 import { BrokerH2ExchangeBase } from './broker-exchange-h2.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { shouldBlockSessionDestructiveLogout } from './session-destructive-path.ts'
@@ -55,8 +50,6 @@ interface H1HopState extends ExchangeHopState {
   csrfCarriers: CsrfWireCarriers
   /** ABN R6: the latest hop's CSRF wire binding (`bindCsrfCarrier`). */
   csrfWireBinding: WireCsrfBinding | null
-  /** Form companions this hop attached; surfaced only when the app rejects the submit. */
-  formConsumed: FormTokenConsumedFact | null
   readonly redirectPaths: string[]
   stripSensitiveHeaders: boolean
   stripEntityHeaders: boolean
@@ -82,7 +75,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       redirectPaths: [],
       csrfCarriers: [],
       csrfWireBinding: null,
-      formConsumed: null,
       stripSensitiveHeaders: false,
       stripEntityHeaders: false,
       redirect: 0,
@@ -113,10 +105,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     const sinceGeneration = this.csrfGeneration
     super.captureExchangeJar(s, grant, method, body)
     if (!s.jar) return
-    // Same-`<form>` hidden-input custody rides the form-field token this capture wrote (multi-token / nonce forms).
-    harvestFormCompanions(...[s.jar, sinceGeneration, s.url, s.response.body ?? ''], raw =>
-      this.decodeCsrfToken(raw),
-    )
     const storage = this.options.storage ?? grant.storage
     this.settleCapturedCsrfPairs(s.jar, s.url, sinceGeneration, storage, s.extraSecrets)
   }
@@ -326,7 +314,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     s.csrfCarriers = mergeCsrfWireCarriers(s.csrfCarriers, bound.carriers)
     s.csrfWireBinding = bound.wireBinding
     s.vaultHeaderNames = bound.vaultHeaderNames
-    s.formConsumed = bound.formConsumed
 
     s.wireCredentialProvenance = buildWireCredentialProvenance({
       outboundHeaders,
@@ -475,8 +462,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         s.response = httpResponse(ctx)
         this.checkH1Hop(s, req, grant)
         this.observeExchangeResponse(s, req, grant)
-        const rejected = rejectedFormSubmit(s.formConsumed, s.response.status)
-        if (rejected) this.noteFormTokenConsumed(s, grant, rejected)
       },
       'session-refresh': async ctx => {
         // Session-expiry auto-refresh (401, pre-redirect 3xx login redirect, 403 session-expired, Clerk signed-out):

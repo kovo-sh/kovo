@@ -25,8 +25,6 @@ import {
   bindCsrfCarrier,
   type CsrfCarrierBinding,
   type CsrfCarrierHop,
-  type FormTokenConsumedFact,
-  rejectedFormSubmit,
 } from './broker-jar-csrf.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 
@@ -125,26 +123,8 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
         registerSecret: (label, value) => {
           if (jar) this.registerSecret(jar.runId, label, value, storage)
         },
-        emit: (kind, message, detail) => storage?.event(s.telemetryRunId, kind, message, detail),
       },
     )
-  }
-
-  /** Surface a REJECTED submit's spent form render (`broker.form_token_consumed`): re-GET the form first. */
-  protected noteFormTokenConsumed(
-    s: ExchangeHopState,
-    grant: Grant,
-    fact: FormTokenConsumedFact & { readonly status: number },
-  ): void {
-    const storage = this.options.storage ?? grant.storage
-    const message = fact.replayedSpentRender
-      ? `Re-submitted already-spent form tokens to ${fact.action} (rejected ${fact.status}); re-GET the form first.`
-      : `Submit to ${fact.action} was rejected (${fact.status}) after spending its form tokens; re-GET the form.`
-    storage?.event(s.telemetryRunId, 'broker.form_token_consumed', message, {
-      ...fact,
-      fieldNames: [...fact.fieldNames],
-      session: s.jar?.session ?? null,
-    })
   }
 
   protected abstract applyLabTraceIdHeader(
@@ -357,8 +337,6 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
         s.ks.assertAllowed(grant.tenantId ?? null)
         s.deadline.throwIfAborted()
         this.observeExchangeResponse(s, req, grant)
-        const rejected = rejectedFormSubmit(csrf?.formConsumed ?? null, s.response.status)
-        if (rejected) this.noteFormTokenConsumed(s, grant, rejected)
       },
       'session-refresh': async ctx => {
         // Session-expiry auto-refresh on HTTP/2: invoke rate-limited persona re-auth once, then retry.

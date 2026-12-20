@@ -12,17 +12,9 @@ import type { BrokerMultipartPart } from './broker-types.ts'
 import type { CsrfWireCarrier, CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import { mirrorOutgoingCsrfCookie, stampWireCsrfBinding } from './broker-csrf-wire-stamp.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
-import { CSRF_HTML_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { csrfCookieNameRegex, csrfRequestHeaderOf } from '../../core/http/csrf-extract.ts'
-import {
-  type HtmlToken,
-  decodeHtmlWireCharRefs,
-  htmlAttributeOf,
-  htmlFormScopes,
-} from '../../core/http/html-wire-codec.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import { reencodeMultipartBody } from './broker-helpers.ts'
 import { type CsrfCarrierSlots, NO_CARRIER_SLOTS, gateCsrfEchoes } from './broker-csrf-echo-gate.ts'
 import { jarCookieRidesToOrigin } from '../../broker-session-isolation.ts'
@@ -231,261 +223,14 @@ export function cloneSeedCsrfTokens(
   return [...newest].sort(([, a], [, b]) => (a.token.generation ?? 0) - (b.token.generation ?? 0))
 }
 
-/** One hidden `<input>` a rendered POST `<form>` submits (entity-decoded value, exactly what a browser echoes). */
-export interface FormHiddenInput {
-  readonly name: string
-  readonly value: string
-}
-
-/**
- * Same-`<form>` hidden-input custody of a form-field CSRF token: every hidden `<input>` the SAME rendered POST `<form>`
- * carries beside the CSRF field (multi-token / single-use nonce forms), structurally scoped to that form element (no
- * field-name matching) and keyed by the form's resolved action (`origin + pathname`).
- */
-export interface FormCompanionRecord {
-  readonly actionKey: string
-  readonly csrfFieldName: string
-  /** Sibling hidden inputs, the CSRF field itself excluded, in document order. */
-  readonly hidden: readonly FormHiddenInput[]
-  /** Set once an unsafe submit has carried this render's tokens (a single-use nonce is then spent). */
-  spent: boolean
-}
-
-/** Typed fact: an unsafe submit spent one form render's hidden tokens; re-GET the form before the next submit. */
-export interface FormTokenConsumedFact {
-  readonly kind: 'form_token_consumed'
-  readonly action: string
-  readonly csrfFieldName: string
-  /** Companion fields the broker attached (names only; values are never surfaced). */
-  readonly fieldNames: readonly string[]
-  /** True when this render was already spent by an earlier submit (its nonces are likely stale). */
-  readonly replayedSpentRender: boolean
-}
-
-/** The submit's form-token fact once the app REJECTED it (`>= 400`); an accepted submit surfaces nothing. */
-export function rejectedFormSubmit(
-  fact: FormTokenConsumedFact | null,
-  status: number,
-): (FormTokenConsumedFact & { readonly status: number }) | null {
-  return fact && status >= 400 ? { ...fact, status } : null
-}
-
-/**
- * Companion records hang off the jar token OBJECT: a re-GET of the form writes a new token (fresh record), and jar
- * eviction / purge / persona disposal drops the token, so the companions die with the jar that owns them.
- */
-const formCompanionsByToken = new WeakMap<
-  StoredCsrfToken,
-  ReadonlyMap<string, FormCompanionRecord>
->()
-
-let formCompanionScanTruncationWarned = false
-
-/** Form action key of a request / resolved action URL: query-free, so a submit's query string never splits custody. */
-export const formActionKey = (url: URL): string => `${url.origin}${url.pathname}`
-
-/** The character-reference-decoded, trimmed value of attribute `name` (`undefined` when absent). */
-function decodedAttribute(token: HtmlToken, name: string): string | undefined {
-  const raw = htmlAttributeOf(token, name)
-  return raw === undefined ? undefined : decodeHtmlWireCharRefs(raw).trim()
-}
-
-/**
- * Every rendered POST `<form>` in the registered HTML scan window (WHATWG form scoping via `htmlFormScopes`): resolved
- * action key + its enabled hidden inputs.
- */
-function renderedPostForms(
-  html: string,
-  pageUrl: URL,
-): Array<{ actionKey: string; hidden: FormHiddenInput[] }> {
-  const { maxScanChars } = CSRF_HTML_SCAN_BUDGETS
-  if (html.length > maxScanChars && !formCompanionScanTruncationWarned) {
-    formCompanionScanTruncationWarned = true
-    process.emitWarning(`form companion scan clipped to ${maxScanChars} of ${html.length} chars`, {
-      code: 'KOVO_FORM_COMPANION_SCAN_TRUNCATED',
-    })
-  }
-  const window = html.length > maxScanChars ? html.slice(0, maxScanChars) : html
-  const forms: Array<{ actionKey: string; hidden: FormHiddenInput[] }> = []
-  for (const scope of htmlFormScopes(window)) {
-    if (decodedAttribute(scope.form, 'method')?.toLowerCase() !== 'post') continue
-    const action = decodedAttribute(scope.form, 'action') || pageUrl.href
-    const resolved = URL.canParse(action, pageUrl) ? new URL(action, pageUrl) : null
-    if (!resolved || resolved.origin !== pageUrl.origin) continue
-    const hidden: FormHiddenInput[] = []
-    for (const input of scope.contents) {
-      if (input.kind !== 'tag' || input.name !== 'input') continue
-      const name = decodedAttribute(input, 'name')
-      if (!name || decodedAttribute(input, 'type')?.toLowerCase() !== 'hidden') continue
-      if (htmlAttributeOf(input, 'disabled') !== undefined) continue
-      hidden.push({ name, value: decodedAttribute(input, 'value') ?? '' })
-    }
-    forms.push({ actionKey: formActionKey(resolved), hidden })
-  }
-  return forms
-}
-
-/**
- * After one response capture: bind every form-field CSRF token `jar` gained since `sinceGeneration` to the hidden
- * inputs of each rendered POST `<form>` of `pageUrl`'s HTML that carries that exact CSRF field (name + value).
- */
-export function harvestFormCompanions(
-  jar: SessionJar,
-  sinceGeneration: number,
-  pageUrl: URL,
-  html: string,
-  decodeToken: (raw: string) => string,
-): void {
-  let forms: ReturnType<typeof renderedPostForms> | undefined
-  for (const [key, token] of jar.csrfTokens) {
-    if ((token.generation ?? 0) <= sinceGeneration || !inCsrfCustody(key, 'form_field')) continue
-    if (!key.startsWith(`${pageUrl.origin}\0`) || token.detectedName === undefined) continue
-    forms ??= html ? renderedPostForms(html, pageUrl) : []
-    const records = new Map<string, FormCompanionRecord>()
-    for (const form of forms) {
-      const field = form.hidden.find(h => h.name === token.detectedName)
-      if (!field || decodeToken(field.value) !== token.value || records.has(form.actionKey))
-        continue
-      const hidden = form.hidden.filter(h => h.name !== token.detectedName)
-      if (hidden.length === 0) continue
-      records.set(form.actionKey, {
-        ...{ actionKey: form.actionKey, csrfFieldName: token.detectedName, hidden },
-        spent: false,
-      })
-    }
-    if (records.size > 0) formCompanionsByToken.set(token, records)
-  }
-}
-
-/**
- * The form render `url` submits to: across the jar's CSRF maps (every worker sub-map included), the form-field token
- * whose rendered `<form>` action is `url`'s path — paired with the jar's current session cookies first, then newest.
- */
-export function lookupFormCompanions(
-  jar: SessionJar,
-  url: URL,
-): { token: StoredCsrfToken; record: FormCompanionRecord } | undefined {
-  const actionKey = formActionKey(url)
-  const stamp = jarSessionPairStamp(jar.cookies, url)
-  let best: { token: StoredCsrfToken; record: FormCompanionRecord; paired: boolean } | undefined
-  for (const [, map] of csrfMapsOf(jar))
-    for (const [key, token] of map) {
-      if (!key.startsWith(`${url.origin}\0`) || !inCsrfCustody(key, 'form_field')) continue
-      const record = formCompanionsByToken.get(token)?.get(actionKey)
-      if (!record) continue
-      const paired = token.pairStamp === stamp
-      if (!best || (paired === best.paired ? newerCsrf(best.token, token) : paired))
-        best = { token, record, paired }
-    }
-  return best && { token: best.token, record: best.record }
-}
-
-/**
- * Attach every companion hidden input the form body's `supplied` field names leave ABSENT (a field the script sent —
- * even empty — is its deliberate value and is never overwritten), then mark the render spent. `null` when nothing was
- * attached. Carrier-agnostic: urlencoded params and multipart parts append through `append`.
- */
-export function attachFormCompanions(
-  supplied: ReadonlySet<string>,
-  record: FormCompanionRecord,
-  append: (field: FormHiddenInput) => void,
-): FormTokenConsumedFact | null {
-  const attach = record.hidden.filter(h => !supplied.has(h.name))
-  for (const field of attach) append(field)
-  const fieldNames = [...new Set(attach.map(h => h.name))]
-  if (fieldNames.length === 0) return null
-  const replayedSpentRender = record.spent
-  record.spent = true
-  return {
-    ...{
-      kind: 'form_token_consumed',
-      action: record.actionKey,
-      csrfFieldName: record.csrfFieldName,
-    },
-    ...{ fieldNames, replayedSpentRender },
-  }
-}
-
 /** Host ports of the shared carrier binder: the broker's double-submit decoder and its run secret registry. */
 export interface CsrfCarrierPorts {
   readonly decodeToken: (raw: string) => string
   readonly registerSecret: (label: string, value: string) => void
-  /** Run event sink for carrier telemetry (raw multipart splice outcome). */
-  readonly emit: (kind: CsrfCarrierEvent, message: string, detail: Record<string, unknown>) => void
 }
-
-/** Carrier telemetry kinds: a raw RFC 2046 body the binder spliced, or one it refused to touch (fail closed). */
-export type CsrfCarrierEvent =
-  | 'broker.csrf.raw_multipart_bound'
-  | 'broker.csrf.multipart_undecodable'
 
 type FormCarrier = NonNullable<ReturnType<typeof resolveFormCarrier>>
-type BodyBinding = { body: string | Buffer | undefined; formConsumed: FormTokenConsumedFact | null }
-
-/** A part name that cannot break out of its quoted `Content-Disposition` parameter. */
-const safeDispositionName = (name: string): boolean =>
-  name.length > 0 && !['"', '\r', '\n', '\0'].some(c => name.includes(c))
-
-/**
- * C99 M5: bind the form carrier into a RAW `multipart/form-data` body (a caller-encoded envelope, e.g. a binary upload
- * sent as `bodyBase64`, so no structured `multipartParts`). The shared RFC 2046 decoder (`decodeMultipartEnvelope`)
- * reads the body as latin1 (byte-for-byte, binary-safe); absent CSRF + same-form companion parts are spliced in
- * immediately before the close delimiter, every original byte stays verbatim, and the result must re-decode to exactly
- * the original parts plus the added ones. Anything else (body-inferred boundary, no parts, unsafe name, failed
- * re-decode) leaves the body untouched and emits `broker.csrf.multipart_undecodable` — never a partial splice.
- */
-function bindRawMultipart(
-  hop: CsrfCarrierHop & { readonly jar: SessionJar },
-  carrier: FormCarrier,
-  ports: CsrfCarrierPorts,
-  presented: CsrfCarrierPresentation[],
-): BodyBinding {
-  const contentType = headerEntry(hop.outboundHeaders, 'content-type')?.[1]
-  const bytes = Buffer.isBuffer(hop.body) ? hop.body : Buffer.from(hop.body ?? '', 'utf8')
-  const text = bytes.toString('latin1')
-  const where = { origin: hop.url.origin, path: hop.url.pathname }
-  const refuse = (reason: string): BodyBinding => {
-    ports.emit('broker.csrf.multipart_undecodable', 'Raw multipart body left unbound.', {
-      ...where,
-      reason,
-    })
-    return { body: hop.body, formConsumed: null }
-  }
-  const env = decodeMultipartEnvelope(contentType, text)
-  if (!env || env.boundarySource !== 'header' || env.parts.length === 0) return refuse('envelope')
-  const supplied = new Set(env.parts.flatMap(p => (p.name === null ? [] : [p.name])))
-  const added: FormHiddenInput[] = []
-  if (!supplied.has(carrier.name)) added.push({ name: carrier.name, value: carrier.token.value })
-  added.push(...(carrier.form?.record.hidden.filter(h => !supplied.has(h.name)) ?? []))
-  presented.push({ name: carrier.name, value: carrier.token.value })
-  if (added.length === 0) return { body: hop.body, formConsumed: null }
-  const { eol } = env,
-    marker = `--${env.boundary}`
-  if (added.some(h => !safeDispositionName(h.name) || h.value.includes(marker)))
-    return refuse('field')
-  // The close delimiter `<eol>--boundary--` sits right before its 2-byte `--` suffix and the epilogue.
-  const at = text.length - env.epilogue.length - 2 - marker.length - eol.length
-  if (!text.startsWith(`${eol}${marker}--`, at)) return refuse('close_delimiter')
-  const disposition = (name: string) => `Content-Disposition: form-data; name="${name}"`
-  const inserted = added
-    .map(h => `${eol}${marker}${eol}${disposition(h.name)}${eol}${eol}${h.value}`)
-    .join('')
-  const spliced = Buffer.concat([
-    bytes.subarray(0, at),
-    Buffer.from(inserted, 'utf8'),
-    bytes.subarray(at),
-  ])
-  const check = decodeMultipartEnvelope(contentType, spliced.toString('latin1'))
-  if (check?.parts.length !== env.parts.length + added.length) return refuse('re_decode')
-  const formConsumed = carrier.form
-    ? attachFormCompanions(supplied, carrier.form.record, () => undefined)
-    : null
-  ports.emit('broker.csrf.raw_multipart_bound', 'CSRF carrier spliced into raw multipart.', {
-    ...where,
-    fields: added.map(h => h.name),
-  })
-  return { body: Buffer.isBuffer(hop.body) ? spliced : spliced.toString('utf8'), formConsumed }
-}
+type BodyBinding = { body: string | Buffer | undefined }
 
 /** One outbound hop as the shared H1/H2 carrier binder sees it (same fields on both transports). */
 export interface CsrfCarrierHop {
@@ -515,8 +260,6 @@ export interface CsrfCarrierBinding {
   readonly injectedHeaderName: string | undefined
   /** `vaultHeaderNames` minus any vault header the binder took out of vault custody. */
   readonly vaultHeaderNames: string[]
-  /** Form companions attached to the body; surfaced only when the app rejects the submit. */
-  readonly formConsumed: FormTokenConsumedFact | null
   /** Carriers this hop's binder put a persona token on (empty = none; the `csrf` wire attestation's one source). */
   readonly carriers: CsrfWireCarriers
   /** ABN R6: the pre-redaction, names-only CSRF wire binding (`null` = the binder bound nothing). */
@@ -619,8 +362,7 @@ function bindCsrfHeader(
 }
 
 /**
- * Form-field carrier of a urlencoded / multipart submit: the rendered POST `<form>` whose action is this hop's path
- * supplies its own CSRF field + sibling tokens; else the hidden-input custody token; the header token only fills a
+ * Form-field carrier of a urlencoded / multipart submit: the hidden-input custody token; the header token only fills a
  * field name no hidden input claims (a `<meta>` header token never renames or re-values the form field). `null` = no
  * attested name is known: the binder never invents one.
  */
@@ -629,64 +371,49 @@ function resolveFormCarrier(
   url: URL,
   configuredField: string | undefined,
   headerToken: StoredCsrfToken,
-): { name: string; token: StoredCsrfToken; form: ReturnType<typeof lookupFormCompanions> } | null {
-  const form = lookupFormCompanions(jar, url)
-  const field = form?.token ?? lookupCsrfCustody(jar, url, 'form_field')
+): { name: string; token: StoredCsrfToken } | null {
+  const field = lookupCsrfCustody(jar, url, 'form_field')
   const name = configuredField ?? field?.detectedName ?? headerToken.detectedName
   if (name === undefined) return null
-  return { name, token: field?.detectedName === name ? field : headerToken, form }
+  return { name, token: field?.detectedName === name ? field : headerToken }
 }
 
 /** JSON carrier key of a JSON submit: the configured field, else a JSON-discovered token's own key (`null` = none). */
 const jsonCarrierKeyOf = (cfg: Exclude<CsrfBind, boolean>, token: StoredCsrfToken): string | null =>
   cfg.fieldName ?? (token.sourceKind === 'json' ? (token.detectedName ?? null) : null)
 
-/** The jar holds a server-rendered form-field token for `url` (its `<form>` render, else any hidden-input custody). */
+/** The jar holds a server-rendered form-field (hidden-input custody) token for `url`. */
 const serverNamedFormField = (jar: SessionJar, url: URL): boolean =>
-  lookupFormCompanions(jar, url) !== undefined ||
   lookupCsrfCustody(jar, url, 'form_field') !== undefined
 
-/** Body carrier of an unsafe submit: urlencoded / multipart form fields (CSRF + same-form companions) or a JSON key. */
+/**
+ * Body carrier of an unsafe submit: a urlencoded / structured multipart form field or a JSON key. A raw caller-encoded
+ * multipart body is never rewritten (a real browser capture replays its own form verbatim).
+ */
 function bindCsrfBody(
   hop: CsrfCarrierHop & { readonly jar: SessionJar },
   cfg: Exclude<CsrfBind, boolean>,
   headerToken: StoredCsrfToken,
   field: FormCarrier | null,
   presented: CsrfCarrierPresentation[],
-  ports: CsrfCarrierPorts,
 ): BodyBinding {
   const { outboundHeaders, multipartParts } = hop
   const ct = headerEntry(outboundHeaders, 'content-type')?.[1]?.toLowerCase() ?? ''
   const multipartForm = ct.includes('multipart/form-data')
   const multipart = multipartForm && Boolean(multipartParts?.length)
   if (field === null && (ct.includes('application/x-www-form-urlencoded') || multipartForm))
-    return { body: hop.body, formConsumed: null }
-  if (
-    field !== null &&
-    multipartForm &&
-    !multipart &&
-    hop.body !== undefined &&
-    hop.body.length > 0
-  )
-    return bindRawMultipart(hop, field, ports, presented)
+    return { body: hop.body }
   if (field !== null && (ct.includes('application/x-www-form-urlencoded') || multipart)) {
     presented.push({ name: field.name, value: field.token.value })
     const parts: BrokerMultipartPart[] = [...(multipartParts ?? [])]
     const params = new URLSearchParams(!multipart && typeof hop.body === 'string' ? hop.body : '')
     const supplied = new Set(multipart ? parts.map(p => p.name) : params.keys())
-    // Script-supplied fields (even empty) stay verbatim; only an absent CSRF field / same-form sibling is attached.
-    const append = ({ name, value }: FormHiddenInput): void =>
-      multipart
-        ? void parts.push({ name, contentType: 'text/plain', content: value })
-        : params.append(name, value)
-    const bindField = !supplied.has(field.name)
-    if (bindField) append({ name: field.name, value: field.token.value })
-    const formConsumed = field.form
-      ? attachFormCompanions(supplied, field.form.record, append)
-      : null
-    if (!bindField && !formConsumed) return { body: hop.body, formConsumed }
-    const encoded = multipart ? reencodeMultipartBody(hop, parts) : params.toString()
-    return { body: encoded, formConsumed }
+    // A script-supplied field (even empty) stays verbatim; only an absent CSRF field is attached.
+    if (supplied.has(field.name)) return { body: hop.body }
+    const { name, token: { value } } = field
+    if (multipart) parts.push({ name, contentType: 'text/plain', content: value })
+    else params.append(name, value)
+    return { body: multipart ? reencodeMultipartBody(hop, parts) : params.toString() }
   }
   const name = jsonCarrierKeyOf(cfg, headerToken)
   if (ct.includes('application/json') && name !== null) {
@@ -694,17 +421,17 @@ function bindCsrfBody(
     const parsed =
       typeof hop.body === 'string' && hop.body ? safeJsonParse<unknown>(hop.body, null) : {}
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || name in parsed)
-      return { body: hop.body, formConsumed: null }
+      return { body: hop.body }
     presented.push({ name, value: headerToken.value })
-    return { body: JSON.stringify({ ...parsed, [name]: headerToken.value }), formConsumed: null }
+    return { body: JSON.stringify({ ...parsed, [name]: headerToken.value }) }
   }
-  return { body: hop.body, formConsumed: null }
+  return { body: hop.body }
 }
 
 /**
  * THE automatic CSRF carrier binder for every HTTP transport (H1 per hop, H2 single hop): same-origin only, it binds
  * the jar's (or configured cookie's / vault's) token onto the anti-forgery header, and on an unsafe submit onto the
- * form field (urlencoded AND multipart, with every same-`<form>` companion token) or the JSON key. Every token value it
+ * form field (urlencoded AND structured multipart) or the JSON key. Every token value it
  * presents is attested under the principal's jar session before the hop reaches the wire.
  */
 export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): CsrfCarrierBinding {
@@ -714,7 +441,7 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
     const { literalPlaceholderCarriers } = gateCsrfEchoes(hop, NO_CARRIER_SLOTS)
     return {
       ...{ body: hop.body, injectedHeaderName: undefined },
-      ...{ vaultHeaderNames: [...hop.vaultHeaderNames], formConsumed: null, carriers: [] },
+      ...{ vaultHeaderNames: [...hop.vaultHeaderNames], carriers: [] },
       wireBinding:
         literalPlaceholderCarriers.length === 0
           ? null
@@ -759,11 +486,11 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
   const injectedHeaderName = header.injected ? headerName : undefined
   const contentTypeBefore = headerEntry(hop.outboundHeaders, 'content-type')?.[1] ?? ''
   const body = bindsBody
-    ? bindCsrfBody(scriptHop, cfg, token, field, presented, ports)
-    : { body: echoedBody, formConsumed: null }
+    ? bindCsrfBody(scriptHop, cfg, token, field, presented)
+    : { body: echoedBody }
   for (const { label, value } of csrfCarrierSecretEntries(jar.session, presented))
     ports.registerSecret(label, value)
-  // A rewritten body is a host-bound field (CSRF field and/or same-form companions); the script's own body never is.
+  // A rewritten body is a host-bound CSRF field; the script's own body never is.
   const bodyCarrier: CsrfWireCarrier | null =
     body.body === hop.body
       ? null
@@ -771,7 +498,7 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
         ? 'json_field'
         : 'form_field'
   return {
-    ...{ body: body.body, formConsumed: body.formConsumed },
+    body: body.body,
     injectedHeaderName,
     vaultHeaderNames: header.vaultHeaderNames,
     wireBinding: stampWireCsrfBinding({
