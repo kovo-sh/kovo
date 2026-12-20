@@ -251,13 +251,14 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
   kovo runs export <run-id> --format sarif|markdown|json [--out <path>] [--json]
   kovo runs approvals <run-id> [--json]
   kovo runs approve <run-id> <approval-id> [--scope once|route|prefix] [--json]
-  kovo runs approve <run-id> --all [--json]
+  kovo runs approve <run-id> --all [--json]   (each step once)
   kovo runs deny <run-id> <approval-id>|--all [--json]
   kovo runs stop|pause|resume <run-id> [--json]
   kovo runs budget <run-id> --budget-usd <n> [--resume] [--json]
 
 inspect: status, findings, what holds the run (hold: awaiting_approval | budget_paused | paused | none), its
-pending approvals, and nextCommands (the exact commands that move it on).
+pending approvals, the requests Kovo approved itself (autoApproved, with decidedBy and risk), and nextCommands (the
+exact commands that move it on).
 export: (re)write the readable results into <repo>/.kovo/runs/<run-id>/: report.md, findings.json,
 findings.sarif (SARIF 2.1.0) and run.json, secrets redacted; <repo>/.kovo/.gitignore keeps runs/ out of git.
 Without --repo, Kovo writes to the local repo it booted for the run's project and skips URL apps.
@@ -320,20 +321,24 @@ Options:
   target: {
     subcommands: {
       confirm: {
-        options: { ...DIR, environment: str, 'owner-confirmed': bool, 'staging-unavailable': str, json: bool },
+        options: { ...DIR, environment: str, 'owner-confirmed': bool, approvals: str, 'staging-unavailable': str, json: bool },
         run: cmdTargetConfirm,
       },
       show: { options: { ...DIR, json: bool }, run: cmdTargetShow },
       clear: { options: { ...DIR, json: bool }, run: cmdTargetClear },
     },
     help: `Usage:
-  kovo target confirm <url> --environment staging|production --owner-confirmed [--staging-unavailable <reason>] [--json]
+  kovo target confirm <url> --environment staging|production --owner-confirmed --approvals review|auto
+      [--staging-unavailable <reason>] [--json]
   kovo target show [--json]
   kovo target clear [--json]
 
 Record the user's own answer before Kovo scans a live app (not a lab Kovo booted). Only run confirm after the user
 said, in their own words, that the app is staging or production and that they own it or have written permission
 to test it. Production also needs their reason why staging is not available (--staging-unavailable).
+--approvals records the user's own choice: review (they approve every risky request) or auto (Kovo approves
+low-risk requests itself and asks about the rest; it always asks before deleting data, sending email or text
+messages, payments, and account, role or permission changes).
 One app is confirmed at a time: confirming another URL replaces it. Scans then default to 10 requests per second
 and the quick spend preset; production scans run read-only.`,
   },

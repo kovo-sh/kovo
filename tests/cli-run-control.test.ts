@@ -2,9 +2,11 @@
  * Controlling a run from the CLI (hermetic: loopback fake Web-RPC server, temp dirs):
  *   - `kovo scan` stops waiting with `needs_human` (exit 3) the moment the run holds on a step approval or a spent
  *     budget, relaying the approval text and naming the exact `kovo runs …` command for each answer;
- *   - `kovo runs approvals|approve|deny` drive `commandRun` decide_approval / approve_all_pending;
+ *   - `kovo runs approvals|approve|deny` drive `commandRun` decide_approval, approving `once` unless the user asked for
+ *     `--scope route` (the relayed question offers it);
  *   - `kovo runs stop|pause|resume|budget` drive the lifecycle and `raise_budget` commands;
- *   - `kovo runs inspect` reports the hold, the pending approvals and the next commands.
+ *   - `kovo runs inspect` reports the hold, the pending approvals, the requests Kovo approved itself and the next
+ *     commands.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -178,9 +180,11 @@ test('kovo scan stops at a pending approval with needs_human, the approval text 
   )
   assert.match(env.data.message, /DELETE http:\/\/app\.test\/api\/items\/7 \(risk high\)/)
   assert.match(env.data.message, /word for word/)
+  assert.match(env.data.message, /allow similar requests to the same route/)
   assert.ok(!r.stdout.includes('benignCanaryBearer123456'), 'the request preview is redacted')
   assert.deepEqual(commandsOf(env), [
     `kovo runs approve ${RUN_ID} ${APPROVAL_A} --json`,
+    `kovo runs approve ${RUN_ID} ${APPROVAL_A} --scope route --json`,
     `kovo runs deny ${RUN_ID} ${APPROVAL_A} --json`,
   ])
   assert.ok(
@@ -231,14 +235,27 @@ test('kovo runs approvals / approve / deny decide pending steps over commandRun'
     scope: 'route',
   })
 
+  const once = await call('approve', RUN_ID, APPROVAL_B)
+  assert.equal(once.code, 0)
+  assert.equal(fake.commands().at(-1).action, 'decide_approval')
+  assert.equal(fake.commands().at(-1).scope, 'once', 'an approval without --scope is sent as once')
+
+  const before = fake.commands().length
   const all = await call('approve', RUN_ID, '--all')
   assert.equal(all.code, 0)
-  assert.deepEqual(fake.commands().at(-1).approvalIds, [APPROVAL_A, APPROVAL_B])
-  assert.equal(fake.commands().at(-1).action, 'approve_all_pending')
+  assert.deepEqual(
+    fake.commands().slice(before).map(c => [c.action, c.approvalId, c.decision, c.scope]),
+    [
+      ['decide_approval', APPROVAL_A, 'approved', 'once'],
+      ['decide_approval', APPROVAL_B, 'approved', 'once'],
+    ],
+    '--all approves each step once, never a route lease',
+  )
 
   const deny = await call('deny', RUN_ID, APPROVAL_B)
   assert.equal(deny.code, 0)
   assert.equal(fake.commands().at(-1).decision, 'denied')
+  assert.equal(fake.commands().at(-1).scope, undefined, 'a denial carries no lease scope')
   assert.deepEqual(
     deny.env.data.decided.map((d: { id: string }) => d.id),
     [APPROVAL_B],
@@ -327,8 +344,44 @@ test('kovo runs inspect reports the hold, pending approvals and next commands', 
   assert.equal(held.env.data.pendingApprovals[0].id, APPROVAL_A)
   assert.deepEqual(
     held.env.data.nextCommands.map((c: { command: string }) => c.command),
-    [`kovo runs approve ${RUN_ID} ${APPROVAL_A}`, `kovo runs deny ${RUN_ID} ${APPROVAL_A}`],
+    [
+      `kovo runs approve ${RUN_ID} ${APPROVAL_A}`,
+      `kovo runs approve ${RUN_ID} ${APPROVAL_A} --scope route`,
+      `kovo runs deny ${RUN_ID} ${APPROVAL_A}`,
+    ],
   )
+  assert.deepEqual(held.env.data.autoApproved, [])
+})
+
+test('kovo runs inspect lists the requests Kovo approved itself with decidedBy and risk', async t => {
+  const judged = approval(APPROVAL_B, {
+    method: 'POST',
+    pathAndQuery: '/api/notes?draft=1&token=benignCanaryBearer123456',
+    status: 'approved',
+    decidedBy: 'auto-review:judge',
+    riskLevel: 'low',
+    policyNote: 'Bounded in-app test note.',
+    decidedAt: NOW,
+  })
+  const { call } = await runs(t, {
+    run: { phase: 'complete', status: 'complete' },
+    approvals: [
+      judged,
+      approval(APPROVAL_A, { status: 'approved', decidedBy: 'operator' }),
+      approval('77777777-7777-4777-8777-777777777777', { status: 'denied', decidedBy: 'auto-review:judge' }),
+    ],
+  })
+  const r = await call('inspect', RUN_ID)
+  assert.equal(r.code, 0)
+  const auto = r.env.data.autoApproved
+  assert.equal(auto.length, 1, 'only auto-approved rows: never the operator decisions or denials')
+  assert.equal(auto[0].id, APPROVAL_B)
+  assert.equal(auto[0].decidedBy, 'auto-review:judge')
+  assert.equal(auto[0].riskLevel, 'low')
+  assert.equal(auto[0].reason, 'Bounded in-app test note.')
+  assert.equal(auto[0].decidedAt, new Date(NOW).toISOString())
+  assert.ok(!JSON.stringify(auto).includes('benignCanaryBearer123456'), 'the URL is redacted')
+  assert.match(r.env.data.message, /Kovo approved 1 request\(s\) itself/)
 })
 
 test('kovo runs inspect of an ended run points at kovo runs export', async t => {

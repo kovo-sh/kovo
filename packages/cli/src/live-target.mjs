@@ -3,6 +3,7 @@
 // target only when Kovo itself booted it (a `<kovoHome>/labs/*.json` record); every other origin is `live`, and the
 // first scan against it stops with `needs_human` until the user's own answer is recorded by `kovo target confirm`.
 // One confirmation is kept, for one origin: confirming another URL replaces it, so changing the URL clears it.
+// The same answer records how the user wants risky requests handled during the scan (`--approvals review|auto`).
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
@@ -21,17 +22,32 @@ export const LIVE_DEFAULT_MAX_RPS = 10
 export const LIVE_DEFAULT_BUDGET_PRESET = 'quick'
 const MAX_REASON_CHARS = 500
 const REASON_PLACEHOLDER = "<the user's reason>"
+/**
+ * The user's up-front answer to "review every risky request, or auto?" mapped to the server's approval policy
+ * (`approvalPolicies` in src/domain/approval.ts). A live app never runs `yolo`.
+ */
+const LIVE_APPROVAL_POLICIES = Object.freeze({ review: 'strict', auto: 'auto_review' })
+const APPROVAL_MODES = Object.freeze(Object.keys(LIVE_APPROVAL_POLICIES))
+/** The approvals question, word for word (docs/llms-install.md quotes it). */
+const APPROVALS_QUESTION =
+  'Should Kovo ask you about every risky request (review all), or approve the low-risk ones itself and ask you ' +
+  'only about the rest (auto)?'
 
 /**
- * @typedef {{kind:'staging', origin:string, confirmedAt:string, ownerConfirmed:true}
- *   | {kind:'production', origin:string, confirmedAt:string, ownerConfirmed:true, stagingUnavailableReason:string}}
+ * @typedef {'review' | 'auto'} ApprovalMode `review`: the user approves every risky request (`strict`); `auto`: Kovo
+ *   approves the low-risk ones itself and asks about the rest (`auto_review`)
+ * @typedef {{kind:'staging', origin:string, confirmedAt:string, ownerConfirmed:true, approvals:ApprovalMode}
+ *   | {kind:'production', origin:string, confirmedAt:string, ownerConfirmed:true, approvals:ApprovalMode,
+ *      stagingUnavailableReason:string}}
  *   LiveConfirmation the user's own answer, recorded by `kovo target confirm`
+ * @typedef {{kind:'none'} | {kind:'approvals_missing', origin:string} | {kind:'confirmed', confirmation:LiveConfirmation}}
+ *   StoredTarget the recorded answer; a record an older CLI wrote without `approvals` is never consent to scan
  * @typedef {{kind:'local_lab', projectId:string|null, origins:string[]}
  *   | {kind:'live', confirmation:LiveConfirmation}} ScanTarget
  *   `local_lab.origins` are the `--origin` values with a lab's forwarded host port (`127.0.0.1:<port>`) rewritten to
  *   the lab origin Kovo reaches; `projectId` is `--project`, else the project of the lab the origins belong to.
  * @typedef {ScanTarget
- *   | {kind:'needs_confirmation', origin:string, previous:LiveConfirmation|null}
+ *   | {kind:'needs_confirmation', origin:string, previousOrigin:string|null}
  *   | {kind:'unscannable_live', origin:string}
  *   | {kind:'too_many_live', origins:string[]}} ScanTargetGate
  */
@@ -72,27 +88,39 @@ export function unscannableLiveMessage(origin) {
 
 const targetPath = home => join(home, LIVE_TARGET_FILE)
 
-/** @param {unknown} rec @returns {rec is LiveConfirmation} */
-function validConfirmation(rec) {
-  if (rec === null || typeof rec !== 'object') return false
-  const r = /** @type {Record<string, unknown>} */ (rec)
+/**
+ * Whether `r` is a confirmation record, given the keys its `approvals` field adds (`approvalKeys`: 1 for a current
+ * record, 0 for one an older CLI wrote). @param {Record<string, unknown>} r @param {0 | 1} approvalKeys
+ */
+function validRecord(r, approvalKeys) {
   const base = typeof r.origin === 'string' && r.origin !== '' && typeof r.confirmedAt === 'string' && r.ownerConfirmed === true
-  if (r.kind === 'staging') return base && Object.keys(r).length === 4
-  if (r.kind === 'production') return base && typeof r.stagingUnavailableReason === 'string' && r.stagingUnavailableReason !== ''
+  if (r.kind === 'staging') return base && Object.keys(r).length === 4 + approvalKeys
+  if (r.kind === 'production') {
+    return base && typeof r.stagingUnavailableReason === 'string' && r.stagingUnavailableReason !== '' &&
+      Object.keys(r).length === 5 + approvalKeys
+  }
   return false
 }
 
-/** The recorded confirmation, or null. A malformed file is an error, never read as consent. @returns {LiveConfirmation | null} */
-function readConfirmation(home) {
+/** The recorded answer. A malformed file is an error, never read as consent. @returns {StoredTarget} */
+function readStoredTarget(home) {
   const file = targetPath(home)
-  if (!existsSync(file)) return null
+  if (!existsSync(file)) return { kind: 'none' }
   const parsed = JSON.parse(readPrivateFile(file))
-  if (!validConfirmation(parsed)) {
+  const r = parsed !== null && typeof parsed === 'object' ? /** @type {Record<string, unknown>} */ (parsed) : {}
+  if (!Object.hasOwn(r, 'approvals') && validRecord(r, 0)) return { kind: 'approvals_missing', origin: String(r.origin) }
+  if (!APPROVAL_MODES.includes(/** @type {string} */ (r.approvals)) || !validRecord(r, 1)) {
     throw new CliError(`${file} is not a valid live-target confirmation.`, {
-      hint: 'Ask the user again, then run `kovo target confirm <url> --environment staging|production --owner-confirmed`.',
+      hint: 'Ask the user again, then run `kovo target confirm <url> --environment staging|production --owner-confirmed ' +
+        '--approvals review|auto`.',
     })
   }
-  return parsed
+  return { kind: 'confirmed', confirmation: /** @type {LiveConfirmation} */ (parsed) }
+}
+
+/** The server approval policy for a confirmed live target (never `yolo`). @param {LiveConfirmation} confirmation */
+export function liveApprovalPolicy(confirmation) {
+  return LIVE_APPROVAL_POLICIES[confirmation.approvals]
 }
 
 /** The labs Kovo booted (`<kovoHome>/labs/*.json`). @returns {import('./lab-boot.mjs').LabRecord[]} */
@@ -134,9 +162,13 @@ export function gateScanTarget(home, scan) {
   if (live.length === 0) return { kind: 'local_lab', projectId: scan.projectId ?? firstLab?.projectId ?? null, origins: labOrigins }
   if (live.length > 1) return { kind: 'too_many_live', origins: live }
   if (!serverAcceptsLiveOrigin(live[0])) return { kind: 'unscannable_live', origin: live[0] }
-  const confirmation = readConfirmation(home)
-  if (confirmation !== null && confirmation.origin === live[0]) return { kind: 'live', confirmation }
-  return { kind: 'needs_confirmation', origin: live[0], previous: confirmation }
+  const stored = readStoredTarget(home)
+  if (stored.kind === 'confirmed' && stored.confirmation.origin === live[0]) {
+    return { kind: 'live', confirmation: stored.confirmation }
+  }
+  const previousOrigin =
+    stored.kind === 'confirmed' ? stored.confirmation.origin : stored.kind === 'approvals_missing' ? stored.origin : null
+  return { kind: 'needs_confirmation', origin: live[0], previousOrigin }
 }
 
 /**
@@ -153,6 +185,10 @@ export function confirmationQuestion(origin, limits) {
     'On staging, Kovo may create and change test data in this app.',
     'On production, Kovo runs read-only (the server refuses requests that change data),',
     'and you need to tell me why staging is not available.',
+    APPROVALS_QUESTION,
+    'In auto mode Kovo still always asks you before a request that may delete data, send email or text messages,',
+    'make a payment, or change an account, role or permission,',
+    'and you can review every request it approved itself after the run.',
   ].join(' ')
 }
 
@@ -161,20 +197,23 @@ export function confirmationQuestion(origin, limits) {
  * user's own reason. @param {string} origin
  */
 export function confirmationRemediation(origin) {
-  return [
+  const said = { review: 'review all', auto: 'auto' }
+  return APPROVAL_MODES.flatMap(mode => [
     {
-      text: 'Only after the user says it is staging and that they own it or have written permission to test it:',
-      command: `kovo target confirm ${origin} --environment staging --owner-confirmed --json`,
+      text:
+        'Only after the user says it is staging, that they own it or have written permission to test it, ' +
+        `and chose ${said[mode]}:`,
+      command: `kovo target confirm ${origin} --environment staging --owner-confirmed --approvals ${mode} --json`,
     },
     {
       text:
-        'Only after the user says it is production, that they own it or have written permission, and why staging is ' +
-        'not available. Replace the placeholder with their reason, in their words:',
+        'Only after the user says it is production, that they own it or have written permission, why staging is ' +
+        `not available, and chose ${said[mode]}. Replace the placeholder with their reason, in their words:`,
       command:
-        `kovo target confirm ${origin} --environment production --owner-confirmed ` +
+        `kovo target confirm ${origin} --environment production --owner-confirmed --approvals ${mode} ` +
         `--staging-unavailable "${REASON_PLACEHOLDER}" --json`,
     },
-  ]
+  ])
 }
 
 function targetEnvelope(ctx, flags, started, status, data, remediation) {
@@ -202,7 +241,8 @@ function liveDefaults() {
 /** @returns {LiveConfirmation} */
 function parseConfirm(flags, positionals, nowMs) {
   const usage = (message, hint) => new CliError(message, { exitCode: 8, hint })
-  const example = 'kovo target confirm https://staging.example.com --environment staging --owner-confirmed'
+  const example =
+    'kovo target confirm https://staging.example.com --environment staging --owner-confirmed --approvals review'
   if (positionals.length !== 1) throw usage('Give the app URL: `kovo target confirm <url> ...`.', example)
   const origin = normalizeOrigin(positionals[0], '<url>')
   if (!serverAcceptsLiveOrigin(origin)) throw usage(unscannableLiveMessage(origin), example)
@@ -216,11 +256,20 @@ function parseConfirm(flags, positionals, nowMs) {
       example,
     )
   }
+  if (!APPROVAL_MODES.includes(flags.approvals)) {
+    throw usage(
+      `--approvals must be review or auto (got "${flags.approvals ?? ''}"). It records the user's own answer to ` +
+        `"${APPROVALS_QUESTION}" Ask the user and wait for their answer; never pick it yourself.`,
+      example,
+    )
+  }
+  /** @type {ApprovalMode} */
+  const approvals = flags.approvals
   const confirmedAt = new Date(nowMs).toISOString()
   const reason = String(flags['staging-unavailable'] ?? '').trim()
   if (flags.environment === 'staging') {
     if (flags['staging-unavailable'] !== undefined) throw usage('--staging-unavailable is only for --environment production.', example)
-    return { kind: 'staging', origin, confirmedAt, ownerConfirmed: true }
+    return { kind: 'staging', origin, confirmedAt, ownerConfirmed: true, approvals }
   }
   if (reason === REASON_PLACEHOLDER) {
     throw usage(`Replace ${REASON_PLACEHOLDER} with the reason the user gave you, in their words. Ask them if they did not.`, example)
@@ -229,13 +278,17 @@ function parseConfirm(flags, positionals, nowMs) {
     throw usage(
       `Production needs the user's reason why staging is not available: --staging-unavailable "<reason>" ` +
         `(1-${MAX_REASON_CHARS} characters).`,
-      `kovo target confirm ${origin} --environment production --owner-confirmed --staging-unavailable "<reason>"`,
+      `kovo target confirm ${origin} --environment production --owner-confirmed --approvals ${approvals} ` +
+        '--staging-unavailable "<reason>"',
     )
   }
-  return { kind: 'production', origin, confirmedAt, ownerConfirmed: true, stagingUnavailableReason: reason }
+  return { kind: 'production', origin, confirmedAt, ownerConfirmed: true, approvals, stagingUnavailableReason: reason }
 }
 
-/** `kovo target confirm <url> --environment staging|production --owner-confirmed [--staging-unavailable <reason>]`. */
+/**
+ * `kovo target confirm <url> --environment staging|production --owner-confirmed --approvals review|auto
+ * [--staging-unavailable <reason>]`.
+ */
 export async function cmdTargetConfirm(ctx, flags, positionals) {
   const started = ctx.now()
   const home = resolveHome(ctx, flags.dir)
@@ -255,11 +308,18 @@ export async function cmdTargetConfirm(ctx, flags, positionals) {
   const mode = confirmation.kind === 'production'
     ? 'Production scans run read-only and refuse --tier 3.'
     : 'Kovo may create and change test data in this app.'
+  const approvals = confirmation.approvals === 'review'
+    ? 'Kovo asks the user about every risky request.'
+    : 'Kovo approves low-risk requests itself and asks the user about the rest; `kovo runs inspect <run-id> --json` ' +
+      'lists what it approved.'
   const message =
-    `Recorded: the user owns or may test ${confirmation.origin} (${confirmation.kind}).${replaced} ${mode} ` +
+    `Recorded: the user owns or may test ${confirmation.origin} (${confirmation.kind}).${replaced} ${mode} ${approvals} ` +
     `Scans default to ${LIVE_DEFAULT_MAX_RPS} requests per second and the ${LIVE_DEFAULT_BUDGET_PRESET} spend preset; ` +
     'use test accounts only.'
-  return targetEnvelope(ctx, flags, started, 'ok', { command: 'target confirm', target: confirmation, defaults: liveDefaults(), message }, [
+  const data = {
+    command: 'target confirm', target: confirmation, approvalPolicy: liveApprovalPolicy(confirmation), defaults: liveDefaults(), message,
+  }
+  return targetEnvelope(ctx, flags, started, 'ok', data, [
     { text: 'Start the scan', command: `kovo scan --origin ${confirmation.origin} --json` },
   ])
 }
@@ -267,7 +327,9 @@ export async function cmdTargetConfirm(ctx, flags, positionals) {
 /** A replaced record may be one an older CLI wrote; it is only reported, never trusted. */
 function readConfirmationOrNull(home) {
   try {
-    return readConfirmation(home)
+    const stored = readStoredTarget(home)
+    if (stored.kind === 'none') return null
+    return stored.kind === 'confirmed' ? stored.confirmation : { origin: stored.origin }
   } catch (error) {
     if (error instanceof CliError || error instanceof SyntaxError) return null
     throw error
@@ -277,10 +339,14 @@ function readConfirmationOrNull(home) {
 /** `kovo target show`: the recorded live-target confirmation, if any. */
 export async function cmdTargetShow(ctx, flags) {
   const started = ctx.now()
-  const confirmation = readConfirmation(resolveHome(ctx, flags.dir))
-  const message = confirmation === null
-    ? 'No live target is confirmed. Scans of Kovo\'s local lab need no confirmation.'
-    : `Confirmed live target: ${confirmation.origin} (${confirmation.kind}), at ${confirmation.confirmedAt}.`
+  const stored = readStoredTarget(resolveHome(ctx, flags.dir))
+  const confirmation = stored.kind === 'confirmed' ? stored.confirmation : null
+  const message = stored.kind === 'confirmed'
+    ? `Confirmed live target: ${stored.confirmation.origin} (${stored.confirmation.kind}, approvals ` +
+      `${stored.confirmation.approvals}), at ${stored.confirmation.confirmedAt}.`
+    : stored.kind === 'approvals_missing'
+      ? `${stored.origin} was confirmed before Kovo asked about approvals; the next scan asks the user again.`
+      : 'No live target is confirmed. Scans of Kovo\'s local lab need no confirmation.'
   return targetEnvelope(ctx, flags, started, 'ok', { command: 'target show', target: confirmation, defaults: liveDefaults(), message }, [])
 }
 

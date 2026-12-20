@@ -37,6 +37,30 @@ export function pendingApprovals(data) {
 }
 
 /**
+ * A request Kovo approved without asking the user (`decidedBy` `auto-review:*` or `auto-yolo`), for review after the
+ * run. Secrets redacted.
+ * @typedef {{ id: string, method: string, url: string, decidedBy: string, riskLevel: 'low' | 'medium' | 'high' | null,
+ *   reason: string, persona: string | null, decidedAt: string | null }} AutoApproval
+ */
+
+/** @param {any} data `runData` @returns {AutoApproval[]} */
+export function autoApprovedRequests(data) {
+  const rows = Array.isArray(data?.approvals) ? data.approvals : []
+  return rows
+    .filter(a => a?.status === 'approved' && typeof a.decidedBy === 'string' && a.decidedBy.startsWith('auto-'))
+    .map(a => ({
+      id: String(a.id),
+      method: String(a.method ?? ''),
+      url: redactText(`${a.origin ?? ''}${a.pathAndQuery ?? ''}`, { max: 500 }),
+      decidedBy: a.decidedBy,
+      riskLevel: ['low', 'medium', 'high'].includes(a.riskLevel) ? a.riskLevel : null,
+      reason: redactText(a.policyNote ?? ''),
+      persona: typeof a.personaHandle === 'string' ? a.personaHandle : null,
+      decidedAt: Number.isFinite(a.decidedAt) ? new Date(a.decidedAt).toISOString() : null,
+    }))
+}
+
+/**
  * The one thing that keeps a run from going on without the user. An ended run holds nothing; a spent budget or a pause
  * outranks pending approvals (deciding them would not resume the run).
  * @param {any} data `runData` @returns {RunHold}
@@ -75,7 +99,10 @@ export function holdQuestion(runId, hold) {
     case 'awaiting_approval': {
       const steps = hold.approvals.map((a, i) => `(${i + 1}) [${a.id}] ${approvalLine(a)}`).join(' ')
       return `Run ${runId} is waiting for the user to approve ${hold.approvals.length} step(s) Kovo wants to send to their app. ` +
-        `Ask the user word for word whether to allow or deny each, and wait for their own answer: ${steps}`
+        `Ask the user word for word whether to allow or deny each, and wait for their own answer: ${steps} ` +
+        'For a step they allow, they can also say "allow similar requests to the same route" so Kovo does not ask ' +
+        'again for that route for a while.'
+
     }
     case 'budget_paused': {
       const next = suggestedBudgetUsd(hold)
@@ -100,6 +127,10 @@ export function nextCommands(runId, status, hold) {
       const [first] = hold.approvals
       const out = [
         { text: `If the user allows step ${first.id}`, command: `kovo runs approve ${runId} ${first.id}` },
+        {
+          text: `If the user allows step ${first.id} and similar requests to the same route`,
+          command: `kovo runs approve ${runId} ${first.id} --scope route`,
+        },
         { text: `If the user denies step ${first.id}`, command: `kovo runs deny ${runId} ${first.id}` },
       ]
       if (hold.approvals.length > 1) out.push({ text: 'If the user allows every listed step', command: `kovo runs approve ${runId} --all` })

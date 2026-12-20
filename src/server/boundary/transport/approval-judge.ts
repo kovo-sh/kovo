@@ -35,6 +35,7 @@ import type {
   StateChangeAuthorizationVia,
 } from './approval-judge-state-change.ts'
 import {
+  applyAlwaysAskPolicy,
   evaluateEnvironmentContractStage,
   evaluateOperatorLeaseStage,
   evaluatePolicyStage,
@@ -574,9 +575,10 @@ export async function evaluateTier3Approval(
   const parsed = run.parsed
   if (!parsed) return buildSafetyJudgeFailSafeEvaluation(run, secrets, effectiveHostFloor)
 
-  return applySafetyJudgeVerdictPolicy(parsed, {
+  const verdict = applySafetyJudgeVerdictPolicy(parsed, {
     secrets,
     effectiveHostFloor,
     attempts: run.attempts,
   })
+  return applyAlwaysAskPolicy(verdict, input, facts, pathAndQuery)
 }
