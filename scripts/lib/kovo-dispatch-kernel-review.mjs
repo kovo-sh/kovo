@@ -296,7 +296,8 @@ export function buildKernelReviewPrompt({
 /**
  * dispatch-worker argv for the reviewer: pinned Opus, implement mode (it commits the pin), no fallback. The author
  * revision session reuses it (a separate session; the preflight self-repair precedent). `model: opus-cyber` (the one
- * exit-42 hop) drops `--expected-model`: dispatch-worker pins a cyber tier's model from its custody env file.
+ * exit-42 hop) keeps `--expected-model`: dispatch-worker pins a cyber tier's model from its custody env file and
+ * refuses `proxy-model-mismatch` (a typed Cyber outage, never a verdict) when that pin names another model.
  * `effort` (DAG "reviewEffort" / `--review-effort`) only sets `--effort`; the model pin above never changes.
  * `reviewer.kind === 'neon'`: the AgY review CLI (dispatch-agy.mts, agy `--mode auto`) pinned to the neon reviewer ID.
  */
@@ -312,8 +313,8 @@ export function buildReviewerArgv({
     const at = ['--worktree', worktree, '--prompt-file', promptFile]
     return ['scripts/lib/dispatch-agy.mts', 'review', ...pinNeon, ...at]
   }
-  const pin =
-    model === OPUS_CYBER_MODEL ? ['--model', model] : ['--expected-model', KERNEL_REVIEW_MODEL]
+  const cyber = model === OPUS_CYBER_MODEL ? ['--model', model] : []
+  const pin = [...cyber, '--expected-model', KERNEL_REVIEW_MODEL]
   return [
     'scripts/dispatch-worker.mjs',
     '--tier',
