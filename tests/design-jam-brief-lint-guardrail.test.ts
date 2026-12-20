@@ -7,6 +7,8 @@
  * inside `lintDispatchJobs` (non-empty `must_not_exist`), DJ_FP_REDTEAM_MISSING on kernel leases, and
  * LEASE_REGENERATED_BASELINE on worker leases naming a merge-regenerated baseline. DJ-PROCESS-V3 S1 pins: unfenced
  * `**Authority:**` prose lines, the lease-less kernel-scope fallback, and DJ_KERNEL_INPUT_HOST_CALLER_MISSING.
+ * DJ-PROCESS-V4 S1 pins: DJ_E2E_CHAIN_TEST_MISSING, DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING and the 3-item
+ * DJ_FP_REDTEAM_MISSING minimum (Lease rows and the lease-less fallback).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -76,6 +78,15 @@ function brief(
   return `${parts.filter(Boolean).join('\n\n')}\n`
 }
 
+/** Three concrete clean-twin counterexamples (Design-Jam Step 2.5 minimum). */
+const RED_TEAM_ITEMS = [
+  'clean twin with an owner-scoped filter on the same route seals the verdict: expect no finding',
+  'principal_b canary echoed only in an error body must not bypass the identity seal',
+  'a 304 replay of the owner response for principal_b carries no body: expect no finding',
+]
+const E2E_CHAIN =
+  '## End-to-End Chain Test\n- drives the real producer `src/server/verify/widget-producer.ts` into the kernel'
+
 const codes = (text: string) =>
   lintWorkerBrief(text)
     .findings.map(f => f.id)
@@ -127,7 +138,7 @@ describe('Design-Jam brief lint guardrail', () => {
   })
 
   it('rejects an LLM-facing lease without a flash-dx-eval receipt or skip justification', () => {
-    const lease = '## Lease\n- `src/server/verify/case-file.ts`'
+    const lease = '## Lease\n- `src/server/case-file.ts`'
     assert.deepEqual(codes(brief({ extra: lease })), ['DJ_FLASH_DX_RECEIPT_MISSING'])
     const prompts = '## Lease\n- `src/server/prompts/scan.md`'
     assert.deepEqual(codes(brief({ extra: prompts })), ['DJ_FLASH_DX_RECEIPT_MISSING'])
@@ -341,32 +352,31 @@ describe('DJ_FP_REDTEAM_MISSING on kernel-manifest leases', () => {
       files: string[]
     }
   ).files[0]!
-  const lease = (path: string) => `## File Lease\n- \`${path}\`\n- \`tests/widget.test.ts\``
+  const lease = (path: string) =>
+    `## File Lease\n- \`${path}\`\n- \`tests/widget.test.ts\`\n\n${E2E_CHAIN}`
   const redTeam = (...items: string[]) =>
     `## Pre-Code FP Red-Team\n${items.map(i => `- ${i}`).join('\n')}`
-  const TWO = [
-    'clean twin with an owner-scoped filter on the same route seals the verdict: expect no finding',
-    'principal_b canary echoed only in an error body must not bypass the identity seal',
-  ]
+  const THREE = RED_TEAM_ITEMS
 
-  it('rejects a kernel lease (path or glob) without a red-team section of >= 2 concrete items', () => {
+  it('rejects a kernel lease (path or glob) without a red-team section of >= 3 concrete items', () => {
     assert.deepEqual(codes(brief({ extra: lease(kernel) })), ['DJ_FP_REDTEAM_MISSING'])
     const glob = `${kernel.split('/').slice(0, -1).join('/')}/**`
     assert.deepEqual(codes(brief({ extra: lease(glob) })), ['DJ_FP_REDTEAM_MISSING'])
-    const one = `${lease(kernel)}\n\n${redTeam(TWO[0]!)}`
+    const one = `${lease(kernel)}\n\n${redTeam(THREE[0]!)}`
     assert.deepEqual(codes(brief({ extra: one })), ['DJ_FP_REDTEAM_MISSING'])
-    const placeholders = `${lease(kernel)}\n\n${redTeam('TBD', 'TODO')}`
+    const placeholders = `${lease(kernel)}\n\n${redTeam('TBD', 'TODO', 'N/A')}`
     assert.deepEqual(codes(brief({ extra: placeholders })), ['DJ_FP_REDTEAM_MISSING'])
+    const two = `${lease(kernel)}\n\n${redTeam(THREE[0]!, THREE[1]!)}`
+    assert.deepEqual(codes(brief({ extra: two })), ['DJ_FP_REDTEAM_MISSING'])
   })
 
-  it('accepts >= 2 concrete items (list or table); non-kernel leases and prose mentions need none', () => {
-    assert.deepEqual(codes(brief({ extra: `${lease(kernel)}\n\n${redTeam(...TWO)}` })), [])
+  it('accepts >= 3 concrete items (list or table); non-kernel leases and prose mentions need none', () => {
+    assert.deepEqual(codes(brief({ extra: `${lease(kernel)}\n\n${redTeam(...THREE)}` })), [])
     const table = [
       '## Adversarial FP Red-Team',
       '| case | expected |',
       '| --- | --- |',
-      `| ${TWO[0]} | no finding |`,
-      `| ${TWO[1]} | no finding |`,
+      ...THREE.map(c => `| ${c} | no finding |`),
     ].join('\n')
     assert.deepEqual(codes(brief({ extra: `${lease(kernel)}\n\n${table}` })), [])
     assert.deepEqual(codes(brief({ extra: lease('scripts/lib/widget.mts') })), [])
@@ -452,23 +462,25 @@ describe('DJ-PROCESS-V3 S1: authority prose lines, lease-less kernel briefs, ker
   })
 
   it('a kernel brief without a Lease heading still needs the FP red-team (must_exist / fan-out paths)', () => {
-    const viaManifest = brief({ manifest: { must_exist: [{ kind: 'file', path: kernel }] } })
+    const viaManifest = brief({
+      manifest: { must_exist: [{ kind: 'file', path: kernel }] },
+      extra: E2E_CHAIN,
+    })
     assert.deepEqual(codes(viaManifest), ['DJ_FP_REDTEAM_MISSING'])
     const fanOut = `## Caller Fan-Out Table\n\n| caller | file |\n| --- | --- |\n| seal | \`${kernel}\` |`
-    assert.deepEqual(codes(brief({ drop: 'fanout', extra: fanOut })), ['DJ_FP_REDTEAM_MISSING'])
-    const redTeam = [
-      '## Pre-Code FP Red-Team',
-      '- clean twin with an owner-scoped filter on the same route: expect no finding',
-      '- principal_b canary echoed only in an error body must not bypass the identity seal',
-    ].join('\n')
-    assert.deepEqual(codes(brief({ drop: 'fanout', extra: `${fanOut}\n\n${redTeam}` })), [])
+    const viaFanOut = brief({ drop: 'fanout', extra: `${fanOut}\n\n${E2E_CHAIN}` })
+    assert.deepEqual(codes(viaFanOut), ['DJ_FP_REDTEAM_MISSING'])
+    const redTeam = ['## Pre-Code FP Red-Team', ...RED_TEAM_ITEMS.map(i => `- ${i}`)].join('\n')
+    const chain = `${fanOut}\n\n${E2E_CHAIN}`
+    assert.deepEqual(codes(brief({ drop: 'fanout', extra: `${chain}\n\n${redTeam}` })), [])
   })
 
   it('a kernel-input member read only by a kernel caller rule fails DJ_KERNEL_INPUT_HOST_CALLER_MISSING', () => {
     const RED = [
       '## Pre-Code FP Red-Team',
-      '- clean twin with an owner-scoped filter on the same route: expect no finding',
-      '- principal_b canary echoed only in an error body must not bypass the identity seal',
+      ...RED_TEAM_ITEMS.map(i => `- ${i}`),
+      '',
+      E2E_CHAIN,
     ].join('\n')
     const mem = { kind: 'member', file: kernel, container: 'SealInput', name: 'tenantFact' }
     const caller = (callerGlob: string) => ({ ...mem, kind: 'member_caller', callerGlob })
@@ -496,5 +508,86 @@ describe('DJ-PROCESS-V3 S1: authority prose lines, lease-less kernel briefs, ker
       'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
     ])
     assert.deepEqual(jam([exp, { ...pc, callerGlob: 'src/server/engine/**/*.ts' }]), [])
+  })
+})
+
+describe('DJ-PROCESS-V4 S1: end-to-end chain test, single-source codec audit, 3-item FP red-team', () => {
+  const kernel = (
+    JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8')) as {
+      files: string[]
+    }
+  ).files.find(f => f.startsWith('src/server/kernel/') && !/codec|parser|classifier|openapi|route-ir|hint/i.test(f))!
+  const lease = (...paths: string[]) => `## File Lease\n${paths.map(p => `- \`${p}\``).join('\n')}`
+  const SEAM = 'src/server/boundary/widget-ledger.ts'
+
+  it('DJ_E2E_CHAIN_TEST_MISSING: a seam lease needs a chain test naming a production producer', () => {
+    assert.deepEqual(codes(brief({ extra: lease(SEAM) })), ['DJ_E2E_CHAIN_TEST_MISSING'])
+    assert.deepEqual(codes(brief({ extra: lease('src/domain/**') })), ['DJ_E2E_CHAIN_TEST_MISSING'])
+    assert.deepEqual(codes(brief({ extra: lease('src/server/verify/') })), ['DJ_E2E_CHAIN_TEST_MISSING'])
+    const stubOnly = `${lease(SEAM)}\n\n## End-to-End Chain Test\n- hand-built ledger + \`() => []\` adapter stub`
+    assert.deepEqual(codes(brief({ extra: stubOnly })), ['DJ_E2E_CHAIN_TEST_MISSING'])
+    const testOnly = `${lease(SEAM)}\n\n## End-to-End Chain Test\n- \`tests/widget-ledger.test.ts\``
+    assert.deepEqual(codes(brief({ extra: testOnly })), ['DJ_E2E_CHAIN_TEST_MISSING'])
+    const fenced = `${lease(SEAM)}\n\n\`\`\`md\nEnd-to-End Chain Test: \`src/server/verify/x.ts\`\n\`\`\``
+    assert.deepEqual(codes(brief({ extra: fenced })), ['DJ_E2E_CHAIN_TEST_MISSING'])
+    assert.deepEqual(codes(brief({ extra: `${lease(SEAM)}\n\n--skip-e2e-chain` })), [
+      'DJ_E2E_CHAIN_TEST_MISSING',
+    ])
+  })
+
+  it('DJ_E2E_CHAIN_TEST_MISSING: a heading section, a labelled bullet, or a justified skip passes', () => {
+    const section = `${lease(SEAM)}\n\n## End-to-End Chain Test\n- drives \`src/server/verify/run-probe.ts\``
+    assert.deepEqual(codes(brief({ extra: section })), [])
+    const bullet = `${lease(SEAM)}\n\n- End-to-end chain test: \`worker/src/producer.ts\` -> ledger -> kernel`
+    assert.deepEqual(codes(brief({ extra: bullet })), [])
+    const skip = `${lease(SEAM)}\n\n--skip-e2e-chain: rename only, no producer/consumer behavior changes`
+    assert.deepEqual(codes(brief({ extra: skip })), [])
+    assert.deepEqual(codes(brief({ extra: lease('src/server/engine/widget.ts') })), [])
+    assert.deepEqual(codes(brief({ extra: `## Context\nreads \`${SEAM}\` only` })), [])
+  })
+
+  it('DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING: a codec/parser/classifier path needs the audit line', () => {
+    for (const p of [
+      'src/app/widget-parser.ts',
+      'scripts/lib/route-ir-codec.mts',
+      'src/app/OpenApiImport.ts',
+      'src/app/status-classifier.ts',
+      'src/app/hint-predicates.ts',
+    ])
+      assert.deepEqual(codes(brief({ extra: lease(p) })), ['DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING'], p)
+    const noHelper = `${lease('src/app/widget-parser.ts')}\n\nSingle-Source Codec Audit: reuses the existing one`
+    assert.deepEqual(codes(brief({ extra: noHelper })), ['DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING'])
+    const noVerb = `${lease('src/app/widget-parser.ts')}\n\nSingle-Source Codec Audit: \`parseWidget\``
+    assert.deepEqual(codes(brief({ extra: noVerb })), ['DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING'])
+    // The lease-less fallback reads the Deliverable Check must_exist paths.
+    const viaManifest = brief({ manifest: { must_exist: [{ kind: 'file', path: 'src/app/x-codec.ts' }] } })
+    assert.deepEqual(codes(viaManifest), ['DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING'])
+  })
+
+  it('DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING: a line or section naming the reused / deleted helper passes', () => {
+    const line = `${lease('src/app/widget-parser.ts')}\n\nSingle-Source Codec Audit: reuses \`parseWidget\``
+    assert.deepEqual(codes(brief({ extra: line })), [])
+    const section = [
+      lease('src/app/widget-parser.ts'),
+      '## Single-Source Codec Audit',
+      '- deletes `scripts/lib/old-widget-parser.mts` in this stream',
+    ].join('\n\n')
+    assert.deepEqual(codes(brief({ extra: section })), [])
+    assert.deepEqual(codes(brief({ extra: lease('src/app/widget.ts') })), [])
+  })
+
+  it('DJ_FP_REDTEAM_MISSING: 2 items fail and 3 pass, with and without a Lease heading', () => {
+    const chain = '- End-to-End Chain Test: drives `src/server/verify/run-probe.ts` into the seal'
+    const red = (n: number) =>
+      ['## Pre-Code FP Red-Team', ...RED_TEAM_ITEMS.slice(0, n).map(i => `- ${i}`)].join('\n')
+    const leased = (n: number) => brief({ extra: `${lease(kernel)}\n\n${chain}\n\n${red(n)}` })
+    assert.deepEqual(codes(leased(2)), ['DJ_FP_REDTEAM_MISSING'])
+    assert.deepEqual(codes(leased(3)), [])
+    const fallback = (n: number) =>
+      brief({ manifest: { must_exist: [{ kind: 'file', path: kernel }] }, extra: `${chain}\n\n${red(n)}` })
+    assert.deepEqual(codes(fallback(2)), ['DJ_FP_REDTEAM_MISSING'])
+    assert.deepEqual(codes(fallback(3)), [])
+    const r = lintWorkerBrief(leased(2))
+    assert.match(String((r.findings[0] as { replacement?: string }).replacement), />= 3 concrete/)
   })
 })
