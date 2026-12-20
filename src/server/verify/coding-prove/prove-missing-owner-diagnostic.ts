@@ -219,17 +219,23 @@ function mutationSeedKindLine(
   )
 }
 
-/** Delete with no victimCanary: name the missing seed-pair half (mutation-only mint, GET/HEAD setup). */
+/**
+ * Delete with no victimCanary: a bodiless `DELETE` carries no `mutationCanary`, so the line never demands one. It
+ * directs the round to the canary-less claim (owner before / after reads arming `collection_removal`, or the host's DB
+ * row-diff bracket) and names why the seed was missing (a mutation-only mint, a GET/HEAD setup).
+ */
 function deleteSeedPairLine(cs: readonly ProveCanaryMint[], xs: readonly RecordedProveExchange[]) {
   if (cs.some(c => c.kind === 'victimCanary')) return ''
   const reads = xs.filter(e => e.roleTag === 'victimSetup' && isBodilessReadMethod(e.method))
   const why = cs.some(c => c.kind === 'mutationCanary')
-    ? 'mutationCanary was minted without victimCanary'
+    ? 'mutationCanary was minted without victimCanary (a bodiless DELETE needs no mutationCanary)'
     : reads.length > 0 &&
       `victimSetup ${reads.map(e => stepOf(xs, e)).join(', ')} is a read, never a seed`
   return why
-    ? "Delete mode requires BOTH kovo.mint('victimCanary') (sent in an owner 2xx write setup) AND " +
-        `kovo.mint('mutationCanary') (sent in the probe); ${why}.\n`
+    ? "Delete mode: seed the owner's entity with kovo.mint('victimCanary') in an owner 2xx write setup, or skip " +
+        'the canary: the owner reads the entity (kovo.bind({ beforeRead: res })), the other tenant DELETEs it (the ' +
+        'kovo.diff probe arm), the owner reads it back (kovo.bind({ afterRead: res })) for the collection_removal ' +
+        `claim, or the host DB row-diff bracket judges the probe; ${why}.\n`
     : ''
 }
 

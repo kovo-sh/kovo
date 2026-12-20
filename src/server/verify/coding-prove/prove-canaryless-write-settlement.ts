@@ -102,15 +102,13 @@ export async function settleCanarylessCausalWrite(
   // PULSE4: an unbound `mutationCanary` is the canary-write lane's own claim (its binding gap is the actionable fault),
   // and so is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`); an
   // owner `victimCanary` minted into a served HTTP `victimSetup` alone is still a canary-less causal claim on it.
-  const canaryWrite = state.canaries.some(c => c.kind === 'mutationCanary')
+  // A bodiless delete carries no mutationCanary: one its probe never sent claims no canary write, so a bracketed delete
+  // still reaches the DB row-diff plane (no bracket: the legacy diagnostics stand, `deleteSeedPairLine`).
+  const mutationMints = state.canaries.filter(c => c.kind === 'mutationCanary')
+  const probeCarriedMint = mutationMints.some(c => probe.usedHandles.includes(c.handle))
+  const canaryWrite = mode === 'delete' ? probeCarriedMint : mutationMints.length > 0
   const refusedSetup = minted && setups.some(e => !isHttp2xx(e.status))
-  if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
-  if (setups.length > 1) return unarmed('victim_setup_ambiguous')
-  const [setup] = setups
-  const seeded =
-    setup === undefined
-      ? seededAnchorOf(core, state, probe, minted)
-      : { anchor: setup, planted: false }
+  const unusedDeleteMint = mode === 'delete' && mutationMints.length > 0 && !probeCarriedMint
   // DJ-DBDIFF: a probe the host bracketed with lab DB row snapshots settles on the kernel's DB row-diff plane where no
   // HTTP owner anchor (a blind write) or no owner readback exists (`not_applicable`: no bracket, the exit stands).
   const dbRowDiff = async (): Promise<CanarylessWriteSettlement | null> => {
@@ -127,6 +125,14 @@ export async function settleCanarylessCausalWrite(
       mode,
     )
   }
+  if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
+  if (unusedDeleteMint && setups.length > 0) return (await dbRowDiff()) ?? NOT_APPLICABLE
+  if (setups.length > 1) return unarmed('victim_setup_ambiguous')
+  const [setup] = setups
+  const seeded =
+    setup === undefined
+      ? seededAnchorOf(core, state, probe, minted)
+      : { anchor: setup, planted: false }
   if (seeded === null) return (await dbRowDiff()) ?? NOT_APPLICABLE
   if (typeof seeded === 'string') return unarmed(seeded)
   const { anchor: create, planted } = seeded
