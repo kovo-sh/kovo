@@ -94,6 +94,12 @@ function startTarget(ring: LoopbackLogRing, variant: Variant): Promise<Server> {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)))
 }
 
+/** Teardown of a loopback target: drop keep-alive sockets, then stop listening. */
+function stopTarget(server: Server): void {
+  server.closeAllConnections()
+  server.close()
+}
+
 const originOf = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
 function hostFor(origin: string, targetLogs: ProveLogsPort, counters: string[] = []) {
@@ -186,7 +192,7 @@ describe('(a) opaque 422 / 500 -> redacted server error via since: res + a one-s
     ring = createLoopbackLogRing(sanitizer())
     server = await startTarget(ring, 'vulnerable')
   })
-  after(() => server.close())
+  after(() => stopTarget(server))
 
   test('the 0-byte 422 and the bare 500 read their own redacted server lines; the hint renders once', async () => {
     ring.append('server', '[server] stale line from before the round', Date.now() - 60_000)
@@ -287,7 +293,7 @@ describe('(b) source: sql shows the unscoped query beside its clean twin, litera
       assert.equal(read.available, true, JSON.stringify(read))
       return read.lines!
     } finally {
-      server.close()
+      stopTarget(server)
     }
   }
 
@@ -329,7 +335,7 @@ describe('(c) a --prove round never reads target logs', () => {
       )
       assert.equal(reader.reads, 0, 'a proof round must never call the reader')
     } finally {
-      server.close()
+      stopTarget(server)
     }
   })
 })
@@ -374,7 +380,7 @@ describe('(d) an oversized read spills every redacted line to /kovo-scratch/logs
       assert.ok(!spilled.join('\n').includes(PRINCIPAL_B_CANARY))
       assert.ok(counters.includes('coding_prove.target_logs.spilled'))
     } finally {
-      server.close()
+      stopTarget(server)
     }
   })
 })
@@ -383,11 +389,23 @@ test('seamLogsPort: the required seam binding passes through counted by kind; a 
   const bumps: string[] = []
   const ring = createLoopbackLogRing(sanitizer())
   const bound: ProveLogsPort = { kind: 'bound', reader: ring }
-  assert.equal(seamLogsPort({ v9TargetLogs: bound }, n => void bumps.push(n)), bound)
+  assert.equal(
+    seamLogsPort({ v9TargetLogs: bound }, n => void bumps.push(n)),
+    bound,
+  )
   const none: ProveLogsPort = { kind: 'unavailable', reason: 'no_lab_target' }
-  assert.equal(seamLogsPort({ v9TargetLogs: none }, n => void bumps.push(n)), none)
-  const undeclared = { v9TargetLogs: undefined } as unknown as Pick<V9Option7ExecutionSeam, 'v9TargetLogs'>
-  assert.deepEqual(seamLogsPort(undeclared, n => void bumps.push(n)), none)
+  assert.equal(
+    seamLogsPort({ v9TargetLogs: none }, n => void bumps.push(n)),
+    none,
+  )
+  const undeclared = { v9TargetLogs: undefined } as unknown as Pick<
+    V9Option7ExecutionSeam,
+    'v9TargetLogs'
+  >
+  assert.deepEqual(
+    seamLogsPort(undeclared, n => void bumps.push(n)),
+    none,
+  )
   assert.deepEqual(bumps, [
     'kernel.target_logs_bound',
     'kernel.target_logs_unavailable',

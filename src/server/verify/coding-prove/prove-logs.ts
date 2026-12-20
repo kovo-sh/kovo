@@ -154,7 +154,8 @@ const misuse = (problem: string): never => {
 
 /** A `since` response (its `exchangeId`) or exchangeId string; anything else is misuse. */
 function exchangeIdArg(raw: unknown): string {
-  const id = raw !== null && typeof raw === 'object' ? (raw as { exchangeId?: unknown }).exchangeId : raw
+  const id =
+    raw !== null && typeof raw === 'object' ? (raw as { exchangeId?: unknown }).exchangeId : raw
   return typeof id === 'string' && id.length > 0
     ? id
     : misuse("since must be 'round', a response / exchangeId of this round, or a prior cursor")
@@ -220,7 +221,9 @@ function sinceWindow(
           ? { cursor: since.value }
           : misuse(`${id} is not a recorded exchange of this round`)
       if (span === 'unstamped')
-        return misuse(`${id} has no host send time (a kovo.sync / jar / browser hop): use since: 'round'`)
+        return misuse(
+          `${id} has no host send time (a kovo.sync / jar / browser hop): use since: 'round'`,
+        )
       return exchangeWindow(span, ctx.signal)
     }
     default:
