@@ -13,6 +13,8 @@
  *     read / write / delete arm; a refused PRG binds nothing.
  *   - J-N2: an HTML / text principal_b-seed before-read binds its one shared templated id segment ({@link htmlSeedPathBinding}).
  *   - record custody (`holds`) is `ownerRecordHolds` over the sealed run: ONE JSON / HTML record of the id and canary.
+ *   - G1: a whole query / form / multipart value or one whole token the probe selects binds through `wireSelectorCustody`
+ *     plus the exact-object credit; a form-body write through the W1-W5 leg (`tenancy-created-id-form-write.ts`).
  * Every later `tenancy_canary` gate still runs on the bound id.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -438,8 +440,10 @@ export function createdParentSubresourceId(
  * collection segment; the mint is the before-read's persona + tenant and precedes it; the before-read root record carries the id
  * and canary (`createdRecordHolds`), or (DJ6-S1) an HTML before-read holds ONE record of them ({@link htmlRowHolds}). Sub-resource tails: `createdParentSubresourceId`. A canary-ECHOING create binds only via
  * `echoedCreateBinding`; an HTML / text victim-seed before-read binds next ({@link htmlSeedPathBinding}), then (VOBM-A) an
- * in-place update's object read under a cross-tenant boundary denial ({@link htmlSeedReadBinding}), then (VOBM-2) a read of an
- * id-less collection page listing the canary ({@link collectionPageBinding}, `collection`). C62 `peer` claims bind
+ * in-place update's object read under a cross-tenant boundary denial ({@link htmlSeedReadBinding}), then (G4) a host-planted
+ * row's exact-target read ({@link plantedReadBinding}), then (VOBM-2) a read of an id-less collection page listing the canary
+ * ({@link collectionPageBinding}, `collection`). G1: a `write` probe addressing the id off the query-free path (a form body
+ * `Id=<pk>`) binds only through the W1-W5 leg ({@link formWriteBinding}; its `formWrite` the settlement judges). C62 `peer` claims bind
  * only a server-DECLARED id (an owner page may be a team-visible view, R3-05 review): no HTML-seed or owner-readback binding,
  * and PRG only for a `read` with an owner-exclusive denial witness ({@link ownerExclusiveDenials}, COHORT-B-N3-HTML-PEER).
  * OB-R6: a refused PRG is final ({@link NonEchoingVerdict} `prg_refused`): no later leg of the chain may bind.
