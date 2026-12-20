@@ -21,6 +21,7 @@
  * same-named member on an unrelated or unresolvable receiver (`subscription.dispose()`) never counts: fail closed.
  */
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, posix, sep } from 'node:path'
 import type ts from 'typescript-v6'
 import type {
@@ -297,8 +298,22 @@ function isAssignmentTarget(api: TsApi, node: ts.Node): boolean {
   )
 }
 
+/** The shared wrapper peel (`./ts-unwrap-expression.mts`), required lazily: it loads `typescript-v6`, which this
+ * module (statically imported by the deliverable check) only receives as the injected `api`. */
+let peelUntil: UnwrapUntil | null = null
+type UnwrapUntil = typeof import('./ts-unwrap-expression.mts').unwrapExpressionUntil
+function peelUntilCast(): UnwrapUntil {
+  peelUntil ??= (
+    createRequire(import.meta.url)('./ts-unwrap-expression.mts') as typeof import('./ts-unwrap-expression.mts')
+  ).unwrapExpressionUntil
+  return peelUntil
+}
+
 /** What a receiver expression is statically bound to: the container value itself, a declared type node, or unknown. */
-type Receiver = { readonly kind: 'container' } | { readonly kind: 'type'; readonly node: ts.TypeNode } | null
+type Receiver =
+  | { readonly kind: 'container' }
+  | { readonly kind: 'type'; readonly node: ts.TypeNode }
+  | null
 
 const CONTAINER: Receiver = { kind: 'container' }
 
@@ -322,7 +337,8 @@ function statementDecl(api: TsApi, st: ts.Statement, name: string): ts.Node | nu
     }
     return null
   }
-  if ((api.isFunctionDeclaration(st) || api.isClassDeclaration(st)) && st.name?.text === name) return st
+  if ((api.isFunctionDeclaration(st) || api.isClassDeclaration(st)) && st.name?.text === name)
+    return st
   if (!api.isImportDeclaration(st) || !st.importClause) return null
   const clause = st.importClause
   if (clause.name?.text === name) return clause
@@ -338,7 +354,12 @@ function declOf(api: TsApi, id: ts.Identifier): ts.Node | null {
     let hit: ts.Node | null = null
     if (api.isFunctionLike(n))
       for (const p of n.parameters) hit ??= bindingDecl(api, p.name, name, p)
-    else if (api.isBlock(n) || api.isSourceFile(n) || api.isModuleBlock(n) || api.isCaseOrDefaultClause(n))
+    else if (
+      api.isBlock(n) ||
+      api.isSourceFile(n) ||
+      api.isModuleBlock(n) ||
+      api.isCaseOrDefaultClause(n)
+    )
       for (const st of n.statements) hit ??= statementDecl(api, st, name)
     else if (
       (api.isForStatement(n) || api.isForOfStatement(n) || api.isForInStatement(n)) &&
@@ -356,7 +377,9 @@ function declOf(api: TsApi, id: ts.Identifier): ts.Node | null {
 /** Resolves member-read receivers in one caller file against `rule.container` imported from `rule.file`. */
 function containerBinder(api: TsApi, sf: ts.SourceFile, rel: string, rule: MemberCallerRule) {
   const resolves = (lit: ts.Node | undefined): boolean =>
-    lit !== undefined && api.isStringLiteralLike(lit) && specifierResolvesTo(rel, lit.text, rule.file)
+    lit !== undefined &&
+    api.isStringLiteralLike(lit) &&
+    specifierResolvesTo(rel, lit.text, rule.file)
   /** Import specifiers binding the container and namespace imports of `rule.file` (node identity, not names). */
   const containerImports = new Set<ts.Node>()
   const namespaceImports = new Set<ts.Node>()
@@ -372,7 +395,9 @@ function containerBinder(api: TsApi, sf: ts.SourceFile, rel: string, rule: Membe
     sf.statements.filter(
       st =>
         pick(st) &&
-        (api.isInterfaceDeclaration(st) || api.isTypeAliasDeclaration(st) || api.isClassDeclaration(st)) &&
+        (api.isInterfaceDeclaration(st) ||
+          api.isTypeAliasDeclaration(st) ||
+          api.isClassDeclaration(st)) &&
         st.name?.text === name,
     )
   const isContainerName = (n: ts.EntityName): boolean => {
@@ -497,7 +522,9 @@ function containerBinder(api: TsApi, sf: ts.SourceFile, rel: string, rule: Membe
       d && api.isVariableDeclaration(d) && d.initializer && api.isFunctionLike(d.initializer)
         ? d.initializer
         : d
-    return fn && (api.isFunctionDeclaration(fn) || api.isArrowFunction(fn) || api.isFunctionExpression(fn)) && fn.type
+    return fn &&
+      (api.isFunctionDeclaration(fn) || api.isArrowFunction(fn) || api.isFunctionExpression(fn)) &&
+      fn.type
       ? { kind: 'type', node: fn.type }
       : null
   }
@@ -545,10 +572,11 @@ function containerBinder(api: TsApi, sf: ts.SourceFile, rel: string, rule: Membe
   }
 
   /** What expression `e` is statically bound to (fail closed: null when unresolvable). */
-  function typeOf(e: ts.Expression, seen: Set<ts.Node>): Receiver {
-    if (api.isParenthesizedExpression(e) || api.isNonNullExpression(e) || api.isSatisfiesExpression(e))
-      return typeOf(e.expression, seen)
-    if (api.isAsExpression(e) || api.isTypeAssertionExpression(e)) return { kind: 'type', node: e.type }
+  function typeOf(raw: ts.Expression, seen: Set<ts.Node>): Receiver {
+    // Peel `(x)` / `x!` / `x satisfies T` through the shared primitive, stopping at a cast whose `.type` binds `x`.
+    const e = peelUntilCast()(raw, w => api.isAsExpression(w) || api.isTypeAssertionExpression(w))
+    if (api.isAsExpression(e) || api.isTypeAssertionExpression(e))
+      return { kind: 'type', node: e.type }
     if (api.isAwaitExpression(e)) {
       const r = typeOf(e.expression, seen)
       if (r?.kind !== 'type' || !api.isTypeReferenceNode(r.node)) return r
@@ -563,7 +591,8 @@ function containerBinder(api: TsApi, sf: ts.SourceFile, rel: string, rule: Membe
     if (api.isPropertyAccessExpression(e)) return memberOf(e.expression, e.name.text, seen)
     if (api.isElementAccessExpression(e) && api.isStringLiteralLike(e.argumentExpression))
       return memberOf(e.expression, e.argumentExpression.text, seen)
-    if (api.isNewExpression(e)) return typeOf(e.expression, seen)?.kind === 'container' ? CONTAINER : null
+    if (api.isNewExpression(e))
+      return typeOf(e.expression, seen)?.kind === 'container' ? CONTAINER : null
     if (api.isCallExpression(e)) return returnType(e.expression)
     return null
   }
@@ -572,7 +601,8 @@ function containerBinder(api: TsApi, sf: ts.SourceFile, rel: string, rule: Membe
     r !== null && (r.kind === 'container' || isContainerType(r.node, new Set()))
   return {
     receiverBound: (recv: ts.Expression): boolean => bound(typeOf(recv, new Set())),
-    patternBound: (pattern: ts.ObjectBindingPattern): boolean => bound(patternSource(pattern, new Set())),
+    patternBound: (pattern: ts.ObjectBindingPattern): boolean =>
+      bound(patternSource(pattern, new Set())),
   }
 }
 

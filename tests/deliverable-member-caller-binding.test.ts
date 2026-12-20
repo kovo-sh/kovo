@@ -33,7 +33,13 @@ function tree(files: Record<string, string>): string {
 
 async function check(files: Record<string, string>, container = 'Port', name = 'dispose') {
   const rule = { kind: 'member_caller', file: 'src/port.ts', container, name }
-  const text = ['## Deliverable Check', '', '```json', JSON.stringify({ must_exist: [rule] }), '```']
+  const text = [
+    '## Deliverable Check',
+    '',
+    '```json',
+    JSON.stringify({ must_exist: [rule] }),
+    '```',
+  ]
   const parsed = parseDeliverableCheck(text.join('\n'))
   if (parsed.kind !== 'present') throw new Error(JSON.stringify(parsed))
   return evaluateDeliverableCheck(parsed.manifest, tree(files))
@@ -53,8 +59,10 @@ describe('member_caller receiver binding', () => {
   it('violating: unresolvable / differently bound receivers fail closed', async () => {
     const cases: Record<string, string> = {
       untyped: 'export const stop = (port: any) => port.dispose()\n',
-      unannotated: 'declare const get: () => unknown\nexport const s = () => (get() as any).dispose()\n',
-      'local-shadow': 'interface Port { dispose(): void }\nexport const s = (p: Port) => p.dispose()\n',
+      unannotated:
+        'declare const get: () => unknown\nexport const s = () => (get() as any).dispose()\n',
+      'local-shadow':
+        'interface Port { dispose(): void }\nexport const s = (p: Port) => p.dispose()\n',
       'wrong-module':
         "import type { Port } from './other.ts'\nexport const s = (p: Port) => p.dispose()\n",
       'shadowed-param':
@@ -76,7 +84,8 @@ describe('member_caller receiver binding', () => {
     assert.deepEqual(
       await check({
         'src/sub.ts': UNRELATED,
-        'src/use.ts': "import type { Port } from './port.ts'\nexport const close = (port: Port) => port.dispose()\n",
+        'src/use.ts':
+          "import type { Port } from './port.ts'\nexport const close = (port: Port) => port.dispose()\n",
       }),
       [],
     )
@@ -84,15 +93,20 @@ describe('member_caller receiver binding', () => {
 
   it('clean: binding shapes resolved through the import binding', async () => {
     const cases: Record<string, string> = {
-      optional: "import type { Port } from './port.ts'\nexport const c = (p?: Port) => p?.dispose()\n",
-      nullable: "import type { Port } from './port.ts'\nexport const c = (p: Port | undefined) => p?.dispose()\n",
-      aliased: "import type { Port as P } from './port.ts'\nexport const c = (p: P) => p['dispose']()\n",
-      namespace: "import type * as m from './port.ts'\nexport const c = (p: m.Port) => p.dispose()\n",
+      optional:
+        "import type { Port } from './port.ts'\nexport const c = (p?: Port) => p?.dispose()\n",
+      nullable:
+        "import type { Port } from './port.ts'\nexport const c = (p: Port | undefined) => p?.dispose()\n",
+      aliased:
+        "import type { Port as P } from './port.ts'\nexport const c = (p: P) => p['dispose']()\n",
+      namespace:
+        "import type * as m from './port.ts'\nexport const c = (p: m.Port) => p.dispose()\n",
       'import-type': "export const c = (p: import('./port.ts').Port) => p.dispose()\n",
       cast: "import type { Port } from './port.ts'\nexport const c = (x: unknown) => (x as Port).dispose()\n",
       'var-alias':
         "import type { Port } from './port.ts'\nexport const c = (p: Port) => {\n  const q = p\n  q.dispose()\n}\n",
-      destructure: "import type { Port } from './port.ts'\nexport const c = ({ dispose }: Port) => dispose()\n",
+      destructure:
+        "import type { Port } from './port.ts'\nexport const c = ({ dispose }: Port) => dispose()\n",
       'deps-chain':
         "import type { Port } from './port.ts'\ntype Deps = { readonly port: Port }\n" +
         'export const c = (deps: Deps) => deps.port.dispose()\n',
