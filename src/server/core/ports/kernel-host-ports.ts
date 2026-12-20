@@ -155,6 +155,13 @@ export interface KernelBrokerExchangePort {
   durationMs: number
   wireCredentialProvenance?: WireCredentialProvenance
   secretMatches?: ReadonlyArray<{ readonly sha256Prefix: string }>
+  /** DJ-RCP S0: the broker's session-jar lineage for this hop (sealed by `freezeJarLineage`); absent = legacy. */
+  readonly jarLineage?: JarLineage
+  /**
+   * DJ-RCP S0 (CE-13/CE-21): the broker cut at least one raw response `Set-Cookie` line. `true` makes the sealed
+   * `wireHeaders(ref, 'response', 'set-cookie')` read `Unobserved`; independent of the body cut (`x-kovo-truncated`).
+   */
+  readonly responseSetCookieHeaderTruncated?: boolean
 }
 
 /**
@@ -286,4 +293,228 @@ export function freezeWireCsrfBinding(
       ? { literalPlaceholderCarriers: Object.freeze([...binding.literalPlaceholderCarriers]) }
       : {}),
   })
+}
+
+/**
+ * DJ-RCP S0: why a hop carries no attested session-jar lineage. `legacy_absent`: a record from before lineage was
+ * stamped; `malformed`: a recorded lineage `freezeJarLineage` rejected. Every other gap is a broker-stated reason.
+ */
+export type JarLineageGap =
+  | 'legacy_absent'
+  | 'no_persona'
+  | 'no_jar'
+  | 'cross_origin_hop'
+  | 'caller_credential'
+  | 'auth_mutated'
+  | 'duplicate_carrier'
+  | 'cookie_shadowed'
+  | 'foreign_cookie'
+  | 'header_truncated'
+  | 'conflicting_repeat'
+  | 'malformed'
+
+/** Every `JarLineageGap` (a `Record` so a new gap is a compile error until it is admitted here). */
+const JAR_LINEAGE_GAPS: Readonly<Record<JarLineageGap, true>> = Object.freeze({
+  legacy_absent: true,
+  no_persona: true,
+  no_jar: true,
+  cross_origin_hop: true,
+  caller_credential: true,
+  auth_mutated: true,
+  duplicate_carrier: true,
+  cookie_shadowed: true,
+  foreign_cookie: true,
+  header_truncated: true,
+  conflicting_repeat: true,
+  malformed: true,
+})
+
+/**
+ * DJ-RCP S0 (CE-3/CE-4/CE-23): one cookie the broker put on the request and the custody entry it came from (persona
+ * vault or session jar), keyed by a run-scoped HMAC of the entry, so a vault<->jar flip, an expiry fall-through or a
+ * shadowed same-name entry never collides with another source.
+ */
+export interface AttestedSentCookieSource {
+  readonly name: string
+  readonly source: 'vault' | 'jar'
+  readonly entryKeyHmac: WireBindingHmac
+}
+
+/**
+ * DJ-RCP S0 (CE-10/CE-15): the session-jar lineage of one hop. `attested` pairs each jar counter as read at send and at
+ * settle (never decreasing), and lists the sent cookie sources sorted and unique by `(name, source, entryKeyHmac)`.
+ */
+export type JarLineage =
+  | {
+      readonly kind: 'attested'
+      readonly personaHandle: string
+      readonly jarId: WireBindingHmac
+      readonly incarnationAtSend: number
+      readonly incarnationAtSettle: number
+      readonly principalEpochAtSend: number
+      readonly principalEpochAtSettle: number
+      readonly startSeqAtSend: number
+      readonly startSeqAtSettle: number
+      readonly inFlightAtSend: number
+      readonly redirectHopCount: number
+      readonly sentCookieSources: readonly AttestedSentCookieSource[]
+      readonly nonCookieContextHeaderDigest: WireBindingHmac
+    }
+  | { readonly kind: 'unattested'; readonly reason: JarLineageGap }
+
+type AttestedJarLineage = Extract<JarLineage, { readonly kind: 'attested' }>
+
+const LEGACY_ABSENT_LINEAGE: Readonly<JarLineage> = Object.freeze({
+  kind: 'unattested',
+  reason: 'legacy_absent',
+})
+const MALFORMED_LINEAGE: Readonly<JarLineage> = Object.freeze({
+  kind: 'unattested',
+  reason: 'malformed',
+})
+
+const ATTESTED_LINEAGE_KEYS = [
+  'inFlightAtSend',
+  'incarnationAtSend',
+  'incarnationAtSettle',
+  'jarId',
+  'kind',
+  'nonCookieContextHeaderDigest',
+  'personaHandle',
+  'principalEpochAtSend',
+  'principalEpochAtSettle',
+  'redirectHopCount',
+  'sentCookieSources',
+  'startSeqAtSend',
+  'startSeqAtSettle',
+] as const
+const UNATTESTED_LINEAGE_KEYS = ['kind', 'reason'] as const
+const SENT_COOKIE_SOURCE_KEYS = ['entryKeyHmac', 'name', 'source'] as const
+/** The `sentCookieSources` sort tuple, most significant first. */
+const SENT_COOKIE_SOURCE_ORDER = ['name', 'source', 'entryKeyHmac'] as const
+
+/** Hex HMAC-SHA256 as the broker mints it (`digest('hex')`: 64 lower-case hex digits). */
+const WIRE_BINDING_HMAC_RE = /^[0-9a-f]{64}$/
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** Exactly `keys` as own string keys (sorted), so an extra or missing field never seals. */
+function hasExactKeys(v: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
+  const own = Object.keys(v).sort()
+  return own.length === keys.length && own.every((k, i) => k === keys[i])
+}
+
+const asWireBindingHmac = (v: unknown): WireBindingHmac | null =>
+  typeof v === 'string' && WIRE_BINDING_HMAC_RE.test(v) ? (v as WireBindingHmac) : null
+
+const asCount = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null
+
+/** A send/settle counter pair: both non-negative safe integers and never decreasing. */
+function counterPair(send: unknown, settle: unknown): readonly [number, number] | null {
+  const a = asCount(send)
+  const b = asCount(settle)
+  return a === null || b === null || b < a ? null : [a, b]
+}
+
+function sentCookieSourceOf(raw: unknown): Readonly<AttestedSentCookieSource> | null {
+  if (!isRecord(raw) || !hasExactKeys(raw, SENT_COOKIE_SOURCE_KEYS)) return null
+  const { name, source, entryKeyHmac } = raw
+  const hmac = asWireBindingHmac(entryKeyHmac)
+  if (typeof name !== 'string' || name === '' || hmac === null) return null
+  if (source !== 'vault' && source !== 'jar') return null
+  return Object.freeze({ name, source, entryKeyHmac: hmac })
+}
+
+/** Code-unit order on `(name, source, entryKeyHmac)`: negative = `a` sorts first, `0` = the same tuple. */
+function compareSentCookieSources(
+  a: AttestedSentCookieSource,
+  b: AttestedSentCookieSource,
+): number {
+  for (const key of SENT_COOKIE_SOURCE_ORDER) {
+    if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1
+  }
+  return 0
+}
+
+/** Strictly ascending (sorted, no repeated tuple) sources, else `null`. */
+function sentCookieSourcesOf(raw: unknown): readonly AttestedSentCookieSource[] | null {
+  if (!Array.isArray(raw)) return null
+  const out: Readonly<AttestedSentCookieSource>[] = []
+  for (let i = 0; i < raw.length; i += 1) {
+    const one = i in raw ? sentCookieSourceOf(raw[i]) : null
+    if (one === null) return null
+    const prev = out[out.length - 1]
+    if (prev !== undefined && compareSentCookieSources(prev, one) >= 0) return null
+    out.push(one)
+  }
+  return Object.freeze(out)
+}
+
+function attestedLineageOf(raw: Readonly<Record<string, unknown>>): Readonly<JarLineage> {
+  if (!hasExactKeys(raw, ATTESTED_LINEAGE_KEYS)) return MALFORMED_LINEAGE
+  const { personaHandle } = raw
+  const jarId = asWireBindingHmac(raw['jarId'])
+  const nonCookieContextHeaderDigest = asWireBindingHmac(raw['nonCookieContextHeaderDigest'])
+  const incarnation = counterPair(raw['incarnationAtSend'], raw['incarnationAtSettle'])
+  const principalEpoch = counterPair(raw['principalEpochAtSend'], raw['principalEpochAtSettle'])
+  const startSeq = counterPair(raw['startSeqAtSend'], raw['startSeqAtSettle'])
+  const inFlightAtSend = asCount(raw['inFlightAtSend'])
+  const redirectHopCount = asCount(raw['redirectHopCount'])
+  const sentCookieSources = sentCookieSourcesOf(raw['sentCookieSources'])
+  if (
+    typeof personaHandle !== 'string' ||
+    personaHandle === '' ||
+    jarId === null ||
+    nonCookieContextHeaderDigest === null ||
+    incarnation === null ||
+    principalEpoch === null ||
+    startSeq === null ||
+    inFlightAtSend === null ||
+    redirectHopCount === null ||
+    sentCookieSources === null
+  ) {
+    return MALFORMED_LINEAGE
+  }
+  const lineage: AttestedJarLineage = {
+    kind: 'attested',
+    personaHandle,
+    jarId,
+    incarnationAtSend: incarnation[0],
+    incarnationAtSettle: incarnation[1],
+    principalEpochAtSend: principalEpoch[0],
+    principalEpochAtSettle: principalEpoch[1],
+    startSeqAtSend: startSeq[0],
+    startSeqAtSettle: startSeq[1],
+    inFlightAtSend,
+    redirectHopCount,
+    sentCookieSources,
+    nonCookieContextHeaderDigest,
+  }
+  return Object.freeze(lineage)
+}
+
+/**
+ * DJ-RCP S0: the one seal for a recorded jar lineage. Absent (`undefined`/`null`) reads `legacy_absent`; any other
+ * shape, bound or ordering violation (extra/missing field, non-safe-integer or negative counter, an `AtSettle` below
+ * its `AtSend`, unsorted or repeated `sentCookieSources`, a non-hex HMAC, an unknown gap) fails closed as `malformed`.
+ * The result is a deep-frozen copy that never aliases the caller's object.
+ */
+export function freezeJarLineage(raw: unknown): Readonly<JarLineage> {
+  if (raw === undefined || raw === null) return LEGACY_ABSENT_LINEAGE
+  if (!isRecord(raw)) return MALFORMED_LINEAGE
+  switch (raw['kind']) {
+    case 'attested':
+      return attestedLineageOf(raw)
+    case 'unattested': {
+      const reason = raw['reason']
+      if (!hasExactKeys(raw, UNATTESTED_LINEAGE_KEYS) || typeof reason !== 'string')
+        return MALFORMED_LINEAGE
+      if (!Object.hasOwn(JAR_LINEAGE_GAPS, reason)) return MALFORMED_LINEAGE
+      return Object.freeze({ kind: 'unattested', reason: reason as JarLineageGap })
+    }
+    default:
+      return MALFORMED_LINEAGE
+  }
 }

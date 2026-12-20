@@ -644,6 +644,13 @@ function sealView(
           plane === 'request' && p.req === null ? 'request_absent' : 'headers_unrecorded',
         )
       const want = name.trim().toLowerCase()
+      // DJ-RCP S0 (CE-21): a cut `Set-Cookie` plane is a partial reading: no line of it is attested.
+      if (
+        plane === 'response' &&
+        want === 'set-cookie' &&
+        p.wire?.responseSetCookieTruncated === true
+      )
+        return unobserved('header_truncated')
       return Object.freeze(
         lines.filter(([n]) => n.trim().toLowerCase() === want).map(([, v]) => attest(v)),
       )
@@ -816,6 +823,12 @@ const frameOf = (
   responseHeaders: WireHeaderLines | null,
 ): ResponseFrame => ({ method, status, target, requestHeaders, responseHeaders })
 
+/**
+ * DJ-RCP S0: the witnessed, fact-graph, hydratable and outcome-oracle sources carry no per-line `Set-Cookie` cut
+ * record (only the host-fact adapter, `host-fact-evidence-view.ts`, does), so their `set-cookie` lines read as recorded.
+ */
+const SOURCE_RECORDS_NO_SET_COOKIE_CUT = false
+
 const LOSSY_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
 /** Unreachable after `witnessedExchangeError` admitted the exchange; reads as lossy (fail closed) if it ever is. */
 const LOSSY_CUSTODY: WireBodyCustody = Object.freeze({ kind: 'withheld', text: null })
@@ -978,7 +991,11 @@ function admitWitnessedExchanges(
         attestedAuthHeaders: [],
         body: recordedRequestBody(ex.requestBody, null),
       },
-      wire: { requestHeaders, responseHeaders },
+      wire: {
+        requestHeaders,
+        responseHeaders,
+        responseSetCookieTruncated: SOURCE_RECORDS_NO_SET_COOKIE_CUT,
+      },
     })
   }
   return { inputs, excluded, auth: NO_AUTH }
@@ -1022,7 +1039,11 @@ function admitFactExchanges(
         attestedAuthHeaders: f.attestedAuthHeaders,
         body: recordedRequestBody(f.requestBody, f.requestJson),
       },
-      wire: { requestHeaders, responseHeaders },
+      wire: {
+        requestHeaders,
+        responseHeaders,
+        responseSetCookieTruncated: SOURCE_RECORDS_NO_SET_COOKIE_CUT,
+      },
     })
   }
   return { inputs, excluded, auth }
@@ -1087,7 +1108,11 @@ function admitHydratableEntries(
         attestedAuthHeaders: [],
         body: hydratableRequestBody(e),
       },
-      wire: { requestHeaders, responseHeaders },
+      wire: {
+        requestHeaders,
+        responseHeaders,
+        responseSetCookieTruncated: SOURCE_RECORDS_NO_SET_COOKIE_CUT,
+      },
     })
   }
   return { inputs, excluded, auth: NO_AUTH }
@@ -1163,7 +1188,11 @@ function admitOutcomeOracleExchanges(
         attestedAuthHeaders: [],
         body: request ?? null,
       },
-      wire: { requestHeaders, responseHeaders },
+      wire: {
+        requestHeaders,
+        responseHeaders,
+        responseSetCookieTruncated: SOURCE_RECORDS_NO_SET_COOKIE_CUT,
+      },
     })
   }
   return { inputs, excluded, auth: NO_AUTH }
