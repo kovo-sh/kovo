@@ -10,13 +10,18 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { type RemoteSessionPort, runRemoteSession } from '../scripts/lib/post-job-remote-session.mts'
+import {
+  type RemoteSessionPort,
+  runRemoteSession,
+} from '../scripts/lib/post-job-remote-session.mts'
 
 const STREAM = 's1'
 const BRANCH = `agents/${STREAM}`
 
 function git(cwd: string, ...args: string[]): { ok: boolean; out: string; err: string } {
-  const r = spawnSync('git', ['-C', cwd, '-c', 'rerere.enabled=false', ...args], { encoding: 'utf8' })
+  const r = spawnSync('git', ['-C', cwd, '-c', 'rerere.enabled=false', ...args], {
+    encoding: 'utf8',
+  })
   return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() }
 }
 const must = (cwd: string, ...args: string[]): string => {
@@ -31,7 +36,11 @@ function sandbox(t: TestContext) {
   const repo = join(dir, 'repo')
   const wt = join(dir, 'wt')
   spawnSync('git', ['init', '-q', '-b', 'main', repo])
-  for (const [k, v] of [['user.name', 't'], ['user.email', 't@t'], ['commit.gpgsign', 'false']])
+  for (const [k, v] of [
+    ['user.name', 't'],
+    ['user.email', 't@t'],
+    ['commit.gpgsign', 'false'],
+  ])
     must(repo, 'config', k, v)
   must(repo, 'commit', '-q', '--allow-empty', '-m', 'root')
   must(repo, 'worktree', 'add', '-q', '-b', BRANCH, wt)
@@ -45,7 +54,9 @@ function commitOn(repo: string, parent: string, msg: string): string {
 }
 
 const scratchRefs = (repo: string): string[] =>
-  must(repo, 'for-each-ref', '--format=%(refname)', `refs/heads/kovo-post-job/`).split('\n').filter(Boolean)
+  must(repo, 'for-each-ref', '--format=%(refname)', `refs/heads/kovo-post-job/`)
+    .split('\n')
+    .filter(Boolean)
 
 /** One pull-back: the stub scheduler force-writes `result` into the session's `--branch` ref. */
 function session(
@@ -70,11 +81,20 @@ function session(
       scratch = args[args.indexOf('--branch') + 1] ?? ''
       must(repo, 'update-ref', `refs/heads/${scratch}`, result)
       const json = JSON.stringify({ ok: true, resultSha: result, resultBranch: scratch })
-      return { status: 0, stdout: `${json}\n`, stderr: `KOVO_POST_JOB_STDOUT_B64 ${Buffer.from('done').toString('base64')}\n` }
+      return {
+        status: 0,
+        stdout: `${json}\n`,
+        stderr: `KOVO_POST_JOB_STDOUT_B64 ${Buffer.from('done').toString('base64')}\n`,
+      }
     },
   }
   const spec = { prompt: 'p', argv: () => ['dispatch-worker.mjs'] }
-  const res = runRemoteSession({ stream: STREAM, branch: BRANCH, localWorktree: wt }, spec, { host: 'h', node: 'n' }, port)
+  const res = runRemoteSession(
+    { stream: STREAM, branch: BRANCH, localWorktree: wt },
+    spec,
+    { host: 'h', node: 'n' },
+    port,
+  )
   assert.ok('result' in res)
   return { result: res.result, scratch, said }
 }
@@ -89,7 +109,10 @@ test("run B's pull-back on the same stream never removes run A's kept recovery r
   must(wt, 'commit', '-q', '-m', 'local')
   const a = session(repo, wt, aResult)
   assert.equal(a.result.status, 1)
-  assert.match(String(a.result.stderr), new RegExp(`kept on ${a.scratch.replace(/[/.]/g, '\\$&')}\\)`))
+  assert.match(
+    String(a.result.stderr),
+    new RegExp(`kept on ${a.scratch.replace(/[/.]/g, '\\$&')}\\)`),
+  )
   assert.match(a.scratch, new RegExp(`^kovo-post-job/${STREAM}/.+`))
 
   // Run B: same stream, its result fast-forwards and finishes.

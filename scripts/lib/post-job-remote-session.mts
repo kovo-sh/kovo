@@ -139,9 +139,13 @@ function fastForwardPulled(
     return `git merge --ff-only ${sha.slice(0, 12)}: ${ff.err.split('\n').pop()} (kept on ${scratch})`
   const del = deleteBranchAt(port.repoRoot, scratch, sha, port.env)
   if (del.kind === 'moved')
-    port.say(`[kovo-dispatch] POST_JOB_SCRATCH_KEPT ref=${scratch} moved=${del.tip.slice(0, 12)} fetched=${sha.slice(0, 12)}`)
+    port.say(
+      `[kovo-dispatch] POST_JOB_SCRATCH_KEPT ref=${scratch} moved=${del.tip.slice(0, 12)} fetched=${sha.slice(0, 12)}`,
+    )
   else if (del.kind === 'infra_fault')
-    port.say(`[kovo-dispatch] POST_JOB_SCRATCH_KEPT ref=${scratch} fault=${del.fault}: ${del.detail}`)
+    port.say(
+      `[kovo-dispatch] POST_JOB_SCRATCH_KEPT ref=${scratch} fault=${del.fault}: ${del.detail}`,
+    )
   return null
 }
 

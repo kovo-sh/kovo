@@ -8,7 +8,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { trainGitEnv } from './merge-batch-landing.mts'
+import { trainGitEnv } from './train-git-env.mts'
 import {
   type ChildExit,
   childVerdict,

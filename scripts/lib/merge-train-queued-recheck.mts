@@ -46,7 +46,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import type { GitRunner } from './merge-batch-blame.mts'
-import { trainGitEnv } from './merge-batch-landing.mts'
+import { trainGitEnv } from './train-git-env.mts'
 import {
   assertNever,
   childVerdict,
