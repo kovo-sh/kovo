@@ -27,13 +27,8 @@ import {
   type HostTenantProvisioning,
   type ProvenanceExchange,
 } from './tenancy-grant-provenance.ts'
-import {
-  isMethodOverridden,
-  isOpenGrantSegment,
-  objectHasPublicAudience,
-} from './tenancy-visibility-helpers.ts'
-import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
-import { foldStatus, outcomeIsRedirect } from './typed-outcome.ts'
+import { isMethodOverridden, objectHasPublicAudience } from './tenancy-visibility-helpers.ts'
+import { normStr } from './tenant-identity.ts'
 import { MAX_WIRE_BODY_CHARS, wireHeaderValues } from '../wire-leaves.ts'
 
 /** Walk depth; deeper bodies fail closed (unlinkable / undetermined). */
@@ -719,9 +714,6 @@ export function scopeCtx(
 
 /** A non-empty run of ASCII digits only (`8`, `468504`). */
 export const allDigits = (v: string): boolean => v.length > 0 && [...v].every(digit)
-/** A hyphenated lowercase word path segment (`app-provider`): ASCII `a-z` and >= 1 `-` only, no digit, never an opaque id. */
-const kebabWord = (s: string): boolean =>
-  s.includes('-') && [...s].every(c => c === '-' || (c >= 'a' && c <= 'z'))
 /** An RFC 7617 `Basic` token68 credential decoded (`null`: not canonical base64, fail closed). */
 function basicCredential(t: string): string | null {
   const b64 = (c: string): boolean =>
@@ -760,150 +752,6 @@ export function headerTokens(
     }
   }
   return out.map(normStr).filter(Boolean)
-}
-/**
- * FIX-C10V16-P0-1 (R3-05): grant `g` by a named third tenant (neither the owner's nor the foreign prober's tenant, not
- * anonymous / public, not the prober persona or credential) only provisions a FRESH principal the prober is not: a REST
- * collection POST (no id-shaped segment but a {@link kebabWord} context root, no open-grant segment / operation, no verb
- * override, empty query) whose readable JSON object body names no public audience and provisions a login (a concrete mailbox
- * plus a body identifier equal to its local part), and whose readable JSON object response mints >= 1 id the request did not
- * send (the created seat). The prober's own traffic (its persona / credential / tenant; never the
- * third tenant's, which `proberSide` folds in) must carry none of the body's non-numeric identifiers (mailboxes, usernames:
- * a login as the new seat), no body value may name the prober persona / tenant, and no own hop may present a non-numeric minted
- * handle anywhere or a minted id under the grant's own collection path. Any unreadable / cut own exchange links everything
- * (fail closed). A grant on an existing object (an id path segment), one without a mailbox recipient (a role / permission /
- * membership edit by id), a public toggle, or a prober-named / prober-redeemed seat still vetoes.
- */
-export function freshThirdTenantSeat(
-  g: OracleExchangeLike,
-  f: FactExchange,
-  ctx: ScopeCtx,
-): boolean {
-  const t = normStr(g.actorTenant),
-    segs = segsOf(g.path),
-    req = requestJsonOf(g, ctx.cv),
-    r = grantLeaves(g, ctx.cv),
-    query = ctx.cv.query(g),
-    json = req?.json
-  const plain = (v: unknown): v is object => !!v && typeof v === 'object' && !Array.isArray(v)
-  if (
-    !ctx.proberForeign ||
-    isAnonExchange(g) ||
-    !t ||
-    PUBLIC_TENANTS.has(t) ||
-    t === normStr(ctx.owner) ||
-    t === ctx.proberTenant ||
-    f.transport !== 'rest' ||
-    f.method.toUpperCase() !== 'POST' ||
-    isMethodOverridden(f) ||
-    segs.some(s => (idSeg(s) && !kebabWord(s)) || isOpenGrantSegment(s)) ||
-    isOpenGrantSegment(f.opId) ||
-    query === null ||
-    query.length > 0 ||
-    !req ||
-    req.form !== undefined ||
-    !plain(json) ||
-    objectHasPublicAudience(json) ||
-    r === null ||
-    ctx.cv.response(g) === null ||
-    !plain(g.responseJson)
-  )
-    return false
-  const boxes = [...r].filter(mailbox),
-    named = [...r].filter(v => idValue(v) && !allDigits(v))
-  const minted: Leaves = { vals: new Set(), truncated: false }
-  addLeaves(g.responseJson, minted)
-  const fresh = [...minted.vals].filter(v => idValue(v) && !r.has(v))
-  // A provisioned login: a body identifier equal to a mailbox's local part (an email-only invite stays a veto: an alias of the
-  // prober may accept it with an out-of-band token).
-  const login = boxes.some(m => r.has(m.slice(0, m.indexOf('@'))))
-  if (minted.truncated || !login || fresh.length === 0) return false
-  if (
-    [...r].some(v =>
-      [ctx.prober, ctx.proberTenant].some(p => p.length > 0 && boundedContains(v, p)),
-    )
-  )
-    return false
-  const own = proberOwnOf(ctx.probe),
-    mine = [ctx.probe, ...ctx.proberLike].filter(
-      x => own(x) || normStr(x.actorTenant) === ctx.proberTenant,
-    ),
-    mineSide = sideOf(mine, ctx.cv)
-  // R3-05 review: headers are a carrier too (a minted key / cookie / `Basic` login as the seat); a credential the grant's
-  // response headers mint (any non-numeric id-shaped piece its request never sent) joins the minted handles.
-  const hit = (hs: readonly string[] | null, v: string): boolean =>
-      hs === null || hs.some(h => boundedContains(h, v)),
-    sentHeads = headerTokens(ctx.cv.fact(g).requestHeaders),
-    mintedHeads = headerTokens(ctx.cv.fact(g).responseHeaders)
-  if (sentHeads === null || mintedHeads === null) return false
-  const keys = [
-    ...fresh,
-    ...mintedHeads.filter(v => idValue(v) && !allDigits(v) && !r.has(v) && !sentHeads.includes(v)),
-  ]
-  const heads = (x: OracleExchangeLike, resp: boolean): string[] | null => {
-    const req = headerTokens(ctx.cv.fact(x).requestHeaders),
-      res = resp ? headerTokens(ctx.cv.fact(x).responseHeaders) : []
-    return req === null || res === null ? null : [...req, ...res]
-  }
-  if (named.some(v => linked(mineSide, v) || mine.some(x => hit(heads(x, true), v)))) return false
-  return !mine.some(x => {
-    const xs = segsOf(x.path),
-      underGrant = xs.length > segs.length && segs.every((s, i) => xs[i] === s),
-      sent = requestLeaves(x, ctx.cv),
-      presented = heads(x, false)
-    return keys.some(v =>
-      allDigits(v)
-        ? underGrant && (xs.includes(v) || sent === null || sent.has(v))
-        : xs.includes(v) ||
-          sent === null ||
-          sent.has(v) ||
-          hit(presented, v) ||
-          linked(sideOf([x], ctx.cv), v),
-    )
-  })
-}
-/**
- * SWEEP2-RUN-WIDE-UNATTRIBUTED-GRANT: a hop with no attested seat (persona / tenant empty or public, no credential
- * fingerprint) that sent no credential header on a recorded header plane, as a body-less, query-less safe read (no verb
- * override), answered by a single-`Location` 3xx minting no `Set-Cookie`, seats no principal and commits no grant. R3-05
- * review: no capability to redeem: EVERY path segment (an all-digit / letters-only invite token is one) is route
- * vocabulary an attributed owner-tenant non-prober request also sent. Anything unreadable fails closed (stays a grant).
- */
-export function sessionlessRedirect(
-  ex: OracleExchangeLike,
-  f: FactExchange,
-  ctx: ScopeCtx,
-): boolean {
-  const cv = ctx.cv,
-    res = wireHeaderValues(f.responseHeaders),
-    q = cv.query(ex),
-    routeWord = (s: string): boolean =>
-      [...ctx.proof, ...ctx.run].some(
-        x =>
-          x !== ex &&
-          !isAnonExchange(x) &&
-          normStr(x.actorTenant) === normStr(ctx.owner) &&
-          !ctx.proberLike.includes(x) &&
-          segsOf(x.path).includes(s),
-      ),
-    open = (v: string | null | undefined) => !normStr(v) || PUBLIC_TENANTS.has(normStr(v))
-  return (
-    open(ex.actorPersona) &&
-    open(ex.actorTenant) &&
-    !ex.credentialFingerprint &&
-    !f.hasAuthHeaders &&
-    !wireHeaderValues(f.requestHeaders).malformed &&
-    Object.keys(f.requestHeaders).length > 0 &&
-    isReplaySafeReadMethod(f.method) &&
-    !isMethodOverridden(f) &&
-    outcomeIsRedirect(foldStatus(f.status)) &&
-    !res.malformed &&
-    res.values.get('location')?.length === 1 &&
-    !res.values.has('set-cookie') &&
-    q?.length === 0 &&
-    cv.request(ex).kind === 'none' &&
-    segsOf(ex.path).every(routeWord)
-  )
 }
 
 /** C10V4 review: a canonical REST segment (no dot / percent / matrix / sign / space / backslash spelling to fold). */
