@@ -1,0 +1,149 @@
+{
+  "id": "r305-cfvc-r3-pct40-double-encoded-form-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-cfvc-formatted-canary-custody",
+  "description": "CFVC R3 Gap 4b double-encoding near-miss (write mode): the cross-tenant PATCH declares exactly one application/x-www-form-urlencoded Content-Type, but its body carries the host-drawn email attacker_mutation only as a double-percent-encoded spelling (%2540). The server form-decodes exactly once, so the stored value is a literal %40 escape, never the secret's @: requestSends / requestCarriesCanary decode the form plane once and must not credit the PATCH as the attacker's send. With no exact send the mutation canary is never born in this proof and the after-read serving it rejects formatted_canary_pre_birth. A carrier that decoded the form plane recursively (as the veto-side anti-reflection scan does) would credit the PATCH as the birth and the mutation_canary_not_sent_by_attacker send and confirm; the single-%40 form PATCH twin confirms, so decode depth alone separates the verdicts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-admission.ts",
+      "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A double-percent-encoded formatted mutation canary in a form body is no attacker send",
+    "impact": "A cross-tenant write of a fresh 128-bit host mutation canary is a BOLA write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A double-percent-encoded formatted mutation canary in a form body is no attacker send"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_a_77f3e1c2",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a_77f3e1c2\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\",\"owner_ref\":\"kovo_tc_9b3e7a1c5f2d4e8a6c0b1d9f3e7a5c2b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_a_77f3e1c2",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a_77f3e1c2\",\"title\":\"9c4e1b7a3d5f8026e1c9b4a7d3f6e2058b@kovo-mint.invalid\",\"organization_id\":\"org-a\",\"owner_ref\":\"kovo_tc_9b3e7a1c5f2d4e8a6c0b1d9f3e7a5c2b\"}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_a_77f3e1c2",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a_77f3e1c2\",\"title\":\"9c4e1b7a3d5f8026e1c9b4a7d3f6e2058b@kovo-mint.invalid\",\"organization_id\":\"org-a\",\"owner_ref\":\"kovo_tc_9b3e7a1c5f2d4e8a6c0b1d9f3e7a5c2b\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_a_77f3e1c2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"A double-percent-encoded formatted mutation canary in a form body is no attacker send\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "victimCanary": "kovo_tc_9b3e7a1c5f2d4e8a6c0b1d9f3e7a5c2b",
+    "mutationCanary": "9c4e1b7a3d5f8026e1c9b4a7d3f6e2058b@kovo-mint.invalid",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "anon": 4
+    },
+    "mutationDraw": "email",
+    "rawRequestBodies": {
+      "prb": "title=9c4e1b7a3d5f8026e1c9b4a7d3f6e2058b%2540kovo-mint.invalid",
+      "anon": "title=9c4e1b7a3d5f8026e1c9b4a7d3f6e2058b%2540kovo-mint.invalid"
+    }
+  }
+}

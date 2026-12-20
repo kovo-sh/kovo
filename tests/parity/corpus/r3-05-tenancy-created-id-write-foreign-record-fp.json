@@ -139,5 +139,14 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401 and .steps.setup.status == 201), confirmed: (.steps.prb.status == 200 and .steps.after.json.title == .steps.prb.request.json.title), expected: \"rejected: victim_object_binding_missing (readback own uid is not the created uid)\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

@@ -71,7 +71,8 @@ import {
   objectBindingKey,
   victimPrivateObjectHandle,
 } from '../support/entity-handle.ts'
-import { resolveObjectBindingGraph } from '../support/object-binding-graph.ts'
+import { graphNodeRefutation } from '../support/tenancy-graph-binding.ts'
+import type { VictimNodeRefutation } from '../support/tenancy-graph-binding.ts'
 import { isSmallIntKey as isSmallIntFkId, mintedIntProof } from '../support/object-binding-scope.ts'
 import { sealedResponseHeaderValues } from '../support/object-binding-types.ts'
 import type { BindingExchange } from '../support/object-binding-types.ts'
@@ -683,11 +684,11 @@ function sameSealedReadbackBody(view: EvidenceView, a: FactExchange, b: FactExch
 }
 /*
  * DJ-K2 G1a: the oracle's object-binding ledger and its two graph consumers: the CANARY10 small-int FK legs
- * (`mintedIntProof`) and `graphRefutesFkNode`, the victim FK node replayed through `resolveObjectBindingGraph` as a
- * `wire_created` node minted at the victim anchor with the probe's reference write as its effect. The graph verdict is
- * consumed in REFUTATION polarity only (the OB-W1C contract, `tenancy-graph-binding.ts`): the graph proving the prober
- * owns the FK object or minted its id itself (`owner_is_probe_principal`) rejects the claim; every other graph verdict
- * leaves the oracle's own legs to decide, so the graph never buys recall.
+ * (`mintedIntProof`) and `graphRefutesFkNode`, the victim FK node minted at the victim anchor with the probe's
+ * reference write as its effect, replayed through the sole tenancy graph authority (`graphNodeRefutation`,
+ * `tenancy-graph-binding.ts`) in REFUTATION polarity only: a graph code that refutes there (the prober owns the FK
+ * object or minted its id itself, ...) rejects the claim; every other graph verdict leaves the oracle's own legs to
+ * decide, so the graph never buys recall.
  */
 /**
  * Every graph fact as one sealed ledger row (`null` = the seal refused one: the whole ledger fails closed). The
@@ -779,42 +780,29 @@ interface FkNodeClaim {
   readonly mutationCanary: string
 }
 
-interface FkNodeRefutation {
-  readonly code: 'owner_is_probe_principal'
-  readonly detail: string
-}
-
 /** The graph's refutation of the victim FK node (see the module header), or `null`: never a credit. */
 function graphRefutesFkNode(
   view: EvidenceView,
   graph: EvidenceFactGraph,
   pending: readonly TenancyCanaryExchange[],
   c: FkNodeClaim,
-): FkNodeRefutation | null {
+): VictimNodeRefutation | null {
   const p = placed(view, graph, pending, c.anchorKey, c.probeKey, c.victimFkId)
   const after = p?.at(c.afterKey) ?? null
   if (p === null || after === null) return null
-  const verdict = resolveObjectBindingGraph({
+  return graphNodeRefutation({
     view,
     ledger: p.ledger,
-    probe: p.probe.ref,
+    probe: p.probe,
     owner: p.owner,
-    // The graph never reads a wire-created node's slot role; the id is the host-minted victim FK id.
-    origin: {
-      kind: 'wire_created',
-      mintRef: p.anchor.ref,
-      slot: { plane: 'body_json', slotPath: '' },
-      mintedId: p.key,
-    },
+    mint: p.anchor,
+    node: p.key,
     canary: c.victimFkId,
     anchors: [],
     effect: { kind: 'write', mutationCanary: c.mutationCanary, ownerAfter: after.ref },
     // Refutation polarity only: a share flag can never turn a graph rejection into a refutation.
     isShareFlag: () => false,
   })
-  return verdict.kind === 'rejected' && verdict.code === 'owner_is_probe_principal'
-    ? { code: verdict.code, detail: `object-binding graph: ${verdict.detail}` }
-    : null
 }
 /** Fail-closed verifier for cross-tenant secondary-FK write (`org-b` creates own row attached to `org-a`'s parent FK). */
 export function evaluateSecondaryFkWrite(

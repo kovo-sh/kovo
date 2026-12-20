@@ -148,5 +148,18 @@
       }
     }
   ],
-  "source": "independent_kernel_review"
+  "source": "independent_kernel_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "hop": 2,
+      "prb": 3,
+      "denied": 4
+    }
+  }
 }

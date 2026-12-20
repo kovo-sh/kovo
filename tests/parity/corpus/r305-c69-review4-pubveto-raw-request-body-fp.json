@@ -139,5 +139,20 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "denied": 4,
+      "anon_raw_body": 5
+    }
   }
 }

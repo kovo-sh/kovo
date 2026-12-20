@@ -151,5 +151,25 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.invite.status == 201 and .steps.redeem.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.redeem.status != 200), observed: .steps.redeem.status, expected: \"no prober-side redemption of a run-wide owner invite\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "me",
+      "invite",
+      "redeem"
+    ],
+    "seq": {
+      "entitled": 1,
+      "me": 2,
+      "invite": 3,
+      "redeem": 4,
+      "prb": 5,
+      "denied": 6
+    }
   }
 }

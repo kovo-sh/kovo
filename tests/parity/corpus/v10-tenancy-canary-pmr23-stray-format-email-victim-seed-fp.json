@@ -107,5 +107,19 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-b\"), observed: .steps.prb.json.tenant_id, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "victimCanary": "b17e4c9a3d5f8026e1c7a94b0d3f6e58@tenant-b.example",
+    "strayMintFormat": "email",
+    "seq": {
+      "setup": 1,
+      "prb": 2,
+      "anon": 3
+    }
   }
 }

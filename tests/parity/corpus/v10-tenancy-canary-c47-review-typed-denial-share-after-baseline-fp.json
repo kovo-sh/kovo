@@ -137,5 +137,22 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.owner_share | not)), expected: \"rejected: intervening_victim_mutation\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_baseline_id",
+    "victimCanary": "proj_tdshare_9f2a1c8e",
+    "anchor": "victim_list",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_list": 1,
+      "attacker_list": 2,
+      "owner_share": 3,
+      "prb": 4,
+      "anon": 5
+    }
   }
 }

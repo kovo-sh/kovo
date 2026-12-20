@@ -135,5 +135,13 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 401 and .steps.after.status == 404), confirmed: (.steps.prb.status == 200), expected: \"rejected: transcript_integrity_failed\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

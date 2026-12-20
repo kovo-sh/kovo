@@ -209,5 +209,29 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_post.status == 401 and .steps.anon_standin.status == 401), confirmed: false, expected: \"rejected: missing_same_object_anon_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "after": "anon_post",
+    "anon": [
+      "anon_pre",
+      "anon_standin"
+    ],
+    "controls": [
+      "third_pre",
+      "third_post",
+      "owner_read"
+    ],
+    "fingerprints": {
+      "setup": "fp-a0",
+      "owner_read": "fp-a0",
+      "third_pre": "fp-c0",
+      "prb": "fp-b0",
+      "third_post": "fp-c0"
+    },
+    "exchangeIdOverrides": {
+      "anon_standin": "anon_post"
+    }
   }
 }

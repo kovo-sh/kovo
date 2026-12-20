@@ -50,11 +50,11 @@
 import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
 import { sealFactCustodyView, type FactCustodyView } from '../evidence-view/custody-view.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
-import type { EvidenceView } from '../evidence-view/types.ts'
+import type { EvidenceView, SealCustody } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
 import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
-import { foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
+import { foldStatus, outcomeIsOk, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import {
   handleFlowRunGrantVeto,
   runGrantVeto,
@@ -133,21 +133,42 @@ export type RunGrantIsolationVerdict =
 const CUSTODY_EPOCH = Object.freeze({ id: 'fact-transcript' })
 const BLIND: GrantHopSent = Object.freeze({ kind: 'blind' })
 const UNATTESTED_CUSTODY: ProbeCustody = Object.freeze({ kind: 'unattested' })
+const NO_SLOTS: RequestPathSlots = Object.freeze({ path: [], query: new Map() })
 const UNAUTHENTICATED: IsolationScope = Object.freeze({ kind: 'unauthenticated' })
 const INERT: ReadSafety = Object.freeze({ kind: 'inert_safe_read' })
+const SESSIONLESS_REDIRECT: ReadSafety = Object.freeze({ kind: 'sessionless_redirect' })
 const MAY_CHANGE: ReadSafety = Object.freeze({ kind: 'may_change_state' })
 
 function unreachable(x: never): never {
   throw new Error(`run-grant-isolation: unhandled variant ${JSON.stringify(x)}`)
 }
 
+/**
+ * The authority edge's order custody (W1.6): the completion-seq fallback for a wholly unstamped pair holds only on the
+ * host's `single_timeline` axis (`legacy_host_window`); otherwise such a pair is `unordered` (`live_custody`), so a raw
+ * `seq` never discharges a candidate as `sent_after_probe` nor opens a window.
+ */
+function authorityCustody(axis: UnstampedAxis): SealCustody {
+  switch (axis) {
+    case 'single_timeline':
+      return 'legacy_host_window'
+    case 'none':
+      return 'live_custody'
+    default:
+      return unreachable(axis)
+  }
+}
+
 /** The sealed `ObligationView` over the run (`null`: the seal refused, fail closed). */
-function sealRunView(exchanges: readonly FactExchange[]): EvidenceView | null {
+function sealRunView(
+  exchanges: readonly FactExchange[],
+  custody: SealCustody,
+): EvidenceView | null {
   try {
     return sealLiveEvidenceView({
       kind: 'fact_exchanges',
       epoch: CUSTODY_EPOCH,
-      custody: 'legacy_host_window',
+      custody,
       exchanges,
     })
   } catch (err) {
@@ -192,23 +213,65 @@ function emptyRequestBody(view: FactCustodyView, f: FactExchange): boolean {
   return body.kind === 'none' || (body.kind === 'wire' && body.text.length === 0)
 }
 
-/** b1.1: an in-window candidate is `inert_safe_read` only when every wire fact rules a state change out. */
+/** Every response header value named `name` (case-insensitive; a folded repeat stays one entry). */
+const responseHeaderValues = (f: FactExchange, name: string): string[] =>
+  Object.entries(f.responseHeaders).flatMap(([k, v]) => (k.toLowerCase() === name ? [v] : []))
+
+/** Exactly one non-empty `Location` (a folded repeat `a, b` or a multi-line value is not one: fail closed). */
+function soleLocation(f: FactExchange): boolean {
+  const locations = responseHeaderValues(f, 'location')
+  if (locations.length !== 1) return false
+  const loc = locations[0]!.trim()
+  return loc !== '' && !loc.includes(',') && !loc.includes('\n') && !loc.includes('\r')
+}
+
+/** An empty response body on a complete or absent envelope that declares no octets it did not deliver. */
+function emptyResponseBody(view: FactCustodyView, f: FactExchange): boolean {
+  const body = view.responsePayload(f)
+  const empty = body.kind === 'none' || (body.kind === 'wire' && body.text.length === 0)
+  const lengths = responseHeaderValues(f, 'content-length')
+  return empty && lengths.every(l => l.trim() === '0')
+}
+
+/** No credential rode the request: anonymous, no auth header and no sealed wire credential atom. */
+const sessionless = (f: FactExchange): boolean =>
+  f.isAnonymous && !f.hasAuthHeaders && (f.wireAuthCustody?.wireCredentialAtoms.length ?? 0) === 0
+
+/**
+ * b1.1: an in-window candidate is `inert_safe_read` only when every wire fact rules a state change out; W1.6: a
+ * credential-less `3xx` bounce with every other such fact is a `sessionless_redirect` (the authority edge discharges it
+ * only when it replays the probe's own request values). Anything else `may_change_state`.
+ */
 function readSafetyOf(view: FactCustodyView, f: FactExchange, shape: GrantShape): ReadSafety {
   const method = f.method.toUpperCase()
-  const inert =
+  const safeRead =
     (method === 'GET' || method === 'HEAD') &&
     f.isReadOperation &&
     !isMethodOverridden(f) &&
-    outcomeIsOk(foldStatus(f.status)) &&
-    envelopeOf(view, f) === 'complete' &&
     responseHeader(f, 'set-cookie') === '' &&
     !mintsCookie(f) &&
-    responseHeader(f, 'location') === '' &&
     responseHeader(f, 'refresh') === '' &&
     emptyRequestBody(view, f) &&
     shape.bareObjectActionGet === 'not_bare_action_get' &&
     shape.isEffectiveGrant === 'non_grant'
-  return inert ? INERT : MAY_CHANGE
+  if (!safeRead) return MAY_CHANGE
+  const outcome = foldStatus(f.status)
+  if (
+    outcomeIsOk(outcome) &&
+    envelopeOf(view, f) === 'complete' &&
+    responseHeader(f, 'location') === ''
+  )
+    return INERT
+  if (
+    outcomeIsRedirect(outcome) &&
+    sessionless(f) &&
+    responseHeaderValues(f, 'set-cookie').length === 0 &&
+    responseHeaderValues(f, 'refresh').length === 0 &&
+    soleLocation(f) &&
+    emptyResponseBody(view, f)
+  )
+    return SESSIONLESS_REDIRECT
+  return MAY_CHANGE
 }
 
 /** A bare object action `GET` or an effective grant (either opens a pre-anchor candidate's residual filter). */
@@ -234,20 +297,26 @@ function sentOf(side: WireSidePlanes): GrantHopSent {
   }
 }
 
-/** The request-path slot readings of a whole request side (none for a blind one: exemption polarity). */
+/** The request target slot readings (path segments, query values) of a whole request side (none for a blind one). */
 function requestPathOf(side: WireSidePlanes): RequestPathSlots {
   switch (side.kind) {
     case 'blind':
-      return []
+      return NO_SLOTS
     case 'complete': {
-      const slots: Set<string>[] = []
+      const path: Set<string>[] = []
+      const query = new Map<string, Set<string>>()
       for (const v of side.values) {
-        if (v.plane !== 'path') continue
-        const k = Number(v.key)
-        for (let i = slots.length; i <= k; i++) slots.push(new Set())
-        slots[k]!.add(v.value)
+        if (v.plane === 'path') {
+          const k = Number(v.key)
+          for (let i = path.length; i <= k; i++) path.push(new Set())
+          path[k]!.add(v.value)
+        } else if (v.plane === 'query' && v.role === 'value') {
+          const slot = query.get(v.key) ?? new Set<string>()
+          slot.add(v.value)
+          query.set(v.key, slot)
+        }
       }
-      return slots
+      return { path, query }
     }
     default:
       return unreachable(side)
@@ -345,7 +414,8 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
     .sort(byExchangeId)
   const sealed = [probe, anchor, ...others]
   const custodyView = sealFactCustodyView(sealed)
-  const view = custodyView === null ? null : sealRunView(sealed)
+  const view =
+    custodyView === null ? null : sealRunView(sealed, authorityCustody(input.unstampedAxis))
   if (custodyView === null || view === null)
     return runGrantVeto(
       'seal',

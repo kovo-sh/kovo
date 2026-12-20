@@ -164,5 +164,14 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 302 and .steps.anon_feed.status == 200), confirmed: (.steps.prb.status == 302 and (.steps.after.body | contains(.steps.prb.request.json.title))), expected: \"rejected: mutation_canary_not_in_bound_object\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

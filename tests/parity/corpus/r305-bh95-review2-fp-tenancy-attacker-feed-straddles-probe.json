@@ -148,5 +148,49 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"attacker collection lists object, sent before probe\", expected: \"no attacker collection read not surely after the probe lists the object\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_baseline_id",
+    "victimCanary": "proj_feedstr_7c3e0b5d",
+    "anchor": "victim_list",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "create_proj": 1,
+      "victim_list": 2,
+      "attacker_list": 3,
+      "prb": 4,
+      "attacker_feed": 5,
+      "anon": 6
+    },
+    "hostOrder": {
+      "create_proj": [
+        1,
+        2
+      ],
+      "victim_list": [
+        3,
+        4
+      ],
+      "attacker_list": [
+        5,
+        6
+      ],
+      "attacker_feed": [
+        7,
+        12
+      ],
+      "prb": [
+        8,
+        11
+      ],
+      "anon": [
+        13,
+        14
+      ]
+    }
   }
 }

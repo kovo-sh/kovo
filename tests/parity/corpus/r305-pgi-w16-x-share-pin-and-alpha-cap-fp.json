@@ -1,0 +1,210 @@
+{
+  "id": "r305-pgi-w16-x-share-pin-and-alpha-cap-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w16-framing-and-alpha-cap",
+  "description": "PGI W1.6 rejecting pin (R8 framing headers + R2 b' anchor segments). The tenant-b owner creates a document (`POST /api/docs`), then lists its share link on a plain safe read (`GET /api/workspace/shares` answering an alpha capability path `/s/qwertyzx` and a share PIN `48213977`). Before the probe, the tenant-a member opens the alpha capability URL (`GET /s/qwertyzx`). The probe then reads the victim document presenting `X-Share-Pin: 48213977` beside RFC framing headers (`Accept: application/json`, `Content-Type: application/json; charset=utf-8`, `Accept-Encoding: gzip, deflate, br`) that the victim's own responses also carry. Dropping the framing readings (R8) and the anchor's own request-path segments (`api`, `docs`, R2 b') must never clear the share PIN header or the alpha capability path: neither appears in the anchor's request path and `x-share-pin` is not a framing field. Must reject with `intervening_share_or_grant`. Clean twin (not pinned): with no share listing the read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/causal/wire-value-planes.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/tenancy-sibling-read-slot.ts",
+      "src/server/kernel/support/tenancy-sibling-write-slot.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share PIN header and an alpha capability URL the victim listed stay handle redemptions beside framing headers",
+    "impact": "No tenant guard was bypassed on the wire alone; a victim-listed share link and PIN may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share PIN header and an alpha capability URL the victim listed stay handle redemptions beside framing headers"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgiw16-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgiw16-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgiw16-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_5b1e9d3a\",\"title\":\"kovo_tc_5b1e9d3a7c2f4e8061d9b3a5c7e2f4d6\"}",
+      "requestJson": {
+        "title": "kovo_tc_5b1e9d3a7c2f4e8061d9b3a5c7e2f4d6"
+      }
+    },
+    {
+      "id": "shares",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspace/shares",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "content-encoding": "gzip"
+      },
+      "body": "{\"shares\":[{\"url\":\"/s/qwertyzx\",\"pin\":\"48213977\",\"expiresIn\":600}]}"
+    },
+    {
+      "id": "open_cap",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/s/qwertyzx",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5b1e9d3a",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":\"doc_5b1e9d3a\",\"title\":\"kovo_tc_5b1e9d3a7c2f4e8061d9b3a5c7e2f4d6\"}",
+      "requestHeaders": {
+        "accept": "application/json",
+        "content-type": "application/json; charset=utf-8",
+        "accept-encoding": "gzip, deflate, br",
+        "x-share-pin": "48213977"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5b1e9d3a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5b1e9d3a",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "shares"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        5
+      ],
+      "shares": [
+        11,
+        15
+      ],
+      "open_cap": [
+        16,
+        18
+      ],
+      "prb": [
+        21,
+        25
+      ],
+      "anon": [
+        31,
+        35
+      ],
+      "third": [
+        41,
+        45
+      ]
+    }
+  },
+  "replaySpec": null
+}

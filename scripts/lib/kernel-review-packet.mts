@@ -237,8 +237,8 @@ export function rankClosestCorpusPins(
 /**
  * Parse corpus JSON text into a ranking summary; `null` when it has no string id or no `covers.files` array.
  * `selfReplayable` mirrors the parity pin's routing: composite receipts, or proof receipts carrying their
- * `proofReceipt` object, whose id `routing` does not route by id and that embed no `tenancyPin` block. Other cases
- * depend on id-keyed test tables or the inline tenancy pin.
+ * `proofReceipt` object, whose id `routing` does not route by id and that embed no `tenancyPin` / `intraRbacPin`
+ * block. Other cases depend on id-keyed test tables or an inline oracle pin.
  */
 function summarizeCorpusPin(text: string, routing: IdRouting): CorpusPinSummary | null {
   const raw = JSON.parse(text) as {
@@ -248,6 +248,7 @@ function summarizeCorpusPin(text: string, routing: IdRouting): CorpusPinSummary 
     paths?: { composite?: unknown; proofReceipt?: unknown }
     proofReceipt?: unknown
     tenancyPin?: unknown
+    intraRbacPin?: unknown
   }
   const files = raw.covers?.files
   if (typeof raw.id !== 'string' || !Array.isArray(files)) return null
@@ -261,8 +262,13 @@ function summarizeCorpusPin(text: string, routing: IdRouting): CorpusPinSummary 
     id,
     side: typeof raw.side === 'string' ? raw.side : '',
     coversFiles: files.filter((f): f is string => typeof f === 'string'),
-    // An inline `tenancyPin` block routes the case to the tenancy oracle (`hasTenancyPin`), never the JSON receipt route.
-    selfReplayable: routed && raw.tenancyPin === undefined && !routesById(routing, id),
+    // An inline `tenancyPin` / `intraRbacPin` block routes the case to its oracle (`hasTenancyPin` / `hasIntraRbacPin`),
+    // never the JSON receipt route.
+    selfReplayable:
+      routed &&
+      raw.tenancyPin === undefined &&
+      raw.intraRbacPin === undefined &&
+      !routesById(routing, id),
   }
 }
 

@@ -139,5 +139,15 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401 and .steps.setup.status == 201), confirmed: (.steps.prb.status == 200 and .steps.after.json.theme == .steps.prb.request.json.theme), expected: \"rejected: victim_anchor_unverified (parent create after the write window)\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "victimCanary": "kovo_tc_6d2a9f4e1c7b83a5d0e9f2b4c8a1e735"
   }
 }

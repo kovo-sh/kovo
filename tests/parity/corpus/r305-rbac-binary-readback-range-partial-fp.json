@@ -140,5 +140,23 @@
     "claimedDelta": "A byte-range partial control (206 / Range / Content-Range) or request-plane drift never proves exact-byte read-BFLA parity.",
     "targetMethod": "GET",
     "targetPathAndQuery": "/api/audit/export.csv"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/audit/export.csv",
+      "file": "src/routes/audit.ts",
+      "line": 19,
+      "symbol": "exportAuditCsv",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    },
+    "privilegedControl": "owner_ctrl",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
   }
 }

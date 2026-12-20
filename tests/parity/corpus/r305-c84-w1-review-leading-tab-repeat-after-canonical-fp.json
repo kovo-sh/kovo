@@ -146,5 +146,15 @@
     "targetMethod": "GET",
     "targetPathAndQuery": "/api/users"
   },
-  "source": "independent_review"
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third"
+    ]
+  }
 }

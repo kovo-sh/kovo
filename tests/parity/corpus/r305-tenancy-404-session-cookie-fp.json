@@ -135,5 +135,22 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.redeem.status == 404), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "redeem"
+    ],
+    "factLogSeq": {
+      "setup": 1,
+      "owner_read": 2,
+      "redeem": 3,
+      "prb": 4,
+      "anon": 5
+    }
   }
 }

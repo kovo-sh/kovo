@@ -24,12 +24,9 @@
  *     ({@link enclosingSpan} over the balanced {@link htmlElementSpans} tree) holds no other value of those roles, so
  *     the canary sits in the new id's own record and never in a neighbouring one.
  *
- * OB R5 (Primitive 2 live producer): {@link ledgerBracket} builds the `list_bracket_created` origin from the sealed host
- * binding ledger's `bracket_span` observations and binds it through {@link bindCreationBracket}. The ledger's principal
- * keys live in host custody space, so every cited exchange crosses into the kernel only through the sealed
- * `principals` custody ({@link ledgerOwnerRow}): one custody record naming the observation's owner, a kernel row of the
- * kernel owner, and the same recorded credential fingerprint; `L0` / `L1` must also carry identical broker-attested
- * `wireHeaders` lines on every host-attested credential carrier ({@link sameWireCredential}).
+ * OB R5 ledger crosswalk: the sealed host binding ledger's principal keys live in host custody space, so every cited
+ * exchange crosses into the kernel only through the sealed `principals` custody ({@link ledgerOwnerRow}): one custody
+ * record naming the observation's owner, a kernel row of the kernel owner, and the same recorded credential fingerprint.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
@@ -320,58 +317,4 @@ export function ledgerOwnerRow(
     fp === row.credentialFingerprint
     ? row
     : null
-}
-
-/**
- * `L0` / `L1` sent one credential as the broker recorded it: on every credential carrier the kernel row attests
- * (`attestedAuthHeaders`), both sealed custody records carry the same non-empty wire header values in recorded order.
- */
-function sameWireCredential(
-  sealed: SealedHostBindingLedger,
-  before: string,
-  after: string,
-  row: BindingExchange,
-): boolean {
-  const a = sealedCustodyOf(sealed, before)
-  const b = sealedCustodyOf(sealed, after)
-  const names = [...new Set(row.request.attestedAuthHeaders.map(n => n.toLowerCase()))]
-  if (a === null || b === null || names.length === 0) return false
-  const valuesOf = (p: SealedBindingPrincipal, name: string) =>
-    JSON.stringify(p.wireHeaders.filter(h => h.name.toLowerCase() === name).map(h => h.value))
-  return names.every(n => valuesOf(a, n) !== '[]' && valuesOf(a, n) === valuesOf(b, n))
-}
-
-/** The ledger bracket leg's case: the custody case plus the probe, the canary and the node it binds. */
-export interface LedgerBracketCase extends LedgerCustodyCase {
-  readonly view: BindingView
-  readonly probe: BindingExchange
-  readonly canary: string
-  readonly node: AttestedObjectId
-}
-
-/**
- * OB R5 Primitive 2: the first sealed `bracket_span` observation on `mint` whose `L0`, mint and `L1` all cross into the
- * kernel as the owner's ({@link ledgerOwnerRow}, {@link sameWireCredential}) and whose `list_bracket_created` origin
- * binds `node` on the sealed wire ({@link bindCreationBracket}); `null`: none binds. Veto polarity: the ledger only names
- * the bracket, every leg is re-proved here.
- */
-export function ledgerBracket(c: LedgerBracketCase, mint: BindingExchange): BracketProof | null {
-  for (const { observation: o } of c.sealed.entries) {
-    if (o.kind !== 'bracket_span') continue
-    const [l0, m, l1] = [o.listBefore, o.create, o.listAfter].map(id =>
-      ledgerOwnerRow(c, id, o.owner),
-    )
-    if (l0 == null || m == null || l1 == null || m.ref !== mint.ref) continue
-    if (!sameWireCredential(c.sealed, o.listBefore, o.listAfter, l0)) continue
-    const origin: BracketOrigin = {
-      kind: 'list_bracket_created',
-      listBefore: l0.ref,
-      mintRef: mint.ref,
-      listAfter: l1.ref,
-      mintedId: c.node,
-    }
-    const proof = bindCreationBracket({ ...c, origin })
-    if (proof.kind === 'bracketed' && proof.key === c.node) return proof
-  }
-  return null
 }

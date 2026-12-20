@@ -15,6 +15,7 @@ import { buildOracleFactGraph } from './tenancy-visibility.ts'
 import {
   createdObjectBinding,
   createdParentSubresourceId,
+  requestSends,
   type AnchorBinding,
 } from './tenancy-created-id.ts'
 import { assessPeerTier, assessUnauthClaim } from './tenancy-peer-unauth.ts'
@@ -32,11 +33,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../support/tenancy-types.ts'
-import {
-  requestContainsLiteral,
-  sameBodyReading,
-  sameQueryReading,
-} from '../support/tenancy-visibility-helpers.ts'
+import { sameBodyReading, sameQueryReading } from '../support/tenancy-visibility-helpers.ts'
 import {
   admitsSeedCanary,
   formattedPreBirthVeto,
@@ -385,7 +382,7 @@ export function admitTenancyClaim(
         isSubstantiveSuccess(anchorFact) &&
         findObjectById(stripErrorSubtrees(responseLeaf(anchorFact)), input.victimCanary) !== null
       : mode === 'read'
-        ? requestContainsLiteral(anchorFact, input.victimCanary) ||
+        ? requestSends(anchorFact, input.victimCanary) || // CFVC R3: a `%40` form create sends it
           ownerAnchorCarriesCanary(anchor, anchorFact, input.victimCanary)
         : isSubstantiveSuccess(anchorFact) &&
           (ownerAnchorCarriesCanary(anchor, anchorFact, input.victimCanary) ||

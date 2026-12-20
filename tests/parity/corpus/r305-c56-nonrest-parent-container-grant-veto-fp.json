@@ -138,5 +138,23 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.grant.status == 200 and .steps.folder_read.status == 200), confirmed: (.steps.prb.status == 200 and .steps.grant.status != 200), observed: .steps.grant.status, expected: \"no prior owner-issued run-wide grant on the proof object's container\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "folder_read",
+      "grant"
+    ],
+    "seq": {
+      "entitled": 1,
+      "folder_read": 2,
+      "grant": 3,
+      "prb": 4,
+      "denied": 5
+    }
   }
 }

@@ -23,8 +23,8 @@ import {
   outcomeIsRedirect,
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
-// C-BIND-2G: `siblingSlotToken` binds the sibling hop to the probe's decoded operation via `bindEvidence`;
-// `tenancy-canary.ts` binds its own citations via `bindEvidence`.
+// C-BIND-2G: `siblingSlotToken` binds the sibling hop to the probe's decoded operation via `bindEvidence` (the
+// `sameOperation` read of `support/tenancy-sibling-read-slot.ts`); `tenancy-canary.ts` binds its own citations via `bindEvidence`.
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import {
@@ -37,7 +37,6 @@ import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-cap
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import { parseQueryPairs } from '../evidence-view/wire-completeness.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
-import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   FILE_MEDIA_TOP,
   hdrMembers,
@@ -47,6 +46,11 @@ import {
   variesOnNegotiationOnly,
 } from '../support/tenancy-static-media.ts'
 import { type SlotCustody, siblingWriteSlotToken } from '../support/tenancy-sibling-write-slot.ts'
+import {
+  type ReadSlotReads,
+  type SlotActor,
+  siblingReadSlotToken,
+} from '../support/tenancy-sibling-read-slot.ts'
 import { priorRoundIdSlot } from '../support/tenancy-prior-round-id-slot.ts'
 import {
   isCleanWireRefusal,
@@ -1189,69 +1193,19 @@ const custodyShown = (cx: Custody, f: FactExchange, whole: readonly string[]): b
     const low = pctSteps(unesc(s)).toLowerCase()
     return whole.some(c => low.includes(c))
   })
-const isDecimal = (s: string): boolean => s.length > 0 && [...s].every(c => c >= '0' && c <= '9')
-const isCanonicalDecimal = (s: string): boolean => isDecimal(s) && (s.length === 1 || s[0] !== '0')
-const plainSegs = (p: string): string[] => p.split('/').map(s => pctDecode(s).toLowerCase())
-const sameSegs = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length === b.length && a.every((s, i) => s === b[i])
-const escapeJsonPtr = (k: string): string => k.replaceAll('~', '~0').replaceAll('/', '~1')
-const scalarMatchesDecimal = (v: unknown, t: string, exact?: string): boolean => {
-  if (exact !== undefined && exact.trim().toLowerCase() === t) return true
-  if (typeof v !== 'string' && typeof v !== 'number') return false
-  const s = String(v).trim().toLowerCase()
-  return s === t || (isDecimal(s) && isDecimal(t) && BigInt(s) === BigInt(t))
-}
-/** A sealed wire JSON body served object `x`: complete, unambiguous (zero duplicate keys anywhere via `parseWireJsonText`)
- * single JSON object holding `x`, never `vid` (incl. zero-padded or exact 64-bit spellings), as a direct scalar member.
- * Non-JSON (HTML / text / XSSI-prefixed / clipped), duplicate keys, lists, or records naming `vid` fail closed (`null`). */
-function servedRoot(raw: string, x: string, vid: string): readonly [string, unknown][] | null {
-  const wj = parseWireJsonText(raw)
-  if (wj.kind !== 'unique') return null
-  const root = wj.value
-  if (!root || typeof root !== 'object' || Array.isArray(root)) return null
-  const own = Object.entries(root as Record<string, unknown>)
-  const exactOf = (k: string) => wj.exactNumerals.get(`/${escapeJsonPtr(k)}`)
-  return own.some(([k, v]) => scalarMatchesDecimal(v, x, exactOf(k))) &&
-    !own.some(([k, v]) => scalarMatchesDecimal(v, vid, exactOf(k)))
-    ? own
-    : null
-}
-/** Object `x` owns every canary mark (`canaryMarked`): never a non-short `vid` (`vidMarked`) anywhere (including direct
- * string members), never a JSON key, never a stringified JSON container, never a header, never nested, and each direct
- * canary string spelled once verbatim on the wire. */
-function marksOwnedBy(
-  f: FactExchange,
-  raw: string,
-  own: readonly [string, unknown][],
-  canaryMarked: (s: string) => boolean,
-  vidMarked: (s: string) => boolean,
-): boolean {
-  const anyMarked = (s: string) => canaryMarked(s) || vidMarked(s)
-  if (vidMarked(raw) || (f.responseJson !== undefined && vidMarked(safeSerialize(f.responseJson))))
-    return false
-  if (Object.values(f.responseHeaders).some(anyMarked)) return false
-  if (own.some(([k]) => anyMarked(k))) return false
-  const isJsonContainer = (s: string) => {
-    const p = wireJson(s)
-    return !!p && typeof p === 'object'
-  }
-  const mine = (v: unknown) =>
-    typeof v === 'string' && canaryMarked(v) && !vidMarked(v) && !isJsonContainer(v)
-  const lits = own.flatMap(([, v]) => (mine(v) ? [JSON.stringify(v)] : []))
-  return (
-    !anyMarked(safeSerialize(Object.fromEntries(own.filter(([, v]) => !mine(v))))) &&
-    !anyMarked(lits.reduce((r, l) => r.replace(l, '""'), raw))
-  )
-}
-/** FIX-TENANCY-SIBLING-SLOT-READ (R3-05): a short decimal victim id names the victim object on any bare body token, so a prober's
- * earlier read of a sibling the victim created (round 1: `POST /p/7/c` issuing `9093001`, then `GET /p/7/c/9093001`) read as a
- * redeemer. Sibling id `x` is exempt for that one hop iff it is the probe's own REST op on a sibling: same prober persona + tenant +
- * credential fingerprint + origin + method, no share/grant flag, a plain read on both (no query / fragment / matrix `;`, empty body,
- * no override, consistent `path` / `pathAndQuery`), segments equal except the probe's unique victim-id slot, canonical decimal `x`
- * distinct from `vid` and absent from request headers, an integer 2xx naming no denial, no cookie / authorization / redirect /
- * refresh header, a complete unambiguous sealed wire JSON object serving `x` ({@link servedRoot}), and zero non-short `vid` refs or
- * marks outside `x`'s own direct non-JSON canary string members ({@link marksOwnedBy}). A non-decimal `vid` admits only a run-wide
- * hop whose `x` `role` proves a strictly earlier object id of `vid`'s role (`priorRoundIdSlot`). Else redeems as before. */
+/** The FactExchange-only {@link SlotActor} view of one round / run-wide exchange (actor strings normalized). */
+const slotActorOf = (ex: TenancyCanaryExchange, f: FactExchange): SlotActor => ({
+  f,
+  path: ex.path,
+  anonymous: isAnonExchange(ex),
+  persona: normStr(ex.actorPersona),
+  tenant: normStr(ex.actorTenant),
+  credentialFingerprint: normStr(ex.credentialFingerprint),
+  origin: normStr(ex.origin),
+  shareOrGrant: ex.isShareOrGrantMutation === true ? 'share_or_grant' : 'not_share_or_grant',
+})
+/** FIX-TENANCY-SIBLING-SLOT-READ (R3-05): the sibling-slot read exemption ({@link siblingReadSlotToken}) over this oracle's
+ * sealed custody and token reads. */
 function siblingSlotToken(
   cx: Custody,
   ex: TenancyCanaryExchange,
@@ -1264,58 +1218,30 @@ function siblingSlotToken(
   short: boolean,
   role: ((x: string) => boolean) | null,
 ): string | null {
-  const sameProber =
-    ownBound &&
-    !isAnonExchange(ex) &&
-    normStr(ex.actorPersona) === normStr(probe.actorPersona) &&
-    normStr(ex.actorTenant) === normStr(probe.actorTenant) &&
-    normStr(ex.credentialFingerprint) === normStr(probe.credentialFingerprint)
-  const canaryMarked = (s: string) => {
-    const g = new Set(toks(unesc(s)))
-    return marks.some(t => g.has(t))
+  const reads: ReadSlotReads = {
+    resp: g => cx.resp(g),
+    respLossy: g => cx.respLossy(g),
+    plainRead: isPlainRead,
+    toks: t => toks(t),
+    unesc,
+    bodyNamesShort,
+    deniedOrNotFound: g => isDeniedOrNotFoundFact(g),
+    sameOperation: (p, g) => bindEvidence([operationRequirement(p, g)]).bound,
+    jsonContainer: t => {
+      const p = wireJson(t)
+      return !!p && typeof p === 'object'
+    },
   }
-  const vidMarked = (s: string) => !short && vid !== '' && toks(unesc(s)).includes(vid)
-  const raw = cx.resp(f),
-    dec = isDecimal(vid)
-  if (!sameProber || raw === null || cx.respLossy(f) || (!dec && !role)) return null
-  if (
-    ex.isShareOrGrantMutation === true ||
-    f.transport !== 'rest' ||
-    pf.transport !== 'rest' ||
-    normStr(ex.origin) !== normStr(probe.origin)
+  return siblingReadSlotToken(
+    reads,
+    slotActorOf(ex, f),
+    slotActorOf(probe, pf),
+    vid,
+    ownBound,
+    marks,
+    short,
+    role,
   )
-    return null
-  if (!isPlainRead(f, ex.path) || !isPlainRead(pf, probe.path) || !Number.isInteger(f.status))
-    return null
-  if (
-    [f.pathAndQuery, ex.path, pf.pathAndQuery, probe.path].some(
-      p => p.includes('#') || p.includes(';'),
-    )
-  )
-    return null
-  if (!outcomeIsOk(foldStatus(f.status)) || f.hasTypedDenialError || isDeniedOrNotFoundFact(f))
-    return null
-  if (['set-cookie', 'authorization', 'location', 'refresh'].some(n => respHdr(f, n).length))
-    return null
-  const a = plainSegs(pf.pathAndQuery),
-    b = plainSegs(f.pathAndQuery),
-    diff = a.flatMap((s, i) => (s === b[i] ? [] : [i]))
-  const x =
-    bindEvidence([operationRequirement(pf, f)]).bound &&
-    sameSegs(a, plainSegs(probe.path)) &&
-    sameSegs(b, plainSegs(ex.path)) &&
-    diff.length === 1 &&
-    a.length === b.length &&
-    a[diff[0]!] === vid &&
-    a.filter(s => s === vid).length === 1
-      ? b[diff[0]!]!
-      : ''
-  if (dec ? !isCanonicalDecimal(x) || BigInt(x) === BigInt(vid) : !role?.(x)) return null
-  if (dec && !bodyNamesShort(f.responseJson, raw, x)) return null
-  if (Object.entries(f.requestHeaders).some(([k, v]) => toks(k).includes(x) || toks(v).includes(x)))
-    return null
-  const own = servedRoot(raw, x, vid)
-  return own !== null && marksOwnedBy(f, raw, own, canaryMarked, vidMarked) ? x : null
 }
 // FIX-C10V15-P0-2B (R3-05): every Set-Cookie / response Authorization value (`>= 6` chars) from ANY hop (incl. anonymous login) plus
 // each request-header value a credentialed hop sent (scheme-stripped, unquoted, pct-decoded too): an anon hop carrying one acts as it.
@@ -1651,7 +1577,14 @@ export function victimIssuedHandle(
             credlessPub: run && isAnonFulfilledRead(cx, ex, f, boundCreds) && notMarked(f),
             slot:
               siblingSlotToken(cx, ex, f, probe, pf, vid, ownBound, marks, short, role(run, f)) ??
-              siblingWriteSlotToken(slotCustody(cx, exOf), ex, f, probe, pf, vid, ownBound, issued),
+              siblingWriteSlotToken(
+                slotCustody(cx, exOf),
+                slotActorOf(ex, f),
+                slotActorOf(probe, pf),
+                vid,
+                ownBound,
+                issued,
+              ),
           },
         ]
       : []

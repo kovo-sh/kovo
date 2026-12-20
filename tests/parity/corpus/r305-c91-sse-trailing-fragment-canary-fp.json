@@ -122,5 +122,19 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and (.steps.after.body | contains(\"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"))), expected: \"rejected: the canary sits only in an undispatched trailing SSE fragment\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "denied": 4
+    }
   }
 }

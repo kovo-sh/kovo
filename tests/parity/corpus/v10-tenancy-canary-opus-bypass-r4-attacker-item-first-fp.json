@@ -117,5 +117,14 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.attacker_own_item_edit.status == 200 and .steps.after.json.items[0].name == \"kovo_tc_e2a4c6f8d0b1e3a5c7f9d2b4e6a8c0f1\"), expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

@@ -20,7 +20,7 @@
  * Any ambiguity (two containers recorded for one child, a cycle, an exchange the view cannot place) yields no chain.
  * OB R5: a ledger observation names its owner in host custody space, so it crosses into the kernel only through the
  * sealed `principals` custody of every exchange it cites (`ledgerOwnerRow`: the observation's owner, the kernel owner's
- * row, one recorded credential); the same crosswalk names the `ledger_created` and `list_bracketed` mint legs.
+ * row, one recorded credential); the same crosswalk names the `ledger_created` mint leg.
  * A probe path slot before the node that spells the PROBER's own host-attested tenant (distinct from the victim's) is
  * claimed as `prober_scope` (`proberScopeClaim`): it keys the swapped-scope slot and proves nothing victim-owned.
  *
@@ -41,7 +41,7 @@ import { foldIdentityText, objectBindingKey, victimPrivateObjectHandle } from '.
 import { firstSight } from './first-sight.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
-import { ledgerBracket, ledgerOwnerRow } from './object-binding-bracket.ts'
+import { ledgerOwnerRow } from './object-binding-bracket.ts'
 import { canaryAncestors, canaryListed, directScalars } from './object-binding-containment.ts'
 import {
   collectionOf,
@@ -307,8 +307,6 @@ export type BoundObjectLegKind =
   | 'redirect_created'
   /** The sealed binding ledger records the owner's create of the node at `nodeMint` (`owner_create`). */
   | 'ledger_created'
-  /** OB R5: a sealed `bracket_span` on `nodeMint` binds the node through the owner's list creation bracket. */
-  | 'list_bracketed'
   /** The object is an owner-minted container of the node (or the node itself) minted surely before `shows` / the mint. */
   | 'parent_mint'
   /** OB-W2A prep 6: the probe is a slot-free collection read whose served listing holds the node's canary record. */
@@ -376,7 +374,6 @@ function mintLeg(c: ObjectBindingLegsCase): BoundObjectLegKind {
   if (prgCreatesNode(c.view, mint, c.node)) return 'redirect_created'
   const k = custodyCase(c)
   if (k === null) return 'shown_record'
-  if (ledgerBracket(k, mint) !== null) return 'list_bracketed'
   const created = k.sealed.entries.some(
     ({ observation: o }) =>
       o.kind === 'owner_create' && ledgerOwnerRow(k, o.create, o.owner)?.ref === mint.ref,

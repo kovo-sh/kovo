@@ -493,7 +493,7 @@ const BROKER_META_KEYS = [
   'actorTenant',
   'startedAt',
   'armProvenance',
-  'wireAuthCustody',
+  ...HOST_WIRE_BINDING_KEYS,
 ] as const
 
 function freezeWireCredentialProvenance(
@@ -1894,6 +1894,11 @@ export class HostFactLog {
       log.recordExchange(
         omitUndefined({
           ...pickKeys(hostEntry, STORE_HOST_ENTRY_KEYS),
+          // ABN R7: a stored replay hydrates the broker wire custody its host entry sealed.
+          ...pickKeys(
+            hostEntry as Pick<HydratableEntry, HostWireBindingKey> | undefined,
+            HOST_WIRE_BINDING_KEYS,
+          ),
           seq: record.seq,
           exchangeId: record.exchangeId,
           op: record.op,
@@ -1977,6 +1982,7 @@ export class HostFactLog {
       evidenceRole?: string
       startedAt?: number
       wireAuthCustody?: Ports.HostWireAuthCustody
+      csrfWireBinding?: Ports.WireCsrfBinding
     },
   ): Readonly<HostExchangeFact> {
     return this.recordExchange(

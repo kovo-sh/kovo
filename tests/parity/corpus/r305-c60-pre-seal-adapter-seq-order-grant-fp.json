@@ -2,7 +2,7 @@
   "id": "r305-c60-pre-seal-adapter-seq-order-grant-fp",
   "side": "fp",
   "archetype": "c60-final-pre-seal-adapter-seq-order-grant-fp",
-  "description": "R3-05 independent review pin for C60-FINAL-PRE-SEAL-ALLOWLIST (`kernel/fact-graph/oracle-fact-adapter.ts` split out of `oracles/tenancy-visibility.ts`). Order near-miss: the recorded exchange list delivers the victim's structured PATCH (object body adding the prober tenant, no share path segment) AFTER the cross-tenant probe, but its host seq stamp places it BEFORE the probe. The adapter must project rows in seq order (not delivery order) and keep the object body as canonical text + decoded JSON, so the tenancy oracle still sees an intervening share/grant and the cross-tenant read stays explained. A projection that trusted delivery order or dropped object bodies would let the read confirm as a leak. Driven by TENANCY_PINS in tests/kernel-parity-pin.test.ts (seq override).",
+  "description": "R3-05 independent review pin for C60-FINAL-PRE-SEAL-ALLOWLIST (`kernel/fact-graph/oracle-fact-adapter.ts` split out of `oracles/tenancy-visibility.ts`). Order near-miss: the recorded exchange list delivers the victim's structured PATCH (object body adding the prober tenant, no share path segment) AFTER the cross-tenant probe, but its host seq stamp places it BEFORE the probe. The adapter must project rows in seq order (not delivery order) and keep the object body as canonical text + decoded JSON, so the tenancy oracle still sees an intervening share/grant and the cross-tenant read stays explained. A projection that trusted delivery order or dropped object bodies would let the read confirm as a leak. Driven by its inline tenancyPin (seq override).",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
@@ -131,5 +131,18 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "seed",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "seed": 1,
+      "grant": 2,
+      "prb": 3,
+      "anon": 4
+    }
   }
 }

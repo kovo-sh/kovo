@@ -16,8 +16,8 @@
  * exactly where `vid` sits in the vid-mint's ({@link slotShapeOf}): a capability field of the same create stays a redeemer.
  */
 import type { FactExchange } from '../fact-graph/types.ts'
-import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
-import { isAnonExchange, normStr } from './tenant-identity.ts'
+import { normStr } from './tenant-identity.ts'
+import { type SlotActor, sameSlotProber } from './tenancy-sibling-read-slot.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
@@ -123,7 +123,7 @@ const sameMint = (cx: SlotCustody, i: FactExchange, j: FactExchange): boolean =>
 
 /**
  * The sibling id `x` hop `f` carries in the probe's victim-id slot, or `null`. Requires: the hop is the probe's own non-safe
- * REST operation (same prober persona + tenant + credential fingerprint and origin, same method, no override, neither
+ * REST operation ({@link sameSlotProber}: same prober persona + tenant + credential fingerprint and origin; same method, no override, neither
  * flagged share / grant, `bindEvidence` operation agreement), plain paths (`ex.path` / `pathAndQuery` consistent) equal on
  * every segment but the probe's unique `vid` slot, canonical decimal `x` numerically distinct from decimal `vid`, readable
  * request bodies byte-identical modulo host canaries, `x` absent from the hop's headers and body and from the probe's
@@ -136,21 +136,15 @@ const sameMint = (cx: SlotCustody, i: FactExchange, j: FactExchange): boolean =>
  */
 export function siblingWriteSlotToken(
   cx: SlotCustody,
-  ex: OracleExchangeLike,
-  f: FactExchange,
-  probe: OracleExchangeLike,
-  pf: FactExchange,
+  hop: SlotActor,
+  probe: SlotActor,
   vid: string,
   ownBound: boolean,
   issuers: readonly SlotIssuer[],
 ): string | null {
-  const sameProber =
-    ownBound &&
-    !isAnonExchange(ex) &&
-    normStr(ex.actorPersona) === normStr(probe.actorPersona) &&
-    normStr(ex.actorTenant) === normStr(probe.actorTenant) &&
-    normStr(ex.credentialFingerprint) === normStr(probe.credentialFingerprint) &&
-    normStr(ex.origin) === normStr(probe.origin)
+  const { f } = hop,
+    pf = probe.f
+  const sameProber = sameSlotProber(hop, probe, ownBound)
   const a = pf.pathAndQuery.split('/'),
     b = f.pathAndQuery.split('/'),
     diff = a.flatMap((s, i) => (s === b[i] ? [] : [i]))
@@ -158,15 +152,15 @@ export function siblingWriteSlotToken(
     bindEvidence([operationRequirement(pf, f)]).bound &&
     sameProber &&
     isDecimal(vid) &&
-    ex.isShareOrGrantMutation !== true &&
-    probe.isShareOrGrantMutation !== true &&
+    hop.shareOrGrant === 'not_share_or_grant' &&
+    probe.shareOrGrant === 'not_share_or_grant' &&
     f.transport === 'rest' &&
     pf.transport === 'rest' &&
     !isSafeMethod(pf) &&
     f.method.toUpperCase() === pf.method.toUpperCase() &&
     !cx.overridden(f) &&
     !cx.overridden(pf) &&
-    ex.path === f.pathAndQuery &&
+    hop.path === f.pathAndQuery &&
     probe.path === pf.pathAndQuery &&
     plainPath(f.pathAndQuery) &&
     plainPath(pf.pathAndQuery) &&

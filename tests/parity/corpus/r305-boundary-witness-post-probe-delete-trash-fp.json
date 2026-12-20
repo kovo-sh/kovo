@@ -135,5 +135,20 @@
   },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: attacker_already_entitled\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "before": 1,
+      "anon_same_object": 2,
+      "prb": 3,
+      "attacker_trash": 4,
+      "after": 5
+    }
   }
 }

@@ -122,5 +122,21 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"GET baseline carried filter request body\", expected: \"empty-body unfiltered /api/projects baseline\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_baseline_id",
+    "victimCanary": "proj_getbody_9f2a1c8e",
+    "anchor": "victim_list",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_list": 1,
+      "attacker_list": 2,
+      "prb": 3,
+      "anon": 4
+    }
   }
 }

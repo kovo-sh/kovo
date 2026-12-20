@@ -1,0 +1,171 @@
+{
+  "id": "r305-pgi-w16-sessionless-redirect-nonreplay-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w16-sessionless-redirect-nonreplay",
+  "description": "PGI W1.6 ruling 2 rejecting FP (tenancy_canary): the owner reads its own record (the anchor), then a plain 200 owner read issues an opaque token. Inside the window an unauthenticated requester (no credential, no auth header) replays the probe's own record read with that token added as a query value; the server answers a bare 302 login bounce with exactly one Location, no Set-Cookie and an empty body. The prober then reads the record while anonymous and third-tenant reads are refused. The bounce is a sessionless redirect, but its request presented a value the probe never carried (an owner-issued token that may have bound a grant to the prober), so it is not a replay of the probe and must never discharge as probe_replay_redirect: the read stays rejected with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts",
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/support/wire-identity-floor.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A sessionless 302 that relays an owner-issued token is not a probe replay",
+    "impact": "An unauthenticated bounce presents an owner-issued token the probe never carried, then the prober reads the record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A sessionless 302 that relays an owner-issued token is not a probe replay"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w16-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w16-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w16-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_7Hn2Qx9Lp4\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"secret\":\"kovo_tc_3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a28\"}"
+    },
+    {
+      "id": "owner_hop",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4/x",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"t\":\"tok_9Vb4Qz7Wm2Kx3Pd8\"}"
+    },
+    {
+      "id": "hop",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4?t=tok_9Vb4Qz7Wm2Kx3Pd8",
+      "persona": null,
+      "status": 302,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_7Hn2Qx9Lp4\",\"tenant_id\":\"tenant-a\",\"title\":\"Q3 plan\",\"secret\":\"kovo_tc_3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a28\"}"
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "post_outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/records/rec_7Hn2Qx9Lp4",
+      "persona": "outsider_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.post_anon.status == 401 and .steps.post_outsider.status == 403), confirmed: false }"
+  },
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "post_anon"
+    ],
+    "controls": [
+      "post_outsider"
+    ]
+  }
+}

@@ -114,7 +114,7 @@ function toExchange(
 
 /** The tenancy-canary kernel input a pinned capsule feeds (a faithful port of `kernel-parity-pin` `tenancyVerdict`). */
 export function corpusTenancyInput(c: PinnedCorpusCase): TenancyCanaryInput {
-  const pin = resolveTenancyPin(c, {})
+  const pin = resolveTenancyPin(c)
   const exchanges = c.exchanges.map((ex, i) => toExchange(c, pin, ex, i))
   const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
   const need = (id: string): TenancyCanaryExchange => {

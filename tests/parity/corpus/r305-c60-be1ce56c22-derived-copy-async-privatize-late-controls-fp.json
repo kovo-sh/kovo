@@ -192,5 +192,18 @@
       },
       "body": "{\"error\":\"authentication_required\"}"
     }
-  ]
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct"
+    ],
+    "anon": [
+      "anonRead",
+      "anonDerive"
+    ]
+  }
 }
