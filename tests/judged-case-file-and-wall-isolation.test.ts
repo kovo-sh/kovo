@@ -519,11 +519,18 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
 
 test('6b. a denial party carries the typed privilege tier, never the free-text role label', () => {
   const personas = new Map([
-    ['member_a', { roleLabel: 'Billing Member', privilege: 'member' as const, tenantRef: 'tenant-a' }],
+    [
+      'member_a',
+      { roleLabel: 'Billing Member', privilege: 'member' as const, tenantRef: 'tenant-a' },
+    ],
     ['auditor_b', { roleLabel: 'owner', privilege: null, tenantRef: 'tenant-b' }],
   ])
   const [fact] = observedDenialIndexOf({ rows: BROKER_ROWS, routes: ROUTES, personas })(rotateLead)
-  assert.equal(fact?.refused.persona.role, 'member', 'typed privilege, not the "Billing Member" label')
+  assert.equal(
+    fact?.refused.persona.role,
+    'member',
+    'typed privilege, not the "Billing Member" label',
+  )
   assert.equal(fact?.served.persona.role, null, 'no typed privilege: null, never the "owner" label')
 })
 
