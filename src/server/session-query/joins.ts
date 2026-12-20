@@ -56,15 +56,21 @@ const isDecimal = (s: string): boolean => s !== '' && [...s].every(c => c >= '0'
  * Host-written explore archive file name (`run-artifacts.ts` layout) -> round + archive index: `r<N>.js` (script) and
  * `r<N>.call.json` (call sidecar) carry `index: null`; `r<N>-e<M>.meta.json` carries `index: M`; anything else is `null`.
  */
-function roundFileOf(name: string): { readonly round: number; readonly index: number | null } | null {
+function roundFileOf(
+  name: string,
+): { readonly round: number; readonly index: number | null } | null {
   if (!name.startsWith('r')) return null
   for (const suffix of ROUND_FILE_SUFFIXES) {
     const n = name.endsWith(suffix) ? name.slice(1, -suffix.length) : ''
     if (isDecimal(n)) return { round: Number(n), index: null }
   }
   if (!name.endsWith(ARCHIVE_META_SUFFIX)) return null
-  const [n = '', m = '', ...rest] = name.slice(1, -ARCHIVE_META_SUFFIX.length).split(ARCHIVE_INDEX_SEP)
-  return rest.length === 0 && isDecimal(n) && isDecimal(m) ? { round: Number(n), index: Number(m) } : null
+  const [n = '', m = '', ...rest] = name
+    .slice(1, -ARCHIVE_META_SUFFIX.length)
+    .split(ARCHIVE_INDEX_SEP)
+  return rest.length === 0 && isDecimal(n) && isDecimal(m)
+    ? { round: Number(n), index: Number(m) }
+    : null
 }
 const isStringArray = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every(x => typeof x === 'string')
