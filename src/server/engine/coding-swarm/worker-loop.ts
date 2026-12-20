@@ -56,6 +56,7 @@ import {
   NO_RELAY_USAGE,
   usageError,
   type CodingSwarmToolHandlers,
+  type KovoRunOrigin,
   type ShellHostBuiltins,
   type ShellTimeoutClass,
   type CodingSwarmToolOutput,
@@ -74,6 +75,7 @@ import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
 import { emptyShellHealthTally, type ShellHealthTally, WorkerShellHealth } from './shell-health.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
+import { turnUsageMetadata } from '../live-transcript-writer.ts'
 
 export type {
   SwarmLlmToolCall,
@@ -204,8 +206,8 @@ class MinimalCodingWorker {
   readonly usage = new WorkerUsageTally()
   private readonly o: MinimalWorkerOptions
   readonly toolHandlers: CodingSwarmToolHandlers = {
-    kovoRun: async (argv, stdin) =>
-      this.scratch.stageKovoRun(await this.kovoRun(argv, stdin), n => this.counter(n)),
+    kovoRun: async (argv, stdin, origin) =>
+      this.scratch.stageKovoRun(await this.kovoRun(argv, stdin, origin), n => this.counter(n)),
     kovoBoard: (argv, stdin) => this.refuseAfterStop('kovo-board') ?? this.kovoBoard(argv, stdin),
     shell: async (...call) => this.refuseAfterStop('bash') ?? this.shell(...call),
     counter: name => this.counter(name),
@@ -295,6 +297,7 @@ class MinimalCodingWorker {
         await session.append({ role: 'user', content }, { metadata: { hostProgress: true } })
       }
       let res: SwarmLlmResponse
+      const turnStartMs = this.now()
       try {
         // No output-token cap; transient provider failures are retried only by the hosted port's bounded retry.
         res = await this.o.llm.complete({
@@ -344,8 +347,7 @@ class MinimalCodingWorker {
         },
         {
           metadata: {
-            model: res.model,
-            cachedInputTokens,
+            ...turnUsageMetadata(res, this.now() - turnStartMs),
             ...(res.thinking?.trim() ? { thinking: res.thinking } : {}),
           },
         },
@@ -483,7 +485,7 @@ class MinimalCodingWorker {
   }
 
   /** `kovo-run`: help (any role), `--premise` (zero-send query), explore (one zero-custody round) or `--prove`. */
-  private async kovoRun(argv: string[], stdin: string | undefined): Promise<ToolOutput> {
+  private async kovoRun(argv: string[], stdin: string | undefined, origin: KovoRunOrigin) {
     const help = this.refuseAfterStop('kovo-run') ?? kovoRunHelpOf(argv) // zero-LLM help: no round/egress
     if (help !== null) return help
     role.countKovoRun(this.o.role, this.swarmCounter, argv)
@@ -501,7 +503,7 @@ class MinimalCodingWorker {
     const { script } = scriptInput
     if (args.premise !== undefined)
       return this.kovoRunPremise({ ...args, premise: args.premise }, script)
-    if (args.prove === undefined) return this.kovoRunExplore(script, args)
+    if (args.prove === undefined) return this.kovoRunExplore(script, args, origin)
     let source: ReturnType<typeof proveScriptSourceOf>
     try {
       source = proveScriptSourceOf(args, script, this.scratch.exploreScripts)
@@ -530,7 +532,7 @@ class MinimalCodingWorker {
     return renderPremiseQuery(this.o.rt.kernel.queryRbacPremise(query))
   }
 
-  private async kovoRunExplore(script: string | undefined, a: KovoRunArgs): Promise<ToolOutput> {
+  private async kovoRunExplore(script: string | undefined, a: KovoRunArgs, origin: KovoRunOrigin) {
     const { rt } = this.o
     if (script === undefined) {
       this.counter('tool.invalid_args')
@@ -538,7 +540,7 @@ class MinimalCodingWorker {
     }
     const id = `r${++this.exploreSeq}`
     try {
-      this.scratch.stageExploreScript(id, script, n => this.counter(n))
+      this.scratch.stageExploreScript(id, script, n => this.counter(n), origin, this.o.sessionId)
     } catch (err) {
       this.counter('kovo_run.explore_script_stage_error')
       return kovoRunHostError('kovo-run: host error: ', err)

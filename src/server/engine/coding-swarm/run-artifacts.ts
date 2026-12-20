@@ -23,6 +23,7 @@
  *     or dry run) is staged as `exchanges/p<N>.{js,out,json}` (script, stdout, structured outcome), each written
  *     atomically through `redact()` / `redactJsonValue()`, so no rejection vanishes when `last-run.out` is overwritten.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
@@ -57,6 +58,7 @@ import {
   usageError,
   type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
+  type KovoRunOrigin,
 } from './tool-surface.ts'
 
 /** The run-shared, host-written plane (read-only in every workspace): wire index + archived page bundles. */
@@ -119,6 +121,29 @@ const LAST_RUN_FILE = 'last-run.out'
 /** The explore exchange archive dir; also holds each round's persisted script `r<N>.js`. */
 const EXCHANGES_DIR = 'exchanges'
 const EXPLORE_SCRIPT_EXT = '.js'
+/** Sibling of `r<N>.js`: the model tool call + durable transcript session the round answers (`ExploreRoundCall`). */
+const EXPLORE_CALL_EXT = '.call.json'
+
+/**
+ * `exchanges/r<N>.call.json`: joins explore round `r<N>` (and its `r<N>-e<M>` exchanges) to the transcript tool call
+ * that ran it (`toolCallId`, the durable row's `toolCall.id`) in session `sessionId`; `toolCallId` is `null` for a
+ * round relayed from inside a compound command (no provider call id reaches the host).
+ */
+interface ExploreRoundCall {
+  readonly toolCallId: string | null
+  readonly sessionId: string
+}
+
+function exploreRoundCallOf(origin: KovoRunOrigin, sessionId: string): ExploreRoundCall {
+  switch (origin.kind) {
+    case 'tool_call':
+      return { toolCallId: origin.toolCallId, sessionId }
+    case 'relayed':
+      return { toolCallId: null, sessionId }
+    default:
+      return assertNever(origin, 'kovo-run origin')
+  }
+}
 
 /** A staged `--prove` run's files beside the explore archive: `p<N>.js` script, `p<N>.out` stdout, `p<N>.json` facts. */
 const PROVE_RUN_EXTS = ['.js', '.out', '.json'] as const
@@ -454,18 +479,28 @@ export class WorkerScratch {
   }
 
   /**
-   * Persist one explore round's script as `exchanges/r<N>.js` (atomic write, shared with the worker) before the round
-   * runs, counted `explore_script_persisted`; returns the model-visible path. Throws on a malformed id or a planted
+   * Persist one explore round's script as `exchanges/r<N>.js` plus its `r<N>.call.json` tool-call join
+   * (`ExploreRoundCall`; atomic writes, shared with the worker) before the round runs, counted
+   * `explore_script_persisted`; returns the model-visible script path. Throws on a malformed id or a planted
    * non-directory `exchanges` (the container can write `/kovo-scratch`).
    */
-  stageExploreScript(id: string, script: string, counter: (name: string) => void): string {
+  stageExploreScript(
+    id: string,
+    script: string,
+    counter: (name: string) => void,
+    origin: KovoRunOrigin,
+    sessionId: string,
+  ): string {
     if (exploreRoundOf(id) === null) throw new Error(`malformed explore script id: ${id}`)
     mkdirShared(this.exploreDir)
     if (!lstatSync(this.exploreDir).isDirectory())
       throw new Error(`${EXCHANGES_DIR} is not a directory in the worker scratch`)
     const file = join(this.exploreDir, `${id}${EXPLORE_SCRIPT_EXT}`)
     writeFileAtomic(file, script, SHARED_FILE_MODE)
-    this.shareWithWorker(this.exploreDir, file)
+    const callFile = join(this.exploreDir, `${id}${EXPLORE_CALL_EXT}`)
+    const call = exploreRoundCallOf(origin, sessionId)
+    writeFileAtomic(callFile, `${JSON.stringify(call)}\n`, SHARED_FILE_MODE)
+    this.shareWithWorker(this.exploreDir, file, callFile)
     counter('explore_script_persisted')
     return this.shown(file)
   }

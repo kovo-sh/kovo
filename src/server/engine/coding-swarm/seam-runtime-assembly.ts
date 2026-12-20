@@ -52,6 +52,7 @@ import {
   createV9DurableTranscriptWriter,
   type Option7TurnEntry,
   type Option7TurnRecord,
+  readTurnUsage,
   type TranscriptDurability,
   type V9DurableTranscriptWriter,
 } from '../live-transcript-writer.ts'
@@ -476,6 +477,7 @@ export function createSeamTranscript(
     turnsExecuted += 1
     const thinking =
       stringField(turn.metadata, 'thinking') ?? stringField(turn.metadata, 'reasoning')
+    const usage = readTurnUsage(turn.metadata)
     open.set(turn.sessionId, {
       calls: readTranscriptToolCalls(turn.metadata, `${turn.sessionId}:${turn.turnIndex}`),
       record: {
@@ -485,6 +487,7 @@ export function createSeamTranscript(
         turnsExecuted: 0, // assigned on commit
         ...(turn.content.trim() ? { text: turn.content } : {}),
         ...(thinking ? { thinking } : {}),
+        ...(usage ? { usage } : {}),
         entries: [],
       },
     })

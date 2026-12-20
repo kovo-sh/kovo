@@ -90,10 +90,22 @@ export const NO_RELAY_USAGE =
   'relay, and this worker has no workspace sandbox: run each kovo-run / kovo-board as its own bash call ' +
   "(one plain invocation, optional <<'EOF' heredoc)"
 
+/**
+ * Which model tool call a `kovo-run` invocation answers: a plain builtin call carries its provider `toolCallId`; a
+ * builtin relayed from inside a compound command (`seam-workspace.ts` relay) reaches the host with no call id.
+ */
+export type KovoRunOrigin =
+  | { readonly kind: 'tool_call'; readonly toolCallId: string }
+  | { readonly kind: 'relayed' }
+
 /** Host-side handlers behind the tool surface (bound per worker session). */
 export interface CodingSwarmToolHandlers {
   /** `kovo-run` explore (no `--prove`) or prove mode; the script arrives on `stdin` (heredoc or argument). */
-  kovoRun(argv: string[], stdin: string | undefined): Promise<CodingSwarmToolOutput>
+  kovoRun(
+    argv: string[],
+    stdin: string | undefined,
+    origin: KovoRunOrigin,
+  ): Promise<CodingSwarmToolOutput>
   kovoBoard(argv: string[], stdin: string | undefined): CodingSwarmToolOutput
   /** Every command that is not one plain builtin call (`argv` is the parsed `command`). */
   shell(
@@ -225,7 +237,7 @@ export async function dispatchCodingSwarmToolCall(
 ): Promise<CodingSwarmToolOutput> {
   switch (call.function.name) {
     case 'bash':
-      return dispatchBash(call.function.arguments, h)
+      return dispatchBash(call.function.arguments, h, { kind: 'tool_call', toolCallId: call.id })
     default:
       return usageError(`unknown tool '${call.function.name}'; the only tool is bash`)
   }
@@ -234,6 +246,7 @@ export async function dispatchCodingSwarmToolCall(
 async function dispatchBash(
   rawArgs: string,
   h: CodingSwarmToolHandlers,
+  origin: KovoRunOrigin,
 ): Promise<CodingSwarmToolOutput> {
   const a = readBashArgs(rawArgs)
   if (a === 'malformed_args') {
@@ -249,7 +262,7 @@ async function dispatchBash(
     case 'error':
       return usageError(parsed.message)
     case 'builtin':
-      return dispatchCodingSwarmBuiltin(parsed.builtin, [...parsed.argv], parsed.stdin, h)
+      return dispatchCodingSwarmBuiltin(parsed.builtin, [...parsed.argv], parsed.stdin, h, origin)
     case 'relay':
     case 'shell': {
       // Heredoc bodies are literal shell text (never argv): an apostrophe inside one is not an unbalanced quote.
@@ -366,11 +379,12 @@ export function dispatchCodingSwarmBuiltin(
   argv: string[],
   stdin: string | undefined,
   h: CodingSwarmToolHandlers,
+  origin: KovoRunOrigin,
 ): Promise<CodingSwarmToolOutput> | CodingSwarmToolOutput {
   switch (head) {
     case 'kovo-run': {
       h.counter(isProveArgv(argv) ? 'tool.kovo_run_prove' : 'tool.kovo_run')
-      return h.kovoRun(argv, stdin)
+      return h.kovoRun(argv, stdin, origin)
     }
     case 'kovo-board':
       return h.kovoBoard(argv, stdin)
