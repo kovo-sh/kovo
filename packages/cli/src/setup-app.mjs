@@ -86,3 +86,27 @@ async function matches(ctx, choice, app, gitTopLevel) {
       throw new CliError('Unexpected app option.')
   }
 }
+
+/**
+ * The terminal app menu, numbered from 1 over the choices available here; one retry, then no choice.
+ * @param {{ ask: (question: string) => Promise<string> }} deps
+ * @param {{ pick: { name: string } } | undefined} current the current git repository, when there is one
+ * @returns {Promise<{kind:'current'} | {kind:'folder', path:string} | {kind:'github', url:string} | {kind:'running_url', url:string} | undefined>}
+ */
+export async function askApp(deps, current) {
+  const options = [
+    ...(current ? [{ label: 'This repo', pick: async () => ({ kind: 'current' }) }] : []),
+    { label: 'Folder', pick: async () => ({ kind: 'folder', path: await deps.ask('App folder: ') }) },
+    { label: 'GitHub repository', pick: async () => ({ kind: 'github', url: await deps.ask('GitHub repository URL: ') }) },
+    { label: 'Running URL', pick: async () => ({ kind: 'running_url', url: await deps.ask('Running app URL: ') }) },
+  ]
+  const menu = options.map((option, index) => `${index + 1}. ${option.label}`).join('\n')
+  const question = `Which app should Kovo test?${current ? ` Current repo: ${current.pick.name}.` : ''}\n${menu}\n> `
+  for (const prompt of [question, `Type a number from 1 to ${options.length}.\n${menu}\n> `]) {
+    const answer = String(await deps.ask(prompt)).trim()
+    const number = answer === '' ? Number.NaN : Number(answer)
+    const option = Number.isInteger(number) && number >= 1 ? options[number - 1] : undefined
+    if (option) return option.pick()
+  }
+  return undefined
+}
