@@ -28,7 +28,12 @@ test('--fail-on-pending reports a pending marker buried under >500 commits, and 
   }
   delete env.NODE_TEST_CONTEXT
   const git = (args: string[], input?: string) => {
-    const r = spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8', env, input })
+    const r = spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+      env,
+      input,
+    })
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
     return r.stdout.trim()
   }
@@ -41,7 +46,13 @@ test('--fail-on-pending reports a pending marker buried under >500 commits, and 
   put('README.md', 'fixture\n')
   git(['add', '-A'])
   git(['commit', '-q', '-m', 'init'])
-  git(['commit', '-q', '--allow-empty', '-m', 'feat(kernel): optimistic\n\nPost-review: pending buried-rev'])
+  git([
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'feat(kernel): optimistic\n\nPost-review: pending buried-rev',
+  ])
   const pendingSha = git(['rev-parse', 'HEAD'])
 
   // One `git fast-import` process lands the burying commits (fast; no per-commit spawn).
@@ -62,25 +73,43 @@ test('--fail-on-pending reports a pending marker buried under >500 commits, and 
   assert.equal(Number(git(['rev-list', '--count', `${pendingSha}..HEAD`])), BURIED_COMMITS)
 
   const failOnPending = (json: boolean) =>
-    spawnSync(process.execPath, [CHECK, '--fail-on-pending', '--root', repo, ...(json ? ['--json'] : [])], {
-      encoding: 'utf8',
-      env,
-    })
+    spawnSync(
+      process.execPath,
+      [CHECK, '--fail-on-pending', '--root', repo, ...(json ? ['--json'] : [])],
+      {
+        encoding: 'utf8',
+        env,
+      },
+    )
 
   const open = failOnPending(true)
   assert.equal(open.status, 1, open.stderr)
-  const scan = JSON.parse(open.stdout) as { ok: boolean; open: Array<{ reviewId: string; commit: string }> }
+  const scan = JSON.parse(open.stdout) as {
+    ok: boolean
+    open: Array<{ reviewId: string; commit: string }>
+  }
   assert.equal(scan.ok, false)
-  assert.deepEqual(scan.open.map(e => [e.reviewId, e.commit]), [['buried-rev', pendingSha]])
+  assert.deepEqual(
+    scan.open.map(e => [e.reviewId, e.commit]),
+    [['buried-rev', pendingSha]],
+  )
   const text = failOnPending(false)
   assert.equal(text.status, 1)
   assert.match(text.stderr, /OPEN buried-rev/)
 
   // A valid closer at tip: a rejecting FP corpus case + both trailers.
   const caseId = 'buried-rev-case'
-  put(`tests/parity/corpus/${caseId}.json`, `${JSON.stringify({ id: caseId, side: 'fp', expected: { confirmed: false } })}\n`)
+  put(
+    `tests/parity/corpus/${caseId}.json`,
+    `${JSON.stringify({ id: caseId, side: 'fp', expected: { confirmed: false } })}\n`,
+  )
   git(['add', '-A'])
-  git(['commit', '-q', '-m', `test(parity): close\n\nCloses-post-review: buried-rev\nReviewed-by: claude-opus-5-5 ${caseId}`])
+  git([
+    'commit',
+    '-q',
+    '-m',
+    `test(parity): close\n\nCloses-post-review: buried-rev\nReviewed-by: claude-opus-5-5 ${caseId}`,
+  ])
 
   const closed = failOnPending(false)
   assert.equal(closed.status, 0, closed.stderr)

@@ -43,10 +43,7 @@ function usageError(message: string): ReviewCliArgs {
   return { kind: 'exit', code: 2 }
 }
 
-export function parseKernelReviewCli(
-  argv: readonly string[],
-  repoRoot: string,
-): ReviewCliArgs {
+export function parseKernelReviewCli(argv: readonly string[], repoRoot: string): ReviewCliArgs {
   let rootDir = repoRoot
   let baseRef = 'HEAD~1'
   let explicitBase: string | null = null
