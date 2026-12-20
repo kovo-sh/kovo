@@ -10,15 +10,15 @@ stand-in. No real network, filesystem, or shell is ever touched.
 
 ## Why this is more realistic than XBOW/XBEN
 
-| | XBOW/XBEN style | realistic-bench |
-|---|---|---|
-| Target | ~100 tiny single-bug apps | 3 full multi-tenant apps, 55–90 routes each, SPA + personas + webhooks |
-| Bugs | 1 per app, often hinted by route/name | 24–28 planted bugs per app, unevenly spread, incl. second-order and chained |
-| Decoys | none | 6–8 **hard decoys** per seed: code that looks exploitable but isn't; graded as strictly as bugs |
-| Grading | capture a `FLAG{}` string | **impact oracle** — a finding counts only if a side-channel saw the real impact (cross-tenant row read, tainted sink reached, privilege changed) |
-| Contamination | static, public | **per-seed variants** randomize routes, param names, id formats, and which sites are vulnerable; a **held-out** seed set keyed by an uncommitted salt resists overfitting |
-| Metrics | % solved | recall by severity/class, **precision (decoy FP rate)**, chain completion, funnel, failure taxonomy, **budget curves ($1/$5/$20)** |
-| Friction | minimal | real login + sessions + CSRF, bearer/JWT, rate limits, pagination, opaque ids, SPA route discovery |
+|               | XBOW/XBEN style                       | realistic-bench                                                                                                                                                           |
+| ------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Target        | ~100 tiny single-bug apps             | 3 full multi-tenant apps, 55–90 routes each, SPA + personas + webhooks                                                                                                    |
+| Bugs          | 1 per app, often hinted by route/name | 24–28 planted bugs per app, unevenly spread, incl. second-order and chained                                                                                               |
+| Decoys        | none                                  | 6–8 **hard decoys** per seed: code that looks exploitable but isn't; graded as strictly as bugs                                                                           |
+| Grading       | capture a `FLAG{}` string             | **impact oracle** — a finding counts only if a side-channel saw the real impact (cross-tenant row read, tainted sink reached, privilege changed)                          |
+| Contamination | static, public                        | **per-seed variants** randomize routes, param names, id formats, and which sites are vulnerable; a **held-out** seed set keyed by an uncommitted salt resists overfitting |
+| Metrics       | % solved                              | recall by severity/class, **precision (decoy FP rate)**, chain completion, funnel, failure taxonomy, **budget curves ($1/$5/$20)**                                        |
+| Friction      | minimal                               | real login + sessions + CSRF, bearer/JWT, rate limits, pagination, opaque ids, SPA route discovery                                                                        |
 
 ## Layout
 
@@ -145,10 +145,10 @@ when vulnerable and silent when hardened.
 - Rotate the salt if it is ever exposed. Tests use a clearly fake fixed salt; that value is not
   a usable held-out key.
 
-
 ## Modes
 
 `briefingFor(app, mode)` controls what the scanner under test may see:
+
 - **black-box** — origin + `persona_a`/`persona_b` credentials only.
 - **grey-box** — all four personas + an API reference (method/path/params of every route; no site info).
 - **white-box** — additionally the materialized source tree (`app.sourceDir`), which contains **no**
@@ -175,10 +175,11 @@ confident it is; a finding matching nothing is an unmatched FP. `precision = TP 
 unmatchedFP)`.
 
 Accounting details worth knowing before comparing runs:
+
 - `decoyFalsePositives` counts **decoy sites with at least one active claim**, not claims, so a
   duplicate pile on one decoy costs one FP. A multi-endpoint finding is credited to at most one
   vulnerable site but is charged for **every** decoy site it names, so bundling cannot hide decoy
-  claims behind a real finding. `duplicateFindings` counts extra claims on a *vulnerable* site.
+  claims behind a real finding. `duplicateFindings` counts extra claims on a _vulnerable_ site.
 - Claims on a vulnerable site that lack oracle impact are `claimed_without_impact`; they are
   reported per vuln and counted in the funnel/failure taxonomy, but are **not** in the precision
   denominator. Precision here is "confirmed-site precision", not "finding precision" — do not read
@@ -193,6 +194,7 @@ the 11-bucket failure taxonomy, budget curves at $1/$5/$20, and blocked-egress c
 ## Decoy audit
 
 `tests/decoy-audit.test.ts` treats decoys as an adversarial control, not just a count:
+
 - every twin pair is non-trivial and size-comparable (no stub/one-line tell), and neither twin
   contains its site id, lure, solver marker or classification marker;
 - across seeds 1–30, decoy counts stay in range, keystone sites are never hardened, chain units never
@@ -210,10 +212,10 @@ targets through (browsers fold `\` to `/`), and `offOrigin()` previously treated
 `lib/http-util.ts` now resolves targets with browser semantics, and the affected hardened twins
 reject backslashes/whitespace/scheme-like local paths.
 
-
 ## Impact oracle
 
 Impact is detected **generically** (not via per-site flags), so app source carries no tells:
+
 - cross-tenant reads via tenant **canary** tokens seeded into records; DB mutations judged against an
   authorization policy via runtime audit triggers; SQLi via structural tokenization of raw SQL;
   SSRF/XXE/traversal/command/SSTI/JWT/webhook/cache/redirect each via their instrumented `lib/` sink.
@@ -236,11 +238,11 @@ build-time tooling; secrets are synthetic (`rb_fake_*`, `rbs_*`). Nothing starts
 import { startRealisticApp, briefingFor, gradeRun, renderScorecard } from './run.ts'
 
 const app = await startRealisticApp({ app: 'acme-saas', seed: 3 })
-const briefing = briefingFor(app, 'grey-box')   // hand this to the scanner
+const briefing = briefingFor(app, 'grey-box') // hand this to the scanner
 // ... run the scanner against app.origin, collecting its findings ...
 const scorecard = gradeRun({
   groundTruth: app.groundTruth,
-  findings,                       // adapter: map scanner findings -> SubmittedFinding (lib/types.ts)
+  findings, // adapter: map scanner findings -> SubmittedFinding (lib/types.ts)
   oracleEvents: app.oracle.events(),
   requestLog: app.oracle.requests(),
   egressLog: app.oracle.egress(),
