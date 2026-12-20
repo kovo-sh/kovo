@@ -62,7 +62,13 @@ async function startNotesApp(): Promise<string> {
   await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
-  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  disposers.push(
+    () =>
+      new Promise<void>(resolve => {
+        srv.closeAllConnections()
+        srv.close(() => resolve())
+      }),
+  )
   return `http://127.0.0.1:${addr.port}`
 }
 
