@@ -127,6 +127,7 @@ const IDENTITY: ProberIdentityAttestation = {
 const NON_GRANT: GrantShape = {
   isEffectiveGrant: 'non_grant',
   bareObjectActionGet: 'not_bare_action_get',
+  inertGrantObjectRead: 'not_inert_grant_object_read',
 }
 const EFFECTIVE: GrantShape = { ...NON_GRANT, isEffectiveGrant: 'effective_grant' }
 const BARE_GET: GrantShape = { ...NON_GRANT, bareObjectActionGet: 'bare_action_get' }
@@ -843,9 +844,17 @@ describe('evaluateRunGrantIsolation: PGI W1.6 ruling 2', () => {
     const both = ['control:clean_refusal', 'late:sent_after_probe']
     // The unstamped proof round orders by its transcript `seq` on either axis.
     assert.deepEqual(discharges(isolate(run)), both)
-    // A prior-run `seq` after the probe never discharges an owner write as `sent_after_probe` off the single timeline.
+    // A prior-run `seq` after the probe never discharges an owner write as `sent_after_probe` off the single timeline:
+    // W1.8 (d) reads the unstamped prior-run write through the residual filter only (an effective grant still vetoes).
     const prior = { priorRunExchangeIds: new Set(['late']) }
-    assert.equal(codeOf(isolate(run, prior)), 'authority_undischarged_exchange')
+    assert.deepEqual(discharges(isolate(run, prior)), [
+      'control:clean_refusal',
+      'late:residual_heuristic_debt',
+    ])
+    assert.equal(
+      codeOf(isolate(run, { ...prior, grantShapeOf: () => EFFECTIVE })),
+      'authority_undischarged_exchange',
+    )
     assert.deepEqual(discharges(isolate(run, { ...prior, unstampedAxis: 'single_timeline' })), both)
     // A host-stamped prior-run exchange keeps the run epoch; against an unstamped round it compares mixed (unordered).
     const stamped = run.map(r =>

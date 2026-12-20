@@ -49,6 +49,12 @@
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
     "src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts::handleFlowRunGrantVeto",
     "src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts::runGrantVeto",
+    "src/server/kernel/causal/authority-edge-links.ts::candidatesOf",
+    "src/server/kernel/causal/authority-edge-links.ts::foldIdentity",
+    "src/server/kernel/causal/authority-edge-links.ts::outsiderLink",
+    "src/server/kernel/causal/authority-edge-links.ts::relayPlane",
+    "src/server/kernel/causal/authority-edge-links.ts::unattestedLink",
+    "src/server/kernel/causal/authority-edge-links.ts::unionPlane",
     "src/server/kernel/causal/authority-edge.ts::evaluateAuthorityEdge",
     "src/server/kernel/causal/handle-flow-cone.ts::SUBJECT_PLANES",
     "src/server/kernel/causal/handle-flow-cone.ts::isHandleShaped",
@@ -226,6 +232,42 @@
     {
       "key": "src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts::runGrantVeto",
       "owner": "pgi-w15-run-grant-hotfix",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/authority-edge-links.ts::candidatesOf",
+      "owner": "pgi-w18-authority-edge-links",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/authority-edge-links.ts::foldIdentity",
+      "owner": "pgi-w18-authority-edge-links",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/authority-edge-links.ts::outsiderLink",
+      "owner": "pgi-w18-authority-edge-links",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/authority-edge-links.ts::relayPlane",
+      "owner": "pgi-w18-authority-edge-links",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/authority-edge-links.ts::unattestedLink",
+      "owner": "pgi-w18-authority-edge-links",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/authority-edge-links.ts::unionPlane",
+      "owner": "pgi-w18-authority-edge-links",
       "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
       "expires": "2027-01-31"
     },
