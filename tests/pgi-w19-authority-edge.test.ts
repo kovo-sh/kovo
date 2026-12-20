@@ -582,7 +582,13 @@ describe('W1.9 (2) `outsiderLink` ties on host provenance only, never a value sh
         doneOrder: 4,
         seq: 4,
       },
-      { ...pinRow(pin, 'b_org', prober, 'b_org'), pathAndQuery: '/api/orgs/bravo-team/profile', sentOrder: 5, doneOrder: 6, seq: 6 },
+      {
+        ...pinRow(pin, 'b_org', prober, 'b_org'),
+        pathAndQuery: '/api/orgs/bravo-team/profile',
+        sentOrder: 5,
+        doneOrder: 6,
+        seq: 6,
+      },
       ...tail,
     ]
     const v = isolate(issued('bravo-team'), over)
