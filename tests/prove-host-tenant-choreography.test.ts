@@ -387,7 +387,10 @@ describe('prove-tenant-choreography selectors', () => {
       roleTag: 'probe',
       usedHandles: ['sent'],
     })
-    assert.equal(bindMutationCanary(canaries, probe, 'tenant-a'), sent)
+    assert.equal(
+      bindMutationCanary(canaries, probe, { kind: 'seed_owner', tenant: 'tenant-a' }),
+      sent,
+    )
     assert.equal(sent.ownerTenant, 'tenant-b')
     assert.equal(sent.mintedInExchangeId, 'probe')
     assert.equal(unsent.mintedInExchangeId, undefined)

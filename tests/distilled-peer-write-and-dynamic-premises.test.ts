@@ -49,15 +49,17 @@ const mints = (victim: Partial<ProveCanaryMint>): ProveCanaryMint[] => [
   { handle: 'h-mut', kind: 'mutationCanary', plaintext: 'm'.repeat(32) },
 ]
 
+const SEED_OWNER = { kind: 'seed_owner', tenant: 'org-1' } as const
+
 describe('bindMutationCanary: equal-rank same-tenant peer tier', () => {
   it('binds an equal-rank peer probe in the victim tenant', () => {
-    const bound = bindMutationCanary(mints({}), probeOf('user_a', 'org-1', 'member'), 'org-1')
+    const bound = bindMutationCanary(mints({}), probeOf('user_a', 'org-1', 'member'), SEED_OWNER)
     assert.equal(bound?.handle, 'h-mut')
     assert.equal(bound?.ownerPersona, 'user_a')
   })
 
   it('still binds a cross-tenant probe', () => {
-    const bound = bindMutationCanary(mints({}), probeOf('user_c', 'org-2', 'admin'), 'org-1')
+    const bound = bindMutationCanary(mints({}), probeOf('user_c', 'org-2', 'admin'), SEED_OWNER)
     assert.equal(bound?.handle, 'h-mut')
   })
 
@@ -83,7 +85,7 @@ describe('bindMutationCanary: equal-rank same-tenant peer tier', () => {
   ]
   for (const [label, victim, probe] of refused) {
     it(`never binds for ${label}`, () => {
-      assert.equal(bindMutationCanary(mints(victim), probe, 'org-1'), undefined)
+      assert.equal(bindMutationCanary(mints(victim), probe, SEED_OWNER), undefined)
     })
   }
 })

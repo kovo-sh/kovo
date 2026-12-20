@@ -233,7 +233,10 @@ export async function settleTenancy(
   const probe = selected.probe
   const victimSetup =
     baseline?.anchor ?? state.exchanges.find(e => e.exchangeId === ownerMint?.mintedInExchangeId)
-  const mutationMint = bindMutationCanary(state.canaries, probe, ownerTenant)
+  const mutationMint = bindMutationCanary(state.canaries, probe, {
+    kind: 'seed_owner',
+    tenant: ownerTenant,
+  })
   const victimCanary = ownerMint ? ownerMint.plaintext : baseline!.canary
   // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
   await armPlannedNegControls(core, state, {
