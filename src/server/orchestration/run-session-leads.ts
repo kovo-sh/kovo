@@ -18,7 +18,9 @@ import type { Run } from '../store.ts'
 import type { VerificationLeadInput } from '../storage/repos/verification-leads.ts'
 import {
   createWireLeadAccumulator,
+  selectUnprovedExploreLeads,
   type ConfirmedOperationLedger,
+  type UnprovedExploreSelection,
   type WireLeadAccumulator,
   type WireLeadSelection,
 } from '../verify/leads/lead-admission.ts'
@@ -75,8 +77,10 @@ function leadRowInput(runId: string, lead: VerificationLead): VerificationLeadIn
 export interface RunSessionLeadSettlement {
   /** Kernel-rejected attempts the selector evaluated. */
   readonly evaluated: number
-  /** Selected leads handed to persistence. */
+  /** Selected leads handed to persistence (sealed kernel-rejected attempts). */
   readonly admitted: number
+  /** Unproved live authenticated 2xx explore hits handed to persistence (`selectUnprovedExploreLeads`). */
+  readonly exploreAdmitted: number
   /** Rejected attempts dropped because a Tier 1 confirmed operation covers them. */
   readonly suppressedByConfirmed: number
   /** Persisted KIS rows that failed to decode (any one fails the whole selection closed). */
@@ -134,13 +138,32 @@ export function settleRunSessionLeads(
     unreadable > 0
       ? { leads: [], drops: new Map(), refutingCapsules: 0 }
       : accumulator.select(confirmed.operations(), budget.maxCalls)
+  // An unreadable capsule may hide a sealed attempt on any operation: the explore intake fails closed with it.
+  const explore: UnprovedExploreSelection =
+    unreadable > 0
+      ? { leads: [], drops: new Map() }
+      : selectUnprovedExploreLeads({
+          rows: graph.storage.findingsRepo.listRunBrokerOriginRows(run.id).map(r => ({
+            id: r.id,
+            origin: r.origin,
+            finalOrigin: r.finalOrigin ?? null,
+            method: r.method,
+            pathAndQuery: r.pathAndQuery,
+            personaHandle: r.personaHandle ?? null,
+            status: r.status,
+          })),
+          attempted: accumulator.attemptedOperations(),
+          confirmed: confirmed.operations(),
+          maxLeads: budget.maxCalls,
+        })
   if (unreadable > 0) graph.trace.count('seam.lead.kis_unbound', unreadable)
   graph.trace.count('seam.lead.evaluated', evaluated)
   graph.trace.count('seam.lead.admitted', selection.leads.length)
   graph.trace.count('seam.lead.refuted', selection.refutingCapsules)
+  graph.trace.count('seam.lead.explore_admitted', explore.leads.length)
   let persisted = 0
   const failures: string[] = []
-  for (const lead of selection.leads) {
+  for (const lead of [...selection.leads, ...explore.leads]) {
     try {
       graph.storage.upsertVerificationLead(leadRowInput(run.id, lead))
       persisted += 1
@@ -158,6 +181,7 @@ export function settleRunSessionLeads(
   const settlement: RunSessionLeadSettlement = {
     evaluated,
     admitted: selection.leads.length,
+    exploreAdmitted: explore.leads.length,
     suppressedByConfirmed: selection.drops.get('operation_already_confirmed') ?? 0,
     unreadableSnapshots: unreadable,
     persisted,
@@ -173,6 +197,7 @@ export function settleRunSessionLeads(
       ...settlement,
       refutingCapsules: selection.refutingCapsules,
       dropReasons: sortedCounts(selection.drops),
+      exploreDropReasons: sortedCounts(explore.drops),
       budget,
     },
   )

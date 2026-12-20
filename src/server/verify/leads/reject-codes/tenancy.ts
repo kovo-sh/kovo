@@ -42,8 +42,9 @@ const OBJECT_BINDING_KERNEL = {
   victim_object_binding_missing: 'unseedable_custody',
   victim_anchor_unverified: 'unseedable_custody',
   // A share/grant / owner-issued handle reached the caller in the proof window: the proof SETUP was contaminated
-  // (re-anchor on a never-shared resource), never a refutation of the target, so it must not poison the lead escrow.
-  intervening_share_or_grant: 'flash_suppliable',
+  // (re-anchor on a never-shared resource), never a refutation of the target, so it must not poison the lead escrow;
+  // a structural block a live authenticated 2xx probe may carry into Tier 2 intake.
+  intervening_share_or_grant: 'structural_block',
   missing_same_operation_denied_control: 'flash_suppliable',
   // A denied control without header parity / a live session is a re-sendable missing control, never a refutation.
   negative_control_missing_or_csrf: 'flash_suppliable',
@@ -82,8 +83,9 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     seq_order: 'flash_suppliable',
     seed_lacks_canary: 'flash_suppliable',
     missing_same_operation_anon_control: 'flash_suppliable',
-    // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control.
-    collection_audience_unscoped: 'flash_suppliable',
+    // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control. A structural
+    // block (never a refutation) a live authenticated 2xx listing may carry into Tier 2 intake.
+    collection_audience_unscoped: 'structural_block',
     // C56-M7B derived_copy: an unbound derivation / O_a readback or a missing principal_a direct O_b control is a
     // script-suppliable hop; an O_a the owner side already names is no caller-derived copy (premise never tested).
     derivation_source_unbound: 'flash_suppliable',

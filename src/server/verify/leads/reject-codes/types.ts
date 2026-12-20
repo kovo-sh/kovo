@@ -34,7 +34,7 @@ export type RejectCodeTable = 'kernel' | 'host' | 'refuted'
  */
 export const RETRY_DISPOSITION_CLASSES = Object.freeze({
   transient_glue: ['glue'],
-  reanchorable_setup: ['flash_suppliable'],
+  reanchorable_setup: ['flash_suppliable', 'structural_block'],
   window_scheduling: ['flash_suppliable'],
   owner_seed_absence: ['refuted'],
   state_readback: ['flash_suppliable'],

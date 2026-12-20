@@ -280,7 +280,7 @@ const OBJECT_BINDING_DISPOSITION = {
   baseline_object_in_attacker_collection: 'refuted',
   victim_object_binding_missing: 'unseedable_custody',
   victim_anchor_unverified: 'unseedable_custody',
-  intervening_share_or_grant: 'flash_suppliable',
+  intervening_share_or_grant: 'structural_block',
   missing_same_operation_denied_control: 'flash_suppliable',
   negative_control_missing_or_csrf: 'flash_suppliable',
   unattested_seed_lacks_non_entitlement: 'inconclusive',

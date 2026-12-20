@@ -19,6 +19,9 @@
  *   - `unseedable_custody`    owner custody could not be seeded host-side (custody witness may admit)
  *   - `safety_blocked_destructive` host safety gate held the probe (live sibling witness may admit)
  *   - `taxonomy_unclassified` no oracle covers the attempt's class (witness may admit)
+ *   - `structural_block`      a host structural custody / setup block (unarmed write, intervening share or grant,
+ *                             protocol-state custody gap, unscoped collection audience), never a refutation: a live
+ *                             authenticated 2xx / PRG probe it blocked reaches Tier 2 intake (anon-public still drops)
  */
 import type { LeadRejectClass } from '../../../lead.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
@@ -219,7 +222,10 @@ export function isKernelRefutation(code: string): boolean {
   return isClassifiedRejectCode(code) && classifyKernelRejectCode(code) === 'refuted'
 }
 
-/** Classes that can never become a lead regardless of witnesses. */
+/**
+ * Classes that can never become a lead regardless of witnesses. `refuted` and `integrity` are the 0% FP bedrock; an
+ * anonymous-public operation drops separately in the wire selector (`operation_anon_2xx`), whatever its class.
+ */
 export function isHardDropRejectClass(cls: LeadRejectClass): boolean {
   return (
     cls === 'refuted' ||

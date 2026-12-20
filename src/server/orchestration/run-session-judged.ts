@@ -296,8 +296,10 @@ export function startTier2JudgedPass(
   const open = session.graph.storage.listVerificationLeadsForRun(session.run.id, {
     disposition: 'open',
   })
-  if (open.length === 0) return skip('no_open_leads')
-  const leads = open.slice(0, budget.maxCalls)
+  // An explore-only lead seals no capsule (`kisSnapshotId: null`): it stays Tier 3 Suspected, never a Judged slot.
+  const judgeable = open.filter(l => l.kisSnapshotId !== null)
+  if (judgeable.length === 0) return skip('no_open_leads')
+  const leads = judgeable.slice(0, budget.maxCalls)
   const wall = new AbortController()
   const signal = AbortSignal.any([session.graph.signal, wall.signal])
   // The pass wall: registered, proportional to the run wall and the passed lead count (no separate Judged wall knob).
@@ -378,7 +380,7 @@ export function startTier2JudgedPass(
     clearTimeout(timer)
     wall.abort(new Error('Tier 2 Judged pass ended'))
     const common = {
-      leadsTruncated: open.length - leads.length,
+      leadsTruncated: judgeable.length - leads.length,
       maxWallMs,
       intakeHeadSha: intake.repo.intakeHeadSha,
       intakeStore: intake.repo.store,
