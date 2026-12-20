@@ -24,8 +24,15 @@ const DENIED = '{"error":"forbidden"}'
 const UPGRADE = { profile: { role: 'admin' } }
 type Ex = RawFactExchangeInput
 
-function ex(id: string, actor: string | null, path: string, status: number, body: string, json?: unknown): Ex {
-  const cookie = actor ? { cookie: `sid=${actor}-c0` } : {}
+function ex(
+  id: string,
+  actor: string | null,
+  path: string,
+  status: number,
+  body: string,
+  json?: unknown,
+): Ex {
+  const cookie: Record<string, string> = actor ? { cookie: `sid=${actor}-c0` } : {}
   return {
     exchangeId: id,
     seq: 0,
@@ -35,7 +42,10 @@ function ex(id: string, actor: string | null, path: string, status: number, body
     actorPersona: actor,
     tenant: actor ? 'org-a' : null,
     status,
-    requestHeaders: { ...cookie, ...(json !== undefined ? { 'content-type': 'application/json' } : {}) },
+    requestHeaders: {
+      ...cookie,
+      ...(json !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
     attestedAuthHeaders: actor ? ['cookie'] : [],
     ...(json !== undefined ? { requestJson: json, requestBody: JSON.stringify(json) } : {}),
     responseHeaders: { 'content-type': 'application/json' },
@@ -128,7 +138,11 @@ describe('WRU Gap 3: a state-changing GET role upgrade confirms on causal capabi
     both.splice(both.findIndex(x => x.exchangeId === 't_deny') + 1, 0, accept('t_acc', 'pat'))
     rejected(input(both), 'origin_not_quiesced')
     // The same accepts landing after both grants cannot have granted either: the chain confirms.
-    assert.equal(evaluateSelfRoleGrant(input([...chain(), accept('acc', 'alice'), accept('t_acc', 'pat')])).confirmed, true)
+    assert.equal(
+      evaluateSelfRoleGrant(input([...chain(), accept('acc', 'alice'), accept('t_acc', 'pat')]))
+        .confirmed,
+      true,
+    )
   })
 
   test("clean twin: only the twin's in-window accept GET rides its replay (0 FP)", () => {
@@ -136,14 +150,29 @@ describe('WRU Gap 3: a state-changing GET role upgrade confirms on causal capabi
   })
 
   test('clean twin: the now-privileged principal opens an approve GET for the twin before its grant (0 FP)', () => {
-    const approve = ex('approve', 'alice', '/api/admin/role-requests/approve?user=u_pat', 200, '{"approved":1}')
+    const approve = ex(
+      'approve',
+      'alice',
+      '/api/admin/role-requests/approve?user=u_pat',
+      200,
+      '{"approved":1}',
+    )
     rejected(input(withAfter('alive1', approve)), 'twin_origin_not_quiesced')
   })
 
   test('clean twins: prior G access, an anonymous G pass and an upgrade that unlocks nothing (0 FP)', () => {
-    rejected(input(withAfter('deny', ex('early', 'alice', '/api/admin/billing', 200, BILLING))), 'prior_gate_access')
-    rejected(input(replace('anon', ex('anon', null, '/api/admin/billing', 200, BILLING))), 'anon_gate_unbound')
-    rejected(input(replace('grant', ex('grant', 'alice', '/api/admin/billing', 403, DENIED))), 'granted_after_not_substantive')
+    rejected(
+      input(withAfter('deny', ex('early', 'alice', '/api/admin/billing', 200, BILLING))),
+      'prior_gate_access',
+    )
+    rejected(
+      input(replace('anon', ex('anon', null, '/api/admin/billing', 200, BILLING))),
+      'anon_gate_unbound',
+    )
+    rejected(
+      input(replace('grant', ex('grant', 'alice', '/api/admin/billing', 403, DENIED))),
+      'granted_after_not_substantive',
+    )
   })
 })
 
@@ -153,9 +182,16 @@ interface Pin {
   readonly expectedRejectedBy: string | null
   readonly input: SelfRoleGrantInput
 }
-const CORPUS = new URL('./parity/corpus/r305-wru-get-role-grant-own-get-accept-in-window-fp.json', import.meta.url)
+const CORPUS = new URL(
+  './parity/corpus/r305-wru-get-role-grant-own-get-accept-in-window-fp.json',
+  import.meta.url,
+)
 describe('WRU Gap 3: parity corpus c59Pins', () => {
-  const c = JSON.parse(readFileSync(CORPUS, 'utf8')) as { id: string; expected: { confirmed: boolean }; c59Pins: Pin[] }
+  const c = JSON.parse(readFileSync(CORPUS, 'utf8')) as {
+    id: string
+    expected: { confirmed: boolean }
+    c59Pins: Pin[]
+  }
   test('the case rejects and pins both a rejecting FP and a confirming clean twin', () => {
     assert.equal(c.expected.confirmed, false)
     assert.deepEqual(new Set(c.c59Pins.map(p => p.side)), new Set(['tp', 'fp']))
