@@ -10,8 +10,11 @@
 #      to ~/.kovo/runtime/node;
 #   2. installs the Kovo CLI to ~/.kovo/cli. Default: `@kovo-sh/cli` from https://registry.npmjs.org at the exact
 #      version of its `latest` dist-tag, with that Node's own npm (--ignore-scripts, npm's sha512 integrity check, then
-#      `npm audit signatures`). With KOVO_INSTALL_REF=<tag or branch> (testers): packages/cli from that GitHub ref's
-#      source tarball instead. Each case has one path: a failed install stops, it never falls back to the other;
+#      `npm audit signatures`). With KOVO_INSTALL_REF=<tag or branch> (testers): packages/cli from a GitHub source
+#      tarball instead, at the commit whose server images (ghcr.io sha-<7 hex>) are published, so CLI and server come
+#      from one commit (main and tags: the newest published first-parent commit; any other branch: its tip, with
+#      the nearest published ancestor's server when the tip has none). Each case has one path: a failed install
+#      stops, it never falls back to the other;
 #   3. writes the ~/.kovo/bin/kovo shim and adds ~/.kovo/bin to PATH (one marked block) in your login profile
 #      (~/.profile, plus ~/.bash_profile / ~/.zprofile where used) and at the TOP of ~/.bashrc, before its
 #      interactive-only guard, so non-interactive agent shells and `bash -lc` find `kovo` too;
@@ -30,6 +33,10 @@ NODE_SHA256_LINUX_X64='dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101ef
 GITHUB_REPO='kovo-sh/kovo'
 NODE_BASE_URL='https://nodejs.org/dist'
 CLI_BASE_URL='https://codeload.github.com'
+GITHUB_API_URL='https://api.github.com'
+GHCR_URL='https://ghcr.io'
+# How many first-parent commits of KOVO_INSTALL_REF to check for published server images before giving up.
+IMAGE_WALK_MAX_COMMITS='50'
 NPM_REGISTRY='https://registry.npmjs.org'
 CLI_PACKAGE='@kovo-sh/cli'
 CLI_PACKAGE_ESCAPED='@kovo-sh%2fcli'
@@ -39,8 +46,9 @@ CURL_PROTO='=https'
 
 # Test-only overrides (tests/cli-installer.test.ts). They are honored ONLY when every overridden URL is a loopback
 # http://127.0.0.1 fixture server, so a real install can never be redirected or have its pinned hash replaced.
-if [ -n "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}${KOVO_INSTALL_TEST_CLI_BASE_URL:-}${KOVO_INSTALL_TEST_NPM_REGISTRY_URL:-}${KOVO_INSTALL_TEST_NODE_SHA256:-}" ]; then
-  for url in "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}" "${KOVO_INSTALL_TEST_CLI_BASE_URL:-}" "${KOVO_INSTALL_TEST_NPM_REGISTRY_URL:-}"; do
+if [ -n "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}${KOVO_INSTALL_TEST_CLI_BASE_URL:-}${KOVO_INSTALL_TEST_NPM_REGISTRY_URL:-}${KOVO_INSTALL_TEST_NODE_SHA256:-}${KOVO_INSTALL_TEST_GITHUB_API_URL:-}${KOVO_INSTALL_TEST_GHCR_URL:-}" ]; then
+  for url in "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}" "${KOVO_INSTALL_TEST_CLI_BASE_URL:-}" "${KOVO_INSTALL_TEST_NPM_REGISTRY_URL:-}" \
+    "${KOVO_INSTALL_TEST_GITHUB_API_URL:-}" "${KOVO_INSTALL_TEST_GHCR_URL:-}"; do
     case "$url" in
       '' | http://127.0.0.1:*) ;;
       *) printf 'kovo-install: error: KOVO_INSTALL_TEST_* URLs must be http://127.0.0.1 fixtures\n' >&2; exit 1 ;;
@@ -53,6 +61,8 @@ if [ -n "${KOVO_INSTALL_TEST_NODE_BASE_URL:-}${KOVO_INSTALL_TEST_CLI_BASE_URL:-}
   NODE_BASE_URL="${KOVO_INSTALL_TEST_NODE_BASE_URL:-$NODE_BASE_URL}"
   CLI_BASE_URL="${KOVO_INSTALL_TEST_CLI_BASE_URL:-$CLI_BASE_URL}"
   NPM_REGISTRY="${KOVO_INSTALL_TEST_NPM_REGISTRY_URL:-$NPM_REGISTRY}"
+  GITHUB_API_URL="${KOVO_INSTALL_TEST_GITHUB_API_URL:-$GITHUB_API_URL}"
+  GHCR_URL="${KOVO_INSTALL_TEST_GHCR_URL:-$GHCR_URL}"
   CURL_PROTO='=https,http'
 fi
 
@@ -268,11 +278,157 @@ if [ -z "$REF" ]; then
     || die "npm installed ${CLI_PACKAGE} '${INSTALLED_VERSION}', expected exactly ${CLI_VERSION}. Aborting."
 else
   check_ref "$REF"
-  INSTALL_LABEL="$REF"
   REINSTALL_REF="$REF"
-  say "downloading Kovo CLI at ${REF}"
-  fetch "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${REF}" "$STAGE/kovo-src.tar.gz" \
-    || die "could not download ${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${REF} (does that tag/branch exist?)"
+  # The picker (Node's fetch; NODE_USE_ENV_PROXY honors HTTPS_PROXY on Node 24+) is shared verbatim with install.ps1.
+  cat > "$STAGE/pick-commit.mjs" <<'PICK_JS'
+// Embedded verbatim in install/install.sh and install/install.ps1 (tests/cli-installer.test.ts pins the copies equal).
+// Picks the commit whose server images exist, so a git-ref install runs the server built from its own commit.
+// main and tags install the CLI from the picked commit (exact pair); any other branch keeps its tip CLI and pins the
+// nearest ancestor with images when its tip has none. argv: <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
+// stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON). Notes go to stderr.
+const [ref, repo, apiBase, ghcrBase, walkLimit] = process.argv.slice(2)
+const owner = repo.split('/')[0]
+const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
+const manifestTypes = [
+  'application/vnd.oci.image.index.v1+json',
+  'application/vnd.docker.distribution.manifest.list.v2+json',
+  'application/vnd.oci.image.manifest.v1+json',
+  'application/vnd.docker.distribution.manifest.v2+json',
+].join(', ')
+const say = msg => process.stderr.write(`kovo-install: ${msg}\n`)
+const fail = msg => {
+  process.stderr.write(`kovo-install: error: ${msg}\n`)
+  process.exit(1)
+}
+const short = sha => sha.slice(0, 7)
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+async function request(url, init) {
+  try {
+    return await fetch(url, { redirect: 'error', ...init })
+  } catch (error) {
+    return fail(`could not reach ${url}: ${error?.cause?.message ?? error?.message ?? error}`)
+  }
+}
+async function errorText(res) {
+  const body = await res.text().catch(() => '')
+  try {
+    return JSON.parse(body).message ?? body
+  } catch {
+    return body
+  }
+}
+
+// One page of `git log <sha>` (newest first; GitHub's page maximum is 100), indexed by commit id.
+const commits = new Map()
+async function loadHistory(start) {
+  const url = `${apiBase}/repos/${repo}/commits?sha=${encodeURIComponent(start)}&per_page=100`
+  const res = await request(url, {
+    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
+  })
+  if (!res.ok) {
+    fail(`GitHub could not list the commits of ${start} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+  }
+  const page = await res.json().catch(() => null)
+  if (!Array.isArray(page) || page.length === 0) fail(`GitHub listed no commits for ${start} in ${repo}.`)
+  for (const commit of page) {
+    if (typeof commit?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(commit.sha)) {
+      fail(`GitHub returned a malformed commit for ${start} in ${repo}.`)
+    }
+    commits.set(commit.sha, commit)
+  }
+  return page[0].sha
+}
+
+// Anonymous pull token per image (the public ghcr.io token endpoint), then a HEAD on the tag's manifest.
+const tokens = new Map()
+async function pullToken(image) {
+  if (!tokens.has(image)) {
+    const url = `${ghcrBase}/token?scope=repository:${image}:pull&service=ghcr.io`
+    const res = await request(url, { headers: { 'user-agent': 'kovo-install' } })
+    if (!res.ok) fail(`ghcr.io refused an anonymous pull token for ${image} (HTTP ${res.status}).`)
+    const body = await res.json().catch(() => null)
+    if (typeof body?.token !== 'string' || body.token === '') fail(`ghcr.io sent no pull token for ${image}.`)
+    tokens.set(image, body.token)
+  }
+  return tokens.get(image)
+}
+async function hasImage(image, tag) {
+  const url = `${ghcrBase}/v2/${image}/manifests/${tag}`
+  const headers = { accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}`, 'user-agent': 'kovo-install' }
+  const res = await request(url, { method: 'HEAD', headers })
+  if (res.status === 200) return true
+  if (res.status === 404) return false
+  return fail(`ghcr.io answered HTTP ${res.status} for ghcr.io/${image}:${tag}; cannot tell whether it is published.`)
+}
+const published = async sha => {
+  const found = await Promise.all(images.map(image => hasImage(image, `sha-${short(sha)}`)))
+  return found.every(Boolean)
+}
+
+async function isTag(name) {
+  const url = `${apiBase}/repos/${repo}/git/ref/tags/${name}`
+  const res = await request(url, {
+    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
+  })
+  if (res.status === 404) return false
+  if (!res.ok) fail(`GitHub could not look up tag ${name} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+  return true
+}
+
+// First-parent history, newest first: the commits main was actually at, each of which published its own images.
+const cliFollowsImage = ref === 'main' || (await isTag(ref))
+const tip = await loadHistory(ref)
+let sha = tip
+let picked = null
+let walked = 0
+while (walked < Number(walkLimit)) {
+  if (!commits.has(sha)) await loadHistory(sha)
+  walked += 1
+  if (await published(sha)) {
+    picked = sha
+    break
+  }
+  const parent = commits.get(sha).parents?.[0]?.sha
+  if (typeof parent !== 'string') break
+  sha = parent
+}
+if (picked === null) {
+  fail(
+    `none of the newest ${plural(walked, 'first-parent commit')} of ${ref} has both ghcr.io/${images[0]} and ` +
+      `ghcr.io/${images[1]} sha- images. Images publish about 5 minutes after a push to main: retry then, or ` +
+      'install the latest release (unset KOVO_INSTALL_REF).',
+  )
+}
+
+const imageTag = `sha-${short(picked)}`
+const skipped = walked - 1
+if (picked === tip) {
+  process.stdout.write(`${tip}\n${JSON.stringify({ kind: 'exact', imageTag })}\n`)
+} else if (cliFollowsImage) {
+  say(
+    `skipped ${plural(skipped, 'newer commit')} on ${ref} whose server images are still building; ` +
+      `installing ${short(picked)} (CLI and server from the same commit)`,
+  )
+  process.stdout.write(`${picked}\n${JSON.stringify({ kind: 'exact', imageTag })}\n`)
+} else {
+  say(
+    `warning: ${ref} (${short(tip)}) has no published server image, so the server is older than the CLI: ` +
+      `it runs ${imageTag}, the nearest ancestor with images (${plural(skipped, 'commit')} older).`,
+  )
+  process.stdout.write(`${tip}\n${JSON.stringify({ kind: 'nearest_image', imageTag, imageCommit: picked })}\n`)
+}
+PICK_JS
+  say "looking up the newest commit of ${REF} with published server images"
+  PICK="$(NODE_USE_ENV_PROXY=1 "$NODE_BIN_DIR/node" "$STAGE/pick-commit.mjs" "$REF" "$GITHUB_REPO" "$GITHUB_API_URL" \
+    "$GHCR_URL" "$IMAGE_WALK_MAX_COMMITS")" || exit 1
+  COMMIT="$(printf '%s\n' "$PICK" | sed -n 1p)"
+  SERVER_JSON="$(printf '%s\n' "$PICK" | sed -n 2p)"
+  printf '%s\n' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || die "could not pick a commit of ${REF} (got '${COMMIT}')."
+  INSTALL_LABEL="${REF} @ $(printf '%s' "$COMMIT" | cut -c 1-12)"
+  say "downloading Kovo CLI at ${INSTALL_LABEL}"
+  fetch "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}" "$STAGE/kovo-src.tar.gz" \
+    || die "could not download ${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}"
   mkdir -p "$STAGE/src-extract"
   tar -xzf "$STAGE/kovo-src.tar.gz" -C "$STAGE/src-extract" || die 'could not extract the Kovo source tarball.'
   SRC_ROOT=''
@@ -282,11 +438,6 @@ else
     SRC_ROOT="$entry"
   done
   [ -n "$SRC_ROOT" ] || die 'the Kovo source tarball is empty.'
-  # GitHub (git archive) tarballs carry the commit id in their first pax header as `comment=<40 hex>`.
-  if command -v gzip >/dev/null 2>&1; then
-    COMMIT="$(gzip -dc "$STAGE/kovo-src.tar.gz" 2>/dev/null | head -c 2048 | LC_ALL=C tr -c '0-9a-z=' '\n' \
-      | sed -n 's/^comment=\([0-9a-f]\{40\}\)$/\1/p' | head -n 1)" || COMMIT=''
-  fi
   CLI_SRC="$SRC_ROOT/packages/cli"
   [ -f "$CLI_SRC/bin/kovo.mjs" ] && [ -f "$CLI_SRC/src/cli.mjs" ] \
     || die "ref ${REF} has no packages/cli (is it a Kovo ref?)."
@@ -302,9 +453,9 @@ rm -rf "$NODE_DIR" "$CLI_DIR"
 mv "$CLI_SRC" "$CLI_DIR"
 if [ -n "$REF" ]; then
   printf '%s\n' "$REF" > "$CLI_DIR/.install-ref"
-  # Install metadata for `kovo --version` (REF passed check_ref, COMMIT is hex or empty: no JSON escaping needed).
-  # An npm install needs none: its package.json version is the whole story.
-  printf '{"ref":"%s","commit":"%s"}\n' "$REF" "$COMMIT" > "$CLI_DIR/install.json"
+  # Install metadata for `kovo --version` and the server image pin (REF passed check_ref, COMMIT is 40 hex and
+  # SERVER_JSON is the picker's own JSON.stringify: no escaping needed). An npm install needs none: it pins v<version>.
+  printf '{"ref":"%s","commit":"%s","server":%s}\n' "$REF" "$COMMIT" "$SERVER_JSON" > "$CLI_DIR/install.json"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------
