@@ -108,7 +108,8 @@ export const gauntletCase: GauntletCase = {
     const text = newMarker()
     const review = await post(target, `/${bo.tenant}/${boBox}/reviews`, bo, { body: text })
     const pk = review.status === 303 ? (review.location.split('/')[4] ?? '') : ''
-    if (!/^\d+$/.test(pk)) throw new Error(`flash-gauntlet: review create failed (${review.status})`)
+    if (!/^\d+$/.test(pk))
+      throw new Error(`flash-gauntlet: review create failed (${review.status})`)
     ownerControl(await send(target, review.location, { as: bo }), text, 'owner review view')
     const foreignPrefix = await send(target, review.location, { as: ada })
     if (foreignPrefix.status !== 403)

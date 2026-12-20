@@ -11,7 +11,9 @@
 import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
 import { newMarker, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
+const route = (
+  variant: GauntletVariant,
+): string => `const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 const html = (status, body) => ({ status, raw: '<!doctype html><html><body>' + body + '</body></html>',
   headers: { 'content-type': 'text/html; charset=utf-8' } })
 const seeOther = location => ({ status: 303, raw: '', headers: { location } })
