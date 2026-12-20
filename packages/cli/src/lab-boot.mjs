@@ -8,6 +8,8 @@
 //   consent   the running Kovo server must carry KOVO_ALLOW_LOCAL_LAB=1 (else enable it once via the CLI overlay)
 //   health    attach the Kovo server to the entry service's network (no alias), give the entry service a lab-unique
 //             alias through a compose override on stdin, and probe the origin from inside the Kovo server
+//   emulate   send every Emulate service a random credential Kovo never seeded, from inside the Kovo server; any 2xx
+//             fails the boot (`lab-emulate.mjs`: an Emulate that accepts bogus credentials fabricates findings)
 //   register  create/update the local-lab Kovo project (origin approved as its seed) and copy the code read-only
 //             into `/data/repos/<projectId>/local/<repo>` with `docker cp -a -`
 //
@@ -27,7 +29,7 @@ import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { chooseLabEntry, labComposeViolations } from './lab-compose-policy.mjs'
 import { existingLabVolumes, probeFailureHint, reusedVolumesNote, silentEntryHint } from './lab-boot-diagnostics.mjs'
-import { emulateSeedViolations } from './lab-emulate.mjs'
+import { checkEmulateLab, probeEmulateCredentials } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
   boundedLogTail,
@@ -389,9 +391,10 @@ async function bootLab(ctx, input, secrets) {
     )
   }
   const text = readFileSync(composePath, 'utf8')
+  const emulate = checkEmulateLab(model, { root: input.labRoot, hostRoot: repoDir, text })
   const violations = [
     ...labComposeViolations(model, { root: input.labRoot, hostRoot: repoDir, project, text }),
-    ...emulateSeedViolations(model, { root: input.labRoot, hostRoot: repoDir, text }),
+    ...emulate.violations,
   ]
   if (violations.length) {
     const byService = new Map()
@@ -426,7 +429,7 @@ async function bootLab(ctx, input, secrets) {
   const builds = Object.keys(model.services)
     .sort()
     .filter(name => model.services[name]?.build)
-  const total = builds.length + 5
+  const total = builds.length + 5 + (emulate.probes.length > 0 ? 1 : 0)
   let step = 1
   const stage = label => input.onProgress({ label, step: ++step, total })
   for (const name of builds) {
@@ -465,8 +468,12 @@ async function bootLab(ctx, input, secrets) {
   stage('connecting Kovo to the lab')
   const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
   if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason)
-  for (const t of new Map(targets.map(t => [t.network.name, t])).values()) {
-    const joined = await joinNetwork(engine, kovo.id, t.network.name, t.alias)
+  // The entry networks, then any other network an Emulate sidecar answers on (probed after the app answers).
+  const networks = new Map(targets.map(t => [t.network.name, t.alias]))
+  for (const p of emulate.probes)
+    if (!networks.has(p.network.name)) networks.set(p.network.name, labAlias(project, p.composeService))
+  for (const [network, alias] of networks) {
+    const joined = await joinNetwork(engine, kovo.id, network, alias)
     if (joined.kind === 'failed') return failed('register', 'kovo', [], joined.reason)
   }
 
@@ -502,6 +509,15 @@ async function bootLab(ctx, input, secrets) {
     const state = (await serviceStates(lab)).find(s => s.service === service)
     const { fixBy, hint } = probeFailureHint(state, tail, { service, origin }, unreachable)
     return failed('health', fixBy, [{ name: service, healthy: false, logTail: tail }], hint + reusedVolumesNote(volumes))
+  }
+
+  if (emulate.probes.length > 0) {
+    stage('checking that Emulate refuses bogus credentials')
+    const proof = await probeEmulateCredentials(ctx, engine, { kovoId: kovo.id, project, probes: emulate.probes, deadline })
+    if (proof.kind === 'failed') {
+      const name = proof.composeService
+      return failed('health', proof.fixBy, [{ name, healthy: false, logTail: await logTail(name) }], proof.hint)
+    }
   }
 
   stage('registering the lab with Kovo')

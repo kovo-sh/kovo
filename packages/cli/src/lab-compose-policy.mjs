@@ -30,6 +30,17 @@ const UNCONFINED_SECURITY_OPTS = Object.freeze([
 ])
 const LOOPBACK_BIND = '127.0.0.1'
 /**
+ * Suffixes of the DNS names reserved for private use (RFC 6761 `.test` and `.localhost`, ICANN `.internal`): a dotted
+ * lab name must end in one of them. Any other dotted name has a public DNS shape (`api.stripe.com`, `github.com`), and
+ * Kovo's own server joins the lab network, so a lab alias would re-point that public name inside Kovo too.
+ */
+const LAB_ONLY_DNS_SUFFIXES = Object.freeze(['.test', '.internal', '.localhost'])
+/** @param {string} name */
+const isPublicDnsShape = name => {
+  const n = name.toLowerCase().replace(/\.$/, '')
+  return n.includes('.') && !LAB_ONLY_DNS_SUFFIXES.some(suffix => n.endsWith(suffix))
+}
+/**
  * The only `build` keys a lab may set. Everything else (`network`, `ssh`, `extra_hosts`, `privileged`, `entitlements`,
  * `ulimits`, `shm_size`, `cache_from` / `cache_to`, and any key a newer Compose adds) can reach the host during
  * `compose build`, so it is refused. `context`, `dockerfile`, `additional_contexts` and `secrets` are path-checked.
@@ -256,6 +267,19 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
         )
       }
     }
+    for (const { key, dns } of labDnsNames(name, svc)) {
+      if (isPublicDnsShape(dns)) {
+        add(
+          name,
+          key === null ? `services.${name}` : at(key),
+          `gives a container the name ${dns} on the lab network, a public DNS name: Kovo's server joins that network ` +
+            'and would resolve it to this container too',
+          `Use a name without a dot (such as \`emulate\`) or one ending in ${LAB_ONLY_DNS_SUFFIXES.join(', ')}, and ` +
+            "point the app at it through the app's own settings.",
+          [dns],
+        )
+      }
+    }
     const build = svc.build
     if (build && typeof build === 'object') {
       for (const key of Object.keys(build).sort()) {
@@ -372,6 +396,24 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
 }
 
 /** Normalized local build contexts are absolute; URLs, `docker-image://` and `service:` contexts are not paths. */
+/**
+ * Every name the lab network's DNS can answer for a service: its compose name (`key` null), `container_name`,
+ * `hostname` (with `domainname` when set) and each network alias.
+ * @param {string} name @param {any} svc @returns {{ key: string | null, dns: string }[]}
+ */
+function labDnsNames(name, svc) {
+  const out = [{ key: null, dns: name }]
+  const text = v => typeof v === 'string' && v !== ''
+  if (text(svc.container_name)) out.push({ key: 'container_name', dns: svc.container_name })
+  if (text(svc.hostname)) out.push({ key: 'hostname', dns: svc.hostname })
+  if (text(svc.domainname))
+    out.push({ key: 'domainname', dns: text(svc.hostname) ? `${svc.hostname}.${svc.domainname}` : svc.domainname })
+  const nets = svc.networks && typeof svc.networks === 'object' ? svc.networks : {}
+  for (const [net, cfg] of Object.entries(nets))
+    for (const alias of list(cfg?.aliases)) if (text(alias)) out.push({ key: `networks.${net}.aliases`, dns: alias })
+  return out
+}
+
 const isLocalPath = p => typeof p === 'string' && (p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p))
 const lastSegment = p => String(p).split(/[\\/]/).filter(Boolean).pop() ?? String(p)
 
