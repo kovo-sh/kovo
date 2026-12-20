@@ -13,10 +13,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import {
-  factPathSwap,
-  swapSightKey,
-} from '../src/server/kernel/support/object-binding-path-swap.ts'
+import { factPathSwap } from '../src/server/kernel/support/object-binding-path-swap.ts'
 import type { CompoundSwapPorts } from '../src/server/kernel/support/planted-row-target.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { sealPlantedRow } from '../src/domain/persona.ts'
@@ -191,16 +188,6 @@ describe('DJ6-S2 factPathSwap: the compound boundary-denial control', () => {
     )
     assert.equal(kindOf(s), 'equivalent')
     assert.ok(s.kind === 'equivalent' && s.idIdx === 3)
-  })
-  it('G6: an exact-target swap keys sightings on the owner object path; any other swap on the bare pk', () => {
-    const own = fact(1, '/ta/c7/review/1/view', OWNER)
-    assert.equal(swapSightKey(own, fact(20, own.pathAndQuery, PROBER), '1'), 'ta/c7/review/1')
-    assert.equal(swapSightKey(own, fact(20, '/tb/c8/review/1/view', PROBER), '1'), '1')
-    // a pk named twice, or a query on the target, keeps the bare pk (fail closed: the wider veto)
-    const twice = fact(1, '/ta/1/review/1/view', OWNER)
-    assert.equal(swapSightKey(twice, twice, '1'), '1')
-    const q = fact(1, '/ta/c7/review/1/view?x=1', OWNER)
-    assert.equal(swapSightKey(q, q, '1'), '1')
   })
 })
 
@@ -451,7 +438,8 @@ describe('DJ6 G4 planted HTML row read (strict 0 FP)', () => {
     const v = plantedRead([third()])
     assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
   })
-  it("G6 TP: the prober's own same-pk child under its own container is no sighting of the owner object", () => {
+  it('clean twin (R3-05): a prober page naming the single-column pk under its own container never binds', () => {
+    // The sealed custody names ONE `reviews.id` row: a same-pk link under another spelling may be the owner's row.
     const mine = '/dsjb/c8/review/1/view'
     const own: Spec = {
       id: 'own',
@@ -460,8 +448,7 @@ describe('DJ6 G4 planted HTML row read (strict 0 FP)', () => {
       path: mine,
       body: page(`<a href="${mine}">Review 1</a>`),
     }
-    const v = plantedRead([own, third()])
-    assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason}`)
+    assert.equal(plantedRead([own, third()]).confirmed, false)
   })
   it('clean twin: no third-tenant refusal of the exact target never binds', () => {
     const v = plantedRead([])

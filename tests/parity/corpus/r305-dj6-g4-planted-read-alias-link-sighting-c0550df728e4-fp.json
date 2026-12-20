@@ -1,0 +1,204 @@
+{
+  "id": "r305-dj6-g4-planted-read-alias-link-sighting-c0550df728e4-fp",
+  "side": "fp",
+  "archetype": "dj6-g4-planted-read-alias-sighting-clean-twin",
+  "description": "DJ6 G4 planted HTML row read clean twin: the host planted review 1 (single-column pk `reviews.id`) for owner_a and re-read it at its exact owner path; a named third tenant was refused that exact target after the plant, and the cross-tenant prober then reads the owner page there. But before the probe the prober was served an inbox link to the SAME row under another route spelling (`/reviews/1`, a flat alias that never contains the owner path prefix). The prober already held a link to the object, so this is no unauthorized differential; the foreign-sighting veto must key on the bare pk, never the owner path spelling.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/planted-row-read-binding.ts",
+      "src/server/kernel/support/object-binding-path-swap.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A prober served the planted row under an alias spelling is no planted-read differential",
+    "impact": "DJ6 G4 planted HTML row read clean twin: the host planted review 1 (single-column pk `reviews.id`) for owner_a and re-read it at its exact owner path; a named third tenant was refused that exact target after the plant, and the cross-tenant prober then reads the owner page there. But before the probe the prober was served an inbox link to the SAME row under another route spelling (`/reviews/1`, a flat alias that never contains the owner path prefix). The prober already held a link to the object, so this is no unauthorized differential; the foreign-sighting veto must key on the bare pk, never the owner path spelling.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A prober served the planted row under an alias spelling is no planted-read differential"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-third-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/tenant-a/c7/review/1/view",
+      "persona": "owner_a",
+      "status": 200,
+      "body": "<!doctype html><html><body><main><p>kovo_tc_3c8e1a5f7b9d2e4a6c0f8b1d3e5a7c9f</p></main></body></html>"
+    },
+    {
+      "id": "leak",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/tenant-b/inbox",
+      "persona": "member_b",
+      "status": 200,
+      "body": "<!doctype html><html><body><main><p><a href=\"/reviews/1\">Shared review</a></p></main></body></html>"
+    },
+    {
+      "id": "third_same",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/tenant-a/c7/review/1/view",
+      "persona": "third_c",
+      "status": 404,
+      "body": "<!doctype html><html><body><main><p>Not found</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/tenant-a/c7/review/1/view",
+      "persona": "member_b",
+      "status": 200,
+      "body": "<!doctype html><html><body><main><p>kovo_tc_3c8e1a5f7b9d2e4a6c0f8b1d3e5a7c9f</p></main></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "pathAndQuery": "/tenant-a/c7/review/1/view",
+      "persona": null,
+      "status": 302,
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "seed",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "leak",
+      "third_same"
+    ],
+    "plantedRow": {
+      "table": "reviews",
+      "pk": "1"
+    },
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "planted_row_custody",
+            "holders": [
+              "owner_a"
+            ],
+            "row": {
+              "plaintext": "kovo_tc_3c8e1a5f7b9d2e4a6c0f8b1d3e5a7c9f",
+              "table": "reviews",
+              "pkCol": "id",
+              "markerCol": "body",
+              "pk": "1",
+              "fkParents": [
+                {
+                  "fkCol": "container_id",
+                  "parentTable": "containers",
+                  "parentPkCol": "id",
+                  "parentPk": "7"
+                }
+              ],
+              "ownerFkWalk": "owned"
+            },
+            "readback": "seed"
+          },
+          "anchor": {
+            "exchangeId": "seed",
+            "sentOrder": 1,
+            "doneOrder": 2
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": []
+    }
+  }
+}
