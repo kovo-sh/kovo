@@ -1,8 +1,8 @@
 /**
  * DJ-DBDIFF run-level veto of the DB row-diff stage (`layer: kernel`; pure, sync, zero-I/O, zero-LLM, zero route /
  * table / column vocabulary), plus the stage's shared wire primitives: host order over arms and snapshots
- * (`support/host-order.ts` only: the bracket's order and its quiescence cover), the probe's decoded request values and
- * the typed credit they bind (`typedCredit`).
+ * (`support/host-order.ts` only: the bracket's order and its quiescence cover) and the typed credit the probe's decoded
+ * request values (`db-row-diff-request-values.ts`) bind (`typedCredit`).
  * S9: ONE total veto (`runQuietVeto`) partitions every exchange of the sealed run (`input.run`, prior rounds included)
  * into exactly one of three regions around a candidate discharge `d` and judges each by its sender
  * (`db-row-diff-parties.ts`: the owner, the actor, the discharging peer, a `tenantless`, anonymous or stranger sender):
@@ -22,7 +22,6 @@ import type {
   DbRowValueClass,
   HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
-import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { comparePrivilege, normalizeRole } from '../invariants/oracle-invariants-1.ts'
 import type { ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import {
@@ -57,7 +56,17 @@ import type {
   DbRowDiffStageInput,
   PeerDischarge,
 } from './db-row-diff-types.ts'
-import { exchangeValuePlanes, type WirePlaneValue } from './wire-value-planes.ts'
+import {
+  keyedCellValues,
+  type ProbeAddressSlot,
+  type ProbeRequestValues,
+} from './db-row-diff-request-values.ts'
+
+export {
+  keyPlaneNames,
+  probeRequestValues,
+  type ProbeRequestValues,
+} from './db-row-diff-request-values.ts'
 
 // ---- host order (never a raw stamp comparison) ----
 
@@ -157,65 +166,6 @@ export function isDecodedWrite(p: FactEvidenceProjection, arm: CustodyArm): bool
 export const roundIdsOf = (input: DbRowDiffStageInput): ReadonlySet<string> =>
   new Set(input.round.map(a => a.fact.exchangeId))
 
-/** The probe's whole decoded request: its path, query and body value leaves (`null`: the request side is not whole). */
-export interface ProbeRequestValues {
-  /** Request-target value leaves (path segments and query values): the object the request addresses. */
-  readonly target: ReadonlySet<string>
-  /** Query and body value leaves: the values a write may carry into a cell. */
-  readonly carried: ReadonlySet<string>
-  /**
-   * Each query / body field name (a JSON member's own key, a form or query name) and every value it carries (none for
-   * a member holding only an object or an empty array).
-   */
-  readonly fields: ReadonlyMap<string, ReadonlySet<string>>
-}
-
-/** The field name one query / body value leaf rides under (`null`: a path segment, a header, or no named field). */
-function fieldNameOf(v: WirePlaneValue): string | null {
-  if (v.plane === 'query') return v.key
-  if (v.plane !== 'request_body') return null
-  if (v.key.startsWith('form:')) return v.key.slice('form:'.length)
-  if (!v.key.startsWith('json:/') && !v.key.startsWith('args:/')) return null
-  // RFC 6901: the leaf's own member name is the pointer's last reference token.
-  return v.key
-    .slice(v.key.lastIndexOf('/') + 1)
-    .replaceAll('~1', '/')
-    .replaceAll('~0', '~')
-}
-
-export function probeRequestValues(probe: CustodyArm): ProbeRequestValues | null {
-  const view = sealFactCustodyView([probe.fact])
-  if (view === null) return null
-  const side = exchangeValuePlanes(view, probe.fact).request
-  if (side.kind !== 'complete') return null
-  const values = side.values.filter(v => v.role === 'value')
-  const fields = new Map<string, Set<string>>()
-  for (const v of side.values) {
-    if (v.plane !== 'query' && v.plane !== 'request_body') continue
-    const name = fieldNameOf(v)
-    if (name === null) continue
-    const carried = fields.get(name) ?? new Set<string>()
-    fields.set(name, v.role === 'value' ? carried.add(v.value) : carried)
-  }
-  return {
-    target: new Set(
-      values.filter(v => v.plane === 'path' || v.plane === 'query').map(v => v.value),
-    ),
-    carried: new Set(
-      values.filter(v => v.plane === 'query' || v.plane === 'request_body').map(v => v.value),
-    ),
-    fields,
-  }
-}
-
-/**
- * The request targets the row keyed `pk`: `pk` is a high-entropy object id (never a coincidence-prone small integer or
- * short token) its request target carries as a decoded path segment or query value (a body-only reference never
- * addresses: a write to the actor's own object may carry principal_b's id as a link).
- */
-export const probeAddresses = (values: ProbeRequestValues, pk: string): boolean =>
-  isValidBaselineObjectId(pk) && values.target.has(pk)
-
 /** A changed cell of this catalog class may credit as a typed transition (text, JSON, temporal and others never do). */
 function typedClass(c: DbRowValueClass): boolean {
   switch (c) {
@@ -238,9 +188,12 @@ function typedClass(c: DbRowValueClass): boolean {
 }
 
 /**
- * The typed credit: a changed typed cell the probe (which targets this row) binds: a query / body field named exactly
- * the cell's column carries its new spelling and nothing else (key-aligned, `transition-value.ts` `intentBinds`), or its
- * new value is a high-entropy object id the probe carried. A boolean, enum or small integer the probe carried under
+ * The typed credit: a changed typed cell the probe (which addresses this row through `slot`) binds. Request-target
+ * addressing: a query / body field named exactly the cell's column carries its new spelling and nothing else
+ * (key-aligned, `transition-value.ts` `intentBinds`), or its new value is a high-entropy object id the probe carried.
+ * DJ-BHW S2 body-key addressing: the column is one of the addressed map key's own direct child cells
+ * (`products[<pk>][<col>]`, `/products/<pk>/<col>`; never a sibling key's or a top-level field) carrying exactly the new
+ * spelling, and that spelling is a high-entropy object id. A boolean, enum or small integer the probe carried under
  * another name never attributes alone: it carries no entropy, so a side-effect counter may move to the same value by
  * coincidence.
  */
@@ -248,18 +201,35 @@ export function typedCredit(
   input: DbRowDiffStageInput,
   changed: readonly { readonly column: string; readonly after: DbCellObservation }[],
   values: ProbeRequestValues,
+  slot: ProbeAddressSlot,
 ): DbRowDiffCredit | DbRowDiffRejectCode {
   const typed = changed.filter(c => typedClass(c.after.valueClass))
   if (typed.length === 0) return 'db_row_diff_no_creditable_change'
+  const pk = input.bracket.targetPk
   // The row's own key names the row; it never attributes a cell that happens to equal it.
   const bound = typed.find(c => {
     const after = c.after.value
-    if (after.kind !== 'text' || foldedId(after.spelling) === foldedId(input.bracket.targetPk))
-      return false
+    if (after.kind !== 'text' || foldedId(after.spelling) === foldedId(pk)) return false
     const spelling = after.spelling
-    const field = values.fields.get(c.column)
-    const keyAligned = field !== undefined && field.size === 1 && field.has(spelling)
-    return keyAligned || (isValidBaselineObjectId(spelling) && values.carried.has(spelling))
+    const only = (carried: ReadonlySet<string> | undefined): boolean =>
+      carried !== undefined && carried.size === 1 && carried.has(spelling)
+    switch (slot.kind) {
+      case 'target':
+        return (
+          only(values.fields.get(c.column)) ||
+          (isValidBaselineObjectId(spelling) && values.carried.has(spelling))
+        )
+      case 'body_key':
+        return (
+          slot.childKeys.includes(c.column) &&
+          isValidBaselineObjectId(spelling) &&
+          only(keyedCellValues(values, slot.carrier, pk, c.column))
+        )
+      default: {
+        const unreachable: never = slot
+        throw new TypeError(`unknown address slot ${JSON.stringify(unreachable)}`)
+      }
+    }
   })
   return bound === undefined
     ? 'db_row_diff_unattributed_change'

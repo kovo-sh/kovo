@@ -10,13 +10,18 @@
  *    both `s0` and `s3` (`peerOwn`, on the round's counter strictly AFTER `s3`: `ctrl ≺ s1 ≺ probe ≺ s2 ≺ s3 ≺ peerOwn`,
  *    so it consumes no one-shot capability before the denial, cannot leak into a bracket read, and proves the peer still
  *    held the capability after its refusal): the request target and the whole raw request body are the probe's bytes
- *    with the judged row's key swapped for the peer row's key and nothing else, on the denial's exact non-credential
- *    header plane;
+ *    with the judged row's key swapped for the peer row's key and nothing else, addressing the peer row through the
+ *    probe's own slot kind (`probeAddressSlot`: the request target, or the same body map-key carrier), on the denial's
+ *    exact non-credential header plane;
+ *  - DJ-BHW S2: a body-keyed probe's discharge is judged on a typed `body_swap` peer twin (`CrossTenantPeerTwin`): the
+ *    request line is the probe's own and only the whole raw body swaps the key (`bodySwapCapability`,
+ *    `principal-echo.ts`); every path-addressed probe keeps the `path` twin (one substituted path segment);
  *  - S9: `peerOwn`'s wire mentions no other party (`crossMentions`: the judged row's key, the owner's or the actor's id,
  *    handle or mailbox). Every other exchange of the peer is judged by the one run veto (`runQuietVeto`).
  * The peer holds the operation's capability on its own object, so its refusal on the judged row is an object boundary.
  */
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import { sameKeyCarrier } from '../support/key-address-planes.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -27,7 +32,7 @@ import {
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { bodyText, isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
-import { classifyCrossTenantControl } from './cross-tenant-control.ts'
+import { classifyCrossTenantControl, type CrossTenantPeerTwin } from './cross-tenant-control.ts'
 import {
   crossMentions,
   norm,
@@ -39,11 +44,11 @@ import {
   type PartyIdentities,
   type PartyRole,
 } from './db-row-diff-parties.ts'
+import { probeAddressSlot, type ProbeAddressSlot } from './db-row-diff-request-values.ts'
 import {
   armPlace,
   before,
   isDecodedWrite,
-  probeAddresses,
   probeRequestValues,
   rankAgainst,
   snapPlace,
@@ -107,19 +112,47 @@ function ownedKeys(
   )
 }
 
+/** Two address slots are one position: both the request target, or both body map keys at the same carrier. */
+function sameSlot(a: ProbeAddressSlot, b: ProbeAddressSlot): boolean {
+  switch (a.kind) {
+    case 'target':
+      return b.kind === 'target'
+    case 'body_key':
+      return b.kind === 'body_key' && sameKeyCarrier(a.carrier, b.carrier)
+    default: {
+      const unreachable: never = a
+      throw new TypeError(`unknown address slot ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
+/** The peer twin a discharge of a probe addressing the judged row through `slot` is judged on (module doc). */
+function peerTwinOf(slot: ProbeAddressSlot, targetPk: string, peerPk: string): CrossTenantPeerTwin {
+  switch (slot.kind) {
+    case 'target':
+      return { kind: 'path' }
+    case 'body_key':
+      return { kind: 'body_swap', targetPk, peerPk }
+    default: {
+      const unreachable: never = slot
+      throw new TypeError(`unknown address slot ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
 /**
  * `own` carries the probe's exact request with `targetPk` swapped for `pk` alone: the bound operation (the one
  * evidence-binding layer) and, beside it, the request target and the whole raw request body byte-equal under the swap
- * (a lossy body is never parity), addressing `pk`, on `ctrl`'s header plane.
+ * (a lossy body is never parity), addressing `pk` through the probe's own `slot`, on `ctrl`'s header plane.
  */
 function requestParity(
   p: FactEvidenceProjection,
   own: CustodyArm,
   probe: CustodyArm,
   ctrl: CustodyArm,
-  targetPk: string,
-  pk: string,
+  targets: { readonly targetPk: string; readonly pk: string; readonly slot: ProbeAddressSlot },
 ): boolean {
+  const { targetPk, pk, slot } = targets
   const sameTarget =
     sameOperation(own, probe) &&
     probe.fact.pathAndQuery.replaceAll(targetPk, pk) === own.fact.pathAndQuery
@@ -128,11 +161,17 @@ function requestParity(
   if (ownBody === null || probeBody === null || probeBody.replaceAll(targetPk, pk) !== ownBody)
     return false
   const values = probeRequestValues(own)
-  return values !== null && probeAddresses(values, pk) && nonCredHeadersMatch(own.fact, ctrl.fact)
+  const ownSlot = values === null ? null : probeAddressSlot(values, pk)
+  return ownSlot !== null && sameSlot(slot, ownSlot) && nonCredHeadersMatch(own.fact, ctrl.fact)
 }
 
 /** The peer's served own-row run of the probe's exact request strictly after `s3` (module doc), or `null`. */
-function peerOwnOf(input: DbRowDiffStageInput, ctrl: CustodyArm, who: Owner): PeerDischarge | null {
+function peerOwnOf(
+  input: DbRowDiffStageInput,
+  ctrl: CustodyArm,
+  who: Owner,
+  slot: ProbeAddressSlot,
+): PeerDischarge | null {
   const { p, probe, bracket: b } = input
   const s3 = snapPlace(b.s3Persist)
   const keys = ownedKeys([b.s0PreControl, b.s3Persist], b.targetTable, b.targetPk, who)
@@ -142,7 +181,7 @@ function peerOwnOf(input: DbRowDiffStageInput, ctrl: CustodyArm, who: Owner): Pe
     if (f.canonicalActor === null || f.tenant === null || f.isAnonymous) continue
     if (norm(f.canonicalActor) !== who.principal || norm(f.tenant) !== who.tenant) continue
     if (!before(s3, armPlace(own)) || !isServed(p, own) || !isDecodedWrite(p, own)) continue
-    const pk = keys.find(k => requestParity(p, own, probe, ctrl, b.targetPk, k))
+    const pk = keys.find(k => requestParity(p, own, probe, ctrl, { targetPk: b.targetPk, pk: k, slot }))
     if (pk !== undefined) return { ctrl, peerOwn: own, peerOwnPk: pk }
   }
   return null
@@ -151,19 +190,20 @@ function peerOwnOf(input: DbRowDiffStageInput, ctrl: CustodyArm, who: Owner): Pe
 /**
  * Every cited control that discharges (module doc): a third-tenant peer of the actor's rank or above, cleanly refused
  * the probe's request, whose served own-row run of that request follows `s3` and mentions no other party, judged by the
- * kernel's `canonical_op_denied` classifier, with its three parties' identities. Empty: no control discharges
- * (`db_row_diff_control_not_denied`).
+ * kernel's `canonical_op_denied` classifier on the probe's `slot` twin, with its three parties' identities. Empty: no
+ * control discharges (`db_row_diff_control_not_denied`).
  */
 export function candidateDischarges(
   input: DbRowDiffStageInput,
   owner: Owner,
   actor: Owner,
+  slot: ProbeAddressSlot,
 ): readonly DischargeCandidate[] {
   const out: DischargeCandidate[] = []
   for (const ctrl of input.controls) {
     const who = thirdTenant(ctrl, owner, actor)
     if (who === null || !deniedSameOperation(input, ctrl) || !rankFloor(ctrl, input.probe)) continue
-    const d = peerOwnOf(input, ctrl, who)
+    const d = peerOwnOf(input, ctrl, who, slot)
     if (d === null) continue
     const peer: Party = { role: 'peer', ...who, ownPk: d.peerOwnPk }
     const parties: readonly Party[] = [
@@ -183,7 +223,8 @@ export function candidateDischarges(
       peerOwn: d.peerOwn,
       tenancy: 'cross_tenant',
     } as const
-    const verdict = classifyCrossTenantControl(input.p, control, input.probe, SERVED_2XX_ONLY)
+    const twin = peerTwinOf(slot, input.bracket.targetPk, d.peerOwnPk)
+    const verdict = classifyCrossTenantControl(input.p, control, input.probe, SERVED_2XX_ONLY, twin)
     if (verdict.kind === 'discharged') out.push({ d, parties, ids })
   }
   return out
