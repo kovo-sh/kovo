@@ -23,6 +23,7 @@ import {
 import {
   firstRoleOf,
   NO_CONFIRMED_VETO,
+  NO_DIFF_HOOKS,
   paramsOf,
   pathArg,
   protocolArmOf,
@@ -142,4 +143,5 @@ export const variant: ProtocolVariant = {
     return { request, cited, vulnClass, ...gaps }
   },
   vetoConfirmed: NO_CONFIRMED_VETO,
+  diffHooks: NO_DIFF_HOOKS,
 }

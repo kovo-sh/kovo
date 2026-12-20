@@ -47,6 +47,11 @@ export interface AuthzRouteRow {
   readonly modes: readonly AuthzModeRow[]
 }
 
+/** A mode's role synonyms (typed once, so sibling mode literals keep one `AuthzModeRow` shape). */
+const synonyms = (
+  roles: Readonly<Record<string, readonly string[]>>,
+): Readonly<Record<string, readonly string[]>> => roles
+
 const p = (name: string, type: AuthzParamRow['type'], summary: string): AuthzParamRow =>
   Object.freeze({ name, type, summary })
 
@@ -375,6 +380,8 @@ await kovo.diff({ probe: () => kovo.http('anonymous', 'POST /fixture-a/tickets',
       {
         spec: 'protocol_state_jwt_oauth_bypass jwt_oauth_bypass | +anon | baseline control unauthControl probe',
         params: [p('tamperKind', 'string', 'Names the credential forgery.')],
+        // Tag-free `kovo.diff`: the `observe` read before the probe is the valid-credential baseline.
+        aliases: synonyms({ baseline: ['beforeRead'] }),
         ex: `kovo.bind({ baseline: await kovo.http(a.id, '/fixture-a/me') })
 kovo.bind({ control: await kovo.http('anonymous', '/fixture-a/me', { headers: { Authorization: 'Bearer x' } }) })
 kovo.bind({ unauthControl: await kovo.http('anonymous', '/fixture-a/me') })
@@ -433,7 +440,8 @@ kovo.bind({ afterRead: await kovo.http(a.id, me) })`,
       {
         spec: 'protocol_state_step_up_bypass step_up_bypass | +anon | wrongFactor unauthControl > beforeRead > probe > afterRead',
         params: [p('effect', 'string', 'The state effect the step-up guards.'), STATE_PATH],
-        aliases: { unauthControl: ['anonControl'] },
+        // Tag-free `kovo.diff`: its `control` arm is the wrong-factor control.
+        aliases: synonyms({ unauthControl: ['anonControl'], wrongFactor: ['control'] }),
         ex: `kovo.bind({ wrongFactor: await kovo.http(a.id, 'POST /fixture-a/payouts', { json: { otp: '000000' } }) })
 kovo.bind({ unauthControl: await kovo.http('anonymous', 'POST /fixture-a/payouts', { json: {} }) })
 kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/payouts') })

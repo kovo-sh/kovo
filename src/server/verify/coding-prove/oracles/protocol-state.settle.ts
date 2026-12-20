@@ -13,6 +13,7 @@ import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { dispatchNonAuthzCustody } from '../../inline/non-authz-dispatch.ts'
 import type { RouteSettle } from '../oracle-module-contract.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
+import { resolveOracleRoute, settlementOracleName } from '../prove-oracle-routing.ts'
 import {
   contractOf,
   PROTOCOL_STATE_SUB_ORACLES as SUB_ORACLES,
@@ -90,7 +91,7 @@ const armGapHint = (oracle: ProtocolSubOracle, state: RoundState): string =>
   fixFirst(oracle, armGaps(oracle, state))
 
 /** The sub-oracle named by the oracle alias, else by `mode` (`protocol_state` + `mode: '<sub-oracle>'`). */
-function subOracleOf(input: ProofScriptInput): ProtocolSubOracle | null {
+function subOracleOf(input: Pick<ProofScriptInput, 'oracle' | 'mode'>): ProtocolSubOracle | null {
   for (const v of [input.oracle, input.mode]) {
     const hit = protocolStateSubOracleNamed(typeof v === 'string' ? v.trim().toLowerCase() : '')
     if (hit) return hit as ProtocolSubOracle
@@ -177,5 +178,26 @@ export function settleProtocolState(
   return veto ?? relayed
 }
 
-export const settle: RouteSettle = async ({ core, state, input }) =>
-  settleProtocolState(core, state, input)
+/**
+ * Hook 1 of a `kovo.diff` round (`KovoDiffDeps.afterControl`): the resolved `control` phase's exchange handed to the
+ * round's sub-oracle variant (a no-op outside a `protocol_state`-settled proof round).
+ */
+export async function protocolStateDiffAfterControl(
+  core: ProveHostCore,
+  state: RoundState,
+  input: Pick<ProofScriptInput, 'mode'> & Partial<Pick<ProofScriptInput, 'oracle'>>,
+  control: RecordedRoundExchange,
+): Promise<void> {
+  const declared = input.oracle
+  if (state.explore || declared === undefined) return
+  if (resolveOracleRoute(settlementOracleName(declared))?.settlement !== 'protocol_state') return
+  const oracle = subOracleOf({ oracle: declared, mode: input.mode })
+  if (oracle !== null) await VARIANTS[oracle].diffHooks.afterControl(core, state, control)
+}
+
+export const settle: RouteSettle = async ({ core, state, input }) => {
+  // Hook 2: the host legs a tag-free `kovo.diff` round leaves to the host go out before the round is shaped.
+  const oracle = subOracleOf(input)
+  if (oracle !== null) await VARIANTS[oracle].diffHooks.beforeSettle(core, state)
+  return settleProtocolState(core, state, input)
+}

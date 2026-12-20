@@ -25,6 +25,12 @@ export const FORCED_SESSION_INVALIDATION_ROW: AuthzRouteRow = Object.freeze({
       spec:
         'forced_session_invalidation_isolated_generation_target isolated_generation_target | +witness | ' +
         'controlAliveBefore > victimAliveBefore > probe > victimAfter > controlAfter ? actorBaselineDenied',
+      // Tag-free `kovo.diff`: `control` = the bystander's alive read, `observe` = the victim's reads around the probe.
+      aliases: {
+        controlAliveBefore: ['control'],
+        victimAliveBefore: ['beforeRead'],
+        victimAfter: ['afterRead'],
+      },
       ex: `const c = kovo.personas.find(p => p.authenticated && p.id !== a.id && p.id !== b.id)
 kovo.bind({ controlAliveBefore: await kovo.http(c.id, '/fixture-a/me') })
 kovo.bind({ victimAliveBefore: await kovo.http(a.id, '/fixture-a/me') })

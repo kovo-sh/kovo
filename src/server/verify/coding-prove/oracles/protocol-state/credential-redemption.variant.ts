@@ -9,6 +9,7 @@ import { shapeSessionLifecycle } from '../../prove-protocol-session-lifecycle.ts
 import {
   contractOf,
   NO_CONFIRMED_VETO,
+  NO_DIFF_HOOKS,
   pathArg,
   type ProtocolVariant,
   timedArmOf,
@@ -30,4 +31,5 @@ export const variant: ProtocolVariant = {
       },
     }),
   vetoConfirmed: NO_CONFIRMED_VETO,
+  diffHooks: NO_DIFF_HOOKS,
 }
