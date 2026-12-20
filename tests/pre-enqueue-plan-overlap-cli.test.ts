@@ -35,11 +35,16 @@ const TIP = 'b'.repeat(40)
 const TESTS = ['tests/a.test.ts', 'tests/b.test.ts']
 const PRIMARY = 'node-1'
 
-/** A loopback child: prints `$<VAR>` (if set), drops `<name>.ready`, then exits 0 or hangs until SIGTERM. */
+/**
+ * A loopback child: optionally waits for `$STUB_<NAME>_AWAIT` (a sibling's `.ready`, written only after that sibling
+ * armed its SIGTERM handler), prints `$<VAR>` (if set), drops `<name>.ready`, then exits 0 or hangs until SIGTERM.
+ */
 const STUB = (name: string, printVar: string, hangVar: string) => `
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 const dir = process.env.STUB_DIR
 process.on('SIGTERM', () => { writeFileSync(dir + '/${name}.sigterm', ''); process.exit(143) })
+const awaitFile = process.env.STUB_${name.toUpperCase()}_AWAIT
+if (awaitFile) while (!existsSync(dir + '/' + awaitFile)) await new Promise(r => setTimeout(r, 5))
 const line = process.env.${printVar}
 if (line) process.stdout.write(line + '\\n')
 writeFileSync(dir + '/${name}.ready', JSON.stringify({ argv: process.argv.slice(2), ppid: process.ppid }))
@@ -193,6 +198,8 @@ test('real overlap CLI: a null plan kills the running checks and exits 0 with no
   try {
     const run = await runCli(t, wt, {
       STUB_CHECKS_HANG: '1',
+      // The null plan lands only once the checks child armed its SIGTERM handler (no startup race under load).
+      STUB_PLAN_AWAIT: 'checks.ready',
       STUB_PLAN: formatPlanLine({ plan: null, planMs: 2 }),
     })
     assert.equal(run.status, 0, run.stderr)
