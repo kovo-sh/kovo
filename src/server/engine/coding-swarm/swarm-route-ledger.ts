@@ -24,7 +24,7 @@
  */
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
-import { extractRouteFamily } from '../../core/coverage/obligation-priority.ts'
+import { extractRouteFamily, normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
@@ -34,6 +34,7 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
+import type { RepoMapRoute } from './repo-map/repo-map-types.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
@@ -197,7 +198,7 @@ export class SwarmRouteLedger {
   private readonly probedFamilies = new Set<string>()
   /** `METHOD /template` any settled prove named, whatever its disposition (`unprobedRoutes`). */
   private readonly provedRoutes = new Set<string>()
-  /** Every browser wire-index `METHOD /template`, first-seen order (`unprobedRoutes`). */
+  /** Every published repo-map route and browser wire-index `METHOD /template`, first-seen order (`unprobedRoutes`). */
   private readonly discovered = new Set<string>()
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
@@ -280,6 +281,18 @@ export class SwarmRouteLedger {
       origin: { kind: 'round', workerId: r.workerId, roundId: r.roundId },
       detail,
     })
+  }
+
+  /**
+   * Seed `discovered` with the published Turn-0 repo-map routes (state-changing first, then map order) as normalized
+   * `METHOD /template` keys: raw `unprobedRoutes` / `route-coverage.json` telemetry only (no anomaly, no lead, never a gate).
+   */
+  seedRepoMapRoutes(routes: readonly RepoMapRoute[]): void {
+    const ordered = [...routes.filter(r => r.stateChanging), ...routes.filter(r => !r.stateChanging)]
+    // A served template (`/x/{id}`), never a URL: `new URL` would percent-encode its placeholder syntax.
+    for (const r of ordered)
+      this.discovered.add(`${canonicalMethod(r.method)} ${normalizePathTemplate(r.path)}`)
+    this.counter('route_ledger.repo_map_seeded', ordered.length)
   }
 
   /** Fold the complete wire-index lines appended since the previous fold (a missing file has no frames yet). */
@@ -431,9 +444,14 @@ export class SwarmRouteLedger {
    * answered `404` (with the strata that sent them): complete, never a gate.
    */
   probeCoverage(): RouteLedgerProbeCoverage {
-    const unprobedRoutes = [...this.discovered].filter(
-      op => !this.routes.has(op) && !this.provedRoutes.has(op),
-    )
+    // Shape-keyed (`normalizeRouteShape`): a repo-map `/x/{xId}` and a wire `/x/:id` name one operation.
+    const covered = new Set([...this.routes.keys(), ...this.provedRoutes].map(routeShapeKeyOf))
+    const unprobedRoutes = [...this.discovered].filter(op => {
+      const key = routeShapeKeyOf(op)
+      if (covered.has(key)) return false
+      covered.add(key) // first-seen spelling of a shape only
+      return true
+    })
     const notFoundOnlyRoutes: NotFoundOnlyRoute[] = []
     for (const [op, entry] of this.routes) {
       const sightings = [...entry.sightings.values()]
@@ -640,6 +658,12 @@ export function renderWireAnomaly(a: WireAnomaly): string {
     default:
       return assertNever(a.origin, 'WireAnomalyOrigin')
   }
+}
+
+/** `METHOD /shape` of one `METHOD /template` key (every id placeholder syntax folds to `{id}`). */
+function routeShapeKeyOf(op: string): string {
+  const at = op.indexOf(' ')
+  return `${op.slice(0, at)} ${normalizeRouteShape(op.slice(at + 1))}`
 }
 
 /** One wire-index line's request facts (`WireIndexRecord` subset); `null` when `method` / `url` are not strings. */

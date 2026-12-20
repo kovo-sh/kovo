@@ -8,7 +8,9 @@
  *   - a tool-less reply cut at the output-token limit (`finishReason: length`) is continued, never settled, so it
  *     never burns the final write turn; endless truncation still ends at the run / wall signal;
  *   - a reply whose whole text is a valid map with zero dropped refs is persisted and publishes; one hallucinated
- *     path rejects it (fail closed).
+ *     path rejects it (fail closed);
+ *   - the wrap-up notice is due by 55% elapsed recon wall and asks for a valid partial map now, so a large repo's
+ *     recon publishes the routes found so far instead of ending `wall_exhausted` with none.
  *
  * The recon's injected clock runs SHIFT_MS behind the wall clock the conversation reads, so the wrap-up notice is due
  * on the very first later turn while the real 18s recon wall stays far away (deterministic, no sleeps).
@@ -17,9 +19,11 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { repoMapWrapUpNotice } from '../src/server/engine/coding-swarm/repo-map/repo-map-prompt.ts'
 import { REPO_MAP_OUTCOME_EVENT } from '../src/server/engine/coding-swarm/repo-map/repo-map-recon.ts'
 import type { RepoMapOutcome } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import type { SwarmLlmResponse } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
+import { resolveRepoMapWallMs } from '../src/server/run-safety-budgets.ts'
 import { turn0GoodMap } from './helpers/turn0-repo-map-fixtures.ts'
 import {
   bashTurn,
@@ -36,7 +40,7 @@ import {
 
 after(removeTurn0TempDirs)
 
-/** 120s of remaining run wall => an 18s recon wall with a 6.3s wrap-up window; 15s of skew puts the notice due now. */
+/** 120s of remaining run wall => an 18s recon wall with an 8.1s wrap-up window; 15s of skew puts the notice due now. */
 const SHIFT_MS = 15_000
 const RUN_WALL_MS = 120_000
 
@@ -212,5 +216,41 @@ describe('Turn-0 repo map: output-token truncation', () => {
     assert.equal(h.counts.get('repo_map.inline_adopted'), undefined)
     assert.equal(existsSync(join(h.scratch, 'repo-map.json')), false)
     assert.equal(existsSync(join(h.plane, 'repo-map.json')), false)
+  })
+})
+
+describe('Turn-0 repo map: write-early wrap-up by 55% elapsed wall', () => {
+  test('the wrap-up window opens by 55% elapsed recon wall on every run size', () => {
+    for (const run of [120_000, 1_200_000, 7_200_000]) {
+      const { wallMs, wrapUpWindowMs } = resolveRepoMapWallMs(run)
+      const elapsed55 = Math.ceil(wallMs * 0.55)
+      const notice = repoMapWrapUpNotice({ remainingMs: wallMs - elapsed55, wrapUpWindowMs, wallMs })
+      assert.ok(notice !== null, `due by 55% elapsed of a ${wallMs}ms wall`)
+      assert.match(notice, /write a valid \/kovo-scratch\/repo-map\.json now with the routes found so far/)
+      assert.match(notice, /refine it only if time remains/)
+    }
+  })
+
+  test('a recon 56% into its wall is told to write early and publishes its partial map (not wall_exhausted)', async () => {
+    const h = harness()
+    const doc = turn0GoodMap('ruby-rails', 'ruby-rails/') as { routes: unknown[] }
+    assert.ok(doc.routes.length > 1)
+    const partial = { ...doc, routes: doc.routes.slice(0, 1) }
+    const now = () => Date.now() - 10_000 // 10s of the 18s recon wall elapsed: 8s left, inside the 8.1s window
+    const o = await launch(
+      h,
+      scriptedLlm(
+        h,
+        fromList([bashTurn('true'), bashTurn(writeMap(partial)), textTurn('skeleton written')]),
+      ),
+      { now, deadlineMs: now() + RUN_WALL_MS },
+    )
+    assert.equal(o.kind, 'published', JSON.stringify(o))
+    assert.equal(o.artifact.routes.length, 1)
+    assert.match(lastUser(h.requests[1]!), WRAP_UP)
+    assert.match(lastUser(h.requests[1]!), /routes found so far/)
+    assert.equal(h.counts.get('repo_map.final_write_retry.no_file'), undefined)
+    assert.equal(h.counts.get('repo_map.outcome.failed.wall_exhausted'), undefined)
+    assert.equal(h.counts.get('repo_map.outcome.published'), 1)
   })
 })

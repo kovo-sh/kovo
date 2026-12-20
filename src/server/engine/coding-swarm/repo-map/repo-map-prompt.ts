@@ -91,8 +91,9 @@ export function repoMapWrapUpNotice(f: {
   if (f.remainingMs > f.wrapUpWindowMs) return null
   const left = Math.max(0, Math.round(f.remainingMs / 1000))
   return (
-    `[host notice] wall=${left}s/${Math.round(f.wallMs / 1000)}s remaining. The recon stops at the wall: write ` +
-    `/kovo-scratch/${REPO_MAP_DOC} now with what you have, then reply without a tool call.`
+    `[host notice] wall=${left}s/${Math.round(f.wallMs / 1000)}s remaining. The recon stops at the wall: write a ` +
+    `valid /kovo-scratch/${REPO_MAP_DOC} now with the routes found so far (state-changing first), refine it only ` +
+    'if time remains, then reply without a tool call.'
   )
 }
 

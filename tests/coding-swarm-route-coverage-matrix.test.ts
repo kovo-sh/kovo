@@ -6,7 +6,9 @@
  *   - `routeStrataGaps()` flags an operation tested only by a cross-tenant peer while the intra-tenant lower role and
  *     the intermediate cross-tenant role have `0` sightings, and a `GET` collection with `0` write-sibling sends;
  *   - the Root spills `/kovo-shared/route-coverage.json` atomically and appends the raw counts + path to the
- *     `[host progress]` footer tail (elided at `0`), never gating `finish_scan`.
+ *     `[host progress]` footer tail (elided at `0`), never gating `finish_scan`;
+ *   - `seedRepoMapRoutes` seeds `probeCoverage().unprobedRoutes` from a published Turn-0 repo map (state-changing
+ *     first) with zero `wire-index.jsonl` frames, and each route clears once explored or named by a settled prove.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
@@ -15,6 +17,7 @@ import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { RepoMapRoute } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import {
   ROUTE_COVERAGE_FILE,
@@ -179,6 +182,58 @@ describe('SwarmRouteLedger route-coverage queries', () => {
       false,
       'a POST on the collection is a write sibling',
     )
+  })
+})
+
+const mapRoute = (method: string, path: string, stateChanging: boolean): RepoMapRoute => ({
+  method,
+  path,
+  handler: { file: 'app/routes.src', line: 1 },
+  guards: [],
+  stateChanging,
+  principalScope: 'tenant',
+})
+
+describe('SwarmRouteLedger repo-map seeding', () => {
+  it('seeds unprobedRoutes state-changing first with zero wire-index frames, clearing each route once proved', () => {
+    const counts = new Map<string, number>()
+    const ledger = new SwarmRouteLedger({
+      target: TARGET,
+      counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
+      personas: PERSONAS,
+      onAnomaly: () => assert.fail('a seeded repo-map route is raw telemetry, never a lead'),
+    })
+    const plane = tmp()
+    // The browser never captured a frame: the run's wire-index.jsonl does not exist.
+    ledger.foldRound({ workerId: 'w1', roundId: 'r1', autoMatrix: [], wireIndexFile: join(plane, 'wire-index.jsonl') })
+    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [])
+    ledger.seedRepoMapRoutes([
+      mapRoute('get', '/api/docs', false),
+      mapRoute('GET', '/api/docs/{docId}', false),
+      mapRoute('delete', '/api/docs/{docId}', true),
+      mapRoute('POST', '/api/docs/', true),
+    ])
+    assert.deepEqual(ledger.probeCoverage().unprobedRoutes, [
+      'DELETE /api/docs/{docId}',
+      'POST /api/docs',
+      'GET /api/docs',
+      'GET /api/docs/{docId}',
+    ])
+    assert.equal(counts.get('route_ledger.repo_map_seeded'), 4)
+    ledger.settleProve(prove('DELETE /api/docs/7'))
+    void ledger.foldExplore({
+      workerId: 'w1',
+      roundId: 'r2',
+      exchanges: [ex('owner', 'GET', '/api/docs/3', 200)],
+      personaCount: 5,
+      plane,
+    })
+    assert.deepEqual(
+      ledger.probeCoverage().unprobedRoutes,
+      ['POST /api/docs', 'GET /api/docs'],
+      'a settled prove and an explored exchange clear their route shapes (`{docId}` = `:id`)',
+    )
+    assert.deepEqual(ledger.coverage().unprobedRoutes, ['POST /api/docs', 'GET /api/docs'])
   })
 })
 

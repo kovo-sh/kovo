@@ -28,7 +28,7 @@ describe('resolveRepoMapWallMs', () => {
       const { wallMs, wrapUpWindowMs } = resolveRepoMapWallMs(run)
       assert.equal(wallMs, expected, `run=${run}`)
       assert.ok(wallMs <= run * 0.2, `run=${run} share=${wallMs / run}`)
-      assert.equal(wrapUpWindowMs, Math.floor(wallMs * 0.35))
+      assert.equal(wrapUpWindowMs, Math.floor(wallMs * 0.45))
     }
     assert.equal(resolveRepoMapWallMs(72_000).wallMs, 12_000)
   })

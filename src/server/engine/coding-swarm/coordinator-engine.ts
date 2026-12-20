@@ -384,6 +384,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)
     const repoMap = await ctx.repoMap // its workspace is released before the Root's opens (+0 sandbox concurrency)
+    if (repoMap.kind === 'published') routeLedger.seedRepoMapRoutes(repoMap.artifact.routes) // raw coverage only
     try {
       workspace = srt.openWorkspace ? await srt.openWorkspace(ROOT_ID, gate.signal) : undefined
     } catch (err) {
