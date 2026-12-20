@@ -234,9 +234,7 @@ function shrinkOnlySubset(out: string, pre: string): ShrinkOnlySubset {
     'shrink',
     () => false,
   )
-  return shrunk.length
-    ? { kind: 'subset', text }
-    : { kind: 'unchanged' }
+  return shrunk.length ? { kind: 'subset', text } : { kind: 'unchanged' }
 }
 
 /** A row check's non-passing outcome (merge-train-manifest-conflict.mts `RowToolOutcome`), passed through verbatim. */

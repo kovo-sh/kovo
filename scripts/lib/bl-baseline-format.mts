@@ -192,7 +192,8 @@ export function rederiveBlHeuristicBaseline(
     const table = files[metric]
     if (!isRecord(table)) continue // the strict decode below names the malformed table
     for (const [file, n] of Object.entries(table)) {
-      if (!isCount(n)) continue // ditto
+      if (!isCount(n))
+        continue // ditto
       ;(subdirs[blSubdirOf(file)] ??= zero())[metric] += n
       total[metric] += n
     }
