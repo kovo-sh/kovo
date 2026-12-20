@@ -1,8 +1,6 @@
-// Worker session transcript (split from `workflow-inspector.tsx`): the durable-session poller hook, the turn
-// timeline rail with All · Errors · Findings · Slow >10s filters, and the windowed trace of collapsible tool calls.
+// Worker session transcript (split from `workflow-inspector.tsx`; the poller hook lives in `worker-session-hook.ts`):
+// the turn timeline rail with All · Errors · Findings · Slow >10s filters, and the windowed trace of collapsible tool calls.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { readWorkerSessionAction } from '../../../actions.ts'
-import type { WorkerSessionData } from '../../../shared/worker-session.ts'
 import { useRunModel } from '../data.tsx'
 import { InlineError } from '../display.tsx'
 import { fmtN, fmtRel, fmtTimeS, plural } from '../format.ts'
@@ -15,38 +13,8 @@ import { useToast } from '../toast.tsx'
 import { cn, runBtn } from '../tw.ts'
 import { LocalTime } from '../turn-format.ts'
 import { fmtSince, useNowTick } from './workflow.tsx'
-import { createWorkerSessionPoller } from './worker-session-poll.ts'
-import type { WorkerSessionPoller, WorkerSessionPollState } from './worker-session-poll.ts'
+import type { SessionState } from './worker-session-hook.ts'
 import { WF_CHIP, WF_SPIN, WF_LOAD, WF_NONE, WF_PRE_JSON } from './workflow-inspector-parts.tsx'
-
-type SessionState = WorkerSessionPollState<WorkerSessionData> & { retry?: () => void }
-/** Live transcript reads never cancel on SSE ticks; see `createWorkerSessionPoller`. */
-export function useWorkerSession(runId: string, a: Assignment | undefined): SessionState {
-  const [s, setS] = useState<SessionState>({ loading: true })
-  const poller = useRef<WorkerSessionPoller | null>(null)
-  useEffect(() => {
-    const p = createWorkerSessionPoller(
-      workerId => readWorkerSessionAction({ data: { runId, workerId } }),
-      setS,
-    )
-    poller.current = p
-    return () => {
-      p.dispose()
-      poller.current = null
-    }
-  }, [runId])
-  const key = a ? { workerId: a.id, turnsUsed: a.turnsUsed, status: a.status } : undefined
-  // re-read as a live worker takes turns
-  useEffect(() => {
-    if (key) poller.current?.request(key)
-  }, [runId, key?.workerId, key?.turnsUsed, key?.status])
-  return {
-    ...s,
-    retry: () => {
-      if (key) poller.current?.request(key, true)
-    },
-  }
-}
 
 export function Transcript({ a, s }: { a: Assignment; s: SessionState }) {
   const model = useRunModel()
