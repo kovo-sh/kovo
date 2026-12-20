@@ -77,6 +77,7 @@ function round(probe: RecordedProveExchange, extra: readonly RecordedProveExchan
     exchanges: [ownerRead, probe, ...extra],
     mints: new Map([[M_HANDLE, mint]]),
     canaries: [mint],
+    settlementIntent: { kind: 'none', reason: 'non_tenancy_oracle' },
   } as unknown as RoundState
   const wire: { readonly who: string; readonly req: ProveHttpRequest }[] = []
   const reply = (status: number) => ex({ exchangeId: `w${wire.length}`, seq: 10, status })

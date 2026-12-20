@@ -148,8 +148,7 @@ async function startFixture(access: Access, root: RootShape, seeded = false) {
       if (!doc) return json(404, { error: 'not_found' })
       if (req.method === 'GET') {
         // The direct read is tenant-scoped (only `/search` and the write leak across tenants).
-        if (actor === 'anon' && access !== 'public')
-          return json(401, { error: 'unauthorized' })
+        if (actor === 'anon' && access !== 'public') return json(401, { error: 'unauthorized' })
         if (actor === 'peer' && doc.tenant !== 'tenant-b') return json(404, { error: 'not_found' })
         return json(200, doc)
       }
@@ -280,7 +279,10 @@ describe('DJ-7 S1b read-mode POST probe bound outside kovo.diff warms the contro
       assert.equal(w.body, probe.body, 'the control replays the probe body verbatim')
       assert.equal(w.headers['x-session'], undefined, 'no persona credential rides the control')
       assert.ok(w.cookies.has('csrftoken'), 'the warmed anonymous pair rides the control')
-      assert.equal(w.headers['x-csrftoken'] ?? w.headers['x-csrf-token'], w.cookies.get('csrftoken'))
+      assert.equal(
+        w.headers['x-csrftoken'] ?? w.headers['x-csrf-token'],
+        w.cookies.get('csrftoken'),
+      )
     }
     assert.ok((rt.counters()[`${COUNTER}acquired`] ?? 0) > 0, JSON.stringify(rt.counters()))
     return { out, wire, anon, counters: rt.counters() }
@@ -288,13 +290,19 @@ describe('DJ-7 S1b read-mode POST probe bound outside kovo.diff warms the contro
 
   it('vulnerable: the warmed anonymous POST keeps its body and is a 401 auth denial; the finding confirms', async () => {
     const { out, anon } = await run('auth_required')
-    assert.ok(anon.every(w => w.status === 401), JSON.stringify(anon))
+    assert.ok(
+      anon.every(w => w.status === 401),
+      JSON.stringify(anon),
+    )
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
   it('a 500 from the warmed anonymous POST is followed by the anonymous owner anchor read', async () => {
     const { wire, anon, counters } = await run('crash')
-    assert.ok(anon.every(w => w.status === 500), JSON.stringify(anon))
+    assert.ok(
+      anon.every(w => w.status === 500),
+      JSON.stringify(anon),
+    )
     const last = wire.lastIndexOf(anon.at(-1)!)
     const anchor = wire
       .slice(last + 1)
@@ -308,7 +316,10 @@ describe('DJ-7 S1b read-mode POST probe bound outside kovo.diff warms the contro
 
   it('clean twin: a public POST read answers the warmed control 200 and never confirms', async () => {
     const { out, anon } = await run('public')
-    assert.ok(anon.every(w => w.status === 200), JSON.stringify(anon))
+    assert.ok(
+      anon.every(w => w.status === 200),
+      JSON.stringify(anon),
+    )
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak', JSON.stringify(out))
   })
