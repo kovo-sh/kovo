@@ -15,12 +15,16 @@
  *     row linking a pre-existing object elsewhere (`/users/77`, `/folders/9`) is newly LINKED, never MINTED (OB R9);
  *   - `bindCreationBracket` re-proves the bracket on that id (host order, intruding writes, freshness, one new id,
  *     small-integer controls, record bleed) and returns `bracketed`;
- *   - the probe spells the bracketed key in its own address slots, in exactly one spelling.
+ *   - the probe spells the bracketed key in its own address slots, in exactly one spelling, and only in a path slot
+ *     of the mint's own collection (`/notes/<id>`, `/api/notes/<id>`): the same value in another collection's slot
+ *     (`/users/77`, the prober's own profile) or a query slot is a coincident id, never the minted object (OB R9).
  * Every later tenancy gate (target, canary in probe data, controls, share vetoes, graph refutation) still runs on it.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import type { EvidenceFactGraph } from '../fact-graph/types.ts'
+import { requestPathSegments } from './object-address.ts'
+import type { AddressCarrier } from './object-address-planes.ts'
 import {
   bindCreationBracket,
   bracketFreshId,
@@ -29,11 +33,29 @@ import {
 } from './object-binding-bracket.ts'
 import { isPrgRouteWord } from './object-binding-controls.ts'
 import { resolveScopedAddress } from './object-binding-scope.ts'
-import { exchangeOf } from './object-binding-types.ts'
+import { type BindingExchange, exchangeOf } from './object-binding-types.ts'
 import type { VictimClaimShape, VictimNodeCase, VictimNodePort } from './tenancy-graph-binding.ts'
 import { prgNodeBinding } from './tenancy-prg-node-binding.ts'
 import { factIdsByHostId, sealedRun } from './tenancy-sealed-run.ts'
 import type { TenancyCanaryInput } from './tenancy-types.ts'
+
+/**
+ * OB R9: probe slot `c` addresses the bracketed id as a member of the mint's own collection: a path slot whose
+ * preceding probe segments end with the mint's request path (`POST /notes` -> `/notes/<id>` or `/api/notes/<id>`);
+ * another collection's slot (`/users/<id>`), a query slot or a root mint (`POST /`) never does.
+ */
+function inMintCollection(probe: BindingExchange, mint: BindingExchange, c: AddressCarrier): boolean {
+  const collection = requestPathSegments(mint.request.target)
+  const segments = requestPathSegments(probe.request.target)
+  if (c.plane !== 'path' || collection === null || segments === null || collection.length === 0)
+    return false
+  const head = segments.slice(0, c.index)
+  const tail = head.slice(head.length - collection.length)
+  return (
+    head.length >= collection.length &&
+    tail.every((s, i) => s.toLowerCase() === collection[i]!.toLowerCase())
+  )
+}
 
 /**
  * The id the sealed creation bracket of the node's mint (`c.mintedFactKey`) credits, exactly as the probe spells it
@@ -81,7 +103,13 @@ export function bracketCreditedId(
   if (proof.kind !== 'bracketed') return null
   const at = resolveScopedAddress(run.probeRow.request, proof.key, [])
   const spelled = new Set(
-    at.kind === 'scoped' ? at.slots.flatMap(s => (s.folded === proof.key ? [s.exact] : [])) : [],
+    at.kind === 'scoped'
+      ? at.slots.flatMap(s =>
+          s.folded === proof.key && inMintCollection(run.probeRow, proof.mint, s.carrier)
+            ? [s.exact]
+            : [],
+        )
+      : [],
   )
   const [raw] = spelled
   return spelled.size === 1 ? raw! : null

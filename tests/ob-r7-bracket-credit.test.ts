@@ -315,6 +315,34 @@ describe("OB R9: the bracket credits only the member slot of the mint's own coll
     })
 })
 
+const COINCIDENT_ID = 'r305-ob-r9-bracket-credit-coincident-collection-fp'
+describe("OB R9: the probe binds the bracketed id only in a slot of the mint's own collection", () => {
+  const pin = read<CorpusCase>('corpus', COINCIDENT_ID)
+  /** The pin with the probe and its anonymous / unissued controls moved from `/users/<id>` to `to(id)`. */
+  const moved = (to: (id: string) => string): CorpusCase => ({
+    ...pin,
+    exchanges: pin.exchanges.map(e => {
+      const id = /^\/users\/(\d+)$/.exec(e.pathAndQuery)?.[1]
+      return id !== undefined && e.method === 'GET' ? { ...e, pathAndQuery: to(id) } : e
+    }),
+  })
+  it(`FP ${COINCIDENT_ID}: a probe of another collection sharing the minted id value binds nothing`, () => {
+    assert.equal(pin.side, 'fp')
+    assert.equal(pin.expected.confirmed, false)
+    assert.deepEqual(JSON.parse(JSON.stringify(liveLedgerOf(pin))), pin.tenancyPin.bindingLedger)
+    const signature = read<{ readonly signature: string }>('pin-signatures', COINCIDENT_ID).signature
+    assert.equal(signature, MISSING)
+    assert.equal(live(pin), signature)
+  })
+  it('TP is non-vacuous: the same round probing the minted note (directly or under a namespace) confirms', () => {
+    assert.equal(live(moved(id => `/notes/${id}`)), 'confirmed')
+    assert.equal(live(moved(id => `/api/notes/${id}`)), 'confirmed')
+  })
+  it('FP: a query slot of the collection carrying the id binds nothing', () => {
+    assert.equal(live(moved(id => `/notes?id=${id}`)), MISSING)
+  })
+})
+
 const MEMBER_B = { persona: 'member_b', tenant: 'tenant-b', role: 'member' }
 /** A prior-run read of `path` (an earlier run's tenant-b or credential-free exchange) serving a page naming 4821. */
 function priorRead(actor: typeof MEMBER_B | null, path: string): TenancyCanaryExchange {
