@@ -7,7 +7,10 @@
  *     dead owner, pre-record dirs older than the boot) with their git worktrees and keeps live / young / held /
  *     stranded / in-use ones;
  *   - G7: a result stranded by a failed pull-back (REMOTE_BUNDLE_KEPT, exit 76) is recorded and fetched by the next
- *     job's preflight on that node.
+ *     job's preflight on that node;
+ *   - G8: a result kept by a failed out-bundle step (REMOTE_JOB_KEPT) carries the `out.kept` marker, and the next
+ *     preflight GC keeps its dir, worktree and job branch;
+ *   - G9: the job trap's stale-ref sweep never prunes the branch a kept dir's marker names (QA 518c92719).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -264,4 +267,57 @@ test("G7 real process: a REMOTE_BUNDLE_KEPT result is recorded and fetched on th
   )
   // Exactly once: a third visit finds nothing pending.
   assert.doesNotMatch(run('true').stderr, /REMOTE_BUNDLE_RECOVERED/)
+})
+
+test('G8 real process: a REMOTE_JOB_KEPT dir is marked kept and the next preflight GC never collects it', async t => {
+  const { remote, kt, run } = sandbox(t)
+  // The job commits, then blocks refs/kovo-out/<runId> (a D/F ref conflict) so the out-ref / bundle step fails.
+  const first = run(
+    "git -c user.name=t -c user.email=t@t commit -q --allow-empty -m 'job result' && " +
+      'b=$(git rev-parse --abbrev-ref HEAD) && git update-ref "refs/kovo-out/${b#kovo-job-}/block" HEAD',
+  )
+  assert.equal(first.out.reason, 'out_bundle_failed', first.stderr)
+  const keptDir = String(first.out.remoteKept).replace(`${NODE}:`, '')
+  const branch = readFileSync(join(keptDir, 'out.kept'), 'utf8').trim()
+  assert.match(branch, /^refs\/heads\/kovo-job-\d{13}-\d+-[0-9a-f]+$/)
+  const sha = git(join(keptDir, 'wt'), 'rev-parse', 'HEAD')
+  assert.equal(git(remote, 'rev-parse', branch), sha)
+  // Past the grace margin, owner shell gone: only the kept state protects it now.
+  const when = new Date(Date.now() - 3 * HOURS)
+  utimesSync(keptDir, when, when)
+  const log = join(kt, '.kovo-remote-gc.log')
+  rmSync(log, { force: true })
+  const second = run('true')
+  assert.equal(second.out.reason, 'pass', second.stderr)
+  for (let i = 0; i < 100 && !existsSync(log); i++) await new Promise(res => setTimeout(res, 50))
+  const report = readFileSync(log, 'utf8')
+  assert.match(report, /^remote-tmp-gc: .* kept=1 .*failed=0 boot=/m)
+  assert.doesNotMatch(report, /removed .*kovo-remote-/)
+  assert.ok(existsSync(join(keptDir, 'wt')), 'kept worktree survives the GC')
+  assert.equal(git(remote, 'rev-parse', branch), sha, 'job branch still holds the finished commit')
+})
+
+test("G9 real process: a job's stale-ref sweep keeps the branch of a kept job dir and prunes unkept ones", t => {
+  const { remote, kt, run } = sandbox(t)
+  mkdirSync(kt)
+  const stamp = String(Date.now() - 3 * HOURS) // past the stale-ref TTL
+  const keptBranch = `kovo-job-${stamp}-11-aa`
+  const staleBranch = `kovo-job-${stamp}-22-bb`
+  // Both unattached (worst case: the worktree is gone); only the kept dir's marker protects its branch.
+  git(remote, 'branch', keptBranch, 'HEAD')
+  git(remote, 'branch', staleBranch, 'HEAD')
+  const keptDir = join(kt, 'kovo-remote-KEPT01')
+  mkdirSync(keptDir)
+  writeFileSync(join(keptDir, 'out.kept'), `refs/heads/${keptBranch}\n`)
+  const has = (b: string) =>
+    spawnSync('git', ['-C', remote, 'rev-parse', '-q', '--verify', `refs/heads/${b}`]).status === 0
+  const r = run('true')
+  assert.equal(r.out.reason, 'pass', r.stderr)
+  assert.match(r.stderr, /KOVO_STALE_JOB_REFS_PRUNED 1/)
+  assert.ok(has(keptBranch), 'kept job branch survives the sweep')
+  assert.equal(has(staleBranch), false, 'an unkept stale job branch is still pruned')
+  // Consumed: once the host takes the result (dir removed), the branch is ordinary stale garbage again.
+  rmSync(keptDir, { recursive: true })
+  assert.match(run('true').stderr, /KOVO_STALE_JOB_REFS_PRUNED 1/)
+  assert.equal(has(keptBranch), false)
 })
