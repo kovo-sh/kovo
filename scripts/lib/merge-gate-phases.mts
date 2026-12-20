@@ -16,11 +16,21 @@
  * verdict), INFRA (every exit outside the contract: 2 usage / a top-level catch, 75, 126 / 127 spawn, 124 timeout,
  * > 128 signal, or `CRASHED`: the lane died without any rc), ABORTED (killed by fail-fast after another failure;
  * secondary).
+ *
+ * CLI `phase-rc <rc>...` is worker-gate.sh's `phase_status` classifier for its phase commands (typecheck, unwired,
+ * fast tests, slice, full), graded through `GATE_PHASE_EXITS`: there 2 is a FAIL on the tree (tsc --noEmit exits 2 on
+ * diagnostics; run_typecheck_incremental fails closed with 2), never the static checks' usage INFRA.
  */
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { STATIC_CHECK_EXITS, foldInfraVerdict, gateVerdict } from './merge-infra-verdict.mts'
+import {
+  STATIC_CHECK_EXITS,
+  type VerdictExits,
+  foldInfraVerdict,
+  gateVerdict,
+  verdictExits,
+} from './merge-infra-verdict.mts'
 
 export type GatePhaseStatus = 'FAIL' | 'ABORTED' | 'KILLED' | 'INFRA'
 export interface GatePhase {
@@ -182,21 +192,37 @@ export function preEnqueueVerdict(reason: unknown): GateVerdict {
   return r ? { repairable: true, reason: r } : { repairable: false, reason: 'unknown' }
 }
 
-type StaticLaneStatus = 'PASS' | 'FAIL' | 'INFRA' | 'ABORTED'
+type LaneStatus = 'PASS' | 'FAIL' | 'INFRA' | 'ABORTED'
 
-/** One worker-gate static-lane rc token (`<n>` | `ABORTED` | `CRASHED`) -> its phase status. */
-function staticLaneStatus(token: string): StaticLaneStatus {
+/**
+ * A worker-gate phase command's exit contract (`phase_status`): 0 PASS; 1 and 2 FAIL on the tree. tsc --noEmit
+ * --incremental exits 2 (DiagnosticsPresent_OutputsGenerated) on type errors and incremental-tsc.mts passes it through;
+ * run_typecheck_incremental's fail-closed missing-helper path returns 2. Faults (75, 124, 126 / 127, > 128) stay INFRA.
+ */
+const GATE_PHASE_EXITS = verdictExits({ 0: 'pass', 1: 'fail', 2: 'fail' })
+
+/** One worker-gate rc token (`<n>` | `ABORTED` | `CRASHED`) -> its status under `exits`. */
+function laneStatus(
+  token: string,
+  label: string,
+  exits: VerdictExits<'pass' | 'fail'>,
+): LaneStatus {
   if (token === 'ABORTED') return 'ABORTED'
   if (token === 'CRASHED') return 'INFRA'
   if (!/^\d+$/.test(token))
-    throw new Error(`merge-gate-phases static-rc: not an rc token: ${JSON.stringify(token)}`)
-  // An exit outside the static-check contract (2: usage / a top-level catch) names no verdict on the branch.
-  const verdict = gateVerdict(Number(token), 'static lane', STATIC_CHECK_EXITS)
-  return foldInfraVerdict<'pass' | 'fail', StaticLaneStatus>(verdict, {
+    throw new Error(`merge-gate-phases ${label}: not an rc token: ${JSON.stringify(token)}`)
+  const verdict = gateVerdict(Number(token), label, exits)
+  return foldInfraVerdict<'pass' | 'fail', LaneStatus>(verdict, {
     conclusive: v => (v === 'pass' ? 'PASS' : 'FAIL'),
     inconclusive: () => 'INFRA',
   })
 }
+
+/** CLI subcommand -> the exit contract it grades (static lanes: 2 is a usage INFRA; phases: 2 is a FAIL). */
+const RC_CONTRACTS: ReadonlyMap<string, VerdictExits<'pass' | 'fail'>> = new Map([
+  ['static-rc', STATIC_CHECK_EXITS],
+  ['phase-rc', GATE_PHASE_EXITS],
+])
 
 /** realpath: fixture checkouts symlink this file, and import.meta.url is always the resolved path. */
 function invokedAsCli(argv1: string | undefined): boolean {
@@ -211,10 +237,13 @@ function invokedAsCli(argv1: string | undefined): boolean {
 
 if (invokedAsCli(process.argv[1])) {
   const [cmd, ...tokens] = process.argv.slice(2)
-  if (cmd !== 'static-rc') {
-    process.stderr.write('usage: merge-gate-phases.mts static-rc <rc|ABORTED|CRASHED>...\n')
+  const exits = cmd === undefined ? undefined : RC_CONTRACTS.get(cmd)
+  if (cmd === undefined || exits === undefined) {
+    process.stderr.write(
+      'usage: merge-gate-phases.mts static-rc|phase-rc <rc|ABORTED|CRASHED>...\n',
+    )
     process.exitCode = 2
   } else {
-    process.stdout.write(tokens.map(t => `${staticLaneStatus(t)}\n`).join(''))
+    process.stdout.write(tokens.map(t => `${laneStatus(t, cmd, exits)}\n`).join(''))
   }
 }

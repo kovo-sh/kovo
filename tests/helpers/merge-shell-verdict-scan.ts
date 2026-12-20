@@ -104,7 +104,7 @@ export function scanShellTree(root: string): ShellSite[] {
  * A raw child exit read as FAIL elsewhere (75 / 124 / 137 / a missing rc blamed) is reported with its exact line;
  * a top-level site is keyed by its enclosing `step "<phase>"`.
  */
-const GATE_CLASSIFIER_RE = /\bphase_status\b|merge-gate-phases\.mts static-rc/
+const GATE_CLASSIFIER_RE = /\bphase_status\b|merge-gate-phases\.mts (?:static|phase)-rc/
 const GATE_BLAME_RE = /(^|[\s;{(])(fail=1|phase_record "?FAIL\b)/
 const STEP_RE = /^\s*step "([^"$]+)"/
 
