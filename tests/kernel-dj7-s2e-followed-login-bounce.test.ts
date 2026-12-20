@@ -126,10 +126,21 @@ describe('DJ-7 S2e followedLoginBounce: redirect, divergence and landing legs', 
     ])
   })
 
-  it('not_redirect: a 401, a 301 or a substantive 302 is no followed bounce', () => {
-    assert.equal(gapOf(pool({ ...bounce('/admin/login'), status: 401 }, landing(LOGIN))), 'not_redirect')
-    assert.equal(gapOf(pool({ ...bounce('/admin/login'), status: 301 }, landing(LOGIN))), 'not_redirect')
-    const substantive = bounce('/admin/login', { headers: { ...JSONH, location: '/admin/login' }, body: RECORD })
+  it('not_redirect: a 401, a 200 or a substantive 302 is no followed bounce (typed 3xx fold)', () => {
+    assert.equal(
+      gapOf(pool({ ...bounce('/admin/login'), status: 401 }, landing(LOGIN))),
+      'not_redirect',
+    )
+    assert.equal(
+      gapOf(pool({ ...bounce('/admin/login'), status: 200 }, landing(LOGIN))),
+      'not_redirect',
+    )
+    // Any 3xx the typed status fold reads as `redirect` (a method-preserving 307 here) is a redirect leg.
+    assert.equal(gapOf(pool({ ...bounce('/admin/login'), status: 307 }, landing(LOGIN))), 'bounce')
+    const substantive = bounce('/admin/login', {
+      headers: { ...JSONH, location: '/admin/login' },
+      body: RECORD,
+    })
     assert.equal(gapOf(pool(substantive, landing(LOGIN))), 'not_redirect')
   })
 
@@ -146,18 +157,34 @@ describe('DJ-7 S2e followedLoginBounce: redirect, divergence and landing legs', 
   })
 
   it('cross_origin: a target on another origin (an IdP is out of this leaf)', () => {
-    assert.equal(gapOf(pool(bounce('http://127.0.0.2:4410/admin/login'), landing(LOGIN))), 'cross_origin')
+    assert.equal(
+      gapOf(pool(bounce('http://127.0.0.2:4410/admin/login'), landing(LOGIN))),
+      'cross_origin',
+    )
   })
 
   it('self_target: a same-pathname post/redirect/get (302 /docs/1?x -> /docs/1)', () => {
     const docs = (e: Ex): Ex => ({ ...e, path: '/docs/1?x' })
-    const exs = [docs(OWNER), docs(PROBE), docs(bounce('/docs/1')), landing(LOGIN, { path: '/docs/1' })]
+    const exs = [
+      docs(OWNER),
+      docs(PROBE),
+      docs(bounce('/docs/1')),
+      landing(LOGIN, { path: '/docs/1' }),
+    ]
     assert.equal(gapOf(exs), 'self_target')
-    assert.equal(gapOf([docs(OWNER), docs(PROBE), docs(bounce('/docs/1?x')), landing(LOGIN)]), 'self_target')
+    assert.equal(
+      gapOf([docs(OWNER), docs(PROBE), docs(bounce('/docs/1?x')), landing(LOGIN)]),
+      'self_target',
+    )
   })
 
   it('no_divergent_principal: every credentialed copy of the request was redirected too (public PRG)', () => {
-    const redirected = (e: Ex, n: number): Ex => ({ ...e, status: 302, headers: { ...HTML, location: `/c/${n}` }, body: '' })
+    const redirected = (e: Ex, n: number): Ex => ({
+      ...e,
+      status: 302,
+      headers: { ...HTML, location: `/c/${n}` },
+      body: '',
+    })
     const exs = [redirected(OWNER, 1), redirected(PROBE, 2), bounce('/admin/login'), landing(LOGIN)]
     assert.equal(gapOf(exs), 'no_divergent_principal')
     // A credentialed 2xx on a different query is no divergence on the exact request.
@@ -166,27 +193,69 @@ describe('DJ-7 S2e followedLoginBounce: redirect, divergence and landing legs', 
   })
 
   it('principal_also_bounced (dialog-widget twin): a credentialed copy redirected to the same target', () => {
-    const also: Ex = { id: 'owner2', persona: 'owner_a', status: 302, headers: { ...HTML, location: '/admin/login' } }
-    assert.equal(gapOf([...pool(bounce('/admin/login'), landing(LOGIN)), also]), 'principal_also_bounced')
+    const also: Ex = {
+      id: 'owner2',
+      persona: 'owner_a',
+      status: 302,
+      headers: { ...HTML, location: '/admin/login' },
+    }
+    assert.equal(
+      gapOf([...pool(bounce('/admin/login'), landing(LOGIN)), also]),
+      'principal_also_bounced',
+    )
     const elsewhere: Ex = { ...also, headers: { ...HTML, location: '/admin/home' } }
     assert.equal(gapOf([...pool(bounce('/admin/login'), landing(LOGIN)), elsewhere]), 'bounce')
+    // The veto is wider than the credit: a credentialed GET of the same URL, or an unreadable Location, also vetoes.
+    const anyMethod: Ex = { ...also, method: 'GET' }
+    assert.equal(
+      gapOf([...pool(bounce('/admin/login'), landing(LOGIN)), anyMethod]),
+      'principal_also_bounced',
+    )
+    const unreadable: Ex = { ...also, headers: { ...HTML, location: '/a,/b' } }
+    assert.equal(
+      gapOf([...pool(bounce('/admin/login'), landing(LOGIN)), unreadable]),
+      'principal_also_bounced',
+    )
   })
 
   it('no_anon_landing: a persona-only landing, or no GET of the target at all', () => {
-    assert.equal(gapOf(pool(bounce('/admin/login'), landing(LOGIN, { persona: 'owner_a' }))), 'no_anon_landing')
+    assert.equal(
+      gapOf(pool(bounce('/admin/login'), landing(LOGIN, { persona: 'owner_a' }))),
+      'no_anon_landing',
+    )
     assert.equal(gapOf(pool(bounce('/admin/login'))), 'no_anon_landing')
-    assert.equal(gapOf(pool(bounce('/admin/login'), landing(LOGIN, { method: 'POST' }))), 'no_anon_landing')
+    assert.equal(
+      gapOf(pool(bounce('/admin/login'), landing(LOGIN, { method: 'POST' }))),
+      'no_anon_landing',
+    )
   })
 
-  it('landing_not_html_200: every anonymous landing must be a 200 text/html page without Location', () => {
-    assert.equal(gapOf(pool(bounce('/admin/login'), landing(LOGIN, { status: 404 }))), 'landing_not_html_200')
-    assert.equal(gapOf(pool(bounce('/admin/login'), landing(LOGIN, { headers: JSONH }))), 'landing_not_html_200')
+  it('landing_not_html_200: every anonymous landing is a whole 2xx text/html page without Location', () => {
+    assert.equal(
+      gapOf(pool(bounce('/admin/login'), landing(LOGIN, { status: 404 }))),
+      'landing_not_html_200',
+    )
+    assert.equal(
+      gapOf(pool(bounce('/admin/login'), landing(LOGIN, { headers: JSONH }))),
+      'landing_not_html_200',
+    )
+    // A 206 range slice (Content-Range) may hide the rest of the page.
+    const slice = landing(LOGIN, {
+      status: 206,
+      headers: { ...HTML, 'content-range': `bytes 0-${LOGIN.length - 1}/9999` },
+    })
+    assert.equal(gapOf(pool(bounce('/admin/login'), slice)), 'landing_not_html_200')
     const second = landing(LOGIN, { id: 'landing2', status: 500 })
-    assert.equal(gapOf(pool(bounce('/admin/login'), landing(LOGIN), second)), 'landing_not_html_200')
+    assert.equal(
+      gapOf(pool(bounce('/admin/login'), landing(LOGIN), second)),
+      'landing_not_html_200',
+    )
   })
 
   it('landing_body_unsealed: a truncated host binary custody never proves the page', () => {
-    const cut = Buffer.from(`${LOGIN}<form method="post"><input type="password">`).toString('base64')
+    const cut = Buffer.from(`${LOGIN}<form method="post"><input type="password">`).toString(
+      'base64',
+    )
     const l = landing(LOGIN, { extra: { responseBinary: { bodyBase64: cut, truncated: true } } })
     assert.equal(gapOf(pool(bounce('/admin/login'), l)), 'landing_body_unsealed')
   })
@@ -195,11 +264,21 @@ describe('DJ-7 S2e followedLoginBounce: redirect, divergence and landing legs', 
     const uuid = '3f2b8c1e-5a7d-4e9f-8b6c-2d1a0e9f7c35'
     const p = `/admin/items/${uuid}/view`
     const on = (e: Ex): Ex => ({ ...e, path: p })
-    const w = world([on(OWNER), on(PROBE), on(bounce(`/session/${uuid}`)), landing(LOGIN, { path: `/session/${uuid}` })])
+    const w = world([
+      on(OWNER),
+      on(PROBE),
+      on(bounce(`/session/${uuid}`)),
+      landing(LOGIN, { path: `/session/${uuid}` }),
+    ])
     assert.ok(w.fact('denied').objectIds.includes(uuid), 'structured path id is an object id')
     assert.equal(followedLoginBounce(w.fact('denied'), w.graph, isAnonLanding).kind, 'none')
     assert.equal(
-      gapOf([on(OWNER), on(PROBE), on(bounce(`/session/${uuid}`)), landing(LOGIN, { path: `/session/${uuid}` })]),
+      gapOf([
+        on(OWNER),
+        on(PROBE),
+        on(bounce(`/session/${uuid}`)),
+        landing(LOGIN, { path: `/session/${uuid}` }),
+      ]),
       'landing_links_object',
     )
     // The same id printed in the landing page body is no structured link.
@@ -216,17 +295,25 @@ describe('DJ-7 S2e credential gate (CG0-CG7) over the followed landing', () => {
   })
 
   it('CG1: exactly one live password input (signup twin: two; template copy is inert)', () => {
-    const two = page('<form method="post"><input type="email"><input type="password"><input type="password"></form>')
+    const two = page(
+      '<form method="post"><input type="email"><input type="password"><input type="password"></form>',
+    )
     assert.equal(gate(two), 'not_credential_gate')
-    assert.equal(gate(page('<form method="post"><input type="email"></form>')), 'not_credential_gate')
+    assert.equal(
+      gate(page('<form method="post"><input type="email"></form>')),
+      'not_credential_gate',
+    )
     assert.equal(gate(page(`${LOGIN_FORM}<template><input type="password"></template>`)), 'bounce')
   })
 
   it('CG2: one form holds it; any other form has only hidden inputs (scope parity with htmlFormScopes)', () => {
-    const logout = '<form method="post" action="/logout"><input type="hidden" name="t"><button>x</button></form>'
+    const logout =
+      '<form method="post" action="/logout"><input type="hidden" name="t"><button>x</button></form>'
     const search = '<form action="/search"><input type="search" name="q"></form>'
-    const comment = '<form method="post" action="/comments"><textarea name="body"></textarea></form>'
-    const nested = '<form method="post"><form action="/evil"><input type="email"><input type="password"></form>'
+    const comment =
+      '<form method="post" action="/comments"><textarea name="body"></textarea></form>'
+    const nested =
+      '<form method="post"><form action="/evil"><input type="email"><input type="password"></form>'
     const cases: readonly (readonly [string, number, FollowedBounceGap | 'bounce'])[] = [
       [page(LOGIN_FORM + logout), 2, 'bounce'],
       [page(LOGIN_FORM + search), 2, 'not_credential_gate'],
@@ -248,45 +335,80 @@ describe('DJ-7 S2e credential gate (CG0-CG7) over the followed landing', () => {
   })
 
   it('CG4: exactly one identifier + one password, no other typed input (share-passphrase twin)', () => {
-    const pass = page('<form method="post"><input type="password" name="passphrase"><button>Open</button></form>')
+    const pass = page(
+      '<form method="post"><input type="password" name="passphrase"><button>Open</button></form>',
+    )
     assert.equal(gate(pass), 'not_credential_gate')
-    const twoIds = page('<form method="post"><input name="org"><input type="email"><input type="password"></form>')
+    const twoIds = page(
+      '<form method="post"><input name="org"><input type="email"><input type="password"></form>',
+    )
     assert.equal(gate(twoIds), 'not_credential_gate')
-    const number = page('<form method="post"><input type="email"><input type="password"><input type="number"></form>')
+    const number = page(
+      '<form method="post"><input type="email"><input type="password"><input type="number"></form>',
+    )
     assert.equal(gate(number), 'not_credential_gate')
-    const area = page('<form method="post"><input type="email"><input type="password"><textarea></textarea></form>')
+    const area = page(
+      '<form method="post"><input type="email"><input type="password"><textarea></textarea></form>',
+    )
     assert.equal(gate(area), 'not_credential_gate')
-    const upper = page('<form method="post"><input TYPE="TEL"><input type="PassWord"><input type="IMAGE"></form>')
+    const upper = page(
+      '<form method="post"><input TYPE="TEL"><input type="PassWord"><input type="IMAGE"></form>',
+    )
     assert.equal(gate(upper), 'bounce')
   })
 
   it('CG5: new-password, disabled / hidden / inert controls are no current-credential gate', () => {
-    const np = page('<form method="post"><input type="email"><input type="password" autocomplete="new-password"></form>')
+    const np = page(
+      '<form method="post"><input type="email"><input type="password" autocomplete="new-password"></form>',
+    )
     assert.equal(gate(np), 'not_credential_gate')
     for (const flag of ['disabled', 'hidden', 'inert']) {
-      assert.equal(gate(page(`<form method="post"><input type="email"><input type="password" ${flag}></form>`)), 'not_credential_gate')
-      assert.equal(gate(page(`<form method="post" ${flag}><input type="email"><input type="password"></form>`)), 'not_credential_gate')
+      assert.equal(
+        gate(
+          page(`<form method="post"><input type="email"><input type="password" ${flag}></form>`),
+        ),
+        'not_credential_gate',
+      )
+      assert.equal(
+        gate(
+          page(`<form method="post" ${flag}><input type="email"><input type="password"></form>`),
+        ),
+        'not_credential_gate',
+      )
     }
   })
 
   it('CG6: the form posts same-origin (method post; empty or same-origin action)', () => {
-    const f = (attrs: string): string => page(`<form ${attrs}><input type="email"><input type="password"></form>`)
+    const f = (attrs: string): string =>
+      page(`<form ${attrs}><input type="email"><input type="password"></form>`)
     assert.equal(gate(f('method="get"')), 'not_credential_gate')
     assert.equal(gate(f('')), 'not_credential_gate')
-    assert.equal(gate(f('method="post" action="http://127.0.0.2:4410/login"')), 'not_credential_gate')
+    assert.equal(
+      gate(f('method="post" action="http://127.0.0.2:4410/login"')),
+      'not_credential_gate',
+    )
     assert.equal(gate(f('method="post" action="//127.0.0.2:4410/login"')), 'not_credential_gate')
     assert.equal(gate(f('method="post" action="&#x2f;session"')), 'bounce')
     assert.equal(gate(f('method="post" action=""')), 'bounce')
-    assert.equal(gate(`<base href="http://127.0.0.2:4410/">${f('method="post" action="login"')}`), 'not_credential_gate')
+    assert.equal(
+      gate(`<base href="http://127.0.0.2:4410/">${f('method="post" action="login"')}`),
+      'not_credential_gate',
+    )
   })
 
   it('CG7: a dialog / hidden / inert / popover / aria-hidden ancestor (dialog-widget pin)', () => {
     assert.equal(gate(page(`<p>Public</p><dialog>${LOGIN_FORM}</dialog>`)), 'not_credential_gate')
     for (const flag of ['hidden', 'inert', 'popover', 'aria-hidden="true"'])
       assert.equal(gate(page(`<div ${flag}>${LOGIN_FORM}</div>`)), 'not_credential_gate', flag)
-    assert.equal(gate(page(`<div><span aria-hidden="true">*</span></div><div>${LOGIN_FORM}</div>`)), 'bounce')
+    assert.equal(
+      gate(page(`<div><span aria-hidden="true">*</span></div><div>${LOGIN_FORM}</div>`)),
+      'bounce',
+    )
     // Unbalanced markup (no span tree): any concealing element anywhere fails closed.
-    assert.equal(gate(`<div><p>${LOGIN_FORM}<span aria-hidden="true">*</span>`), 'not_credential_gate')
+    assert.equal(
+      gate(`<div><p>${LOGIN_FORM}<span aria-hidden="true">*</span>`),
+      'not_credential_gate',
+    )
     assert.equal(gate(`<div><p>${LOGIN_FORM}`), 'bounce')
   })
 })
@@ -294,14 +416,18 @@ describe('DJ-7 S2e credential gate (CG0-CG7) over the followed landing', () => {
 const DENIED: AnonRefusalScope = { kind: 'denied_or_not_found' }
 const stateScope = (anonFact: FactExchange): AnonRefusalScope => ({
   kind: 'state',
-  witness: { anonFact: { ...anonFact, exchangeId: 'not-this-arm' } } as unknown as AnonStateRefusalInput,
+  witness: {
+    anonFact: { ...anonFact, exchangeId: 'not-this-arm' },
+  } as unknown as AnonStateRefusalInput,
 })
 const STATUS = { kind: 'refused', basis: 'status' }
 const NOT_REFUSED = { kind: 'not_refused', cause: 'not_refused' }
 
 describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
   const armOf = (w: World, withGraph: boolean): AnonReplayArm =>
-    withGraph ? anonArmOf(w.ex('denied'), w.fact('denied'), w.graph) : anonArmOf(w.ex('denied'), w.fact('denied'))
+    withGraph
+      ? anonArmOf(w.ex('denied'), w.fact('denied'), w.graph)
+      : anonArmOf(w.ex('denied'), w.fact('denied'))
 
   it('POST denied_or_not_found: admin-login shape and localized numeric login path both confirm', () => {
     for (const target of ['/admin/login', '/en/123/789-login/']) {
@@ -312,7 +438,12 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
   })
 
   it('clean twin: the same POST bounce whose landing is a public dialog widget is refused', () => {
-    const w = world(pool(bounce('/explore'), landing(page(`<p>Catalogue</p><dialog>${LOGIN_FORM}</dialog>`), { path: '/explore' })))
+    const w = world(
+      pool(
+        bounce('/explore'),
+        landing(page(`<p>Catalogue</p><dialog>${LOGIN_FORM}</dialog>`), { path: '/explore' }),
+      ),
+    )
     assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), NOT_REFUSED)
     const r = followedLoginBounce(w.fact('denied'), w.graph, isAnonLanding)
     assert.equal(r.kind === 'none' ? r.gap : r.kind, 'not_credential_gate')
@@ -325,11 +456,26 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
     assert.deepEqual(anonReplayRefusal(armOf(w, true), stateScope(w.fact('denied')), false), STATUS)
     assert.deepEqual(anonReplayRefusal(armOf(w, true), DENIED, false), STATUS)
     const post = world(pool(bounce('/admin/login'), landing(LOGIN)))
-    assert.deepEqual(anonReplayRefusal(armOf(post, true), stateScope(post.fact('denied')), false), NOT_REFUSED)
+    assert.deepEqual(
+      anonReplayRefusal(armOf(post, true), stateScope(post.fact('denied')), false),
+      NOT_REFUSED,
+    )
     // Clean twin of the read: the credentialed principals were redirected too.
-    const redirected = (e: Ex): Ex => ({ ...get(e), status: 302, headers: { ...HTML, location: '/admin/login' } })
-    const twin = world([redirected(OWNER), redirected(PROBE), get(bounce('/admin/login')), landing(LOGIN)])
-    assert.deepEqual(anonReplayRefusal(armOf(twin, true), stateScope(twin.fact('denied')), false), NOT_REFUSED)
+    const redirected = (e: Ex): Ex => ({
+      ...get(e),
+      status: 302,
+      headers: { ...HTML, location: '/admin/login' },
+    })
+    const twin = world([
+      redirected(OWNER),
+      redirected(PROBE),
+      get(bounce('/admin/login')),
+      landing(LOGIN),
+    ])
+    assert.deepEqual(
+      anonReplayRefusal(armOf(twin, true), stateScope(twin.fact('denied')), false),
+      NOT_REFUSED,
+    )
   })
 
   it('a followed bounce never lifts auth_denied, unauthenticated or write_protected', () => {
@@ -376,7 +522,8 @@ describe('DJ-7 S2e anonReplayRefusal wiring (paired TP vs clean twin)', () => {
       { kind: 'unauthenticated' },
       { kind: 'write_protected', ambientFree: false },
     ]
-    for (const scope of scopes) assert.deepEqual(anonReplayRefusal(bare, scope, false), NOT_REFUSED, scope.kind)
+    for (const scope of scopes)
+      assert.deepEqual(anonReplayRefusal(bare, scope, false), NOT_REFUSED, scope.kind)
     // A graph carrying no followed bounce changes nothing either (401 stays the HEAD reading).
     const u = world(pool({ ...bounce('/admin/login'), status: 401, headers: JSONH }))
     assert.deepEqual(

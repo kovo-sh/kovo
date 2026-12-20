@@ -1,12 +1,13 @@
 /**
  * DJ-7 S2e: the wire-proven FOLLOWED login bounce (k2 support leaf, zero URL / path wordlists). An anonymous same-origin
- * `302` / `303` / `307` / `308` reads as a login bounce only when the sealed fact graph itself proves where it went:
+ * `3xx` (the typed status fold's `redirect`) reads as a login bounce only when the sealed fact graph itself proves where it went:
  *
  *   - R (redirect leg): a non-substantive redirect with one attested single-URI `Location` resolving same-origin to a
  *     different pathname (a post / redirect / get back to the same page is no bounce);
- *   - D (principal divergence): a credentialed principal sent the exact same request (method, origin, path and query)
- *     and was served `2xx`, and no credentialed copy of it was redirected to the same target;
- *   - G (followed landing): every credential-free / guest `GET` of the target is a sealed, complete `200 text/html`
+ *   - D (principal divergence): a credentialed principal sent the exact same request (method, origin, path and query,
+ *     bound to the redirect's decoded operation) and was served `2xx`, and no credentialed request to the same URL
+ *     (any method) was redirected to the same target;
+ *   - G (followed landing): every credential-free / guest `GET` of the target is a sealed, complete `2xx text/html`
  *     page linking none of the redirect's object ids whose ONLY live form is a standalone single-credential login form
  *     ({@link credentialGate}: one identifier + one current password, posting same-origin, outside any dialog or hidden
  *     subtree, with no other user-editable field on the page).
@@ -20,8 +21,10 @@ import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { htmlElementSpans } from './html-element-spans.ts'
 import { isSingleLocationUri } from './redirect-target-grammar.ts'
+import { foldStatus } from './typed-outcome.ts'
 
 export type FollowedBounceGap =
   | 'not_redirect'
@@ -43,17 +46,8 @@ export type FollowedLoginBounce =
 
 const none = (gap: FollowedBounceGap): FollowedLoginBounce => Object.freeze({ kind: 'none', gap })
 
-function isRedirectStatus(status: number | null): boolean {
-  switch (status) {
-    case 302:
-    case 303:
-    case 307:
-    case 308:
-      return true
-    default:
-      return false
-  }
-}
+/** A wire `3xx` under the one typed status fold (never a raw status literal). */
+const isRedirectStatus = (status: number | null): boolean => foldStatus(status).kind === 'redirect'
 
 /** The exchange's request URL with its fragment cleared (`null` when it does not parse). */
 function requestUrl(x: FactExchange): URL | null {
@@ -72,9 +66,6 @@ function redirectTarget(x: FactExchange): URL | null {
   return u
 }
 
-const sameRequest = (x: FactExchange, f: FactExchange): boolean =>
-  x.method === f.method && x.origin === f.origin && x.pathAndQuery === f.pathAndQuery
-
 /** The followed login-bounce reading of `f` over `graph` (see module doc). */
 export function followedLoginBounce(
   f: FactExchange,
@@ -89,10 +80,26 @@ export function followedLoginBounce(
   if (source === null || target === null) return none('location_unattested')
   if (target.origin !== source.origin) return none('cross_origin')
   if (target.href === source.href || target.pathname === source.pathname) return none('self_target')
-  const principals = graph.exchanges.filter(x => x.canonicalActor !== null && sameRequest(x, f))
-  if (!principals.some(x => isHttp2xx(x.status))) return none('no_divergent_principal')
-  for (const x of principals)
-    if (isRedirectStatus(x.status) && (redirectTarget(x)?.href ?? target.href) === target.href)
+  // D1 (credit): a credentialed `2xx` on the exact request, bound to `f`'s decoded operation.
+  const divergent = graph.exchanges.some(
+    x =>
+      x.canonicalActor !== null &&
+      isHttp2xx(x.status) &&
+      x.method === f.method &&
+      x.origin === f.origin &&
+      x.pathAndQuery === f.pathAndQuery &&
+      bindEvidence([operationRequirement(f, x)]).bound,
+  )
+  if (!divergent) return none('no_divergent_principal')
+  // D2 (veto, so wider than D1): a credentialed request to the same URL under ANY method redirected to the target, or
+  // whose redirect target is unreadable, fails closed.
+  for (const x of graph.exchanges)
+    if (
+      x.canonicalActor !== null &&
+      isRedirectStatus(x.status) &&
+      requestUrl(x)?.href === source.href &&
+      (redirectTarget(x)?.href ?? target.href) === target.href
+    )
       return none('principal_also_bounced')
   const landings = graph.exchanges.filter(
     g =>
@@ -104,10 +111,12 @@ export function followedLoginBounce(
   if (landings.length === 0) return none('no_anon_landing')
   const linked = new Set(f.objectIds)
   for (const g of landings) {
+    // A `2xx` whole representation: a `Content-Range` (`206`) slice may hide the rest of the page.
     if (
-      g.status !== 200 ||
+      foldStatus(g.status).kind !== 'ok' ||
       !hasMediaType(g.responseHeaders, 'text/html') ||
       headerCI(g.responseHeaders, 'location') !== '' ||
+      headerCI(g.responseHeaders, 'content-range') !== '' ||
       repeated.has(g.exchangeId)
     )
       return none('landing_not_html_200')
@@ -223,13 +232,24 @@ function credentialGate(html: string, target: URL): boolean {
     if (t.name === 'base') base = true
     if (t.kind === 'startTag' && t.name === 'form') {
       if (open === null) {
-        open = { start: t.start, attrs: t.attributes, passwords: [], identifiers: [], editable: 0, visible: 0 }
+        open = {
+          start: t.start,
+          attrs: t.attributes,
+          passwords: [],
+          identifiers: [],
+          editable: 0,
+          visible: 0,
+        }
         forms.push(open)
       }
       continue
     }
     const role: InputRole | 'field' | null =
-      t.name === 'input' ? inputRole(attr(t.attributes, 'type')) : t.name === 'textarea' || t.name === 'select' ? 'field' : null
+      t.name === 'input'
+        ? inputRole(attr(t.attributes, 'type'))
+        : t.name === 'textarea' || t.name === 'select'
+          ? 'field'
+          : null
     if (role === null) continue
     if (role === 'password') passwords += 1
     const hidden = t.name === 'input' && attr(t.attributes, 'type') === 'hidden'
@@ -250,7 +270,8 @@ function credentialGate(html: string, target: URL): boolean {
   if (form.identifiers.length !== 1 || form.editable !== 0) return false
   const pw = form.passwords[0]!
   if (asciiTokens(attr(pw, 'autocomplete') ?? '').includes('new-password')) return false
-  if (inertControl(pw) || inertControl(form.identifiers[0]!) || inertControl(form.attrs)) return false
+  if (inertControl(pw) || inertControl(form.identifiers[0]!) || inertControl(form.attrs))
+    return false
   if (attr(form.attrs, 'method') !== 'post') return false
   const actionRaw = form.attrs.find(a => a.name === 'action')?.value
   const action = actionRaw === undefined ? '' : decodeHtmlWireCharRefs(actionRaw)
@@ -258,7 +279,12 @@ function credentialGate(html: string, target: URL): boolean {
   const spans = htmlElementSpans(html)
   if (spans === null)
     return !tokens.some(
-      t => !t.inTemplate && (t.kind === 'startTag' || t.kind === 'rawText') && concealing(t.name, t.attributes),
+      t =>
+        !t.inTemplate &&
+        (t.kind === 'startTag' || t.kind === 'rawText') &&
+        concealing(t.name, t.attributes),
     )
-  return !spans.some(s => s.start <= form.start && form.start < s.end && concealing(s.name, s.attributes))
+  return !spans.some(
+    s => s.start <= form.start && form.start < s.end && concealing(s.name, s.attributes),
+  )
 }
