@@ -261,7 +261,13 @@ export async function armOwnFkControl(
   const reader = premise.afterRead
   try {
     for (let i = 0; i < 2; i += 1) {
-      const plan = await planOwnWrite(core, state, probe, premise, mintOwnCanary(core, state, premise))
+      const plan = await planOwnWrite(
+        core,
+        state,
+        probe,
+        premise,
+        mintOwnCanary(core, state, premise),
+      )
       if (plan.kind === 'skipped') {
         core.onCounter?.(`${COUNTER}.skipped.${plan.reason}`)
         return
