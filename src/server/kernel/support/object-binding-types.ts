@@ -186,6 +186,32 @@ export type AudienceControlWitness =
     }
   | { readonly kind: 'prober_parent_read_denied'; readonly controlRef: AttestedExchangeRef }
 
+/**
+ * DJ6-S2: why `pathSwap` (`object-binding-path-swap.ts`) refused a probe path's slot swap; a k2 PRG leg refusal
+ * detail, never a reject code of its own (the tenancy oracle reports it under `victim_object_binding_missing`).
+ */
+export type PathSwapRefusal =
+  /** Unequal lengths, no shared object slot, a query / fragment target, or two non-distinct principals. */
+  | 'swap_shape'
+  /** The collection segment right before the object differs. */
+  | 'swap_adjacent_collection'
+  /** A differing slot of one class on both sides no witness covers (two static words, two unminted labels). */
+  | 'swap_slot_unwitnessed'
+  /** More than one denied parent container (or a tenant-free parent swap). */
+  | 'swap_multi_parent'
+  /** A principal other than the owner and the prober (anonymous included) was served the probe's target. */
+  | 'swap_public_target'
+  /** The prober's persona or tenant acts under, or was served a target spelling, the owner's tenant. */
+  | 'swap_prober_membership'
+  /** No boundary refusal (owner refused the probe's target, prober refused the anchor's, or a third tenant refused it). */
+  | 'swap_no_boundary_denial'
+  /** A mutation that may have committed is interleaved with the anchor, the probe and the denial. */
+  | 'swap_unquiet'
+  /** The probe rewrites a static alias prefix AND swaps a slot. */
+  | 'swap_alias_mixed'
+  /** The two segments of one slot are of different classes (tenant vs id, id vs static word). */
+  | 'swap_slot_class_mismatch'
+
 export type ObjectBindingRejectCode =
   | 'unattested_seed_lacks_non_entitlement'
   | 'shared_container_entitled'
