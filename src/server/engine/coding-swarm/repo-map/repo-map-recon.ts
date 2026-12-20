@@ -9,8 +9,8 @@
  *     turn limit, one soft `[host notice]` near the wall (`repoMapWrapUpNotice`). The run's stop signal aborts it too.
  *   - Settlement: on every reply without a tool call the host reads `/kovo-scratch/repo-map.json` and validates it
  *     (`validateRepoMapArtifact` against `/kovo-shared/repo-files.txt` + host line counts); a missing / malformed file
- *     is answered with the raw reason (after the wrap-up notice the recon ends instead). A valid file written before
- *     the wall still publishes.
+ *     is answered with the raw reason (after the wrap-up notice, or when the model answered the previous notice
+ *     without running a tool, the recon ends instead). A valid file written before the wall still publishes.
  *   - Publication: the jailed artifact (redacted) is written atomically to `/kovo-shared/repo-map.json` (read-only in
  *     every workspace); route gaps are computed on the host once the floor settled (`computeRepoMapCoverageGaps` over
  *     `openapi-routes.jsonl` and the observed surface). The promise never rejects: every fault is a `failed` outcome.
@@ -208,6 +208,9 @@ async function converse(
     return failed('workspace_error', `${REPO_FILES_DOC} is absent on the run-shared plane`)
   const hostFile = join(ws.scratchDir, REPO_MAP_DOC)
   let noticed = false
+  // The turn the last settle notice went out on: a text-only reply on the very next turn ran no tool, so the scratch
+  // file cannot have changed and the same notice would only repeat (a model that declines it hot-loops otherwise).
+  let retriedAtTurn: number | null = null
   const conv = await runToolConversation<Extract<FileCheck, { kind: 'valid' }>>({
     llm: {
       complete: async req => {
@@ -222,11 +225,13 @@ async function converse(
     opening: renderRepoMapOpening(i.cfg.target, wall.wallMs),
     tools: CODING_SWARM_TOOLS,
     sandbox: ws.sandbox,
-    settle: async () => {
+    settle: async t => {
       const check = await checkRepoMapFile(hostFile, repo)
       if (check.kind === 'valid') return { kind: 'done', value: check }
+      if (noticed || retriedAtTurn === t.turn - 1) return null
       i.counter(`repo_map.settle_retry.${check.kind}`)
-      return noticed ? null : { kind: 'retry', toolResult: retryNotice(check) }
+      retriedAtTurn = t.turn
+      return { kind: 'retry', toolResult: retryNotice(check) }
     },
     wrapUpNotice: nowMs => {
       const notice = repoMapWrapUpNotice({

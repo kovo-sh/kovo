@@ -345,6 +345,21 @@ describe('Turn-0 repo map: TP (polyglot recon)', () => {
     assert.equal(h.counts.get('repo_map.settle_retry.no_file'), 1)
     assert.equal(h.counts.get('repo_map.settle_retry.malformed'), 1)
   })
+
+  test('a text-only answer to the notice ran no tool: the recon ends instead of repeating the notice', async () => {
+    const h = harness()
+    const llm = scriptedLlm(h, () => textTurn('I mapped it.'))
+    const o = await launch(h, llm)
+    assert.deepEqual(o, {
+      kind: 'failed',
+      reason: 'no_file',
+      detail: '/kovo-scratch/repo-map.json does not exist',
+    })
+    assert.equal(h.requests.length, 2)
+    assert.match(lastUser(h.requests[1]!), /^\[host notice\] \/kovo-scratch\/repo-map\.json does not exist/)
+    assert.equal(h.counts.get('repo_map.settle_retry.no_file'), 1)
+    assert.equal(h.counts.get('repo_map.turns'), 2)
+  })
 })
 
 describe('Turn-0 repo map: NT-1 (hallucinated / secret refs drop fail-closed)', () => {
