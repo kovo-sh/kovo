@@ -87,9 +87,11 @@ import {
 } from './seam-role-witness-port.ts'
 import { verdictTargetRouteOf } from './seam-verdict-target-route.ts'
 import type { VerifySettlementSource } from './swarm-floor.ts'
+import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import {
   calibrationFieldOf,
   hostReceiptTargetOf,
+  isHostSettledIdentity,
   type HostConfirmedProofReceipt,
 } from './seam-host-receipt.ts'
 import { assertNever, horizonEngineBounds, resolveRunTimeHorizon } from './seam-contracts.ts'
@@ -212,6 +214,31 @@ function confirmingRound(outcome: ProofScriptOutcome): Record<string, unknown> |
   return null
 }
 
+/** The identity a confirmed receipt persists under, or the typed reason the host refuses to persist it. */
+type HostReceiptIdentity =
+  | { readonly kind: 'settled'; readonly oracle: string; readonly vulnClass: string }
+  | {
+      readonly kind: 'refused'
+      readonly reasonCode: 'oracle_not_routable' | 'oracle_not_settled_identity'
+    }
+
+/**
+ * The child oracle a confirmed universal (`--prove` without `<oracle>`) outcome settled through: the confirming
+ * round's settled witness, else the verdict oracle the host reported. `null` (fail closed) when neither names a
+ * concrete child oracle (still `universal`, or empty).
+ */
+function universalSettledOracleOf(
+  round: Record<string, unknown> | null,
+  outcome: ProofScriptOutcome,
+): string | null {
+  const witness = round?.['witness'] as { kind?: unknown; oracle?: unknown } | null | undefined
+  const settled =
+    witness && typeof witness === 'object' && witness.kind === 'settled'
+      ? witness.oracle
+      : outcome.oracle
+  return typeof settled === 'string' && settled && !isUniversalProveOracle(settled) ? settled : null
+}
+
 /** Exchange / OOB event ids both confirming rounds' kernel receipts cited (round 1 first, de-duplicated). */
 function allRoundIds(outcome: ProofScriptOutcome, key: 'exchangeIds' | 'oobEventIds'): string[] {
   const ids = [outcome.receipt?.['round1'], outcome.receipt?.['round2']].flatMap(r => {
@@ -261,6 +288,7 @@ type HostReceiptPersistence =
       readonly reasonCode:
         | 'host_receipt_sink_unbound'
         | 'host_receipt_target_unrecorded'
+        | 'oracle_not_settled_identity'
         | 'finding_sink_persist_failed'
       readonly hint: string
     }
@@ -448,7 +476,8 @@ export function createSeamKernelPort(
       source,
       {
         confirmed: settled.confirmed,
-        oracle: input.oracle,
+        // A confirmed bare `--prove` reports the child oracle it settled through (the persisted identity's route).
+        oracle: settled.confirmed ? settled.oracle : input.oracle,
         reasonCode: settled.reasonCode ?? null,
         failedStage: settled.failedStage ?? 'kernel_prove',
         findingId: settled.receiptId ?? null,
@@ -523,6 +552,11 @@ export function createSeamKernelPort(
     if (!persist) {
       const hint = `No run FindingSink can persist ${receipt.oracle}.`
       return { kind: 'refused', reasonCode: 'host_receipt_sink_unbound', hint }
+    }
+    // The sink refuses an identity the prove host does not settle: name that refusal, never `target_unrecorded`.
+    if (!isHostSettledIdentity(kernel, receipt)) {
+      const hint = `${receipt.oracle} (${receipt.vulnClass}) is not an identity the prove host settles.`
+      return { kind: 'refused', reasonCode: 'oracle_not_settled_identity', hint }
     }
     let ref: ReturnType<typeof persist>
     try {
@@ -618,19 +652,29 @@ export function createSeamKernelPort(
    * The persisted identity of a host-confirmed receipt: the canonical route under the confirming round's host-settled
    * class (`sqli_error`, `nosqli`, `cmdi`, ...) else the route's kernel vulnClass; for an oracle the host itself
    * settled outside the route table (a registered v8 family or a kernel single-hop vulnClass, both matched by exact id
-   * in `routesOracle`) the oracle id, which IS the kernel class. `null` only when the host cannot route the oracle.
+   * in `routesOracle`) the oracle id, which IS the kernel class. A bare `--prove` (`universal`) has no identity of its
+   * own: it persists under the child oracle its confirming round settled through, and fails closed when none settled.
    */
-  function hostReceiptIdentity(
-    oracle: string,
-    outcome: ProofScriptOutcome,
-  ): { oracle: string; vulnClass: string } | null {
-    const route = resolveOracleRoute(oracle)
-    if (route) {
-      const settled = confirmingRound(outcome)?.['vulnClass']
-      const vulnClass = typeof settled === 'string' && settled ? settled : route.kernelVulnClass
-      return { oracle: route.canonical, vulnClass }
-    }
-    return proveHost.routesOracle(oracle) ? { oracle, vulnClass: oracle } : null
+  function hostReceiptIdentity(oracle: string, outcome: ProofScriptOutcome): HostReceiptIdentity {
+    const round = confirmingRound(outcome)
+    const declared = isUniversalProveOracle(oracle)
+      ? universalSettledOracleOf(round, outcome)
+      : oracle
+    if (declared === null) return { kind: 'refused', reasonCode: 'oracle_not_settled_identity' }
+    const route = resolveOracleRoute(declared)
+    const settledClass = round?.['vulnClass']
+    const identity = route
+      ? {
+          oracle: route.canonical,
+          vulnClass:
+            typeof settledClass === 'string' && settledClass ? settledClass : route.kernelVulnClass,
+        }
+      : proveHost.routesOracle(declared)
+        ? { oracle: declared, vulnClass: declared }
+        : null
+    return identity
+      ? { kind: 'settled', ...identity }
+      : { kind: 'refused', reasonCode: 'oracle_not_routable' }
   }
 
   /**
@@ -645,13 +689,14 @@ export function createSeamKernelPort(
   ): ProofScriptOutcome {
     if (!outcome.confirmed) return outcome
     const identity = hostReceiptIdentity(input.oracle, outcome)
-    if (!identity) {
-      st.bump('kernel.script_sink_rejected.oracle_not_routable')
-      const hint = `No run FindingSink can persist ${input.oracle}.`
-      return sinkRejected(input, outcome, 'oracle_not_routable', hint)
+    if (identity.kind === 'refused') {
+      st.bump(`kernel.script_sink_rejected.${identity.reasonCode}`)
+      const hint = `No run FindingSink can persist ${input.oracle} (settled as ${outcome.oracle}).`
+      return sinkRejected(input, outcome, identity.reasonCode, hint)
     }
     const persisted = persistReceipt({
-      ...identity,
+      oracle: identity.oracle,
+      vulnClass: identity.vulnClass,
       confirmed: outcome.confirmed,
       reasonCode: outcome.reasonCode ?? 'kernel_confirmed',
       exchangeIds: allRoundIds(outcome, 'exchangeIds'),
