@@ -129,8 +129,10 @@ function sealedRowsOf(rows: readonly PersonaPlantedRow[] | undefined) {
 }
 
 /**
- * The hop as the kernel's DB row-diff stage reads its probe (`probeRequestValues`: one unsent exchange sealed alone), so
- * the host brackets exactly the rows the kernel can judge addressed. `null`: the request side does not decode whole.
+ * The hop as the kernel's DB row-diff stage reads its probe (`probeRequestValues`), so the host brackets exactly the
+ * rows the kernel can judge addressed. The hop is not sent yet: it is sealed alone in a throwaway request-plane view
+ * whose `status: 0` only marks "no response" (the seal admits no status-less envelope; only request planes are read,
+ * and the view is never cited). `null`: the request side does not decode whole.
  */
 function hopRequestValues(
   hop: Pick<PreProbeHop, 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
@@ -139,7 +141,8 @@ function hopRequestValues(
     exchanges: [
       {
         exchangeId: 'db-row-bracket-hop',
-        seq: 0,
+        seq: 1,
+        status: 0,
         origin: hop.resolvedUrl.origin,
         method: hop.method,
         pathAndQuery: hop.resolvedUrl.pathname + hop.resolvedUrl.search,
