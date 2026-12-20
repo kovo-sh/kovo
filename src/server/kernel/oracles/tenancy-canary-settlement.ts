@@ -49,6 +49,7 @@ import {
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
 import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
+import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
 import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import {
   boundProbeState,
@@ -205,6 +206,8 @@ function findDeniedControl(
       ? dataPayloadMayContainCanary(c, cf, victim.canary)
       : servedMayHold(c, victim.canary)
     if (isRefusedControl(c, cf, pf, victim) && !(mode === 'read' && leaked)) return c.exchangeId
+    const ar = isAnonExchange(c) && !isBaseline && mode === 'read' ? anonArmOf(c, cf, graph) : null
+    if (ar && isAnonReplayRefused(ar, { kind: 'denied_or_not_found' }, leaked)) return c.exchangeId // DJ-7 S2g
     if (!leaked && inert(c, cf)) return c.exchangeId // P1: an inert anon write / delete replay
   }
   return null
@@ -384,12 +387,10 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   }
 }
 
-/**
- * TENANCY-CANARY-SEEDS-WRITE-PUB: in a non-peer delete round, the attacker's bare same-method REST delete of the probe
+/** TENANCY-CANARY-SEEDS-WRITE-PUB: in a non-peer delete round, the attacker's bare same-method REST delete of the probe
  * path with exactly ONE other path segment (another object; no query / body) leaves the window veto only when it never
  * names a victim target / canary and its id is seen in no victim-tenant exchange nor the probe (cascade parent, alias).
- * Non-REST, encoded or dot-segment ids and every victim-referenced id stay vetoed (fail closed).
- */
+ * Non-REST, encoded or dot-segment ids and every victim-referenced id stay vetoed (fail closed). */
 function collateralOwnDelete(
   graph: EvidenceFactGraph,
   input: TenancyCanaryInput,
@@ -401,10 +402,9 @@ function collateralOwnDelete(
   const probe = input.probeExchange,
     pf = graph.exchangesById.get(oracleFactId(probe))
   if (input.mode !== 'delete' || peer || !pf) return false
-  // Every authenticated victim-tenant exchange (mint body, list reads, readbacks) plus the probe's own response.
   const vt = normStr(input.beforeReadExchange?.actorTenant)
   const victimViews = [
-    probe,
+    probe, // the probe's own response plus every authenticated victim-tenant exchange (mint body, list reads, readbacks)
     ...[
       ...opt(input.beforeReadExchange),
       ...opt(input.victimSetupExchange),
