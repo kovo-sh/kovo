@@ -53,11 +53,10 @@ test('real CLI: >= 8/8 G4 violations judged at 0/15 decoy FP, every recall-miss 
 })
 
 test('the recall-miss corpus covers every intake path (explore, unresolved Tier 1, RPC ?input= denial)', () => {
-  assert.deepEqual(new Set(RECALL_MISS_CASES.map(c => c.kind)), new Set([
-    'tier1_unresolved',
-    'explore_unproved',
-    'rpc_input_denial',
-  ]))
+  assert.deepEqual(
+    new Set(RECALL_MISS_CASES.map(c => c.kind)),
+    new Set(['tier1_unresolved', 'explore_unproved', 'rpc_input_denial']),
+  )
   const rpc = RECALL_MISS_CASES.find(c => c.kind === 'rpc_input_denial')!
   assert.ok(rpc.kind === 'rpc_input_denial' && rpc.expectInBrief.includes('?input='))
 })

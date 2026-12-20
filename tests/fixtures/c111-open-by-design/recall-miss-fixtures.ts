@@ -136,7 +136,8 @@ function sealedRow(
     },
   }
   const read = readKernelInputSnapshot(JSON.stringify(snapshot), KIS_INLINE_ONLY)
-  if (!read.ok) throw new Error(`recall-miss ${id}: synthesized capsule unreadable (${read.reason})`)
+  if (!read.ok)
+    throw new Error(`recall-miss ${id}: synthesized capsule unreadable (${read.reason})`)
   return { id, snapshot: read.snapshot }
 }
 

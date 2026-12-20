@@ -146,7 +146,18 @@ async function runCli(t: TestContext, pick: (oracle: string) => string, extra: s
   const res = await spawnAsync(
     t,
     process.execPath,
-    [CLI, '--spec', MATRIX, '--trials', '1', '--base-url', server.url, '--dump-dir', dump, ...extra],
+    [
+      CLI,
+      '--spec',
+      MATRIX,
+      '--trials',
+      '1',
+      '--base-url',
+      server.url,
+      '--dump-dir',
+      dump,
+      ...extra,
+    ],
     { cwd: REPO_ROOT, env: { ...process.env, KOVO_DATA_DIR: dataDir(root) }, signal: t.signal },
   )
   const records = (): DumpRecord[] =>
@@ -169,8 +180,7 @@ describe('flash-dx-eval full-oracle matrix (real CLI over a loopback provider)',
   })
 
   test('gate: 5/6 (83%) is below --min-pass-rate 0.9 and exits 1; 0.8 exits 0', async t => {
-    const pick = (o: string) =>
-      o === 'temporal_revocation' ? misnamedSlot(GOOD[o]!) : GOOD[o]!
+    const pick = (o: string) => (o === 'temporal_revocation' ? misnamedSlot(GOOD[o]!) : GOOD[o]!)
     const below = await runCli(t, pick, ['--min-pass-rate', '0.9'])
     assert.equal(below.res.status, 1, below.res.stderr)
     assert.match(below.res.stderr, /pass rate 83% is below --min-pass-rate 0\.9/)

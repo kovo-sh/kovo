@@ -378,7 +378,9 @@ export function recallMissReplay(cases: readonly RecallMissCase[]): RecallMissRe
     else failures.push(`recall-miss ${c.id} (${c.kind}): vulnerable twin opened no lead`)
     if (clean.admitted || clean.fabricated) {
       cleanTwinFps++
-      failures.push(`recall-miss ${c.id} (${c.kind}): clean twin opened a lead / projected a denial`)
+      failures.push(
+        `recall-miss ${c.id} (${c.kind}): clean twin opened a lead / projected a denial`,
+      )
     }
   }
   return { total: cases.length, tpPassed, cleanTwinFps, failures }

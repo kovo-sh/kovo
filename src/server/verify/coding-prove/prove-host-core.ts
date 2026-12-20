@@ -345,7 +345,10 @@ export function isRoutableOracle(
   return kernelVulnClassOf(core, oracle) !== null
 }
 
-export function kernelVulnClassOf(core: Pick<ProveHostCore, 'kernel'>, oracle: string): string | null {
+export function kernelVulnClassOf(
+  core: Pick<ProveHostCore, 'kernel'>,
+  oracle: string,
+): string | null {
   const specs = core.kernel.terminalOracles
   return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
 }
