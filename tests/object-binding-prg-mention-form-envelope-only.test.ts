@@ -7,7 +7,10 @@
  * stays `unreadable` and the create never counts as a fresh mint of the id its `302 Location` points at.
  *   - FP twins (`victim_object_binding_missing`): a binary or undeclared create body naming the Location id as a
  *     non-ASCII spelling (and, as before, as ASCII digits); a multipart create naming it in a part.
- *   - TPs: a multipart create and a repeated-key urlencoded create whose bodies never name the id still confirm.
+ *   - P0 3262cf3bf2f0 FP twins: a `multipart/form-data` create whose part declares a binary / nested media type, a
+ *     non-ASCII charset or an extra coding header, naming the id in a non-ASCII spelling.
+ *   - TPs: a multipart create of text parts and a repeated-key urlencoded create whose bodies never name the id still
+ *     confirm.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -119,6 +122,35 @@ describe('OB-R7-1 P0: only a declared form envelope is read as body tokens by PR
   it('FP twin: the same multipart create naming the id in a part never binds', () => {
     const body = `${upload}${CANARY}\r\n${part('ref', '77')}--${B}--\r\n`
     assert.equal(verdict(body, `multipart/form-data; boundary=${B}`), UNBOUND)
+  })
+  // P0 3262cf3bf2f0: the outer type is `multipart/form-data`, but a part declares a binary media type and names the id
+  // as a one-byte varint. Only a body whose every part is declared text is token-read; this one stays `unreadable`.
+  const typed = (type: string, value: string) =>
+    `--${B}\r\nContent-Disposition: form-data; name="rec"; filename="r.bin"\r\nContent-Type: ${type}\r\n\r\n${value}\r\n`
+  for (const type of [
+    'application/x-protobuf',
+    'application/octet-stream',
+    'multipart/mixed; boundary=x',
+  ]) {
+    it(`FP twin: a multipart/form-data create whose ${type} part names the id as a varint never binds`, () => {
+      const body = `${upload}${CANARY}\r\n${typed(type, '\u0010M')}--${B}--\r\n`
+      assert.equal(verdict(body, `multipart/form-data; boundary=${B}`), UNBOUND)
+    })
+  }
+  it('FP twin: a text/plain part in a non-ASCII charset never binds', () => {
+    const body = `${upload}${CANARY}\r\n${typed('text/plain; charset=cp037', '\u00f7\u00f7')}--${B}--\r\n`
+    assert.equal(verdict(body, `multipart/form-data; boundary=${B}`), UNBOUND)
+  })
+  it('FP twin: a part carrying a header beyond disposition and type never binds', () => {
+    const extra = `--${B}\r\nContent-Disposition: form-data; name="rec"\r\nContent-Encoding: x-varint\r\n\r\nM\r\n`
+    assert.equal(
+      verdict(`${upload}${CANARY}\r\n${extra}--${B}--\r\n`, `multipart/form-data; boundary=${B}`),
+      UNBOUND,
+    )
+  })
+  it('TP: the same multipart create with a text/plain; charset=utf-8 part not naming the id confirms', () => {
+    const body = `${upload}${CANARY}\r\n${typed('text/plain; charset=UTF-8', 'note')}--${B}--\r\n`
+    assert.equal(verdict(body, `multipart/form-data; boundary=${B}`), 'confirmed')
   })
   it('TP: a repeated-key urlencoded create without the id confirms', () => {
     const body = `title=${CANARY}&tag=a&tag=b`

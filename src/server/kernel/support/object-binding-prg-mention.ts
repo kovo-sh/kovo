@@ -6,13 +6,13 @@
  *     object handle, so it is blanked before a whole-token read (a small id `1` is a token of `127.0.0.1`).
  *   - `requestRawMentionsId` / `clientSentMentionsId` (OB R8: a 3-state {@link RequestMention}): a request names the id
  *     in a decoded address slot (`mentioned`), provably does not (`absent`), or cannot be read (`unreadable`). A
- *     declared form body the slot decoder does not model (a multipart envelope, a repeated form key) no longer makes the
- *     WHOLE request undecidable: its target and headers keep their slot reading and the body alone is read as whole
- *     tokens, raw and under every one-layer ASCII decoding. Any other undecidable body (an undeclared or non-form media
- *     type, a JSON gap) reads `unreadable`. A body token, a repeated header, a lossy body, nested escapes, a
- *     transfer-encoded part, a NUL byte or a digest-only (hashed, never read) upload reads
- *     `unreadable`, never `mentioned`: a veto caller (`!== 'absent'`) and an exemption caller (`=== 'mentioned'`)
- *     both fail closed on it.
+ *     declared form TEXT body the slot decoder does not model (a multipart envelope of text parts, a repeated form key)
+ *     no longer makes the WHOLE request undecidable: its target and headers keep their slot reading and the body alone
+ *     is read as whole tokens, raw and under every one-layer ASCII decoding. Any other undecidable body (an undeclared
+ *     or non-form media type, a multipart part declaring a non-text media type, a JSON gap) reads `unreadable`. A body
+ *     token, a repeated header, a lossy body, nested escapes, a transfer-encoded part, a NUL byte or a digest-only
+ *     (hashed, never read) upload reads `unreadable`, never `mentioned`: a veto caller (`!== 'absent'`) and an
+ *     exemption caller (`=== 'mentioned'`) both fail closed on it.
  *   - `locationReissuesId`: a `Location` names the id other than as a verbatim echo of one of its own request's query
  *     parameters (a login redirect forwarding `?next=/en/123/notes/2/` reissues nothing; a server-injected id does).
  *     The query is read losslessly (raw, echoed values blanked), never only through a pair or form parser.
@@ -94,21 +94,77 @@ function slotMention(
   const bare = extractRequestAddressSurface({ ...req, body: null })
   if (bare.kind === 'undecidable') return 'unreadable'
   if (named(bare.slots)) return 'mentioned'
-  return declaresFormBody(req.headers.entries) ? bodyTokenMention(req.body, x, key) : 'unreadable'
+  return declaresFormText(req.headers.entries, req.body)
+    ? bodyTokenMention(req.body, x, key)
+    : 'unreadable'
 }
 
 /**
- * OB-R7-1 P0: the body declares a form media type (`multipart/form-data`, `application/x-www-form-urlencoded`; the
- * essence read exactly as the slot decoder's `bodyPlane` reads it), so its gap is a form envelope the decoder
- * recognizes but cannot slot (a multipart part it does not model, a repeated key). Any other body (an undeclared or
- * unknown media type, a JSON gap) can name an id in a spelling no ASCII token reading sees (a binary varint), so it
- * stays `unreadable`, never a token-read `absent`.
+ * OB-R7-1 P0: every byte of the body is declared form TEXT, so a whole ASCII token reading sees every spelling of an
+ * id the server can read in it: an `application/x-www-form-urlencoded` body, or a well-formed `multipart/form-data`
+ * envelope (RFC 7578) whose every part is a text part ({@link isTextPart}). The essence is read exactly as the slot
+ * decoder's `bodyPlane` reads it. Any other body (an undeclared or unknown media type, a JSON gap, a part declaring a
+ * binary or nested media type, a non-ASCII-compatible charset, an unparsed part header or an envelope this grammar does
+ * not split exactly) can name an id in a spelling no ASCII token reading sees (a binary varint), so it stays
+ * `unreadable`, never a token-read `absent`.
  */
-function declaresFormBody(headers: ReadonlyMap<string, string>): boolean {
+function declaresFormText(headers: ReadonlyMap<string, string>, body: string): boolean {
   const declared = headers.get('content-type')
   if (declared === undefined) return false
   const media = declared.split(';')[0]!.trim().toLowerCase()
-  return media === 'multipart/form-data' || media === 'application/x-www-form-urlencoded'
+  const params = mediaParams(declared)
+  if (params === null) return false
+  if (media === 'application/x-www-form-urlencoded') return params.every(isTextCharset)
+  if (media !== 'multipart/form-data') return false
+  const boundaries = params.filter(([k]) => k === 'boundary')
+  if (boundaries.length !== 1 || !params.every(p => p[0] === 'boundary' || isTextCharset(p)))
+    return false
+  const parts = `\r\n${body}`.split(`\r\n--${boundaries[0]![1]}`)
+  const close = parts.pop()
+  if (parts.length < 2 || parts[0] !== '' || (close !== '--' && close !== '--\r\n')) return false
+  return parts.slice(1).every(part => {
+    const split = part.indexOf('\r\n\r\n')
+    return part.startsWith('\r\n') && split > 2 && isTextPart(part.slice(2, split))
+  })
+}
+
+/**
+ * A multipart part head declaring its content as text (RFC 7578 §4.4: an untyped part is `text/plain`): only
+ * `Content-Disposition` and at most one `text/plain` `Content-Type` with an ASCII-compatible charset. Any other part
+ * header (a transfer or content coding), a folded line, or another media type reads as not text.
+ */
+function isTextPart(head: string): boolean {
+  let typed = false
+  return head.split('\r\n').every(line => {
+    const colon = line.indexOf(':')
+    if (colon <= 0 || line[0] === ' ' || line[0] === '\t') return false
+    const name = line.slice(0, colon).trim().toLowerCase()
+    if (name === 'content-disposition') return true
+    if (name !== 'content-type' || typed) return false
+    typed = true
+    const value = line.slice(colon + 1)
+    const params = mediaParams(value)
+    const media = value.split(';')[0]!.trim().toLowerCase()
+    return media === 'text/plain' && params !== null && params.every(isTextCharset)
+  })
+}
+
+/** A `charset` parameter spelling ASCII as ASCII (`utf-8`, `us-ascii`): every ASCII id token reads verbatim. */
+const isTextCharset = ([k, v]: readonly [string, string]): boolean =>
+  k === 'charset' && (v.toLowerCase() === 'utf-8' || v.toLowerCase() === 'us-ascii')
+
+/** A media type's `;` parameters (names lower-cased, values verbatim, unquoted), or `null` on any unparsed one. */
+function mediaParams(value: string): readonly (readonly [string, string])[] | null {
+  const out: [string, string][] = []
+  for (const raw of value.split(';').slice(1)) {
+    const eq = raw.indexOf('=')
+    if (eq < 0) return null
+    let v = raw.slice(eq + 1).trim()
+    if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1)
+    if (v === '' || v.includes('"') || v.includes('\\')) return null
+    out.push([raw.slice(0, eq).trim().toLowerCase(), v])
+  }
+  return out
 }
 
 /** `x`'s request names `id` in any decoded address slot (an unmodeled body: `unreadable` on a whole body token). */
