@@ -21,7 +21,7 @@
     },
     {
       "file": "src/server/kernel/oracles/temporal-revocation.ts",
-      "maxLines": 829,
+      "maxLines": 796,
       "replacement": "evaluateCausalProof via adaptTemporalRevocation (src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts)",
       "sunsetTicket": "C95-W2"
     },

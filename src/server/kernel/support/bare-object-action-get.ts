@@ -13,6 +13,7 @@
  * `v1`; the probed object or an ancestor it lives under: `/orgs/7/addmember` flips access to `/orgs/7/docs/9` too)
  * followed by ONE digit-free segment that is not the probe route's own next segment; a `4xx` refusal committed nothing.
  */
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { idSeg, segsOf } from './tenancy-grant-scope-helpers.ts'
@@ -72,4 +73,15 @@ export function bareObjectActionGet(
     )
   })
   return onProofRoute && acknowledgement(f, sealedResponse)
+}
+
+/**
+ * {@link bareObjectActionGet} with `f`'s response read through its own custody seal (a statusless fact seals as `0`; an
+ * unsealable or cut response is `null`, which fails closed as an action). Every oracle in-window grant scan ORs this
+ * with its `isEffectiveGrant` check (never `isEffectiveGrant` alone).
+ */
+export function sealedBareGet(ex: OracleExchangeLike, f: FactExchange, probePath: string): boolean {
+  const sealedResponse = (): string | null =>
+    sealFactCustodyView([{ ...f, status: f.status ?? 0 }])?.responseText(f) ?? null
+  return bareObjectActionGet(ex, f, probePath, sealedResponse)
 }

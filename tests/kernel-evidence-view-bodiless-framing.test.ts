@@ -169,12 +169,16 @@ describe('bodiless framing: HEAD and 204', () => {
       ['GET', 103],
       ['DELETE', 100],
     ] as const) {
-      const body = framed(
-        '',
-        frame(method, status, { upgrade: 'websocket', 'content-length': '9' }),
-      )
-      assert.equal(body.kind, 'raw_wire', `${method} ${status}`)
-      assertCut(body, 'declared_length_mismatch', `${method} ${status}`)
+      // An interim status frames none of the content after it: capture-cut with or without a Content-Length.
+      const upgrades: readonly Record<string, string>[] = [
+        { upgrade: 'websocket', 'content-length': '9' },
+        { upgrade: 'websocket' },
+      ]
+      for (const headers of upgrades) {
+        const body = framed('', frame(method, status, headers))
+        assert.equal(body.kind, 'raw_wire', `${method} ${status}`)
+        assertCut(body, 'capture_flagged', `${method} ${status} ${JSON.stringify(headers)}`)
+      }
     }
   })
 

@@ -332,26 +332,20 @@ describe('FP bypass 6: 304 / 101 / cut HEAD responses never prove an issuer issu
     for (const [label, frame] of frames)
       rejects(label, verdict({ prior: [login(1), frame], probe: handleOnQuery }), 'owner_frame')
   })
-  it(
-    'rejects a 101 Switching Protocols carrying a WS handle (no Content-Length)',
-    {
-      todo:
-        'kernel gap (follow-up, kernel lease): wire-completeness frames a 1xx / 101 with no Content-Length as a ' +
-        'complete empty raw-wire body, so the upgraded stream (whose frames are outside HTTP custody) is credited as ' +
-        'issuing nothing and the probe handle confirms; a 101 must stay blind like the 304 above',
-    },
-    () => {
-      const ws = owner(101, {
-        path: '/ws',
-        responseHeaders: {
-          upgrade: 'websocket',
-          connection: 'Upgrade',
-          'sec-websocket-accept': 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=',
-        },
-      })
-      rejects('101', verdict({ prior: [login(1), ws], probe: handleOnQuery }), 'owner_frame')
-    },
-  )
+  // wire-completeness: an interim 1xx / 101 never frames the upgraded stream, so it reads as capture-cut (blind).
+  it('rejects a 101 Switching Protocols carrying a WS handle (no Content-Length)', () => {
+    const ws = owner(101, {
+      path: '/ws',
+      responseHeaders: {
+        upgrade: 'websocket',
+        connection: 'Upgrade',
+        'sec-websocket-accept': 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=',
+      },
+    })
+    const v = verdict({ prior: [login(1), ws], probe: handleOnQuery })
+    assert.equal(v.confirmed, false)
+    rejects('101', v, 'owner_frame')
+  })
   it('clean twin (M1): a complete bodiless HEAD -> 200 issues nothing', () => {
     confirms(
       'HEAD',

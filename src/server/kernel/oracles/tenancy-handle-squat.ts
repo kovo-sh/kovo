@@ -77,6 +77,7 @@ import {
 } from '../support/tenancy-visibility-helpers.ts'
 import { isAttestedRefusal } from '../support/canonical-refusal.ts'
 import { buildOracleFactGraph, isEffectiveGrant, isShareOrGrantFact } from './tenancy-visibility.ts'
+import { sealedBareGet } from '../support/bare-object-action-get.ts'
 import { oracleFactId, safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   isStaleGenerationEvidence,
@@ -839,8 +840,9 @@ function grantInWindow(c: Ctx, anchor: Ex): boolean {
           : 'unplaced',
       before = placed === 'before' && c.before(x, anchor),
       after = placed === 'after' && c.before(probe, x)
-    if (!before && !after) return isEffectiveGrant(f, x.isShareOrGrantMutation)
-    if (!before || !isEffectiveGrant(f, x.isShareOrGrantMutation)) return false
+    const grant = isEffectiveGrant(f, x.isShareOrGrantMutation) || sealedBareGet(x, f, probe.path)
+    if (!before && !after) return grant
+    if (!before || !grant) return false
     const p = project()
     return windowGrantVetoes(
       p.input,

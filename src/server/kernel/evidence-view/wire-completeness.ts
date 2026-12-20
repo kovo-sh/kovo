@@ -12,7 +12,8 @@
  *     `tests/kernel-evidence-view-core.test.ts`). The walk is unpruned: it visits every node or reports the ceiling;
  *   - every adapter frames a recorded response body through `frameResponseWireBody`: an RFC 9110 bodiless response
  *     (final-hop `HEAD`, `204`) or a `304` revalidation is `framed_no_content`, never a cut message body, but only
- *     while it carries zero bytes, no capture cut and a `Content-Length` its rule admits (else it reads as truncated).
+ *     while it carries zero bytes, no capture cut and a `Content-Length` its rule admits (else it reads as truncated);
+ *   - an interim `1xx` / `101` record never frames the content that follows it: it always reads as capture-cut.
  */
 import type {
   BodyFraming,
@@ -168,8 +169,16 @@ export function frameResponseWireBody(
   if (typeof text !== 'string')
     return preParsed === undefined || preParsed === null ? NO_CONTENT : LOSSY_BODY
   const wireBytes = Buffer.byteLength(text, 'utf8')
+  // RFC 9110 15.2: a `1xx` (incl. `101 Switching Protocols`) is interim; the content that follows it (the final
+  // response, or the upgraded stream's frames) is outside this record's custody, so it never reads as complete.
+  const interim =
+    Number.isInteger(frame.status) &&
+    frame.status >= HTTP_FIRST_INTERIM_STATUS &&
+    frame.status < HTTP_FIRST_FINAL_STATUS
   const captureTruncated =
-    captureFlagged || headerValues(frame.responseHeaders, BROKER_CUT_MARK_HEADER).length > 0
+    interim ||
+    captureFlagged ||
+    headerValues(frame.responseHeaders, BROKER_CUT_MARK_HEADER).length > 0
   const framing = bodyFramingOf(frame)
   if (framing === null) {
     const declaredBytes = declaredBodyBytes(frame.responseHeaders)
@@ -324,6 +333,7 @@ function sameJar(a: SealInputCarriedExchange, b: SealInputCarriedExchange): bool
 }
 
 /** RFC 9110 status codes the framing rules name exactly (a 2xx / 3xx class fold would admit `206` / `303`). */
+const HTTP_FIRST_INTERIM_STATUS = 100 // 15.2: 1xx Informational
 const HTTP_FIRST_FINAL_STATUS = 200 // 15.2: every 1xx (incl. 101 Switching Protocols) is interim
 const HTTP_OK = 200 // 15.3.1: the only status whose content a 304 can stand for here
 const HTTP_NO_CONTENT = 204 // 15.3.5
