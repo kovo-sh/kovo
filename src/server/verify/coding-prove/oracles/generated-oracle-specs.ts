@@ -20,10 +20,6 @@ import {
   spec as tenancy_handle_squat_route,
 } from './tenancy_handle_squat.route.ts'
 import {
-  canSettle as tenancy_aggregate_count_can_settle,
-  spec as tenancy_aggregate_count_route,
-} from './tenancy_aggregate_count.route.ts'
-import {
   canSettle as intra_tenant_rbac_can_settle,
   spec as intra_tenant_rbac_route,
 } from './intra_tenant_rbac.route.ts'
@@ -125,7 +121,6 @@ const ROUTE_SPECS = {
   cross_tenant_read: cross_tenant_read_route,
   cross_tenant_write: cross_tenant_write_route,
   tenancy_handle_squat: tenancy_handle_squat_route,
-  tenancy_aggregate_count: tenancy_aggregate_count_route,
   intra_tenant_rbac: intra_tenant_rbac_route,
   field_scope_rls: field_scope_rls_route,
   sensitive_disclosure: sensitive_disclosure_route,
@@ -160,7 +155,6 @@ const ROUTE_CAN_SETTLE = {
   cross_tenant_read: cross_tenant_read_can_settle,
   cross_tenant_write: cross_tenant_write_can_settle,
   tenancy_handle_squat: tenancy_handle_squat_can_settle,
-  tenancy_aggregate_count: tenancy_aggregate_count_can_settle,
   intra_tenant_rbac: intra_tenant_rbac_can_settle,
   field_scope_rls: field_scope_rls_can_settle,
   sensitive_disclosure: sensitive_disclosure_can_settle,

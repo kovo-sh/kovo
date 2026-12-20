@@ -34,7 +34,7 @@ import { burstReleasesOf, type BurstRelease } from './prove-burst.ts'
 import { evaluateCausalProofWithKis } from './prove-causal-authz-settlement.ts'
 import { toCodecDocument } from './prove-causal-codec-paths.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
+import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import {
   freshStateOf,
   mixedRunsOf,

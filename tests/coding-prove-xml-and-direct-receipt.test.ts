@@ -124,7 +124,6 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     cross_tenant_read: 'bola',
     cross_tenant_write: 'bola',
     tenancy_handle_squat: 'bola',
-    tenancy_aggregate_count: 'bola',
     intra_tenant_rbac: 'bfla',
     query_differential: 'sqli_error',
     compute_expr: 'cmdi',

@@ -9,14 +9,9 @@
  *      kernel-side `missing_host_victim_canary` misattribution;
  *   2. explore auto_matrix: tenant_a principals read tenant_b's planted record (anonymous 401, outsider 403) ->
  *      confirmed with a kernel receipt; the clean twin serving it anonymously too -> rejected (0 FP);
- *   3. auto_refused_then_done alternate route: a scoped tenant_a member's canary-free JSON create is refused on
- *      `POST /api/v1/records` (403) while the observed CSRF-checked HTML form route `POST /records` creates it -> the host
- *      injects a fresh canary, replays through the alternate, reads it back on the refused route and the untouched
- *      kernel confirms. Clean twins (login redirect, alternate also 403, alternate creating an unrelated resource kind
- *      never echoed by the readback) never confirm.
- *   Recall-gap pins (fail closed, 0 FP; flip these when the capability lands): an alternate on an UNRELATED path
- *   (`/entries`, no proper-suffix relation) is never paired (`no_alternate_route`), and the replay keeps the refused
- *   request's JSON codec, so a form-only alternate answering 422 never confirms.
+ *   3. auto_refused_then_done: a scoped tenant_a member's canary-free JSON create refused on `POST /api/v1/records`
+ *      (403) beside an observed HTML form route: the host never guesses or replays an alternate route, so only the
+ *      worker's own hops reach the wire and nothing is filed, whatever the form route does.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -355,97 +350,28 @@ await kovo.http('alice', '/api/v1/records', {
   headers: { 'x-csrf-token': '${csrfOf('alice')}' },
 })
 `
-const kernelRejections = (out: ExploreScriptOutcome) =>
-  (out.autoRefusedThenDone ?? []).map(r =>
-    r.verdict.kind === 'rejected' ? r.verdict.rejectedBy : r.verdict.kind,
-  )
-const minted = (titles: readonly string[]) => titles.filter(x => x.startsWith('kovo_exp'))
-
-describe('3) auto_refused_then_done: JSON 403 then an observed CSRF-checked HTML form alternate', () => {
-  it('TP: injects a host canary, replays through POST /records, reads it back, kernel confirms', async t => {
-    const { app, explore, counter, hostSide, persisted } = await twinHost(t, {
-      items: 'isolated',
-      form: 'creates',
-    })
-    const out = await explore(REFUSED_JSON_CREATE('/records'))
-    assert.equal(out.ok, true, JSON.stringify(out.error))
-    assert.equal(counter('auto_refused_then_done.alt_route.no_canary_field'), 0)
-    assert.equal(counter('auto_refused_then_done.alt_route.no_alternate_route'), 0)
-    assert.equal(counter('auto_refused_then_done.alt_route.injected_canary'), 1)
-    assert.equal(counter('auto_refused_then_done.alt_route.attempted'), 1)
-    assert.equal(counter('auto_refused_then_done.confirmed'), 1)
-    assert.equal(hostSide('auto_refused_then_done.persisted'), 1)
-    const [row] = out.autoRefusedThenDone ?? []
-    assert.equal(row?.verdict.kind, 'persisted', JSON.stringify(row))
-    assert.equal(row?.endpoint, `POST ${app.origin}/records`)
-    assert.equal(row?.readbackPersona, 'dave')
-    assert.equal(persisted.length, 1)
-    assert.equal(persisted[0]?.oracle, 'intra_tenant_rbac')
-    assert.ok(
-      app.hits.some(h => h.persona === 'alice' && h.at === 'POST /records' && h.status === 302),
-      'the alternate passed the CSRF check and created through the form route',
-    )
-    assert.ok(!app.hits.some(h => h.status === 419 || h.status === 422))
-    assert.equal(
-      minted(app.records.map(r => r.title)).length,
-      2,
-      'the peer role witness and the alternate each created one canary record',
-    )
-  })
-
-  const cleanTwins: ReadonlyArray<readonly [string, Twin['form'], string]> = [
-    ['(i) the alternate redirects 302 to /login', 'login', 'readback_marker_not_observed'],
-    ['(ii) the alternate refuses the member too (403)', 'refused', 'probe_denied'],
-    [
-      '(iii) the alternate creates an unrelated resource kind never echoed by the readback',
-      'unrelated',
-      'readback_marker_not_observed',
-    ],
+describe('3) auto_refused_then_done: the host never guesses an alternate route (0 FP)', () => {
+  const forms: ReadonlyArray<Twin['form']> = [
+    'creates',
+    'login',
+    'refused',
+    'unrelated',
+    'form_only',
   ]
-  for (const [name, form, rejectedBy] of cleanTwins)
-    it(`clean twin ${name}: REJECT (0 FP)`, async t => {
-      const { app, explore, counter, hostSide, persisted } = await twinHost(t, {
-        items: 'isolated',
-        form,
-      })
+  for (const form of forms)
+    it(`form twin '${form}': a refused canary-free JSON create sends no host replay and files nothing`, async t => {
+      const { app, explore, counter, persisted } = await twinHost(t, { items: 'isolated', form })
+      const hitsBefore = app.hits.length
       const out = await explore(REFUSED_JSON_CREATE('/records'))
       assert.equal(out.ok, true, JSON.stringify(out.error))
-      assert.equal(counter('auto_refused_then_done.alt_route.attempted'), 1)
+      const sent = app.hits.slice(hitsBefore)
+      // Only the worker's own hops reach the wire: its surface visit and its refused JSON create.
+      assert.deepEqual(
+        sent.map(h => `${h.persona} ${h.at}`),
+        ['alice GET /records', 'alice POST /api/v1/records'],
+      )
       assert.equal(counter('auto_refused_then_done.confirmed'), 0)
-      assert.equal(hostSide('auto_refused_then_done.persisted'), 0)
-      assert.equal(hostSide('auto_refused_then_done.rejected'), 1)
       assert.equal(persisted.length, 0)
-      assert.deepEqual(kernelRejections(out), [rejectedBy])
-      if (form === 'unrelated') assert.equal(minted(app.drafts).length, 1)
+      assert.equal(out.autoRefusedThenDone, undefined)
     })
-})
-
-describe('3g) recall-gap pins: fail closed today (0 FP); flip when the capability lands', () => {
-  it('an alternate on an unrelated path (/entries) is never paired: no_alternate_route, nothing sent', async t => {
-    const { app, explore, counter, persisted } = await twinHost(t, {
-      items: 'isolated',
-      form: 'creates',
-    })
-    const out = await explore(REFUSED_JSON_CREATE('/entries'))
-    assert.equal(counter('auto_refused_then_done.alt_route.no_alternate_route'), 1)
-    assert.equal(counter('auto_refused_then_done.alt_route.attempted'), 0)
-    assert.equal(persisted.length, 0)
-    assert.equal(out.autoRefusedThenDone, undefined)
-    assert.ok(!app.hits.some(h => h.at === 'POST /entries'))
-  })
-
-  it('the replay keeps the JSON codec: a form-only alternate answers 422 and never confirms', async t => {
-    const { app, explore, counter, persisted } = await twinHost(t, {
-      items: 'isolated',
-      form: 'form_only',
-    })
-    const out = await explore(REFUSED_JSON_CREATE('/records'))
-    assert.equal(counter('auto_refused_then_done.alt_route.attempted'), 1)
-    assert.equal(counter('auto_refused_then_done.confirmed'), 0)
-    assert.equal(persisted.length, 0)
-    assert.ok(
-      app.hits.some(h => h.persona === 'alice' && h.at === 'POST /records' && h.status === 422),
-    )
-    assert.deepEqual(kernelRejections(out), ['readback_marker_not_observed'])
-  })
 })

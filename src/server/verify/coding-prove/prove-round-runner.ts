@@ -1,6 +1,6 @@
 /**
  * The proof-round runner of the coding prove host (`layer: verify`): one isolated round (sandbox open, script phase,
- * host settlement, alt-route replays, cleanups, quiesce release) and its quiet-window replay. Split out of
+ * host settlement, auto refused-then-done scan, cleanups, quiesce release) and its quiet-window replay. Split out of
  * `prove-host.ts`, which owns preflight, the two-round verdict and explore mode.
  *
  * C96 M3 fail-fast short-circuits (Round-1 rejections only; a confirmation still needs both rounds to confirm on
@@ -8,8 +8,8 @@
  *   - SC-1 `lazy_quiesce_unacquired`: a quiet-window round arms its target-origin lease at round open and takes it on
  *     its first target-origin hop (`armQuietWindowAtRoundOpen`), so a script that fails before any traffic never
  *     holds `OriginQuiesceBarrier`.
- *   - SC-2 `crash_alt_route_skipped`: a round whose script crashed, timed out or was cancelled (or whose quiet window
- *     was refused) never sends the auto refused-then-done alt-route replays.
+ *   - SC-2 `crash_refused_then_done_skipped`: a round whose script crashed, timed out or was cancelled (or whose quiet window
+ *     was refused) is never scanned for auto refused-then-done.
  *   - SC-4 `dry_quiesce_ineligible`: a quiet-window race round is replayed over real HTTP only when the pure kernel,
  *     re-judging the round's own race-rejected input on a synthetic clean window, could confirm it
  *     (`dryQuiesceEligibilityOf`, a boolean gate whose kernel results are discarded).
@@ -60,7 +60,6 @@ import {
   type TappedTenancyEvaluation,
 } from './prove-settlement-tenancy-tap.ts'
 import { autoRefusedThenDoneOfRound } from './prove-auto-refused-then-done.ts'
-import { postVerdictSubRound } from './auto-armer/engine.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
 import {
   checkRoundPair,
@@ -106,7 +105,7 @@ export type ProveRoundScriptPhase = (
 /** C96 M3 fail-fast short-circuit of a round (`coding_prove.round<N>.short_circuit.<kind>`). */
 type RoundShortCircuit =
   | 'lazy_quiesce_unacquired'
-  | 'crash_alt_route_skipped'
+  | 'crash_refused_then_done_skipped'
   | 'dry_quiesce_ineligible'
 
 const countShortCircuit = (core: ProveHostCore, round: 1 | 2, kind: RoundShortCircuit): void =>
@@ -172,7 +171,7 @@ export const roundRecordOf = (
   scrub: out.scrub,
 })
 
-/** One isolated proof round: sandbox, script phase, host settlement, alt-route replays, cleanups, quiesce release. */
+/** One isolated proof round: sandbox, script phase, host settlement, refused-then-done scan, cleanups, quiesce release. */
 async function runIsolatedRound(
   runner: ProveRoundRunner,
   round: 1 | 2,
@@ -240,14 +239,15 @@ async function runIsolatedRound(
     core.onCounter?.(`coding_prove.first_sight.${inferred.status}.${precedence}`)
     return withFirstSightSummary(settled, roundOut.firstSight)
   } finally {
-    // SC-2: auto refused-then-done (never throws) only after a script that ran to completion on a live run; its
-    // active replays ride the live round jar + quiesce lease on a post-verdict sub-round (the settled transcript is
-    // never appended to). A crashed / timed-out / cancelled script sends none.
-    if (scriptRan && !cancel?.aborted) {
-      const auto = { timeoutMs, cancel, usedPlaintexts, mode: input.mode }
-      const [filed, sub] = [runner.autoRefusedThenDoneFiled, postVerdictSubRound(state)]
-      roundOut.autoRefusedThenDone = await autoRefusedThenDoneOfRound(core, sub, filed, auto)
-    } else countShortCircuit(core, round, 'crash_alt_route_skipped')
+    // SC-2: auto refused-then-done (never throws, sends nothing) scans only a script that ran to completion on a live
+    // run; a crashed / timed-out / cancelled script's partial transcript is never scanned.
+    if (scriptRan && !cancel?.aborted)
+      roundOut.autoRefusedThenDone = autoRefusedThenDoneOfRound(
+        core,
+        state,
+        runner.autoRefusedThenDoneFiled,
+      )
+    else countShortCircuit(core, round, 'crash_refused_then_done_skipped')
     // C100 M3: the verdict is fixed; a non-quiet-window round's cleanups never hold an exclusive origin lock.
     settleRoundIsolation(core, state.session)
     // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.

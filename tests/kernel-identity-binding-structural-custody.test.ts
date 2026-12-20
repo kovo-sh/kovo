@@ -32,7 +32,7 @@ import {
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { roundMintedCanaries } from '../src/server/verify/coding-prove/prove-identity-binding-settlement.ts'
+import { roundMintedCanaries } from '../src/server/verify/coding-prove/prove-fact-exchange-views.ts'
 import { settleAuthStateMachine } from '../src/server/verify/coding-prove/oracles/auth-state-machine.settle.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'

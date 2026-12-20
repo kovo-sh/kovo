@@ -2,8 +2,8 @@
  * Rung-1 guard (<5s): host `adoptRecordedValue` over server-rendered owner readback pages and PRG redirects.
  *   - A refusal preview masks every host-minted value as its handle (never the plaintext) and keeps the surrounding
  *     markup, centred on the minted row.
- *   - A PRG `Location` naming no id-shaped segment (`/lists/`) is never advertised or defaulted as adoptable; the
- *     refusal points at the owner readback page, and an explicit `{ from: 'location' }` still reads it.
+ *   - Any created PRG `Location` is advertised and defaulted as adoptable: the script's pointer names the segment (the
+ *     host never guesses id shape from digits).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -115,25 +115,21 @@ describe('a refusal preview masks minted values as handles instead of withholdin
   })
 })
 
-describe('an id-less PRG Location is never adoptable by default', () => {
-  it('refuses /lists/ toward the readback page; explicit from: location still reads it', () => {
+describe('a PRG Location is adoptable by default: the host never guesses which segment is an id', () => {
+  it('the script pointer names the segment on any created Location (id-shaped or not)', () => {
     const listing = redirect('/lists/')
-    const err = thrown(() => adopt(listing, '/location/path/0', undefined))
-    assert.equal(err.reasonCode, 'adopt_unusable_response')
-    assert.match(err.message, /Location names no id-shaped segment/)
-    assert.match(err.message, /new DOMParser\(\)\.parseFromString/)
-    assert.match(err.message, /location=id-less/)
-    assert.doesNotMatch(err.message, /location=adoptable/)
+    assert.equal(adopt(listing, '/location/path/0', undefined).value, 'lists')
     assert.equal(adopt(listing, '/location/path/0', { from: 'location' }).value, 'lists')
-    const queryOnly = redirect('/items?id=42')
     assert.match(
-      thrown(() => adopt(queryOnly, '/location/query/id', undefined)).message,
-      /no id-shaped segment/,
+      thrown(() => adopt(listing, '/id', { from: 'body' })).message,
+      /location=adoptable/,
     )
+    const queryOnly = redirect('/items?id=42')
+    assert.equal(adopt(queryOnly, '/location/query/id', undefined).value, '42')
     assert.equal(adopt(queryOnly, '/location/query/id', { from: 'location' }).value, '42')
   })
 
-  it('an id-shaped Location stays adoptable by default', () => {
+  it('an id-bearing Location stays adoptable by default', () => {
     for (const [location, value] of [
       ['/lists/42', '42'],
       ['/lists/l-9f2', 'l-9f2'],
