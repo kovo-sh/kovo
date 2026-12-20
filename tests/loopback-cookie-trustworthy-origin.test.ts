@@ -2,7 +2,7 @@
  * W3C Secure Contexts "potentially trustworthy" origins for cookie custody + browser seeding. `http://localhost`,
  * `http://127.0.0.0/8` and `http://[::1]` are trustworthy: Chromium stores `Secure` cookies there and attaches
  * `SameSite=None; Secure` cookies to cross-site fetches. So a loopback JSON login's `Secure` session cookie is kept
- * (`readSetCookieRecords`) and a loopback `SameSite=None` seed stays `None` (`toPlaywrightSeedCookie`), letting a real
+ * (`cookieCodec.readSetCookie`) and a loopback `SameSite=None` seed stays `None` (`toPlaywrightSeedCookie`), letting a real
  * Chromium witness feed the untouched `header_contract` kernel. Strict 0-FP controls:
  *   - non-loopback plain `http:` (RFC1918, internal DNS names, `localhost.<suffix>`) still drops `Secure` cookies and
  *     never keeps `SameSite=None`;
@@ -10,12 +10,12 @@
  *   - the clean twin (no ACAO reflection) rejects on headers before Chromium launches.
  * Real-Chromium cases skip (with the launch error) only when this node has no Playwright Chromium; `$0`, loopback only.
  */
+import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 
-import { readSetCookieRecords } from '../src/server/boundary/auth/persona-auth-cookies.ts'
 import { assembleJsonLoginSession } from '../src/server/boundary/auth/persona-auth-json-bundle.ts'
 import type { PersonaCorsReadTarget } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
@@ -67,14 +67,14 @@ describe('trustworthy-origin cookie custody (unit)', () => {
       assert.equal(isTrustworthyCookieOrigin(new URL(origin)), false, origin)
   })
 
-  test('readSetCookieRecords keeps loopback Secure cookies and drops them on non-loopback plain http', () => {
+  test('cookieCodec.readSetCookie keeps loopback Secure cookies and drops them on non-loopback plain http', () => {
     const lines = [SECURE_NONE, 'pref=dark; Path=/']
     for (const loginUrl of [
       'http://127.0.0.1:8000/login',
       'http://localhost:8000/login',
       'http://[::1]:8000/login',
     ]) {
-      const kept = readSetCookieRecords(headersWith(...lines), new URL(loginUrl))
+      const kept = cookieCodec.readSetCookie(headersWith(...lines), new URL(loginUrl))
       const sid = kept.find(c => c.name === 'sid')
       assert.ok(sid, loginUrl)
       assert.equal(sid.secure, true)
@@ -82,7 +82,7 @@ describe('trustworthy-origin cookie custody (unit)', () => {
       assert.deepEqual(kept.map(c => c.name).sort(), ['pref', 'sid'], loginUrl)
     }
     for (const loginUrl of ['http://app.internal:8000/login', 'http://192.168.1.10:8000/login']) {
-      const dropped = readSetCookieRecords(headersWith(...lines), new URL(loginUrl))
+      const dropped = cookieCodec.readSetCookie(headersWith(...lines), new URL(loginUrl))
       assert.deepEqual(
         dropped.map(c => c.name),
         ['pref'],
@@ -169,7 +169,7 @@ async function startApp(twin: Twin, setCookie: string) {
   }
 }
 
-/** The JSON-login persona path: loopback `Set-Cookie` -> `readSetCookieRecords` -> scoped cookie session. */
+/** The JSON-login persona path: loopback `Set-Cookie` -> `cookieCodec.readSetCookie` -> scoped cookie session. */
 async function loginPersona(origin: string): Promise<MintedPersonaSession> {
   const loginUrl = new URL('/login', origin)
   const res = await fetch(loginUrl, { method: 'POST', body: '{}' })

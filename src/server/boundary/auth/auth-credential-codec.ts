@@ -1,0 +1,452 @@
+/**
+ * THE persona credential codec (leaf module: imports only `core/**`, `public-suffix` and custody value helpers, never a
+ * persona-auth strategy, so browser-session and persona-auth modules share it without an import cycle):
+ *
+ * - bearer: `bearerOf` is the RFC 6750 §2.1 `token68` grammar of `core/http/auth-credentials.ts`;
+ * - JWT: one base64url claims decoder (`decodeJwtClaims`), its typed projection (`decodeJwtPayload`), the structural
+ *   `isJwtShaped` check and the one `exp` reader (`earliestJwtExpMs`);
+ * - cookies: `cookieCodec` is the one RFC 6265 `Set-Cookie` / `Cookie` codec behind the persona jar, the session pool
+ *   and the broker jar. `parseSetCookieRecord` records deletions (`name=`, `Max-Age<=0`, past `Expires`) as tombstones
+ *   instead of dropping them, so a server-side logout/rotation masks the stale bundle cookie; `merge` applies
+ *   tombstones as removals and never emits them; `jarKey` is the one canonical (name, domain, path) identity;
+ * - `promoteFlatSessionBundle` lifts a flat `Cookie` / `Bearer` / custom-header session into an equivalent composite
+ *   bundle so a Set-Cookie overlay never drops the base credential.
+ */
+import {
+  custodyHeaderMap,
+  defaultCookiePath,
+  isTrustworthyCookieOrigin,
+  type CustodyHeaderMap,
+  type MintedPersonaSession,
+  type PersonaCookieRecord,
+  type PersonaCredentialBundle,
+} from '../custody/vault-bundle.ts'
+import { isPublicSuffixHost } from '../../public-suffix.ts'
+import { bearerToken68 } from '../../core/http/auth-credentials.ts'
+import { canonicalCookieDomain, cookieDomainMatchesHost } from '../../core/http/cookie-scope.ts'
+import {
+  setCookieAttributes,
+  setCookieDomain,
+  setCookieExpiresAt,
+  setCookiePrefixAdmits,
+} from '../../core/http/html-wire-codec.ts'
+import { redact } from '../../redact.ts'
+
+// ---------------------------------------------------------------------------------------------------------------
+// Bearer + JWT
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The RFC 6750 `Bearer` token68 of an `Authorization` value (canonical `bearerToken68`); `null` for anything else. */
+export const bearerOf = (authorization: string | null | undefined): string | null =>
+  typeof authorization === 'string' ? bearerToken68(authorization) : null
+
+/** The JSON object claims of a JWT's payload segment (base64url), or `null` when it is not a decodable object. */
+export function decodeJwtClaims(jwt: string): Record<string, unknown> | null {
+  const payloadSegment = jwt.split('.')[1]
+  if (payloadSegment === undefined) return null
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(payloadSegment, 'base64url').toString('utf8'))
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** Typed registered claims (`exp` / `iat` numeric, `sub` / `sid` string) of a JWT; absent or ill-typed claims dropped. */
+export function decodeJwtPayload(
+  jwt: string,
+): { exp?: number; iat?: number; sub?: string; sid?: string } | null {
+  const claims = decodeJwtClaims(jwt)
+  if (!claims) return null
+  return {
+    ...(typeof claims.exp === 'number' ? { exp: claims.exp } : {}),
+    ...(typeof claims.iat === 'number' ? { iat: claims.iat } : {}),
+    ...(typeof claims.sub === 'string' ? { sub: claims.sub } : {}),
+    ...(typeof claims.sid === 'string' ? { sid: claims.sid } : {}),
+  }
+}
+
+export function isJwtTokenCharCode(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) || // 0-9
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    code === 45 || // -
+    code === 95 || // _
+    code === 46 // .
+  )
+}
+
+/** One JWT-shape predicate (storage scan, wire bearer, login-body discovery): JSON header + decodable object payload. */
+export function isJwtShaped(value: string): boolean {
+  if (value.length <= 40 || value.length >= 8192 || !value.startsWith('eyJ')) return false
+  const parts = value.split('.')
+  if (parts.length !== 3 || parts[0]!.length < 8 || parts[1]!.length < 8) return false
+  for (let index = 0; index < value.length; index += 1) {
+    if (!isJwtTokenCharCode(value.charCodeAt(index))) return false
+  }
+  return decodeJwtClaims(value) !== null
+}
+
+/**
+ * Earliest finite `exp` (epoch ms, floored) among the JWT-shaped values (a `Bearer` value is read through
+ * {@link bearerOf}); expired claims are included. `null` when no value is a JWT carrying a numeric `exp`.
+ */
+export function earliestJwtExpMs(values: Iterable<string>): number | null {
+  let earliest: number | null = null
+  for (const raw of values) {
+    const value = bearerOf(raw) ?? raw.trim()
+    if (!isJwtShaped(value)) continue
+    const exp = decodeJwtClaims(value)?.exp
+    if (typeof exp !== 'number' || !Number.isFinite(exp)) continue
+    const ms = Math.floor(exp * 1000)
+    if (earliest === null || ms < earliest) earliest = ms
+  }
+  return earliest
+}
+
+/** Dot-path string read from a JSON login/refresh body (trimmed, non-empty), else `null`. */
+export function getJsonPath(obj: unknown, path: string): string | null {
+  const parts = path
+    .split('.')
+    .map(s => s.trim())
+    .filter(Boolean)
+  let cur: unknown = obj
+  for (const part of parts) {
+    if (!cur || typeof cur !== 'object' || !(part in (cur as Record<string, unknown>))) {
+      return null
+    }
+    cur = (cur as Record<string, unknown>)[part]
+  }
+  return typeof cur === 'string' && cur.trim() ? cur.trim() : null
+}
+
+/** Secret-safe upstream error text: every submitted secret (>= 4 chars) redacted. */
+export function sanitizeErrorText(text: string, secrets: readonly string[]): string {
+  const named = secrets
+    .filter(s => s.length >= 4)
+    .map(value => ({ value, placeholder: '[redacted]' }))
+  return redact(text, named).slice(0, 320)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Cookies
+// ---------------------------------------------------------------------------------------------------------------
+
+const COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+
+/** One RFC 6265 §5.2-parsed `Set-Cookie` line (the single codec behind the persona and broker jars). */
+export interface ParsedSetCookie {
+  name: string
+  value: string
+  /** Request-host-only scope (no `Domain`, or a `Domain` equal to a public-suffix request host). */
+  hostOnly: boolean
+  /** Lower-cased scope hostname: the request host when host-only, else the `Domain` attribute. */
+  domain: string
+  /** Absolute `Path` attribute; `undefined` when omitted or non-absolute (caller applies the default-path rule). */
+  path: string | undefined
+  secure: boolean
+  httpOnly: boolean
+  sameSite: 'Strict' | 'Lax' | 'None' | undefined
+  /** Epoch-ms expiry (Max-Age wins over Expires in either order); `undefined` = session cookie. */
+  expiresAt: number | undefined
+  /** True when Max-Age <= 0 or the effective expiry is already past (a server-side deletion). */
+  expired: boolean
+}
+
+export interface CookieCodec {
+  /**
+   * Parse one `Set-Cookie` line received from `url` through the shared RFC 6265 codec (`html-wire-codec.ts`). `null`
+   * for a malformed name/value, a `__Host-` / `__Secure-` prefix violation, or a `Domain` the user agent must ignore
+   * (RFC 6265 §5.3 steps 5-6): an invalid or foreign domain, or a public suffix other than the request host itself.
+   */
+  parseSetCookie(line: string, url: URL, now?: number): ParsedSetCookie | null
+  /** One `Set-Cookie` line as a jar record; a deletion is a tombstone (`value: ''`, `expires: 0`), never `null`. */
+  parseSetCookieRecord(line: string, url: URL): PersonaCookieRecord | null
+  /**
+   * Every `Set-Cookie` record a response at `url` may legitimately set: tombstones kept, `Secure` cookies from an
+   * untrustworthy origin (plain HTTP off loopback) and foreign/public-suffix `Domain=` attributes rejected.
+   */
+  readSetCookie(headers: Headers, url: URL): PersonaCookieRecord[]
+  /** A raw `Cookie:` header as host-scoped HttpOnly records for `origin` (first occurrence of a name wins). */
+  parseCookieHeader(value: string | null | undefined, origin: string): PersonaCookieRecord[]
+  /** RFC 6265 §5.4 `Cookie` header serialization (`name=value; ...`) of pairs or jar records. */
+  serializeCookieHeader(
+    cookies: Iterable<readonly [string, string]> | readonly PersonaCookieRecord[],
+  ): string
+  /** Canonical jar identity: name, canonical domain (case / leading dot / trailing dot folded), path. */
+  jarKey(cookie: Pick<PersonaCookieRecord, 'name' | 'domain' | 'path'>): string
+  /** Overlay `cookies` onto `bundle.cookies` (later wins by {@link CookieCodec.jarKey}); tombstones remove the match. */
+  merge(
+    bundle: PersonaCredentialBundle | undefined,
+    cookies: readonly PersonaCookieRecord[],
+  ): PersonaCredentialBundle | undefined
+  /** True when a jar record represents a deleted/expired cookie (`value === ''` or `expires` in the past). */
+  isTombstone(cookie: PersonaCookieRecord, nowMs?: number): boolean
+  /** RFC 6265 §5.2.4: an absolute `Path` attribute, else the request path's default-path directory. */
+  defaultPath(rawPath: string | undefined, requestPathname: string): string
+}
+
+function isTombstone(cookie: PersonaCookieRecord, nowMs = Date.now()): boolean {
+  if (cookie.value === '') return true
+  return (
+    typeof cookie.expires === 'number' && Number.isFinite(cookie.expires) && cookie.expires <= nowMs
+  )
+}
+
+function jarKey(cookie: Pick<PersonaCookieRecord, 'name' | 'domain' | 'path'>): string {
+  return `${cookie.name}\0${canonicalCookieDomain(cookie.domain)}\0${cookie.path}`
+}
+
+function merge(
+  bundle: PersonaCredentialBundle | undefined,
+  cookies: readonly PersonaCookieRecord[],
+): PersonaCredentialBundle | undefined {
+  const merged = new Map<string, PersonaCookieRecord>()
+  for (const cookie of bundle?.cookies ?? []) merged.set(jarKey(cookie), cookie)
+  const now = Date.now()
+  for (const cookie of cookies) {
+    if (isTombstone(cookie, now)) merged.delete(jarKey(cookie))
+    else merged.set(jarKey(cookie), cookie)
+  }
+  const all = [...merged.values()]
+  if (!bundle && !all.length) return undefined
+  const { cookies: _prior, ...rest } = bundle ?? {}
+  return { ...rest, v: 2, ...(all.length ? { cookies: all } : {}) }
+}
+
+function defaultPath(rawPath: string | undefined, requestPathname: string): string {
+  return rawPath?.startsWith('/') ? rawPath : defaultCookiePath(requestPathname)
+}
+
+function parseSetCookie(line: string, requestUrl: URL, now = Date.now()): ParsedSetCookie | null {
+  const cookie = setCookieAttributes(line)
+  if (!cookie || /[\r\n\0;]/.test(cookie.name) || /[\r\n\0]/.test(cookie.value)) return null
+  const scope = setCookieDomain(cookie)
+  if (scope.kind === 'invalid' || !setCookiePrefixAdmits(cookie)) return null
+  const { name, value, attributes } = cookie
+  const domainAttr = scope.kind === 'domain' ? scope.domain : undefined
+  const rawPath = attributes.get('path')
+  const path = rawPath?.startsWith('/') ? rawPath : undefined
+  const sameSiteAttr = attributes.get('samesite')?.toLowerCase()
+  const sameSite: ParsedSetCookie['sameSite'] =
+    sameSiteAttr === 'strict'
+      ? 'Strict'
+      : sameSiteAttr === 'lax'
+        ? 'Lax'
+        : sameSiteAttr === 'none'
+          ? 'None'
+          : undefined
+  const [secure, httpOnly] = [attributes.has('secure'), attributes.has('httponly')]
+  const host = requestUrl.hostname.toLowerCase()
+  let hostOnly = domainAttr === undefined
+  // `localhost` is not a registry suffix: `Domain=localhost` keeps sharing across `*.localhost` authorized labs.
+  if (domainAttr !== undefined && domainAttr !== 'localhost' && isPublicSuffixHost(domainAttr)) {
+    if (domainAttr !== host) return null
+    hostOnly = true
+  }
+  if (domainAttr !== undefined && !cookieDomainMatchesHost(domainAttr, host)) return null
+  const expiresAt = setCookieExpiresAt(cookie, now)
+  return {
+    name,
+    value,
+    hostOnly,
+    domain: hostOnly ? host : domainAttr!,
+    path,
+    secure,
+    httpOnly,
+    sameSite,
+    expiresAt,
+    expired: expiresAt !== undefined && expiresAt <= now,
+  }
+}
+
+function parseSetCookieRecord(line: string, url: URL): PersonaCookieRecord | null {
+  const parsed = parseSetCookie(line, url)
+  if (!parsed) return null
+  const base = {
+    name: parsed.name,
+    domain: parsed.domain,
+    path: defaultPath(parsed.path, url.pathname),
+  }
+  if (!parsed.value || parsed.expired) return { ...base, value: '', expires: 0 }
+  return {
+    ...base,
+    value: parsed.value,
+    ...(parsed.httpOnly ? { httpOnly: true } : {}),
+    ...(parsed.secure ? { secure: true } : {}),
+    ...(parsed.sameSite ? { sameSite: parsed.sameSite } : {}),
+    // EXP-B3A: custody observed this raw `Set-Cookie`, so an absent attribute is attested `'omitted'`; browsers reject a
+    // `SameSite=None` cookie without `Secure` outright, so that one stays unattested.
+    ...(parsed.sameSite === 'None' && !parsed.secure
+      ? {}
+      : { issuedSameSite: parsed.sameSite ?? 'omitted' }),
+    ...(parsed.expiresAt !== undefined ? { expires: parsed.expiresAt } : {}),
+  }
+}
+
+function setCookieLines(headers: Headers): string[] {
+  const lines = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : []
+  if (lines.length) return lines
+  // Split a combined Set-Cookie header while preserving `Expires=Day, DD Mon YYYY` commas.
+  return headers.get('set-cookie')?.split(/,(?=\s*[^;=,\s]+=)/g) ?? []
+}
+
+function readSetCookie(headers: Headers, url: URL): PersonaCookieRecord[] {
+  const host = url.hostname.toLowerCase()
+  const records: PersonaCookieRecord[] = []
+  for (const line of setCookieLines(headers)) {
+    const cookie = parseSetCookieRecord(line, url)
+    if (!cookie || (cookie.secure && !isTrustworthyCookieOrigin(url))) continue
+    if (
+      cookie.domain !== host &&
+      (!cookieDomainMatchesHost(cookie.domain, host) || isPublicSuffixHost(cookie.domain))
+    )
+      continue
+    records.push(cookie)
+  }
+  return records
+}
+
+function parseCookieHeader(
+  value: string | null | undefined,
+  origin: string,
+): PersonaCookieRecord[] {
+  if (!value || typeof value !== 'string') return []
+  let host = ''
+  let secure = true
+  try {
+    const url = new URL(origin)
+    host = url.hostname
+    secure = url.protocol === 'https:'
+  } catch {
+    return []
+  }
+  if (!host) return []
+  const out: PersonaCookieRecord[] = []
+  const seen = new Set<string>()
+  for (const pair of value.split(';')) {
+    const eq = pair.indexOf('=')
+    if (eq <= 0) continue
+    const name = pair.slice(0, eq).trim()
+    const cookieValue = pair.slice(eq + 1).trim()
+    if (!name || !COOKIE_NAME_RE.test(name) || /[\r\n\0;]/.test(cookieValue)) continue
+    if (seen.has(name)) continue
+    seen.add(name)
+    out.push({
+      name: name.slice(0, 256),
+      value: cookieValue.slice(0, 4096),
+      domain: host,
+      path: '/',
+      httpOnly: true,
+      secure,
+    })
+  }
+  return out
+}
+
+function serializeCookieHeader(
+  cookies: Iterable<readonly [string, string]> | readonly PersonaCookieRecord[],
+): string {
+  const pairs: string[] = []
+  for (const entry of cookies as Iterable<readonly [string, string] | PersonaCookieRecord>) {
+    pairs.push('name' in entry ? `${entry.name}=${entry.value}` : `${entry[0]}=${entry[1]}`)
+  }
+  return pairs.join('; ')
+}
+
+export const cookieCodec: CookieCodec = Object.freeze({
+  parseSetCookie,
+  parseSetCookieRecord,
+  readSetCookie,
+  parseCookieHeader,
+  serializeCookieHeader,
+  jarKey,
+  merge,
+  isTombstone,
+  defaultPath,
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// Session bundle helpers
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Lift a flat (`bundle: undefined`) session into an equivalent composite bundle so overlaying
+ * jarred Set-Cookie records keeps the base credential: flat `Cookie` pairs become per-allowlisted-host
+ * cookie records (scheme-agnostic, like the flat header), `Bearer`/custom headers become bundle headers.
+ */
+export function promoteFlatSessionBundle(
+  session: MintedPersonaSession,
+  allowlist: readonly string[],
+  legacyHeaderName?: string | null,
+): PersonaCredentialBundle | undefined {
+  if (session.bundle) return session.bundle
+  if (!session.value) return undefined
+  if (session.headerType === 'bearer')
+    return { v: 2, headers: { Authorization: `Bearer ${session.value}` } }
+  if (session.headerType === 'header') {
+    return {
+      v: 2,
+      headers: { [session.headerName || legacyHeaderName || 'X-Api-Key']: session.value },
+    }
+  }
+  const cookies: PersonaCookieRecord[] = []
+  const seenHosts = new Set<string>()
+  for (const origin of allowlist) {
+    let host: string
+    try {
+      host = new URL(origin).hostname.toLowerCase()
+    } catch {
+      continue
+    }
+    if (!host || seenHosts.has(host)) continue
+    seenHosts.add(host)
+    for (const record of parseCookieHeader(session.value, origin)) {
+      const { secure: _secure, ...flat } = record
+      cookies.push(flat)
+    }
+  }
+  return cookies.length ? { v: 2, cookies } : { v: 2, headers: { Cookie: session.value } }
+}
+
+/**
+ * `Origin` / `Referer` for a credential POST (JSON login / refresh) so framework CSRF origin checks accept it.
+ * Operator-configured values (case-insensitive) always win.
+ */
+export function credentialOriginHeaders(
+  url: string,
+  explicit?: Record<string, string> | null,
+): CustodyHeaderMap {
+  const pick = (name: string) =>
+    Object.entries(explicit ?? {}).find(([key]) => key.toLowerCase() === name)?.[1]
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return custodyHeaderMap({})
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return custodyHeaderMap({})
+  return custodyHeaderMap({
+    Origin: pick('origin') ?? parsed.origin,
+    Referer: pick('referer') ?? parsed.href,
+  })
+}
+
+/**
+ * Keep a harvested Bearer JWT alongside session cookies: bind it to `origin`'s header bucket
+ * (an operator-configured `Authorization` always wins) so building the bundle never drops it.
+ */
+export function bindBearerToOrigin(
+  headersByOrigin: Map<string, Record<string, string>>,
+  origin: string | null,
+  bearerToken: string | null | undefined,
+): Map<string, Record<string, string>> {
+  if (!bearerToken || !origin) return headersByOrigin
+  const existing = headersByOrigin.get(origin) ?? {}
+  if (Object.keys(existing).some(name => name.toLowerCase() === 'authorization'))
+    return headersByOrigin
+  return headersByOrigin.set(origin, { ...existing, Authorization: `Bearer ${bearerToken}` })
+}

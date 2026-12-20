@@ -11,7 +11,7 @@
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
-import { decodeJwtPayloadObject } from '../auth/persona-auth-tokens.ts'
+import { decodeJwtClaims } from '../auth/auth-credential-codec.ts'
 import { extractCandidateEphemeralTokens } from './broker-ephemeral-tokens.ts'
 
 /** A carrier whose credential is one header value the custody can replace and write back. */
@@ -155,7 +155,7 @@ const JWT_SHAPE_RE = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/
  */
 function jwtPrincipal(token: string): { readonly sub: string; readonly iss: string | null } | null {
   if (!JWT_SHAPE_RE.test(token)) return null
-  const claims = decodeJwtPayloadObject(token)
+  const claims = decodeJwtClaims(token)
   if (!claims || typeof claims.sub !== 'string' || claims.sub === '') return null
   if (claims.iss !== undefined && typeof claims.iss !== 'string') return null
   return { sub: claims.sub, iss: claims.iss ?? null }

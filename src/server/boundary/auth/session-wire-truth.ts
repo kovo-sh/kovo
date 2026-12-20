@@ -15,8 +15,9 @@ import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PlaywrightStorageState } from '../custody/vault-types.ts'
-import { bindBearerToOrigin } from './persona-cookie-jar.ts'
-import { decodeJwtPayloadObject, isJwtTokenCharCode } from './persona-auth-tokens.ts'
+import { bindBearerToOrigin, decodeJwtClaims, isJwtShaped } from './auth-credential-codec.ts'
+
+export { isJwtShaped }
 
 export type StorageTokenKind = 'access' | 'unknown' | 'id'
 export interface StorageTokenCandidate {
@@ -56,20 +57,9 @@ const MAX_STORAGE_SCAN_DEPTH = 3
 /** Storage values larger than this are never parsed for tokens. */
 const MAX_STORAGE_VALUE_BYTES = 65_536
 
-/** One JWT-shape predicate (storage scan, wire bearer, login-body discovery): JSON header + decodable object payload. */
-export function isJwtShaped(value: string): boolean {
-  if (value.length <= 40 || value.length >= 8192 || !value.startsWith('eyJ')) return false
-  const parts = value.split('.')
-  if (parts.length !== 3 || parts[0]!.length < 8 || parts[1]!.length < 8) return false
-  for (let index = 0; index < value.length; index += 1) {
-    if (!isJwtTokenCharCode(value.charCodeAt(index))) return false
-  }
-  return decodeJwtPayloadObject(value) !== null
-}
-
 /** Claims (`token_use` / `typ`) beat key names; `scope`/`scp` marks access, `nonce` without scope marks ID. */
 export function classifyStorageToken(keyPath: string, value: string): StorageTokenKind {
-  const claims = isJwtShaped(value) ? decodeJwtPayloadObject(value) : null
+  const claims = isJwtShaped(value) ? decodeJwtClaims(value) : null
   const use = String(claims?.token_use ?? claims?.typ ?? '').toLowerCase()
   if (use === 'id') return 'id'
   if (use === 'access' || use === 'at+jwt') return 'access'

@@ -6,8 +6,9 @@
  */
 import { randomBytes } from 'node:crypto'
 import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import { classifyStorageToken, isJwtShaped } from './session-liveness.ts'
-import type { StorageTokenKind } from './session-liveness.ts'
+import { isJwtShaped } from './auth-credential-codec.ts'
+import { classifyStorageToken } from './session-wire-truth.ts'
+import type { StorageTokenKind } from './session-wire-truth.ts'
 
 export interface LoginTokenCandidate {
   /** Dot path accepted by `getJsonPath` (array indexes as numeric segments). */

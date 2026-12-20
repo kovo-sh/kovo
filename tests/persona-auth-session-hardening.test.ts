@@ -23,13 +23,7 @@ import {
   PersonaSessionPool,
   reauthSucceeded,
 } from '../src/server/boundary/auth/persona-auth.ts'
-import {
-  bindBearerToOrigin,
-  credentialOriginHeaders,
-  mergeBundleCookies,
-  parseSetCookieLine,
-  promoteFlatSessionBundle,
-} from '../src/server/boundary/auth/persona-cookie-jar.ts'
+import { cookieCodec, bindBearerToOrigin, credentialOriginHeaders, promoteFlatSessionBundle } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import {
   joinRunRefreshFlight,
   latestPersonaRefreshToken,
@@ -106,19 +100,19 @@ test('parseSetCookieLine records deletions as tombstones and honours Max-Age pre
     // Max-Age wins over a future Expires regardless of attribute order (RFC 6265 §5.3).
     'sid=gone; Expires=Fri, 01 Jan 2100 00:00:00 GMT; Max-Age=0',
   ]) {
-    const parsed = parseSetCookieLine(line, origin)
+    const parsed = cookieCodec.parseSetCookieRecord(line, origin)
     assert.ok(parsed, line)
     assert.equal(parsed.value, '', `${line} must be a tombstone`)
     assert.equal(parsed.expires, 0, `${line} must carry expires: 0 (not dropped as falsy)`)
   }
-  const live = parseSetCookieLine('Sid=v1; Domain=.NorthStar.Example; Path=/a; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None', origin)
+  const live = cookieCodec.parseSetCookieRecord('Sid=v1; Domain=.NorthStar.Example; Path=/a; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None', origin)
   assert.ok(live)
   assert.equal(live.value, 'v1')
   assert.equal(live.domain, 'northstar.example')
   assert.equal(live.path, '/a')
   assert.ok(typeof live.expires === 'number' && live.expires > Date.now(), 'Max-Age wins over a past Expires')
   assert.equal(live.sameSite, 'None')
-  assert.equal(parseSetCookieLine('=novalue', origin), null)
+  assert.equal(cookieCodec.parseSetCookieRecord('=novalue', origin), null)
 })
 
 test('mergeBundleCookies applies tombstones as removals and never emits them', () => {
@@ -129,8 +123,8 @@ test('mergeBundleCookies applies tombstones as removals and never emits them', (
       { name: 'theme', value: 'dark', domain: 'app.northstar.example', path: '/' },
     ],
   }
-  const tomb = parseSetCookieLine('sid=; Max-Age=0', new URL(APP))!
-  const merged = mergeBundleCookies(base, [tomb])
+  const tomb = cookieCodec.parseSetCookieRecord('sid=; Max-Age=0', new URL(APP))!
+  const merged = cookieCodec.merge(base, [tomb])
   assert.deepEqual(merged?.cookies?.map(c => c.name), ['theme'])
   assert.equal(merged?.cookies?.some(c => c.value === ''), false)
 })

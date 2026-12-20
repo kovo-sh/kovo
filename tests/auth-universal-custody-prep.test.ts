@@ -43,6 +43,10 @@ import type {
 import type { EgressLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
 import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
+import {
+  refreshIntervalSecOf,
+  resolveRefreshCadence,
+} from '../src/server/boundary/auth/persona-refresh-flight.ts'
 import affordanceCatalog from '../src/server/boundary/auth/login-affordances.data.json' with { type: 'json' }
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
@@ -625,14 +629,17 @@ test('refresh schedules exp from a cookie-held JWT and keeps the prior exp point
   const jwtCookie = jwt({ iat: issuedSec, exp: issuedSec + 60 })
   const rotated = await refresh(cookieState(jwtCookie))
   assert.equal(rotated.observedHeaders.Authorization, undefined)
-  assert.ok(rotated.expRefresh, 'a cookie JWT must schedule the proactive refresh')
-  const refreshIntervalSec = Math.ceil(rotated.expRefresh.intervalMs / 1000)
+  const cadence = resolveRefreshCadence('browser_session', {
+    credentials: rotated.bundle.storageState.cookies.map(cookie => cookie.value),
+    configuredSec: undefined,
+    nowMs: Date.now(),
+  })
+  assert.equal(cadence.kind, 'exp', 'a cookie JWT must schedule the proactive refresh')
+  const refreshIntervalSec = refreshIntervalSecOf('browser_session', cadence)!
   assert.ok(refreshIntervalSec >= 30 && refreshIntervalSec <= 60, `interval ${refreshIntervalSec}s`)
-  assert.equal(rotated.expRefresh.expiresAtMs, (issuedSec + 60) * 1000)
   assert.equal(rotated.bundle.custodyManifest?.expRefresh?.expiresAtMs, (issuedSec + 60) * 1000)
 
   const opaque = await refresh(cookieState('opaque_rotated_session_cookie_0002'))
-  assert.equal(opaque.expRefresh, undefined)
   assert.deepEqual(opaque.bundle.custodyManifest?.expRefresh, priorExp)
 })
 

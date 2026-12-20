@@ -65,7 +65,6 @@
       "COUNT-CAP-CONST": 3
     },
     "src/server/boundary/auth/persona-auth.ts": { "COUNT-CAP-CONST": 2 },
-    "src/server/boundary/auth/persona-cookie-jar.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/boundary/browser/scoped-browser-probe-snapshot.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/boundary/browser/scoped-browser-visit-validation.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/boundary/browser/wire-tap.ts": { "ALIASED-CAP-CONST": 2 },

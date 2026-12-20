@@ -1,15 +1,12 @@
 /**
  * QA-8E3EA2A05-N7: `parseSetCookieSameSiteMap` reads `SameSite` through the canonical RFC 6265 `Set-Cookie` codec
- * (`setCookieLines` + `setCookieAttributes`), matching `persona-cookie-jar.ts`: the last `SameSite` wins, and
+ * (`setCookieLines` + `setCookieAttributes`), matching `auth-credential-codec.ts`: the last `SameSite` wins, and
  * `SameSite=None` is attested only alongside `Secure` (browsers reject the cookie otherwise). Unrecognized values
  * fail closed to `Lax` (the CSRF-permissive `omitted` is reserved for a genuinely absent attribute).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  parseSetCookie,
-  parseSetCookieLine,
-} from '../src/server/boundary/auth/persona-cookie-jar.ts'
+import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import {
   setCookieAttributes,
   setCookieDomain,
@@ -28,10 +25,10 @@ const map = (setCookie: string) => parseSetCookieSameSiteMap({ 'set-cookie': set
 const LOGIN_URL = new URL('https://app.example.test/login')
 
 describe('parseSetCookieSameSiteMap: canonical last-wins Set-Cookie codec', () => {
-  it('(a) duplicate SameSite=None; SameSite=Strict resolves to Strict (last wins, like persona-cookie-jar)', () => {
+  it('(a) duplicate SameSite=None; SameSite=Strict resolves to Strict (last wins, like the cookie codec)', () => {
     const line = 'sid=s1; Path=/; SameSite=None; Secure; SameSite=Strict'
     assert.deepEqual(map(line), { sid: 'Strict' })
-    assert.equal(parseSetCookieLine(line, LOGIN_URL)?.issuedSameSite, 'Strict')
+    assert.equal(cookieCodec.parseSetCookieRecord(line, LOGIN_URL)?.issuedSameSite, 'Strict')
     assert.equal(extractSameSiteFromHeaders({ 'set-cookie': line }, 'SID'), 'Strict')
     assert.deepEqual(map('sid=s1; SameSite=Lax; SameSite=None; Secure'), { sid: 'None' })
   })
@@ -40,7 +37,7 @@ describe('parseSetCookieSameSiteMap: canonical last-wins Set-Cookie codec', () =
     const line = 'sid=s1; Path=/; HttpOnly; SameSite=None'
     assert.deepEqual(map(line), {})
     assert.equal(extractSameSiteFromHeaders({ 'set-cookie': line }, 'sid'), null)
-    assert.equal(parseSetCookieLine(line, LOGIN_URL)?.issuedSameSite, undefined)
+    assert.equal(cookieCodec.parseSetCookieRecord(line, LOGIN_URL)?.issuedSameSite, undefined)
     // A browser-rejected re-issue never reaches the jar: the earlier line in the same response stays attested.
     assert.deepEqual(map('sid=s1; SameSite=Lax\nsid=s2; SameSite=None'), { sid: 'Lax' })
   })
@@ -64,7 +61,10 @@ describe('parseSetCookieSameSiteMap: canonical last-wins Set-Cookie codec', () =
     assert.deepEqual(map('sid=s1; SameSite=Strict; SameSite=bogus'), { sid: 'Lax' })
     assert.deepEqual(map('sid=s1; SameSite='), { sid: 'Lax' })
     // Custody still reads Default enforcement; the host fact log is the stricter of the two (csrfBrowserGate blocks Lax).
-    assert.equal(parseSetCookieLine('sid=s1; SameSite=bogus', LOGIN_URL)?.issuedSameSite, 'omitted')
+    assert.equal(
+      cookieCodec.parseSetCookieRecord('sid=s1; SameSite=bogus', LOGIN_URL)?.issuedSameSite,
+      'omitted',
+    )
     // R3-05: a later unrecognized re-issue overrides an earlier None (never dropped, which would resurrect stale None).
     assert.deepEqual(map('sid=s1; SameSite=None; Secure\nsid=s2; SameSite=bogus'), { sid: 'Lax' })
   })
@@ -156,16 +156,16 @@ describe('pmr-30c4639c7028: one shared Set-Cookie grammar for the host fact log,
       'sid=v; Domain=..app.example.test; Path=/',
       'sid=v; Domain=.; Path=/',
     ]) {
-      assert.equal(parseSetCookie(line, url), null, line)
+      assert.equal(cookieCodec.parseSetCookie(line, url), null, line)
       assert.equal(Object.hasOwn(map(line), line.split('=')[0]!.toLowerCase()), false, line)
     }
     assert.equal(
-      parseSetCookie('sid=v; Domain=.app.example.test; Secure', url)?.domain,
+      cookieCodec.parseSetCookie('sid=v; Domain=.app.example.test; Secure', url)?.domain,
       'app.example.test',
     )
     // RFC 6265 §5.2.2: an invalid Max-Age is ignored, never clobbering the earlier valid one.
     const live = 'sid=v; Max-Age=60; Max-Age=bogus; Expires=Thu, 01 Jan 1970 00:00:00 GMT'
-    assert.equal(parseSetCookie(live, url, 0)?.expired, false)
+    assert.equal(cookieCodec.parseSetCookie(live, url, 0)?.expired, false)
     assert.deepEqual(map(live), { sid: null })
     const cookie = setCookieAttributes(live)!
     assert.equal(setCookieExpiresAt(cookie, 1_000), 61_000)

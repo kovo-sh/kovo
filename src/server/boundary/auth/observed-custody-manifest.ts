@@ -24,7 +24,7 @@ import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { credentialShape, traceCredentialProvenance } from './credential-provenance.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
-import { decodeJwtPayloadObject } from './persona-auth-tokens.ts'
+import { decodeJwtClaims } from './auth-credential-codec.ts'
 import type {
   CustodyTuple,
   ExpRefreshPoint,
@@ -117,7 +117,7 @@ export function deriveExpRefreshSchedule(
   for (const raw of credentials) {
     const value = credentialPart(raw)
     if (credentialShape(value) !== 'jwt') continue
-    const claims = decodeJwtPayloadObject(value)
+    const claims = decodeJwtClaims(value)
     const exp = claims?.exp
     if (typeof exp !== 'number' || !Number.isFinite(exp)) continue
     const expiresAtMs = Math.floor(exp * 1000)
@@ -232,7 +232,7 @@ export function deriveObservedAuthCustodyFacts(params: {
         ? `cookie:${sink.cookieName}`
         : `header:${sink.headerName.toLowerCase()}`
     if (isAuthCarrierNamespace(namespace)) namespaces.add(namespace)
-    const sub = shape === 'jwt' ? decodeJwtPayloadObject(credentialPart(value))?.sub : undefined
+    const sub = shape === 'jwt' ? decodeJwtClaims(credentialPart(value))?.sub : undefined
     if (typeof sub === 'string' && sub !== '') principals.add(attestPrincipalValue(sub))
   }
   const carrierHeaders = new Set(['cookie', 'authorization'])

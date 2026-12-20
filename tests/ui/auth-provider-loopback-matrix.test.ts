@@ -376,7 +376,10 @@ describe(
         refresh_token: 'rt_rotated_0001',
         expires_in: 3600,
       })
-      assert.equal(refreshed.expRefresh?.expiresAtMs, (nowSec + 3600) * 1000)
+      assert.equal(
+        refreshed.bundle.custodyManifest?.expRefresh?.expiresAtMs,
+        (nowSec + 3600) * 1000,
+      )
       const persisted = readBrowserSessionCredentialFile(bundlePath).bundle
       assert.ok(!JSON.stringify(persisted.storageState).includes(expiredAccess))
       await assertPersistedSessionOpens(t, bundlePath, `${origin}/app`, 'Project console')

@@ -6,10 +6,7 @@ import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
 import { describe, it } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import {
-  parseSetCookie,
-  parseSetCookieLine,
-} from '../src/server/boundary/auth/persona-cookie-jar.ts'
+import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import { parseSetCookieHeaderEntries } from '../src/server/boundary/transport/broker-jar.ts'
 import {
   type CappedResponseBody,
@@ -33,18 +30,28 @@ describe('shared Set-Cookie codec', () => {
       'sid=v; Domain=evil.example',
       'sid=v; Domain=github.io',
     ]) {
-      assert.equal(parseSetCookieLine(line, APP), null, `persona jar must ignore ${line}`)
+      assert.equal(
+        cookieCodec.parseSetCookieRecord(line, APP),
+        null,
+        `persona jar must ignore ${line}`,
+      )
       assert.equal(brokerAction(line), null, `broker jar must ignore ${line}`)
     }
     const uk = new URL('https://shop.acme.co.uk/')
-    assert.equal(parseSetCookieLine('sid=v; Domain=co.uk', uk), null)
-    assert.equal(parseSetCookieLine('sid=v; Domain=acme.co.uk', uk)?.domain, 'acme.co.uk')
+    assert.equal(cookieCodec.parseSetCookieRecord('sid=v; Domain=co.uk', uk), null)
+    assert.equal(
+      cookieCodec.parseSetCookieRecord('sid=v; Domain=acme.co.uk', uk)?.domain,
+      'acme.co.uk',
+    )
   })
 
   it('degrades a Domain equal to a public-suffix request host to host-only and keeps localhost labs shared', () => {
-    const suffixHost = parseSetCookie('sid=v; Domain=co.uk', new URL('https://co.uk/'))
+    const suffixHost = cookieCodec.parseSetCookie('sid=v; Domain=co.uk', new URL('https://co.uk/'))
     assert.equal(suffixHost?.hostOnly, true)
-    const lab = parseSetCookie('sid=v; Domain=localhost', new URL('http://api.localhost:3000/'))
+    const lab = cookieCodec.parseSetCookie(
+      'sid=v; Domain=localhost',
+      new URL('http://api.localhost:3000/'),
+    )
     assert.equal(lab?.hostOnly, false)
     assert.equal(lab?.domain, 'localhost')
   })
@@ -52,24 +59,24 @@ describe('shared Set-Cookie codec', () => {
   it('lets Max-Age beat Expires in either order in both jars', () => {
     const live = `sid=v; Expires=${PAST}; Max-Age=60`
     assert.equal(brokerAction(live), 'set', 'positive Max-Age outranks a past Expires')
-    assert.ok((parseSetCookieLine(live, APP)?.expires ?? 0) > Date.now())
+    assert.ok((cookieCodec.parseSetCookieRecord(live, APP)?.expires ?? 0) > Date.now())
     const dead = `sid=v; Max-Age=0; Expires=${FUTURE}`
     assert.equal(brokerAction(dead), 'delete')
-    assert.equal(parseSetCookieLine(dead, APP)?.value, '')
+    assert.equal(cookieCodec.parseSetCookieRecord(dead, APP)?.value, '')
   })
 
   it('ignores a non-integer Max-Age instead of treating it as an immediate deletion', () => {
     for (const line of ['sid=v; Max-Age=', 'sid=v; Max-Age=abc', 'sid=v; Max-Age=1e3']) {
       assert.equal(brokerAction(line), 'set', line)
-      const parsed = parseSetCookieLine(line, APP)
+      const parsed = cookieCodec.parseSetCookieRecord(line, APP)
       assert.equal(parsed?.value, 'v', line)
       assert.equal(parsed?.expires, undefined, line)
     }
   })
 
   it('rejects control characters in the cookie pair', () => {
-    assert.equal(parseSetCookie('s\0id=v', APP), null)
-    assert.equal(parseSetCookie('sid=v\r\nX: y', APP), null)
+    assert.equal(cookieCodec.parseSetCookie('s\0id=v', APP), null)
+    assert.equal(cookieCodec.parseSetCookie('sid=v\r\nX: y', APP), null)
   })
 })
 

@@ -8,7 +8,7 @@
  */
 import { CREDENTIAL_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
-import { decodeJwtPayloadObject } from './persona-auth-tokens.ts'
+import { earliestJwtExpMs } from './auth-credential-codec.ts'
 
 type HeaderMap = Record<string, string>
 type HeadersByOrigin = Record<string, HeaderMap>
@@ -51,10 +51,8 @@ export function buildObservedHeaderMaps(
 
 /** A JWT bearer-class value whose `exp` claim is at or before `nowMs` (opaque / exp-less values are never "expired"). */
 function isExpiredJwtValue(value: string, nowMs: number): boolean {
-  const token = /^Bearer\s+(\S+)$/i.exec(value.trim())?.[1] ?? value.trim()
-  if (token.split('.').length !== 3) return false
-  const exp = decodeJwtPayloadObject(token)?.exp
-  return typeof exp === 'number' && Number.isFinite(exp) && exp * 1000 <= nowMs
+  const expMs = earliestJwtExpMs([value])
+  return expMs !== null && expMs <= nowMs
 }
 
 /**

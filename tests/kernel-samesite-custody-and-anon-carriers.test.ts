@@ -27,11 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it, test, type TestContext } from 'node:test'
 import { createPersona } from '../src/domain.ts'
-import { readSetCookieRecords } from '../src/server/boundary/auth/persona-auth-cookies.ts'
-import {
-  cookieRecordsFromHeader,
-  parseSetCookieLine,
-} from '../src/server/boundary/auth/persona-cookie-jar.ts'
+import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import { normalizePersonaBundle } from '../src/server/boundary/custody/vault-bundle.ts'
 import {
   createProjectPersona,
@@ -72,23 +68,26 @@ const LOGIN_URL = new URL(`${ORIGIN}/api/login`)
 describe('persona custody attests the issued SameSite', () => {
   it('the login jar attests the raw attribute, omitted when absent; static cookies stay unattested', () => {
     assert.equal(
-      parseSetCookieLine('sid=s1; Path=/; Secure; HttpOnly', LOGIN_URL)?.issuedSameSite,
+      cookieCodec.parseSetCookieRecord('sid=s1; Path=/; Secure; HttpOnly', LOGIN_URL)
+        ?.issuedSameSite,
       'omitted',
     )
     assert.equal(
-      parseSetCookieLine('sid=s1; Path=/; SameSite=Strict', LOGIN_URL)?.issuedSameSite,
+      cookieCodec.parseSetCookieRecord('sid=s1; Path=/; SameSite=Strict', LOGIN_URL)
+        ?.issuedSameSite,
       'Strict',
     )
     assert.equal(
-      parseSetCookieLine('sid=s1; Path=/; SameSite=none; Secure', LOGIN_URL)?.issuedSameSite,
+      cookieCodec.parseSetCookieRecord('sid=s1; Path=/; SameSite=none; Secure', LOGIN_URL)
+        ?.issuedSameSite,
       'None',
     )
     // Browsers reject `SameSite=None` without `Secure`: never attested.
     assert.equal(
-      parseSetCookieLine('sid=s1; Path=/; SameSite=None', LOGIN_URL)?.issuedSameSite,
+      cookieCodec.parseSetCookieRecord('sid=s1; Path=/; SameSite=None', LOGIN_URL)?.issuedSameSite,
       undefined,
     )
-    for (const record of cookieRecordsFromHeader('sid=static-session-value', ORIGIN))
+    for (const record of cookieCodec.parseCookieHeader('sid=static-session-value', ORIGIN))
       assert.equal(record.issuedSameSite, undefined)
   })
 
@@ -227,7 +226,10 @@ function loginPersonas(t: TestContext, loginSetCookie: string): Grant['personas'
       loginConfig: { adapter: 'json', loginUrl: LOGIN_URL.href, email: 'member@example.test' },
     }),
   )
-  const cookies = readSetCookieRecords(new Headers([['set-cookie', loginSetCookie]]), LOGIN_URL)
+  const cookies = cookieCodec.readSetCookie(
+    new Headers([['set-cookie', loginSetCookie]]),
+    LOGIN_URL,
+  )
   const sessionPath = resolveRunPersonas(storage, projectId, [id]).get('member')!.sessionPath!
   writePersonaSessionFile(sessionPath, {
     headerType: 'cookie',

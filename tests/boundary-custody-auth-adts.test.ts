@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { credentialOriginHeaders } from '../src/server/boundary/auth/persona-cookie-jar.ts'
+import { credentialOriginHeaders } from '../src/server/boundary/auth/auth-credential-codec.ts'
 import { selectWireTruthCredential } from '../src/server/boundary/auth/session-liveness.ts'
 import {
   normalizePersonaRoutingHeaders,
