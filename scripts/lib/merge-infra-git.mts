@@ -145,3 +145,34 @@ export function blobAt(cwd: string, rev: string, path: string, env: Env): string
   if (type !== 'blob' || !oid) return null
   return gitOut(cwd, ['cat-file', 'blob', oid], env)
 }
+
+/**
+ * How a compare-and-swap branch delete ended: `deleted` (the ref was still at the checked sha), `moved` (another writer
+ * moved the ref after the check: the branch is kept, never a failure verdict and never retried), or an infra fault.
+ */
+export type BranchCasDelete =
+  | { readonly kind: 'deleted' }
+  | { readonly kind: 'moved'; readonly tip: string }
+  | GitFault
+
+/**
+ * Delete `refs/heads/<branch>` only while it still points at `sha` (`git update-ref -d <ref> <sha>`), the sha a
+ * caller's safety checks ran against. A non-zero delete exit is never read as a verdict by itself (a moved ref, a stale
+ * lock and ENOSPC all exit 128): the ref is re-read, and only a live ref at another sha is a CAS miss (`moved`).
+ */
+export function deleteBranchAt(cwd: string, branch: string, sha: string, env: Env): BranchCasDelete {
+  const ref = `refs/heads/${branch}`
+  const del = trainGit(cwd, ['-c', 'rerere.enabled=false', 'update-ref', '-d', ref, sha], env)
+  const fault = gitStepFault(del, `git update-ref -d ${ref} ${sha}`)
+  if (!fault) return { kind: 'deleted' }
+  const read = gitVerdict(
+    trainGit(cwd, ['-c', 'rerere.enabled=false', 'rev-parse', '--verify', '--quiet', ref], env),
+    `git rev-parse --verify ${ref}`,
+    [0, 1],
+  )
+  if (read.kind === 'infra_fault') return { ...read, detail: `${fault.detail}; ${read.detail}` }
+  const tip = read.code === 0 ? read.stdout.trim() : ''
+  if (tip && tip !== sha) return { kind: 'moved', tip }
+  // Ref still at `sha` (the delete itself faulted) or gone without our delete succeeding: no CAS verdict.
+  return { ...fault, detail: `${fault.detail} (ref now ${tip || 'absent'})` }
+}
