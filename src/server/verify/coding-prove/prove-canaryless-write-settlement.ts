@@ -46,6 +46,7 @@ import {
 } from './prove-causal-authz-settlement.ts'
 import { seededCreateOf } from './prove-causal-seed-anchor.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
+import { armDbRowDiffRequest, type DbRowDiffArming } from './prove-db-row-bracket.ts'
 import { anonControlOf } from './prove-cross-tenant-control-planner.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -100,7 +101,15 @@ export async function settleCanarylessCausalWrite(
     setup === undefined
       ? seededAnchorOf(core, state, probe, minted)
       : { anchor: setup, planted: false }
-  if (seeded === null) return NOT_APPLICABLE
+  // DJ-DBDIFF: a probe the host bracketed with lab DB row snapshots settles on the kernel's DB row-diff plane where no
+  // HTTP owner anchor (a blind write) or no owner readback exists (`not_applicable`: no bracket, the exit stands).
+  const dbRowDiff = async (): Promise<CanarylessWriteSettlement | null> => {
+    const arming = await armDbRowDiffRequest(core, state, probe)
+    if (arming.kind === 'not_applicable') return null
+    if (arming.kind === 'unarmed') return unarmed(arming.reason)
+    return relayDbRowDiff(core, arming, pathTemplate, mode)
+  }
+  if (seeded === null) return (await dbRowDiff()) ?? NOT_APPLICABLE
   if (typeof seeded === 'string') return unarmed(seeded)
   const { anchor: create, planted } = seeded
   const owner = toAuthenticatedPersona(create.actorPersona)
@@ -140,7 +149,7 @@ export async function settleCanarylessCausalWrite(
         )
       : reads.beforeRead
   if (reads.beforeRead === undefined || readback === undefined)
-    return unarmed('owner_readback_missing')
+    return (await dbRowDiff()) ?? unarmed('owner_readback_missing')
   if (baseline === undefined) return unarmed('planted_row_reread_missing')
   if (baseline !== reads.beforeRead)
     core.onCounter?.('coding_prove.causal_write.planted_row_reread_rebased')
@@ -183,6 +192,30 @@ export async function settleCanarylessCausalWrite(
       throw new TypeError(`unknown causal write arming ${JSON.stringify(unreachable)}`)
     }
   }
+}
+
+/** The kernel's DB row-diff verdict on an armed bracket, relayed (a miss verbatim; a confirm with its cited arms). */
+function relayDbRowDiff(
+  core: ProveHostCore,
+  arming: Extract<DbRowDiffArming, { kind: 'armed' }>,
+  pathTemplate: string | undefined,
+  mode: CanarylessWriteMode,
+): CanarylessWriteSettlement {
+  const verdict = evaluateCausalProofWithKis(core, arming.request)
+  if (!verdict.ok) {
+    core.onCounter?.(`coding_prove.causal_write.db_row_diff.vetoed.${verdict.rejectCode}`)
+    return { kind: 'settled', result: causalMissRejection(pathTemplate, verdict) }
+  }
+  core.onCounter?.('coding_prove.causal_write.db_row_diff.confirmed')
+  const receipt = {
+    oracle: 'tenancy_canary',
+    mode,
+    causalFamily: verdict.family,
+    plane: 'db_row_diff',
+    exchangeIds: arming.exchangeIds,
+  }
+  const { confirmed, reason } = verdict.verdict
+  return { kind: 'settled', result: confirmedSettlement(confirmed, pathTemplate, reason, receipt) }
 }
 
 /**

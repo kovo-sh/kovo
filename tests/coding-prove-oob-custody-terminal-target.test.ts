@@ -235,6 +235,7 @@ async function proveOob(
     fsSentinels: proveHostTestPorts().fsSentinels,
     credentialVault: proveHostTestPorts().credentialVault,
     targetLogs: proveHostTestPorts().targetLogs,
+    dbSnapshots: proveHostTestPorts().dbSnapshots,
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
   return { outcome, factLog }
@@ -453,6 +454,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       fsSentinels: proveHostTestPorts().fsSentinels,
       credentialVault: proveHostTestPorts().credentialVault,
       targetLogs: proveHostTestPorts().targetLogs,
+      dbSnapshots: proveHostTestPorts().dbSnapshots,
     })
     const script = `await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/preview', json: { url: '/x' } }) })`
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script })

@@ -59,6 +59,8 @@ import {
 } from './prove-host-dispatch.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
+import { bracketDbRowPreWindow } from './prove-db-row-bracket.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
@@ -137,7 +139,10 @@ async function beforeProbePageHop(
     resolvedBody: hop.body.kind === 'text' ? hop.body.text : undefined,
     resolvedWireBody: undefined,
   }
-  await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'control'))
+  // DJ-DBDIFF: a bound lab DB brackets the pre-probe arms (`s2PostProbe` is read at settlement for a page probe).
+  const control = hostPreProbeArmDispatch(core, state, 'control')
+  const arms = () => brokerPreProbeArms(core, state, pre, control)
+  await bracketDbRowPreWindow(core, state, pre, effectiveRoundSignal(state.signal), arms, control)
 }
 
 /** The round tap every live page of `state` binds (`jar: 'round'`). */

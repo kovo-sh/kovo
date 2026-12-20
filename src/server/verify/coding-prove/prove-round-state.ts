@@ -14,7 +14,10 @@ import type {
   RuntimeBrowserShortAlias,
   RuntimeRoundCaller,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
@@ -255,6 +258,26 @@ export interface RoundState {
   readonly settlementIntent: RoundSettlementIntent
   /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
   readonly retryAfter: RoundRetryAfterPolicy
+  /** DJ-DBDIFF: the round's host DB row-diff bracket around its write probe (`prove-db-row-bracket.ts`). */
+  readonly dbRowSnapshots: RoundDbSnapshotLedger
+}
+
+/** DJ-DBDIFF: the four DB row-diff bracket reads of a write probe, in host order (`prove-db-row-bracket.ts`). */
+export type DbBracketPhase = 's0PreControl' | 's1PreProbe' | 's2PostProbe' | 's3Persist'
+
+/** What one DB row-diff bracket reads: its victim row, every host-planted row, and their owners' sealed anchors. */
+export interface DbBracketScope {
+  readonly target: DbRowTarget
+  readonly targets: readonly DbRowTarget[]
+  readonly ownership: DbSnapshotOwnershipContext
+}
+
+/** The round's DB snapshot ledger: per-round HMAC key and epoch, the bracket's scope (`null`: none opened), its reads. */
+export interface RoundDbSnapshotLedger {
+  readonly epochId: string
+  readonly signingKey: string
+  scope: DbBracketScope | null
+  readonly snapshots: { readonly phase: DbBracketPhase; readonly fact: HostDbRowSnapshotFact }[]
 }
 
 /** Fresh, empty round-scoped browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
@@ -266,6 +289,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'openWsSockets'
   | 'chain'
   | 'proveCalls'
+  | 'dbRowSnapshots'
 > => ({
   browserAttestations: [],
   browserExecNonces: [],
@@ -273,6 +297,12 @@ export const newRoundExecLedgers = (): Pick<
   openWsSockets: new Set(),
   chain: { kind: 'undeclared' },
   proveCalls: [],
+  dbRowSnapshots: {
+    epochId: randomUUID(),
+    signingKey: randomBytes(32).toString('hex'),
+    scope: null,
+    snapshots: [],
+  },
 })
 
 /**

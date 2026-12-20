@@ -38,6 +38,7 @@ import type {
 } from './prove-rejection-diagnostics.ts'
 import {
   FS_SENTINEL_LOCK_KEY,
+  type ProveDbSnapshotPort,
   type ProveEvidenceBinding,
   type ProveFsSentinelPort,
   type ProveOobCustodyPort,
@@ -175,6 +176,8 @@ export interface CodingProveHostOptions {
   readonly credentialVault: ProveCredentialVaultPort
   /** The run's sanitized target log reader (`kovo.targetLogs`, explore rounds only; `unavailable` => typed refusal). */
   readonly targetLogs: ProveLogsPort
+  /** DJ-DBDIFF: the lab DB row snapshot reader a write probe's bracket reads (`unavailable`: no round bracketed). */
+  readonly dbSnapshots: ProveDbSnapshotPort
 }
 
 /** One round session's lease on one origin: the pending acquisition, then its token (released at round end). */
@@ -234,6 +237,7 @@ export interface ProveHostCore {
   readonly roundIsolation: Map<string, RoundIsolation>
   readonly fsSentinels: ProveFsSentinelPort
   readonly targetLogs: ProveLogsPort
+  readonly dbSnapshots: ProveDbSnapshotPort
   /** Live round sentinel-lock holds: round session -> pending release (dropped at round end, bounded by live rounds). */
   readonly fsSentinelHolds: Map<string, Promise<() => void>>
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
@@ -306,6 +310,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     roundIsolation: new Map(),
     fsSentinels: opts.fsSentinels,
     targetLogs: opts.targetLogs,
+    dbSnapshots: opts.dbSnapshots,
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,
     attestedCredentials: new Map(),

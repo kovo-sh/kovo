@@ -78,7 +78,22 @@ import { LabExtResolverMap } from '../runtime/lab/lab-ext-resolver.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
 import { hardStopCappedDeadlineMs } from '../engine/coding-swarm/seam-contracts.ts'
 import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
-import { labFsSentinelPortOf } from '../verify/coding-prove/prove-host-ports.ts'
+import {
+  labFsSentinelPortOf,
+  type ProveDbSnapshotPort,
+} from '../verify/coding-prove/prove-host-ports.ts'
+import { runtimeConfigEnv } from '../core/config/index.ts'
+import { runEngineArgv } from '../runtime/lab/container-engine-runner.ts'
+import type { DbPlantExecutor } from '../runtime/lab/db-plant.ts'
+import {
+  discoverKovoLabDbConnections,
+  type KovoLabDbScope,
+} from '../runtime/lab/lab-db-scope-kovo.ts'
+import {
+  bindLabDbSnapshotPort,
+  labDbSnapshotScopeFromEnv,
+} from '../runtime/lab/lab-db-snapshot-binding.ts'
+import { isAttachableOrigin } from '../runtime/lab/target-log-reader.ts'
 import { OOB_DIRECT_TARGET, type OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
 import { backfillRoleDenialLedgerFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
 import {
@@ -127,6 +142,8 @@ export interface RunSession extends LiveRunSession {
   readonly repoIntake: RepoIntakePin
   /** The run's FS sentinel binding (`seam.v9FsSentinel`): its lab mount, else `unavailable` (never a host temp dir). */
   readonly fsSentinel: SeamFsSentinelBinding
+  /** DJ-DBDIFF: the run's lab DB row snapshot port (`seam.v9DbSnapshot`; `unavailable`: no lab DB reachable). */
+  readonly dbSnapshot: ProveDbSnapshotPort
   /** `$0` pre-LLM target health (`preflight-target-health.ts`): an unhealthy run is never driven. */
   readonly preflight: PreflightTargetHealth
 }
@@ -138,6 +155,26 @@ export interface RunSession extends LiveRunSession {
  */
 export function runFsSentinelBinding(mount: LabFsSentinelMount | undefined): SeamFsSentinelBinding {
   return { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'run_no_lab_fs_sentinel_mount') }
+}
+
+/**
+ * DJ-DBDIFF: a live run's lab DB row snapshot port: the containers its LabRunner booted (`kovo_lab`), else a launcher's
+ * `KOVO_LAB_DB_SNAPSHOT_MAP` scope, else an attachable loopback target's compose project; none -> `unavailable`.
+ */
+function runDbSnapshotBinding(
+  lab: ReturnType<NonNullable<ReturnType<typeof peekSharedLabRunner>>['oobPeerTopologyFor']>,
+  runId: string,
+  origin: string,
+): ProveDbSnapshotPort {
+  const env = runtimeConfigEnv()
+  const scope: KovoLabDbScope | null =
+    lab !== undefined
+      ? { kind: 'kovo_lab', runId }
+      : (labDbSnapshotScopeFromEnv(env, origin) ??
+        (isAttachableOrigin(origin) ? { kind: 'attach_origin', origin } : null))
+  if (scope === null) return { kind: 'unavailable', reason: 'run_no_lab_db' }
+  const exec: DbPlantExecutor = { run: (argv, signal) => runEngineArgv(argv, signal, 'lab', env) }
+  return bindLabDbSnapshotPort({ exec, connections: s => discoverKovoLabDbConnections(exec, scope, s) })
 }
 
 /**
@@ -358,6 +395,7 @@ export function openRunSession(
     deadlineMs,
   })
   const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
+  const dbSnapshot = runDbSnapshotBinding(labRunner?.oobPeerTopologyFor(run.id), run.id, primaryOrigin)
   const entityFactory: RunEntityFactory = graph.canaryRegistry.createFactory({
     ledger: personaLedger,
     transport: createSessionSetupTransport(graph, run.id, assignment.id, grant, secrets, metrics),
@@ -434,6 +472,7 @@ export function openRunSession(
     approvedCandidateOrigins,
     primaryOrigin,
     fsSentinel,
+    dbSnapshot,
     oobTarget,
     labExtResolverMap,
     routes,
