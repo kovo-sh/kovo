@@ -8,7 +8,7 @@ import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import {
-  connectOpenRouter, keyPromptCommand, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter,
+  connectOpenRouter, isRemoteSession, keyPromptCommand, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter,
 } from './openrouter-auth.mjs'
 import {
   browserSignIn,
@@ -499,12 +499,15 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       }
       case 'ready': {
         const conn = localConnection(ctx, home)
-        const pairing = await deps.mintPairingLink(ctx, conn)
         let delivered = false
-        try {
-          delivered = await deps.presentDashboard(ctx, home, pairing.url, state.restart?.choice, deps)
-        } catch (error) {
-          ctx.err(`[kovo] Could not open the dashboard: ${redactText(error.message ?? error)}`)
+        // Over SSH a browser would open on the server, not in front of the user: no opener, and no link spent.
+        if (!isRemoteSession(ctx.env)) {
+          const pairing = await deps.mintPairingLink(ctx, conn)
+          try {
+            delivered = await deps.presentDashboard(ctx, home, pairing.url, state.restart?.choice, deps)
+          } catch (error) {
+            ctx.err(`[kovo] Could not open the dashboard: ${redactText(error.message ?? error)}`)
+          }
         }
         // Setup is finished: the logon task that resumes it after a restart has done its job.
         if (ctx.platform === 'win32') await deps.unregisterResumeTask(ctx)

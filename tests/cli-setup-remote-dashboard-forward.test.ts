@@ -14,8 +14,13 @@ type ReadyModule = {
     mint: () => Promise<{ url: string; expiresAt?: string | null }>,
     user?: string,
   ) => Promise<Report>
+  remoteDashboardSteps: (
+    env: Record<string, string>,
+    dashboardUrl: string,
+    user?: string,
+  ) => { command: string; message: string }
 }
-const { readyReport, sshForwardCommand } = (await import(
+const { readyReport, remoteDashboardSteps, sshForwardCommand } = (await import(
   '../packages/cli/src/setup-ready.mjs' as string
 )) as ReadyModule
 
@@ -49,7 +54,7 @@ test('without SSH_CONNECTION the host is a placeholder', () => {
   })
 })
 
-test('the remote ready envelope orders forward, fresh login, open and spends no link', async () => {
+test('the remote ready envelope leads with the first scan, keeps the forward in data and spends no link', async () => {
   let minted = 0
   const report = await readyReport(
     { env: { SSH_CONNECTION: '1.2.3.4 5 10.0.0.5 2222' } },
@@ -64,23 +69,39 @@ test('the remote ready envelope orders forward, fresh login, open and spends no 
   assert.equal(report.data.signInUrl, null)
   assert.equal(report.data.forwardCommand, 'ssh -N -L 8000:127.0.0.1:8000 -p 2222 ryan@10.0.0.5')
   const m = report.message
+  assert.ok(m.startsWith('Kovo is ready. Next, set up the test accounts and run the first scan'), m)
+  assert.ok(m.indexOf('first scan') < m.indexOf('dashboard'), m)
+  assert.ok(!m.includes('(1) On YOUR OWN COMPUTER'), 'no numbered forward steps up front')
+  assert.ok(
+    !m.includes(report.data.forwardCommand as string),
+    'the forward waits in data.forwardCommand',
+  )
+  assert.deepEqual(
+    report.fixes.map(f => f.command),
+    ['kovo persona list --json'],
+  )
+})
+
+test('the numbered forward steps stay available for when the user asks for the dashboard', () => {
+  const steps = remoteDashboardSteps(
+    { SSH_CONNECTION: '1.2.3.4 5 10.0.0.5 2222' },
+    'http://127.0.0.1:8000',
+    'ryan',
+  )
+  assert.equal(steps.command, 'ssh -N -L 8000:127.0.0.1:8000 -p 2222 ryan@10.0.0.5')
   const order = [
     '(1) On YOUR OWN COMPUTER',
-    report.data.forwardCommand,
+    steps.command,
     '(2)',
     'kovo login --json',
     '(3) Open',
-  ].map(s => m.indexOf(s))
+  ].map(s => steps.message.indexOf(s))
   assert.ok(
     order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])),
-    m,
+    steps.message,
   )
-  assert.match(m, /usual SSH host/)
-  assert.match(m, /VS Code Remote-SSH/)
-  assert.deepEqual(
-    report.fixes.map(f => f.command),
-    [null, 'kovo login --json'],
-  )
+  assert.match(steps.message, /usual SSH host/)
+  assert.match(steps.message, /VS Code Remote-SSH/)
 })
 
 test('a local session that did not open the browser still gets a link', async () => {
@@ -91,4 +112,14 @@ test('a local session that did not open the browser still gets a link', async ()
   )
   assert.equal(report.data.signInUrl, 'http://127.0.0.1:8000/?pair=x')
   assert.equal(report.data.forwardCommand, null)
+})
+
+test('a local session whose dashboard opened keeps the short ready message', async () => {
+  const report = await readyReport(
+    { env: {} },
+    { dashboardUrl: 'http://127.0.0.1:8000', delivered: true },
+    async () => assert.fail('no link minted when the dashboard opened'),
+  )
+  assert.equal(report.message, 'Kovo is ready. Dashboard http://127.0.0.1:8000')
+  assert.deepEqual(report.fixes, [])
 })

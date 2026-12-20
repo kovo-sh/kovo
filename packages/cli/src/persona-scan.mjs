@@ -6,8 +6,11 @@
  *   authKind: string, adapter: string | null, originAllowlist: string[] }} PersonaView
  *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header
  * @typedef {{ kind: 'resolved', personas: PersonaView[] } | { kind: 'unknown', refs: string[] }} PersonaResolution
+ * @typedef {'cross_tenant' | 'privilege'} PersonaPair
+ * @typedef {{ kind: 'covered', pairs: PersonaPair[] }
+ *   | { kind: 'thin', pairs: PersonaPair[], missing: PersonaPair[], hint: string }} PersonaCoverage
  * @typedef {{ kind: 'planned', approvedIds: string[], tier: 0 | 1 | 2 | 3 | undefined,
- *     summary: { approved: string[], available: PersonaView[] } }
+ *     summary: { approved: string[], available: PersonaView[], coverage: PersonaCoverage } }
  *   | { kind: 'usage', message: string, hint: string }} ScanPersonaPlan
  */
 
@@ -48,6 +51,43 @@ export function resolvePersonaRefs(personas, refs) {
   return unknown.length ? { kind: 'unknown', refs: unknown } : { kind: 'resolved', personas: [...picked.values()] }
 }
 
+const COVERAGE_HINT = Object.freeze({
+  empty: 'No test accounts: add two in different tenants (three when the app has roles: an admin and a member in '
+    + 'one tenant, a member in another) and pass each with --persona.',
+  cross_tenant: 'Add a test account in another tenant (kovo persona add --tenant <other-tenant> ...) so Kovo can test '
+    + 'cross-tenant access; in an app without tenants, give each user its own --tenant.',
+  privilege: 'Add a test account with a different --privilege in the same --tenant as an existing one so Kovo can '
+    + 'test access between roles.',
+})
+
+/**
+ * The comparison pairs a persona set covers, from the attested `tenantRef` and `privilege` fields only (the topology
+ * the lab seeding reports): `cross_tenant` = two personas with different tenants; `privilege` = two personas in one
+ * tenant with different privileges. A persona without a tenant joins no pair, and one without a privilege joins no
+ * privilege pair. `privilege` counts as missing only when the set itself shows roles (two different privileges) and
+ * no tenant holds two of them. Advisory: it never blocks a scan.
+ * @param {PersonaView[]} personas @returns {PersonaCoverage}
+ */
+export function personaCoverage(personas) {
+  const attributed = personas.filter(p => p.tenantRef !== null)
+  let crossTenant = false
+  let privilege = false
+  attributed.forEach((a, i) => {
+    for (const b of attributed.slice(i + 1)) {
+      if (a.tenantRef !== b.tenantRef) crossTenant = true
+      else if (a.privilege !== null && b.privilege !== null && a.privilege !== b.privilege) privilege = true
+    }
+  })
+  const hasRoles = new Set(personas.map(p => p.privilege).filter(p => p !== null)).size > 1
+  /** @type {PersonaPair[]} */
+  const pairs = [...(crossTenant ? ['cross_tenant'] : []), ...(privilege ? ['privilege'] : [])]
+  /** @type {PersonaPair[]} */
+  const missing = [...(crossTenant ? [] : ['cross_tenant']), ...(hasRoles && !privilege ? ['privilege'] : [])]
+  if (!missing.length) return { kind: 'covered', pairs }
+  const hint = personas.length ? missing.map(m => COVERAGE_HINT[m]).join(' ') : COVERAGE_HINT.empty
+  return { kind: 'thin', pairs, missing, hint }
+}
+
 /**
  * `kovo scan --persona …`: the persona ids to approve and the capability tier to request. Signing in needs tier 2 or 3
  * (the server drops personas below tier 2), so personas raise an unset tier to 2 like the dashboard does, and an
@@ -58,7 +98,9 @@ export function resolvePersonaRefs(personas, refs) {
 export function planScanPersonas({ projectId, detail, refs, tier }) {
   const available = personaViews(detail)
   const asTier = /** @type {0 | 1 | 2 | 3 | undefined} */ (tier)
-  if (!refs.length) return { kind: 'planned', approvedIds: [], tier: asTier, summary: { approved: [], available } }
+  if (!refs.length) {
+    return { kind: 'planned', approvedIds: [], tier: asTier, summary: { approved: [], available, coverage: personaCoverage([]) } }
+  }
   if (projectId === null) {
     return {
       kind: 'usage',
@@ -87,6 +129,6 @@ export function planScanPersonas({ projectId, detail, refs, tier }) {
     kind: 'planned',
     approvedIds: resolved.personas.map(p => p.id),
     tier: asTier ?? 2,
-    summary: { approved: resolved.personas.map(p => p.handle), available },
+    summary: { approved: resolved.personas.map(p => p.handle), available, coverage: personaCoverage(resolved.personas) },
   }
 }
