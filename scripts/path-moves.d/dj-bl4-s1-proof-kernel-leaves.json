@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/v8-oracle-families.ts",
+      "to": "src/server/kernel/support/hydrated-entry-primitives.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "normKey",
+        "splitPq",
+        "parseJsonOrBody",
+        "isErrorOrDeniedBatchObj",
+        "DYNAMIC_SEG_RE",
+        "hostBefore",
+        "compareChronoAsc",
+        "originsCompat"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/v8-oracle-families.ts",
+      "to": "src/server/kernel/support/pre-creation-control.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "entryRefsEntity",
+        "findEntityCreationExchange",
+        "isPreCreationNonexistenceControl"
+      ],
+      "liveShimUntil": "c63-w1z"
+    },
+    {
+      "from": "src/server/proof-receipt.ts",
+      "to": "src/server/kernel/ir/proof-receipt-types.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "BooleanPairStyle",
+        "BooleanPairArm",
+        "ReceiptTranscriptEntry"
+      ],
+      "liveShimUntil": "c63-w1z"
+    }
+  ]
+}

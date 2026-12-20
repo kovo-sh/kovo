@@ -16,7 +16,7 @@ import { decodeRawWireJson } from '../kernel/evidence-view/wire-completeness.ts'
 import { hasSubstantiveJson } from '../kernel/fact-graph/predicates.ts'
 import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
 import { stepRequestBody } from '../kernel/support/v8-family-evidence.ts'
-import type { ActorIdentity, ImpactStep } from '../oracle-invariants.ts'
+import type { ActorIdentity, ImpactStep } from '../kernel/ir/oracle-invariants-types.ts'
 import { flattenJson } from './reflection.ts'
 
 export const TRIVIAL_VALUES: ReadonlySet<string> = new Set([

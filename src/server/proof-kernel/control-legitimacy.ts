@@ -2,10 +2,11 @@
  * Proof Kernel — Control-Legitimacy Stage (`R3-17`): each `OracleSpec`'s control contract gates confirmation.
  */
 import type { OracleControlContract, OracleSpec, V8OracleFamilyId } from '../oracle-spec.ts'
-import type { WireCredentialProvenance } from '../host-fact-log.ts'
-import type { ImpactStep, RoleName } from '../oracle-invariants.ts'
-import type { HydratableEntry, HydratableTranscriptIndex } from '../v8-oracle-hydrate.ts'
-import { evaluateOriginParity, isPreCreationNonexistenceControl } from '../v8-oracle-families.ts'
+import type { WireCredentialProvenance } from '../core/ports/kernel-host-ports.ts'
+import type { ImpactStep, RoleName } from '../kernel/ir/oracle-invariants-types.ts'
+import type { HydratableEntry, HydratableTranscriptIndex } from '../kernel/ir/transcript-entry.ts'
+import { isPreCreationNonexistenceControl } from '../kernel/support/pre-creation-control.ts'
+import { evaluateOriginParity } from '../kernel/support/v8-family-evidence.ts'
 import {
   isHttp2xx as is2xxStatus,
   isHttpAuthDenied,
@@ -18,14 +19,10 @@ import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
 import {
   custodyAuthHeaderPredicate,
   livenessAblated,
+  isSyntheticProbeSentinelHeader,
 } from '../kernel/support/request-credentials.ts'
-import { isSyntheticProbeSentinelHeader } from '../kernel/invariants/credential-provenance.ts'
 import { ANTI_FORGERY_HEADER_NAMES } from '../core/http/credential-headers.ts'
-import {
-  bindEvidence,
-  operationRequirement,
-  type RecordedRequest,
-} from '../kernel/support/evidence-binding.ts'
+import { bindOperationPair, type RecordedRequest } from '../kernel/support/observed-operation.ts'
 import {
   bodyProbeAdditions,
   isNonTransportRequestHeader,
@@ -1640,7 +1637,7 @@ function checkAnonymousAblation(
     e =>
       (e.method ?? '').toUpperCase() === method &&
       normalizeRoutePath(e.route ?? e.pathAndQuery) === route &&
-      bindEvidence([operationRequirement(recordedRequest(e), recordedRequest(probe))]).bound,
+      bindOperationPair(recordedRequest(probe), recordedRequest(e)),
   )
   const differential = probeDifferentialValues(probe, anchored ? denied : [])
   const witness = allEntries.find(
@@ -1679,8 +1676,7 @@ const carrierView =
   (probe: ControlLegitimacyExchange) =>
   (e: ControlLegitimacyExchange): carrierProof.CarrierView => ({
     id: e.id,
-    sameOperation: bindEvidence([operationRequirement(recordedRequest(probe), recordedRequest(e))])
-      .bound,
+    sameOperation: bindOperationPair(recordedRequest(e), recordedRequest(probe)),
     outcome: is2xxStatus(e.status)
       ? 'granted'
       : isHttpAuthDenied(e.status) || redirectLeavesPath(e)

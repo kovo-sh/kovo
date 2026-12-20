@@ -3,7 +3,8 @@
  * Independent R3-05 review 4 pins for FIX-QA-D3B9C4FCF-DECODED-IDENTITY-KEYS:
  *   - tenancy_canary + tenancy-visibility: unauth non-victim 200 OK veto under duplicate/case-colliding JSON body
  *     aliases; bracket-array, dot-vs-bracket, and double-? query aliases plus mixed exact-duplicate/case-colliding
- *     wire-order JSON and depth > 8 case-colliding JSON leaks refuting conservation and serverDefaultedEnums;
+ *     wire-order JSON and depth > 8 case-colliding JSON leaks refuting conservation and aliasing in vetoBodyMayAlias
+ *     (the C26 `serverDefaultedEnums` caller was retired by c60-578ba1d0ca);
  *     trailing-after-`]` query syntax failing closed;
  *   - capability-lattice: capitalized non-colliding witness vs case-colliding counter cells, mixed wire-order JSON
  *     counter cells, and evaluateSuperiorTargetMutation readback veto guards across PHP `.`/leading-space, double-?,
@@ -18,16 +19,14 @@ import {
 } from '../src/server/kernel/fact-graph/index.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  buildOracleFactGraph,
-  serverDefaultedEnums,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
 } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   sameQueryReading,
+  vetoBodyMayAlias,
   vetoQueryMayAlias,
 } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
 import {
@@ -90,7 +89,7 @@ describe('R3-05 review 4: unauth 200 alias veto, structural query aliases, and w
     assert.equal(v.rejectedBy, 'missing_same_operation_denied_control')
   })
 
-  it('vetoQueryMayAlias, sameQueryReading, and serverDefaultedEnums handle bracket/dot/double-?, trailing-], deep JSON, and mixed wire-order JSON', () => {
+  it('vetoQueryMayAlias, sameQueryReading, and vetoBodyMayAlias handle bracket/dot/double-?, trailing-], deep JSON, and mixed wire-order JSON', () => {
     assert.equal(vetoQueryMayAlias('/a?view[]=full', '/a?view[0]=full'), true)
     assert.equal(vetoQueryMayAlias('/a?view.a=full', '/a?view[a]=full'), true)
     assert.equal(vetoQueryMayAlias('/a??view=full', '/a?view=full'), true)
@@ -148,7 +147,7 @@ describe('R3-05 review 4: unauth 200 alias veto, structural query aliases, and w
       actorTenant: tenant,
     })
 
-    // Depth > 8 case-colliding GraphQL 200 OK vetoes serverDefaultedEnums.
+    // Depth > 8 case-colliding GraphQL 200 OK may alias the probe (vetoBodyMayAlias).
     const deepProbeBody = `{"query":${JSON.stringify(q)},"variables":${deep('{"id":"doc_1","view":"full"}')}}`
     const deepLeakBody = `{"query":${JSON.stringify(q)},"variables":${deep('{"id":"doc_1","View":"full","view":"summary"}')}}`
     const probe = mk(
@@ -190,18 +189,15 @@ describe('R3-05 review 4: unauth 200 alias veto, structural query aliases, and w
     )
     const g = buildOracleFactGraph([anchor, probe, anonDeny, outDeny, outDeepOk])
     assert.equal(
-      serverDefaultedEnums(
-        g,
-        [anchor, probe, anonDeny, outDeny, outDeepOk],
-        g.exchangesById.get(oracleFactId(anchor))!,
+      vetoBodyMayAlias(
+        g.exchangesById.get(oracleFactId(outDeepOk))!,
         g.exchangesById.get(oracleFactId(probe))!,
-        anchor,
       ),
-      null,
-      'depth > 8 case-colliding GraphQL 200 OK vetoes serverDefaultedEnums',
+      true,
+      'depth > 8 case-colliding GraphQL 200 OK may alias the probe (vetoes)',
     )
 
-    // Mixed exact-duplicate + case-colliding wire-order GraphQL 200 OK vetoes serverDefaultedEnums.
+    // Mixed exact-duplicate + case-colliding wire-order GraphQL 200 OK may alias the probe (vetoBodyMayAlias).
     const mixProbeBody = JSON.stringify({
       query: q,
       variables: { id: 'doc_1', view: 'full', mode: 'all' },
@@ -213,15 +209,12 @@ describe('R3-05 review 4: unauth 200 alias veto, structural query aliases, and w
     const mOk = { ...outDeepOk, exchangeId: 'm-ok', requestBody: mixLeakBody }
     const gm = buildOracleFactGraph([anchor, mProbe, mAnon, mOut, mOk])
     assert.equal(
-      serverDefaultedEnums(
-        gm,
-        [anchor, mProbe, mAnon, mOut, mOk],
-        gm.exchangesById.get(oracleFactId(anchor))!,
+      vetoBodyMayAlias(
+        gm.exchangesById.get(oracleFactId(mOk))!,
         gm.exchangesById.get(oracleFactId(mProbe))!,
-        anchor,
       ),
-      null,
-      'mixed exact-duplicate + case-colliding wire-order JSON 200 OK vetoes serverDefaultedEnums',
+      true,
+      'mixed exact-duplicate + case-colliding wire-order JSON 200 OK may alias the probe (vetoes)',
     )
   })
 })

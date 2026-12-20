@@ -14,6 +14,9 @@
  *     ends the conversation `sandbox_error` on its first fault: no further turn could run a command.
  *   - Settlement: a turn with no tool call is offered to `settle`: `done` ends the conversation with its value, `retry`
  *     appends its text as the next user message, `null` declines (`ended: refused`).
+ *   - Output-token ceiling: a turn with no tool call cut at the provider's output limit (`finishReason: length`) is
+ *     never offered to `settle` (it is no voluntary answer): it stays verbatim and ONE appended notice asks for a
+ *     shorter reply (`llm.length_continuation`), as in the worker loop. The `signal` stays the only bound.
  */
 import type { SwarmSandboxPort } from './run-artifacts.ts'
 import type { SessionShell } from './session-shell.ts'
@@ -71,6 +74,12 @@ export type ToolConversationResult<T> =
       readonly detail: string
       readonly turns: number
     }
+
+/** The host notice appended after a tool-less reply the provider cut at its output-token ceiling. */
+const LENGTH_CONTINUATION_NOTICE =
+  '[host notice] Your previous reply was cut off at the output-token limit (finish_reason=length) before any tool ' +
+  'call. Keep each reply short: send the next step as a bash tool call, and write large content in several small ' +
+  'commands (one part per call) instead of one long heredoc.'
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -139,6 +148,11 @@ export async function runToolConversation<T>(
       ...(res.toolCalls.length > 0 ? { tool_calls: res.toolCalls } : {}),
       ...(res.reasoning ? { reasoning: res.reasoning } : {}),
     })
+    if (res.toolCalls.length === 0 && res.finishReason === 'length') {
+      s.counter('llm.length_continuation')
+      messages.push({ role: 'user', content: LENGTH_CONTINUATION_NOTICE })
+      continue
+    }
     if (res.toolCalls.length === 0) {
       const decision = await s.settle({ turn, text: res.text, finishReason: res.finishReason })
       if (decision === null) return ended('refused', res.text, turn + 1)

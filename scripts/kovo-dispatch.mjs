@@ -111,6 +111,7 @@ import { DISPATCH_STREAM_RE, STREAM_BRANCH_PREFIX } from './lib/merge-train-stre
 import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER } from './lib/kovo-dispatch-results.mjs'
 import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
 import { readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
+import { attachDeliverableResume } from './lib/deliverable-retry-resume.mts'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
 import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
 import {
@@ -1842,7 +1843,12 @@ async function executePlan(plan, opts, deps) {
     // A closed / deferred P0 fix-forward (fix-p0-<id>) settles SUPERSEDED before any repair round.
     const repairRow = async (r) =>
       supersededP0Row(r, { say, env }) ?? landedRepairSkip(r, { repoRoot: plan.repoRoot, git, say }) ?? repairMergeFailedRow(r, repair)
-    const rows = await settleAndRepairRows(jobs, { settle, attempts, repairRow, env, say })
+    const settleRows = (bjs) => settleAndRepairRows(bjs, { settle, attempts, repairRow, env, say })
+    const resume = { tmp, ctxFile, ctxJson, resultsDir, repoRoot: plan.repoRoot, self: SELF, env, stderr,
+      settleRow: async (bj) => (await settleRows([bj]))[0], // a DAG deliverable-fault retry reruns this chain
+      // ...plus the integration-branch landing executeDispatch runs after executePlan (target jobs never deferMerge)
+      landRow: async (row) => (await landRowsOnTarget({ exitCode: row.exit, rows: [row] }, plan, deps, { env, say })).rows[0] }
+    const rows = attachDeliverableResume(await settleRows(jobs), jobs, resume)
     deps.sessions.settled(rows)
     fileLeaseRebaseRows(rows, plan.jobs, { env, say }) // DAG_LEASE_VIOLATION (preserved) -> lease-rebase backlog row
     const order = [...rows].sort((a, b) => (jobs.find((j) => j.name === a.stream)?.endedAt ?? 0) - (jobs.find((j) => j.name === b.stream)?.endedAt ?? 0))

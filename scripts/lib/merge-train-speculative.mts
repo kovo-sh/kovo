@@ -21,6 +21,8 @@
  * Pipeline across heads: a head pass that leaves no reusable speculation (none gated, or discarded) claims the next
  * head in the same cycle (`PIPELINE_CONTINUE gate=<k> on=<main> branches=...`) instead of ending it; a red main, a dry
  * run, a re-queued ticket or a branch already gated in this cycle (`PIPELINE_END reason=branch_in_cycle:<b>`) ends it.
+ * A waiting operator `--fast-lane` (merge-train-fast-lane-wait.mts) ends it too, at every in-cycle claim point
+ * (`SPECULATIVE_YIELD_FAST_LANE`, `SPECULATIVE_DISCARD reason=fast_lane_wait`, `PIPELINE_END reason=fast_lane_wait`).
  * A candidate gate's post-gate checks start beside it (merge-batch-spec-checks.mts) and ride its reused verdict.
  *
  * Log lines (stderr): `SPECULATIVE gate=<k> on=<C_N sha> ...`, `SPECULATIVE_REUSE gate=<k> on=<sha> ...`,
@@ -86,6 +88,8 @@ import {
 import type { GatePriorityLane } from './gate-priority-lane.mts'
 import { dataFileRoute } from './test-impact.ts'
 import { DEFAULT_SHARD_REQUEST, type ShardRequest } from './merge-batch-shard-request.mts'
+import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
+import { combine } from './merge-train-speculative-combine.mts'
 
 /** Queue poll interval while a head pass runs (a tunable; speculation never waits past the head settling). */
 export const SPECULATE_POLL_MS = 1000
@@ -444,6 +448,13 @@ export async function runSpeculativeBatches(
   const seen = new Set<string>()
   const passes: { s: BatchSummary; claims: readonly QueueClaim[]; settled: Settled }[] = []
 
+  /** An operator `--fast-lane` waits on the consumer flock: claim nothing more in this cycle (logs `line`). */
+  const fastLaneWaits = (line: string): boolean => {
+    const w = fastLaneWaitBeside(io.redLockPath)
+    if (w) log(`${line} pid=${w.pid} fast_lane=${w.branches.join(',')}`)
+    return w !== null
+  }
+
   const discard = (spec: Speculation, why: string) => {
     io.queue.releaseClaims(spec.claims, queueOpts)
     const names = spec.claims.map(c => c.branch).join(',')
@@ -481,6 +492,7 @@ export async function runSpeculativeBatches(
     for (;;) {
       await Promise.race([sleep(pollMs), ended])
       if (halted()) return null
+      if (fastLaneWaits(`SPECULATIVE_YIELD_FAST_LANE gate=${k} on=${onSha}`)) return null
       if (io.queue.claimableCount(queueOpts.file) === 0) continue
       // The critical lane claims (and preempts with) only an emergency; any other critical ticket chains here: it
       // rides THIS speculation's wave, or (once a speculative gate is in flight) the next one, on that landing.
@@ -735,6 +747,7 @@ export async function runSpeculativeBatches(
   const continueHead = (k: number, last: Pass): readonly QueueClaim[] | null => {
     if (o.dryRun || existsSync(io.redLockPath) || last.settled.requeued.length) return null
     if (io.queue.claimableCount(queueOpts.file) === 0) return null
+    if (fastLaneWaits(`PIPELINE_END reason=fast_lane_wait gate=${k}`)) return null
     const claims = io.queue.dequeueReadyBatch(queueOpts)
     if (!claims.length) return null
     const names = claims.map(c => c.branch).join(',')
@@ -817,13 +830,15 @@ export async function runSpeculativeBatches(
       const actual = io.revParse(o.repo, o.base)
       const why = existsSync(io.redLockPath)
         ? 'main_red_lock'
-        : o.dryRun
-          ? 'dry_run'
-          : actual === spec.onSha
-            ? ''
-            : s.landings === 0
-              ? 'head_not_landed'
-              : `base_mismatch:main=${short(actual)}`
+        : fastLaneWaitBeside(io.redLockPath) // the fast lane takes the flock next: main moves under this verdict
+          ? 'fast_lane_wait'
+          : o.dryRun
+            ? 'dry_run'
+            : actual === spec.onSha
+              ? ''
+              : s.landings === 0
+                ? 'head_not_landed'
+                : `base_mismatch:main=${short(actual)}`
       if (!why) {
         head = spec.claims
         reuse.spec = spec
@@ -839,37 +854,4 @@ export async function runSpeculativeBatches(
     claimWindow = { kind: 'head' }
   }
   return combine(passes)
-}
-
-/**
- * One merge-batch summary over every settled pass (rows in landing order; counters summed). Built from explicit
- * fields only: a pass-local field (post-merge review start, hooks) is never silently taken from the last pass alone
- * (each pass already reported its own on stderr / the ledger); speculative reuse / discard live on their log lines.
- */
-function combine(
-  passes: readonly { s: BatchSummary; claims: readonly QueueClaim[]; settled: Settled }[],
-) {
-  const sum = (f: (s: BatchSummary) => number) => passes.reduce((n, p) => n + f(p.s), 0)
-  const cat = <T,>(f: (p: (typeof passes)[number]) => readonly T[]) => passes.flatMap(f)
-  const last = passes[passes.length - 1].s
-  return {
-    base: last.base,
-    baseSha: last.baseSha,
-    ...(last.dryRun === undefined ? {} : { dryRun: last.dryRun }),
-    gateCalls: sum(s => s.gateCalls),
-    landings: sum(s => s.landings),
-    elapsedMs: sum(s => s.elapsedMs),
-    results: cat(p => p.s.results),
-    merged: cat(p => p.s.merged),
-    failed: cat(p => p.s.failed),
-    queue: {
-      dequeued: passes.reduce((n, p) => n + p.claims.length, 0),
-      settled: {
-        landed: cat(p => p.settled.landed),
-        requeued: cat(p => p.settled.requeued),
-        failed: cat(p => p.settled.failed),
-        stale: cat(p => p.settled.stale),
-      },
-    },
-  }
 }

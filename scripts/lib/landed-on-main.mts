@@ -20,15 +20,27 @@
  *   - `committed-since`: a landing whose tip was committed before `since` is `pending` (`stale_tip`) on EVERY arm,
  *     unless it is the caller's `witnessedTip` (seen off main at/after `since`, so its landing is newer): a reused
  *     stream name whose ref still holds (or whose train record names) an old landed tip is not this caller's landing.
+ *   - `past-base`: the caller's launch base sha; a tip the base already contains is `no_own_commits`, any other tip
+ *     carries own commits (proven like a `witnessedTip`).
+ * Reverts (QA 558fcd95b; ONE revert model, `revertOnMain`): a landing on main is `pending` (`reverted_on_mainline`)
+ * when a live commit on ANY of the caller's main refs undoes its WHOLE change: the merge train's range trailer
+ * `Revert-of: <pre>..<post>` covering it (merge-train-red-revert buildRevert reverts that whole range), or a commit
+ * naming it (git's `This reverts commit <sha>` line / a full-sha `Revert-of: <sha>` trailer) whose own diff carries
+ * the exact inverse of every file the landing changed. A partial revert (a gate repair or P0 fix-forward undoing a
+ * subset of the files) leaves the landing landed. A revert that a later commit undid the same way (a reapply) is
+ * no longer live. A commit subject alone never counts.
  * A merge subject or a stream-name match alone never counts (a reused stream name re-cut from main carries the old
  * subject but a different tip). An absent ref is `missing` unless the caller witnessed its tip earlier.
  * Any git failure other than "absent" / "not an ancestor" throws (fail closed, never landed).
  * Residuals: a branch with no own commits that was fast-forwarded onto a newer main (reflog fork point < tip) reads as
  * a fast-forward landing (the dispatcher never syncs an empty branch that way); `committed-since` trusts the
- * committer clock to within a second, so a tip committed on a host whose clock lags `since` reads stale (fail closed).
+ * committer clock to within a second, so a tip committed on a host whose clock lags `since` reads stale (fail closed);
+ * a landing with no fork point is judged by the change of the main commit that brought it in (`landedAt` vs its
+ * first parent); a squashed `landing-record` no main ref contains has no main-side commit a revert could name.
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { REVERT_OF_TRAILER_KEY } from './merge-train-red-revert-record.mts'
 
 export type GitRun = (args: string[]) => { status: number | null; stdout: string; stderr: string }
 
@@ -46,6 +58,8 @@ export type LandingFreshness =
   | { readonly kind: 'exact-tip'; readonly tip: string }
   /** `since`: ISO-8601 instant the caller's work was requested; an older landed tip is a stale landing. */
   | { readonly kind: 'committed-since'; readonly since: string }
+  /** `base`: the mainline sha the caller's work was cut from; the tip must carry own commits beyond it. */
+  | { readonly kind: 'past-base'; readonly base: string }
 
 export type LandedOnMain =
   | {
@@ -70,7 +84,12 @@ export type LandedOnMain =
   | {
       readonly kind: 'pending'
       readonly tip: string
-      readonly reason: 'not_on_main' | 'fork_point_unknown' | 'stale_tip' | 'other_tip'
+      readonly reason:
+        | 'not_on_main'
+        | 'fork_point_unknown'
+        | 'stale_tip'
+        | 'other_tip'
+        | 'reverted_on_mainline'
     }
   | { readonly kind: 'no_own_commits'; readonly tip: string }
   | { readonly kind: 'missing' }
@@ -91,6 +110,12 @@ export interface LandedOnMainQuery {
    */
   readonly witnessedTip: string | null
   readonly freshness: LandingFreshness
+}
+
+/** One resolved main ref. */
+interface MainHead {
+  readonly ref: string
+  readonly sha: string
 }
 
 export class LandedOnMainGitError extends Error {
@@ -176,8 +201,70 @@ function gitPorcelain(git: GitRun) {
       throw new Error(`git log -1 --format=%ct ${sha}: unparseable ${JSON.stringify(out)}`)
     return Number(out)
   }
-  return { resolve, isAncestor, firstParentMeet, forkPoint, landingCommit, commitTime }
+  /** Newest-first commits of `git log <range>` with parents and full body. */
+  const log = (range: string): MainlineCommit[] => {
+    const out = must(['log', '--format=%H%x1f%P%x1f%B%x1e', range, '--'])
+    return out.split('\x1e').flatMap(rec => {
+      const [sha = '', parents = '', body = ''] = (rec.startsWith('\n') ? rec.slice(1) : rec).split(
+        '\x1f',
+      )
+      return sha ? [{ sha, parents: parents.split(' ').filter(Boolean), body }] : []
+    })
+  }
+  /** First parent of `sha` ('' = a root commit). */
+  const firstParent = (sha: string): string =>
+    must(['rev-list', '--max-count=1', '--parents', sha, '--']).trim().split(' ')[1] ?? ''
+  /** `x` in `from..to` (`from` '' = everything reachable from `to`). */
+  const inRange = (x: string, from: string, to: string) =>
+    isAncestor(x, to) && (from === '' || !isAncestor(x, from))
+  const sections = new Map<string, ReadonlyMap<string, string>>()
+  /**
+   * Per-file change `from` -> `to`, keyed by its `diff --git` header: zero-context hunks with the `index` and `@@`
+   * position lines dropped, so the same edit reads the same wherever later commits moved it.
+   */
+  const fileChanges = (from: string, to: string): ReadonlyMap<string, string> => {
+    const key = `${from}..${to}`
+    const hit = sections.get(key)
+    if (hit) return hit
+    const args = [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-color',
+      '--no-renames',
+      '--binary',
+    ]
+    const out = must([...args, '--full-index', '-U0', from, to, '--'])
+    const files = new Map<string, string>()
+    let header: string | null = null
+    let body: string[] = []
+    const flush = () => header !== null && files.set(header, body.join('\n'))
+    for (const line of out.split('\n')) {
+      if (line.startsWith('diff --git ')) {
+        flush()
+        header = line
+        body = []
+      } else if (header !== null && !line.startsWith('index ') && !line.startsWith('@@'))
+        body.push(line)
+    }
+    flush()
+    sections.set(key, files)
+    return files
+  }
+  return {
+    resolve,
+    isAncestor,
+    firstParentMeet,
+    forkPoint,
+    landingCommit,
+    commitTime,
+    log,
+    firstParent,
+    inRange,
+    fileChanges,
+  }
 }
+type Porcelain = ReturnType<typeof gitPorcelain>
 
 export function landedOnMain(q: LandedOnMainQuery, git: GitRun): LandedOnMain {
   const g = gitPorcelain(git)
@@ -198,15 +285,20 @@ export function landedOnMain(q: LandedOnMainQuery, git: GitRun): LandedOnMain {
   tip ??= q.witnessedTip
   if (!tip) return { kind: 'missing' }
   const f = q.freshness
+  const judged = (ownCommits: OwnCommits) =>
+    unlessReverted(g, mains, judge(q, g, mains, tip, tipRef, ownCommits))
   switch (f.kind) {
     case 'exact-tip':
       if (tip !== f.tip) return { kind: 'pending', tip, reason: 'other_tip' }
-      return judge(q, g, mains, tip, tipRef)
+      return judged(witnessedOwn(q, tip))
+    case 'past-base':
+      if (g.isAncestor(tip, f.base)) return { kind: 'no_own_commits', tip }
+      return judged({ proven: true, base: g.isAncestor(f.base, tip) ? f.base : null })
     case 'committed-since': {
       const sinceMs = Date.parse(f.since)
       if (Number.isNaN(sinceMs))
         throw new Error(`landedOnMain: freshness.since ${JSON.stringify(f.since)} is not ISO-8601`)
-      const v = judge(q, g, mains, tip, tipRef)
+      const v = judged(witnessedOwn(q, tip))
       if (v.kind !== 'landed' || tip === q.witnessedTip) return v
       return g.commitTime(tip) < Math.floor(sinceMs / 1000)
         ? { kind: 'pending', tip, reason: 'stale_tip' }
@@ -219,13 +311,25 @@ export function landedOnMain(q: LandedOnMainQuery, git: GitRun): LandedOnMain {
   }
 }
 
-/** The landing verdict for the resolved `tip`, before freshness (see the header's arms). */
+/**
+ * Own commits the caller already proved for the tip (a `witnessedTip` off main, or a `past-base` tip the base lacks),
+ * with the main-side base it proved them against when known.
+ */
+type OwnCommits =
+  | { readonly proven: false }
+  | { readonly proven: true; readonly base: string | null }
+
+const witnessedOwn = (q: LandedOnMainQuery, tip: string): OwnCommits =>
+  q.witnessedTip === tip ? { proven: true, base: null } : { proven: false }
+
+/** The landing verdict for the resolved `tip`, before reverts and freshness (see the header's arms). */
 function judge(
   q: LandedOnMainQuery,
-  g: ReturnType<typeof gitPorcelain>,
-  mains: readonly { ref: string; sha: string }[],
+  g: Porcelain,
+  mains: readonly MainHead[],
   tip: string,
   tipRef: string | null,
+  own: OwnCommits,
 ): LandedOnMain {
   const landedTip = tip
   if (q.landingRecords.some(r => r.branch === q.branch && r.sha === landedTip)) {
@@ -249,8 +353,8 @@ function judge(
     }
     const fork = tipRef ? g.forkPoint(tipRef) : null
     const forkBelowTip = fork !== null && fork !== tip && g.isAncestor(fork, tip)
-    if (q.witnessedTip === tip) {
-      const base = forkBelowTip ? fork : null
+    if (own.proven) {
+      const base = forkBelowTip ? fork : own.base
       return { kind: 'landed', via: 'fast-forward', tip, mainRef: main.ref, base, landedAt: tip }
     }
     firstParentOnly = true
@@ -267,6 +371,124 @@ function judge(
       }
   }
   return { kind: 'pending', tip, reason: firstParentOnly ? 'fork_point_unknown' : 'not_on_main' }
+}
+
+interface MainlineCommit {
+  readonly sha: string
+  readonly parents: readonly string[]
+  readonly body: string
+}
+
+/** A change a revert may undo: `base` -> `sha` (`base` '' = a root commit, whose change no revert diff is judged by). */
+interface Undoable {
+  readonly sha: string
+  readonly base: string
+}
+
+/**
+ * One explicit revert a commit body names (wire fact, never the subject): git's `This reverts commit <sha>` line, a
+ * full-sha `Revert-of: <sha>` trailer (gate repairs and P0 fix-forwards, often partial), or the merge train's
+ * red-revert range `Revert-of: <pre>..<post>` (REVERT_OF_TRAILER_KEY; buildRevert reverts that whole range).
+ */
+type RevertClaim =
+  | { readonly kind: 'commit'; readonly sha: string }
+  | { readonly kind: 'range'; readonly from: string; readonly to: string }
+
+const GIT_REVERT_MARK = 'This reverts commit '
+
+function revertClaimsOf(body: string): RevertClaim[] {
+  const claims: RevertClaim[] = []
+  for (const raw of body.split('\n')) {
+    const line = raw.trim()
+    if (line.startsWith(GIT_REVERT_MARK)) {
+      const sha = line.slice(GIT_REVERT_MARK.length, GIT_REVERT_MARK.length + 40)
+      if (SHA_RE.test(sha)) claims.push({ kind: 'commit', sha })
+    } else if (line.startsWith(REVERT_OF_TRAILER_KEY)) {
+      const [from = '', to, ...rest] = line.slice(REVERT_OF_TRAILER_KEY.length).trim().split('..')
+      if (rest.length || !SHA_RE.test(from)) continue
+      if (to === undefined) claims.push({ kind: 'commit', sha: from })
+      else if (SHA_RE.test(to)) claims.push({ kind: 'range', from, to })
+    }
+  }
+  return claims
+}
+
+/** A mainline commit carrying >= 1 revert claim. */
+interface RevertCommit {
+  readonly commit: MainlineCommit
+  readonly claims: readonly RevertClaim[]
+}
+
+/**
+ * Whether `r` undoes the WHOLE change `x`. A range claim covering `x.sha` does (the train reverts its whole range). A
+ * commit claim must name `x.sha`, a commit `x` brought in (`x.base..x.sha`), or the merge that brought `x` in, AND
+ * `r`'s own diff must carry the exact inverse of every file `x` changed (`fileChanges`): a subset is a partial revert.
+ * A claim naming no commit in this repo undoes nothing.
+ */
+function undoes(g: Porcelain, r: RevertCommit, x: Undoable): boolean {
+  return r.claims.some(c => {
+    if (c.kind === 'range')
+      return (
+        g.resolve(c.from) !== null && g.resolve(c.to) !== null && g.inRange(x.sha, c.from, c.to)
+      )
+    if (g.resolve(c.sha) === null) return false
+    const parent = g.firstParent(c.sha)
+    const names =
+      c.sha === x.sha ||
+      g.inRange(c.sha, x.base, x.sha) ||
+      (parent !== '' && g.inRange(x.sha, parent, c.sha))
+    return names && invertsWhole(g, r.commit, x)
+  })
+}
+
+/** `r`'s first-parent diff holds the exact inverse of every file `x` changed (`x` changed >= 1 file). */
+function invertsWhole(g: Porcelain, r: MainlineCommit, x: Undoable): boolean {
+  const rParent = r.parents[0]
+  if (x.base === '' || rParent === undefined) return false
+  const inverse = g.fileChanges(x.sha, x.base)
+  if (inverse.size === 0) return false
+  const own = g.fileChanges(rParent, r.sha)
+  return [...inverse].every(([file, change]) => own.get(file) === change)
+}
+
+/**
+ * The revert commits still in force on one main history (newest first): a revert that a later live revert itself
+ * undid (a reapply) no longer undoes its target.
+ */
+function liveReverts(g: Porcelain, newestFirst: readonly MainlineCommit[]): RevertCommit[] {
+  const live: RevertCommit[] = []
+  for (const commit of newestFirst) {
+    const claims = revertClaimsOf(commit.body)
+    if (!claims.length) continue
+    const self = { sha: commit.sha, base: commit.parents[0] ?? '' }
+    if (!live.some(r => undoes(g, r, self))) live.push({ commit, claims })
+  }
+  return live
+}
+
+/** The change a landing brought: its own commits past `base`, else the main commit that brought it in. */
+function landingChange(
+  g: Porcelain,
+  v: Extract<LandedOnMain, { kind: 'landed' }>,
+): Undoable | null {
+  if (v.base !== null) return { sha: v.tip, base: v.base }
+  return v.landedAt === null ? null : { sha: v.landedAt, base: g.firstParent(v.landedAt) }
+}
+
+/**
+ * `v` unless a live commit on ANY main ref undoes the landing's whole change (`undoes`): a revert on one trusted ref
+ * vetoes, so a stale local `main` never outvotes a pushed revert.
+ */
+function unlessReverted(g: Porcelain, mains: readonly MainHead[], v: LandedOnMain): LandedOnMain {
+  if (v.kind !== 'landed') return v
+  const x = landingChange(g, v)
+  if (x === null) return v
+  for (const main of mains) {
+    const history = g.log(x.base === '' ? main.sha : `${x.base}..${main.sha}`)
+    if (liveReverts(g, history).some(r => undoes(g, r, x)))
+      return { kind: 'pending', tip: v.tip, reason: 'reverted_on_mainline' }
+  }
+  return v
 }
 
 /**

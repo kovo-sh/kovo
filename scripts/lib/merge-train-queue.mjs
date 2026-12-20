@@ -80,7 +80,7 @@ import {
   migrateLegacyOpenP0Admissions,
   unverifiedHold,
 } from './merge-train-critical-scope.mts'
-import { readFastLaneWait } from './merge-train-fast-lane-wait.mts'
+import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
 import * as drumLane from './merge-train-drum.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
 import * as op from './merge-train-operator.mts'
@@ -979,7 +979,7 @@ export async function drainRollingTrain(opts, deps) {
     log(formatMergeLogClockLine(Date.now()))
     if (deps.sweepOrphans && !sweptAfterFailure) await deps.sweepOrphans('cycle_start') // failed + unowned -> repair
     // An operator `--fast-lane` waits on this flock: yield it the next turn (merge-train-fast-lane-wait.mts).
-    const fastLane = readFastLaneWait(dirname(deps.redLock))
+    const fastLane = fastLaneWaitBeside(deps.redLock)
     if (fastLane) {
       log(`YIELD_FAST_LANE pid=${fastLane.pid} branches=${fastLane.branches.join(',')}`)
       return { status: 'YIELD_FAST_LANE', fastLane, cycles }

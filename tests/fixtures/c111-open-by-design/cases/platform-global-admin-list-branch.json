@@ -1,5 +1,5 @@
 {
-  "app": "task-runner-go",
+  "app": "task-board-go",
   "expected": "open",
   "archetype": "platform_global_admin_branch",
   "contract": "cross_principal",

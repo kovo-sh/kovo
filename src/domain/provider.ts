@@ -118,7 +118,7 @@ function isBlockedProviderHostname(rawHostname: string): boolean {
   return false
 }
 
-const providerUrl = z
+const providerUrl = /* @__PURE__ */ z
   .string()
   .trim()
   .min(1)
@@ -150,25 +150,35 @@ const providerUrl = z
 export const providerProtocols = ['responses', 'messages', 'chat-completions'] as const
 export type ProviderProtocol = (typeof providerProtocols)[number]
 
-const providerSettingsFields = z.object({
-  id: id.optional(),
-  name: shortText.default(DEFAULT_PROVIDER.name),
+const providerSettingsFields = /* @__PURE__ */ z.object({
+  id: /* @__PURE__ */ id.optional(),
+  name: /* @__PURE__ */ shortText.default(DEFAULT_PROVIDER.name),
   endpoint: providerUrl,
-  model: z
+  model: /* @__PURE__ */ z
     .string()
     .trim()
     .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/),
-  protocol: z.enum(providerProtocols),
-  key: z.string().trim().max(512).default(''),
-  priority: z.number().int().min(0).max(1000).default(100),
-  enabled: z.boolean().default(true),
-  contextWindow: z.number().int().min(MIN_EXPLICIT_CONTEXT_WINDOW).max(2_000_000).optional(),
-  maxTokens: z.number().int().min(512).max(393_216).default(DEFAULT_PROVIDER.maxTokens),
-  thinkingLevel: z.enum(thinkingLevels).default(DEFAULT_PROVIDER.thinkingLevel),
-  roleAffinity: z.enum(roleAffinities).default(DEFAULT_PROVIDER.roleAffinity),
-  inputCostPerMtok: z.number().min(0).max(500).optional(),
-  cachedInputCostPerMtok: z.number().min(0).max(500).optional(),
-  outputCostPerMtok: z.number().min(0).max(500).optional(),
+  protocol: /* @__PURE__ */ z.enum(providerProtocols),
+  key: /* @__PURE__ */ z.string().trim().max(512).default(''),
+  priority: /* @__PURE__ */ z.number().int().min(0).max(1000).default(100),
+  enabled: /* @__PURE__ */ z.boolean().default(true),
+  contextWindow: /* @__PURE__ */ z
+    .number()
+    .int()
+    .min(MIN_EXPLICIT_CONTEXT_WINDOW)
+    .max(2_000_000)
+    .optional(),
+  maxTokens: /* @__PURE__ */ z
+    .number()
+    .int()
+    .min(512)
+    .max(393_216)
+    .default(DEFAULT_PROVIDER.maxTokens),
+  thinkingLevel: /* @__PURE__ */ z.enum(thinkingLevels).default(DEFAULT_PROVIDER.thinkingLevel),
+  roleAffinity: /* @__PURE__ */ z.enum(roleAffinities).default(DEFAULT_PROVIDER.roleAffinity),
+  inputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
+  cachedInputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
+  outputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
 })
 
 function requireProviderKey(
@@ -200,17 +210,26 @@ function requireProviderKey(
  * (`normalizeModelProfilePricingInput`, `discoverContextWindow`) before `providerSettings` fills any default, so
  * an omitted price on a non-default model gets conservative fallback pricing, never the cheap default-model rates.
  */
-export const providerSettingsInput = providerSettingsFields.superRefine(requireProviderKey)
+export const providerSettingsInput =
+  /* @__PURE__ */ providerSettingsFields.superRefine(requireProviderKey)
 
-export const providerSettings = providerSettingsFields
+export const providerSettings = /* @__PURE__ */ providerSettingsFields
   .extend({
-    inputCostPerMtok: z.number().min(0).max(500).default(DEFAULT_PROVIDER.inputCostPerMtok),
-    cachedInputCostPerMtok: z
+    inputCostPerMtok: /* @__PURE__ */ z
+      .number()
+      .min(0)
+      .max(500)
+      .default(DEFAULT_PROVIDER.inputCostPerMtok),
+    cachedInputCostPerMtok: /* @__PURE__ */ z
       .number()
       .min(0)
       .max(500)
       .default(DEFAULT_PROVIDER.cachedInputCostPerMtok),
-    outputCostPerMtok: z.number().min(0).max(500).default(DEFAULT_PROVIDER.outputCostPerMtok),
+    outputCostPerMtok: /* @__PURE__ */ z
+      .number()
+      .min(0)
+      .max(500)
+      .default(DEFAULT_PROVIDER.outputCostPerMtok),
   })
   .superRefine(requireProviderKey)
   .transform(val => ({
@@ -243,7 +262,7 @@ export interface PublicModelProfile {
   updatedAt: number
 }
 
-const providerKey = z
+const providerKey = /* @__PURE__ */ z
   .string()
   .trim()
   .min(8, 'API key must be 8-512 printable ASCII characters.')
@@ -254,7 +273,7 @@ const providerKey = z
  * Save-model wire shape that names an existing provider: the endpoint, protocol and key come from the provider, so
  * none of them may be sent. Strict, so it never overlaps the endpoint + key shape ({@link providerSettingsInput}).
  */
-export const modelOnProviderInput = providerSettingsFields
+export const modelOnProviderInput = /* @__PURE__ */ providerSettingsFields
   .omit({ endpoint: true, protocol: true, key: true })
   .extend({ providerId: id })
   .strict()
@@ -263,17 +282,17 @@ export const modelOnProviderInput = providerSettingsFields
  * `saveModel` / `testModel` wire schema: either a model on a named provider, or the endpoint + key convenience shape
  * (the CLI's OpenRouter sign-in and the pre-provider dashboard form), which finds or creates the provider.
  */
-export const modelSaveInput = z.union([modelOnProviderInput, providerSettingsInput])
+export const modelSaveInput = /* @__PURE__ */ z.union([modelOnProviderInput, providerSettingsInput])
 export type ModelSaveInput = z.input<typeof modelSaveInput>
 
 /** Create a provider (key required) or update one (`id`): a new key rotates it for every model on the provider. */
-export const providerSaveInput = z
+export const providerSaveInput = /* @__PURE__ */ z
   .object({
-    id: id.optional(),
+    id: /* @__PURE__ */ id.optional(),
     name: shortText,
     endpoint: providerUrl,
-    protocol: z.enum(providerProtocols),
-    key: z.union([z.literal(''), providerKey]).default(''),
+    protocol: /* @__PURE__ */ z.enum(providerProtocols),
+    key: /* @__PURE__ */ z.union([/* @__PURE__ */ z.literal(''), providerKey]).default(''),
   })
   .superRefine((val, ctx) => {
     if (!val.id && !val.key)
@@ -283,8 +302,8 @@ export const providerSaveInput = z
         message: 'API key is required when adding a provider.',
       })
   })
-export const providerRotateKeyInput = z.object({ providerId: id, key: providerKey })
-export const providerRemoveInput = z.object({ providerId: id })
+export const providerRotateKeyInput = /* @__PURE__ */ z.object({ providerId: id, key: providerKey })
+export const providerRemoveInput = /* @__PURE__ */ z.object({ providerId: id })
 
 /** Health of a provider's API key: `rejected` = HTTP 401/403, `no_credit` = HTTP 402. Shared by all its models. */
 export type ProviderKeyHealth =

@@ -27,7 +27,6 @@ import {
   addLeaves,
   allDigits,
   CANON_SEG_RE,
-  freshThirdTenantSeat,
   headerTokens,
   idValue,
   type Leaves,
@@ -49,6 +48,7 @@ import {
   safeReadGrantVerb,
 } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
+import { freshSeat } from './tenancy-grant-seat-bounce.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
 
 /** Route token delimiters (`?` / `#` too, so the fact-graph path scan below never stops before the last token). */
@@ -362,7 +362,7 @@ function sharedVictimMount(g: OracleExchangeLike, ctx: ScopeCtx): Set<string> {
 
 /**
  * EP-W1 M5: can effective grant `g` (fact `f`), recorded by a principal outside the owner tenant, have reached the proof's
- * principal? `fresh_seat`: a named third tenant provisioned a principal the prober is not (`freshThirdTenantSeat`).
+ * principal? `fresh_seat`: a named third tenant provisioned a principal the prober is not (`freshSeat`).
  * `unreaching_safe_read` needs ALL of: a named third tenant the full-run relatedness leaves unrelated to the prober; no
  * declared share / grant mutation flag; a plain REST `GET` / `HEAD` (no verb override) with no query and no body on a canonical target; a provably complete,
  * uniquely-keyed raw-wire JSON response; an integer `2xx` setting no session, credential or redirect header; no open
@@ -376,7 +376,7 @@ export function thirdPartyReachOf(
   f: FactExchange,
   ctx: ScopeCtx,
 ): ThirdPartyReach {
-  if (freshThirdTenantSeat(g, f, ctx)) return { kind: 'fresh_seat' }
+  if (freshSeat(g, f, ctx)) return { kind: 'fresh_seat' }
   const tenant = thirdTenantOf(g, ctx)
   if (tenant === null) return reaches('not_third_tenant')
   if (g.isShareOrGrantMutation === true) return reaches('declared_grant')
@@ -486,9 +486,10 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
   const proberSide = third
     ? sideOf([...ctx.proof, ...ctx.proberLike.filter(y => run.has(y))], ctx.cv, [ctx.prober])
     : ctx.proberSide
-  return segsOf(g.path).some(
-    s => allDigits(s) && (linked(ctx.proofSide, s) || linked(proberSide, s)),
-  )
+  // DJ-RG S1: a short decimal route id links only as a WHOLE leaf (path segment / JSON / query / form scalar), never a
+  // digit inside prose or a timestamp; a cut side still links everything.
+  const leaf = (side: Side, v: string): boolean => side.leaves.truncated || side.leaves.vals.has(v)
+  return segsOf(g.path).some(s => allDigits(s) && (leaf(ctx.proofSide, s) || leaf(proberSide, s)))
 }
 
 /**

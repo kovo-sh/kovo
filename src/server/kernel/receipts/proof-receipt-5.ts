@@ -987,6 +987,7 @@ export function verifyStampedBooleanPairRound(input: {
 }): { ok: true; challenge: HostMintedBooleanPairChallenge } | { ok: false; reason: string } {
   return verifyStampedBooleanPairRoundKernel({
     ...input,
+    stampOf: e => e.hostBooleanPair,
     extractParam: extractRequestParamValue,
     normalizeOrigin,
     exactPathnameOf,
