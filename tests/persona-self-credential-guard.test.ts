@@ -156,7 +156,9 @@ test('A wordlist-free: own-principal secret routes in any naming scheme or langu
       (e: unknown) => e instanceof BrokerDenied && /OWN principal \(principal id 2/.test(e.message),
       `${method} ${pathAndQuery}`,
     )
-  assert.deepEqual(h.wire, [], 'no own-principal mutation of the shared session reached the app')
+  // `/api/benutzer/2` sits outside the self-read parent `/api/user`: ONE lazy read-back GET (no record attested, so
+  // the veto stands); no own-principal mutation of the shared session reached the app.
+  assert.deepEqual(h.wire, ['GET /api/user/2 owner_tok_aaaaaaaaaaaa'])
   // The same routes on another principal stay admitted (IDOR / BFLA evidence).
   assert.equal(
     (await h.send('owner', { method: 'POST', pathAndQuery: '/api/user/3/api-key' })).status,

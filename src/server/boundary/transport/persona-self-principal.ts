@@ -395,7 +395,12 @@ export class PersonaSelfPrincipalLedger {
    * broker as any persona `GET` does ({@link observe}); a read-back attesting the record scopes the id before the veto is
    * judged, anything else leaves the veto standing.
    */
-  selfReadBackPath(runKey: string, handle: string, method: string, pathname: string): string | null {
+  selfReadBackPath(
+    runKey: string,
+    handle: string,
+    method: string,
+    pathname: string,
+  ): string | null {
     if (SAFE_METHODS.has(method.toUpperCase())) return null
     for (const [id, own] of this.selfIds.get(`${runKey}\0${handle}`) ?? []) {
       const named = collectionsNaming(pathname, id)

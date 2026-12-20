@@ -114,7 +114,15 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       })
     // One lazy self read-back may scope an unscoped integer own id before the own-principal veto judges this write.
     if (personaHandle !== null && req.allowSessionDestructive !== true && !req.authMutation)
-      await this.selfPrincipalReadBack(req, grant, scopeRunKey, personaHandle, lease.method, s.url, lease.signal)
+      await this.selfPrincipalReadBack(
+        req,
+        grant,
+        scopeRunKey,
+        personaHandle,
+        lease.method,
+        s.url,
+        lease.signal,
+      )
     // Self-brick quarantine (shared session), own-principal mutation (any session of the account), admin-lane
     // isolation, degraded fence.
     const custodyDenial = this.authCustody.preWireDenial(
@@ -183,7 +191,12 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     url: URL,
     signal: AbortSignal,
   ): Promise<void> {
-    const pathAndQuery = this.authCustody.selfPrincipals.selfReadBackPath(runKey, handle, method, url.pathname)
+    const pathAndQuery = this.authCustody.selfPrincipals.selfReadBackPath(
+      runKey,
+      handle,
+      method,
+      url.pathname,
+    )
     if (pathAndQuery === null) return
     const readBack: BrokerHttpRequest = {
       origin: url.origin,
