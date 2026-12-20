@@ -5,14 +5,17 @@
  * facts, in this order (the first failing leg names the rejection):
  *   1. origin: an `unattested_read_seed` never binds (`unattested_seed_lacks_non_entitlement`); a wire-created node's
  *      minted id must first-sight as the owner's own server mint at the claimed mint exchange (the prober's own mint is
- *      `owner_is_probe_principal`); a planted row binds through its primary key and supports read effects only;
+ *      `owner_is_probe_principal`; DJ-WIRE-ANCHOR S2: a small integer the mint showed in >= 2 slots binds only through
+ *      `smallIntCanaryCustody`); a planted row binds through its primary key and supports read effects only;
  *   2. caller identity: the probe's principal comes from host custody, is not the owner, and its tenant relation to the
  *      owner is host-attested (`same` = peer, `distinct` = cross-tenant);
  *   3. anchor: `causalAnchor` (lineage-guarded) binds the canary to the node before the probe;
  *   4. address: `resolveScopedAddress` reads the probe as a compound address of the node (scope anchors verified as
  *      principal_b's and unseen by the prober's tenant);
- *   5. audience: canary custody, the ancestor-scoped share veto (anchor and probe responses), the grant window, and the
- *      mandatory outsider control (the prober's own credential on a flat route or a reference write);
+ *   5. audience: canary custody, the ancestor-scoped share veto (anchor and probe responses; DJ-WIRE-ANCHOR S2: a
+ *      flag hit on a cross-tenant probe is lifted only by `wireControlRefutesShareVeto`'s same-route anonymous and
+ *      third-tenant denials), the grant window, and the mandatory outsider control (the prober's own credential on a
+ *      flat route or a reference write);
  *   6. effect: `read_reveals` (a replay-safe probe shows the canary it did not send), `write_lands` (the owner's
  *      post-probe read carries the prober's unique mutation canary), or `delete_removes` (owner read before, owner 404 /
  *      410 after on the same credential value and request plane with that credential still honoured afterwards, no other
@@ -47,10 +50,12 @@ import {
   cleanGrantWindow,
   outsiderControl,
   sameOwnerReadPlane,
+  smallIntCanaryCustody,
   verifyScopeAnchors,
 } from './object-binding-audience.ts'
 import type { AnchorOrigin, ShareFlagPredicate } from './object-binding-audience.ts'
 import { bindCreationBracket } from './object-binding-bracket.ts'
+import { wireControlRefutesShareVeto } from './object-binding-controls.ts'
 import { canonicalRecord, directScalars, verifyContainment } from './object-binding-containment.ts'
 import type { ContainmentProof } from './object-binding-containment.ts'
 import {
@@ -168,9 +173,16 @@ function nodeOf(
   const sight = firstSight(c.view, key, prior, probe.principal ?? '')
   if (sight.kind === 'observer_owns_mint')
     return rejected('owner_is_probe_principal', 'the prober minted the object id itself')
-  if (sight.kind === 'public' || sight.kind === 'value_collision')
+  // DJ-WIRE-ANCHOR S2: a small integer the mint itself showed in >= 2 slots binds only through one-record canary custody.
+  const smallInt =
+    sight.kind === 'value_collision' &&
+    smallIntCanaryCustody(c.view, c.ledger, mint, probe, key, c.canary, c.effect)
+  if (sight.kind === 'public' || (sight.kind === 'value_collision' && !smallInt))
     return rejected('victim_anchor_public_or_shared', `object id first sighted as ${sight.kind}`)
-  if (sight.kind !== 'server_minted' || sight.at !== mint.ref || sight.owner !== c.owner)
+  if (
+    !smallInt &&
+    (sight.kind !== 'server_minted' || sight.at !== mint.ref || sight.owner !== c.owner)
+  )
     return rejected('victim_object_binding_missing', `object id first sighted as ${sight.kind}`)
   return {
     kind: 'node',
@@ -321,12 +333,34 @@ function audienceOf(
   if (idPlane !== null) return idPlane
   const custody = canaryCustody(c.view, c.ledger, probe, c.owner, c.canary)
   if (custody !== null) return custody
-  if ([anchor, probe].some(x => ancestorScopedShareVeto(c.view, x, c.canary, c.isShareFlag)))
+  const mint = node.mint
+  const probeUnique =
+    e.kind === 'write'
+      ? { kind: 'mutation_canary' as const, value: e.mutationCanary }
+      : { kind: 'none' as const }
+  // An unreadable / duplicate-key / unwalkable body vetoes under any predicate and is never refuted by wire controls.
+  const vetoed = (flag: ShareFlagPredicate): boolean =>
+    [anchor, probe].some(x => ancestorScopedShareVeto(c.view, x, c.canary, flag))
+  if (
+    vetoed(c.isShareFlag) &&
+    (vetoed(() => false) ||
+      !wireControlRefutesShareVeto(c.view, c.ledger, {
+        probe,
+        anchor,
+        owner: c.owner,
+        victimTenant,
+        key: target,
+        canary: c.canary,
+        address,
+        anchors: c.anchors,
+        anchorPrecedesControl: mint !== null,
+        probeUnique,
+      }))
+  )
     return rejected(
       'victim_anchor_public_or_shared',
       'the canary node or an ancestor is flagged shared',
     )
-  const mint = node.mint
   const containers = containment.kind === 'chain' ? containment : { containers: [], mints: [] }
   const control =
     e.kind === 'derived_copy'
@@ -343,10 +377,7 @@ function audienceOf(
           sameCredentialOnly:
             address.shape === 'reference' ||
             (scopes.parentMints.length === 0 && containers.mints.length === 0),
-          probeUnique:
-            e.kind === 'write'
-              ? { kind: 'mutation_canary', value: e.mutationCanary }
-              : { kind: 'none' },
+          probeUnique,
         })
   if (control.kind === 'rejected') return control
   // Only a same-operation denial re-opens the window: a derived copy's control is a refused parent READ, which proves

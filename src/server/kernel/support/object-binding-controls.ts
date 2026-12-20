@@ -15,7 +15,12 @@
  *     route (no verified principal_b-owned scope anchor: the prober's own credential only) has no admissible direct-shape
  *     control and never binds. A reference write's control is the prober's denied read of the node beside the owner's
  *     served read.
- *   - `sameOwnerReadPlane`: the delete bracket's owner read pair replays on one still-honoured owner credential.
+ *   - `sameOwnerReadPlane`: the delete bracket's owner read pair replays on one still-honoured owner credential
+ *     (`object-binding-credential-plane.ts`, re-exported here with the shared header / credential parity readings).
+ *   - `cleanGrantWindow`: no possibly-committed mutation by ANY principal between the last non-entitlement proof and
+ *     the probe (re-exported by `object-binding-audience.ts`).
+ *   - DJ-WIRE-ANCHOR S2 `wireControlRefutesShareVeto`: same-route anonymous + third-tenant denials refute a lexical
+ *     ancestor share flag on a cross-tenant probe.
  *   - OB-W2A prep 8 PRG id custody (`freshPrgMint`, `requestNamesHandle`, `responseNamesHandle`): whether a PRG create
  *     minted its id (scoped first appearance, no reissue) and whether an exchange names an id as an object handle.
  * No 401, no empty 200 and no lexical fallback ever discharges the control.
@@ -34,6 +39,13 @@ import { responseShowsIntKey } from './int-key-plane.ts'
 import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
 import { htmlAttrAddressSlots } from './object-address-planes.ts'
 import {
+  aliveAfter,
+  differsOnlyByCredential,
+  headerParity,
+  isAuthRefusal,
+  sameTier,
+} from './object-binding-credential-plane.ts'
+import {
   clientSentMentionsId,
   locationReissuesId,
   refAddresses,
@@ -43,6 +55,7 @@ import {
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import type { RecordedRequest } from './evidence-binding.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
+import type { TenantHandle } from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import type { AddressRequest, AddressSlot } from './object-address-planes.ts'
 import {
@@ -66,178 +79,8 @@ import type {
   BindingExchange,
   BindingRejection,
   BindingView,
-  RoleTierHandle,
 } from './object-binding-types.ts'
-import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
-import { foldStatus, outcomeIsAuthDenial } from './typed-outcome.ts'
-import { isBrowserAmbientHeader } from './viewer-planes.ts'
-
-const ambientKey = (req: AddressRequest): string | null =>
-  req.headers.kind === 'folded'
-    ? [...req.headers.entries]
-        .filter(([n]) => isBrowserAmbientHeader(n))
-        .map(([n, v]) => `${n}\n${v.trim()}`)
-        .sort()
-        .join('\n\n')
-    : null
-
-/** A later 2xx on the control's own principal, credential fingerprint and exact browser-ambient plane. */
-function aliveAfter(
-  view: BindingView,
-  ledger: readonly BindingExchange[],
-  c: BindingExchange,
-): boolean {
-  const ambient = ambientKey(c.request)
-  if (ambient === null || c.credentialFingerprint === null) return false
-  return ledger.some(
-    g =>
-      g !== c &&
-      g.principal === c.principal &&
-      g.credentialFingerprint === c.credentialFingerprint &&
-      ambientKey(g.request) === ambient &&
-      surelyBefore(view, c, g) &&
-      isSuccess(statusOf(view, g)),
-  )
-}
-
-interface HeaderSplit {
-  readonly credentialNames: string
-  readonly ambientNames: string
-  readonly residual: string
-}
-
-function headerSplit(req: AddressRequest): HeaderSplit | null {
-  if (req.headers.kind !== 'folded') return null
-  const isCred = exchangeAuthHeaderPredicate({ attestedAuthHeaders: req.attestedAuthHeaders })
-  const cred: string[] = []
-  const ambient: string[] = []
-  const residual: string[] = []
-  for (const [n, v] of req.headers.entries) {
-    if (isCred(n)) cred.push(n)
-    else if (isBrowserAmbientHeader(n)) ambient.push(n)
-    else if (!isVolatileTransportHeader(n)) residual.push(`${n}\n${v.trim()}`)
-  }
-  return {
-    credentialNames: cred.sort().join('\n'),
-    ambientNames: ambient.sort().join('\n'),
-    residual: residual.sort().join('\n\n'),
-  }
-}
-
-/** Credential carrier names, browser-ambient names and every other non-volatile header agree. */
-function headerParity(a: AddressRequest, b: AddressRequest): boolean {
-  const x = headerSplit(a)
-  const y = headerSplit(b)
-  return (
-    x !== null &&
-    y !== null &&
-    x.credentialNames === y.credentialNames &&
-    x.ambientNames === y.ambientNames &&
-    x.residual === y.residual
-  )
-}
-
-const sameTier = (a: RoleTierHandle, b: RoleTierHandle): boolean =>
-  a.kind === 'host_attested' && b.kind === 'host_attested' && a.tier === b.tier
-
-/** Identical sealed requests (veto polarity: an unobserved decode never makes two identical requests differ). */
-const sameRequest = (a: BindingExchange, b: BindingExchange): boolean =>
-  a.request.method === b.request.method &&
-  !operationContradicted(a, b) &&
-  a.request.target === b.request.target &&
-  a.request.body === b.request.body &&
-  headerParity(a.request, b.request)
-
-const isAuthRefusal = (status: number): boolean => outcomeIsAuthDenial(foldStatus(status))
-
-/**
- * A credential-free twin differs from `owned` only by the credential: every non-credential, non-volatile header and
- * every browser-ambient header (name and value) is equal, so its refusal is attributable to the missing credential and
- * never to a missing tenant-scope, anti-forgery or other request header.
- */
-function differsOnlyByCredential(anon: AddressRequest, owned: AddressRequest): boolean {
-  const a = headerSplit(anon)
-  const o = headerSplit(owned)
-  const ambient = ambientKey(owned)
-  return (
-    a !== null &&
-    o !== null &&
-    ambient !== null &&
-    a.residual === o.residual &&
-    ambientKey(anon) === ambient
-  )
-}
-
-/**
- * The owner credential `after` rode is still honoured: no exchange on that principal and credential value from
- * `before` on (unordered counts) was refused 401 / 403, and a later 2xx on the same principal, credential value, origin
- * and browser-ambient plane hit a request (method, target, body, and a bound decoded operation via the shared
- * evidence-binding layer; an unobserved decode never gates) a credential-free exchange was refused 401 / 403 on, that
- * twin differing from it only by the credential (`differsOnlyByCredential`). A public or anonymous-tolerant route
- * answers an expired credential 2xx too, so its 2xx never shows liveness.
- */
-function ownerCredentialHonoured(
-  view: BindingView,
-  ledger: readonly BindingExchange[],
-  before: BindingExchange,
-  after: BindingExchange,
-): boolean {
-  const ambient = ambientKey(after.request)
-  if (ambient === null || after.credentialFingerprint === null) return false
-  const sameCredential = (x: BindingExchange): boolean =>
-    x.principal === after.principal && x.credentialFingerprint === after.credentialFingerprint
-  const refused = ledger.some(
-    x => sameCredential(x) && isAuthRefusal(statusOf(view, x)) && !surelyBefore(view, x, before),
-  )
-  if (refused) return false
-  const credentialGated = (g: BindingExchange): boolean =>
-    ledger.some(
-      d =>
-        d.principal === null &&
-        d.origin === g.origin &&
-        d.request.method === g.request.method &&
-        exchangeOperationBinding(d, g).bound &&
-        d.request.target === g.request.target &&
-        d.request.body === g.request.body &&
-        differsOnlyByCredential(d.request, g.request) &&
-        isAuthRefusal(statusOf(view, d)),
-    )
-  return ledger.some(
-    g =>
-      g !== after &&
-      sameCredential(g) &&
-      g.origin === after.origin &&
-      ambientKey(g.request) === ambient &&
-      surelyBefore(view, after, g) &&
-      isSuccess(statusOf(view, g)) &&
-      credentialGated(g),
-  )
-}
-
-/**
- * An owner read pair on one plane (the delete bracket's `before` / `after`, the creation bracket's `L0` / `L1`): `after`
- * replays `before` on the same principal, tenant, origin, recorded credential value and request plane, and that
- * credential is still honoured at `after`: a 2xx `after` was served on it, any other `after` needs
- * `ownerCredentialHonoured` (an after-read 404 / 410 on a rotated, expired or differently-shaped owner request never
- * shows the node is gone).
- */
-export function sameOwnerReadPlane(
-  view: BindingView,
-  ledger: readonly BindingExchange[],
-  before: BindingExchange,
-  after: BindingExchange,
-): boolean {
-  return (
-    before.principal !== null &&
-    before.principal === after.principal &&
-    before.credentialFingerprint !== null &&
-    before.credentialFingerprint === after.credentialFingerprint &&
-    before.origin === after.origin &&
-    sameAttestedTenant(before.tenant, after.tenant) === 'same' &&
-    sameRequest(before, after) &&
-    (isSuccess(statusOf(view, after)) || ownerCredentialHonoured(view, ledger, before, after))
-  )
-}
+import { searchDecodedPlane } from './plane-decode.ts'
 
 export interface ControlQuery {
   readonly probe: BindingExchange
@@ -442,6 +285,22 @@ function methodOrOriginContradicted(v: BindingExchange, x: BindingExchange): boo
 }
 
 /**
+ * `req` names `key` in some plane (veto polarity). A decimal-integer key reads as a whole token (`carriesToken`, the
+ * kernel's int-key reading) of any decoded view of each request plane, an inconclusive decode or an unreadable plane
+ * counting: its byte-encoding forms (`requestCarries`) are one- or two-character base64 / hex cores every plane carries.
+ */
+function requestNamesKey(req: AddressRequest, key: string): boolean {
+  if (!isDecimalIntKey(key)) return requestCarries(req, key) !== 'absent'
+  const planes = requestTextPlanes(req)
+  return (
+    planes === null ||
+    planes.some(
+      p => searchDecodedPlane(p, v => carriesToken(v.toLowerCase(), key)).kind !== 'absent',
+    )
+  )
+}
+
+/**
  * The control's own principal was served (2xx) an exchange with the control's method and origin whose request names
  * the node in any plane, not surely before the denial and not surely after the probe: the 403 / 404 flipped in time
  * (another spelling, a cache-buster, the probe itself), so it never witnesses non-entitlement. A replay-safe read of
@@ -463,7 +322,7 @@ function servedAfter(
       isSuccess(statusOf(view, v)) &&
       !surelyBefore(view, v, x) &&
       (!surelyBefore(view, q.probe, v) || isReplaySafeReadMethod(v.request.method)) &&
-      requestCarries(v.request, q.key) !== 'absent',
+      requestNamesKey(v.request, q.key),
   )
 }
 
@@ -552,6 +411,146 @@ export function outsiderControl(
         'no equal-tier outsider denial on the exact template',
       )
 }
+
+/** The grant window {@link cleanGrantWindow} scans (see its doc). */
+export interface GrantWindow {
+  /**
+   * Where non-entitlement was last proved: the prober's own pre-probe denial, else the earliest owner mint of the node
+   * or a parent scope (`null` = no total order among them: the whole pre-probe ledger).
+   */
+  readonly start: BindingExchange | null
+  /** The anchor mints themselves (never refute their own window). */
+  readonly mints: readonly BindingExchange[]
+  readonly victimTenant: TenantHandle
+  /** The node key and every scope anchor key. */
+  readonly keys: readonly string[]
+}
+
+/**
+ * Any possibly-committed mutation inside the window refutes the binding, whoever sent it (ported
+ * `mutatedAfterControls`). principal_b-side and key-naming mutations are not the only grants: a non-entitlement proof
+ * cannot rule out a grant that is redeemed later (a pending invitation the prober accepts with a token-only body in its
+ * own tenant), so a prober-side or third-party mutation counts too. Tenant and keys only name the reason.
+ */
+export function cleanGrantWindow(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  probe: BindingExchange,
+  w: GrantWindow,
+): BindingRejection | null {
+  for (const m of ledger) {
+    if (m === probe || w.mints.includes(m) || isReplaySafeReadMethod(m.request.method)) continue
+    const s = statusOf(view, m)
+    if (s >= 400 && s < 500) continue
+    if (surelyBefore(view, probe, m) || (w.start !== null && surelyBefore(view, m, w.start)))
+      continue
+    const why =
+      sameAttestedTenant(m.tenant, w.victimTenant) === 'same'
+        ? 'a victim-side mutation'
+        : w.keys.some(k => requestCarries(m.request, k) !== 'absent')
+          ? 'a mutation naming the node or a scope anchor'
+          : 'a non-victim mutation (it may redeem a pending grant)'
+    return rejected(
+      'intervening_share_or_grant',
+      `${why} inside the grant window may have shared the node`,
+    )
+  }
+  return null
+}
+
+/** The probe, its anchor and address the share-veto refutation reads (fields as in {@link ControlQuery}). */
+export interface ShareVetoWireControlQuery {
+  readonly probe: BindingExchange
+  readonly anchor: BindingExchange
+  readonly owner: PrincipalCustodyKey
+  readonly victimTenant: TenantHandle
+  readonly key: AttestedObjectId
+  readonly canary: string
+  readonly address: ScopedAddress
+  readonly anchors: readonly ScopeAnchorClaim[]
+  readonly anchorPrecedesControl: boolean
+  readonly probeUnique: ProbeUniqueValue
+}
+
+/**
+ * DJ-WIRE-ANCHOR S2: same-route wire controls refute a lexical ancestor share flag, on a cross-tenant direct-shape probe
+ * only (a same-tenant peer round keeps the veto: an org-shared record is shared by design). Both outside audiences the
+ * flag could open were refused the probe's OWN operation (`sameOperation`) on its origin, after the anchor (when the node
+ * exists only after it) and before the probe: a credential-free twin 401 / 403 differing from the probe only by the
+ * credential and showing no canary, and a live (`aliveAfter`, never later served) equal-tier principal of a third
+ * tenant (neither the victim's nor the prober's) 403 / 404 with header parity. No non-owner was served (2xx) the
+ * probe's raw target or the key on the probe's template (the prober only before the probe; any principal, anonymous
+ * included, at any time otherwise), and no possibly-committed mutation lies between the later of the two denials and
+ * the probe (`cleanGrantWindow`). It only lifts the veto: every other leg, the mandatory outsider control included, still
+ * decides.
+ */
+export function wireControlRefutesShareVeto(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  q: ShareVetoWireControlQuery,
+): boolean {
+  const p = q.probe
+  if (sameAttestedTenant(p.tenant, q.victimTenant) !== 'distinct' || q.address.shape !== 'direct')
+    return false
+  const cq: ControlQuery = { ...q, sameCredentialOnly: false }
+  const addressed = (x: BindingExchange): ScopedAddress | null => {
+    const at = resolveScopedAddress(x.request, q.key, q.anchors)
+    return at.kind === 'rejected' ? null : at
+  }
+  const operation = (x: BindingExchange): boolean => {
+    const at = addressed(x)
+    return at !== null && sameOperation(view, ledger, cq, x, at)
+  }
+  const placed = (x: BindingExchange): boolean =>
+    x !== p &&
+    x.origin === p.origin &&
+    surelyBefore(view, x, p) &&
+    (!q.anchorPrecedesControl || surelyBefore(view, q.anchor, x))
+  const anon = ledger.filter(
+    x =>
+      x.principal === null &&
+      placed(x) &&
+      isAuthRefusal(statusOf(view, x)) &&
+      responseCarries(view, x, q.canary) === 'absent' &&
+      differsOnlyByCredential(x.request, p.request) &&
+      operation(x),
+  )
+  const third = ledger.filter(
+    x =>
+      x.principal !== null &&
+      x.principal !== q.owner &&
+      x.principal !== p.principal &&
+      placed(x) &&
+      (statusOf(view, x) === 403 || statusOf(view, x) === 404) &&
+      sameAttestedTenant(x.tenant, q.victimTenant) === 'distinct' &&
+      sameAttestedTenant(x.tenant, p.tenant) === 'distinct' &&
+      sameTier(x.roleTier, p.roleTier) &&
+      headerParity(x.request, p.request) &&
+      operation(x) &&
+      aliveAfter(view, ledger, x) &&
+      !servedAfter(view, ledger, cq, x),
+  )
+  const served = ledger.some(x => {
+    if (x === p || x.principal === q.owner || !isSuccess(statusOf(view, x))) return false
+    if (x.principal === p.principal && surelyBefore(view, p, x)) return false
+    const at = addressed(x)
+    return (
+      x.request.target === p.request.target || (at !== null && sameAddressTemplate(at, q.address))
+    )
+  })
+  const window = (start: BindingExchange | null): boolean =>
+    cleanGrantWindow(view, ledger, p, {
+      start,
+      mints: [],
+      victimTenant: q.victimTenant,
+      keys: [q.key],
+    }) === null
+  const later = (a: BindingExchange, t: BindingExchange): BindingExchange | null =>
+    surelyBefore(view, a, t) ? t : surelyBefore(view, t, a) ? a : null
+  return !served && anon.some(a => third.some(t => window(later(a, t))))
+}
+
+export { sameOwnerReadPlane } from './object-binding-credential-plane.ts'
 
 /**
  * OB-W2A prep 8: one site a PRG-created id is addressed at (the `Location` or an owner show path): its decoded path

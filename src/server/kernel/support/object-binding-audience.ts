@@ -9,10 +9,12 @@
  *   - `canaryCustody`: before the probe, no other principal (anonymous included) was shown or typed the canary.
  *   - `ancestorScopedShareVeto`: a veto-only scan of the canary's JSON node and its ancestor chain (never sibling
  *     subtrees) through the caller's share-flag predicate; it can refute, never confirm.
- *   - `cleanGrantWindow`: no possibly-committed mutation by ANY principal between the last non-entitlement proof and
- *     the probe (unordered or straddling counts as inside). A grant need not be principal_b-side or name the node: the
- *     prober redeeming a pre-window invitation token in its own tenant grants access just the same.
- *   - `outsiderControl` / `sameOwnerReadPlane`: the mandatory wire control and the owner read plane live in
+ *   - `smallIntCanaryCustody` (DJ-WIRE-ANCHOR S2): a small integer id the owner's mint showed in >= 2 slots binds
+ *     only through ONE-record `(id, canary)` co-location on the mint and on the effect's own exchange, first shown by
+ *     that mint, never shown to an anonymous caller or to the prober's tenant.
+ *   - `cleanGrantWindow` (no possibly-committed mutation by ANY principal between the last non-entitlement proof and
+ *     the probe; unordered or straddling counts as inside; a prober-side redemption of a pre-window invitation grants
+ *     just the same), `outsiderControl`, `sameOwnerReadPlane` and `wireControlRefutesShareVeto` live in
  *     `object-binding-controls.ts` (re-exported here).
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
@@ -20,12 +22,18 @@
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
+import { isDecimalIntKey } from './carries-token.ts'
 import { sameAttestedTenant } from './entity-handle.ts'
 import type { TenantHandle } from './entity-handle.ts'
 import { firstSight } from './first-sight.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { canaryAncestors, coLocatesInOneObject } from './object-binding-containment.ts'
-import { resolveScopedAddress, responseShowsKey } from './object-binding-scope.ts'
+import { ownerRecordHolds } from './object-binding-id-plane.ts'
+import {
+  perTenantCollision,
+  resolveScopedAddress,
+  responseShowsKey,
+} from './object-binding-scope.ts'
 import type { ScopedAddress } from './object-binding-scope.ts'
 import {
   exchangeOf,
@@ -37,7 +45,12 @@ import {
   statusOf,
   surelyBefore,
 } from './object-binding-types.ts'
-import type { BindingExchange, BindingRejection, BindingView } from './object-binding-types.ts'
+import type {
+  BindingExchange,
+  BindingRejection,
+  BindingView,
+  EffectClaim,
+} from './object-binding-types.ts'
 
 /** Caller-supplied share / public flag test over one scalar JSON entry (veto polarity only). */
 export type ShareFlagPredicate = (key: string, value: string | number | boolean | null) => boolean
@@ -163,52 +176,88 @@ export function canaryCustody(
   return null
 }
 
-export interface GrantWindow {
-  /**
-   * Where non-entitlement was last proved: the prober's own pre-probe denial, else the earliest owner mint of the node
-   * or a parent scope (`null` = no total order among them: the whole pre-probe ledger).
-   */
-  readonly start: BindingExchange | null
-  /** The anchor mints themselves (never refute their own window). */
-  readonly mints: readonly BindingExchange[]
-  readonly victimTenant: TenantHandle
-  /** The node key and every scope anchor key. */
-  readonly keys: readonly string[]
-}
-
 /**
- * Any possibly-committed mutation inside the window refutes the binding, whoever sent it (ported
- * `mutatedAfterControls`). principal_b-side and key-naming mutations are not the only grants: a non-entitlement proof
- * cannot rule out a grant that is redeemed later (a pending invitation the prober accepts with a token-only body in its
- * own tenant), so a prober-side or third-party mutation counts too. Tenant and keys only name the reason.
+ * DJ-WIRE-ANCHOR S2: custody of a decimal-integer node id the owner's mint showed in >= 2 slots (`id: 4` beside
+ * `category_id: 4`: first sight reads a `multi_slot` collision, which slot minted it unknowable). The id binds to the
+ * node only when ALL hold:
+ *   - the mint first showed it: first sight over every exchange surely before the mint is `unsighted` (nobody typed or
+ *     was shown it earlier), with the mint appended it is a `multi_slot` collision AT the mint (so the mint's own
+ *     request never supplied it), and no exchange is unordered with the mint;
+ *   - the mint and the effect's own exchange each hold `(id, marker)` in ONE record (`coLocatesInOneObject`, or the
+ *     addressed record hold `ownerRecordHolds`): a read / container reveal on the probe with the canary, a write on the
+ *     owner's after read with its mutation canary, a delete on the owner's before read with the canary; a derived copy
+ *     never binds through it;
+ *   - it never went public: no credential-free exchange not surely after the probe was shown the id, or served (2xx)
+ *     an address of it, and no non-owner was shown or typed the canary pre-probe (`canaryCustody`);
+ *   - the prober's tenant was never served (2xx) the integer (`perTenantCollision`: its own same-integer object, the
+ *     `observer_owns_mint` reading a multi-slot first sight hides).
  */
-export function cleanGrantWindow(
+export function smallIntCanaryCustody(
   view: BindingView,
   ledger: readonly BindingExchange[],
+  mint: BindingExchange,
   probe: BindingExchange,
-  w: GrantWindow,
-): BindingRejection | null {
-  for (const m of ledger) {
-    if (m === probe || w.mints.includes(m) || isReplaySafeReadMethod(m.request.method)) continue
-    const s = statusOf(view, m)
-    if (s >= 400 && s < 500) continue
-    if (surelyBefore(view, probe, m) || (w.start !== null && surelyBefore(view, m, w.start)))
-      continue
-    const why =
-      sameAttestedTenant(m.tenant, w.victimTenant) === 'same'
-        ? 'a victim-side mutation'
-        : w.keys.some(k => requestCarries(m.request, k) !== 'absent')
-          ? 'a mutation naming the node or a scope anchor'
-          : 'a non-victim mutation (it may redeem a pending grant)'
-    return rejected(
-      'intervening_share_or_grant',
-      `${why} inside the grant window may have shared the node`,
-    )
+  key: AttestedObjectId,
+  canary: string,
+  effect: EffectClaim,
+): boolean {
+  const owner = mint.principal
+  const observer = probe.principal
+  if (!isDecimalIntKey(key) || owner === null || observer === null || observer === owner)
+    return false
+  if (ledger.some(x => x !== mint && !surelyBefore(view, x, mint) && !surelyBefore(view, mint, x)))
+    return false
+  const before = ledger.filter(x => surelyBefore(view, x, mint))
+  const atMint = firstSight(view, key, [...before, mint], observer)
+  if (
+    firstSight(view, key, before, observer).kind !== 'unsighted' ||
+    atMint.kind !== 'value_collision' ||
+    atMint.reason !== 'multi_slot'
+  )
+    return false
+  const holds = (x: BindingExchange | null, marker: string): boolean =>
+    x !== null &&
+    (coLocatesInOneObject(view, x, key, marker) ||
+      ownerRecordHolds(view, x, key, marker, null) === 'held')
+  let effectHeld: boolean
+  switch (effect.kind) {
+    case 'read':
+    case 'container_reveal':
+      effectHeld = holds(probe, canary)
+      break
+    case 'write':
+      effectHeld = holds(exchangeOf(ledger, effect.ownerAfter), effect.mutationCanary)
+      break
+    case 'delete':
+      effectHeld = holds(exchangeOf(ledger, effect.ownerBefore), canary)
+      break
+    case 'derived_copy':
+      effectHeld = false
+      break
+    default: {
+      const unhandled: never = effect
+      return unhandled
+    }
   }
-  return null
+  if (!effectHeld || !coLocatesInOneObject(view, mint, key, canary)) return false
+  const wentPublic = ledger.some(
+    x =>
+      x.principal === null &&
+      x !== probe &&
+      !surelyBefore(view, probe, x) &&
+      (responseShowsKey(view, x, key) !== 'absent' ||
+        (isSuccess(statusOf(view, x)) &&
+          resolveScopedAddress(x.request, key, []).kind === 'scoped')),
+  )
+  return (
+    !wentPublic &&
+    canaryCustody(view, ledger, probe, owner, canary) === null &&
+    perTenantCollision(view, ledger, probe, key) === null
+  )
 }
 
-export { outsiderControl, sameOwnerReadPlane } from './object-binding-controls.ts'
+export { cleanGrantWindow, outsiderControl, sameOwnerReadPlane } from './object-binding-controls.ts'
+export type { GrantWindow } from './object-binding-controls.ts'
 
 /**
  * Scope anchors verified as the victim's and never served (2xx) to a non-owner of the prober's tenant pre-probe; a
