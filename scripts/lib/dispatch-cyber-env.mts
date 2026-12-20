@@ -26,7 +26,10 @@ export const CYBER_REFUSAL_REASONS: readonly string[] = Object.freeze([
  * tier adds `--model <tier>`, and `--expected-model` always rides along so dispatch-worker refuses
  * `proxy-model-mismatch` when the custody file pins another model.
  */
-export function workerModelPinArgv(expectedModel: string, workerModel: string | null = null): string[] {
+export function workerModelPinArgv(
+  expectedModel: string,
+  workerModel: string | null = null,
+): string[] {
   if (!expectedModel) throw new TypeError('workerModelPinArgv: expectedModel is required')
   return [...(workerModel ? ['--model', workerModel] : []), '--expected-model', expectedModel]
 }

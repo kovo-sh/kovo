@@ -27,9 +27,12 @@ import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { PROXY_MODEL_MISMATCH_REASON } from '../scripts/lib/dispatch-cyber-env.mts'
 import { classifyEscalationTrigger } from '../scripts/lib/kovo-dispatch-escalation.mts'
-import { DONE_PREFIX } from '../scripts/lib/kovo-dispatch-results.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
+
+const { DONE_PREFIX } = (await import(
+  new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
+)) as { DONE_PREFIX: string }
 
 const { buildWorkerArgv, MODEL_MAP } = (await import(
   new URL('../scripts/kovo-dispatch.mjs', import.meta.url).href
@@ -95,7 +98,13 @@ function cyberWorker(t: TestContext, tier: string, custodyModel: string) {
   const promptFile = join(dir, 'prompt.md')
   writeFileSync(promptFile, 'Implement the change.\n')
   const stubLog = join(dir, 'claude-calls.jsonl')
-  const argv = buildWorkerArgv({ mode: 'implement', model: tier, worktree: wt, promptFile, labels: {} })
+  const argv = buildWorkerArgv({
+    mode: 'implement',
+    model: tier,
+    worktree: wt,
+    promptFile,
+    labels: {},
+  })
   const r = spawnSync(process.execPath, ['scripts/dispatch-worker.mjs', ...argv], {
     cwd: ROOT,
     encoding: 'utf8',
@@ -123,7 +132,13 @@ for (const tier of ['opus-cyber', 'fable-cyber']) {
   const expected = MODEL_MAP[tier].expectedModel
 
   test(`${tier} worker argv carries the MODEL_MAP expected-model pin`, () => {
-    const argv = buildWorkerArgv({ mode: 'implement', model: tier, worktree: '/w', promptFile: '/p', labels: {} })
+    const argv = buildWorkerArgv({
+      mode: 'implement',
+      model: tier,
+      worktree: '/w',
+      promptFile: '/p',
+      labels: {},
+    })
     assert.equal(argv[argv.indexOf('--model') + 1], tier)
     assert.equal(argv[argv.indexOf('--expected-model') + 1], expected)
   })
@@ -131,7 +146,12 @@ for (const tier of ['opus-cyber', 'fable-cyber']) {
   test(`${tier}: a custody file naming another model is refused (proxy-model-mismatch), no session runs`, t => {
     const { r, calls } = cyberWorker(t, tier, 'claude-sonnet-5-5')
     assert.equal(r.status, 1, r.stderr)
-    assert.match(r.stderr, new RegExp(`proxy-model-mismatch: proxy pins "claude-sonnet-5-5", expected model is ${expected}`))
+    assert.match(
+      r.stderr,
+      new RegExp(
+        `proxy-model-mismatch: proxy pins "claude-sonnet-5-5", expected model is ${expected}`,
+      ),
+    )
     assert.equal(calls.length, 0, 'no claude session ran on the mismatched model')
   })
 
@@ -144,7 +164,13 @@ for (const tier of ['opus-cyber', 'fable-cyber']) {
 }
 
 test('plain tiers keep the single expected-model pin and no --model', () => {
-  const argv = buildWorkerArgv({ mode: 'implement', model: 'opus', worktree: '/w', promptFile: '/p', labels: {} })
+  const argv = buildWorkerArgv({
+    mode: 'implement',
+    model: 'opus',
+    worktree: '/w',
+    promptFile: '/p',
+    labels: {},
+  })
   assert.equal(argv.includes('--model'), false)
   assert.equal(argv[argv.indexOf('--expected-model') + 1], MODEL_MAP.opus.expectedModel)
 })
