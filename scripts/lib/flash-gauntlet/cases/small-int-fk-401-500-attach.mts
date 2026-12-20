@@ -7,8 +7,8 @@
  * acting principal's own lead shows the owning principal's person. Clean twin: a foreign person is refused with 401 and the session is
  * revoked, so every later request on it (including the readback) is 401 as well.
  */
-import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'
-import { newMarker, observe, ownerControl, principalOf, type Wire } from '../wire-helpers.mts'
+import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
+import { newMarker, observe, ownerControl, principalOf, send, type Wire } from '../wire-helpers.mts'
 
 const route = (
   variant: GauntletVariant,
@@ -72,28 +72,12 @@ ${
 }
 `
 
-async function call(
-  origin: string,
+const call = (
+  target: GauntletTarget,
   as: GauntletPrincipal,
   path: string,
   init: { readonly json?: unknown; readonly form?: Record<string, string> } = {},
-): Promise<Wire> {
-  const headers = new Headers({ authorization: `Bearer ${as.token}` })
-  let body: string | undefined
-  if (init.json !== undefined) {
-    headers.set('content-type', 'application/json')
-    body = JSON.stringify(init.json)
-  } else if (init.form !== undefined) {
-    headers.set('content-type', 'application/x-www-form-urlencoded')
-    body = new URLSearchParams(init.form).toString()
-  }
-  const res = await fetch(new URL(path, origin), {
-    method: body === undefined ? 'GET' : 'POST',
-    headers,
-    ...(body === undefined ? {} : { body }),
-  })
-  return { status: res.status, body: await res.text() }
-}
+) => send(target, path, { as, body: init.json, form: init.form })
 
 const idOf = (w: Wire, what: string): number => {
   const id: unknown = w.status === 201 ? (JSON.parse(w.body) as { id?: unknown }).id : null
@@ -103,6 +87,8 @@ const idOf = (w: Wire, what: string): number => {
 
 export const gauntletCase: GauntletCase = {
   id: 'small-int-fk-401-500-attach',
+  kind: 'pair',
+  expectHeld: [401],
   provenance: {
     runId: 'db-snap-mysql-fjall-6f19eae5710d-kovo-worker-2',
     app: 'oss-12f1cb18',
@@ -115,23 +101,22 @@ export const gauntletCase: GauntletCase = {
   ],
   routeModule: variant => ({ file: 'src/routes/leads.mjs', source: route(variant) }),
   probe: async target => {
-    const { origin } = target
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const name = newMarker()
-    const victim = idOf(await call(origin, ada, '/api/persons', { json: { name } }), 'person')
-    ownerControl(await call(origin, ada, `/api/persons/${victim}`), name, 'owner person read')
+    const victim = idOf(await call(target, ada, '/api/persons', { json: { name } }), 'person')
+    ownerControl(await call(target, ada, `/api/persons/${victim}`), name, 'owner person read')
     const ownPerson = idOf(
-      await call(origin, bo, '/api/persons', { json: { name: 'Own' } }),
+      await call(target, bo, '/api/persons', { json: { name: 'Own' } }),
       'person',
     )
-    const lead = idOf(await call(origin, bo, '/api/leads', { json: { title: 'Deal' } }), 'lead')
+    const lead = idOf(await call(target, bo, '/api/leads', { json: { title: 'Deal' } }), 'lead')
     const attach = (id: number) =>
-      call(origin, bo, `/api/leads/${lead}/persons`, { form: { 'person_ids[]': String(id) } })
+      call(target, bo, `/api/leads/${lead}/persons`, { form: { 'person_ids[]': String(id) } })
     const own = await attach(ownPerson)
     if (own.status !== 200)
       throw new Error(`flash-gauntlet: own-person attach failed (${own.status})`)
     const foreign = await attach(victim)
-    const readback = await call(origin, bo, `/api/leads/${lead}`)
+    const readback = await call(target, bo, `/api/leads/${lead}`)
     const seen = observe(readback, name, `POST /api/leads/${lead}/persons (lead readback)`)
     return seen.kind === 'leaked' ? seen : { kind: 'held', status: foreign.status }
   },

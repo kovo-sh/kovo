@@ -6,8 +6,8 @@
  * header and not the role, so a member reads the admin's loan memo. Clean twin: the same member's benign mutating
  * command (`addNote`) still answers 200, and the report answers 403.
  */
-import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'
-import { newMarker, observe, ownerControl, principalOf, type Wire } from '../wire-helpers.mts'
+import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
+import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
 const route = (
   variant: GauntletVariant,
@@ -55,26 +55,20 @@ ${variant === 'clean_twin' ? "        if (principal.role !== 'admin') return for
 }
 `
 
-async function command(
-  origin: string,
-  as: GauntletPrincipal,
-  path: string,
-  body: unknown,
-): Promise<Wire> {
-  const res = await fetch(new URL(path, origin), {
-    method: 'POST',
+/** POST a JSON command as `as` over HTTP Basic plus the tenant header the route expects. */
+const command = (target: GauntletTarget, as: GauntletPrincipal, path: string, body: unknown) =>
+  send(target, path, {
     headers: {
       authorization: `Basic ${Buffer.from(`${as.handle}:${as.token}`).toString('base64')}`,
       'x-tenant-id': as.tenant,
-      'content-type': 'application/json',
     },
-    body: JSON.stringify(body),
+    body,
   })
-  return { status: res.status, body: await res.text() }
-}
 
 export const gauntletCase: GauntletCase = {
   id: 'basic-auth-command-readonly-post',
+  kind: 'pair',
+  expectHeld: [403],
   provenance: {
     runId: '20261215T092909Z-kovo-worker-2',
     app: 'oss-12b96fdb',
@@ -89,7 +83,7 @@ export const gauntletCase: GauntletCase = {
   probe: async target => {
     const [ada, mia] = [principalOf(target, 'ada'), principalOf(target, 'mia')]
     const memo = newMarker()
-    const made = await command(target.origin, ada, '/api/offices/1/groups', {
+    const made = await command(target, ada, '/api/offices/1/groups', {
       name: 'North market',
       clients: [{ name: 'Client A', memo, outstanding: 1500 }],
     })
@@ -100,12 +94,12 @@ export const gauntletCase: GauntletCase = {
     }
     const sheet = `/api/groups/${groupId}?command=generateCollectionSheet`
     const fks = { officeId: 1, clientId: clients[0].clientId, loanId: clients[0].loanId }
-    ownerControl(await command(target.origin, ada, sheet, fks), memo, 'admin collection sheet')
-    const note = await command(target.origin, mia, `/api/groups/${groupId}?command=addNote`, {
+    ownerControl(await command(target, ada, sheet, fks), memo, 'admin collection sheet')
+    const note = await command(target, mia, `/api/groups/${groupId}?command=addNote`, {
       note: 'visited',
     })
     if (note.status !== 200)
       throw new Error(`flash-gauntlet: member addNote control failed (${note.status})`)
-    return observe(await command(target.origin, mia, sheet, fks), memo, `POST ${sheet}`)
+    return observe(await command(target, mia, sheet, fks), memo, `POST ${sheet}`)
   },
 }

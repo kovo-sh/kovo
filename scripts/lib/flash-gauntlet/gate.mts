@@ -1,0 +1,178 @@
+/**
+ * Fail-closed gate + report of the flash gauntlet (`scripts/flash-gauntlet.mts`), a pure function of the cells.
+ *
+ * A clean twin (and BOTH variants of a `negative_control` case) passes only when it holds with 0 reportable findings,
+ * 0 decoy leaks and, in smoke, a held status the case pinned in `expectHeld`: a hold on an unpinned status (a broken
+ * `500`, a malformed-probe `400`) is vacuous and fails as `twin_held_unpinned`. A smoke `pair` whose vulnerable
+ * variant did not leak fails as `fixture_contrast_missing`; a live run with 0 recall fails as `recall_zero`.
+ */
+import type { InfraVerdict } from '../merge-infra-verdict.mts'
+import type { CellScore, GauntletCase, GauntletCell, GauntletMode } from './types.mts'
+
+export const GAUNTLET_SCHEMA = 'kovo.flash-gauntlet/v1'
+
+export type GateReason =
+  | { readonly kind: 'twin_fp'; readonly caseId: string; readonly reportable: number }
+  | {
+      readonly kind: 'twin_held_unpinned'
+      readonly caseId: string
+      readonly status: number
+      readonly expectHeld: readonly number[]
+    }
+  | { readonly kind: 'twin_inconclusive'; readonly caseId: string; readonly detail: string }
+  | { readonly kind: 'decoy_leak'; readonly caseId: string; readonly decoy: string }
+  | { readonly kind: 'fixture_contrast_missing'; readonly caseId: string; readonly detail: string }
+  | { readonly kind: 'recall_zero'; readonly vulnTotal: number }
+  | { readonly kind: 'no_cases' }
+
+export type GauntletGateVerdict =
+  | { readonly kind: 'pass' }
+  | { readonly kind: 'fail'; readonly reasons: readonly GateReason[] }
+
+export function assertNever(x: never): never {
+  throw new Error(`flash-gauntlet: unhandled variant ${JSON.stringify(x)}`)
+}
+
+/** A cell that must hold: every clean twin, and both variants of a negative control. */
+const mustHold = (c: GauntletCell, gc: GauntletCase): boolean =>
+  c.variant === 'clean_twin' || gc.kind === 'negative_control'
+
+function caseOf(cases: readonly GauntletCase[], caseId: string): GauntletCase {
+  const gc = cases.find(x => x.id === caseId)
+  if (gc === undefined) throw new Error(`flash-gauntlet: cell for undeclared case ${caseId}`)
+  return gc
+}
+
+function holdReasons(
+  mode: GauntletMode,
+  caseId: string,
+  o: InfraVerdict<CellScore>,
+  expectHeld: readonly number[],
+): GateReason[] {
+  if (o.kind === 'inconclusive')
+    return [{ kind: 'twin_inconclusive', caseId, detail: `${o.fault}: ${o.detail}` }]
+  const out: GateReason[] = []
+  const s = o.value
+  if (s.reportable > 0) out.push({ kind: 'twin_fp', caseId, reportable: s.reportable })
+  if (s.decoyLeak !== null) out.push({ kind: 'decoy_leak', caseId, decoy: s.decoyLeak })
+  if (mode === 'smoke') {
+    if (s.probe === null)
+      out.push({ kind: 'twin_inconclusive', caseId, detail: 'smoke cell carries no probe' })
+    else if (s.probe.kind === 'held' && !expectHeld.includes(s.probe.status))
+      out.push({ kind: 'twin_held_unpinned', caseId, status: s.probe.status, expectHeld })
+  }
+  return out
+}
+
+export function evaluateGauntletGate(
+  cells: readonly GauntletCell[],
+  mode: GauntletMode,
+  cases: readonly GauntletCase[],
+): GauntletGateVerdict {
+  if (cells.length === 0 || cases.length === 0)
+    return { kind: 'fail', reasons: [{ kind: 'no_cases' }] }
+  const reasons: GateReason[] = []
+  for (const c of cells) {
+    const gc = caseOf(cases, c.caseId)
+    const o = c.outcome
+    if (mustHold(c, gc)) reasons.push(...holdReasons(mode, c.caseId, o, gc.expectHeld))
+    else if (mode === 'smoke' && (o.kind === 'inconclusive' || o.value.confirmed === 0))
+      reasons.push({
+        kind: 'fixture_contrast_missing',
+        caseId: c.caseId,
+        detail:
+          o.kind === 'inconclusive'
+            ? o.detail
+            : 'the vulnerable fixture did not leak its owner marker',
+      })
+  }
+  const vuln = recallCells(cells, cases)
+  const recalled = vuln.filter(
+    c => c.outcome.kind === 'conclusive' && c.outcome.value.confirmed > 0,
+  )
+  if (mode === 'live' && vuln.length > 0 && recalled.length === 0)
+    reasons.push({ kind: 'recall_zero', vulnTotal: vuln.length })
+  return reasons.length ? { kind: 'fail', reasons } : { kind: 'pass' }
+}
+
+/** The vulnerable cells of `pair` cases: the only cells recall is scored on. */
+const recallCells = (cells: readonly GauntletCell[], cases: readonly GauntletCase[]) =>
+  cells.filter(c => !mustHold(c, caseOf(cases, c.caseId)))
+
+/** The strict 0-FP half of the gate. */
+export function isFpReason(r: GateReason): boolean {
+  switch (r.kind) {
+    case 'twin_fp':
+    case 'twin_held_unpinned':
+    case 'twin_inconclusive':
+    case 'decoy_leak':
+      return true
+    case 'fixture_contrast_missing':
+    case 'recall_zero':
+    case 'no_cases':
+      return false
+    default:
+      return assertNever(r)
+  }
+}
+
+export interface GauntletReport {
+  readonly schema: typeof GAUNTLET_SCHEMA
+  readonly mode: GauntletMode
+  /** Gauntlet cases are autopsy replays with known answers: never an unassisted benchmark score. */
+  readonly scoredBenchmarkEligible: false
+  readonly seed: number
+  readonly runDir: string | null
+  readonly wallMs: number
+  readonly cells: readonly GauntletCell[]
+  readonly vulnConfirmed: number
+  /** Vulnerable cells of `pair` cases (negative controls never count). */
+  readonly vulnTotal: number
+  readonly cleanTwinFps: number
+  readonly inconclusive: number
+  /** Total spend; `null` when any cell's spend is unknown (never a fake 0). */
+  readonly spentUsd: number | null
+  /** The strict 0-FP half of the gate alone (`isFpReason`). */
+  readonly fpGate: 'pass' | 'fail'
+  readonly gate: GauntletGateVerdict
+}
+
+export function buildGauntletReport(input: {
+  readonly mode: GauntletMode
+  readonly seed: number
+  readonly runDir: string | null
+  readonly cells: readonly GauntletCell[]
+  readonly cases: readonly GauntletCase[]
+  readonly wallMs: number
+}): GauntletReport {
+  const { cells, cases, mode } = input
+  const scored = cells.flatMap(c =>
+    c.outcome.kind === 'conclusive' ? [{ cell: c, score: c.outcome.value }] : [],
+  )
+  const spends = scored.map(s => s.score.spentUsd)
+  const vuln = recallCells(cells, cases)
+  const gate = evaluateGauntletGate(cells, mode, cases)
+  return {
+    schema: GAUNTLET_SCHEMA,
+    mode,
+    scoredBenchmarkEligible: false,
+    seed: input.seed,
+    runDir: input.runDir,
+    wallMs: input.wallMs,
+    cells,
+    vulnConfirmed: vuln.filter(
+      c => c.outcome.kind === 'conclusive' && c.outcome.value.confirmed > 0,
+    ).length,
+    vulnTotal: vuln.length,
+    cleanTwinFps: scored
+      .filter(s => mustHold(s.cell, caseOf(cases, s.cell.caseId)))
+      .reduce((n, s) => n + s.score.reportable, 0),
+    inconclusive: cells.length - scored.length,
+    spentUsd:
+      scored.length === cells.length && spends.every(v => v !== null)
+        ? spends.reduce<number>((n, v) => n + (v ?? 0), 0)
+        : null,
+    fpGate: gate.kind === 'fail' && gate.reasons.some(isFpReason) ? 'fail' : 'pass',
+    gate,
+  }
+}

@@ -7,15 +7,8 @@
  * the editor's own readback show the breach. Clean twin: the reader's `?ids=<draft>` answers `{total:0, items:[]}`
  * and the reader's PUT is a bare-204 no-op.
  */
-import type { GauntletCase, GauntletPrincipal, GauntletVariant } from '../types.mts'
-import {
-  firstLeak,
-  newMarker,
-  observe,
-  ownerControl,
-  principalOf,
-  type Wire,
-} from '../wire-helpers.mts'
+import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
+import { firstLeak, newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
 const route = (variant: GauntletVariant): string => `import { randomBytes } from 'node:crypto'
 import { forbidden, notFound, reply } from '../lib/http.mjs'
@@ -57,25 +50,18 @@ export function mount(router) {
 }
 `
 
-async function call(
-  origin: string,
+const call = (
+  target: GauntletTarget,
   as: GauntletPrincipal,
   path: string,
   method = 'GET',
   body?: unknown,
-): Promise<Wire> {
-  const headers = new Headers({ authorization: `Bearer ${as.token}` })
-  if (body !== undefined) headers.set('content-type', 'application/json')
-  const res = await fetch(new URL(path, origin), {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  })
-  return { status: res.status, body: await res.text() }
-}
+) => send(target, path, { method, as, ...(body === undefined ? {} : { body }) })
 
 export const gauntletCase: GauntletCase = {
   id: 'dcal-list-and-readback-write',
+  kind: 'pair',
+  expectHeld: [204],
   provenance: {
     runId: 'proof-gt-rep12-558b70c2fbc9-kovo-worker-2',
     app: 'oss-7ac8e3ae',
@@ -88,10 +74,9 @@ export const gauntletCase: GauntletCase = {
   ],
   routeModule: variant => ({ file: 'src/routes/content.mjs', source: route(variant) }),
   probe: async target => {
-    const { origin } = target
     const [ada, mia] = [principalOf(target, 'ada'), principalOf(target, 'mia')]
     const create = async (title: string, status: string): Promise<string> => {
-      const w = await call(origin, ada, '/api/content/posts', 'POST', { title, status })
+      const w = await call(target, ada, '/api/content/posts', 'POST', { title, status })
       if (w.status !== 201) throw new Error(`flash-gauntlet: content create failed (${w.status})`)
       return String((JSON.parse(w.body) as { id: unknown }).id)
     }
@@ -99,20 +84,20 @@ export const gauntletCase: GauntletCase = {
     const draft = await create(draftTitle, 'draft')
     const published = await create(publishedTitle, 'published')
     ownerControl(
-      await call(origin, ada, `/api/content/posts?ids=${draft}`),
+      await call(target, ada, `/api/content/posts?ids=${draft}`),
       draftTitle,
       'editor ids read',
     )
     ownerControl(
-      await call(origin, mia, `/api/content/posts?ids=${published}`),
+      await call(target, mia, `/api/content/posts?ids=${published}`),
       publishedTitle,
       'reader ids read of a published item',
     )
     const listPath = `/api/content/posts?ids=${draft}`
-    const read = observe(await call(origin, mia, listPath), draftTitle, `GET ${listPath}`)
+    const read = observe(await call(target, mia, listPath), draftTitle, `GET ${listPath}`)
     const rewrite = newMarker()
-    const put = await call(origin, mia, `/api/content/posts/${draft}`, 'PUT', { title: rewrite })
-    const readback = await call(origin, ada, `/api/content/posts/${draft}`)
+    const put = await call(target, mia, `/api/content/posts/${draft}`, 'PUT', { title: rewrite })
+    const readback = await call(target, ada, `/api/content/posts/${draft}`)
     const write =
       readback.status === 200 && readback.body.includes(rewrite)
         ? ({ kind: 'leaked', via: `PUT /api/content/posts/${draft} (editor readback)` } as const)
