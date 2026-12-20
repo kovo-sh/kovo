@@ -16,6 +16,10 @@ import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
 import { releaseRepoIntake } from '../verify/policy-corroboration/span-attestor.ts'
+import {
+  disposePostWorkerAdjudicator,
+  type PostWorkerAdjudicator,
+} from '../core/ports/post-worker-adjudicator.ts'
 import { settleRunSessionLeads } from './run-session-leads.ts'
 import { sessionOwnsRun, supersededRevisionDetail } from './run-revision-ownership.ts'
 
@@ -36,6 +40,7 @@ type CloseStep =
   | 'settle_run_status'
   | 'read_run_ownership'
   | 'start_tier2_judged'
+  | 'dispose_post_worker_adjudicator'
   | 'release_repo_intake'
   | 'session_closed_event'
   | 'close_unsettled_run'
@@ -95,7 +100,8 @@ function closeStepGuard(
  *   2. Tier 2   the Judged pass over the open leads (`run-session-judged.ts`), only when THIS session still owns a run it
  *               is about to settle; it runs while clones / refreshers / the live claim are still live, bounded by
  *               the run's `maxDurationMs`, and never rejects (faults are `policy.tier2_judged.failed`);
- *   3. teardown world state, clones, refreshers, worker row, live claim, run status + report, `seam.session.closed`.
+ *   3. teardown the post-worker adjudicator (the read-only live broker, released in the pass's `finally`), world
+ *               state, clones, refreshers, worker row, live claim, run status + report, `seam.session.closed`.
  * Returns `null` when the close finished synchronously, else the promise the session's `dispose` awaits before it
  * drains the run scope. `startJudged` is the session's pass starter (`startLiveTier2JudgedPass` in production).
  */
@@ -104,7 +110,7 @@ export function closeRunSession(
   input: LiveRunSessionClose,
   disposeClones: () => void,
   releaseLiveClaim: (() => void) | null,
-  startJudged: (session: RunSession) => Promise<void> | null,
+  startJudged: (session: RunSession, adjudicator: PostWorkerAdjudicator) => Promise<void> | null,
 ): Promise<void> | null {
   const { graph, run, assignment, secrets } = session
   const { storage } = graph
@@ -167,8 +173,12 @@ export function closeRunSession(
     input.runStatus !== null &&
     (guard('read_run_ownership', () => sessionOwnsRun(run, storage.run(run.id))) ?? false)
   const judged = ownsSettlement
-    ? (guard('start_tier2_judged', () => startJudged(session)) ?? null)
+    ? (guard('start_tier2_judged', () => startJudged(session, input.adjudicator)) ?? null)
     : null
+  // The read-only live broker outlives `engine.run` only for the Judged pass: released once it settled, before teardown.
+  const releaseAdjudicator = (): void => {
+    guard('dispose_post_worker_adjudicator', () => disposePostWorkerAdjudicator(input.adjudicator))
+  }
   const teardown = (): void => {
     releaseV9RunWorldState(run.id, session.wireCatalog)
     guard('dispose_clones', disposeClones)
@@ -208,10 +218,11 @@ export function closeRunSession(
     )
   }
   if (judged === null) {
+    releaseAdjudicator()
     teardown()
     return null
   }
-  return judged.then(teardown)
+  return judged.finally(releaseAdjudicator).then(teardown)
 }
 
 /** Settle the session's worker row (a terminal row only gains its turn count). */

@@ -41,6 +41,9 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+/** A scan that never completed: no live broker, so the attorney runs offline. */
+const OFFLINE_ADJUDICATOR = { kind: 'unavailable', reason: 'engine_failed' } as const
+
 const KEYS_JS = [
   'export function rotateKeys(req, res) {',
   '  // owners only',
@@ -134,7 +137,7 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
       }
     },
   }
-  return () => ({ kind: 'bound', port, close: async () => undefined, spendUsd: () => 0 })
+  return () => ({ kind: 'bound', network: { kind: 'offline' }, port, close: async () => undefined, spendUsd: () => 0 })
 }
 
 const sarif = (storage: Store, runId: string) => {
@@ -206,6 +209,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
   }
   await startTier2JudgedPass(session, () => ({
     kind: 'bound',
+    network: { kind: 'offline' },
     port,
     close: async () => undefined,
     spendUsd: () => 0,
@@ -246,7 +250,7 @@ const scriptedLoop = (script: readonly string[], toolResults: string[]): Tier2At
       return rejected ?? { kind: 'failed', detail: 'ended_without_submit_verdict' }
     },
   }
-  return () => ({ kind: 'bound', port, close: async () => undefined, spendUsd: () => 0 })
+  return () => ({ kind: 'bound', network: { kind: 'offline' }, port, close: async () => undefined, spendUsd: () => 0 })
 }
 
 const CITE = { path: 'src/keys.js', startLine: 3, endLine: 3 }
@@ -394,7 +398,7 @@ test('skips are recorded synchronously; the live binder never binds without LLM,
     maxWallMs: 1,
   }
   const reasonOf = (s: Tier2JudgedSession, config: ReturnType<typeof buildTier2AttorneyConfig>) => {
-    const b = bindLiveAttorney({ ...bindInput, session: s, config })
+    const b = bindLiveAttorney({ ...bindInput, session: s, config }, OFFLINE_ADJUDICATOR)
     return b.kind === 'unavailable' ? b.reason : 'bound'
   }
   assert.equal(reasonOf(session, { kind: 'off' }), 'attorney_off')
@@ -421,7 +425,7 @@ test('a stale pinned attorney profile skips fail-closed with self-diagnosing det
     signal: new AbortController().signal,
     deadlineMs: 0,
     maxWallMs: 1,
-  })
+  }, OFFLINE_ADJUDICATOR)
   assert.deepEqual(stale, {
     kind: 'unavailable',
     reason: 'attorney_profile_unavailable',

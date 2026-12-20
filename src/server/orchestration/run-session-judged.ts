@@ -37,11 +37,15 @@ import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-c
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
 import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
 import {
-  ATTORNEY_BASH_PI_TOOL,
-  ATTORNEY_BASH_TOOL_DEF,
+  attorneyBashPiToolOf,
+  attorneyBashToolDefOf,
   renderSandboxResult,
   shellTimeoutMsOf,
 } from '../engine/coding-swarm/tool-surface.ts'
+import { parseCodingSwarmCommand } from '../engine/coding-swarm/builtin-command-parser.ts'
+import { kovoRunScriptOf } from '../engine/coding-swarm/kovo-run-inline.ts'
+import { parseKovoRunArgv, renderExploreRun } from '../engine/coding-swarm/kovo-run-render.ts'
+import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
 import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
@@ -50,7 +54,10 @@ import { createV9TurnDriver } from '../engine/live-turn-driver.ts'
 import { createWorkerShellPool } from '../engine/worker-shell-pool.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveTier2JudgedBudget, resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
-import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
+import type {
+  AttorneyNetwork,
+  ObservedDenialFact,
+} from '../verify/policy-corroboration/case-file.ts'
 import { personaLabelOf } from '../engine/coding-swarm/seam-surface.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -106,6 +113,8 @@ export type Tier2AttorneyBinding =
   | {
       readonly kind: 'bound'
       readonly port: AttorneyPort
+      /** What the attorney's `bash` reaches beyond its sandbox (picks the prompt + tool network text). */
+      readonly network: AttorneyNetwork
       readonly close: () => Promise<void>
       readonly spendUsd: () => number
     }
@@ -331,6 +340,7 @@ export function startTier2JudgedPass(
     deadlineMs,
     maxWallMs,
     leads: leads.length,
+    network: binding.network.kind,
   })
   const timer = setTimeout(
     () => wall.abort(new Error('Tier 2 Judged wall budget (resolveTier2JudgedWallMs) exhausted')),
@@ -367,6 +377,7 @@ export function startTier2JudgedPass(
     },
     record,
     attorney: binding.port,
+    network: binding.network,
     liveness: DEAD_CODE_LIVENESS,
     random: { kind: 'crypto' },
     secrets: session.secrets,
@@ -457,11 +468,61 @@ const verdictToolDefOf = (t: SubmitVerdictToolSchema): SwarmLlmToolDef => ({
   function: { name: t.name, description: t.description, parameters: t.parameters },
 })
 
-/** One attorney `bash` call in its own sandbox; a malformed call or a sandbox fault is the tool result (never a throw). */
-async function runAttorneyBash(
-  sandbox: Pick<SwarmSandboxPort, 'execBash'>,
-  rawArguments: string,
+/** One attorney conversation's read-only `kovo-run` context (its lead, cancellation and remaining pass wall). */
+export interface AttorneyKovoRunCall {
+  readonly argv: readonly string[]
+  readonly stdin: string | undefined
+  /** The conversation's explore script id (`r<N>`), the rendered table's header. */
+  readonly scriptId: string
+  readonly leadId: string
+  readonly signal: AbortSignal
+  readonly timeoutMs: number
+}
+
+const ATTORNEY_KOVO_RUN_DISPOSED =
+  "kovo-run: the live application is no longer reachable (the scan's broker is closed); no request was sent. " +
+  'Judge from the source and the case file.'
+
+/**
+ * The attorney's `kovo-run`: ONE read-only explore round over the post-worker adjudicator (`GET` / `HEAD` only; the
+ * seam send refuses anything else before the wire), rendered as the scan workers' explore table. `--prove` /
+ * `--premise` are refused (an attorney never settles), and a disposed broker fails closed with zero requests sent.
+ */
+export async function liveReadOnlyKovoRun(
+  adjudicator: Extract<PostWorkerAdjudicator, { kind: 'live' }>,
+  call: AttorneyKovoRunCall,
 ): Promise<string> {
+  const args = parseKovoRunArgv(call.argv)
+  if (typeof args === 'string') return args
+  if (args.prove !== undefined || args.premise !== undefined)
+    return 'kovo-run: read-only: only explore scripts are served here (--prove and --premise are not).'
+  const source = kovoRunScriptOf(args.inline, call.stdin)
+  if ('usage' in source) return source.usage
+  if (source.script === undefined)
+    return "kovo-run: provide an explore script (kovo-run <<'EOF' ... EOF)"
+  try {
+    const res = await adjudicator.explore({
+      script: source.script,
+      args: args.args ?? null,
+      leadId: call.leadId,
+      signal: call.signal,
+      timeoutMs: call.timeoutMs,
+    })
+    switch (res.kind) {
+      case 'ran':
+        return renderExploreRun(call.scriptId, res.outcome)
+      case 'disposed':
+        return ATTORNEY_KOVO_RUN_DISPOSED
+      default:
+        return assertNever(res, 'AdjudicatorExploreResult')
+    }
+  } catch (err) {
+    return `kovo-run: host error: ${err instanceof Error ? err.message : String(err)}`
+  }
+}
+
+/** The attorney `bash` call's parsed command line, or the tool-result text of a malformed call. */
+function attorneyCommandOf(rawArguments: string): { readonly command: string } | string {
   let command: unknown
   try {
     command = (JSON.parse(rawArguments) as { command?: unknown }).command
@@ -470,6 +531,14 @@ async function runAttorneyBash(
   }
   if (typeof command !== 'string' || command === '')
     return 'bash: expected {"command": "<command line>"}'
+  return { command }
+}
+
+/** One sandbox command; a sandbox fault is the tool result (never a throw). */
+async function runSandboxCommand(
+  sandbox: Pick<SwarmSandboxPort, 'execBash'>,
+  command: string,
+): Promise<string> {
   try {
     const timeoutMs = shellTimeoutMsOf('default', undefined, Date.now())
     return renderSandboxResult(await sandbox.execBash({ command, timeoutMs }))
@@ -478,8 +547,45 @@ async function runAttorneyBash(
   }
 }
 
-/** Production binder: one fresh sandbox + coding-swarm LLM conversation per lead, torn down after the pass. */
-export const bindLiveAttorney: Tier2AttorneyBinder = input => {
+/**
+ * One attorney `bash` call: offline, every command runs in the attorney's own sandbox; with a live adjudicator a plain
+ * `kovo-run` invocation is the read-only explore round (`liveReadOnlyKovoRun`) and `kovo-board` is never served.
+ */
+async function runAttorneyBash(
+  sandbox: Pick<SwarmSandboxPort, 'execBash'>,
+  rawArguments: string,
+  adjudicator: PostWorkerAdjudicator,
+  call: Omit<AttorneyKovoRunCall, 'argv' | 'stdin'>,
+): Promise<string> {
+  const parsedArgs = attorneyCommandOf(rawArguments)
+  if (typeof parsedArgs === 'string') return parsedArgs
+  const { command } = parsedArgs
+  if (adjudicator.kind === 'unavailable') return runSandboxCommand(sandbox, command)
+  const parsed = parseCodingSwarmCommand(command, undefined, 'execute')
+  switch (parsed.kind) {
+    case 'shell':
+      return runSandboxCommand(sandbox, command)
+    case 'error':
+      return parsed.message
+    case 'relay':
+      return 'bash: run kovo-run as the whole command line (no pipes or chaining); post-process its output in a later call.'
+    case 'builtin':
+      return parsed.builtin === 'kovo-run'
+        ? liveReadOnlyKovoRun(adjudicator, { ...call, argv: parsed.argv, stdin: parsed.stdin })
+        : `${parsed.builtin}: not served to the attorney`
+    default:
+      return assertNever(parsed, 'ParsedCodingSwarmCommand')
+  }
+}
+
+/**
+ * Production binder: one fresh sandbox + coding-swarm LLM conversation per lead, torn down after the pass. A `live`
+ * adjudicator (the scan's broker, read-only) serves the attorney's `kovo-run`; the session's close disposes it.
+ */
+export function bindLiveAttorney(
+  input: Tier2AttorneyBindInput,
+  adjudicator: PostWorkerAdjudicator,
+): Tier2AttorneyBinding {
   const { session, config, signal } = input
   const { graph, run } = session
   if (config.kind === 'off') return { kind: 'unavailable', reason: 'attorney_off' }
@@ -542,11 +648,15 @@ export const bindLiveAttorney: Tier2AttorneyBinder = input => {
     poolMinContextWindow: resolvePoolMinContextWindow(pool),
   })
   const deadline = (): number => horizon.deadlineMs
+  const network: AttorneyNetwork =
+    adjudicator.kind === 'live' ? { kind: 'live_read_only' } : { kind: 'offline' }
+  const bashTool = attorneyBashToolDefOf(network)
+  const bashPiTool = attorneyBashPiToolOf(bashTool)
   const argue = async (
     brief: AttorneyBrief,
     callSignal: AbortSignal,
   ): Promise<AttorneyInvocation> => {
-    const tools = [ATTORNEY_BASH_PI_TOOL, brief.verdictTool]
+    const tools = [bashPiTool, brief.verdictTool]
     const llm = createSeamLlmPort(
       {
         turnDriver: createV9TurnDriver({
@@ -578,6 +688,7 @@ export const bindLiveAttorney: Tier2AttorneyBinder = input => {
       let wrapUpNoticed = false
       // The last rejected `submit_verdict`: settles the lead (`malformed_reply`) if no valid verdict follows.
       let rejected: AttorneyInvocation | null = null
+      let exploreSeq = 0
       for (let turn = 0; ; turn++) {
         const notice = wrapUpNoticed
           ? null
@@ -592,7 +703,7 @@ export const bindLiveAttorney: Tier2AttorneyBinder = input => {
         }
         const res = await llm.complete({
           messages: [...messages],
-          tools: [ATTORNEY_BASH_TOOL_DEF, verdictToolDefOf(brief.verdictTool)],
+          tools: [bashTool, verdictToolDefOf(brief.verdictTool)],
           conversation: { id: conversationId, turn },
           signal: callSignal,
         })
@@ -614,8 +725,13 @@ export const bindLiveAttorney: Tier2AttorneyBinder = input => {
             content = checked.toolResult
           } else
             content =
-              call.function.name === ATTORNEY_BASH_PI_TOOL.name
-                ? await runAttorneyBash(workspace.sandbox, call.function.arguments)
+              call.function.name === bashTool.function.name
+                ? await runAttorneyBash(workspace.sandbox, call.function.arguments, adjudicator, {
+                    scriptId: `r${++exploreSeq}`,
+                    leadId: brief.leadId,
+                    signal: callSignal,
+                    timeoutMs: Math.max(1, input.deadlineMs - Date.now()),
+                  })
                 : `unknown tool ${call.function.name}: use bash or ${SUBMIT_VERDICT_TOOL_NAME}`
           messages.push({ role: 'tool', tool_call_id: call.id, content })
         }
@@ -627,6 +743,7 @@ export const bindLiveAttorney: Tier2AttorneyBinder = input => {
   return {
     kind: 'bound',
     port: { argue },
+    network,
     spendUsd: () => metrics.costUsd,
     close: async () => {
       await sandbox.dispose()
@@ -635,6 +752,12 @@ export const bindLiveAttorney: Tier2AttorneyBinder = input => {
   }
 }
 
-/** The close step's entry point: the live binder over the operator's attorney config. */
-export const startLiveTier2JudgedPass = (session: Tier2JudgedSession): Promise<void> | null =>
-  startTier2JudgedPass(session, bindLiveAttorney)
+/**
+ * The close step's entry point: the live binder over the operator's attorney config and the scan's post-worker
+ * adjudicator (the caller, `closeRunSession`, disposes it once the returned pass settled).
+ */
+export const startLiveTier2JudgedPass = (
+  session: Tier2JudgedSession,
+  adjudicator: PostWorkerAdjudicator,
+): Promise<void> | null =>
+  startTier2JudgedPass(session, input => bindLiveAttorney(input, adjudicator))

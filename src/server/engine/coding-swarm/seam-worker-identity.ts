@@ -33,6 +33,8 @@ export function workerAssignmentIdOf(
       return sessionAssignmentId
     case 'swarm_worker':
       return `${sessionAssignmentId}::w:${caller.workerId}`
+    case 'post_worker_adjudicator':
+      return `${sessionAssignmentId}::adjudicator:${caller.leadId}`
     default:
       return assertNever(caller, 'RuntimeRoundCaller')
   }
@@ -49,6 +51,8 @@ export function callerWorkerIdOf(
       return sessionWorkerId
     case 'swarm_worker':
       return caller.workerId
+    case 'post_worker_adjudicator':
+      return `adjudicator:${caller.leadId}`
     default:
       return assertNever(caller, 'RuntimeRoundCaller')
   }
@@ -67,6 +71,7 @@ export function roundCancelOf(
     case 'run_session':
       return runSignal
     case 'swarm_worker':
+    case 'post_worker_adjudicator':
       return runSignal === null ? caller.signal : AbortSignal.any([runSignal, caller.signal])
     default:
       return assertNever(caller, 'RuntimeRoundCaller')

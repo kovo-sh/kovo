@@ -407,6 +407,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
   }
   const pending = startTier2JudgedPass(session, () => ({
     kind: 'bound',
+    network: { kind: 'offline' },
     port: attorney,
     close: async () => undefined,
     spendUsd: () => 0,
