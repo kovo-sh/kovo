@@ -48,7 +48,7 @@ export function pickerProviders(
 }
 
 /** Read-only endpoint, protocol and key health of the chosen provider. */
-export function ProviderSummary({ provider, note }: { provider: PublicModelProvider; note: string }) {
+function ProviderSummary({ provider, note }: { provider: PublicModelProvider; note: string }) {
   return (
     <div
       className="flex flex-col gap-1.5 rounded-lg border border-line bg-sunk px-[11px] py-[9px]"
