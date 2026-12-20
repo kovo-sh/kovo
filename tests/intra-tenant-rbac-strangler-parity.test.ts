@@ -17,7 +17,7 @@ import type {
   IntraTenantRbacExchange,
   IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { type IntraRbacInlinePin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
+import { resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import {
   inspectReexportShim,
   loadRepoMoveLedger,
@@ -71,7 +71,7 @@ const loadCase = (id: string): CorpusCase =>
 
 /** The corpus case as the kernel input (`kernel-parity-pin.test.ts` `intraRbacVerdict`), under the FP case's pin. */
 function rbacInput(c: CorpusCase, drop: ReadonlySet<string> = new Set()): IntraTenantRbacInput {
-  const pin = resolveIntraRbacPin<IntraRbacInlinePin>(loadCase(STAGE_ORDER_FP), {})
+  const pin = resolveIntraRbacPin(loadCase(STAGE_ORDER_FP))
   const exchanges: IntraTenantRbacExchange[] = c.exchanges
     .filter(ex => !drop.has(ex.id))
     .map((ex, idx) => {
