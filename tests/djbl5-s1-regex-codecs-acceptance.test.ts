@@ -30,13 +30,16 @@ const flight = (status: number, row: string, requestAction = true) =>
     body: `0:{"a":"$@1"}\n1:${row}\n`,
   })
 
-const rest200 = (json: unknown) =>
-  rest.decodeRestResponse({
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-    json,
-    bodyText: JSON.stringify(json),
-  })
+const rest200 = (json: unknown, isReadOperation = true) =>
+  rest.decodeRestResponse(
+    {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      json,
+      bodyText: JSON.stringify(json),
+    },
+    { isReadOperation },
+  )
 
 describe('M1 / M2: Flight HTTP 500 denial needs a structural digest', () => {
   test('M1: a 500 `E` row carrying only message text is rsc_error, never rsc_auth_denial', () => {
@@ -64,11 +67,16 @@ describe('M1 / M2: Flight HTTP 500 denial needs a structural digest', () => {
 })
 
 describe('M3 / M4: REST 2xx message prose mints no denial', () => {
-  test('M3: bare 200 `{ message: <prose> }` stays ok with no prose-derived denial reason', () => {
+  test('M3: bare 200 `{ message: <prose> }` mints no prose-derived denial; a read is never a clean ok', () => {
     for (const message of ['You must be logged in to continue', 'deleted']) {
-      const d = rest200({ message })
-      assert.equal(d.outcome, 'ok', message)
-      assert.equal(d.denialReason, undefined, message)
+      // R3-05 veto monotonicity: a prose-only read answer is an untyped `error`, never served data.
+      const read = rest200({ message })
+      assert.equal(read.outcome, 'error', message)
+      assert.equal(read.denialReason, undefined, message)
+      // A write's prose acknowledgement stays `ok` (its effect is proven by readback).
+      const write = rest200({ message }, false)
+      assert.equal(write.outcome, 'ok', message)
+      assert.equal(write.denialReason, undefined, message)
     }
     assert.equal(rest.classifyErrorText('You must be logged in to continue'), null)
   })

@@ -32,6 +32,7 @@ import type {
   ArgSlot,
   CodecRequestMatch,
   CodecResponseDecode,
+  DecodedRequest,
   ProtocolRequestView,
   ProtocolResponseView,
   SemanticOutcome,
@@ -626,8 +627,19 @@ function structuredDenialCode(json: unknown): string | null {
   return picked
 }
 
-/** REST response: status mapping, auth-redirect 3xx / 2xx denial envelopes / 400-422 {@link structuredDenialCode} -> `denied`. */
-export function decodeRestResponse(res: ProtocolResponseView): CodecResponseDecode {
+/** Request facts the REST response decode reads: a read's 2xx answer is the resource itself. */
+type RestRequestFacts = Pick<DecodedRequest, 'isReadOperation'>
+
+/**
+ * REST response: status mapping, auth-redirect 3xx / 2xx denial envelopes / 400-422 {@link structuredDenialCode} -> `denied`.
+ * R3-05 veto monotonicity: a 2xx read answered by a `prose_only` envelope (bare, payload-free, unclassified message
+ * prose) is an untyped `error`, never a clean `ok` (a prose refusal is never searched for denial words, so it must not
+ * read as served data); a write's prose acknowledgement stays `ok` (a write's effect is proven by its readback).
+ */
+export function decodeRestResponse(
+  res: ProtocolResponseView,
+  req: RestRequestFacts,
+): CodecResponseDecode {
   const status = res.status
   if (status >= 300 && status < 400) {
     const loc = headerCI(res.headers, 'location')
@@ -649,7 +661,10 @@ export function decodeRestResponse(res: ProtocolResponseView): CodecResponseDeco
   if (isFlightMediaType(res.headers) && json === undefined) return decodeFlightOverRest(res) // JSON keeps REST envelope rules
   if (json === undefined && isOversizedJsonText(res.bodyText))
     return { outcome: 'error', hasSubstantiveData: false }
-  const env = envelopeFailureOf(decodeErrorEnvelope(json, 'envelope'))
+  const envelope = decodeErrorEnvelope(json, 'envelope')
+  if (envelope.kind === 'prose_only' && req.isReadOperation)
+    return { outcome: 'error', hasSubstantiveData: false }
+  const env = envelopeFailureOf(envelope)
   if (env) return { ...env, hasSubstantiveData: false }
   const hasSubstantiveData =
     json !== undefined ? isSubstantive(json) : (res.bodyText ?? '').trim().length > 0

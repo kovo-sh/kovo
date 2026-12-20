@@ -24,11 +24,17 @@ export interface EnvelopeHit {
 /** Where the envelope was read: an HTTP response body (`envelope`) or a WebSocket frame member (`frame`). */
 export type EnvelopeOutcomeSource = 'envelope' | 'frame'
 
-/** Decoded error-envelope outcome; `opaque_error` is structurally hit-less (never a typed authorization code). */
+/**
+ * Decoded error-envelope outcome; `opaque_error` is structurally hit-less (never a typed authorization code). R3-05
+ * `prose_only`: a bare, payload-free envelope whose only content is message prose that no table code classifies
+ * (`{ message: "..." }`). Prose is never searched for denial words, so it is neither a hit nor a failure here: the
+ * transport that knows the operation decides (a read's answer is the resource, so a prose-only read is no clean `ok`).
+ */
 export type EnvelopeOutcome<S extends EnvelopeOutcomeSource = EnvelopeOutcomeSource> =
   | { readonly kind: 'none'; readonly source: S }
   | { readonly kind: 'classified'; readonly source: S; readonly hit: EnvelopeHit }
   | { readonly kind: 'opaque_error'; readonly source: S }
+  | { readonly kind: 'prose_only'; readonly source: S }
 
 /** Transport-owned classifiers the envelope grammar reads its members through. */
 export interface EnvelopeClassifiers {
@@ -100,7 +106,7 @@ const isHttpErrorFamilyCode = (code: unknown): boolean =>
   code >= 400 &&
   (String(code)[0] === '4' || String(code)[0] === '5')
 
-type ErrorEnvelopeKind = 'none' | 'classified' | 'opaque_error'
+type ErrorEnvelopeKind = EnvelopeOutcome['kind']
 
 /**
  * Kind of a JSON object as an error envelope (`success:false`, `ok:false`, truthy `error` other than `0`/`"0"`, non-empty
@@ -134,10 +140,8 @@ function errorEnvelopeKind(
     return 'classified'
   if (cls.substantive(json.data)) return 'none'
   if ((cls.code(json.code) ?? cls.text(json.message ?? json.msg)) !== null) return 'classified'
-  return isHttpErrorFamilyCode(json.code) &&
-    [json.message, json.msg].some(m => typeof m === 'string' && m.trim() !== '')
-    ? 'opaque_error'
-    : 'none'
+  if (![json.message, json.msg].some(m => typeof m === 'string' && m.trim() !== '')) return 'none'
+  return isHttpErrorFamilyCode(json.code) ? 'opaque_error' : 'prose_only'
 }
 
 /**
@@ -173,6 +177,7 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
   switch (kind) {
     case 'none':
     case 'opaque_error':
+    case 'prose_only':
       return { kind, source }
     case 'classified':
       return {
@@ -186,10 +191,11 @@ export function decodeEnvelopeOutcome<S extends EnvelopeOutcomeSource>(
 /** Unclassified envelope (`opaque_error`): `error` with no reason (the legacy `worstErrorHit([])` shape). */
 const OPAQUE_ERROR_HIT: EnvelopeHit = Object.freeze({ outcome: 'error', basis: 'text' })
 
-/** The envelope's outcome hit (`null` for `none`); `opaque_error` is `error` and never carries a reason. */
+/** The envelope's outcome hit (`null` for `none` / `prose_only`); `opaque_error` is `error` and never carries a reason. */
 export function envelopeHitOf(o: EnvelopeOutcome): EnvelopeHit | null {
   switch (o.kind) {
     case 'none':
+    case 'prose_only':
       return null
     case 'opaque_error':
       return OPAQUE_ERROR_HIT
@@ -205,14 +211,15 @@ const SOURCE_DENIAL_REASON: Readonly<Record<EnvelopeOutcomeSource, string>> = Ob
 })
 
 /**
- * Codec failure of a decoded envelope (`null` for `none`): `denialReason` is present only on a classified `denied` hit;
- * `opaque_error` is a plain `error` with no denial reason (never a standalone denial).
+ * Codec failure of a decoded envelope (`null` for `none` / `prose_only`): `denialReason` is present only on a classified
+ * `denied` hit; `opaque_error` is a plain `error` with no denial reason (never a standalone denial).
  */
 export function envelopeFailureOf(
   o: EnvelopeOutcome,
 ): { readonly outcome: SemanticOutcome; readonly denialReason?: string } | null {
   switch (o.kind) {
     case 'none':
+    case 'prose_only':
       return null
     case 'opaque_error':
       return { outcome: 'error' }

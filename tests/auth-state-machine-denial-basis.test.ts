@@ -25,6 +25,8 @@ const PINS = [
   'r305-asm-graphql-prose-baseline-554a9fe98d60-fp',
   // pmr-554a9fe98d60 review: a prose-only GraphQL `data: null` read never excuses the control / transition gap.
   'r305-asm-graphql-prose-control-gap-554a9fe98d60-fp',
+  // DJ-BL5-S1 fix-forward: a prose-only 2xx GET readback (REST and Engine.IO-query diversion) is no clean `ok`.
+  'r305-djbl5-prose-only-2xx-readback-not-clean-ok-fp',
 ] as const
 
 function factOf(status: number, res: unknown, extra: Partial<RawFactExchangeInput> = {}) {
@@ -60,9 +62,9 @@ test('REST envelope hits tag a structured code vs English message basis', () => 
 test('fact graph carries the 2xx refusal basis; wire-status outcomes stay code-based', () => {
   assert.deepEqual(factOf(200, { message: 'Access denied' }), { outcome: 'denied', basis: 'text' })
   assert.deepEqual(factOf(200, { message: 'Not found' }), { outcome: 'not_found', basis: 'text' })
-  // Prose never mints a 2xx outcome: it never credits a control (`ok` is no refusal).
+  // Prose never mints a 2xx denial (it never credits a control) and a prose-only read is never a clean `ok` (R3-05).
   assert.deepEqual(factOf(200, { message: 'Access denied for this invitation' }), {
-    outcome: 'ok',
+    outcome: 'error',
     basis: 'code',
   })
   assert.deepEqual(factOf(200, { error: 'forbidden' }), { outcome: 'denied', basis: 'code' })

@@ -419,6 +419,8 @@ function classifySocketPacket(p: SocketIoPacket): PacketOutcome {
 /** Request facts for ACK correlation: the request's ACK ids (`rpcIds`, `''` = no ACK requested; absent = uncorrelated poll). */
 interface SocketIoRequestFacts {
   readonly rpcIds?: readonly string[]
+  /** A JSON body that is no Engine.IO payload keeps REST semantics, read vs. write included. */
+  readonly isReadOperation: boolean
 }
 
 /**
@@ -429,7 +431,7 @@ interface SocketIoRequestFacts {
  */
 export function decodeSocketIoResponse(
   res: ProtocolResponseView,
-  req: SocketIoRequestFacts = {},
+  req: SocketIoRequestFacts,
 ): CodecResponseDecode {
   if (res.status >= 300 && res.status < 400 && isAuthRedirect(headerCI(res.headers, 'location'))) {
     return { outcome: 'denied', denialReason: 'auth_redirect', hasSubstantiveData: false }
@@ -446,14 +448,14 @@ export function decodeSocketIoResponse(
   if (frames === null) {
     // R3-05 review: a JSON body (or JSON-only record) that is no Engine.IO payload keeps REST semantics (envelope denials
     // survive an `EIO` query on any route), never an empty `ok` poll or a framing `error` read as partial data.
-    if (res.bodyText === undefined && res.json !== undefined) return decodeRestResponse(res)
+    if (res.bodyText === undefined && res.json !== undefined) return decodeRestResponse(res, req)
     if (text.trim().length === 0 || text === 'ok')
       return { outcome: 'ok', hasSubstantiveData: false }
   }
   const frame = decodeFrame(
     isUpgrade ? wsPayload(frames, text) : { transport: 'polling', text, version: undefined },
   )
-  if (!frame.ok && frames === null && res.json !== undefined) return decodeRestResponse(res)
+  if (!frame.ok && frames === null && res.json !== undefined) return decodeRestResponse(res, req)
   if (!frame.ok || frame.overflow) return { outcome: 'error', hasSubstantiveData: false }
   const askedAcks = req.rpcIds ? new Set(req.rpcIds.filter(id => id !== '')) : null
   const decoded: PacketOutcome[] = []

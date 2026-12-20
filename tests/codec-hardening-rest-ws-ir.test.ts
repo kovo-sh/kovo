@@ -243,7 +243,8 @@ describe('REST codec: JSON scalars, substantive data, oversized and nested envel
   test('message prose never mints an outcome; only a whole-message table code does (DJ-BL5-S1)', () => {
     assert.equal(classifyErrorText('You are not allowed to access this resource'), null)
     assert.equal(classifyErrorText('You are not permitted to delete this project'), null)
-    assert.equal(restOutcome({ message: 'You are not allowed to export this invoice' }), 'ok')
+    // R3-05 veto monotonicity: a prose-only GET answer is an untyped `error`, never `ok` and never a denial.
+    assert.equal(restOutcome({ message: 'You are not allowed to export this invoice' }), 'error')
     // Clean twin: a whole-message table code (any case / spacing / trailing period) still classifies.
     assert.equal(classifyErrorText('Forbidden.'), 'denied')
     assert.equal(classifyErrorText('permission denied'), 'denied')
