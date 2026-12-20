@@ -19,7 +19,13 @@ import {
   rejectTuplesFromSnapshots,
   type CounterfactualStats,
 } from '../verify/diagnostics/counterfactual-diff.ts'
-import { jsonlFrameCount, listScratchDir, readKisSnapshots, readSidecar, type SidecarRead } from './run-db.ts'
+import {
+  jsonlFrameCount,
+  listScratchDir,
+  readKisSnapshots,
+  readSidecar,
+  type SidecarRead,
+} from './run-db.ts'
 import type {
   ExchangeDiff,
   ExchangeRecord,
@@ -37,15 +43,36 @@ import type {
 
 const EXCHANGES_SUBDIR = 'exchanges'
 const BROWSER_SUBDIR = 'browser'
-/** Explore-round archive file names: `r<N>.js` (script), `r<N>.call.json` (call sidecar), `r<N>-e<M>.meta.json`. */
-const ROUND_FILE_RE = /^r(\d+)(?:\.js|\.call\.json|-e(\d+)\.meta\.json)$/
+const ROUND_FILE_SUFFIXES = ['.js', '.call.json'] as const
+const ARCHIVE_META_SUFFIX = '.meta.json'
+const ARCHIVE_INDEX_SEP = '-e'
 const VISIT_FILE_SUFFIX = '.jsonl'
 
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => v !== null && typeof v === 'object' && !Array.isArray(v)
-const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string')
+const isDecimal = (s: string): boolean => s !== '' && [...s].every(c => c >= '0' && c <= '9')
 
-function parseCallSidecar(read: Extract<SidecarRead, { kind: 'parsed' }>, round: number): RoundCallSidecar | string {
+/**
+ * Host-written explore archive file name (`run-artifacts.ts` layout) -> round + archive index: `r<N>.js` (script) and
+ * `r<N>.call.json` (call sidecar) carry `index: null`; `r<N>-e<M>.meta.json` carries `index: M`; anything else is `null`.
+ */
+function roundFileOf(name: string): { readonly round: number; readonly index: number | null } | null {
+  if (!name.startsWith('r')) return null
+  for (const suffix of ROUND_FILE_SUFFIXES) {
+    const n = name.endsWith(suffix) ? name.slice(1, -suffix.length) : ''
+    if (isDecimal(n)) return { round: Number(n), index: null }
+  }
+  if (!name.endsWith(ARCHIVE_META_SUFFIX)) return null
+  const [n = '', m = '', ...rest] = name.slice(1, -ARCHIVE_META_SUFFIX.length).split(ARCHIVE_INDEX_SEP)
+  return rest.length === 0 && isDecimal(n) && isDecimal(m) ? { round: Number(n), index: Number(m) } : null
+}
+const isStringArray = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every(x => typeof x === 'string')
+
+function parseCallSidecar(
+  read: Extract<SidecarRead, { kind: 'parsed' }>,
+  round: number,
+): RoundCallSidecar | string {
   const v = read.value
   if (!isRec(v)) return 'not a JSON object'
   if (typeof v.toolCallId !== 'string' || v.toolCallId === '') return 'missing toolCallId'
@@ -53,13 +80,21 @@ function parseCallSidecar(read: Extract<SidecarRead, { kind: 'parsed' }>, round:
   return { toolCallId: v.toolCallId, round }
 }
 
-function parseVisitMeta(read: Extract<SidecarRead, { kind: 'parsed' }>, visitId: string): VisitMetaSidecar | string {
+function parseVisitMeta(
+  read: Extract<SidecarRead, { kind: 'parsed' }>,
+  visitId: string,
+): VisitMetaSidecar | string {
   const v = read.value
   if (!isRec(v)) return 'not a JSON object'
   if (v.visitId !== visitId) return 'visitId does not match file name'
   if (!isStringArray(v.exchangeIds)) return 'exchangeIds is not a string array'
-  if (v.toolCallId !== undefined && v.toolCallId !== null && typeof v.toolCallId !== 'string') return 'toolCallId is not a string'
-  return { visitId, exchangeIds: v.exchangeIds, toolCallId: typeof v.toolCallId === 'string' ? v.toolCallId : null }
+  if (v.toolCallId !== undefined && v.toolCallId !== null && typeof v.toolCallId !== 'string')
+    return 'toolCallId is not a string'
+  return {
+    visitId,
+    exchangeIds: v.exchangeIds,
+    toolCallId: typeof v.toolCallId === 'string' ? v.toolCallId : null,
+  }
 }
 
 /** Every explore round of one worker scratch dir, in round order. */
@@ -68,44 +103,55 @@ function readRounds(scratchDir: string): { rounds: RoundLink[]; malformedArchive
   const archives = new Map<number, Array<{ index: number; exchangeId: string }>>()
   let malformedArchiveMetas = 0
   for (const name of listScratchDir(dir)) {
-    const m = ROUND_FILE_RE.exec(name)
-    if (m === null) continue
-    const round = Number(m[1])
-    const list = archives.get(round) ?? []
-    archives.set(round, list)
-    if (m[2] === undefined) continue
+    const file = roundFileOf(name)
+    if (file === null) continue
+    const list = archives.get(file.round) ?? []
+    archives.set(file.round, list)
+    if (file.index === null) continue
     const meta = readSidecar(join(dir, name))
     if (meta.kind === 'parsed' && isRec(meta.value) && typeof meta.value.exchangeId === 'string') {
-      list.push({ index: Number(m[2]), exchangeId: meta.value.exchangeId })
+      list.push({ index: file.index, exchangeId: meta.value.exchangeId })
     } else malformedArchiveMetas += 1
   }
-  const rounds = [...archives].sort(([a], [b]) => a - b).map(([round, list]): RoundLink => {
-    const exchangeIds = list.sort((a, b) => a.index - b.index).map(e => e.exchangeId)
-    const call = readSidecar(join(dir, `r${round}.call.json`))
-    if (call.kind === 'absent') return { kind: 'call_sidecar_absent', round, exchangeIds }
-    if (call.kind === 'malformed') return { kind: 'call_sidecar_invalid', round, exchangeIds, reason: 'malformed JSON' }
-    const parsed = parseCallSidecar(call, round)
-    return typeof parsed === 'string'
-      ? { kind: 'call_sidecar_invalid', round, exchangeIds, reason: parsed }
-      : { kind: 'linked', round, toolCallId: parsed.toolCallId, exchangeIds }
-  })
+  const rounds = [...archives]
+    .sort(([a], [b]) => a - b)
+    .map(([round, list]): RoundLink => {
+      const exchangeIds = list.sort((a, b) => a.index - b.index).map(e => e.exchangeId)
+      const call = readSidecar(join(dir, `r${round}.call.json`))
+      if (call.kind === 'absent') return { kind: 'call_sidecar_absent', round, exchangeIds }
+      if (call.kind === 'malformed')
+        return { kind: 'call_sidecar_invalid', round, exchangeIds, reason: 'malformed JSON' }
+      const parsed = parseCallSidecar(call, round)
+      return typeof parsed === 'string'
+        ? { kind: 'call_sidecar_invalid', round, exchangeIds, reason: parsed }
+        : { kind: 'linked', round, toolCallId: parsed.toolCallId, exchangeIds }
+    })
   return { rounds, malformedArchiveMetas }
 }
 
 /** Every browser visit of one worker scratch dir, in visit-id order. */
 function readVisits(scratchDir: string): VisitLink[] {
   const dir = join(scratchDir, BROWSER_SUBDIR)
-  return listScratchDir(dir).filter(name => name.endsWith(VISIT_FILE_SUFFIX)).map((name): VisitLink => {
-    const visitId = name.slice(0, -VISIT_FILE_SUFFIX.length)
-    const frames = jsonlFrameCount(join(dir, name))
-    const meta = readSidecar(join(dir, `${visitId}.meta.json`))
-    if (meta.kind === 'absent') return { kind: 'meta_sidecar_absent', visitId, frames }
-    if (meta.kind === 'malformed') return { kind: 'meta_sidecar_invalid', visitId, frames, reason: 'malformed JSON' }
-    const parsed = parseVisitMeta(meta, visitId)
-    return typeof parsed === 'string'
-      ? { kind: 'meta_sidecar_invalid', visitId, frames, reason: parsed }
-      : { kind: 'linked', visitId, frames, exchangeIds: parsed.exchangeIds, toolCallId: parsed.toolCallId }
-  })
+  return listScratchDir(dir)
+    .filter(name => name.endsWith(VISIT_FILE_SUFFIX))
+    .map((name): VisitLink => {
+      const visitId = name.slice(0, -VISIT_FILE_SUFFIX.length)
+      const frames = jsonlFrameCount(join(dir, name))
+      const meta = readSidecar(join(dir, `${visitId}.meta.json`))
+      if (meta.kind === 'absent') return { kind: 'meta_sidecar_absent', visitId, frames }
+      if (meta.kind === 'malformed')
+        return { kind: 'meta_sidecar_invalid', visitId, frames, reason: 'malformed JSON' }
+      const parsed = parseVisitMeta(meta, visitId)
+      return typeof parsed === 'string'
+        ? { kind: 'meta_sidecar_invalid', visitId, frames, reason: parsed }
+        : {
+            kind: 'linked',
+            visitId,
+            frames,
+            exchangeIds: parsed.exchangeIds,
+            toolCallId: parsed.toolCallId,
+          }
+    })
 }
 
 export function readScratchJoins(scope: ScratchScope): ScratchJoins {
@@ -119,12 +165,16 @@ export function readScratchJoins(scope: ScratchScope): ScratchJoins {
   }
 }
 
-const visitExchangeIds = (v: VisitLink): readonly string[] => (v.kind === 'linked' ? v.exchangeIds : [])
+const visitExchangeIds = (v: VisitLink): readonly string[] =>
+  v.kind === 'linked' ? v.exchangeIds : []
 const visitToolCallId = (v: VisitLink): string | null => (v.kind === 'linked' ? v.toolCallId : null)
 const roundToolCallId = (r: RoundLink): string | null => (r.kind === 'linked' ? r.toolCallId : null)
 
 /** Rounds / visits citing one exchange id. */
-export function joinsForExchange(joins: ScratchJoins, exchangeId: string): Pick<ScratchJoins, 'rounds' | 'visits'> {
+export function joinsForExchange(
+  joins: ScratchJoins,
+  exchangeId: string,
+): Pick<ScratchJoins, 'rounds' | 'visits'> {
   return {
     rounds: joins.rounds.filter(r => r.exchangeIds.includes(exchangeId)),
     visits: joins.visits.filter(v => visitExchangeIds(v).includes(exchangeId)),
@@ -132,11 +182,19 @@ export function joinsForExchange(joins: ScratchJoins, exchangeId: string): Pick<
 }
 
 /** One tool call resolved to its session turn and the rounds / visits its sidecars attribute to it. */
-export function joinToolCall(session: SessionRead, joins: ScratchJoins, toolCallId: string): ToolCallJoin {
-  const turn = session.kind === 'read' ? session.turns.find(t => t.toolCalls.some(c => c.id === toolCallId)) : undefined
+export function joinToolCall(
+  session: SessionRead,
+  joins: ScratchJoins,
+  toolCallId: string,
+): ToolCallJoin {
+  const turn =
+    session.kind === 'read'
+      ? session.turns.find(t => t.toolCalls.some(c => c.id === toolCallId))
+      : undefined
   return {
     toolCallId,
-    turn: turn === undefined ? { kind: 'not_found', id: toolCallId } : { kind: 'found', value: turn },
+    turn:
+      turn === undefined ? { kind: 'not_found', id: toolCallId } : { kind: 'found', value: turn },
     rounds: joins.rounds.filter(r => roundToolCallId(r) === toolCallId),
     visits: joins.visits.filter(v => visitToolCallId(v) === toolCallId),
   }
@@ -146,10 +204,16 @@ export function joinToolCall(session: SessionRead, joins: ScratchJoins, toolCall
 export function whyForRun(db: DatabaseSync, runId: string): WhyResult {
   const { snapshots, invalid } = readKisSnapshots(db, runId)
   let analysis: CounterfactualStats | undefined
-  const unlocks = analyzeCounterfactuals(snapshots, stats => { analysis = stats })
+  const unlocks = analyzeCounterfactuals(snapshots, stats => {
+    analysis = stats
+  })
   if (analysis === undefined) throw new Error('analyzeCounterfactuals reported no stats')
   return {
-    runId, snapshots: snapshots.length, invalidSnapshots: invalid, analysis, unlocks,
+    runId,
+    snapshots: snapshots.length,
+    invalidSnapshots: invalid,
+    analysis,
+    unlocks,
     rejectTuples: rejectTuplesFromSnapshots(snapshots),
   }
 }
@@ -158,7 +222,8 @@ export function whyForRun(db: DatabaseSync, runId: string): WhyResult {
 function headerMap(col: JsonColumn): Map<string, string> {
   const out = new Map<string, string>()
   if (col.kind !== 'json' || !isRec(col.value)) return out
-  for (const [k, v] of Object.entries(col.value)) out.set(k.toLowerCase(), typeof v === 'string' ? v : JSON.stringify(v))
+  for (const [k, v] of Object.entries(col.value))
+    out.set(k.toLowerCase(), typeof v === 'string' ? v : JSON.stringify(v))
   return out
 }
 
@@ -172,7 +237,9 @@ export function diffExchanges(a: ExchangeRecord, b: ExchangeRecord): ExchangeDif
     b: b.exchangeId,
     status: { a: a.status, b: b.status, same: a.status === b.status },
     persona: { a: a.persona, b: b.persona, same: a.persona === b.persona },
-    target: { same: a.method === b.method && a.origin === b.origin && a.pathAndQuery === b.pathAndQuery },
+    target: {
+      same: a.method === b.method && a.origin === b.origin && a.pathAndQuery === b.pathAndQuery,
+    },
     bodySame: a.bodySha256 === b.bodySha256,
     responseHeaders: {
       added: sorted([...hb.keys()].filter(k => !ha.has(k))),

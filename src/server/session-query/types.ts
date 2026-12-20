@@ -41,15 +41,15 @@ export interface SessionUsage {
 export type SessionToolResult =
   | { readonly kind: 'pending' }
   | {
-    readonly kind: 'returned'
-    /** Every text part of `content`, newline-joined (unclipped). */
-    readonly text: string
-    /** The verbatim persisted `content` value. */
-    readonly content: unknown
-    readonly isError: boolean
-    readonly durationMs: number | null
-    readonly timestamp: number | null
-  }
+      readonly kind: 'returned'
+      /** Every text part of `content`, newline-joined (unclipped). */
+      readonly text: string
+      /** The verbatim persisted `content` value. */
+      readonly content: unknown
+      readonly isError: boolean
+      readonly durationMs: number | null
+      readonly timestamp: number | null
+    }
 
 export interface SessionToolCall {
   /** Provider call id; `tc-<turn>-<index>` when the persisted block carries none. */
@@ -81,14 +81,14 @@ export interface SessionTurn {
 export type SessionRead =
   | { readonly kind: 'absent'; readonly path: string }
   | {
-    readonly kind: 'read'
-    readonly path: string
-    readonly turns: readonly SessionTurn[]
-    /** Entry rows whose record is not a JSON object with a `model[]` array. */
-    readonly unreadableRows: number
-    /** `toolResult` messages whose `toolCallId` matches no earlier tool call. */
-    readonly orphanToolResults: number
-  }
+      readonly kind: 'read'
+      readonly path: string
+      readonly turns: readonly SessionTurn[]
+      /** Entry rows whose record is not a JSON object with a `model[]` array. */
+      readonly unreadableRows: number
+      /** `toolResult` messages whose `toolCallId` matches no earlier tool call. */
+      readonly orphanToolResults: number
+    }
 
 // ------------------------------------------------------------------------------------------------
 // Run DB (`kovo.sqlite`)
@@ -175,7 +175,9 @@ export interface ExchangeDiff {
 // ------------------------------------------------------------------------------------------------
 
 /** Worker scratch directory a join reads sidecars from, or none (DB-only query). */
-export type ScratchScope = { readonly kind: 'scratch'; readonly dir: string } | { readonly kind: 'db_only' }
+export type ScratchScope =
+  | { readonly kind: 'scratch'; readonly dir: string }
+  | { readonly kind: 'db_only' }
 
 /** `exchanges/r<N>.call.json`: the tool call that ran explore round `N`. */
 export interface RoundCallSidecar {
@@ -192,26 +194,40 @@ export interface VisitMetaSidecar {
 
 /** Explore round `N` with its archived exchanges (`r<N>-e<M>.meta.json`), joined to its tool call when recorded. */
 export type RoundLink =
-  | { readonly kind: 'linked'; readonly round: number; readonly toolCallId: string; readonly exchangeIds: readonly string[] }
-  | { readonly kind: 'call_sidecar_absent'; readonly round: number; readonly exchangeIds: readonly string[] }
   | {
-    readonly kind: 'call_sidecar_invalid'
-    readonly round: number
-    readonly exchangeIds: readonly string[]
-    readonly reason: string
-  }
+      readonly kind: 'linked'
+      readonly round: number
+      readonly toolCallId: string
+      readonly exchangeIds: readonly string[]
+    }
+  | {
+      readonly kind: 'call_sidecar_absent'
+      readonly round: number
+      readonly exchangeIds: readonly string[]
+    }
+  | {
+      readonly kind: 'call_sidecar_invalid'
+      readonly round: number
+      readonly exchangeIds: readonly string[]
+      readonly reason: string
+    }
 
 /** One browser visit (`browser/<visitId>.jsonl`), joined to its exchanges when its meta sidecar is recorded. */
 export type VisitLink =
   | {
-    readonly kind: 'linked'
-    readonly visitId: string
-    readonly frames: number
-    readonly exchangeIds: readonly string[]
-    readonly toolCallId: string | null
-  }
+      readonly kind: 'linked'
+      readonly visitId: string
+      readonly frames: number
+      readonly exchangeIds: readonly string[]
+      readonly toolCallId: string | null
+    }
   | { readonly kind: 'meta_sidecar_absent'; readonly visitId: string; readonly frames: number }
-  | { readonly kind: 'meta_sidecar_invalid'; readonly visitId: string; readonly frames: number; readonly reason: string }
+  | {
+      readonly kind: 'meta_sidecar_invalid'
+      readonly visitId: string
+      readonly frames: number
+      readonly reason: string
+    }
 
 export interface ScratchJoins {
   readonly rounds: readonly RoundLink[]

@@ -9,10 +9,20 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
-import { readKernelInputSnapshot, type KernelInputSnapshotV1 } from '../verify/replay/kernel-input-snapshot.ts'
+import {
+  readKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+} from '../verify/replay/kernel-input-snapshot.ts'
 import { sqliteKisExchangeResolvers } from '../verify/replay/kis-v3-store-codec.ts'
 import { openReadOnlySqlite } from './session-db.ts'
-import type { ExchangeRecord, JsonColumn, Lookup, RunSummary, RunWorker, TimelineEvent } from './types.ts'
+import type {
+  ExchangeRecord,
+  JsonColumn,
+  Lookup,
+  RunSummary,
+  RunWorker,
+  TimelineEvent,
+} from './types.ts'
 
 /** Host path of a data dir's run DB. */
 export const runDbPath = (dataDir: string): string => join(dataDir, 'kovo.sqlite')
@@ -28,8 +38,10 @@ export function withRunDb<T>(dataDir: string, fn: (db: DatabaseSync) => T): T {
 }
 
 type Row = Record<string, unknown>
-const text = (v: unknown): string => (typeof v === 'string' ? v : v === null || v === undefined ? '' : String(v))
-const int = (v: unknown): number => (typeof v === 'number' ? v : typeof v === 'bigint' ? Number(v) : Number(v ?? 0))
+const text = (v: unknown): string =>
+  typeof v === 'string' ? v : v === null || v === undefined ? '' : String(v)
+const int = (v: unknown): number =>
+  typeof v === 'number' ? v : typeof v === 'bigint' ? Number(v) : Number(v ?? 0)
 const nullableText = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
 export function jsonColumn(raw: unknown): JsonColumn {
@@ -39,36 +51,63 @@ export function jsonColumn(raw: unknown): JsonColumn {
 }
 
 const hasTable = (db: DatabaseSync, name: string): boolean =>
-  db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined
+  db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+  undefined
 
 /** `{ <group>: count }` over one run-scoped table, `{}` when the table is absent. */
-function countBy(db: DatabaseSync, table: string, column: string, runId: string): Record<string, number> {
+function countBy(
+  db: DatabaseSync,
+  table: string,
+  column: string,
+  runId: string,
+): Record<string, number> {
   if (!hasTable(db, table)) return {}
-  const rows = db.prepare(`SELECT ${column} AS k, COUNT(*) AS n FROM ${table} WHERE run_id = ? GROUP BY ${column} ORDER BY ${column}`)
+  const rows = db
+    .prepare(
+      `SELECT ${column} AS k, COUNT(*) AS n FROM ${table} WHERE run_id = ? GROUP BY ${column} ORDER BY ${column}`,
+    )
     .all(runId) as Row[]
   return Object.fromEntries(rows.map(r => [text(r.k), int(r.n)]))
 }
 const countOf = (db: DatabaseSync, table: string, runId: string): number =>
-  hasTable(db, table) ? int((db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE run_id = ?`).get(runId) as Row).n) : 0
+  hasTable(db, table)
+    ? int((db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE run_id = ?`).get(runId) as Row).n)
+    : 0
 
 export function readRunWorkers(db: DatabaseSync, runId: string): RunWorker[] {
-  const rows = db.prepare(`SELECT id, session_id, title, phase, status, turns_used, requests_used, created_at
-    FROM assignments WHERE run_id = ? ORDER BY created_at, id`).all(runId) as Row[]
+  const rows = db
+    .prepare(`SELECT id, session_id, title, phase, status, turns_used, requests_used, created_at
+    FROM assignments WHERE run_id = ? ORDER BY created_at, id`)
+    .all(runId) as Row[]
   return rows.map(r => ({
-    workerId: text(r.id), sessionId: text(r.session_id), title: text(r.title), phase: text(r.phase), status: text(r.status),
-    turnsUsed: int(r.turns_used), requestsUsed: int(r.requests_used), createdAt: int(r.created_at),
+    workerId: text(r.id),
+    sessionId: text(r.session_id),
+    title: text(r.title),
+    phase: text(r.phase),
+    status: text(r.status),
+    turnsUsed: int(r.turns_used),
+    requestsUsed: int(r.requests_used),
+    createdAt: int(r.created_at),
   }))
 }
 
 export function readRunSummary(db: DatabaseSync, runId: string): Lookup<RunSummary> {
-  const run = db.prepare(`SELECT id, status, phase, goal, created_at, spent_usd, spent_tokens, spent_requests, turns_used
-    FROM runs WHERE id = ?`).get(runId) as Row | undefined
+  const run = db
+    .prepare(`SELECT id, status, phase, goal, created_at, spent_usd, spent_tokens, spent_requests, turns_used
+    FROM runs WHERE id = ?`)
+    .get(runId) as Row | undefined
   if (run === undefined) return { kind: 'not_found', id: runId }
   return {
     kind: 'found',
     value: {
-      runId, status: text(run.status), phase: text(run.phase), goal: text(run.goal), createdAt: int(run.created_at),
-      spentUsd: int(run.spent_usd), spentTokens: int(run.spent_tokens), spentRequests: int(run.spent_requests),
+      runId,
+      status: text(run.status),
+      phase: text(run.phase),
+      goal: text(run.goal),
+      createdAt: int(run.created_at),
+      spentUsd: int(run.spent_usd),
+      spentTokens: int(run.spent_tokens),
+      spentRequests: int(run.spent_requests),
       turnsUsed: int(run.turns_used),
       workers: readRunWorkers(db, runId),
       counts: {
@@ -83,24 +122,49 @@ export function readRunSummary(db: DatabaseSync, runId: string): Lookup<RunSumma
 
 /** Every event of the run in insertion order, detail verbatim. */
 export function readTimeline(db: DatabaseSync, runId: string): TimelineEvent[] {
-  const rows = db.prepare('SELECT id, kind, message, detail, created_at FROM events WHERE run_id = ? ORDER BY id').all(runId) as Row[]
+  const rows = db
+    .prepare(
+      'SELECT id, kind, message, detail, created_at FROM events WHERE run_id = ? ORDER BY id',
+    )
+    .all(runId) as Row[]
   return rows.map(r => ({
-    id: int(r.id), kind: text(r.kind), message: text(r.message), detail: jsonColumn(r.detail), createdAt: int(r.created_at),
+    id: int(r.id),
+    kind: text(r.kind),
+    message: text(r.message),
+    detail: jsonColumn(r.detail),
+    createdAt: int(r.created_at),
   }))
 }
 
-export function readExchange(db: DatabaseSync, runId: string, exchangeId: string): Lookup<ExchangeRecord> {
-  const r = db.prepare('SELECT * FROM broker_exchanges WHERE run_id = ? AND id = ?').get(runId, exchangeId) as Row | undefined
+export function readExchange(
+  db: DatabaseSync,
+  runId: string,
+  exchangeId: string,
+): Lookup<ExchangeRecord> {
+  const r = db
+    .prepare('SELECT * FROM broker_exchanges WHERE run_id = ? AND id = ?')
+    .get(runId, exchangeId) as Row | undefined
   if (r === undefined) return { kind: 'not_found', id: exchangeId }
   return {
     kind: 'found',
     value: {
-      exchangeId, runId, workerId: text(r.assignment_id), origin: text(r.origin), finalOrigin: text(r.final_origin),
-      method: text(r.method), pathAndQuery: text(r.path_and_query), persona: nullableText(r.persona_handle),
-      status: int(r.status), mediaType: text(r.media_type),
-      requestHeaders: jsonColumn(r.req_headers), responseHeaders: jsonColumn(r.resp_headers),
-      bodyPreview: text(r.body_preview), bodyArtifactId: nullableText(r.body_artifact_id), bodySha256: text(r.body_sha256),
-      durationMs: int(r.duration_ms), createdAt: int(r.created_at),
+      exchangeId,
+      runId,
+      workerId: text(r.assignment_id),
+      origin: text(r.origin),
+      finalOrigin: text(r.final_origin),
+      method: text(r.method),
+      pathAndQuery: text(r.path_and_query),
+      persona: nullableText(r.persona_handle),
+      status: int(r.status),
+      mediaType: text(r.media_type),
+      requestHeaders: jsonColumn(r.req_headers),
+      responseHeaders: jsonColumn(r.resp_headers),
+      bodyPreview: text(r.body_preview),
+      bodyArtifactId: nullableText(r.body_artifact_id),
+      bodySha256: text(r.body_sha256),
+      durationMs: int(r.duration_ms),
+      createdAt: int(r.created_at),
     },
   }
 }
@@ -109,9 +173,15 @@ export function readExchange(db: DatabaseSync, runId: string, exchangeId: string
  * The run's kernel-input snapshots in attempt order, decoded exactly as `scripts/kovo-why.ts` does
  * (`readKernelInputSnapshot` over the run's `kis_exchanges` resolver); rows it refuses are counted as `invalid`.
  */
-export function readKisSnapshots(db: DatabaseSync, runId: string): { snapshots: KernelInputSnapshotV1[]; invalid: number } {
+export function readKisSnapshots(
+  db: DatabaseSync,
+  runId: string,
+): { snapshots: KernelInputSnapshotV1[]; invalid: number } {
   if (!hasTable(db, 'kernel_input_snapshots')) return { snapshots: [], invalid: 0 }
-  const rows = db.prepare('SELECT snapshot_json AS j FROM kernel_input_snapshots WHERE run_id = ? ORDER BY attempt_index')
+  const rows = db
+    .prepare(
+      'SELECT snapshot_json AS j FROM kernel_input_snapshots WHERE run_id = ? ORDER BY attempt_index',
+    )
     .all(runId) as Row[]
   const exchanges = sqliteKisExchangeResolvers(db)(runId)
   const snapshots: KernelInputSnapshotV1[] = []
@@ -129,7 +199,10 @@ export function readKisSnapshots(db: DatabaseSync, runId: string): { snapshots: 
 // ------------------------------------------------------------------------------------------------
 
 /** A sidecar file: absent, unparseable JSON, or its parsed value. */
-export type SidecarRead = { readonly kind: 'absent' } | { readonly kind: 'malformed' } | { readonly kind: 'parsed'; readonly value: unknown }
+export type SidecarRead =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'malformed' }
+  | { readonly kind: 'parsed'; readonly value: unknown }
 
 export function readSidecar(path: string): SidecarRead {
   if (!existsSync(path)) return { kind: 'absent' }
@@ -144,5 +217,7 @@ export function listScratchDir(dir: string): string[] {
 
 /** Non-empty line count of a JSONL file (one browser-visit frame per line). */
 export function jsonlFrameCount(path: string): number {
-  return readFileSync(path, 'utf8').split('\n').filter(line => line.trim() !== '').length
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .filter(line => line.trim() !== '').length
 }

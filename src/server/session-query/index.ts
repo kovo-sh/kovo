@@ -6,7 +6,13 @@
  * before returning; nothing is cached between calls.
  */
 import type { SessionId } from '../../shared/brands.ts'
-import { diffExchanges, joinsForExchange, joinToolCall, readScratchJoins, whyForRun } from './joins.ts'
+import {
+  diffExchanges,
+  joinsForExchange,
+  joinToolCall,
+  readScratchJoins,
+  whyForRun,
+} from './joins.ts'
 import { readExchange, readRunSummary, readTimeline, withRunDb } from './run-db.ts'
 import { readSessionDb } from './session-db.ts'
 import type {
@@ -52,19 +58,25 @@ export function createSessionQuery(dataDir: string): SessionQuery {
       const read = session(sessionId)
       if (read.kind === 'absent') return { kind: 'session_absent', path: read.path }
       const found = read.turns.find(t => t.turn === turn)
-      return found === undefined ? { kind: 'not_found', id: String(turn) } : { kind: 'found', value: found }
+      return found === undefined
+        ? { kind: 'not_found', id: String(turn) }
+        : { kind: 'found', value: found }
     },
-    toolCall: (sessionId, scratch, toolCallId) => joinToolCall(session(sessionId), readScratchJoins(scratch), toolCallId),
+    toolCall: (sessionId, scratch, toolCallId) =>
+      joinToolCall(session(sessionId), readScratchJoins(scratch), toolCallId),
     exchange(runId, exchangeId, scratch) {
       const record = withRunDb(dataDir, db => readExchange(db, runId, exchangeId))
       return { record, ...joinsForExchange(readScratchJoins(scratch), exchangeId) }
     },
-    diff: (runId, a, b) => withRunDb(dataDir, db => {
-      const ra = readExchange(db, runId, a)
-      if (ra.kind === 'not_found') return ra
-      const rb = readExchange(db, runId, b)
-      return rb.kind === 'not_found' ? rb : { kind: 'found', value: diffExchanges(ra.value, rb.value) }
-    }),
+    diff: (runId, a, b) =>
+      withRunDb(dataDir, db => {
+        const ra = readExchange(db, runId, a)
+        if (ra.kind === 'not_found') return ra
+        const rb = readExchange(db, runId, b)
+        return rb.kind === 'not_found'
+          ? rb
+          : { kind: 'found', value: diffExchanges(ra.value, rb.value) }
+      }),
     why: runId => withRunDb(dataDir, db => whyForRun(db, runId)),
   }
 }

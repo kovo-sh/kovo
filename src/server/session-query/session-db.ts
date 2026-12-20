@@ -11,7 +11,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import type { SessionId } from '../../shared/brands.ts'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
-import type { SessionRead, SessionToolCall, SessionToolResult, SessionTurn, SessionUsage } from './types.ts'
+import type {
+  SessionRead,
+  SessionToolCall,
+  SessionToolResult,
+  SessionTurn,
+  SessionUsage,
+} from './types.ts'
 
 /**
  * Open a SQLite file strictly read-only, without creating `-wal` / `-shm` sidecars or touching its mtime.
@@ -21,7 +27,8 @@ import type { SessionRead, SessionToolCall, SessionToolResult, SessionTurn, Sess
  * sidecar exists a writer may be live: it opens a normal read-only connection over the existing WAL.
  */
 export function openReadOnlySqlite(path: string): DatabaseSync {
-  if (existsSync(`${path}-wal`) || existsSync(`${path}-shm`)) return new DatabaseSync(path, { readOnly: true })
+  if (existsSync(`${path}-wal`) || existsSync(`${path}-shm`))
+    return new DatabaseSync(path, { readOnly: true })
   const url = pathToFileURL(path)
   url.searchParams.set('mode', 'ro')
   url.searchParams.set('immutable', '1')
@@ -52,7 +59,13 @@ export function joinResultContent(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
   return content
-    .map(part => (typeof part === 'string' ? part : isRec(part) && typeof part.text === 'string' ? part.text : ''))
+    .map(part =>
+      typeof part === 'string'
+        ? part
+        : isRec(part) && typeof part.text === 'string'
+          ? part.text
+          : '',
+    )
     .filter(Boolean)
     .join('\n')
 }
@@ -72,15 +85,27 @@ function usageOf(v: unknown): SessionUsage | null {
 }
 
 /** Mutable build state of one tool call: its result arrives in a later `toolResult` message. */
-interface CallSlot { readonly id: string; readonly name: string; readonly arguments: unknown; result: SessionToolResult }
+interface CallSlot {
+  readonly id: string
+  readonly name: string
+  readonly arguments: unknown
+  result: SessionToolResult
+}
 
-function assistantTurn(msg: Rec, turn: number, entryId: string, commitSeq: number, calls: Map<string, CallSlot>) {
+function assistantTurn(
+  msg: Rec,
+  turn: number,
+  entryId: string,
+  commitSeq: number,
+  calls: Map<string, CallSlot>,
+) {
   const thinking: string[] = []
   const text: string[] = []
   const slots: CallSlot[] = []
   for (const block of Array.isArray(msg.content) ? msg.content : []) {
     if (!isRec(block)) continue
-    if (block.type === 'thinking' && typeof block.thinking === 'string') thinking.push(block.thinking)
+    if (block.type === 'thinking' && typeof block.thinking === 'string')
+      thinking.push(block.thinking)
     else if (block.type === 'text' && typeof block.text === 'string') text.push(block.text)
     else if (block.type === 'toolCall' && typeof block.name === 'string') {
       const slot: CallSlot = {
@@ -94,14 +119,18 @@ function assistantTurn(msg: Rec, turn: number, entryId: string, commitSeq: numbe
     }
   }
   return {
-    turn, entryId, commitSeq,
+    turn,
+    entryId,
+    commitSeq,
     timestamp: num(msg.timestamp),
     durationMs: num(msg.durationMs),
     model: str(msg.model),
     provider: str(msg.provider),
     stopReason: str(msg.stopReason),
     usage: usageOf(msg.usage),
-    thinking, text, slots,
+    thinking,
+    text,
+    slots,
   }
 }
 
@@ -119,8 +148,11 @@ export function readSessionDb(dataDir: string, sessionId: SessionId): SessionRea
   let db: DatabaseSync | undefined
   try {
     db = openReadOnlySqlite(path)
-    for (const row of db.prepare('SELECT id, commit_seq, record FROM entries ORDER BY commit_seq ASC').iterate()) {
-      const record = typeof row.record === 'string' ? safeJsonParse<unknown>(row.record, null) : null
+    for (const row of db
+      .prepare('SELECT id, commit_seq, record FROM entries ORDER BY commit_seq ASC')
+      .iterate()) {
+      const record =
+        typeof row.record === 'string' ? safeJsonParse<unknown>(row.record, null) : null
       if (!isRec(record) || ('model' in record && !Array.isArray(record.model))) {
         unreadableRows += 1
         continue
@@ -155,7 +187,12 @@ export function readSessionDb(dataDir: string, sessionId: SessionId): SessionRea
   }
   const turns = built.map(({ slots, ...t }): SessionTurn => ({
     ...t,
-    toolCalls: slots.map((s): SessionToolCall => ({ id: s.id, name: s.name, arguments: s.arguments, result: s.result })),
+    toolCalls: slots.map((s): SessionToolCall => ({
+      id: s.id,
+      name: s.name,
+      arguments: s.arguments,
+      result: s.result,
+    })),
   }))
   return { kind: 'read', path, turns, unreadableRows, orphanToolResults }
 }
