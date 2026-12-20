@@ -138,7 +138,9 @@ describe('multi-column-key row adoption', () => {
     assert.deepEqual(outcome.unreachable, [])
     const custody = outcome.adoptedRowsByPersona.get('alice') ?? []
     assert.deepEqual(
-      custody.map(r => ('pkCol' in r ? [r.table, r.pkCol, r.pk, r.fkParents.map(e => e.fkCol)] : r)),
+      custody.map(r =>
+        'pkCol' in r ? [r.table, r.pkCol, r.pk, r.fkParents.map(e => e.fkCol)] : r,
+      ),
       [
         ['doc_notes', 'handle', 'note-a1', ['user_id']],
         ['drafts', 'uid', 'draft-7', ['user_id']],
@@ -167,7 +169,7 @@ describe('multi-column-key row adoption', () => {
     assert.equal(outcome.adoptedRowsByPersona.size, 0)
   })
 
-  test("Trap-3: a multi-column-key row referencing another persona refuses owner_fk_foreign", async () => {
+  test('Trap-3: a multi-column-key row referencing another persona refuses owner_fk_foreign', async () => {
     const outcome = await adopt(['foreignJoin', 'sharedJoin'])
     assert.deepEqual(outcome.rows.map(brief), [
       'refused:owner_fk_foreign:doc_notes',

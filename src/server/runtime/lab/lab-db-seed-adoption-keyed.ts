@@ -67,7 +67,13 @@ export async function lookupMultiColumnKeyRows(
       })
     }),
   )
-  const found = specs.length === 0 ? [] : await plant.selectRows(specs.map(s => s.req), signal)
+  const found =
+    specs.length === 0
+      ? []
+      : await plant.selectRows(
+          specs.map(s => s.req),
+          signal,
+        )
   const hits = values.map(() => new Map<string, MultiColumnKeyHit>())
   for (const [at, { i, keyCol, req }] of specs.entries()) {
     const out = found[at]
