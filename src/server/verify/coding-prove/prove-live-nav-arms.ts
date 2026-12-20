@@ -82,6 +82,13 @@ export function roundLiveEntry(
   }
 }
 
+/**
+ * How many root script pages started a `goto` this round (`0` when none did). The kernel's round transcript never holds
+ * script-page traffic, so a round judged on its `kovo.http` arms fails closed when this is non-zero.
+ */
+export const roundScriptPagesNavigated = (state: RoundState): number =>
+  PAGES_OF_ROUND.get(state)?.navigated ?? 0
+
 export type ScriptArmGap =
   | 'redirect_live_script_control_page_missing'
   | 'redirect_live_script_entry_unsealed'

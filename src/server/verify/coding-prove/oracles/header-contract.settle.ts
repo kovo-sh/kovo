@@ -25,6 +25,7 @@ import {
 } from '../prove-header-contract-settlement.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from '../prove-host-mints.ts'
+import { roundScriptPagesNavigated } from '../prove-live-nav-arms.ts'
 import { armPlannedNegControls } from '../prove-neg-control-planner.ts'
 import { firstRoleArm, oracleModeContractsOf } from '../prove-oracle-routing.ts'
 import { withRejectFacts } from '../prove-reject-facts-types.ts'
@@ -121,6 +122,17 @@ export async function settleHeaderContract(
         roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', slots),
       )
     }
+    // The kernel's round transcript holds only the round's `kovo.http` exchanges, never a script page's traffic: a page
+    // that rewrote the state the arms read (e.g. a stored landing preference) between them would go unseen.
+    const sidePages = roundScriptPagesNavigated(state)
+    if (sidePages > 0)
+      return rejectedSettlement(
+        normalizePathTemplate(redirectVariant.path),
+        'redirect_http_arms_side_page',
+        `${sidePages} root script page(s) navigated in this open_redirect round besides its kovo.http arms; resend the ` +
+          'arms in a fresh round without script pages.',
+        'header_contract',
+      )
     // A 2xx HTML variant with no proven carrier is re-judged with the live two-lease browser navigation witness.
     const arms = {
       mode: 'open_redirect' as const,
