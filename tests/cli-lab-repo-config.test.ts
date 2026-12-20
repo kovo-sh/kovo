@@ -416,6 +416,11 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
     '`data.externalServices`',
     'Kovo does not yet limit lab traffic to the listed hosts',
     'Ask, and never commit for them',
+    'Point the build at the fakes too',
+    'never encode a real Clerk host',
+    'mark the accounts verified',
+    '`kovo persona add --kind cookie`',
+    'also pass `--repo <path>` to `kovo lab boot`',
   ])
     assert.ok(guide.includes(pin), `guide pins: ${pin}`)
 })
