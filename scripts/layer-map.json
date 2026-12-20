@@ -430,6 +430,8 @@
     "src/server/verify-claims.ts": "kernel",
     "src/server/worker-session-reader.ts": "runtime",
     "src/step-status.ts": "shared",
+    "src/vuln-taxonomy-table.ts": "shared",
+    "src/vuln-taxonomy-types.ts": "shared",
     "src/vuln-taxonomy.ts": "shared"
   },
   "entrypoints": [
