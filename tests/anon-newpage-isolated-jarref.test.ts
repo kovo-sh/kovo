@@ -13,7 +13,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { livePageJarOf, liveJarScopeOf } from '../src/server/boundary/browser/scoped-browser-live-page-jar.ts'
+import {
+  livePageJarOf,
+  liveJarScopeOf,
+} from '../src/server/boundary/browser/scoped-browser-live-page-jar.ts'
 import { openIsolatedLivePage } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
 import { openLiveEntryCustody } from '../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
@@ -25,7 +28,11 @@ import type {
 import { HOP_LEASE_ONLY, type WireTapBrokerScope } from '../src/server/boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { BrokerHttpRequest, Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
+import type {
+  BrokerHttpRequest,
+  Grant,
+  PublicAddress,
+} from '../src/server/boundary/transport/broker.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/index.ts'
 import { liveArmBindingError } from '../src/server/kernel/support/redirect-live-nav.ts'
 import type { WitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
@@ -64,7 +71,10 @@ function harness() {
     isStateChangeApproved: () => true,
     audit: () => {},
   }
-  const broker = new RequestBroker({ resolve: async () => [PUBLIC_ADDR], transport: transport as never })
+  const broker = new RequestBroker({
+    resolve: async () => [PUBLIC_ADDR],
+    transport: transport as never,
+  })
   /** One anonymous hop on a page's broker scope, returning the `Cookie` header it presented. */
   const send = async (path: string, scope: WireTapBrokerScope): Promise<string> => {
     const { runId, assignmentId, session, sessionGroupRole, forkFromRound } = scope
@@ -96,13 +106,22 @@ function roundTap(): LiveRoundTap {
 
 /** The lease custody `openIsolatedLivePage` stamps over the page jar's session handle. */
 const custodyOf = (jarRef: string): LiveNavCustody =>
-  openLiveEntryCustody(jarRef, { kind: 'navigate' }, () => undefined, () => []).custody
+  openLiveEntryCustody(
+    jarRef,
+    { kind: 'navigate' },
+    () => undefined,
+    () => [],
+  ).custody
 
 /** The kernel's arm binding over two lease custodies (bound to their own sealed variant / control entries). */
 function armBinding(variant: LiveNavCustody, control: LiveNavCustody) {
   const exchange = (id: string) =>
     ({ hostWitness: createHostVerifiedExchangeWitness(id) }) as unknown as WitnessedWireExchange
-  const arm = (c: LiveNavCustody, ref: string) => ({ exchangeRef: ref, jarRef: c.jarRef, actions: [] })
+  const arm = (c: LiveNavCustody, ref: string) => ({
+    exchangeRef: ref,
+    jarRef: c.jarRef,
+    actions: [],
+  })
   return liveArmBindingError(
     {
       hostWitness: createHostVerifiedExchangeWitness('live-submit-nav-w1', 'proof_receipt'),
@@ -131,7 +150,11 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
       assert.equal(p1.owner, 'lease')
       assert.equal(p1.scope.forkFromRound, tap.scopeRef, 'the page jar forks the round jar')
       // Page 1 (the variant) earns a session cookie; page 2 (the control) never presents it.
-      assert.match(await h.send('/set/sid/variant1', p1.scope), /seed=r0/, 'a fork starts from the round jar')
+      assert.match(
+        await h.send('/set/sid/variant1', p1.scope),
+        /seed=r0/,
+        'a fork starts from the round jar',
+      )
       assert.match(await h.send('/echo', p1.scope), /sid=variant1/)
       const p2Cookie = await h.send('/echo', p2.scope)
       assert.match(p2Cookie, /seed=r0/)
@@ -156,7 +179,7 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
     )
   })
 
-  test('a credentialed page keeps riding the round jar itself (its logins are the round\'s)', () => {
+  test("a credentialed page keeps riding the round jar itself (its logins are the round's)", () => {
     const tap = roundTap()
     const owner = livePageJarOf(RUN, { jar: 'round', tap }, 'owner')
     assert.deepEqual(owner, {
@@ -210,7 +233,10 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
         scopePolicy: { mode: 'staging_isolated', targetOrigins: [ORIGIN], runId: RUN },
         secrets: [],
       } as unknown as Grant
-      await assert.rejects(openIsolatedLivePage(host, req, grant, controller.signal), /lease aborted/)
+      await assert.rejects(
+        openIsolatedLivePage(host, req, grant, controller.signal),
+        /lease aborted/,
+      )
       assert.equal(released.length, expected, `persona ${persona}`)
       for (const s of released) assert.match(s, /^lp_[0-9a-f]{24}$/)
     }

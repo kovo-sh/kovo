@@ -48,7 +48,11 @@ export function livePageJarOf(
     case 'round': {
       const tap = binding.tap
       if (persona !== null)
-        return { session: tap.scopeRef, scope: liveJarScopeOf(runId, tap, tap.scopeRef), owner: 'round' }
+        return {
+          session: tap.scopeRef,
+          scope: liveJarScopeOf(runId, tap, tap.scopeRef),
+          owner: 'round',
+        }
       const session = leaseSessionHandle()
       // A `kovo.diff` phase fork already names the round as its parent; a page outside one forks it under `default`.
       const scope = { forkFromRound: tap.scopeRef, ...liveJarScopeOf(runId, tap, session) }
