@@ -6,11 +6,12 @@
  * `key` fields), and exactly one is an unambiguous probe segment directly after the created collection segment.
  *   - C54 M3: an empty / non-JSON body falls back to the single fresh, non-reflected `Location`-named child id.
  *   - C-ANCHOR-TAG: a generic root id key (`{resourceId: 42}`) binds only via the owner's JSON readback ({@link ownerReadbackBinding}).
- *   - PRG ({@link prgCreatedObject}): a `302` / `303` id (or, 1a, a collection plus one fresh show page) binds via the owner's
- *     later HTML / text lineage readback; probes address it by path, query id (1c) or tenant selector (1b); J-N1b `write`.
+ *   - PRG ({@link prgBinding}): a `302` / `303` id (or, 1a, a collection plus one fresh show page, a chained fill, a wizard
+ *     commit) binds ONLY through the k2 PRG leg (`prgNodeBinding`): the owner's later HTML / text lineage readback, a
+ *     read / write / delete arm; a refused PRG binds nothing.
  *   - J-N2: an HTML / text victim-seed before-read binds its one shared templated id segment ({@link htmlSeedPathBinding}).
- *   - C10V4: disagreeing generic ids keep the one the create never sent; a canary fill chains onto the same principal's
- *     canary-free PRG create (`filledPrgObject`); a short id is foreign-sighted only on URL / id-key planes (`namesId`).
+ *   - C10V4: disagreeing generic ids keep the one the create never sent; a short id is foreign-sighted only on URL / id-key
+ *     planes (`namesId`).
  * Every later `tenancy_canary` gate still runs on the bound id.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -38,27 +39,20 @@ import {
 } from '../support/tenancy-response-leaf-primitives.ts'
 import { ID_KEY_RE } from '../support/tenancy-record-id-keys.ts'
 import {
-  collectionLocationObject,
   collectionPageBinding,
-  filledPrgObject,
   foreignSighting,
   hostOrder,
   htmlAnchorReadId,
   htmlSeedPathBinding,
   htmlSeedReadBinding,
-  idAddressedPage,
   isIdSegment,
   isNonJsonCreate,
   isStaticTail,
   lineageAfter,
-  ownerReads,
-  prgHtmlDeleteBinding,
   responseMayCarry,
   sealedRef,
   type CreatedObjectBinding,
   type PrgBindingInput,
-  type PrgObject,
-  wizardCommitPrgObject,
 } from './tenancy-created-id-html-read.ts'
 import { PUBLIC_TENANTS, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import {
@@ -76,7 +70,6 @@ import {
   serverMintedOnFirstSight,
   timelineSightedValue,
 } from './tenancy-context-swap.ts'
-import { bindOwnIdAlias } from '../support/object-binding-graph.ts'
 import type { TenancyCanaryInput } from '../support/tenancy-types.ts'
 import {
   canaryMayBeListed,
@@ -86,13 +79,11 @@ import {
 } from '../support/tenancy-context-helpers.ts'
 import {
   exchangeMentions,
-  extractPrgRedirectId,
   extractServerMintedLocationId,
   factPrincipalKey,
   sealFactTranscript,
   sealedAddressRequest,
   sealedRequestBody,
-  sightingExchange,
 } from './tenancy-location-id.ts'
 import {
   pathSegments,
@@ -422,10 +413,9 @@ function nonEchoingCreatedBinding(
   if (prgWrite?.kind === 'bound') return prgWrite.binding
   if (prgWrite?.kind === 'refused') return null
   const prgDelete =
-    !peer && w.mode === 'delete' && viaLocation
-      ? prgHtmlDeleteBinding(graph, mf, pf, w, prgCreatedObject(graph, mf, w))
-      : null
-  if (prgDelete) return prgDelete
+    !peer && w.mode === 'delete' && viaLocation ? prgBinding(graph, mintKey, w, true) : null
+  if (prgDelete?.kind === 'bound') return prgDelete.binding
+  if (prgDelete?.kind === 'refused') return null
   const bf = b && graph.exchangesById.get(oracleFactId(b))
   if (
     (w.mode !== 'write' && w.mode !== 'delete') ||
@@ -552,63 +542,6 @@ function ownerReadbackBinding(
     : null
 }
 
-/**
- * Server-rendered PRG created object, else null. The mint carries the canary in its request, with no JSON body and no canary in
- * its response, and either its `302` / `303` names a fresh server-minted id ({@link extractPrgRedirectId}) whose exact `Location`
- * path the owner reads back, or (1a) its `Location` names a digit-free collection ({@link collectionLocationObject}) and the owner
- * reads back one fresh id-addressed show path below it, or (C10V4) it fills a canary-free PRG create ({@link filledPrgObject}).
- * The readback is a later owner lineage exchange ({@link ownerReads}): a substantive 2xx `ok` read on the create's origin whose
- * non-JSON body echoes the canary and whose request never carries it; no other principal sent it before.
- */
-function prgCreatedObject(
-  graph: EvidenceFactGraph,
-  mf: FactExchange,
-  w: PrgBindingInput,
-): PrgObject | null {
-  const c = w.victimCanary,
-    opt = [w.victimSetupExchange, w.beforeReadExchange, w.afterReadExchange]
-  if (!isNonJsonCreate(mf) || responseMayCarry(mf, c) || !requestContainsLiteral(mf, c)) return null
-  const raw = [...opt.filter(x => x !== undefined), ...(w.transcript ?? [])]
-  const lineage = lineageAfter(graph, mf, raw),
-    reads = ownerReads(mf, lineage, c)
-  const prg = extractPrgRedirectId(mf, graph.exchanges),
-    at =
-      prg &&
-      (reads.find(r => idAddressedPage(r.segs, prg)) ?? // never a flash slot (`ownerReads`)
-        reads.find(r => queryPkPair(prg, r.f) !== null)),
-    coll = prg ? null : collectionLocationObject(graph, mf, reads)
-  const obj = prg
-    ? at && { ...prg, at: at.f, lineage }
-    : coll
-      ? { ...coll, lineage }
-      : (filledPrgObject(graph, mf, raw, c) ?? wizardCommitPrgObject(graph, mf, raw, c))
-  const before = hostOrder(graph) // veto: every exchange not provably after the readback
-  if (
-    !obj ||
-    PUBLIC_TENANTS.has(obj.id.toLowerCase()) ||
-    graph.exchanges.some(
-      e => !before(obj.at, e) && !sameOwner(e, mf) && requestContainsLiteral(e, c),
-    )
-  )
-    return null
-  return obj
-}
-/**
- * B3 query PK: the ONE decoded query pair of `f` when `f` reads the PRG object's collection route (its `Location` path minus
- * the terminal id) and that pair's value is exactly the id (`POST /items -> 303 /items/7`, show page `/items?id=7`), else null.
- */
-function queryPkPair(
-  o: { readonly id: string; readonly segments: readonly string[]; readonly index: number },
-  f: FactExchange,
-): readonly [string, string] | null {
-  const q = sealedQueryPairs(f)
-  return o.index === o.segments.length - 1 &&
-    q?.length === 1 &&
-    q[0]![1] === o.id &&
-    sameSegments(pathSegments(f.pathAndQuery), o.segments.slice(0, o.index))
-    ? q[0]!
-    : null
-}
 /** `f`'s lossless decoded query pairs through its sealed evidence view, or null (unsealed / undecodable / contradicted). */
 function sealedQueryPairs(f: FactExchange): readonly (readonly [string, string])[] | null {
   const s = sealedRef(f),
@@ -680,63 +613,31 @@ export interface AnchorBinding {
   readonly extraIds: readonly string[]
   /**
    * FIX-C10V17-P0-4B: `b10a_listing` = a listing probe bound a path-addressed FK. GEN10-W2: `own_id_alias` = a read
-   * probe addressing an own-ID alias of `id` ({@link withOwnIdAlias}). Both need the B10a audience witness.
+   * probe addressing an own-ID alias of `id` (`victimNodeBinding`'s `bindOwnIdAlias` edge). Both need the B10a audience
+   * witness.
    */
   readonly audience: 'exact' | 'b10a_listing' | 'own_id_alias'
 }
 
 /**
- * GEN10-W2: `bound` widened by the read probe's own-ID alias of its id (a URL slug or second own id), when the probe
- * does not address the id itself and its data never lists the canary: the alias joins `vetoIds` and `ownIds` (the
- * victim-issued handle exemptions) and the audience becomes `own_id_alias`. The alias binds only through the k2
- * {@link bindOwnIdAlias} over ONE sealed view of the fact pool (`anchor` = the owner's co-observing exchange; an
- * unsealable fact fails closed) and never when a prior-run exchange sighted it (`timelineSightedValue`, veto polarity).
- * `closed` (baseline / unauth / peer rounds) and any doubt keep `bound` unchanged.
+ * GEN10-W2: the canary's own-ID alias reads `victimNodeBinding` injects (the k2 `bindOwnIdAlias` edge itself runs on the
+ * selector's sealed view). `probe`: a read probe that neither addresses `id` itself nor lists the canary in its data; P0
+ * fix-forward: the B10a post-probe denial scopes the alias audience only if the probe could not itself have changed the
+ * object (e.g. a one-time-code redemption consuming the alias), so state-changing or overridden verbs never bind.
+ * `priorRunSighted` (veto polarity): a prior-run exchange sighted the alias ({@link timelineSightedValue}).
  */
-export function withOwnIdAlias(
-  graph: EvidenceFactGraph,
-  input: TenancyCanaryInput,
-  anchor: OracleExchangeLike,
-  closed: boolean,
-  bound: AnchorBinding,
-): AnchorBinding & { readonly ownIds: readonly string[] } {
-  const alias = closed ? null : ownIdAliasOf(graph, input, anchor, bound)
-  const ownIds = bound.id === null ? [] : [bound.id]
-  return alias === null
-    ? { ...bound, ownIds }
-    : {
-        ...bound,
-        vetoIds: [...bound.vetoIds, alias],
-        audience: 'own_id_alias',
-        ownIds: [...ownIds, alias],
-      }
-}
-
-function ownIdAliasOf(
-  graph: EvidenceFactGraph,
-  input: TenancyCanaryInput,
-  anchor: OracleExchangeLike,
-  bound: AnchorBinding,
-): string | null {
-  const { probeExchange: probe, victimCanary: canary } = input
-  const pf = graph.exchangesById.get(oracleFactId(probe)),
-    af = graph.exchangesById.get(oracleFactId(anchor)),
-    id = bound.id
-  if (input.mode !== 'read' || bound.audience !== 'exact' || id === null || !pf || !af) return null
-  // P0 fix-forward: the B10a post-probe denial scopes the alias audience only if the probe could not itself have
-  // changed the object (e.g. a one-time-code redemption consuming the alias); state-changing or overridden verbs never bind.
-  if (!isReplaySafeReadMethod(pf.method) || isMethodOverridden(pf)) return null
-  if (targetsExactObject(probe, id, pf, true) || canaryMayBeListed(responseLeaf(pf), canary))
-    return null
-  const view = sealFactTranscript(graph.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
-  const ledger = view ? graph.exchanges.map(f => sightingExchange(view, f)) : []
-  const owner = view && sightingExchange(view, af),
-    prober = view && sightingExchange(view, pf)
-  if (!view || !owner || !prober || ledger.some(r => r === null)) return null
-  const rows = ledger.filter((r): r is NonNullable<typeof r> => r !== null)
-  const edge = bindOwnIdAlias({ view, ledger: rows, owner, probe: prober, canonical: id, canary })
-  if (edge.kind !== 'alias_bound') return null
-  return timelineSightedValue(input.priorRunGrants ?? [], edge.alias, () => true)
-    ? null
-    : edge.alias
+export const OWN_ID_ALIAS_PORT = {
+  probe: (graph: EvidenceFactGraph, input: TenancyCanaryInput, id: string): boolean => {
+    const probe = input.probeExchange
+    const pf = graph.exchangesById.get(oracleFactId(probe))
+    return (
+      !!pf &&
+      isReplaySafeReadMethod(pf.method) &&
+      !isMethodOverridden(pf) &&
+      !targetsExactObject(probe, id, pf, true) &&
+      !canaryMayBeListed(responseLeaf(pf), input.victimCanary)
+    )
+  },
+  priorRunSighted: (input: TenancyCanaryInput, alias: string): boolean =>
+    timelineSightedValue(input.priorRunGrants ?? [], alias, () => true),
 }

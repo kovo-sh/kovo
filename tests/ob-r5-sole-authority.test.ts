@@ -17,7 +17,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import { withOwnIdAlias } from '../src/server/kernel/oracles/tenancy-created-id.ts'
+import { VICTIM_NODE_PORT } from '../src/server/kernel/oracles/tenancy-canary-primitives.ts'
 import * as locationId from '../src/server/kernel/oracles/tenancy-location-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import {
@@ -121,7 +121,7 @@ const portOf = (inner: string) => ({
     listedTarget: (_g: unknown, _i: unknown, id: string | null) => id,
     listingAudience: () => false,
   },
-  withOwnIdAlias,
+  alias: VICTIM_NODE_PORT.alias,
   seal: locationId,
 })
 

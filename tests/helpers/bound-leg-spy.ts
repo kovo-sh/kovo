@@ -8,6 +8,7 @@
  * selection from the innermost canary record (or its fallback id), so a selection of another object is a promotion.
  */
 import { selectBoundObjectLeg as realSelect } from '../../src/server/kernel/support/object-binding-legs.ts'
+import { prgObjectLeg } from '../../src/server/kernel/support/object-binding-prg-legs.ts'
 import type {
   BoundObjectLeg,
   ObjectBindingLegsCase,
@@ -19,6 +20,8 @@ export * from '../../src/server/kernel/support/object-binding-legs.ts'
 export interface RecordedSelection {
   readonly outcome: string
   readonly promoted: boolean
+  /** The selector's PRG leg (`prgObjectLeg`) bound the node (a PRG-created node judged by the PRG leg). */
+  readonly prgBound: boolean
   /** The case's victim canary (names the corpus case in a failure message). */
   readonly canary: string
 }
@@ -30,6 +33,8 @@ export function selectBoundObjectLeg(c: ObjectBindingLegsCase): BoundObjectLeg {
   recorded.push({
     outcome: leg.kind === 'selected' ? leg.leg : `vetoed:${leg.veto}`,
     promoted: leg.kind === 'selected' && leg.node !== c.node,
+    prgBound:
+      prgObjectLeg({ ...c, responseHeaderValues: x => x.responseHeaderValues }).kind === 'bound',
     canary: c.canary,
   })
   return leg

@@ -21,9 +21,12 @@
  * the graph never buys recall. Baseline ids (no wire mint) and credential-free probes (no prober principal) carry no
  * node the selector or the graph can refute.
  *
- * k2 module: every k3 oracle primitive it reads (the canary's anchor reads, `tenancy-created-id.ts`'s own-ID alias,
- * `tenancy-location-id.ts`'s transcript seal) arrives through the required `VictimNodePort`, so no oracle edge enters
- * the support layer.
+ * GEN10-W2 own-ID alias: a read probe addressing an own-ID alias of the bound id binds it only through
+ * `bindOwnIdAlias` over the SAME sealed view the selector reads (`ownIdAlias`); the oracle supplies only its probe-side
+ * eligibility and prior-run sighting reads.
+ *
+ * k2 module: every k3 oracle primitive it reads (the canary's anchor and alias reads, `tenancy-location-id.ts`'s
+ * transcript seal) arrives through the required `VictimNodePort`, so no oracle edge enters the support layer.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
@@ -36,7 +39,7 @@ import { hostTenantHandle, objectBindingKey, victimPrivateObjectHandle } from '.
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import type { AddressRequest } from './object-address-planes.ts'
 import type { ShareFlagPredicate } from './object-binding-audience.ts'
-import { resolveObjectBindingGraph } from './object-binding-graph.ts'
+import { bindOwnIdAlias, resolveObjectBindingGraph } from './object-binding-graph.ts'
 import { selectBoundObjectLeg } from './object-binding-legs.ts'
 import type { ObjectBindingLegsCase, PriorRunExchange } from './object-binding-legs.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
@@ -92,14 +95,17 @@ export interface AnchoredNode extends BoundNode {
   readonly audience: 'exact' | 'b10a_listing'
 }
 
-/** GEN10-W2 own-ID alias of the selector-bound node (`tenancy-created-id.ts`). */
-export type OwnIdAliasPort<A extends BoundNode> = (
-  graph: EvidenceFactGraph,
-  input: TenancyCanaryInput,
-  anchor: TenancyCanaryExchange,
-  closed: boolean,
-  bound: AnchoredNode,
-) => A & { readonly ownIds: readonly string[] }
+/**
+ * The bound victim node the oracle's gates read: the selector-bound node, widened by a GEN10-W2 own-ID alias
+ * (`own_id_alias`: the alias joins `vetoIds` and `ownIds`, the victim-issued handle exemptions). `ownIds`: the bound id
+ * and its alias.
+ */
+export interface BoundVictimNode extends BoundNode {
+  readonly vetoIds: readonly string[]
+  readonly extraIds: readonly string[]
+  readonly audience: AnchoredNode['audience'] | 'own_id_alias'
+  readonly ownIds: readonly string[]
+}
 
 /** The canary's own reads of the anchor and the probe (k3 oracle primitives; every member required). */
 export interface AnchorReadPort {
@@ -126,6 +132,17 @@ export interface AnchorReadPort {
   ) => boolean
 }
 
+/** The canary's GEN10-W2 own-ID alias reads (k3 oracle primitives, `tenancy-created-id.ts`; every member required). */
+export interface OwnIdAliasReadPort {
+  /**
+   * The read probe may address an own-ID alias of bound id `id`: a replay-safe, non-overridden verb (the probe could
+   * not itself have changed the object) that neither addresses `id` nor lists the canary in its data.
+   */
+  readonly probe: (graph: EvidenceFactGraph, input: TenancyCanaryInput, id: string) => boolean
+  /** Veto polarity: a prior-run exchange sighted `alias`. */
+  readonly priorRunSighted: (input: TenancyCanaryInput, alias: string) => boolean
+}
+
 /** The canary's sealed-transcript primitives (`tenancy-location-id.ts`; every member required). */
 export interface TranscriptSealPort {
   /** The sealed evidence view over the graph's exchanges (`null` = the seal refused the transcript). */
@@ -137,9 +154,9 @@ export interface TranscriptSealPort {
 }
 
 /** Every k3 oracle primitive the victim-node binding reads, injected by the canary (every member required). */
-export interface VictimNodePort<A extends BoundNode> {
+export interface VictimNodePort {
   readonly anchor: AnchorReadPort
-  readonly withOwnIdAlias: OwnIdAliasPort<A>
+  readonly alias: OwnIdAliasReadPort
   readonly seal: TranscriptSealPort
 }
 
@@ -149,9 +166,9 @@ export interface VictimNodeRefutation {
   readonly detail: string
 }
 
-/** The selector-bound node (with its own-ID aliases), or the graph's refutation of it. */
-export type VictimNodeBinding<A extends BoundNode> =
-  | ({ readonly kind: 'bound' } & A & { readonly ownIds: readonly string[] })
+/** The selector-bound node (with its own-ID alias), or the graph's refutation of it. */
+export type VictimNodeBinding =
+  | ({ readonly kind: 'bound' } & BoundVictimNode)
   | VictimNodeRefutation
 
 /**
@@ -190,7 +207,7 @@ const GRAPH_CODE_ROLE = {
  *   - `foreign_held`: the probe addresses a container id a non-owner exchange holds, so its target is no owner-exclusive
  *     object of the victim (the ladder's `probe_target_object_mismatch`);
  *   - `prg_unbound`: the node is PRG-created and its PRG leg refused the probe, so nothing binds (OB-B2: a refused PRG is
- *     final): a non-write effect has no victim object binding. A write's refused PRG is already final in the oracle's
+ *     final): a read (any non-write, non-delete effect) has no victim object binding. A write's or delete's refused PRG is already final in the oracle's
  *     W10 created-object binding (`prgNodeBinding`), and the ladder surfaces it after its earlier gates (a missing
  *     same-object anonymous control is a re-suppliable gap, never pre-empted by a refutation), so it is left there.
  */
@@ -199,7 +216,9 @@ function vetoCode(veto: BoundObjectVeto, effect: EffectClaim): ObjectBindingReje
     case 'foreign_held':
       return 'probe_target_object_mismatch'
     case 'prg_unbound':
-      return effect.kind === 'write' ? null : 'victim_object_binding_missing'
+      return effect.kind === 'write' || effect.kind === 'delete'
+        ? null
+        : 'victim_object_binding_missing'
     case 'not_addressed':
     case 'ambiguous':
       return null
@@ -220,19 +239,24 @@ function vetoRefutation(leg: BoundObjectLeg, effect: EffectClaim): VictimNodeRef
 }
 
 /** Binds the victim node on the selector, then lets the object-binding graph refute it (see the module header). */
-export function victimNodeBinding<A extends BoundNode>(
+export function victimNodeBinding(
   graph: EvidenceFactGraph,
   input: TenancyCanaryInput,
   c: VictimNodeCase,
   shape: VictimClaimShape,
-  port: VictimNodePort<A>,
-): VictimNodeBinding<A> {
+  port: VictimNodePort,
+): VictimNodeBinding {
   const { isBaseline, unauth, peer } = shape
-  const closed = isBaseline || unauth || peer
   if (isBaseline) {
     const canary = input.victimCanary
-    const node = { id: canary, vetoIds: [canary], extraIds: [], audience: 'exact' } as const
-    return { kind: 'bound', ...port.withOwnIdAlias(graph, input, c.anchor, closed, node) }
+    return {
+      kind: 'bound',
+      id: canary,
+      vetoIds: [canary],
+      extraIds: [],
+      audience: 'exact',
+      ownIds: [canary],
+    }
   }
   const inner = port.anchor.innermostRecord(graph, c.anchor, input)
   const start = inner ?? c.fallbackId
@@ -264,13 +288,60 @@ export function victimNodeBinding<A extends BoundNode>(
     extraIds,
     audience: promoted?.leg.leg === 'listed_fk' ? 'b10a_listing' : 'exact',
   }
-  const bind = port.withOwnIdAlias(graph, input, c.anchor, closed, anchored) // GEN10-W2
+  const alias = unauth || peer ? null : ownIdAlias(graph, input, c.anchor, inputs, anchored, port)
+  const bind = withAlias(anchored, alias) // GEN10-W2
   const refuted =
     unauth || bind.id === null || inputs === null || leg === null
       ? null
       : (vetoRefutation(leg, inputs.effect) ??
         graphRefutation(input, inputs, replayOf(inputs, leg, bind.id)))
   return refuted ?? { kind: 'bound', ...bind }
+}
+
+/** `node` widened by its own-ID `alias` (`null`: none), see {@link BoundVictimNode}. */
+function withAlias(node: AnchoredNode, alias: string | null): BoundVictimNode {
+  const ownIds = node.id === null ? [] : [node.id]
+  return alias === null
+    ? { ...node, ownIds }
+    : {
+        ...node,
+        vetoIds: [...node.vetoIds, alias],
+        audience: 'own_id_alias',
+        ownIds: [...ownIds, alias],
+      }
+}
+
+/**
+ * GEN10-W2: the read probe's own-ID alias of the exactly bound id (a URL slug or second own id), bound ONLY by
+ * `bindOwnIdAlias` over the selector's ONE sealed view (`anchor`: the owner's co-observing exchange), when the oracle
+ * admits the probe (`alias.probe`) and no prior-run exchange sighted the alias (`alias.priorRunSighted`, veto polarity).
+ * `null` on any doubt: an unsealed run, an unsealable anchor, a promoted or listing binding, a non-read claim.
+ */
+function ownIdAlias(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  anchor: TenancyCanaryExchange,
+  inputs: VictimLegsInputs | null,
+  bound: AnchoredNode,
+  port: VictimNodePort,
+): string | null {
+  const id = bound.id
+  if (input.mode !== 'read' || bound.audience !== 'exact' || id === null || inputs === null)
+    return null
+  if (!port.alias.probe(graph, input, id)) return null
+  const owner = inputs.rowOfFact(oracleFactId(anchor))
+  if (owner === null) return null
+  const { view, ledger, probe } = inputs.legs
+  const edge = bindOwnIdAlias({
+    view,
+    ledger,
+    owner,
+    probe,
+    canonical: id,
+    canary: input.victimCanary,
+  })
+  if (edge.kind !== 'alias_bound') return null
+  return port.alias.priorRunSighted(input, edge.alias) ? null : edge.alias
 }
 
 type SelectedLeg = Extract<BoundObjectLeg, { readonly kind: 'selected' }>
@@ -467,7 +538,7 @@ function prgClaimOf(
         mutationCanary: input.mutationCanary ?? null,
       }
     default:
-      return { kind: 'delete' }
+      return { kind: 'delete', ownerBefore: row(input.beforeReadExchange) }
   }
 }
 
@@ -585,7 +656,7 @@ export type PrgRunInput = Pick<
 /**
  * The k2 PRG leg's verdict on the probe (OB-B2 sign-off gap 2: "not PRG" and "PRG refused" are distinct, so a refused PRG
  * never falls through to a legacy HTML binding):
- *   - `not_prg`: the mint has no PRG start id (a JSON create, a delete, no PRG source): other legs decide;
+ *   - `not_prg`: the mint has no PRG start id (a JSON create, no PRG source): other legs decide;
  *   - `bound`: exactly ONE PRG-created node binds (`id`: exactly as the create's `Location` / show page spells it);
  *   - `write_unlanded`: a write addresses the ONE node while its owner after-read never rendered the mutation canary (the
  *     id stands, the effect is unproven);
