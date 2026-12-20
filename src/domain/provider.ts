@@ -222,6 +222,8 @@ export type ProviderSettings = z.output<typeof providerSettings>
 
 export interface PublicModelProfile {
   id: string
+  /** The provider whose endpoint, protocol and API key this model uses (`PublicModelProvider.id`). */
+  providerId: string
   name: string
   endpoint: string
   model: string

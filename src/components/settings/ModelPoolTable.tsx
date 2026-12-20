@@ -3,11 +3,12 @@ import { Icon } from '../run/icons.tsx'
 import { formatFullDateTime, formatRelativeTime } from '../shell/AppShell.tsx'
 import { Button } from '../ui/button.tsx'
 import { Card } from '../ui/card.tsx'
-import type { PublicModelProfile } from '../../domain.ts'
+import type { PublicModelProfile, PublicModelProvider } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { failoverRoleLabel } from '../../model-pool-presets.ts'
 import { toneDotClass } from './model-pool-live.ts'
 import { PROTOCOL_LABEL } from './model-profile-form.ts'
+import { providerKeyStatus } from './ProvidersSection.tsx'
 
 export function ModelProfilesEmptyIllustration() {
   return (
@@ -153,19 +154,35 @@ const META_LINE_CLASS = [
   "[&>*]:whitespace-nowrap [&>*]:before:inline-block [&>*]:before:w-[15px] [&>*]:before:text-center [&>*]:before:text-fg-faint [&>*]:before:content-['·']",
 ].join(' ')
 
-/** Protocol · endpoint · role · updated, with separators that travel with their items. */
-function ProfileMetaLine({ profile }: { profile: PublicModelProfile }) {
+/** Protocol · provider · role · updated, with separators that travel with their items. */
+function ProfileMetaLine({
+  profile,
+  provider,
+}: {
+  profile: PublicModelProfile
+  provider: PublicModelProvider | undefined
+}) {
   const updated = formatRelativeTime(profile.updatedAt)
   return (
     <div className="min-w-0 overflow-hidden" data-slot="profile-meta">
       <div className={META_LINE_CLASS}>
         <span>{PROTOCOL_LABEL[profile.protocol]}</span>
-        <span
-          className="min-w-0 max-w-[260px] truncate font-mono text-[11.5px]"
-          title={profile.endpoint}
-        >
-          {shortEndpointHost(profile.endpoint)}
-        </span>
+        {provider ? (
+          <span
+            className="min-w-0 max-w-[260px] truncate"
+            title={`Provider ${provider.name} · ${profile.endpoint}`}
+            data-testid="profile-provider"
+          >
+            {provider.name}
+          </span>
+        ) : (
+          <span
+            className="min-w-0 max-w-[260px] truncate font-mono text-[11.5px]"
+            title={profile.endpoint}
+          >
+            {shortEndpointHost(profile.endpoint)}
+          </span>
+        )}
         <span>Role: {profile.roleAffinity ?? 'any'}</span>
         {updated && (
           <span className="tabular-nums" title={formatFullDateTime(profile.updatedAt)}>
@@ -183,6 +200,8 @@ const ROW_BUTTON = 'h-6 rounded-[5px] px-[7px] text-[12px]'
 
 interface ModelPoolTableProps {
   profiles: PublicModelProfile[]
+  /** The providers the profiles use: an API key problem shows on its provider, not on each model. */
+  providers: readonly PublicModelProvider[]
   now: number
   busy: boolean
   /** A reorder is in flight: move buttons stay focusable (re-entry is guarded) so focus never drops. */
@@ -203,6 +222,7 @@ function failoverRoles(profiles: readonly PublicModelProfile[]): string[] {
 
 export function ModelPoolTable({
   profiles,
+  providers,
   now,
   busy,
   reordering,
@@ -216,6 +236,7 @@ export function ModelPoolTable({
   const tableRef = useRef<HTMLTableElement>(null)
   const focusAfterMove = useRef<{ id: string; dir: 'up' | 'down' } | null>(null)
   const roles = failoverRoles(profiles)
+  const providerById = new Map(providers.map(provider => [provider.id, provider]))
   // Reordering moves the row (and may disable the pressed button at a boundary): keep
   // keyboard focus on the moved profile's move control after every re-render of the order.
   useLayoutEffect(() => {
@@ -258,6 +279,7 @@ export function ModelPoolTable({
             <ModelPoolRow
               key={profile.id}
               profile={profile}
+              provider={providerById.get(profile.providerId)}
               rank={index + 1}
               role={roles[index]!}
               last={index === profiles.length - 1}
@@ -279,6 +301,7 @@ export function ModelPoolTable({
 
 interface ModelPoolRowProps {
   profile: PublicModelProfile
+  provider: PublicModelProvider | undefined
   rank: number
   role: string
   last: boolean
@@ -423,8 +446,31 @@ function LastErrorLine({ error }: { error: string }) {
   )
 }
 
+/** A model whose provider key is rejected / out of credit points at the provider instead of repeating the error. */
+function ProviderKeyPointer({ provider }: { provider: PublicModelProvider }) {
+  const status = providerKeyStatus(provider)
+  return (
+    <span
+      className={cn(
+        'mt-0.5 text-[11.5px]',
+        status.tone === 'danger' ? 'text-danger' : 'text-warn-text',
+      )}
+      data-slot="profile-provider-key"
+    >
+      {`${provider.name}: ${status.label.toLowerCase()} · `}
+      <a
+        className="font-medium text-inherit underline underline-offset-2"
+        href="#model-providers-heading"
+      >
+        see Providers
+      </a>
+    </span>
+  )
+}
+
 function ModelPoolRow({
   profile,
+  provider,
   rank,
   role,
   last,
@@ -462,8 +508,12 @@ function ModelPoolRow({
               {profile.model}
             </span>
           </div>
-          <ProfileMetaLine profile={profile} />
-          {profile.lastError && <LastErrorLine error={profile.lastError} />}
+          <ProfileMetaLine profile={profile} provider={provider} />
+          {provider && provider.keyHealth.state !== 'ok' ? (
+            <ProviderKeyPointer provider={provider} />
+          ) : (
+            profile.lastError && <LastErrorLine error={profile.lastError} />
+          )}
         </div>
       </td>
       <StatusCell profile={profile} now={now} />
