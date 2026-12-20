@@ -8,15 +8,6 @@ import test from 'node:test'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import {
-  compiledTemplateLimitCeiling,
-  defaultCompiledTemplateLimit,
-  loadSafeTemplates,
-  parseSafeTemplateYaml,
-  selectTemplatesForTech,
-  TemplateValidationError,
-} from '../src/templates/loader.ts'
-import { MiniYamlError, parseMiniYaml } from '../src/templates/yaml.ts'
 
 const execFile = promisify(execFileCb)
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -91,89 +82,4 @@ sock.on('connect', () => { process.stdout.write(JSON.stringify({ uid: process.ge
   assert.equal(probe.uid, 10001)
   assert.equal(probe.roErr, true)
   assert.equal(probe.netBlocked, true)
-})
-
-// ============================================================================
-// Suite 4: MiniYaml & loader.ts (Feature #21)
-// ============================================================================
-
-test('M3-T12: MiniYaml strictness BVA accepts valid escapes/maps and rejects dangerous YAML constructs', () => {
-  const ok = parseMiniYaml('id: test-id\nname: "Hello \\u003cworld\\u003e"\nsingle: \'it\'\'s fine\'\nflow: { a: 1, b: [true, "x"] }\n') as Record<string, unknown>
-  assert.equal(ok.name, 'Hello <world>')
-  assert.equal(ok.single, "it's fine")
-
-  const invalidCases = [
-    '\tid: tabbed',
-    'a: 1\na: 2',
-    '__proto__: { polluted: true }',
-    'a: &anc value',
-    'a: *alias',
-    'a: !!js/function "1"',
-    'a: |\n  block scalar',
-    'a: >\n  folded scalar',
-    '<<: { a: 1 }',
-    'a: 1\n---\nb: 2',
-    'a: 1\n...',
-    '&anc foo: bar',
-  ]
-  for (const bad of invalidCases) {
-    assert.throws(() => parseMiniYaml(bad), MiniYamlError, `MiniYaml must reject: ${bad}`)
-  }
-})
-
-test('M3-T13: loader.ts safety gate blocks destructive, webshell, private IP, OAST, ReDoS, forbidden headers & unreviewed mutating methods', () => {
-  const validTier3 = [
-    'id: valid-tier3-post',
-    'name: Valid Tier 3 POST',
-    'severity: medium',
-    'description: Safe Tier 3 POST check',
-    'tech: [generic]',
-    'requiresTier3: true',
-    'request:',
-    '  method: POST',
-    '  path: /api/check?r={{rand}}',
-    '  body: "{}"',
-    'control:',
-    '  method: GET',
-    '  path: /.kovo-none-{{rand}}',
-    'matchers:',
-    '  - type: word',
-    '    part: body',
-    '    words: [ok]',
-  ].join('\n')
-  assert.equal(parseSafeTemplateYaml(validTier3).requiresTier3, true)
-
-  const unsafeCases = [
-    'id: bad-1\nname: Bad\nseverity: high\ndescription: encoded rm\ntech: [generic]\nrequest:\n  method: GET\n  path: /run?c=rm+-rf+/\ncontrol:\n  path: /c\nmatchers:\n  - type: word\n    words: [ok]',
-    'id: bad-2\nname: Bad\nseverity: high\ndescription: meta ip\ntech: [generic]\nrequest:\n  method: GET\n  path: /p?u=169.254.169.254/latest\ncontrol:\n  path: /c\nmatchers:\n  - type: word\n    words: [ami]',
-    'id: bad-3\nname: Bad\nseverity: high\ndescription: webshell\ntech: [generic]\nrequest:\n  method: GET\n  path: /p?c=<?php+system(1);?>\ncontrol:\n  path: /c\nmatchers:\n  - type: word\n    words: [ok]',
-    'id: bad-4\nname: Bad\nseverity: high\ndescription: oast\ntech: [generic]\nrequest:\n  method: GET\n  path: /p?u=x.oast.fun\ncontrol:\n  path: /c\nmatchers:\n  - type: word\n    words: [ok]',
-    'id: bad-5\nname: Bad\nseverity: high\ndescription: redos\ntech: [generic]\nrequest:\n  method: GET\n  path: /p\ncontrol:\n  path: /c\nmatchers:\n  - type: regex\n    regex: ["(a+)+$"]',
-    'id: bad-6\nname: Bad\nseverity: high\ndescription: auth header\ntech: [generic]\nrequest:\n  method: GET\n  path: /p\n  headers:\n    Authorization: Bearer x\ncontrol:\n  path: /c\nmatchers:\n  - type: word\n    words: [ok]',
-    'id: bad-7\nname: Bad\nseverity: high\ndescription: no control\ntech: [generic]\nrequest:\n  method: GET\n  path: /p\nmatchers:\n  - type: word\n    words: [ok]',
-  ]
-  for (const bad of unsafeCases) {
-    assert.throws(() => parseSafeTemplateYaml(bad), TemplateValidationError)
-  }
-})
-
-test('M3-T15: 100% of src/templates/compiled/ passes Zod validation (>= 1,000) and selectTemplatesForTech ranks stack tags ahead of generic', () => {
-  const compiledDir = join(repoRoot, 'src', 'templates', 'compiled')
-  const compiled = loadSafeTemplates({ dir: compiledDir, refresh: true })
-  assert.equal(compiled.errors.length, 0, `Compiled errors: ${JSON.stringify(compiled.errors.slice(0, 3))}`)
-  assert.ok(compiled.templates.length >= 1000, `Expected >= 1,000 compiled templates, got ${compiled.templates.length}`)
-
-  const combined = loadSafeTemplates({ refresh: true })
-  assert.equal(combined.errors.length, 0, `Combined template errors: ${JSON.stringify(combined.errors.slice(0, 3))}`)
-  assert.ok(combined.templates.length >= compiled.templates.length + 30)
-
-  assert.equal(defaultCompiledTemplateLimit, 150)
-  assert.equal(compiledTemplateLimitCeiling, 400)
-
-  const nextSel = selectTemplatesForTech(compiled.templates, { techTags: ['nextjs'], tier: 1 })
-  assert.ok(nextSel.selected.length > 0 && nextSel.selected.length <= 150)
-  assert.ok(nextSel.selected[0].tech.includes('nextjs'), `Expected explicit tech 'nextjs' ranked first, got ${nextSel.selected[0].tech.join(',')}`)
-
-  const ceilingSel = selectTemplatesForTech(compiled.templates, { techTags: ['generic'], tier: 1, maxTemplates: 999 })
-  assert.equal(ceilingSel.selected.length, 400)
 })

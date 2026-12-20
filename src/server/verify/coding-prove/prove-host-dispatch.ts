@@ -64,6 +64,7 @@ import {
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
+import { bracketDbRowPreWindow, captureRoundDbSnapshot } from './prove-db-row-bracket.ts'
 import { claimDiffProbeHop } from './prove-diff.ts'
 import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
 import {
@@ -173,7 +174,10 @@ export async function dispatchPreparedExchange(
   } catch (err) {
     throw proveSendFailureOf(err, 'http')
   }
-  return recordPreparedExchange(core, state, prepared, sent)
+  const recorded = recordPreparedExchange(core, state, prepared, sent)
+  if (prepared.hopRole === 'probe')
+    await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
+  return recorded
 }
 
 /** One `kovo.http` request resolved for the wire (handles substituted, scope pinned) but not yet sent. */
@@ -348,11 +352,16 @@ async function prepareHop(
   await acquireSurfaceCsrfPreWindow(core, state, hop)
   // Every pre-probe anonymous arm rides the round's isolated `control` jar (never the round jar: its replay would
   // present only the prober's foreign anti-forgery plane, whose token refusal is no anonymous denial).
-  await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'round'))
-  await brokerControlFirstWriteArms(core, state, pre, {
-    round: hostArmDispatch(core, state, 'round'),
-    control: hostAnonControlArmDispatch(core, state),
-  })
+  // DJ-DBDIFF: a bound lab DB brackets the pre-probe arms with `s0PreControl` / `s1PreProbe` snapshots.
+  const control = hostAnonControlArmDispatch(core, state)
+  const arms = async (): Promise<void> => {
+    await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'round'))
+    await brokerControlFirstWriteArms(core, state, pre, {
+      round: hostArmDispatch(core, state, 'round'),
+      control,
+    })
+  }
+  await bracketDbRowPreWindow(core, state, pre, signal, arms, control)
   // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.
   await captureRenderSweepTwinsBeforeWrite(state, { ...pre, usedHandles }, () =>
     roundRenderSweepOf(core, state),

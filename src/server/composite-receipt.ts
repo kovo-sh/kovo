@@ -2,8 +2,6 @@
 // Live re-export shim of the verbatim composite-receipt.ts split (liveShimUntil c63-w1z).
 export {
   HOP_SURFACES,
-  CAUSAL_EDGE_KINDS,
-  REPLAY_MODES,
   capabilityHandleSchema,
   sha256HexSchema,
   hopReceiptSchema,

@@ -16,7 +16,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
-  assessBoundary,
   assessBusinessLogicImpact,
   assessMassAssignmentImpact,
   checkCitedWindowCompleteness,
@@ -216,39 +215,9 @@ test('C60-1FILE corpus pin is a rejecting FP over oracle-invariants and the cust
   ])
 })
 
-// R3-05 review: a form / text body is no JSON record. Read as one opaque leaf, its key names became sent tokens and its
-// per-request noise fields a precondition differential (H-17 class); the pre-migration kernel never read either.
+// R3-05 review: a form / text body is no JSON record. Read as one opaque leaf, its key names became sent tokens; the
+// pre-migration kernel never read them.
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
-
-test('a text body never forms an access precondition differential from noise or parameter order', () => {
-  const boundary = (control: string, probe: string) =>
-    assessBoundary({
-      impactClass: 'authorization',
-      boundaryClass: 'access',
-      expectControlDenied: false,
-      steps: [
-        write('control', {
-          arm: 'control',
-          requestBody: control,
-          requestHeaders: FORM,
-          json: { id: 1 },
-        }),
-        write('probe', { requestBody: probe, requestHeaders: FORM, json: { id: 1 } }),
-      ],
-    })
-  for (const [c, p] of [
-    ['id=1&nonce=first', 'id=1&nonce=second'],
-    ['id=1&scope=own', 'scope=own&id=1'],
-  ] as const) {
-    const r = boundary(c, p)
-    assert.equal(r.satisfied, false, r.reason)
-    assert.equal(r.evidence.requestDifferential, false)
-  }
-  // Clean twin: a JSON body precondition differential still stands in for the boundary.
-  const json = boundary('{"scope":"own"}', '{"scope":"other"}')
-  assert.equal(json.satisfied, true, json.reason)
-  assert.equal(json.evidence.requestDifferential, true)
-})
 
 test('a text body key name never attributes a business-logic delta it did not send', () => {
   const admin: ActorIdentity = { ...member, handle: 'admin', role: 'admin' }

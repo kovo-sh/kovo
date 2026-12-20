@@ -18,7 +18,6 @@ import {
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import type { NextServerActionBinding } from '../src/server/discovery/audit/policy-schema-premises.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 
 type Files = Readonly<Record<string, string>>
 
@@ -251,10 +250,6 @@ test('org-only privileged roles bind their floor; a mixed OR-grant access array 
   assert.deepEqual(guardPremises(orgOnly), [
     `POST ${ENV_A}#next-action:${UPDATE_ID} [owner|admin|manager]`,
   ])
-  assert.equal(
-    resolveVerifiedRolePremise(orgOnly, `POST ${ENV_A}#next-action:${UPDATE_ID}`)?.requiredRole,
-    'manager',
-  )
   const mixed = modelOf(
     {
       [MIDDLEWARE]: middleware,
@@ -263,8 +258,4 @@ test('org-only privileged roles bind their floor; a mixed OR-grant access array 
     ACTIONS_AT(ENV_A),
   )
   assert.deepEqual(guardPremises(mixed), [], 'OR of grant paths restricts nobody to the org roles')
-  assert.equal(
-    resolveVerifiedRolePremise(mixed, `POST ${ENV_A}#next-action:${UPDATE_ID}`),
-    undefined,
-  )
 })

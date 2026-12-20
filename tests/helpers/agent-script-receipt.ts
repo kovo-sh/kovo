@@ -1,6 +1,6 @@
 /**
- * Test fixture builder: the retired multi-kind agent-script receipt shaper (BL-RACE-ONLY-AGENT-SCRIPT-RECEIPT).
- * Production builds only race conservation receipts (`buildRaceConservationReceipt` in `proof-receipt.ts`);
+ * Test fixture builder: the retired multi-kind agent-script receipt shaper (BL-RACE-ONLY-AGENT-SCRIPT-RECEIPT) plus
+ * the race conservation receipt builder (`buildRaceConservationReceipt`, moved here from the kernel by DJ-BL6-S3);
  * this keeps the `verifyReceipt` rule suites fed with the same fixture receipt shapes. Every receipt built
  * here is still re-checked by the live kernel (`verifyReceipt` / the production envelopes).
  */
@@ -21,7 +21,6 @@ import { stepMutatesState, type ImpactStep } from '../../src/server/oracle-invar
 import {
   buildOobReceipt,
   buildProofReceipt,
-  buildRaceConservationReceipt,
   defaultHostMintedOracle,
   derivedTimingVulnClassForFamily,
   diffRequestParams,
@@ -38,6 +37,114 @@ import {
 
 const singleHopSpec = (vulnClass: string) =>
   DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(vulnClass, { scope: 'single_hop' })
+
+const claimString = (claim: Readonly<Record<string, unknown>>, key: string): string =>
+  typeof claim[key] === 'string' ? (claim[key] as string).trim() : ''
+
+/**
+ * Race conservation receipt fixture from a typed `race` claim (BL-RACE-ONLY-AGENT-SCRIPT-RECEIPT; moved out of the
+ * kernel by DJ-BL6-S3: no production caller). The claim only names exchange IDs; bodies, ordering, and roles come
+ * from the immutable host `HostFactLog`. Null when a role is missing, aliased, or absent from the log (fail closed).
+ * `verifyReceipt()` re-checks the result.
+ */
+export function buildRaceConservationReceipt(
+  claim: {
+    readonly exchangeIds: readonly string[]
+    readonly burstExchangeIds?: readonly string[]
+    readonly baselineExchangeId?: string
+    readonly postExchangeId?: string
+    readonly serialExchangeIds?: readonly string[]
+    readonly serialPreExchangeId?: string
+    readonly serialPostExchangeId?: string
+    readonly vulnClass?: string
+    readonly balanceField?: string
+    readonly capField?: string
+  },
+  factLog: HostFactLog,
+  origin: string,
+  title: string,
+): { receipt: ProofReceipt; transcript: ReceiptTranscript } | null {
+  const fields: Readonly<Record<string, unknown>> = claim
+  const hostId = (key: string): string | null => {
+    const id = fields[key]
+    return typeof id === 'string' && factLog.getExchange(id) ? id : null
+  }
+  const hostIds = (value: unknown): string[] => [
+    ...new Set(
+      (Array.isArray(value) ? value : []).filter(
+        (id): id is string => typeof id === 'string' && id.length > 0 && !!factLog.getExchange(id),
+      ),
+    ),
+  ]
+  const sortByHostOrder = (ids: readonly string[]): string[] =>
+    factLog.orderedExchanges(ids).map(fact => fact.exchangeId)
+  const baselineId = hostId('baselineExchangeId')
+  const postId = hostId('postExchangeId')
+  const burstIds = hostIds(claim.burstExchangeIds ?? claim.exchangeIds)
+  const serialIds = hostIds(claim.serialExchangeIds)
+  const serialPreId = hostId('serialPreExchangeId')
+  const serialPostId = hostId('serialPostExchangeId')
+  if (!baselineId || !postId || burstIds.length < 2 || serialIds.length === 0) return null
+  // C-5: Every role must refer to a disjoint host exchange ID (no role aliasing).
+  const roleIdList = [
+    baselineId,
+    ...burstIds,
+    postId,
+    ...(serialPreId ? [serialPreId] : []),
+    ...serialIds,
+    ...(serialPostId ? [serialPostId] : []),
+  ]
+  if (new Set(roleIdList).size !== roleIdList.length) return null
+  const sortedBurstIds = sortByHostOrder(burstIds)
+  const sortedSerialIds = sortByHostOrder(serialIds)
+  const firstBurst = factLog.getExchange(sortedBurstIds[0]!)
+  if (!firstBurst) return null
+  const armOverrides = new Map<string, ImpactStep['arm']>()
+  const evidenceRoleOverrides = new Map<string, string>()
+  const assign = (id: string, arm: ImpactStep['arm'], role: string) => {
+    armOverrides.set(id, arm)
+    evidenceRoleOverrides.set(id, role)
+  }
+  assign(baselineId, 'setup', 'baseline_read')
+  sortedBurstIds.forEach((id, index) => assign(id, 'probe', `burst_${index + 1}`))
+  assign(postId, 'control', 'post_read')
+  if (serialPreId) assign(serialPreId, 'control', 'serial_pre_read')
+  sortedSerialIds.forEach((id, index) => assign(id, 'control', `serial_control_${index + 1}`))
+  if (serialPostId) assign(serialPostId, 'control', 'serial_post_read')
+  const rawClass = claimString(fields, 'vulnClass')
+  const balanceField = claimString(fields, 'balanceField')
+  const capField = claimString(fields, 'capField')
+  return {
+    receipt: buildProofReceipt({
+      vulnClass:
+        singleHopSpec(rawClass)?.id === 'conserved_balance' ? rawClass : 'race_double_spend',
+      target: {
+        origin: firstBurst.origin || origin,
+        method: firstBurst.method.toUpperCase(),
+        pathAndQuery: firstBurst.pathAndQuery,
+      },
+      // C-5: sort exchangeIds by host transcript order; never trust worker
+      // array order, claim `requestBody`, or uncorroborated `unitDebit`.
+      exchangeIds: sortByHostOrder(roleIdList),
+      oobEventIds: [],
+      browserTraceIds: [],
+      claimedDelta:
+        `${title} — conserved-balance race over ${sortedBurstIds.length} burst + ${sortedSerialIds.length} serial control exchange(s).`.slice(
+          0,
+          1200,
+        ),
+      ...(balanceField || capField
+        ? {
+            conservedBalance: {
+              ...(balanceField ? { balanceField } : {}),
+              ...(capField ? { capField } : {}),
+            },
+          }
+        : {}),
+    }),
+    transcript: factLog.toReceiptTranscript({ armOverrides, evidenceRoleOverrides }),
+  }
+}
 
 /** Fixture-side label resolver: the `auth_bypass` single-hop spec owns this label. */
 export const isAuthBypassLabel = (vulnClass: string): boolean =>

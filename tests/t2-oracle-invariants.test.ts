@@ -1,5 +1,5 @@
 /**
- * Tier-2 oracle soundness regressions (C-6, C-7, H-16, H-17).
+ * Tier-2 oracle soundness regressions (C-6, C-7, H-16).
  *
  * Authorized local differential fixtures only. These tests pin host-verified evidence requirements;
  * they never treat model-declared labels, reflected input, transport noise, or a lost control as a
@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  assessBoundary,
   assessBusinessLogicImpact,
   assessInjectionImpact,
   assessStatusOnlyDivergence,
@@ -251,85 +250,4 @@ test('H-16: echoes and parser errors cannot establish injection', () => {
   })
   const result = assessInjectionImpact({ impactClass: 'injection', steps: [control, genuine], injection: { family: 'sqli' } })
   assert.equal(result.satisfied, false, result.reason)
-})
-
-test('H-17: per-request query/body/header noise is not an access differential', () => {
-  const noise = assessBoundary({
-    impactClass: 'authorization',
-    boundaryClass: 'access',
-    expectControlDenied: false,
-    steps: [
-      step({
-        id: 'control', arm: 'control', method: 'GET', route: '/api/items',
-        pathAndQuery: '/api/items?id=1&nonce=first', requestHeaders: { 'X-Request-ID': 'first' },
-        requestJson: { id: 1, requestId: 'first' }, json: { id: 1 },
-      }),
-      step({
-        id: 'probe', method: 'GET', route: '/api/items',
-        pathAndQuery: '/api/items?nonce=second&id=1', requestHeaders: { 'X-Request-ID': 'second' },
-        requestJson: { requestId: 'second', id: 1 }, json: { id: 1 },
-      }),
-    ],
-  })
-  assert.equal(noise.satisfied, false, noise.reason)
-  assert.equal(noise.evidence.requestDifferential, false)
-})
-
-test('H-17: meaningful actor and precondition differentials still confirm', () => {
-  const actorDifferential = assessBoundary({
-    impactClass: 'bfla',
-    boundaryClass: 'access',
-    requiredRole: 'admin',
-    expectControlDenied: false,
-    steps: [
-      step({ id: 'control', arm: 'control', method: 'GET', actor: admin, route: '/api/admin/activity', json: { rows: [] } }),
-      step({ id: 'probe', method: 'GET', actor: viewer, route: '/api/admin/activity', json: { rows: [] } }),
-    ],
-  })
-  assert.equal(actorDifferential.satisfied, true, actorDifferential.reason)
-  assert.equal(actorDifferential.arm, 'actor_differential')
-
-  const preconditionDifferential = assessBoundary({
-    impactClass: 'authorization',
-    boundaryClass: 'access',
-    expectControlDenied: false,
-    steps: [
-      step({ id: 'control', arm: 'control', method: 'GET', route: '/api/items', pathAndQuery: '/api/items?scope=own', json: { id: 1 } }),
-      step({ id: 'probe', method: 'GET', route: '/api/items', pathAndQuery: '/api/items?scope=other', json: { id: 2 } }),
-    ],
-  })
-  assert.equal(preconditionDifferential.satisfied, true, preconditionDifferential.reason)
-  assert.equal(preconditionDifferential.evidence.requestDifferential, true)
-})
-
-test('H-17: an owner persona cannot be the denied control for role escalation', () => {
-  const assessment = assessBoundary({
-    impactClass: 'bfla',
-    boundaryClass: 'access',
-    requiredRole: 'admin',
-    expectControlDenied: true,
-    steps: [
-      step({ id: 'owner-deny', arm: 'control', method: 'GET', actor: owner, route: '/api/admin/activity', status: 403 }),
-      step({ id: 'admin-probe', method: 'GET', actor: admin, route: '/api/admin/activity', json: { rows: [] } }),
-    ],
-  })
-  assert.equal(assessment.satisfied, false, assessment.reason)
-  assert.equal(assessment.controlDenied, false)
-})
-
-test('H-17: owner denial remains valid evidence for a cross-tenant object boundary', () => {
-  const assessment = assessBoundary({
-    impactClass: 'authorization',
-    boundaryClass: 'access',
-    requiredRole: 'owner',
-    resourceTenant: 'globex',
-    expectControlDenied: true,
-    steps: [
-      step({ id: 'entitled', arm: 'control', method: 'GET', actor: foreignOwner, route: '/api/items/1', json: { id: 1 } }),
-      step({ id: 'owner-deny', arm: 'control', method: 'GET', actor: foreignOwner, route: '/api/items/1', status: 404 }),
-      step({ id: 'probe', method: 'GET', actor: viewer, route: '/api/items/1', json: { id: 1 } }),
-    ],
-  })
-  assert.equal(assessment.satisfied, true, assessment.reason)
-  assert.equal(assessment.arm, 'control_denied')
 })

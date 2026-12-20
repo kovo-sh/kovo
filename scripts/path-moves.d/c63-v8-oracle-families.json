@@ -32,7 +32,6 @@
       "kind": "split",
       "symbols": [
         "V8OracleDecision",
-        "serverBoundGrantTenant",
         "intermediateLifecycleState",
         "isJobOrHandleStub",
         "hasSubstantivePayload",

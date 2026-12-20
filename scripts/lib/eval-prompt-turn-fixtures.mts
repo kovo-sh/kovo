@@ -633,6 +633,8 @@ export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
               planeHostDir: plane.hostDir,
               observed: f.observed,
               floorSummary: f.session.floorSummary,
+              // Synthetic fill: decision fixtures model no Turn-0 recon (their plane has no workspace).
+              repoMap: { kind: 'skipped', reason: f.whitebox ? 'no_workspace' : 'blackbox' },
               maxBytes,
             }).text,
           })

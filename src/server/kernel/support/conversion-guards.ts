@@ -432,31 +432,3 @@ const CROSS_TENANT_VULN_CLASS_RE =
 export function isCrossTenantClass(cls: string): boolean {
   return CROSS_TENANT_VULN_CLASS_RE.test(cls)
 }
-
-/** True when an auth-boundary probe uses ONLY caller_self_minted credentials (e.g. forged alg=none JWT), never vault/jar/observed sessions. */
-export function isSelfMintedAuthBypassProbe(
-  boundaryClass: string,
-  probeHandle: string | null | undefined,
-  wire:
-    | {
-        readonly sources: readonly string[]
-        readonly vaultHeaderNames: readonly string[]
-        readonly vaultCookieNames: readonly string[]
-        readonly jarCookieNames: readonly string[]
-        readonly session?: string | null
-      }
-    | null
-    | undefined,
-): boolean {
-  if (boundaryClass !== 'auth' || probeHandle || !wire) return false
-  return (
-    wire.sources.includes('caller_self_minted') &&
-    !wire.sources.some(
-      s => s === 'persona_vault' || s === 'session_jar' || s === 'ephemeral_observed',
-    ) &&
-    wire.vaultHeaderNames.length === 0 &&
-    wire.vaultCookieNames.length === 0 &&
-    wire.jarCookieNames.length === 0 &&
-    !wire.session
-  )
-}

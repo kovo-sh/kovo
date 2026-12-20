@@ -18,13 +18,13 @@ import test from 'node:test'
 
 import { scanTextForContamination } from '../scripts/check-v8-contamination.ts'
 import {
-  CAUSAL_EDGE_KINDS,
   sha256Hex,
   signHostRecord,
   singleReceiptToComposite,
   verifyCompositeReceipt,
 } from '../src/server/composite-receipt.ts'
 import type {
+  CausalEdgeKind,
   CompositeOracleEvaluator,
   CompositeProofReceipt,
   CompositeVerifyOptions,
@@ -50,6 +50,13 @@ const ORIGIN_APP = 'https://app.example.test'
 const ORIGIN_IDP = 'https://idp.example.test'
 const SIGNING_KEY = 'host-hmac-signing-key-fuzz-sentinel-7f3a91c0e4b2'
 
+/** Exhaustive over `CausalEdgeKind`: a new production edge kind is a compile error here until it gets coverage. */
+const CAUSAL_EDGE_KIND_TABLE: Readonly<Record<CausalEdgeKind, true>> = {
+  value_binding: true,
+  derived_crypto_binding: true,
+  state_transition_binding: true,
+  async_pivot_binding: true,
+}
 const ALL_V8_FAMILIES: readonly V8OracleFamily[] = [
   'dual_tenant_abac',
   'temporal_revocation',
@@ -1129,7 +1136,7 @@ test('Baselines: all 4 causal edge kinds, all 6 V8_ORACLE_FAMILIES, and single-h
     if (res.terminalOracleFamily) coveredFamilies.add(res.terminalOracleFamily)
   }
 
-  for (const kind of CAUSAL_EDGE_KINDS) {
+  for (const kind of Object.keys(CAUSAL_EDGE_KIND_TABLE)) {
     assert.ok(coveredEdges.has(kind), `Missing baseline coverage for causal edge kind "${kind}"`)
   }
   for (const fam of ALL_V8_FAMILIES) {

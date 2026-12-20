@@ -8,7 +8,7 @@
  *            `wireCredentialProvenance` even when a `Cookie` header exists; marks mixed auth when
  *            any auth header accompanies a cookie; binds `authenticatingCookieName` strictly to
  *            vault/jar cookies; drops unbound SameSite fallback in `resolveSameSite` /
- *            `deriveRecordAuthMeta` / `extractSameSiteFromHeaders`).
+ *            `extractSameSiteFromHeaders`).
  *            End-to-end `VerifyRpcServer` + `HostFactLog` + `proof-receipt`: bearer persona +
  *            worker-chosen cookie capability named after a same-origin `SameSite=None` cookie ->
  *            NOT pure cookie, `isCrossSiteSendableCsrfRequest` is false, CSRF NOT confirmed.
@@ -30,7 +30,6 @@ import {
   assertCleanKernelRequestPlane,
   deriveAmbientAuthFromHeaders,
   deriveCredentialPlacement,
-  deriveRecordAuthMeta,
   extractSameSiteFromHeaders,
   hasVaultScrubbedRequestPlane,
   hasVaultScrubbedToken,
@@ -40,7 +39,6 @@ import {
 import { sha256Hex, verifyHostRecordSignature } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { HostMintedOracle, buildProofReceipt, verifyReceipt } from '../src/server/proof-receipt.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -57,7 +55,7 @@ function mkStep(overrides: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' |
 // 2. R3-H-5: Unbound SameSite=None on unrelated CDN / anonymous cookie rejected
 // ============================================================================
 
-test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER satisfies resolveSameSite or deriveRecordAuthMeta', () => {
+test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER satisfies resolveSameSite', () => {
   // 1) extractSameSiteFromHeaders drops unbound fallback when authenticatingCookieName is null/omitted
   const joinedSetCookie = 'cdn_lb=node1; Path=/; SameSite=None; Secure, sid=real_sess_1; Path=/; HttpOnly'
   assert.equal(extractSameSiteFromHeaders({ 'set-cookie': joinedSetCookie }, null), null)
@@ -123,55 +121,6 @@ test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER s
   })
   assert.equal(log2.resolveSameSite('cap-probe'), 'Lax', 'unbound authenticatingCookieName must default to Lax without scanning other exchanges')
 
-  // 4) deriveRecordAuthMeta(record).sameSite (the verify-claims record path) enforces strict binding (never grabs first SameSite= token)
-  const store = new TranscriptStore()
-  const anonRec = store.record({
-    op: 'http',
-    startedAt: 1000,
-    durationMs: 5,
-    request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/cdn', headers: {}, bodyBytes: 0, bodySha256: 'a', nonce: 'n1' },
-    response: { status: 200, headers: { 'set-cookie': joinedSetCookie }, bodyBytes: 2, bodySha256: 'b', mediaType: 'application/json' },
-    body: '{}',
-  })
-  assert.equal(deriveRecordAuthMeta(anonRec).sameSite, null, 'anonymous record must NOT yield SameSite=None from joined Set-Cookie')
-
-  const cookieRec = store.record({
-    op: 'http',
-    startedAt: 1010,
-    durationMs: 5,
-    request: {
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery: '/profile',
-      headers: { cookie: 'sid=real_sess_1; cdn_lb=node1' },
-      bodyBytes: 0,
-      bodySha256: 'a',
-      personaHandle: 'alice',
-      nonce: 'n1',
-    },
-    response: { status: 200, headers: { 'set-cookie': joinedSetCookie }, bodyBytes: 2, bodySha256: 'b', mediaType: 'application/json' },
-    body: '{}',
-  })
-  // R3-05 custody binding: two wire cookies with no vault/jar custody are ambiguous -> no SameSite (never cdn_lb's None).
-  assert.equal(deriveRecordAuthMeta(cookieRec).sameSite, null, 'custody-ambiguous cookie pair must never bind a SameSite by cookie name')
-  const loneRec = store.record({
-    op: 'http',
-    startedAt: 1020,
-    durationMs: 5,
-    request: {
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery: '/profile',
-      headers: { cookie: 'sid=real_sess_1' },
-      bodyBytes: 0,
-      bodySha256: 'a',
-      personaHandle: 'alice',
-      nonce: 'n1',
-    },
-    response: { status: 200, headers: { 'set-cookie': joinedSetCookie }, bodyBytes: 2, bodySha256: 'b', mediaType: 'application/json' },
-    body: '{}',
-  })
-  assert.equal(deriveRecordAuthMeta(loneRec).sameSite, 'omitted', 'must bind to the lone sid (omitted) and ignore leading cdn_lb SameSite=None')
 })
 
 // ============================================================================
@@ -406,7 +355,7 @@ test('Cut C5j: Object.hasOwn guards prototype keys, duplicate/non-string headers
   assert.equal((storedPoll as unknown as { converged?: unknown }).converged, undefined)
   assert.equal(storedPoll.correlationIds, undefined)
 
-  // 5) B2: whitespace-only origin exchange with SameSite=None MUST NEVER override SameSite=Lax in resolveSameSite or deriveRecordAuthMeta
+  // 5) B2: whitespace-only origin exchange with SameSite=None MUST NEVER override SameSite=Lax in resolveSameSite
   const wsLog = new HostFactLog()
   wsLog.recordExchange({
     seq: 1,
@@ -433,34 +382,6 @@ test('Cut C5j: Object.hasOwn guards prototype keys, duplicate/non-string headers
     rawResponseBody: '{"email":"pwned@evil.example"}',
   })
   assert.equal(wsLog.resolveSameSite('real-probe'), 'Lax')
-
-  const wsStore = new TranscriptStore()
-  const wsSeedRec = wsStore.record({
-    op: 'http',
-    startedAt: 1000,
-    durationMs: 5,
-    request: {
-      origin: '   ', method: 'GET', pathAndQuery: '/api/seed', headers: { cookie: 'sid=real_cookie_1' },
-      bodyBytes: 0, bodySha256: 'a', personaHandle: 'alice_cookie', nonce: 'n1',
-    },
-    response: {
-      status: 200, headers: { 'set-cookie': 'sid=real_cookie_1; Path=/; SameSite=None; Secure' },
-      bodyBytes: 11, bodySha256: 'b', mediaType: 'application/json',
-    },
-    body: '{"ok":true}',
-  })
-  const wsProbeRec = wsStore.record({
-    op: 'http',
-    startedAt: 1010,
-    durationMs: 5,
-    request: {
-      origin: ORIGIN, method: 'POST', pathAndQuery: '/api/profile', headers: { cookie: 'sid=real_cookie_1' },
-      bodyBytes: 0, bodySha256: 'a', personaHandle: 'alice_cookie', nonce: 'n1',
-    },
-    response: { status: 200, headers: {}, bodyBytes: 11, bodySha256: 'b', mediaType: 'application/json' },
-    body: '{"ok":true}',
-  })
-  assert.equal(deriveRecordAuthMeta(wsProbeRec, [wsSeedRec, wsProbeRec]).sameSite, null)
 })
 
 // ============================================================================
@@ -906,7 +827,7 @@ test('R3-05 c60 review 3: folded nameless/spaced/valueless siblings, post-Path t
   assert.equal(log.resolveSameSite('probe-nontoken'), 'Strict')
 })
 
-test('R3-05 strict-scope review: unrecorded (empty) and opaque origins never bind SameSite=None across resolveSameSite, fromTranscript, or deriveRecordAuthMeta', () => {
+test('R3-05 strict-scope review: unrecorded (empty) and opaque origins never bind SameSite=None across resolveSameSite and fromTranscript', () => {
   const log = new HostFactLog()
   log.recordExchange({
     seq: 1,
@@ -1002,121 +923,4 @@ test('R3-05 strict-scope review: unrecorded (empty) and opaque origins never bin
   })
   assert.equal(opaqueLog.resolveSameSite('opaque-probe'), 'Lax')
   assert.equal(opaqueLog.resolveSameSite('empty-target-probe'), 'Lax')
-
-  // deriveRecordAuthMeta also rejects empty-origin SameSite=None donations.
-  const store = new TranscriptStore()
-  const emptySeedRec = store.record({
-    op: 'http',
-    startedAt: 1000,
-    durationMs: 5,
-    request: {
-      origin: '',
-      method: 'GET',
-      pathAndQuery: '/api/seed',
-      headers: { cookie: 'sid=real_cookie_1' },
-      bodyBytes: 0,
-      bodySha256: 'a',
-      personaHandle: 'alice_cookie',
-      nonce: 'n1',
-    },
-    response: {
-      status: 200,
-      headers: { 'set-cookie': 'sid=real_cookie_1; Path=/; SameSite=None; Secure' },
-      bodyBytes: 11,
-      bodySha256: 'b',
-      mediaType: 'application/json',
-    },
-    body: '{"ok":true}',
-  })
-  const probeRec = store.record({
-    op: 'http',
-    startedAt: 1010,
-    durationMs: 5,
-    request: {
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/settings',
-      headers: { cookie: 'sid=real_cookie_1' },
-      bodyBytes: 0,
-      bodySha256: 'a',
-      personaHandle: 'alice_cookie',
-      nonce: 'n1',
-    },
-    response: { status: 200, headers: {}, bodyBytes: 11, bodySha256: 'b', mediaType: 'application/json' },
-    body: '{"ok":true}',
-  })
-  assert.equal(deriveRecordAuthMeta(probeRec, [emptySeedRec, probeRec]).sameSite, null)
-})
-
-test('R3-05 review: deriveRecordAuthMeta ranks omitted strictly above None regardless of citation order and honors custody attestation', () => {
-  const store = new TranscriptStore()
-  const mkRec = (
-    pathAndQuery: string,
-    setCookie?: string,
-    extraReq?: Record<string, unknown>,
-  ) =>
-    store.record({
-      op: 'http',
-      startedAt: 1000 + store.size * 10,
-      durationMs: 5,
-      request: {
-        origin: ORIGIN,
-        method: pathAndQuery.includes('probe') ? 'POST' : 'GET',
-        pathAndQuery,
-        headers: { cookie: 'sid=real_cookie_1' },
-        bodyBytes: 0,
-        bodySha256: 'a',
-        personaHandle: 'alice_cookie',
-        nonce: 'n1',
-        ...extraReq,
-      },
-      response: {
-        status: 200,
-        headers: setCookie ? { 'set-cookie': setCookie } : {},
-        bodyBytes: 11,
-        bodySha256: 'b',
-        mediaType: 'application/json',
-      },
-      body: '{"ok":true}',
-    })
-
-  const strictRec = mkRec('/api/s-strict', 'sid=real_cookie_1; Path=/; HttpOnly; SameSite=Strict')
-  const laxRec = mkRec('/api/s-lax', 'sid=real_cookie_1; Path=/; HttpOnly; SameSite=Lax')
-  const omittedRec = mkRec('/api/s-omitted', 'sid=real_cookie_1; Path=/; HttpOnly')
-  const noneRec = mkRec('/api/s-none', 'sid=real_cookie_1; Path=/; HttpOnly; SameSite=None; Secure')
-  const probeOwnNone = mkRec(
-    '/api/probe-own-none',
-    'sid=real_cookie_1; Path=/; HttpOnly; SameSite=None; Secure',
-  )
-  const probePlain = mkRec('/api/probe-plain')
-
-  // Probe's own SameSite=None never outranks a bound Strict, Lax, or omitted issuance.
-  assert.equal(deriveRecordAuthMeta(probeOwnNone, [strictRec]).sameSite, 'Strict')
-  assert.equal(deriveRecordAuthMeta(probeOwnNone, [laxRec]).sameSite, 'Lax')
-  assert.equal(deriveRecordAuthMeta(probeOwnNone, [omittedRec]).sameSite, 'omitted')
-
-  // Citation order between None and omitted never affects the result (omitted is strictly stricter than None).
-  assert.equal(deriveRecordAuthMeta(probePlain, [noneRec, omittedRec]).sameSite, 'omitted')
-  assert.equal(deriveRecordAuthMeta(probePlain, [omittedRec, noneRec]).sameSite, 'omitted')
-  assert.equal(deriveRecordAuthMeta(probePlain, [noneRec, omittedRec, laxRec]).sameSite, 'Lax')
-  assert.equal(deriveRecordAuthMeta(probePlain, [noneRec, strictRec, omittedRec]).sameSite, 'Strict')
-
-  // Login-time persona custody attestation (vaultCookieSameSite) also bounds the probe's own SameSite=None.
-  const custodyProbe = (attested: 'Strict' | 'Lax' | 'omitted') =>
-    mkRec('/api/probe-custody', 'sid=real_cookie_1; Path=/; HttpOnly; SameSite=None; Secure', {
-      wireCredentialProvenance: {
-        cookieNames: ['sid'],
-        vaultCookieNames: ['sid'],
-        jarCookieNames: [],
-        headerNames: [],
-        vaultHeaderNames: [],
-        callerAuthHeaderNames: [],
-        sources: ['vault'],
-        authMutated: false,
-        vaultCookieSameSite: { sid: attested },
-      },
-    })
-  assert.equal(deriveRecordAuthMeta(custodyProbe('Strict'), []).sameSite, 'Strict')
-  assert.equal(deriveRecordAuthMeta(custodyProbe('Lax'), []).sameSite, 'Lax')
-  assert.equal(deriveRecordAuthMeta(custodyProbe('omitted'), []).sameSite, 'omitted')
 })

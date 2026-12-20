@@ -4,9 +4,7 @@
  *   1. Pure `signed_url_mint` oracle (`src/server/kernel/support/signed-url-*.ts`) fails closed on benign
  *      multi-folder presigns, persona/origin/route/status gate violations, identical signatures, redacted
  *      request planes and non-auth-denied write-mint controls — deterministically.
- *   2. Pure structural comparison (`kernel/support/structural-diff.ts::assessStructuralDifferential`) never lets
- *      rotating per-request tokens fake a differential (the worker-digest wrappers were prod-dead and deleted by
- *      BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF).
+ *   2. (retired: the prod-dead structural comparison core `kernel/support/structural-diff.ts` was deleted by DJ-BL6-S3.)
  *   3. Pure boolean-pair mint (`kernel/support/boolean-pair.ts`) only mints through the kernel oracle seam.
  *   4. (retired: the prod-dead composite script verdict core was deleted by BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR.)
  *   5. Governance: the 4 demoted runners (verify-rpc, verify-support, verify-runner, agent-script-proof) are
@@ -26,10 +24,6 @@ import {
 } from '../src/server/kernel/support/signed-url-exchange.ts'
 import { assessSignedUrlMintDifferential, type SignedUrlMintExchange } from '../src/server/kernel/support/signed-url-mint.ts'
 import { parseSignedCloudUrl } from '../src/server/kernel/support/signed-url-parse.ts'
-import { assessStructuralDifferential, type StructuralRead } from '../src/server/kernel/support/structural-diff.ts'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { sealOfflineSnapshotForTests } from '../src/server/kernel/evidence-view/seal.ts'
-import type { EvidenceView } from '../src/server/kernel/evidence-view/types.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -41,19 +35,20 @@ const NEW_PURE_KERNEL_FILES = [
   'src/server/kernel/support/signed-url-traversal.ts',
   'src/server/kernel/support/signed-url-exchange.ts',
   'src/server/kernel/support/signed-url-parse.ts',
-  'src/server/kernel/support/structural-diff.ts',
   'src/server/kernel/support/boolean-pair.ts',
 ] as const
 
 /**
  * Files that left the manifest (historical covers stay valid): prod-dead verdict cores deleted outright
- * (BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR), and the discovery-shared core similarity primitive whose only kernel
- * caller (`structuralDiffNormalized`) was deleted by BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF.
+ * (BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR), the discovery-shared core similarity primitive whose only kernel
+ * caller (`structuralDiffNormalized`) was deleted by BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF, and the zero-caller
+ * structural comparison core deleted by DJ-BL6-S3.
  */
 const DELETED_KERNEL_FILES: ReadonlySet<string> = new Set([
   'src/server/kernel/receipts/composite-script.ts',
   'src/server/kernel/receipts/script-replay.ts',
   'src/server/core/text/response-similarity.ts',
+  'src/server/kernel/support/structural-diff.ts',
 ])
 
 // ---------------------------------------------------------------------------
@@ -238,45 +233,6 @@ test('BLK-P0: a route name is never write-capability evidence for a read-only mi
   assert.equal(unauthMint(body, SAS_WRITE_URL).confirmed, true)
 })
 
-// ---------------------------------------------------------------------------
-// 2. structural comparison + worker digests
-// ---------------------------------------------------------------------------
-
-/** C60: an offline sealed snapshot of differential reads (send order = position; each body a whole raw-wire response). */
-const sealedReads = (
-  arms: ReadonlyArray<readonly ['control' | 'variant', string]>,
-): readonly [EvidenceView, StructuralRead[]] => {
-  const epoch = { id: 'structural-reads' }
-  const view = sealOfflineSnapshotForTests(arms.map(([, text], i) => ({
-    exchangeId: `read-${i}`, epoch, seq: i + 1, sent: null, done: null, target: '/', status: 200,
-    responseBody: { kind: 'raw_wire', text, wireBytes: Buffer.byteLength(text), declaredBytes: null, captureTruncated: false },
-  })))
-  return [view, arms.map(([arm], i) => ({ arm, ref: view.ref(`read-${i}`) as AttestedExchangeRef }))]
-}
-/** Host send-order reads (position) for the drift-masked structural differential. */
-const seqReads = (...arms: ReadonlyArray<readonly ['control' | 'variant', string]>) => sealedReads(arms)
-
-test('W4-A3.2: rotating request ids / timestamps never fake a structural differential', () => {
-  const bodies = ['w4a3_sd_ctl_1', 'w4a3_sd_var_1', 'w4a3_sd_ctl_2', 'w4a3_sd_var_2']
-    .map(id => corpusCase.exchanges.find(e => e.id === id)!.body)
-  const reads = seqReads(['control', bodies[0]!], ['variant', bodies[1]!], ['variant', bodies[3]!], ['control', bodies[2]!])
-  const assessed = assessStructuralDifferential(...reads)
-  assert.equal(assessed.kind, 'compared')
-  assert.equal(assessed.kind === 'compared' && assessed.normalizedEqual, true, 'rotating values sit in drift slots')
-  assert.deepEqual(assessed.kind === 'compared' && assessed.delta, [], 'no evidence token survives drift masking')
-  assert.equal(assessStructuralDifferential(...seqReads()).kind, 'insufficient_reads', 'empty arms fail closed')
-})
-
-test('W4-A3.2: a stable real field delta is a compared, non-equal differential with evidence tokens', () => {
-  const ctl = '{"plan":"basic","owner":"alice"}'
-  const vrt = '{"plan":"enterprise","owner":"alice"}'
-  const res = assessStructuralDifferential(...seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl]))
-  assert.equal(res.kind, 'compared')
-  if (res.kind !== 'compared') return
-  assert.equal(res.normalizedEqual, false)
-  assert.ok(res.delta.length > 0 && res.similarity < 1)
-})
-
 test('W4-A3.5: the W4-A3 FP parity case is a rejecting case covering every new live kernel module', () => {
   const manifest = loadKernelManifestStrict(REPO_ROOT)
   assert.equal(corpusCase.id, 'arch-w4a3-final-runners-demotion-fp')
@@ -401,12 +357,3 @@ test('W4-A3.6 (R3-05 review): signed-url oracle rejects opaque/non-HTTP origins,
   assert.equal(neonRes.rejectedBy, 'signed_url_missing_or_invalid')
 })
 
-test('W4-A3.6 (R3-05 review): structural-diff stays sound on prototype keys and fail closed on single reads', () => {
-  const ctl = '{"__proto__":"a","constructor":"b","plan":"basic"}'
-  const vrt = '{"__proto__":"a","constructor":"b","plan":"enterprise"}'
-  const twin = assessStructuralDifferential(...seqReads(['control', ctl], ['variant', vrt], ['variant', vrt], ['control', ctl]))
-  assert.equal(twin.kind === 'compared' && !twin.normalizedEqual && twin.delta.length > 0, true, 'the twin confirms')
-  const same = assessStructuralDifferential(...seqReads(['control', ctl], ['variant', ctl], ['variant', ctl], ['control', ctl]))
-  assert.equal(same.kind === 'compared' && same.normalizedEqual && same.delta.length === 0, true, 'identical arms never differ')
-  assert.equal(assessStructuralDifferential(...seqReads(['control', ctl], ['variant', vrt])).kind, 'insufficient_reads')
-})

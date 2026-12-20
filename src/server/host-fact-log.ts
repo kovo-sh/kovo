@@ -163,19 +163,6 @@ export function hasVaultScrubbedRequestPlane(input: {
   return false
 }
 
-export function stepHasRedactedRequestPlane(
-  step: Pick<
-    ImpactStep,
-    'pathAndQuery' | 'route' | 'requestHeaders' | 'requestJson' | 'requestBody'
-  >,
-): boolean {
-  return hasVaultScrubbedRequestPlane({
-    pathAndQuery: step.pathAndQuery ?? step.route ?? null,
-    requestHeaders: step.requestHeaders ?? null,
-    rawRequestBody: stringifyJsonOrRaw(step.requestJson) ?? step.requestBody ?? null,
-  })
-}
-
 export function assertCleanKernelRequestPlane(
   input: {
     exchangeId?: string
@@ -901,54 +888,6 @@ function isBoundSameSiteCandidate(
   const to = tO ? normalizeOriginKey(tO) : '',
     co = cO ? normalizeOriginKey(cO) : ''
   return Boolean(to && to !== 'null' && co === to && ((tS && tS === cS) || (tA && tA === cA)))
-}
-
-type RecordWithPlacement = VerifyTranscriptRecord & {
-  request?: VerifyTranscriptRecord['request'] & {
-    credentialPlacement?: HostCredentialPlacement
-    wireCredentialProvenance?: WireCredentialProvenance
-    sessionId?: string | null
-  }
-}
-
-/** R3-H-5: Derive authoritative placement + ambient auth + strictly cookie-bound SameSite from a VerifyTranscriptRecord. */
-export function deriveRecordAuthMeta(
-  record: VerifyTranscriptRecord | undefined,
-  boundRecords?: readonly (VerifyTranscriptRecord | undefined)[],
-): { placement: HostCredentialPlacement; ambientAuth: AmbientAuth; sameSite: string | null } {
-  const rec = record as RecordWithPlacement | undefined
-  const req = rec?.request
-  const placement = deriveCredentialPlacement(
-    req?.headers,
-    req?.credentialPlacement,
-    req?.wireCredentialProvenance,
-  )
-  const ambientAuth = deriveAmbientAuthFromHeaders(req?.headers, undefined, placement)
-  const authCookie = placement.authenticatingCookieName?.trim().toLowerCase() ?? null
-  if (!rec || placement.mixed || ambientAuth !== 'cookie' || !authCookie) {
-    return { placement, ambientAuth, sameSite: null }
-  }
-  // Caller (citation) order is untrusted and this record path has no host order: every bound issuance (and the record's
-  // own response) is a possible jar state, so the strictest reading wins (`'None'` never outranks a bound `'Strict'`).
-  const side = (r: VerifyTranscriptRecord): SameSiteBindSide => {
-    const q = (r as RecordWithPlacement).request
-    return [
-      q?.origin,
-      q?.personaHandle ?? null,
-      q?.sessionId ?? q?.wireCredentialProvenance?.session ?? null,
-    ]
-  }
-  const readings = [
-    custodyAttestedSameSite(req?.wireCredentialProvenance, authCookie),
-    ...[rec, ...(boundRecords ?? [])]
-      .filter(
-        c =>
-          c === rec ||
-          (c && c.exchangeId !== rec.exchangeId && isBoundSameSiteCandidate(side(rec), side(c))),
-      )
-      .map(c => extractSameSiteFromHeaders(c?.response?.headers, authCookie)),
-  ].filter(v => v !== null)
-  return { placement, ambientAuth, sameSite: readings.length ? readings.reduce(stricterOf) : null }
 }
 
 function safeJsonParse(raw: string | null | undefined): unknown {

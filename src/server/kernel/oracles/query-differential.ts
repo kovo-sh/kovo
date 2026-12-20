@@ -486,48 +486,6 @@ function operandTokenAsymmetric(
   )
 }
 
-/** Request plane of one `structural_diff` read (host-recorded request + persona). */
-export interface PairedRead {
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly headers: Readonly<Record<string, string>>
-  readonly body: string | null
-  readonly personaHandle?: string | null
-}
-
-/**
- * `same_request_repeats` for a paired N-round differential (`structural_diff`; R3-05 C51 review round 3): round `i`
- * pairs `controls[i]` with `variants[i]`. Every arg group, request header, persona, method + path or raw body that
- * separates a round's arms must carry pairwise-distinct values across ALL reads of both arms, else a response frozen
- * per request (cache keyed on the operand, per-request frozen clock) never drifts within an arm and reads as a stable
- * control-vs-variant delta. Byte-identical arm requests cannot key such a cache apart (no separating group is not a
- * repeat); a missing request or an over-cap decode counts as a repeat (fail closed).
- */
-export function pairedOperandsRepeat(
-  controls: readonly (PairedRead | null)[],
-  variants: readonly (PairedRead | null)[],
-): boolean {
-  const maps: Map<string, string>[] = []
-  for (const r of [...controls, ...variants]) {
-    const req = r && { ...r, body: r.body ?? undefined }
-    const args = req && nonEmpty(req.method) && nonEmpty(req.pathAndQuery) ? argGroups(req) : null
-    if (!req || !args) return true
-    for (const [k, v] of headerMap(req)) args.set(`\u0000header:${k}`, v)
-    args.set('\u0000persona', r.personaHandle ?? '')
-    // Round 4: path segments, method and opaque bodies decode to no arg group but still key a per-request cache.
-    const q = r.pathAndQuery.indexOf('?')
-    const path = q < 0 ? r.pathAndQuery : r.pathAndQuery.slice(0, q)
-    args.set('\u0000route', `${r.method.trim().toUpperCase()} ${path}`)
-    args.set('\u0000body', r.body ?? '')
-    maps.push(args)
-  }
-  const rounds = Math.min(controls.length, variants.length)
-  const separating = [...new Set(maps.flatMap(m => [...m.keys()]))].filter(g =>
-    maps.slice(0, rounds).some((c, i) => c.get(g) !== maps[controls.length + i]!.get(g)),
-  )
-  return separating.some(g => new Set(maps.map(m => m.get(g) ?? null)).size !== maps.length)
-}
-
 const QD_EPOCH: TimelineEpoch = Object.freeze({ id: 'query-differential-arms' })
 
 /** One sealed view over the five reads (`null` = unsealable: an empty or duplicate id, already rejected upstream). */

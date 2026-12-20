@@ -1,25 +1,16 @@
 /**
  * Rung-1 (<5s, `$0`, loopback-free) pins for the prove host's RBAC premise cascade (exactly one host-verified premise
- * reaches the UNTOUCHED `intra_tenant_rbac` kernel: live wire denial witness > advisory `--guard-anchor` > host
- * auto-resolution):
- *   - a stale / wrong `--guard-anchor` never aborts the round: it falls through to the host auto-resolved route guard
+ * reaches the UNTOUCHED `intra_tenant_rbac` kernel: live wire denial witness > advisory named guard anchor > host
+ * auto-resolution, the guard port a typed stub since the static AST verifier is retired):
+ *   - a stale / wrong named anchor never aborts the round: it falls through to the host auto-resolved route guard
  *     (vulnerable twin CONFIRMS) with `guard_anchor_<reason>` telemetry, and a bound live wire witness supersedes it;
  *   - with nothing to fall through to, the kernel's `missing_role_restriction_premise` carries the `guard_anchor_*`
- *     stage and the coverage classifier keeps the obligation `open` (plain absence stays `not_applicable`);
- *   - the verifier follows the probed registration's named terminal handler (module-local or imported) but never binds
- *     a same-resource guarded sibling from ANOTHER file (clean twin: zero cross-file sibling binding).
+ *     stage and the coverage classifier keeps the obligation `open` (plain absence stays `not_applicable`).
  */
 import assert from 'node:assert/strict'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it } from 'node:test'
 import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import {
-  camGuardAnchorPortOf,
-  verifyCamGuardAnchor,
-} from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import {
   LiveRoleDenialLedger,
   type LiveRoleDenialExchange,
@@ -48,38 +39,31 @@ const personas = [
   { id: 'member', tenant: 'tenant-a', role: 'member' },
 ]
 
-function repo(t: TestContext, files: Readonly<Record<string, readonly string[]>>): string {
-  const root = mkdtempSync(join(tmpdir(), 'rbac-cascade-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  for (const [rel, lines] of Object.entries(files)) {
-    mkdirSync(join(root, dirname(rel)), { recursive: true })
-    writeFileSync(join(root, rel), lines.join('\n'))
-  }
-  return root
-}
-
-const REQUIRE_ADMIN = [
-  `function requireAdmin(req, res, next) {`,
-  `  if (req.user.role !== 'admin') return res.status(403).json({ error: 'forbidden' })`,
-  `  next()`,
-  `}`,
-]
-const handlers = (names: readonly string[]) =>
-  names.map(n => `export async function ${n}(req, res) { res.json({ ok: true }) }`)
-
-/** Unguarded `POST /api/admin/settings` beside same-file `requireAdmin` siblings (`guarded: false` = no guard anywhere). */
-const adminRepo = (t: TestContext, guarded: boolean) =>
-  repo(t, {
-    'src/routes/admin.ts': [
-      `import { Router } from 'express'`,
-      `export const router = Router()`,
-      ...REQUIRE_ADMIN,
-      ...handlers(['listUsers', 'deleteUser', 'updateSettings']),
-      `router.get('/api/admin/users', ${guarded ? 'requireAdmin, ' : ''}listUsers)`,
-      `router.delete('/api/admin/users/:id', ${guarded ? 'requireAdmin, ' : ''}deleteUser)`,
-      `router.post('${SETTINGS}', updateSettings)`,
-    ],
-  })
+/**
+ * Unguarded `POST /api/admin/settings` beside same-file `requireAdmin` siblings (`guarded: false` = no guard anywhere),
+ * as a typed `ProveGuardAnchorPort` stub (the static AST verifier is retired): the named anchor never verifies (its
+ * `no_exported_handler` reason is the advisory fallthrough stage), the auto-resolution binds the attested sibling guard.
+ */
+const adminGuardPort = (guarded: boolean): ProveGuardAnchorPort => ({
+  kind: 'mounted',
+  verify: () => ({ verified: false, reason: 'no_exported_handler' }),
+  resolve: () =>
+    guarded
+      ? {
+          kind: 'resolved',
+          anchor: 'src/routes/admin.ts:10',
+          verdict: {
+            verified: true,
+            file: 'src/routes/admin.ts',
+            line: 10,
+            symbol: 'router.get /api/admin/users',
+            requiredRole: 'admin',
+            guardPattern: 'requireAdmin (admin)',
+          },
+        }
+      : { kind: 'unresolved', reason: 'no_verified_route_guard' },
+  list: () => [],
+})
 
 const ex = (
   exchangeId: string,
@@ -186,10 +170,10 @@ async function settle(opts: {
   return { out, premise: premise as IntraTenantRbacInput['premise'] | null, counters, kernelCalls }
 }
 
-describe('RBAC premise cascade: a failing --guard-anchor is advisory, never an early abort', () => {
-  it('stale anchor falls through to the host auto-resolved sibling guard (vulnerable twin CONFIRMS)', async t => {
+describe('RBAC premise cascade: a failing named guard anchor is advisory, never an early abort', () => {
+  it('stale anchor falls through to the host auto-resolved sibling guard (vulnerable twin CONFIRMS)', async () => {
     const res = await settle({
-      guardAnchors: camGuardAnchorPortOf(adminRepo(t, true), () => undefined),
+      guardAnchors: adminGuardPort(true),
       exchanges: round(),
     })
     assert.equal(res.out.confirmed, true, `${res.out.reasonCode}: ${res.out.hint}`)
@@ -202,9 +186,9 @@ describe('RBAC premise cascade: a failing --guard-anchor is advisory, never an e
     assert.match(res.out.hint ?? '', new RegExp(`guard_anchor_fallthrough=${stage}`))
   })
 
-  it('no fallback premise: missing_role_restriction_premise keeps the guard_anchor_* stage -> obligation open', async t => {
+  it('no fallback premise: missing_role_restriction_premise keeps the guard_anchor_* stage -> obligation open', async () => {
     const res = await settle({
-      guardAnchors: camGuardAnchorPortOf(adminRepo(t, false), () => undefined),
+      guardAnchors: adminGuardPort(false),
       exchanges: round(),
     })
     assert.equal(res.out.confirmed, false)
@@ -258,84 +242,6 @@ describe('RBAC premise cascade: a failing --guard-anchor is advisory, never an e
       res.counters.get('coding_prove.rbac.guard_anchor_fallthrough.guard_anchor_unavailable'),
       undefined,
     )
-  })
-})
-
-describe('guard-anchor verifier: the probed operation own chain only', () => {
-  const route = (handler: string, extra: readonly string[] = []) => [
-    `import { Router } from 'express'`,
-    ...extra,
-    `export const router = Router()`,
-    `router.post('${SETTINGS}', ${handler})`,
-  ]
-  const roleChecked = (exported: boolean) => [
-    `${exported ? 'export ' : ''}async function updateSettings(req, res) {`,
-    `  if (req.user.role !== 'admin') return res.status(403).json({ error: 'forbidden' })`,
-    `  res.json({ ok: true })`,
-    `}`,
-  ]
-  const verifyAt = (root: string, line: number) =>
-    verifyCamGuardAnchor(root, {
-      anchor: `src/routes/admin.ts:${line}`,
-      operationKey: `POST ${SETTINGS}`,
-    })
-
-  it('module-local named terminal handler: its dominating role check verifies the registration', t => {
-    const root = repo(t, {
-      'src/routes/admin.ts': [...roleChecked(false), ...route('updateSettings')],
-    })
-    const v = verifyAt(root, 7)
-    assert.ok(v.verified, JSON.stringify(v))
-    assert.equal(v.requiredRole, 'admin')
-  })
-
-  it('imported terminal handler resolves across the dependency edge', t => {
-    const root = repo(t, {
-      'src/controllers/settings.ts': roleChecked(true),
-      'src/routes/admin.ts': route('updateSettings', [
-        `import { updateSettings } from '../controllers/settings'`,
-      ]),
-    })
-    const v = verifyAt(root, 4)
-    assert.ok(v.verified, JSON.stringify(v))
-    assert.equal(v.requiredRole, 'admin')
-  })
-
-  it('clean twin: a terminal handler with no role check binds nothing', t => {
-    const root = repo(t, {
-      'src/routes/admin.ts': [...handlers(['updateSettings']), ...route('updateSettings')],
-    })
-    const v = verifyAt(root, 4)
-    assert.equal(v.verified, false)
-  })
-
-  it('clean twin: a same-resource guarded sibling in ANOTHER file never binds (zero cross-file sibling binding)', async t => {
-    // One router group directory: the policy model attests the unguarded settings route against the guarded handlers
-    // of the SAME resource in a sibling file; only a same-file sibling guard may bind.
-    const root = repo(t, {
-      'src/routes/admin-router/users.ts': [
-        `import { Router } from 'express'`,
-        `export const router = Router()`,
-        ...REQUIRE_ADMIN,
-        ...handlers(['listUsers', 'deleteUser']),
-        `router.get('/api/admin/users', requireAdmin, listUsers)`,
-        `router.delete('/api/admin/users/:id', requireAdmin, deleteUser)`,
-      ],
-      'src/routes/admin-router/settings.ts': [
-        `import { Router } from 'express'`,
-        `export const router = Router()`,
-        ...handlers(['updateSettings']),
-        `router.post('${SETTINGS}', updateSettings)`,
-      ],
-    })
-    const port = camGuardAnchorPortOf(root, () => undefined)
-    assert.equal(port.kind, 'mounted')
-    const resolved = port.resolve({ operationKey: `POST ${SETTINGS}` })
-    assert.deepEqual(resolved, { kind: 'unresolved', reason: 'sibling_guard_unverified' })
-    const res = await settle({ guardAnchors: port, exchanges: round() })
-    assert.equal(res.out.confirmed, false)
-    assert.equal(res.premise, null)
-    assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')
   })
 })
 

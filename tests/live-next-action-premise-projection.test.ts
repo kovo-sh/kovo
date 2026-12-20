@@ -12,7 +12,6 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import {
   buildHostRolePremisesFromPolicy,
   type PolicyRolePremiseInput,
@@ -38,9 +37,7 @@ const MIDDLEWARE = 'apps/web/lib/utils/action-client-middleware.ts'
 const ACTIONS = 'apps/web/modules/webhooks/actions.ts'
 const HELPERS = 'apps/web/lib/organization/access.ts'
 const DELETE_ID = 'c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00'
-const UPDATE_ID = 'beef0000beef0000beef0000beef0000beef0000'
 const PAGE = '/environments/env_1/webhooks'
-const KEY = (id: string): string => `POST /environments/:id/webhooks#next-action:${id}`
 
 const middleware = `
 export const checkAuthorizationUpdated = async ({ userId, organizationId, access }) => {
@@ -150,78 +147,4 @@ test('the projection keeps an attested sibling premise on any resource name; una
   )
   const read = premise({ ...sibling, operationHint: 'GET /webhooks/:id', siblingAttested: true })
   assert.deepEqual(buildHostRolePremisesFromPolicy([read]), [], 'never on a read')
-})
-
-// ---- 3. multiplexed action module: one guarded sibling + lone weak mutation ---------------------------------------
-
-type PremiseModel = Parameters<typeof resolveVerifiedRolePremise>[0]
-const weakLead = (
-  symbol: string,
-  id: string,
-  line: number,
-): PolicyModel['guardLevelLeads'][number] => ({
-  id: `lead_${symbol}`,
-  language: 'typescript',
-  resource: 'webhooks',
-  file: ACTIONS,
-  line,
-  enclosingSymbol: symbol,
-  operationHint: KEY(id),
-  routeHint: KEY(id),
-  nextActionId: id,
-  verb: 'POST',
-  guardStrengthTier: 'authn_only',
-  sensitivity: 'mutation',
-  targetInput: true,
-})
-/** Multiplexed-only model: no extractor sibling-divergence premise, so only the action-module group can attest. */
-const moduleModel = (extraLeads: PolicyModel['guardLevelLeads']): PremiseModel => ({
-  rolePremises: [
-    {
-      kind: 'whitebox_guard_premise',
-      resource: 'webhooks',
-      operationHint: KEY(DELETE_ID),
-      requiredRoles: ['owner', 'admin'],
-      file: ACTIONS,
-      line: 8,
-      evidenceSummary: 'checkAuthorizationUpdated(..) roles owner|admin',
-    },
-  ],
-  rules: [
-    {
-      role: 'admin',
-      action: 'delete',
-      objectType: 'webhooks',
-      scope: 'tenant',
-      guardKind: 'role_call',
-      file: ACTIONS,
-      line: 8,
-      enclosingSymbol: 'deleteWebhookAction',
-      language: 'typescript',
-      routeHint: KEY(DELETE_ID),
-    } as PolicyModel['rules'][number],
-  ],
-  guardLevelLeads: [weakLead('updateWebhookAction', UPDATE_ID, 20), ...extraLeads],
-  missingGuardLeads: [],
-})
-
-test('one guarded sibling attests the lone weak mutation of an action module; a second weak mutation fails closed', () => {
-  const hit = resolveVerifiedRolePremise(moduleModel([]), KEY(UPDATE_ID))
-  assert.equal(hit?.kind, 'sibling_handler_premise')
-  assert.equal(hit?.requiredRole, 'admin')
-  assert.equal(hit?.kernelPremise?.kind, 'whitebox_guard')
-  const crowded = moduleModel([weakLead('renameWebhookAction', 'a'.repeat(40), 30)])
-  assert.equal(
-    resolveVerifiedRolePremise(crowded, KEY(UPDATE_ID)),
-    undefined,
-    'not the lone weak mutation',
-  )
-  const privilegedRead = {
-    ...weakLead('listWebhooksAction', 'b'.repeat(40), 40),
-    sensitivity: 'privileged_read' as const,
-  }
-  assert.equal(
-    resolveVerifiedRolePremise(moduleModel([privilegedRead]), KEY(UPDATE_ID))?.requiredRole,
-    'admin',
-  )
 })

@@ -2,7 +2,7 @@
  * Deep Audit R2 clean-twin counterexample pins (L01 P0-3, L04 P0-1, L04 P0-2). Defensive QA framing, pure, in-process:
  *
  * 1. Cross-tenant self-grant guard: every RFC 9110 non-replay-safe method (`PATCH`, `DELETE`, ...) is guarded and the
- *    body is read through the canonical `extractWireLeaves` grammar (multipart / nested JSON), while replay-safe reads,
+ *    body is read through the canonical `extractWireLeafSet` grammar (multipart / nested JSON), while replay-safe reads,
  *    own-tenant identities, and prose mentions stay unrefused (clean twin).
  * 2. JSON-RPC codec: a body-carried JSON-RPC call is never a read (no method-name verb guessing, no `GET` carrier
  *    credit) and JSON-RPC needs explicit framing (`jsonrpc: "2.0"` or a declared `application/json-rpc` media type) —

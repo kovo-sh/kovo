@@ -1,25 +1,25 @@
 /**
  * Rung-1 (<5s, `$0`) pins for the zero-send `kovo-run --premise '<METHOD> <path>' --as <persona>` RBAC premise query:
  *   - parity: on the same settlement inputs the query reports exactly what `settleProveIntraTenantRbac` resolves
- *     (live-ledger denial witness count + resolver miss, named / auto guard anchor) and names the
- *     source the settlement binds first;
+ *     (live-ledger denial witness count + resolver miss, named / auto guard anchor of a stubbed guard port)
+ *     and names the source the settlement binds first;
  *   - zero egress: no fetch, no `memberAlive` send, no anon control, no kernel evaluation;
- *   - CLI: grammar, fail-closed usage errors (missing `--as`, malformed operation, a script, `--prove` mix), the
+ *   - CLI: grammar, fail-closed usage errors (missing `--as`, malformed operation, a script, `--prove` mix, the retired
+ *     `--guard-anchor` / `--guard-scope` / bare `--premise`), the
  *     audit-worker zero-egress admission, and a real worker session over the hosted runtime on 127.0.0.1 that sends 0.
  */
 import assert from 'node:assert/strict'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, before, describe, it, type TestContext } from 'node:test'
+import { join } from 'node:path'
+import { after, before, describe, it } from 'node:test'
 import type {
   RbacPremiseOperationQuery,
   RbacPremiseQueryResult,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { camGuardAnchorPortOf } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { premiseQueryOf } from '../src/server/engine/coding-swarm/kovo-run-premise.ts'
 import {
   isZeroEgressKovoRun,
@@ -67,31 +67,31 @@ const personas = [
 ]
 const SCOPE = { targetOrigin: ORIGIN, allowedOrigins: new Set([ORIGIN]) }
 
-/** `true` = `updateSettings` sits beside same-file `requireAdmin` siblings; `false` = no guard anywhere. */
-function adminRepo(t: TestContext, guarded: boolean): string {
-  const root = mkdtempSync(join(tmpdir(), 'rbac-premise-query-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const rel = 'src/routes/admin.ts'
-  const guard = guarded ? 'requireAdmin, ' : ''
-  mkdirSync(join(root, dirname(rel)), { recursive: true })
-  writeFileSync(
-    join(root, rel),
-    [
-      `import { Router } from 'express'`,
-      `export const router = Router()`,
-      `function requireAdmin(req, res, next) {`,
-      `  if (req.user.role !== 'admin') return res.status(403).json({ error: 'forbidden' })`,
-      `  next()`,
-      `}`,
-      ...['listUsers', 'deleteUser', 'updateSettings'].map(
-        n => `export async function ${n}(req, res) { res.json({ ok: true }) }`,
-      ),
-      `router.get('/api/admin/users', ${guard}listUsers)`,
-      `router.delete('/api/admin/users/:id', ${guard}deleteUser)`,
-      `router.post('${SETTINGS}', updateSettings)`,
-    ].join('\n'),
-  )
-  return root
+/**
+ * The mounted guard port (typed stub; the static AST verifier is retired): `guarded` resolves the unguarded settings
+ * write to its attested same-file `requireAdmin` sibling, else nothing resolves; a named anchor never verifies.
+ */
+function adminGuardPort(guarded: boolean): ProveGuardAnchorPort {
+  return {
+    kind: 'mounted',
+    verify: () => ({ verified: false, reason: 'no_exported_handler' }),
+    resolve: () =>
+      guarded
+        ? {
+            kind: 'resolved',
+            anchor: 'src/routes/admin.ts:10',
+            verdict: {
+              verified: true,
+              file: 'src/routes/admin.ts',
+              line: 10,
+              symbol: 'router.get /api/admin/users',
+              requiredRole: 'admin',
+              guardPattern: 'requireAdmin (admin)',
+            },
+          }
+        : { kind: 'unresolved', reason: 'no_verified_route_guard' },
+    list: () => [],
+  }
 }
 
 function ex(
@@ -253,14 +253,11 @@ const answered = (r: RbacPremiseQueryResult): OperationAnswer => {
 }
 
 describe('premise query parity with settleProveIntraTenantRbac', () => {
-  it('guarded siblings: the auto guard resolves, the settlement binds it and confirms', async t => {
-    const h = harness(
-      camGuardAnchorPortOf(adminRepo(t, true), () => undefined),
-      {
-        kind: 'unavailable',
-        reason: 'test_no_ledger',
-      },
-    )
+  it('guarded siblings: the auto guard resolves, the settlement binds it and confirms', async () => {
+    const h = harness(adminGuardPort(true), {
+      kind: 'unavailable',
+      reason: 'test_no_ledger',
+    })
     const q = answered(h.query({ target: SETTINGS }))
     assert.equal(q.autoGuard.status, 'resolved')
     assert.equal(q.binds, 'auto_guard')
@@ -271,14 +268,11 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
   })
 
-  it('no guard anywhere: the query names the same gap facts the missing-premise rejection carries', async t => {
-    const h = harness(
-      camGuardAnchorPortOf(adminRepo(t, false), () => undefined),
-      {
-        kind: 'unavailable',
-        reason: 'test_no_ledger',
-      },
-    )
+  it('no guard anywhere: the query names the same gap facts the missing-premise rejection carries', async () => {
+    const h = harness(adminGuardPort(false), {
+      kind: 'unavailable',
+      reason: 'test_no_ledger',
+    })
     const q = answered(h.query({ target: SETTINGS, guardAnchor: STALE }))
     const out = await h.settle(SETTINGS, STALE)
     assert.equal(out.reasonCode, 'missing_role_restriction_premise')
@@ -353,14 +347,16 @@ describe('kovo-run --premise grammar', () => {
       persona: 'member',
       guardAnchor: null,
     })
-    const anchored = premiseQueryOf(
-      premiseArgs([...argv, '--guard-anchor', 'src/a.ts:3', '--guard-scope', 'sibling']),
-      undefined,
+    // The static guard verifier is retired: its CLI flags are unknown, and a bare `--premise` lists nothing.
+    assert.match(
+      String(parse([...argv, '--guard-anchor', 'src/a.ts:3'])),
+      /unknown flag '--guard-anchor'/,
     )
-    assert.deepEqual((anchored as RbacPremiseOperationQuery).guardAnchor, {
-      anchor: 'src/a.ts:3',
-      scope: 'sibling',
-    })
+    assert.match(
+      String(parse([...argv, '--guard-scope', 'sibling'])),
+      /unknown flag '--guard-scope'/,
+    )
+    assert.match(String(parse(['--premise'])), /--premise needs a value/)
     assert.equal(isZeroEgressKovoRun(argv), true)
     assert.equal(isZeroEgressKovoRun(['--args', '{}']), false)
     assert.ok(renderKovoRunUsage().includes(`--premise '<METHOD> <path>' --as <persona>`))

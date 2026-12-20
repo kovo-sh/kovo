@@ -195,16 +195,25 @@ export type EntityPathResult =
   | { readonly ok: true; readonly entityPath: CodecPath }
   | { readonly ok: false; readonly reason: EntityPathReason }
 
+/** DJ-3 S4: a sibling entity read: the same read addressed at another handle, with its own sealed document. */
+export interface SiblingEntityDoc {
+  readonly handle: EntityHandle
+  readonly doc: CodecDocument
+}
+
 /**
  * The UNIQUE codec path at which `createDoc` holds exactly the typed `candidateHandle` (`'5'` never equals `5`; the
  * root is never a position). Each readback in `readbackDocs` (empty = none) narrows the candidates to the positions
- * where it holds the same typed handle; a non-positional readback fails closed. Zero positions is `not_found`, more
- * than one is `ambiguous_entity_path`.
+ * where it holds the same typed handle; a non-positional readback fails closed. DJ-3 S4: each positional sibling read
+ * (`siblings`) of a DISTINCT same-kind handle narrows every candidate to the positions where that sibling holds its own
+ * handle (a small-ID key collides with foreign keys / enums at the target, rarely at both); a same-handle sibling
+ * proves nothing and never narrows. Zero positions is `not_found`, more than one is `ambiguous_entity_path`.
  */
 export function deriveEntityPath(
   createDoc: CodecDocument,
   candidateHandle: EntityHandle,
   readbackDocs: readonly CodecDocument[],
+  siblings: readonly SiblingEntityDoc[] = [],
 ): EntityPathResult {
   const identifier =
     candidateHandle.kind === 'string'
@@ -214,12 +223,19 @@ export function deriveEntityPath(
   if (!readbackDocs.every(isPositional)) return { ok: false, reason: 'non_positional' }
   const walk = positionedLeaves(createDoc)
   if (!walk.ok) return walk
+  const distinct = siblings.filter(
+    s =>
+      s.handle.kind === candidateHandle.kind &&
+      s.handle.value !== candidateHandle.value &&
+      isPositional(s.doc),
+  )
   const candidates = walk.leaves
     .filter(({ leaf }) => leafIsHandle(leaf, candidateHandle))
     .map(({ path }) => path)
     .filter(path =>
       readbackDocs.every(doc => entityBoundAt({ path, handle: candidateHandle }, doc).ok),
     )
+    .filter(path => distinct.every(s => entityBoundAt({ path, handle: s.handle }, s.doc).ok))
   const [entityPath] = candidates
   if (entityPath === undefined) return { ok: false, reason: 'not_found' }
   if (candidates.length > 1) return { ok: false, reason: 'ambiguous_entity_path' }

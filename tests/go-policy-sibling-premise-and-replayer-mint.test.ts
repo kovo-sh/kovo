@@ -14,8 +14,6 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { slotResolvedRouteKey } from '../src/server/discovery/audit/sibling-premise-eligibility.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -94,73 +92,4 @@ test('0-FP: unguarded struct-field registration and interface-typed fields bind 
   assert.deepEqual(modelOf(goFiles('*pushhttp.Gateway', 'reqSignedIn')).rolePremises, [])
   // An interface-typed field names no receiver type: the ambiguous `Handle` symbol stays unbound.
   assert.deepEqual(modelOf(goFiles('PushService', 'reqAdmin')).rolePremises, [])
-})
-
-// ---- 2. Non-digit parameterized route segments --------------------------------------------------------------------
-
-const premise = (operationHint: string): PolicyModel['rolePremises'][number] => ({
-  kind: 'whitebox_guard_premise',
-  resource: 'push',
-  operationHint,
-  requiredRoles: ['admin'],
-  file: 'pkg/api/push.go',
-  line: 3,
-  evidenceSummary: 'middleware on Handle requires admin',
-})
-const staticRule = (routeHint: string) =>
-  ({
-    routeHint,
-    role: 'member',
-    file: 'pkg/api/status.go',
-    line: 2,
-    enclosingSymbol: 'Status',
-  }) as never
-
-test('a non-digit concrete segment binds the `:param` route template premise', () => {
-  const model = { rolePremises: [premise(PUSH_KEY)] }
-  const hit = resolveVerifiedRolePremise(model, 'POST /api/live/push/probealpha')
-  assert.equal(hit?.requiredRole, 'admin', JSON.stringify(hit))
-  assert.equal(hit?.operationKey, PUSH_KEY)
-  // `{param}` templates and another verb never cross-bind.
-  const braces = { rolePremises: [premise('POST /api/live/push/{channel}')] }
-  assert.equal(
-    resolveVerifiedRolePremise(braces, 'POST /api/live/push/probealpha')?.requiredRole,
-    'admin',
-  )
-  assert.equal(resolveVerifiedRolePremise(model, 'DELETE /api/live/push/probealpha'), undefined)
-  assert.equal(resolveVerifiedRolePremise(model, 'POST /api/live/push/probealpha/extra'), undefined)
-})
-
-test('0-FP: an exact static route wins over `:param`; an ambiguous best-specificity tie binds nothing', () => {
-  const withStatic = {
-    rolePremises: [premise(PUSH_KEY)],
-    rules: [staticRule('POST /api/live/push/status')],
-  }
-  assert.equal(resolveVerifiedRolePremise(withStatic, 'POST /api/live/push/status'), undefined)
-  assert.equal(
-    resolveVerifiedRolePremise(withStatic, 'POST /api/live/push/probealpha')?.requiredRole,
-    'admin',
-  )
-  const tie = { rolePremises: [premise(PUSH_KEY), premise('POST /api/live/:kind/probealpha')] }
-  assert.equal(resolveVerifiedRolePremise(tie, 'POST /api/live/push/probealpha'), undefined)
-  // The most specific template wins over a looser one.
-  assert.equal(
-    slotResolvedRouteKey('GET /a/b/c', ['GET /a/:x/:y', 'GET /a/b/:y'], () => false),
-    'GET /a/b/:y',
-  )
-})
-
-test('Go struct-field premise binds a non-digit concrete probe key end to end', () => {
-  const m = modelOf(goFiles('*pushhttp.Gateway', 'reqAdmin'))
-  assert.equal(
-    resolveVerifiedRolePremise(m, 'POST /api/live/push/probealpha')?.requiredRole,
-    'admin',
-  )
-  assert.equal(
-    resolveVerifiedRolePremise(
-      modelOf(goFiles('*pushhttp.Gateway', 'reqSignedIn')),
-      'POST /api/live/push/probealpha',
-    ),
-    undefined,
-  )
 })

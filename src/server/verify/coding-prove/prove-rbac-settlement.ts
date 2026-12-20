@@ -9,11 +9,10 @@
  * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else `control`, else the
  * latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. Exactly one
  * host-verified premise reaches the kernel, in cascade order: a live-ledger wire denial witness, else the ADVISORY
- * `--guard-anchor` / `kovo.bind({ guardAnchor })` (one failing host AST verification falls through, its
- * `guard_anchor_<reason>` stage kept as telemetry), else the mounted source repo's auto-resolved route guard of the
- * probe operation, or the verified guard of the same-file sibling handlers the policy model attests the unguarded route
- * against (same AST verification: a resolved deny-exit body only). The untouched kernel judges premise, control and
- * probe.
+ * script-named `kovo.bind({ guardAnchor })` (one the injected `guardAnchors` port does not verify falls through, its
+ * `guard_anchor_<reason>` stage kept as telemetry), else the port's auto-resolved route guard of the probe operation.
+ * Production mounts `guardAnchors` `unavailable` (the static guard verifier is retired), so the live wire witness is
+ * the premise. The untouched kernel judges premise, control and probe.
  */
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
@@ -90,11 +89,11 @@ import { machineCode } from './prove-terminal-evidence.ts'
 
 export type { ProveRbacPersona }
 
-/** The run's live role-denial ledger / `memberAlive` seam (`unavailable` => only an anchored premise). */
+/** The run's live role-denial ledger / `memberAlive` seam (`unavailable` => no wire premise binds). */
 export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
   readonly kernel: BoundKernel
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
-  /** Host source guard-anchor verifier `input.guardAnchor` binds through (per round, re-validated by the kernel). */
+  /** Guard-anchor verifier port `input.guardAnchor` binds through (`unavailable` in production: retired verifier). */
   readonly guardAnchors: ProveGuardAnchorPort
   /** The round's `kovo.bind({ guardAnchor, guardScope })`, else null (`input.guardAnchor` is the CLI spelling). */
   readonly scriptGuardAnchor: ProofScriptGuardAnchor | null

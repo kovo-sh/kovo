@@ -10,9 +10,7 @@
       "symbols": [
         "HOP_SURFACES",
         "HopSurface",
-        "CAUSAL_EDGE_KINDS",
         "CausalEdgeKind",
-        "REPLAY_MODES",
         "ReplayMode",
         "capabilityHandleSchema",
         "sha256HexSchema",

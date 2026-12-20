@@ -38,7 +38,6 @@ import { SELF_ROLE_GRANT_REJECT_CODES } from './self-role-grant.ts'
 import { SHARED_REJECT_CODES, SHARED_RETRY_DISPOSITIONS } from './shared.ts'
 import { SIGNED_URL_REJECT_CODES } from './signed-url.ts'
 import { TEMPORAL_REVOCATION_REJECT_CODES } from './temporal-revocation.ts'
-import { AGGREGATE_COUNT_REJECT_CODES } from './tenancy-canary.ts'
 import { TENANCY_REJECT_CODES, TENANCY_RETRY_DISPOSITIONS } from './tenancy.ts'
 import { TIMING_DOSE_REJECT_CODES } from './timing-dose.ts'
 import type {
@@ -106,7 +105,6 @@ export const ORACLE_REJECT_CODE_REGISTRIES: readonly OracleRejectCodes[] = Objec
   SIGNED_URL_REJECT_CODES,
   TEMPORAL_REVOCATION_REJECT_CODES,
   TENANCY_REJECT_CODES,
-  AGGREGATE_COUNT_REJECT_CODES,
   TIMING_DOSE_REJECT_CODES,
   UNIVERSAL_IMPACT_REJECT_CODES,
   XFF_RATELIMIT_REJECT_CODES,

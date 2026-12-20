@@ -5,23 +5,20 @@
  *     anchor step, bound id, anchor id keys, probe-targeted ids and owner canary echoes;
  *   - frozen `kovo.state` in proving rounds (snapshot readable, writes round-local, explore file untouched);
  *   - the retired `kovo.matrix` is no sandbox member: a script calling it fails and sends nothing;
- *   - `kovo.bind({ control, guardAnchor, guardScope })` aliases reach settlement, and a mounted repo auto-resolves the
- *     probe operation's verified route guard ONLY when its body has a live deny exit (clean twin: 0 FP);
+ *   - `kovo.bind({ control, guardAnchor, guardScope })` aliases reach settlement, and a mounted guard port (typed stub;
+ *     the static AST verifier is retired) auto-resolves the probe operation's verified route guard ONLY when it
+ *     resolves one (unresolved twin and the retired `unavailable` port: 0 FP);
  *   - single settlement: a host-confirmed receipt persists via `persistHostConfirmedReceipt` (sub-class verbatim) and
  *     never reaches a `verifyFinding` re-replay.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it } from 'node:test'
 import type {
   ProofScriptOutcome,
   RuntimeHttpRequest,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostConfirmedProofReceipt } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
-import { camGuardAnchorPortOf } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import type { BoundKernel, IntraTenantRbacInput } from '../src/server/kernel/index.ts'
 import { CodingProveHost, createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
@@ -205,28 +202,28 @@ describe('sandbox: frozen kovo.state and the retired kovo.matrix', () => {
   })
 })
 
-/** White-box repo: an exported handler whose own role check has (or, for the clean twin, lacks) a live deny exit. */
-function guardRepo(t: TestContext, denyExit: boolean): string {
-  const root = mkdtempSync(join(tmpdir(), 'c46-guard-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  mkdirSync(join(root, 'src/routes'), { recursive: true })
-  const check = denyExit
-    ? `  if (req.user.role !== 'owner') return res.status(403).json({ error: 'forbidden' })`
-    : `  if (req.user.role !== 'owner') console.log('not owner')`
-  writeFileSync(
-    join(root, 'src/routes/teams.ts'),
-    [
-      `import { Router } from 'express'`,
-      `export const router = Router()`,
-      `export async function updateTeam(req, res) {`,
-      check,
-      `  res.json({ ok: true })`,
-      `}`,
-      `router.patch('/api/teams/:id', updateTeam)`,
-    ].join('\n'),
-  )
-  return root
-}
+/** The handler's own role check as a host-verified guard verdict (the clean twin's port resolves nothing). */
+const TEAMS_GUARD = {
+  verified: true,
+  file: 'src/routes/teams.ts',
+  line: 4,
+  symbol: 'updateTeam',
+  requiredRole: 'owner',
+  guardPattern: "req.user.role !== 'owner'",
+} as const
+/** A mounted guard port (typed stub; the static AST verifier is retired) over a deny-exit (or no-deny-exit) handler. */
+const teamsGuardPort = (denyExit: boolean): Extract<ProveGuardAnchorPort, { kind: 'mounted' }> => ({
+  kind: 'mounted',
+  verify: ({ anchor }) =>
+    denyExit && anchor === 'src/routes/teams.ts:4'
+      ? TEAMS_GUARD
+      : { verified: false, reason: 'no_role_guard_ast' },
+  resolve: () =>
+    denyExit
+      ? { kind: 'resolved', anchor: 'src/routes/teams.ts:4', verdict: TEAMS_GUARD }
+      : { kind: 'unresolved', reason: 'no_role_guard_ast' },
+  list: () => [],
+})
 
 describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
   const personas = [
@@ -293,8 +290,8 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
     return { out, premise: seen?.premise ?? null, counters }
   }
 
-  it('auto-resolves a verified route guard with a live deny exit; the no-deny-exit twin binds nothing (0 FP)', async t => {
-    const vuln = await settle(camGuardAnchorPortOf(guardRepo(t, true), () => undefined))
+  it('auto-resolves a port-verified route guard; an unresolved twin and the retired port bind nothing (0 FP)', async () => {
+    const vuln = await settle(teamsGuardPort(true))
     const p = vuln.premise
     assert.ok(p?.kind === 'whitebox_guard', JSON.stringify(p))
     assert.deepEqual(
@@ -304,7 +301,7 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
     assert.equal(vuln.counters.get('coding_prove.guard_anchor.auto_resolved'), 1)
     assert.match(vuln.out.hint ?? '', /auto_guard_anchor=src\/routes\/teams\.ts:4/)
 
-    const twin = await settle(camGuardAnchorPortOf(guardRepo(t, false), () => undefined))
+    const twin = await settle(teamsGuardPort(false))
     assert.equal(twin.premise, null)
     assert.equal(
       twin.counters.get('coding_prove.guard_anchor.auto_unresolved.no_role_guard_ast'),
@@ -313,11 +310,12 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
 
     const blackBox = await settle({ kind: 'unavailable', reason: 'no_source_repo' })
     assert.equal(blackBox.premise, null)
+    const retired = await settle({ kind: 'unavailable', reason: 'static_guard_verifier_retired' })
+    assert.equal(retired.premise, null)
   })
 
-  it('kovo.bind({ guardAnchor }) binds through the AST verifier; a differing --guard-anchor conflicts', async t => {
-    const port = camGuardAnchorPortOf(guardRepo(t, true), () => undefined)
-    assert.equal(port.kind, 'mounted')
+  it('kovo.bind({ guardAnchor }) binds through the guard port; a differing ProofScriptInput.guardAnchor conflicts', async () => {
+    const port = teamsGuardPort(true)
     let resolves = 0
     const counted: ProveGuardAnchorPort = {
       ...port,
@@ -415,6 +413,7 @@ describe('single settlement', () => {
           v9CrossOriginRead: null,
           v9CrossSiteOrigin: null,
           v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
+          v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
           v9AdjudicatorTransportOf: () => () =>
             Promise.reject(new Error('fixture: no adjudicator egress')),
           storage: {

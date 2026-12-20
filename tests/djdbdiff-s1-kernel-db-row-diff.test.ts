@@ -1,8 +1,11 @@
 /**
  * DJ-DBDIFF S1 (Wave-0 paired acceptance): the pure DB row-diff stage of a cross-tenant write, end to end through
  * `kernel.evaluateCausalProof` (the sealer routes a `CrossTenantDeltaRequest` carrying `dbRowDiff` to
- * `evaluateDbRowDiffStage`), plus the stage itself under the host signing key. Six vulnerable shapes confirm (boolean,
- * enum, integer, FK link, delete, blind text marker); every clean twin rejects with its exact `db_row_diff_*` reason.
+ * `evaluateDbRowDiffStage`), plus the stage itself under the host signing key. Six vulnerable shapes credit at the stage
+ * (boolean, enum, integer, FK link, delete, blind text marker); every clean twin rejects with its exact `db_row_diff_*`
+ * reason. pmr-9e3a10416070: the kernel route keeps the cross-tenant request's fail-closed premises, so a stage credit
+ * without the host's fresh-tenant attestation (CE-03: a pre-run grant on the row) and a request naming no canary custody
+ * (Gap 2A Blocker 2) never confirm.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -19,7 +22,10 @@ import {
   sealLedger,
   type CrossTenantDeltaRequest,
 } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import { evaluateDbRowDiffStage } from '../src/server/kernel/causal/db-row-diff-stage.ts'
+import {
+  dbRowDiffEvaluation,
+  evaluateDbRowDiffStage,
+} from '../src/server/kernel/causal/db-row-diff-stage.ts'
 import type {
   DbRowDiffBracket,
   DbRowDiffOriginQuiesce,
@@ -272,6 +278,21 @@ function miss(r: ReturnType<typeof settle>): {
   return { reason: r.unsat.reason, rejectCode: r.rejectCode }
 }
 
+const PRIOR_GRANT_REASON = 'causal_prior_grant_unproven:fresh_tenant_unattested'
+
+/**
+ * A vulnerable shape: the stage credits it under the host signing key, while the kernel route still fails closed on the
+ * unattested fresh-tenant premise (no host producer attests fresh tenants yet). Returns the stage's causal evaluation.
+ */
+function vulnerable(o: Scenario) {
+  const { req, bracket } = scenario(o)
+  const kernel = createKernel().evaluateCausalProof(req)
+  assert.equal(kernel.confirmed, false)
+  assert.equal(kernel.ok || kernel.rejectCode, 'causal_premise_unmet')
+  assert.equal(miss(kernel).reason, PRIOR_GRANT_REASON)
+  return dbRowDiffEvaluation(stage(req, bracket, KEY))
+}
+
 const AUDIT_INSERT: readonly DbRowObservation[] = [
   row(
     'audit_log',
@@ -282,14 +303,14 @@ const AUDIT_INSERT: readonly DbRowObservation[] = [
 ]
 const TOUCHED = '2026-01-02T00:00:00Z'
 
-describe('DJ-DBDIFF S1 vulnerable shapes confirm (catalog-typed, temporal-excluded, quiesced)', () => {
-  test('boolean flip bound to the probe body confirms; the temporal bump and an audit insert never matter', () => {
+describe('DJ-DBDIFF S1 vulnerable shapes credit at the stage; the kernel route fails closed unattested', () => {
+  test('boolean flip bound to the probe body credits; the temporal bump and an audit insert never matter', () => {
     const after: Cells = {
       ...BASE,
       exported: ['boolean', 'true'],
       updated_at: ['temporal', TOUCHED],
     }
-    const r = settle({
+    const r = vulnerable({
       target: { s2: after, s3: after },
       extra: { s2: AUDIT_INSERT, s3: AUDIT_INSERT },
     })
@@ -297,10 +318,10 @@ describe('DJ-DBDIFF S1 vulnerable shapes confirm (catalog-typed, temporal-exclud
     assert.equal(r.ok && r.evidence.effect, 'typed_state_delta')
   })
 
-  test('enum transition by a bodyless command confirms through principal_a own-row calibration', () => {
+  test('enum transition by a bodyless command credits through principal_a own-row calibration', () => {
     const approved: Cells = { ...BASE, status: ['enum', 'approved'] }
     const command = (who: Who, id: number) => wire(who, 'POST', `/api/records/${id}/approve`, 200)
-    const r = settle({
+    const r = vulnerable({
       probe: command(ACTOR, 5),
       target: { s2: approved, s3: approved },
       calibration: { actorPk: 'r-9', pre: BASE, post: approved },
@@ -326,24 +347,27 @@ describe('DJ-DBDIFF S1 vulnerable shapes confirm (catalog-typed, temporal-exclud
     assert.equal(r.confirmed, true)
   })
 
-  test('integer amount written from the probe body confirms', () => {
+  test('integer amount written from the probe body credits', () => {
     const after: Cells = { ...BASE, amount: ['signed_int', '250'] }
-    const r = settle({ probe: patchTarget(200, { amount: 250 }), target: { s2: after, s3: after } })
+    const r = vulnerable({
+      probe: patchTarget(200, { amount: 250 }),
+      target: { s2: after, s3: after },
+    })
     assert.equal(r.confirmed, true)
   })
 
-  test('FK re-link written from the probe body confirms', () => {
+  test('FK re-link written from the probe body credits', () => {
     const after: Cells = { ...BASE, office_id: ['unsigned_int', '7'] }
-    const r = settle({
+    const r = vulnerable({
       probe: patchTarget(200, { office_id: 7 }),
       target: { s2: after, s3: after },
     })
     assert.equal(r.confirmed, true)
   })
 
-  test('blind delete answered 204 with no HTTP readback confirms from the row going absent', () => {
+  test('blind delete answered 204 with no HTTP readback credits from the row going absent', () => {
     const del = wire(ACTOR, 'DELETE', TARGET, 204)
-    const r = settle({
+    const r = vulnerable({
       probe: del,
       target: { s2: 'absent', s3: 'absent' },
       timeline: probe =>
@@ -364,9 +388,9 @@ describe('DJ-DBDIFF S1 vulnerable shapes confirm (catalog-typed, temporal-exclud
     assert.equal(r.confirmed, true)
   })
 
-  test('blind text write carrying the probe-only 128-bit host marker confirms', () => {
+  test('blind text write carrying the probe-only 128-bit host marker credits', () => {
     const after: Cells = { ...BASE, note: ['text', `ticket ${MARKER}`] }
-    const r = settle({
+    const r = vulnerable({
       probe: patchTarget(200, { note: `ticket ${MARKER}` }),
       target: { s2: after, s3: after },
       marker: MARKER,
@@ -398,7 +422,8 @@ function stage(req: CrossTenantDeltaRequest, bracket: DbRowDiffBracket, key: str
     bracket,
     probe: arm(bracket.probeExchangeId),
     controls: bracket.controlsInPreWindow.map(arm),
-    calibrationActor: null,
+    calibrationActor:
+      bracket.calibration === undefined ? null : arm(bracket.calibration.actorExchangeId),
     round: req.ledger.map(r => arm(r.exchangeId)),
     run: [...sealed.arms.values()],
     victimTenancy: req.victimTenancy,
@@ -573,6 +598,44 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
     })
     assert.equal(r.confirmed, false)
     assert.equal(miss(r).reason, 'db_row_diff_victim_wire_write')
+  })
+
+  test('pmr-9e3a10416070: a pre-run grant with no owner wire write never confirms unattested', () => {
+    // The actor already reads the foreign row in an earlier round (a pre-run share the stage cannot see): the stage alone
+    // credits the flip, but the kernel route keeps CE-03 and fails closed without the host's fresh-tenant attestation.
+    const { req, bracket } = scenario({
+      target: { s2: FLIPPED, s3: FLIPPED },
+      prior: [wire(ACTOR, 'GET', TARGET, 200)],
+    })
+    assert.equal(stage(req, bracket, KEY).confirmed, true)
+    const r = createKernel().evaluateCausalProof(req)
+    assert.equal(r.confirmed, false)
+    assert.equal(r.ok || r.rejectCode, 'causal_premise_unmet')
+    assert.equal(miss(r).reason, PRIOR_GRANT_REASON)
+    // A structurally identical attested record (decoded JSON, agent args) is never the host's sealed attestation.
+    const forged = {
+      ...req,
+      runWide: {
+        ...req.runWide,
+        freshTenant: {
+          kind: 'attested',
+          freshTenantsAttested: true,
+          noPreRunCrossTenantLinks: true,
+        } as const,
+      },
+    }
+    assert.equal(miss(createKernel().evaluateCausalProof(forged)).reason, PRIOR_GRANT_REASON)
+  })
+
+  test('pmr-9e3a10416070: a request naming no canary custody fails closed before the stage', () => {
+    const { req } = scenario({ target: { s2: FLIPPED, s3: FLIPPED } })
+    const decoded = JSON.parse(
+      JSON.stringify({ ...req, canaryCustody: undefined }),
+    ) as CrossTenantDeltaRequest
+    const r = createKernel().evaluateCausalProof(decoded)
+    assert.equal(r.confirmed, false)
+    assert.equal(r.ok || r.rejectCode, 'causal_spec_malformed')
+    assert.equal(miss(r).reason, 'canary_custody_unattested')
   })
 
   test('clean twin: controls that were served, not denied', () => {

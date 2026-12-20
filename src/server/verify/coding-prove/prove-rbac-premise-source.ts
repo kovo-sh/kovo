@@ -1,7 +1,9 @@
 /**
- * `intra_tenant_rbac` whitebox guard premise sources (split from `prove-rbac-settlement.ts`): the ADVISORY worker-named
- * `--guard-anchor` / `kovo.bind({ guardAnchor })` binding and the mounted source repo's auto-resolved route guard of
- * the probe operation, each host AST-verified before it may reach the untouched kernel as a `whitebox_guard` premise.
+ * `intra_tenant_rbac` whitebox guard premise sources (split from `prove-rbac-settlement.ts`): the ADVISORY script-named
+ * `kovo.bind({ guardAnchor })` binding and the source repo's auto-resolved route guard of the probe operation, each
+ * verified by the injected `ProveGuardAnchorPort` before it may reach the untouched kernel as a `whitebox_guard`
+ * premise. Production mounts the port `unavailable` (the static guard verifier is retired), so every anchor falls
+ * through to the live wire-attested role-denial premise (`LIVE_PREMISE_ADVICE`).
  */
 import type { ProofScriptGuardAnchor } from '../../core/ports/kovo-scan-runtime.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
@@ -21,6 +23,14 @@ export interface GuardPremiseSourceDeps {
 export type GuardAnchorBinding =
   | { readonly kind: 'bound'; readonly premise: IntraTenantRolePremise }
   | { readonly kind: 'rejected'; readonly failedStage: string; readonly hint: string }
+
+/**
+ * The one premise route a rejected guard anchor points the worker at: the run's live wire-attested role-denial ledger
+ * (a recorded same-tenant denial of the lower persona beside the privileged 2xx), inspected with the zero-send query.
+ */
+export const LIVE_PREMISE_ADVICE =
+  'prove the role premise on the wire instead: record the lower persona denied on the same operation beside the ' +
+  "privileged persona's 2xx, then check it with kovo-run --premise '<METHOD> <path>' --as <persona>"
 
 const isParamSeg = (seg: string): boolean => seg.startsWith(':') || seg.startsWith('{')
 const pathSegs = (p: string): string[] => (p.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean)
@@ -45,7 +55,7 @@ function bindProveGuardAnchor(
   if (port.kind === 'unavailable')
     return reject(
       'unavailable',
-      `no mounted source repository (${port.reason}); omit --guard-anchor`,
+      `static source guard anchors are not verified here (${port.reason}); ${LIVE_PREMISE_ADVICE}`,
     )
   const view = toRbacExchange(probe)
   const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
@@ -60,7 +70,7 @@ function bindProveGuardAnchor(
   if (!res.verified)
     return reject(
       res.reason,
-      `--guard-anchor ${anchor.anchor} failed host AST verification (${res.reason})`,
+      `guard anchor ${anchor.anchor} is not host-verified (${res.reason}); ${LIVE_PREMISE_ADVICE}`,
     )
   const base = verifiedGuardBase(res, fact.operationKey)
   if (scope === 'target') return { kind: 'bound', premise: { ...base, scope } }

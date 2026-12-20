@@ -335,7 +335,11 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       'audit opening never instructs kovo-run',
     )
     const w2Opening = seen.find(s => s.id === 'w2')!.req.messages[1]!.content ?? ''
-    assert.match(w2Opening, /probe live with kovo-run/, 'verify child keeps the live opening tail')
+    assert.match(
+      w2Opening,
+      /probe your area live with kovo-run/,
+      'verify child keeps the live opening tail',
+    )
     assert.ok(
       seen.some(s => s.id === 'w2' && s.turn === 2),
       'w2 read the Root message in the same session',
@@ -388,8 +392,9 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=2 source_modules=${n}/4 unprobed_route_families=1` +
       ' untested_strata_ops=1 route_coverage=' // alice-only GET /api/items/:id: bob's stratum and write siblings unsent
     assert.ok(appended(rootTurns, 1).includes(footer(1)))
-    assert.ok(appended(rootTurns, 2).includes(footer(3)))
-    assert.ok(appended(rootTurns, 2).endsWith('/route-coverage.json'))
+    assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
+    // After a session's first footer only changed facts ride the line (DJ-BL5 delta footer): the module count moved.
+    assert.ok(appended(rootTurns, 2).endsWith(' · source_modules=3/4'), appended(rootTurns, 2))
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), undefined)
     assertRootKvPrefix(seen)
   })

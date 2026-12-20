@@ -19,7 +19,6 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { AUTH_WIRING, GQL_CONTEXT_FACTORY } from './helpers/guard-principal-wiring.ts'
 
 type Files = Readonly<Record<string, string>>
@@ -236,8 +235,6 @@ test('negative (0 FP): auth-only object-arg probes, spread arguments, and a chec
 test('class-level and multi-line method-level governance guards bind admin premises on every governance mutation', () => {
   const m = modelOf(ON_DISK)
   assert.deepEqual(adminHints(m), GOVERNANCE_MUTATIONS)
-  const verified = resolveVerifiedRolePremise(m, 'POST /metadata#gql:mutation:createApiKey')
-  assert.equal(verified?.requiredRole, 'admin')
 })
 
 test('negative (0 FP): auth-only member mutations / queries never resolve an admin premise', () => {
@@ -250,7 +247,6 @@ test('negative (0 FP): auth-only member mutations / queries never resolve an adm
     'POST /graphql#gql:query:findManyViews',
   ]) {
     assert.ok(!adminHints(m).includes(op), op)
-    assert.equal(resolveVerifiedRolePremise(m, op), undefined, op)
   }
 })
 

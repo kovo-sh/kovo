@@ -42,6 +42,7 @@ import {
 } from './auth-lifecycle-causal-adapter.ts'
 import {
   poisons,
+  primitiveMiss,
   sealLedger,
   settleCausalAuthz,
   type CitedDeltaRound,
@@ -51,6 +52,7 @@ import {
 import { settleCrossTenantDeltaRequest } from './authz-causal-bridge-cross-tenant.ts'
 import { dbRowDiffEvaluation, evaluateDbRowDiffStage } from '../db-row-diff-stage.ts'
 import type { DbRowDiffBracket } from '../db-row-diff-types.ts'
+import { isHostFreshTenantAttestation } from '../../support/tenancy-grant-provenance.ts'
 import {
   adaptBlindExec,
   adaptBrowserExec,
@@ -551,15 +553,22 @@ function settleSealed(
 }
 
 /**
- * DJ-DBDIFF S1: a cross-tenant request carrying a DB row-diff bracket settles only through `evaluateDbRowDiffStage`
- * over the whole sealed run (prior rounds and the round); the bracket's probe must be the request's own probe and every
- * cited control / calibration exchange a sealed arm. The kernel holds no host key, so a replay checks signature shape.
+ * DJ-DBDIFF S1: a cross-tenant request carrying a DB row-diff bracket settles through `evaluateDbRowDiffStage` over the
+ * whole sealed run (prior rounds and the round); the bracket's probe must be the request's own probe and every cited
+ * control / calibration exchange a sealed arm. The kernel holds no host key, so a replay checks signature shape.
+ * pmr-9e3a10416070: the bracket never relaxes the cross-tenant request's own fail-closed premises. Like
+ * `settleCrossTenantDeltaRequest` it refuses a request naming no host canary custody (Gap 2A Blocker 2), and a stage
+ * credit stands only under the host's fresh-tenant attestation (CE-03): the stage's on-wire victim-write guard sees
+ * in-run grants only, never a pre-run share / membership the actor may hold on the row (`causal_prior_grant_unproven`).
  */
 function settleDbRowDiff(
   req: CrossTenantDeltaRequest,
   bracket: DbRowDiffBracket,
 ): CausalSealedEvaluation {
   if (req.runWide === undefined) return malformed(req.family, 'run_wide_unattested')
+  const custody: { readonly kind?: unknown } | undefined = req.canaryCustody
+  if (custody?.kind !== 'owner_canary_veto' && custody?.kind !== 'standalone')
+    return malformed(req.family, 'canary_custody_unattested')
   const sealed = sealLedger([...req.runWide.priorRunExchanges, ...req.ledger])
   if (sealed === null) return malformed(req.family, 'ledger_unsealed')
   const probe = sealed.arms.get(bracket.probeExchangeId)
@@ -586,6 +595,15 @@ function settleDbRowDiff(
     victimTenancy: req.victimTenancy,
     signingKey: null,
   })
+  if (outcome.confirmed && !isHostFreshTenantAttestation(req.runWide.freshTenant))
+    return Object.freeze({
+      family: req.family,
+      ...primitiveMiss(
+        'causal_premise_unmet',
+        'premise_chain',
+        'causal_prior_grant_unproven:fresh_tenant_unattested',
+      ),
+    })
   return Object.freeze({ family: req.family, ...dbRowDiffEvaluation(outcome) })
 }
 

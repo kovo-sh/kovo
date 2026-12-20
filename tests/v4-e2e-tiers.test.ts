@@ -45,10 +45,6 @@ import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { WORKER_UID } from '../src/server/runtime/sandbox/mount-manifest.ts'
-import {
-  loadSafeTemplates,
-  selectSafeTemplates,
-} from '../src/templates/loader.ts'
 import { parseCliArgs } from '../scripts/cli.ts'
 import { createApp, HARDENED_NODE_FLAGS } from './app.ts'
 import { validateSarif21 } from './v3-fullstack-lab/sarif-validate.ts'
@@ -2954,25 +2950,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     )
     const facts = storage.listFacts(runId, { includeTainted: false, limit: 50 })
     assert.ok(facts.some(f => String(f.kind).includes('second_order') && /second.order|gn2o_99887766/i.test(f.summary)))
-  })
-
-  // --- Feature 21: Compiled Safe Nuclei Template Pack ---
-
-  test('T2-21b: 100% of src/templates/compiled/ passes loadSafeTemplates Zod TemplateValidationError gate (>= 1000)', () => {
-    const compiledDir = resolve(repoRoot, 'src/templates/compiled')
-    assert.ok(existsSync(compiledDir), 'src/templates/compiled directory missing')
-    const loaded = loadSafeTemplates({ dir: compiledDir, refresh: true })
-    assert.equal(loaded.errors.length, 0, `Template errors: ${JSON.stringify(loaded.errors.slice(0, 5))}`)
-    assert.ok(loaded.templates.length >= 1000, `Expected >= 1000 compiled templates, got ${loaded.templates.length}`)
-  })
-
-  test('T2-21c: selectSafeTemplates filters compiled pack by detected tech stack tags (nextjs, springboot)', () => {
-    const compiledDir = resolve(repoRoot, 'src/templates/compiled')
-    assert.ok(existsSync(compiledDir), 'src/templates/compiled directory missing')
-    const loaded = loadSafeTemplates({ dir: compiledDir, refresh: true })
-    const sel = selectSafeTemplates(loaded.templates, { techTags: ['nextjs'], tier: 1, maxTemplates: 150 })
-    assert.ok(sel.selected.length >= 1 && sel.selected.length <= 150)
-    assert.ok(sel.selected.every(t => t.tech.includes('generic') || t.tech.includes('nextjs')))
   })
 
   // --- Feature 22: Budget- & Coverage-Driven Dynamic Queueing ---

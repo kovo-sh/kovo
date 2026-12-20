@@ -1,22 +1,21 @@
 /**
  * Root Turn-0 orientation card class balance (hermetic, `$0`):
- * - the card never inlines `ast-guard-asymmetry.txt` rows (a single verification class must not anchor the Root's
- *   first fan-out); it points at the doc with structural counts only;
- * - it points at `entrypoint-sink-index.jsonl` with its row histogram over the index's own `kind` / `sinkKind`
- *   fields (no wordlist, no derived class);
- * - absent docs render `absent`; black-box cards carry neither pointer;
+ * - the card never inlines the Turn-0 `repo-map.json` rows (route, guard, high-value: a single verification class must
+ *   not anchor the Root's first fan-out); it renders one counts-only line plus a `jq` pointer at the plane doc;
+ * - skipped / failed recons render their closed reason; black-box cards carry no repo-map line;
+ * - the retired `$0` lead-doc pointers (`ast-guard-asymmetry.txt`, `entrypoint-sink-index.jsonl`) never render;
  * - the card stays within `resolveSwarmSessionBriefMaxBytes`;
- * - the Root brief carries one non-mandatory class-balance cue (audit clause only when source is mounted).
+ * - the Root brief carries one non-mandatory class-balance cue (audit clause only when source is mounted) and points
+ *   white-box Roots at `/kovo-shared/repo-map.json`.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { resolveSwarmSessionBriefMaxBytes } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import { AST_GUARD_ASYMMETRY_DOC } from '../src/server/discovery/audit/cam-guard-asymmetry-map.ts'
-import { ENTRYPOINT_SINK_INDEX_DOC } from '../src/server/discovery/surface-entrypoint-sink-index.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import type { RepoMapOutcome } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import { buildRootOrientationCard } from '../src/server/engine/coding-swarm/shared-plane-surface.ts'
 
 const dirs: string[] = []
@@ -29,87 +28,110 @@ const plane = (): string => {
   return d
 }
 
-const ASYM_ROW =
-  '  unguarded delete /x9q7z  handler src/routes.ts:5  chain=-  sibling --guard-anchor src/routes.ts:3'
-const asymmetryDoc = [
-  `# ${AST_GUARD_ASYMMETRY_DOC}: $0 structural sibling-guard asymmetry (advisory leads, never evidence)`,
-  '# controllers=1 unguarded_siblings=1',
-  '## src/routes.ts (2 guarded / 1 unguarded)',
-  '  guarded   get /a  handler src/routes.ts:3  roles=admin via role  --guard-anchor src/routes.ts:3',
-  '  guarded   put /a  handler src/routes.ts:4  roles=admin via role  --guard-anchor src/routes.ts:3',
-  ASYM_ROW,
-  '',
-].join('\n')
-const indexDoc = [
-  { kind: 'entrypoint', at: 'src/routes.ts:3', symbol: 'a' },
-  { kind: 'entrypoint', at: 'src/routes.ts:5', symbol: 'b' },
-  { kind: 'guard', at: 'src/routes.ts:3', symbol: 'a' },
-  { kind: 'sink', at: 'src/db.ts:9', symbol: 'q', sinkKind: 'external_import', callee: 'pg.query' },
-  { kind: 'sink', at: 'src/r.ts:2', symbol: 'r', sinkKind: 'external_global', callee: 'fetch' },
-  {
-    kind: 'sink',
-    at: 'src/u.ts:4',
-    symbol: 'u',
-    sinkKind: 'external_import',
-    callee: 'fs.readFile',
+const HV_WHY = 'x9q7z sibling lacks the tenant check'
+const published: RepoMapOutcome = {
+  kind: 'published',
+  artifact: {
+    schema: 'kovo-repo-map/v1',
+    routes: [
+      {
+        method: 'POST',
+        path: '/x9q7z/{id}/approve',
+        handler: { file: 'src/a/Controller.java', line: 13 },
+        guards: [],
+        stateChanging: true,
+        principalScope: 'authenticated',
+      },
+      {
+        method: 'GET',
+        path: '/x9q7z/{id}',
+        handler: { file: 'src/a/Controller.java', line: 21 },
+        guards: [{ file: 'src/a/Filter.java', line: 10 }],
+        stateChanging: false,
+        principalScope: 'tenant',
+      },
+    ],
+    authFiles: [{ at: { file: 'src/a/Filter.java', line: 3 }, kind: 'middleware', note: 'n' }],
+    tenancy: {
+      model: 'multi_tenant',
+      tenantKey: 'orgId',
+      principalFrom: [],
+      roles: ['ADMIN', 'MEMBER'],
+    },
+    highValue: [
+      {
+        route: 'POST /x9q7z/{id}/approve',
+        why: HV_WHY,
+        at: { file: 'src/a/Controller.java', line: 13 },
+      },
+    ],
   },
-]
-  .map(r => JSON.stringify(r))
-  .join('\n')
+  gaps: { sourceOnly: 2, specOnly: 0, unobserved: 1 },
+  turns: 7,
+  spendUsd: 0.001,
+  wallMs: 1000,
+  refsDropped: 1,
+}
 
 const maxBytes = resolveSwarmSessionBriefMaxBytes(128_000)
-const card = (planeHostDir: string, repoTree: string | null) =>
+const card = (planeHostDir: string, repoTree: string | null, repoMap: RepoMapOutcome) =>
   buildRootOrientationCard({
     repoTree,
     planeHostDir,
     observed: [],
     floorSummary: 'floor ok',
+    repoMap,
     maxBytes,
   })
 
 describe('Root orientation card class balance', () => {
-  test('both lead docs render as counts-only pointers; asymmetry rows never inline', () => {
-    const dir = plane()
-    writeFileSync(join(dir, AST_GUARD_ASYMMETRY_DOC), asymmetryDoc)
-    writeFileSync(join(dir, ENTRYPOINT_SINK_INDEX_DOC), `${indexDoc}\n`)
-    const c = card(dir, '# Repository topology\nsrc/')
+  test('a published repo map renders counts only; its rows never inline', () => {
+    const c = card(plane(), '# Repository topology\nsrc/', published)
     assert.ok(
       c.text.includes(
-        `/kovo-shared/${AST_GUARD_ASYMMETRY_DOC} (access-control sibling-guard asymmetry): ` +
-          'controllers=1 handler_rows=3 unguarded_rows=1',
+        'Turn-0 repo map: /kovo-shared/repo-map.json (host-validated LLM recon; advisory leads, never evidence): ' +
+          'routes=2 state_changing=1 high_value=1 auth_files=1 tenancy=multi_tenant roles=2 refs_dropped=1 ' +
+          'turns=7; route gaps: source_only=2 spec_only=0 unobserved=1',
       ),
       c.text,
     )
-    assert.ok(
-      c.text.includes(
-        `/kovo-shared/${ENTRYPOINT_SINK_INDEX_DOC} (entrypoint -> guard -> sink, every class): rows=6 ` +
-          'kinds: entrypoint=2 guard=1 sink=3; sink rows by sinkKind: external_global=1 external_import=2',
-      ),
+    assert.match(
       c.text,
+      /try: jq -r '\.highValue\[\] \| \[\.route, \.at\.file, \.at\.line, \.why\] \| @tsv'/,
     )
-    for (const raw of asymmetryDoc.split('\n').filter(l => l.trim() !== ''))
-      assert.equal(c.text.includes(raw), false, `inlined asymmetry line: ${raw}`)
-    assert.equal(c.text.includes('--guard-anchor'), false)
+    for (const raw of ['x9q7z', 'src/a/Controller.java', 'orgId', 'ADMIN'])
+      assert.equal(c.text.includes(raw), false, `inlined repo-map value: ${raw}`)
+    for (const retired of [
+      'ast-guard-asymmetry.txt',
+      'entrypoint-sink-index.jsonl',
+      'entrypoint_rows',
+    ])
+      assert.equal(c.text.includes(retired), false, retired)
     assert.ok(c.bytes > 0 && c.bytes <= maxBytes, `${c.bytes} > ${maxBytes}`)
   })
 
-  test('absent docs render absent; black-box cards carry neither pointer', () => {
+  test('skipped / failed recons render their reason; black-box cards carry no repo-map line', () => {
     const dir = plane()
-    const white = card(dir, '# Repository topology')
+    const skipped = card(dir, '# Repository topology', { kind: 'skipped', reason: 'focus_report' })
     assert.ok(
-      white.text.includes(
-        `${AST_GUARD_ASYMMETRY_DOC} (access-control sibling-guard asymmetry): absent`,
+      skipped.text.includes(
+        'Turn-0 repo map: skipped (focus_report); /kovo-shared/repo-map.json absent',
       ),
     )
+    const failed = card(dir, '# Repository topology', {
+      kind: 'failed',
+      reason: 'wall_exhausted',
+      detail: '/kovo-scratch/repo-map.json does not exist',
+    })
     assert.ok(
-      white.text.includes(
-        `${ENTRYPOINT_SINK_INDEX_DOC} (entrypoint -> guard -> sink, every class): absent`,
+      failed.text.includes(
+        'Turn-0 repo map: failed (wall_exhausted: "/kovo-scratch/repo-map.json does not exist"); ' +
+          '/kovo-shared/repo-map.json absent',
       ),
+      failed.text,
     )
-    writeFileSync(join(dir, AST_GUARD_ASYMMETRY_DOC), asymmetryDoc)
-    const black = card(dir, null)
-    assert.equal(black.text.includes(AST_GUARD_ASYMMETRY_DOC), false)
-    assert.equal(black.text.includes(ENTRYPOINT_SINK_INDEX_DOC), false)
+    const black = card(dir, null, { kind: 'skipped', reason: 'blackbox' })
+    assert.equal(black.text.includes('repo map'), false, black.text)
   })
 
   test('the Root brief carries one non-mandatory class-balance cue', () => {
@@ -145,5 +167,7 @@ describe('Root orientation card class balance', () => {
     assert.match(white, /pair 1-2 deep audit lanes alongside the verify lanes/)
     assert.doesNotMatch(black, /audit lanes/)
     for (const b of [white, black]) assert.match(b, /Prefer fewer, deeper workers/)
+    assert.ok(white.includes('/kovo-shared/repo-map.json'))
+    assert.equal(black.includes('repo-map.json'), false)
   })
 })

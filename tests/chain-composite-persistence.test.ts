@@ -209,6 +209,7 @@ async function proveAndPersist(
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
         v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
+        v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9AdjudicatorTransportOf: () => () =>
           Promise.reject(new Error('fixture: no adjudicator egress')),
         storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },

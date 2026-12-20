@@ -13,7 +13,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import type { RepoSourceFile } from '../src/server/discovery/audit/data-access-obligations.ts'
 import { collectJaxRsRoutes } from '../src/server/discovery/audit/policy-java-routes.ts'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
@@ -233,21 +232,6 @@ describe('Java permission calls over an in-repo Type.CONST argument', () => {
   it('fails closed: duplicate owner type, nested same-named constant, unknown owner, missing constant', () => {
     for (const marker of ['@duplicate-type', '@nested-shadow', '@unknown-type', '@missing-const'])
       assert.deepEqual(roleRules(marker), [], marker)
-  })
-
-  it('the guard-anchor verifier re-derives the token through the same constant resolution', () => {
-    const v = verifyCamGuardAnchor(root, {
-      anchor: `${RES}:${lineOf(JAVA, RES, '@qualified')}`,
-      operationKey: 'DELETE /v1/things/1',
-      scope: 'sibling',
-    })
-    assert.equal(v.verified && v.requiredRole, 'delete_thing', JSON.stringify(v))
-    const n = verifyCamGuardAnchor(root, {
-      anchor: `${RES}:${lineOf(JAVA, RES, '@duplicate-type')}`,
-      operationKey: 'PUT /v1/things/1',
-      scope: 'sibling',
-    })
-    assert.equal(n.verified, false, JSON.stringify(n))
   })
 })
 

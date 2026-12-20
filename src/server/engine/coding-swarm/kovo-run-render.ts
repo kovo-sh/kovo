@@ -22,10 +22,8 @@
  * Every preview, console line and return value arrives already bounded and secret-scrubbed by the prove host's
  * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
  */
-import { isAbsolute } from 'node:path'
 import type {
   ExploreScriptOutcome,
-  ProofScriptGuardAnchor,
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { PROVE_DRY_RUN_STAGE } from '../../core/ports/kovo-scan-runtime.ts'
@@ -74,10 +72,6 @@ export interface KovoRunArgs {
   readonly op?: string
   readonly path?: string
   readonly hypothesis?: string
-  /** `--guard-anchor <relPath:line>`: a source role guard the host AST-verifies (validated by `proveGuardAnchorOf`). */
-  readonly guardAnchor?: string
-  /** `--guard-scope target|sibling` (default `target`); only valid with `--guard-anchor`. */
-  readonly guardScope?: string
   /** `--args <json>`: one plain JSON object forwarded read-only as the round's `kovo.args`. */
   readonly args?: Readonly<Record<string, unknown>>
   /** `--dry-run`: the host's static preflight + registry contract listing only (no round, no request). */
@@ -86,7 +80,7 @@ export interface KovoRunArgs {
   readonly json: boolean
   /** `--parent-receipt <id[,id]>`: distinct lineage receipt ids (`[]` when absent); the host validates them. */
   readonly parentReceiptIds: readonly string[]
-  /** `--premise '<METHOD> <path>'` (+ `--as`): the zero-send RBAC premise query; '' = argument-less guard listing. */
+  /** `--premise '<METHOD> <path>'` (+ `--as`): the zero-send RBAC premise query of one operation. */
   readonly premise?: string
   readonly as?: string
   /** `-e <code>`: the inline script (`kovo-run-inline.ts`), the same script input as a heredoc / stdin script. */
@@ -103,8 +97,6 @@ const ARG_KEY: Readonly<Record<KovoRunValueFlag, KovoRunStringKey>> = {
   op: 'op',
   path: 'path',
   hypothesis: 'hypothesis',
-  'guard-anchor': 'guardAnchor',
-  'guard-scope': 'guardScope',
   premise: 'premise',
   as: 'as',
 }
@@ -115,7 +107,6 @@ export function renderKovoRunUsage(): string {
     `usage: kovo-run ${renderKovoRunExploreArgs()} <<'EOF' (explore script)`,
     `     | kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' proof script]`,
     `     | kovo-run ${renderKovoRunPremiseArgs()} (zero-send RBAC premise query)`,
-    `     | kovo-run --premise (zero-send list of every verified route guard anchor)`,
     `       ${KOVO_RUN_HELP_SYNOPSIS}`,
     ...KOVO_RUN_FLAGS.map(f => `  ${flagUsage(f)}: ${KOVO_RUN_FLAG_SPEC[f].help}`),
   ].join('\n')
@@ -262,10 +253,6 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
       out[name] = ''
       continue
     }
-    if (name === 'premise' && eq < 0 && (argv[i + 1] ?? '--').startsWith('--')) {
-      out[name] = '' // argument-less `--premise`: the verified guard-anchor listing (`kovo-run-premise.ts`)
-      continue
-    }
     if (name === 'prove' && eq < 0 && isBareProve(argv[i + 1])) {
       out[name] = UNIVERSAL_PROVE_ORACLE // bare `--prove`: the universal witness-gated set settlement
       continue
@@ -352,45 +339,6 @@ export function proveScriptSourceOf(
   const known = [...exploreScripts.keys()].join(' ') || 'none'
   const why = `unknown explore script '${args.from}' (available: ${known}); resubmit the script`
   return { usage: proveUsageError(args.prove, why), counter: 'kovo_run.from_missing' }
-}
-
-/**
- * The ONE guard-anchor grammar: `relPath:line[:col]` exactly as the authoritative host verifier
- * (`verifyCamGuardAnchor`) parses it — the path may contain spaces (quote the argv value), must be non-empty after
- * trim and repo-relative, and `line` must be >= 1. `kovo.bind({ guardAnchor })` defers shape to that same verifier,
- * so the CLI and the in-script spelling accept the same anchors; `tests/kovo-run-render-spaced-guard-anchors.test.ts`
- * pins the parity against the real verifier.
- */
-const GUARD_ANCHOR_RE = /^(.+?):(\d+)(?::\d+)?$/
-const isGuardAnchorShape = (anchor: string): boolean => {
-  const m = GUARD_ANCHOR_RE.exec(anchor)
-  const relPath = m?.[1]?.trim() ?? ''
-  return relPath.length > 0 && Number(m?.[2]) > 0 && !isAbsolute(relPath)
-}
-
-/**
- * The validated `--guard-anchor` / `--guard-scope` pair for `ProofScriptInput.guardAnchor` (`{}` when absent), or a
- * usage error: a scope without an anchor, a scope other than `target` / `sibling`, or an anchor not `relPath:line`.
- */
-export function proveGuardAnchorOf(
-  args: KovoRunArgs,
-): { readonly guardAnchor?: ProofScriptGuardAnchor } | string {
-  const { guardAnchor: anchor, guardScope: scope } = args
-  if (anchor === undefined) {
-    return scope === undefined
-      ? {}
-      : proveUsageError(
-          args.prove,
-          '--guard-scope is only valid with --guard-anchor <relPath:line>',
-        )
-  }
-  if (!isGuardAnchorShape(anchor.trim())) {
-    const why = `--guard-anchor must be <relPath:line> (repo-relative; quote paths with spaces) (got '${anchor}')`
-    return proveUsageError(args.prove, why)
-  }
-  if (scope !== undefined && scope !== 'target' && scope !== 'sibling')
-    return proveUsageError(args.prove, `--guard-scope must be target or sibling (got '${scope}')`)
-  return { guardAnchor: { anchor: anchor.trim(), scope: scope ?? 'target' } }
 }
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()

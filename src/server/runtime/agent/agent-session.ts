@@ -27,12 +27,7 @@ import type { AgentScenario } from "./agent-prompts.ts"
  */
 
 export { coordinatorPrompt } from "./agent-prompts.ts"
-export type {
-  AgentScenario,
-  AlreadyConfirmedRef,
-  CodeAuditSuspectData,
-  PersonaResourceQueueItem,
-} from "./agent-prompts.ts"
+export type { AgentScenario } from "./agent-prompts.ts"
 
 /** Bounded wait for harness shutdown after an abort so a hung stream never blocks the caller. */
 const ABORTED_CLOSE_WAIT_MS = 150

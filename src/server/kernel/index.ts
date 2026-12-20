@@ -127,7 +127,6 @@ export {
 } from './oracles/conservation.ts'
 export {
   extractWireLeafSet,
-  extractWireLeaves,
   walkJsonLeaves,
   type WireLeaf,
   type WireLeafExtraction,

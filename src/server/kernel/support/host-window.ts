@@ -38,24 +38,3 @@ export function precedes(a: WindowArm, b: WindowArm): boolean {
   if (a.hostOrder === null && b.hostOrder === null) return true
   return a.hostOrder !== null && b.hostOrder !== null && a.hostOrder.done < b.hostOrder.sent
 }
-
-/**
- * `x` may have taken effect between window arms `open` and `close` (`null` = unbounded on that side): seq strictly
- * inside, or its host order overlaps `[min sent, max done]` over `open`, `close` and the window's other cited `arms`.
- * Callers never pass a cited arm as `x`.
- */
-export function mayLieInWindow(
-  x: WindowArm,
-  open: WindowArm | null,
-  close: WindowArm | null,
-  arms: readonly WindowArm[] = [],
-): boolean {
-  if ((open === null || x.seq > open.seq) && (close === null || x.seq < close.seq)) return true
-  const cited = [open, close, ...arms].filter((a): a is WindowArm => a !== null)
-  const orders = cited.flatMap(a => (a.hostOrder ? [a.hostOrder] : []))
-  if (orders.length === 0) return false
-  if (orders.length < cited.length || x.hostOrder === null) return true
-  const lo = open === null ? -Infinity : Math.min(...orders.map(o => o.sent))
-  const hi = close === null ? Infinity : Math.max(...orders.map(o => o.done))
-  return x.hostOrder.done > lo && x.hostOrder.sent < hi
-}

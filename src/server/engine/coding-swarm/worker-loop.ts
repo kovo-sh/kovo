@@ -37,7 +37,6 @@ import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
   kovoRunHelpOf,
   parseKovoRunArgv,
-  proveGuardAnchorOf,
   proveScriptSourceOf,
   renderProveRun,
 } from './kovo-run-render.ts'
@@ -74,6 +73,7 @@ import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explor
 import { spillOversizedOutput } from './spill-output.ts'
 import { postUnprovedSignalLeads, WorkerActivity } from './worker-activity.ts'
 import { HostFactDelta, renderHostFacts, type WorkerProgressKey } from './host-facts.ts'
+import { FRESH_ROOT_FOOTER, type RootFooterDeltaState } from './root-finish-telemetry.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
@@ -206,6 +206,7 @@ class MinimalCodingWorker {
   /** Session-scoped delta of the `[host progress]` activity facts (re-based by each checkpoint's resume facts). */
   private readonly progressDelta = new HostFactDelta<WorkerProgressKey>()
   private seenResets = 0 // the checkpoint reset whose resume facts were appended
+  private rootFooter: RootFooterDeltaState = FRESH_ROOT_FOOTER // the Root's per-session footer baseline
   private readonly activity: WorkerActivity
   private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
   private readonly shellHealth: WorkerShellHealth // feeds the run ledger's shell tally; owns the retry streak
@@ -282,7 +283,9 @@ class MinimalCodingWorker {
       // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact),
       // rendered once the engine threaded the run's budget / deadline in; a fresh session opens with its brief.
       if (this.progress && session.sessionTurns > 0) {
-        const facts = role.roleProgressFacts(this.o.role, this.swarmCounter)
+        const roleFacts = role.roleProgressFacts(this.o.role, this.swarmCounter, this.rootFooter)
+        this.rootFooter = roleFacts.footer
+        const facts = roleFacts.text
         const changed = this.progressDelta.changed(this.activity.progressFactList())
         const tail = changed.length > 0 ? ` · ${renderHostFacts(changed, 'progress_tail')}` : ''
         const content = `${this.progress.line(this.turns)}${tail}${facts}`
@@ -402,6 +405,7 @@ class MinimalCodingWorker {
     const facts = this.activity.progressFactList()
     this.progressDelta.reset()
     this.progressDelta.changed(facts)
+    this.rootFooter = FRESH_ROOT_FOOTER
     const progressFacts = renderHostFacts(facts, 'progress_tail')
     const content = renderCheckpointResumeFacts({
       reset: this.seenResets,
@@ -656,11 +660,6 @@ class MinimalCodingWorker {
     args: KovoRunArgs,
   ): Promise<ToolOutput> {
     const { rt } = this.o
-    const anchored = proveGuardAnchorOf(args)
-    if (typeof anchored === 'string') {
-      this.counter('tool.invalid_args')
-      return usageError(anchored)
-    }
     // The worker's explore `kovo.state`, frozen once for both rounds (unreadable state fails closed, never reset).
     let stateSnapshot: Readonly<Record<string, unknown>>
     try {
@@ -683,7 +682,6 @@ class MinimalCodingWorker {
         ...(args.args ? { args: args.args } : {}),
         ...(args.dryRun ? { dryRun: true } : {}),
         ...(args.parentReceiptIds.length > 0 ? { parentReceiptIds: args.parentReceiptIds } : {}),
-        ...anchored,
       })
     } catch (err) {
       this.counter('prove.error')

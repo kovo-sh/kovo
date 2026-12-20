@@ -23,7 +23,6 @@ import { runCliInProcess } from './helpers/run-cli-in-process.ts'
 import { resourceIdsInJson } from '../src/server/kernel/invariants/oracle-invariants-3.ts'
 import { findPersistence } from '../src/server/kernel/invariants/oracle-invariants-4.ts'
 import {
-  assessBoundary,
   assessImpactEvidence,
   assessMfaBypass,
   type ActorIdentity,
@@ -323,7 +322,7 @@ describe('C78-W3E chain order: host spans, not citation position, split pre / po
 
 // C78-W3F: oracle-invariants-7 / -9 split by `citedHostOrder` (citation nominates, host order judges the confirming
 // pair). Each rejecting case confirmed on base (the position split ignored host spans); each twin confirms on both.
-describe('C78-W3F chain order: MFA gate, boundary crossing and stored markup sender need host order', () => {
+describe('C78-W3F chain order: MFA gate and stored markup sender need host order', () => {
   const who = (handle: string): ActorIdentity => ({
     handle,
     role: 'member',
@@ -331,7 +330,7 @@ describe('C78-W3F chain order: MFA gate, boundary crossing and stored markup sen
     auth: 'bearer',
     sameSite: null,
   })
-  const [A, P] = [who('member_a'), who('member_p')]
+  const A = who('member_a')
   const at = (span: readonly [number, number] | undefined) =>
     span ? { startedAt: span[0], endedAt: span[1] } : {}
   const st = (
@@ -450,28 +449,6 @@ describe('C78-W3F chain order: MFA gate, boundary crossing and stored markup sen
     assert.equal(partial(10, 10).satisfied, false)
     // Twin: pre strictly before post in host seq confirms.
     assert.equal(partial(5, 10).satisfied, true)
-  })
-
-  const boundary = (probe: readonly [number, number]) =>
-    assessBoundary({
-      impactClass: 'authorization',
-      boundaryClass: 'access',
-      steps: [
-        st('ctl', 'control', 'GET', '/api/docs/1001', P, 403, { error: 'forbidden' }, [100, 200]),
-        st('prb', 'probe', 'GET', '/api/docs/1001', A, 200, { id: 1001, title: 'theirs' }, probe),
-      ],
-    })
-
-  it('rejects: a probe sent before the denied control completed does not cross that denial', () => {
-    const r = boundary([150, 250])
-    assert.equal(r.crossed, false, r.reason)
-    assert.equal(r.satisfied, false, r.reason)
-  })
-
-  it('twin: the probe sent after the denied control completed crosses it', () => {
-    const r = boundary([300, 320])
-    assert.equal(r.arm, 'control_denied', r.reason)
-    assert.equal(r.satisfied, true, r.reason)
   })
 
   const NONCE = 'kovoW3fStoredNonce01'

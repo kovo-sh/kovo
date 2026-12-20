@@ -2,7 +2,7 @@
  * Pure R3-05 universal impact oracle: temporal credential revocation (`same_surface_reuse`, Council 23 Move 3).
  *
  * Synchronous, deterministic, zero-I/O, fail-closed. Proves a revoked credential still reads principal_b-private data on the
- * SAME surface, over Plane-1 host-witnessed exchanges with leaves read through `extractWireLeaves`:
+ * SAME surface, over Plane-1 host-witnessed exchanges with leaves read through `extractWireLeafSet`:
  *   - monotonic host order `seq(baselineAuthRead) < seq(revocationEvent) < seq(postRevokeReplay)`;
  *   - `baselineAuthRead` (2xx) carries principal_b-private leaves that the anonymous control on that surface lacks;
  *   - `revocationEvent` is a host-witnessed, state-changing (non-read) 2xx/3xx action on another surface that targets

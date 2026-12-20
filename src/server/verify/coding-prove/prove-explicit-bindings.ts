@@ -62,7 +62,7 @@ const GUARD_SCOPES: Readonly<Record<GuardScope, true>> = { target: true, sibling
 const KOVO_BIND_USAGE =
   'kovo.bind({ <slot>? (any KovoBindSlot of kovo.d.ts: a settlement role tag such as probe, privilegedControl), control?, ' +
   `${[...ARRAY_SLOTS.keys()].map(k => `${k}?: [..]`).join(', ')}, fkLeafPath?: '/a/b' | 'a.b' | ['a', 'b'], ` +
-  "guardAnchor?: 'relPath:line', guardScope?: 'target' | 'sibling', params?: { .. } }) — each slot an " +
+  'params?: { .. } }) — each slot an ' +
   'exchangeId or a kovo.http response of this round (binding a slot again in a later kovo.bind call adds that ' +
   'exchange, e.g. one freshState / beforeRead / afterRead per twin); params (or the same keys top-level: ' +
   `${[...CONFIGURE_PARAM_KINDS.keys()].join(', ')}) overlay kovo.args and must agree with --args`

@@ -28,7 +28,6 @@ import {
   assessImpactEvidence,
   assessInjectionImpact,
   assessStatusOnlyDivergence,
-  classifyImpactDescriptor,
   evidenceClassLabel,
   isObjectScopedRequest,
 } from '../src/server/oracle-invariants.ts'
@@ -267,20 +266,6 @@ describe('boolean-branch false-positive triage', () => {
     return { impactClass: 'business_logic', steps, ...extra }
   }
 
-  test('SQL injection is classified as injection, not disclosure', () => {
-    assert.equal(classifyImpactDescriptor(SQLI_DESCRIPTOR), 'injection')
-    // A CWE-89 claim with no narrative still classifies by CWE.
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-89' }), 'injection')
-    // A SQL-specific category works without a CWE.
-    assert.equal(classifyImpactDescriptor({ category: 'sql-injection' }), 'injection')
-    // An unlabelled claim stays unmodelled: no narrative input exists that could create a class.
-    assert.equal(classifyImpactDescriptor({}), 'other')
-    // Pure disclosure claims keep the disclosure class.
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-200', category: 'information-disclosure' }), 'disclosure')
-    // Workflow claims are not swallowed by the injection rule.
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-840', category: 'business-logic' }), 'business_logic')
-  })
-
   test('evidence alignment keeps a SQLi claim (and repairs a disclosure-labelled one)', () => {
     assert.deepEqual(evidenceClassLabel('injection'), { vulnClass: 'sqli', cwe: 'CWE-89', category: 'injection' })
     // The spec's own CWE-89 is in the injection family: no destructive relabel.
@@ -431,12 +416,6 @@ describe('status-diff confirmation guard', () => {
       }),
     ]
   }
-
-  test('status-diff guard: the injection-input category is a machine-readable injection label', () => {
-    assert.equal(classifyImpactDescriptor({ category: 'injection-input', cwe: 'CWE-20' }), 'injection')
-    // A non-injection category without a typed label stays unmodelled.
-    assert.equal(classifyImpactDescriptor({ category: 'input-validation' }), 'other')
-  })
 
   test('status-diff guard: the exact opsportal 200 -> 500 artifact is status-only and rejected', () => {
     const steps = opsportalShape()

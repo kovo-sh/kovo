@@ -8,14 +8,13 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
-import { AST_GUARD_ASYMMETRY_DOC } from '../../discovery/audit/cam-guard-asymmetry-map.ts'
 import { REPO_FILES_DOC, REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
-import { ENTRYPOINT_SINK_INDEX_DOC } from '../../discovery/surface-entrypoint-sink-index.ts'
 import { WORKER_SHARED_MOUNT_TARGET } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import {
   SHARED_BUNDLES_INDEX_FILE,
   SHARED_BUNDLES_SUBDIR,
 } from '../../verify/coding-prove/prove-shared-plane.ts'
+import { REPO_MAP_DOC, REPO_MAP_SCHEMA } from './repo-map/repo-map-types.ts'
 
 /** The path every workspace mounts the run-shared plane at (and the unmounted fallback serves). */
 export const KOVO_SHARED_DIR = WORKER_SHARED_MOUNT_TARGET
@@ -110,28 +109,18 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     oneLiner: `wc -l ${S(REPO_FILES_DOC)}`,
   },
   {
-    path: S(ENTRYPOINT_SINK_INDEX_DOC),
+    path: S(REPO_MAP_DOC),
     writer:
-      'white-box runs only: the session static pass, an advisory entrypoint -> guard -> handler input key -> sink index ' +
-      '(syntax projection, never evidence; a trailing truncated row counts rows past the byte budget)',
+      'white-box agentic runs only: the Turn-0 LLM repo-map recon, published before the Root opens. Every {file, line} ' +
+      'was host-checked against repo-files.txt and the file line count (invalid refs dropped); advisory leads, never ' +
+      'evidence (prove each with kovo-run --prove)',
     schema:
-      "{kind: 'entrypoint'|'guard'|'unguarded_sibling'|'sink'|'truncated', at, symbol, ...kind fields}; " +
-      "entrypoint origin: 'registration'|'rfc9110_export'|'policy_handler'; entrypoint handlerAt: '<file>:<line>' " +
-      '(the resolved handler definition, cross-file) | null, inputKeys: sorted literal keys the handler reads off its ' +
-      'formal parameters (subscripts, member-call string args, leaf properties, destructured names)',
+      `{schema: '${REPO_MAP_SCHEMA}', routes: [{method, path, handler: {file, line}, guards: [{file, line}], ` +
+      'stateChanging, principalScope}], authFiles: [{at, kind, note}], tenancy: {model, tenantKey, principalFrom, ' +
+      'roles}, highValue: [{route, why, at}]}',
     oneLiner:
-      `jq -c 'select(.kind == "entrypoint" and (.unguardedAmongGuarded or .origin != "registration")) ` +
-      `| [.origin, .at, .hint, .handlerAt, .inputKeys]' ${S(ENTRYPOINT_SINK_INDEX_DOC)}`,
-  },
-  {
-    path: S(AST_GUARD_ASYMMETRY_DOC),
-    writer:
-      'white-box runs only: a $0 projection of the entrypoint index, per controller / router the handlers carrying a ' +
-      'policy-model role guard beside siblings carrying none (advisory leads, never evidence; omitted groups counted)',
-    schema:
-      "'## <file> [:: <class>]' groups of 'guarded <route> handler <file:line> roles=… --guard-anchor <file:line>' / " +
-      "'unguarded <route> handler <file:line> … sibling --guard-anchor <file:line> --guard-scope sibling' lines",
-    oneLiner: `rg -n '^## |unguarded' ${S(AST_GUARD_ASYMMETRY_DOC)}`,
+      "jq -r '.routes[] | select(.stateChanging) | [.method, .path, .handler.file, .handler.line] | @tsv' " +
+      S(REPO_MAP_DOC),
   },
   {
     path: S('external-report[.<ext>]'),

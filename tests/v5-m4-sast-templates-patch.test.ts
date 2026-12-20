@@ -1,56 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
-import {
-  loadSafeTemplates,
-  selectTemplatesForTech,
-  vendorApplianceTechTags,
-} from '../src/templates/loader.ts'
-import {
-  mergeTechTags,
-  techTagsFromManifests,
-  techTagsFromResponse,
-} from '../src/templates/tech-tags.ts'
-
-const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const compiledDir = join(repoRoot, 'src', 'templates', 'compiled')
-
-// ============================================================================
-// M4-T1: Compiled corpus is modern, ranked, and free of appliance noise
-// ============================================================================
-
-test('M4-T1: compiled corpus includes 2021+ CVEs and Express limit 60 selects 0 appliance templates', () => {
-  const compiled = loadSafeTemplates({ dir: compiledDir, refresh: true })
-  assert.equal(compiled.errors.length, 0, `compiled template errors: ${JSON.stringify(compiled.errors.slice(0, 2))}`)
-  assert.ok(compiled.templates.length >= 1000, `expected >= 1000 compiled templates, got ${compiled.templates.length}`)
-
-  const modern = compiled.templates.filter(t => t.cve && Number(t.cve.split('-')[1]) >= 2021)
-  assert.ok(modern.length >= 100, `expected a meaningful modern CVE set, got ${modern.length}`)
-  const years = new Set(modern.map(t => Number(t.cve!.split('-')[1])))
-  assert.ok(years.has(2021), 'expected >= 2021 CVEs in compiled inventory')
-  assert.ok(years.has(2025) || years.has(2026), 'expected 2025/2026 CVEs in compiled inventory')
-
-  const expressSel = selectTemplatesForTech(compiled.templates, { techTags: ['express'], tier: 2, maxTemplates: 60 })
-  assert.equal(expressSel.selected.length, 60)
-  const appliance = expressSel.selected.filter(t => t.tech.some(tag => vendorApplianceTechTags.has(tag)))
-  assert.deepEqual(appliance.map(t => t.id), [], 'Express target must never select vendor appliance templates')
-  assert.ok(expressSel.selected.some(t => t.tech.includes('express')), 'expected Express-specific templates')
-
-  // Empty fingerprint still runs universal exposure checks (never appliance checks).
-  const genericSel = selectTemplatesForTech(compiled.templates, { techTags: [], tier: 2, maxTemplates: 60 })
-  assert.ok(genericSel.selected.some(t => t.tech.includes('generic-web-exposure')), 'expected generic-web-exposure templates with an empty fingerprint')
-  assert.equal(genericSel.selected.filter(t => t.tech.some(tag => vendorApplianceTechTags.has(tag))).length, 0)
-
-  // Ranking: a legacy (<2021) CVE must not outrank a modern one for the same stack.
-  const ranked = selectTemplatesForTech(compiled.templates, { techTags: [], tier: 2, maxTemplates: 400 }).selected
-  const firstLegacy = ranked.findIndex(t => t.cve && Number(t.cve.split('-')[1]) < 2021)
-  const firstModern = ranked.findIndex(t => t.cve && Number(t.cve.split('-')[1]) >= 2021)
-  if (firstLegacy >= 0 && firstModern >= 0) assert.ok(firstModern < firstLegacy, 'modern CVEs must rank ahead of legacy CVEs')
-})
 
 // ============================================================================
 // M4-T6: Patch Gates 4/6 — skip semantics; caller compatibility only from a lab baseline replay
@@ -124,23 +77,4 @@ test('M4-T6: Gates 4 and 6 never pass offline; a route-disabling patch is never 
   assert.equal(breaking.gates[3]?.passed, false)
   assert.equal(breaking.gates[5]?.passed, false)
   assert.equal(breaking.dynamicRetestVerdict, 'skipped')
-})
-
-// ============================================================================
-// M4-T8: Unified tech fingerprint (live + manifests) & SCA correlation
-// ============================================================================
-
-test('M4-T8: tech tags unify live headers with mounted manifests', async () => {
-  const live = techTagsFromResponse({ 'x-powered-by': 'Next.js 14.2.0', server: 'nginx/1.25' }, '<div id="__next">shell</div>')
-  const repo = techTagsFromManifests([
-    { name: 'package.json', content: JSON.stringify({ dependencies: { express: '4.18.2', next: '14.2.0' } }) },
-    { name: 'backend/requirements.txt', content: 'django==4.0.1\nfastapi==0.110.0\n' },
-    { name: 'go.mod', content: 'require github.com/gin-gonic/gin v1.8.0\n' },
-    { name: 'pom.xml', content: '<dependency><groupId>org.springframework</groupId><artifactId>spring-core</artifactId><version>6.0.10</version></dependency>' },
-    { name: 'Gemfile', content: "gem 'rails', '7.0.4'\n" },
-  ])
-  const merged = mergeTechTags(live, repo)
-  for (const expected of ['nextjs', 'express', 'django', 'fastapi', 'go', 'springboot', 'rails']) {
-    assert.ok(merged.includes(expected), `expected merged tech tag ${expected}, got ${merged.join(',')}`)
-  }
 })

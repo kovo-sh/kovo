@@ -2,7 +2,6 @@ import { isReadOnlyGraphqlPayload } from '../../protocol/graphql-document-ops.ts
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { stepBodyJson, UNREAD_BODY as UNREAD, type StepBody } from './impact-step-custody.ts'
 import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../support/typed-outcome.ts'
-import { resolveDescriptorImpactClass } from '../../oracle-spec.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
 import { statusFramesNoContent } from '../evidence-view/wire-completeness.ts'
 import {
@@ -417,65 +416,6 @@ export function assessPublicness(args: {
   canaryMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null
 }): PublicnessAssessment {
   return assessPublicnessKernel({ ...args, matchCanary: matchRegisteredCanary })
-}
-
-// --- Impact classification (title / category / CWE descriptors only) ---
-
-const AUTHZ_CWE_RE = /^CWE-(?:269|284|285|362|566|639|862|863|1021|1220)$/i
-const BUSINESS_LOGIC_CWE_RE = /^CWE-(?:840|841|472|1284)$/i
-const MARKUP_CWE_RE = /^CWE-(?:79|80|83)$/i
-// SQL injection has its own evidence model (control vs. boolean/error differentials), so it must not
-// be collapsed into the "disclosure" bucket just because the impact narrative says the rows leak.
-// Detection is by machine-readable label only: free-text "SQL injection" stays unmodelled ('other'),
-// as it always has, so a narrative word cannot promote an unrelated claim into an ungated class.
-const INJECTION_CWE_RE = /^CWE-(?:89|564|943)$/i
-const INJECTION_CATEGORY_RE = /^(?:sqli|sql[-_ ]?injection|blind[-_ ]?sqli|injection[-_ ]input)$/i
-const OPEN_REDIRECT_CWE_RE = /^CWE-601$/i
-const DISCLOSURE_CWE_RE = /^CWE-(?:200|359|522|532)$/i
-/** Active markup only (tag event handler or executable attribute scheme); escaped entities/inert tags are not XSS. */
-export const ACTIVE_MARKUP_RE =
-  /<script\b|<[a-z][^>]*\son\w+\s*=|(?:href|src)\s*=\s*["']?\s*javascript:/i
-
-const TYPED_CWE_RE = /^CWE-[1-9]\d*$/i
-
-function impactClassFromTypedVulnClass(vulnClass: string): ImpactClass | null {
-  return resolveDescriptorImpactClass(vulnClass)
-}
-
-/** Strictly typed-first claim classifier (typed CWE, typed `vulnClass`, or machine-readable injection `category`; else `'other'`). */
-export function classifyImpactDescriptor(parts: {
-  cwe?: string | null
-  vulnClass?: string | null
-  category?: string | null
-}): ImpactClass {
-  const cwe = (parts.cwe ?? '').trim()
-  const hasTypedCwe = TYPED_CWE_RE.test(cwe)
-  const vulnClass = (parts.vulnClass ?? '').trim().toLowerCase()
-  const hasTypedVulnClass =
-    vulnClass.length > 0 && vulnClass !== 'other' && vulnClass !== 'unmatched_classless'
-  const category = (parts.category ?? '').trim()
-
-  if (hasTypedVulnClass) {
-    const fromVulnClass = impactClassFromTypedVulnClass(vulnClass)
-    if (fromVulnClass !== null && (fromVulnClass !== 'other' || !hasTypedCwe)) return fromVulnClass
-  }
-  if (hasTypedCwe) {
-    const upperCwe = cwe.toUpperCase()
-    if (upperCwe === 'CWE-352') return 'csrf'
-    if (upperCwe === 'CWE-915') return 'mass_assignment'
-    if (MARKUP_CWE_RE.test(cwe)) return 'markup'
-    if (INJECTION_CWE_RE.test(cwe)) return 'injection'
-    if (OPEN_REDIRECT_CWE_RE.test(cwe)) return 'other'
-    if (/^CWE-(?:269|285|862|863)$/i.test(cwe)) return 'bfla'
-    if (BUSINESS_LOGIC_CWE_RE.test(cwe)) return 'business_logic'
-    if (AUTHZ_CWE_RE.test(cwe)) return 'authorization'
-    if (DISCLOSURE_CWE_RE.test(cwe)) return 'disclosure'
-  }
-  // Generic input-validation / injection-family CWEs (e.g. CWE-20, CWE-78, CWE-1336) and unlabelled
-  // claims may carry the explicit machine-readable injection category; never consult free-text prose.
-  if ((hasTypedCwe || !hasTypedVulnClass) && INJECTION_CATEGORY_RE.test(category))
-    return 'injection'
-  return 'other'
 }
 
 // --- Field-level persistence ---

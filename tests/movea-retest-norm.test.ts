@@ -1,22 +1,12 @@
 /**
  * Move A Part 3b (WS-12 + WS-13) regression suite:
  *   - H-5: default-deny `envelopeTrust` on `recipe` and `agentScript` envelopes
- *   - R2-H-29: linear verify-plane normalizers (< 20 ms on adversarial 100 KB inputs)
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { performance } from 'node:perf_hooks'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import {
-  assessStructuralDifferential,
-  normalizeStructuralTokens,
-  type StructuralRead,
-} from '../src/server/kernel/support/structural-diff.ts'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { sealOfflineSnapshotForTests } from '../src/server/kernel/evidence-view/seal.ts'
-import type { EvidenceView } from '../src/server/kernel/evidence-view/types.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -57,18 +47,6 @@ function authzGrant() {
 // ============================================================================
 // 3. H-5: Default-deny `envelopeTrust` in `replay-verifier.ts`
 // ============================================================================
-
-/** C60: an offline sealed snapshot of differential reads (send order = position; each body a whole raw-wire response). */
-const sealedReads = (
-  arms: ReadonlyArray<readonly ['control' | 'variant', string]>,
-): readonly [EvidenceView, StructuralRead[]] => {
-  const epoch = { id: 'structural-reads' }
-  const view = sealOfflineSnapshotForTests(arms.map(([, text], i) => ({
-    exchangeId: `read-${i}`, epoch, seq: i + 1, sent: null, done: null, target: '/', status: 200,
-    responseBody: { kind: 'raw_wire', text, wireBytes: Buffer.byteLength(text), declaredBytes: null, captureTruncated: false },
-  })))
-  return [view, arms.map(([arm], i) => ({ arm, ref: view.ref(`read-${i}`) as AttestedExchangeRef }))]
-}
 
 test('H-5: replay verify/retest default-deny agentScript envelopes without envelopeTrust and retire recipe envelopes', async () => {
   let requestsSent = 0
@@ -171,56 +149,4 @@ test('H-5: replay verify/retest default-deny agentScript envelopes without envel
   assert.equal(trusted.verdict, 'inconclusive')
   assert.equal(trusted.evidencePayload.retired, true)
   assert.equal(requestsSent, 0)
-})
-
-// ============================================================================
-// 4. R2-H-29: Linear verify-plane normalizers (100 KB inputs, best-of-N backstop)
-// ============================================================================
-
-/**
- * CPU-load-resilient linearity guard (not a wall-clock benchmark). Unloaded cost is a few ms per
- * case; a single sample under merge-gate contention can be preempted past a tight threshold, so we
- * take the minimum of N samples against a backstop. A quadratic / backtracking regression on these
- * 100 KB inputs costs seconds, so the backstop still fails loudly on a real blowup.
- */
-const NORM_TIMING_SAMPLES = 5
-const NORM_LINEAR_BACKSTOP_MS = 200
-
-/** Best-of-{@link NORM_TIMING_SAMPLES} wall time; `fn` must be pure/idempotent because it runs N times. */
-function bestOfMs(fn: () => void): number {
-  let best = Number.POSITIVE_INFINITY
-  for (let i = 0; i < NORM_TIMING_SAMPLES; i += 1) {
-    const start = performance.now()
-    fn()
-    best = Math.min(best, performance.now() - start)
-  }
-  return best
-}
-
-test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop)', () => {
-  const advHtml1 = '<meta name="' + 'csrf'.repeat(25_000) + '" content="tok123">'
-  const advHtml2 = '<input name="' + 'a'.repeat(100_000)
-
-  const dtStruct = bestOfMs(() => {
-    normalizeStructuralTokens(advHtml1)
-    normalizeStructuralTokens(advHtml2)
-    assessStructuralDifferential(
-      ...sealedReads(
-        [advHtml1, advHtml2, advHtml2, advHtml1].map((body, i) => [i === 1 || i === 2 ? 'variant' : 'control', body] as const),
-      ),
-    )
-  })
-  assert.ok(
-    dtStruct < NORM_LINEAR_BACKSTOP_MS,
-    `normalizeStructuralTokens + assessStructuralDifferential took ${dtStruct.toFixed(2)} ms best-of-${NORM_TIMING_SAMPLES} (backstop ${NORM_LINEAR_BACKSTOP_MS} ms)`,
-  )
-
-  // Functional correctness preserved for normal tokens and tags
-  const htmlA = '<form><input type="hidden" name="csrf_token" value="rot-alpha-111"><span>Hello</span></form>'
-  const htmlB = '<form><input type="hidden" name="csrf_token" value="rot-beta-222"><span>Hello</span></form>'
-  // No key-name masking: a lone pair keeps the rotated hidden value; interleaved repeat reads explain it as drift.
-  assert.notEqual(normalizeStructuralTokens(htmlA), normalizeStructuralTokens(htmlB))
-  const driftReads = sealedReads([htmlA, htmlB, htmlA, htmlB].map((body, i) => [i === 1 || i === 2 ? 'variant' : 'control', body] as const))
-  const drift = assessStructuralDifferential(...driftReads)
-  assert.equal(drift.kind === 'compared' && drift.normalizedEqual, true)
 })

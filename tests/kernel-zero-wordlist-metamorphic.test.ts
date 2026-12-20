@@ -68,7 +68,6 @@ const QUARANTINED_RANK_READERS_IN_CLOSURE = [
 /** Repo-wide importers of a legacy `ROLE_RANK` export (shrink-only importer ratchet). */
 const ROLE_RANK_IMPORTERS = [
   'src/server/composite-terminal.ts',
-  'src/server/discovery/audit/sibling-role-attestation.ts',
   'src/server/v8-oracle-families.ts',
   'src/server/v8-oracle-hydrate.ts',
   'src/server/verify/replay/composite-grant-helpers.ts',

@@ -128,8 +128,6 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // kernel; it normalizes verified-terminal method tokens through this pure kernel module (BL-TRIM-COMPOSITE-HOST-
   // AND-STRUCTURAL-DIFF deleted its prod-dead host-origin / persistence-gate exports).
   { file: 'src/server/kernel/receipts/composite-host.ts', symbols: ['normalizeMethodToken'] },
-  // Pure structural-diff core (its structured-claim caller left with the deleted `evaluateClaims` engine).
-  { file: 'src/server/kernel/support/structural-diff.ts', symbols: ['assessStructuralDifferential'] },
   // W4-A3 pure boolean-pair minting/parity guard (zero I/O, zero purity violations).
   { file: 'src/server/kernel/support/boolean-pair.ts', symbols: ['mintHostBooleanPair', 'verifyBooleanArmBaseParity'] },
   // V10-P2: pure host-minted tenancy-canary and intra-tenant RBAC verdict oracles, bound on the `createKernel()`

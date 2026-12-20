@@ -95,6 +95,8 @@ const stateOf = (exchanges: RecordedProveExchange[], plaintexts: string[] = []):
     exchanges,
     canaries: plaintexts.map(p => ({ handle: `h-${p}`, kind: 'victimCanary', plaintext: p })),
     deltaMints: new Map(),
+    // DJ-DBDIFF: no lab DB bracket was opened this round (the settler's DB row-diff arm is `not_applicable`).
+    dbRowSnapshots: { epochId: 'epoch-test', signingKey: 'key-test', scope: null, snapshots: [] },
   }) as unknown as RoundState
 
 const confirmedResult = { confirmed: true } as RoundExecutionResult

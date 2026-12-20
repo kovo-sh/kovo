@@ -47,7 +47,6 @@ import {
   SCOPE_KEY_RE,
   parseJsonOrBody,
   isVerifiedSessionGrant,
-  extractTenantMarkers,
   hwords,
   words,
   normStr,
@@ -189,16 +188,6 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
   }
 }
 
-export function serverBoundGrantTenant(
-  body: string | undefined,
-  status: number | null | undefined,
-  method: string | undefined,
-): string | null {
-  const val = parseJsonOrBody(undefined, body)
-  if (!isVerifiedSessionGrant(val, status, method)) return null
-  const tenants = extractTenantMarkers(val, body, false)
-  return tenants.size === 1 ? [...tenants][0]! : null
-}
 const LIFECYCLE_STATE_KEY_RE =
   /^(?:status|state|(?:workflow|approval|lifecycle|job|task|run|op(?:eration)?|export|delivery)[_-]?(?:status|state)|stage|phase)$/i
 const INTERMEDIATE_STATES = hwords(

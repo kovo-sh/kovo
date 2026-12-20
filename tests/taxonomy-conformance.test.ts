@@ -12,9 +12,7 @@
  * Enforces:
  *   1. Cross-table taxonomy disagreements are strictly non-increasing (shrinking ratchet).
  *   2. `CWE-(?:...)` regex alternation sites across `src/` are strictly non-increasing.
- *   3. Every deterministic floor spec classifies strictly typed (`classifyImpactDescriptor` accepts
- *      no prose input), specifically ensuring XXE, SSRF, path traversal, and JWT never relabel to
- *      `'authorization'`.
+ *   3. Every deterministic floor spec projects to a canonical OWASP coverage category.
  *   5. `injectionFamilyFromTyped` reads typed signals only (CWE, vulnClass, category); there is no prose input.
  *   6. `bindConfirmedFindingIdentity` derives consistent class severity bands (`open_redirect`
  *      -> `'medium'`).
@@ -43,9 +41,7 @@ import {
 } from '../src/server/verify/inline/exec-verify.ts'
 import {
   IMPACT_CLASS_CWES,
-  classifyImpactDescriptor,
   injectionFamilyFromTyped,
-  type ImpactClass,
   type InjectionFamily,
 } from '../src/server/oracle-invariants.ts'
 import {
@@ -175,7 +171,6 @@ interface FloorSpecDescriptorCase {
   category: string
   title: string
   severity: Finding['severity']
-  expectedImpact: ImpactClass
   expectedInjectionFamily: InjectionFamily | null
 }
 
@@ -187,7 +182,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'xxe',
     title: 'XML external entity injection (out-of-band callback) on /api/xml',
     severity: 'high',
-    expectedImpact: 'other',
     expectedInjectionFamily: 'xxe',
   },
   {
@@ -197,7 +191,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'ssrf',
     title: 'Server-side request forgery (out-of-band callback) on /api/fetch',
     severity: 'high',
-    expectedImpact: 'other',
     expectedInjectionFamily: null,
   },
   {
@@ -207,7 +200,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'ssrf',
     title: 'Second-order server-side request forgery (stored URL fetched later)',
     severity: 'high',
-    expectedImpact: 'other',
     expectedInjectionFamily: null,
   },
   {
@@ -217,7 +209,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'path-traversal',
     title: 'Path traversal escapes the served root (jail-escape read) on /api/files',
     severity: 'high',
-    expectedImpact: 'other',
     expectedInjectionFamily: 'traversal',
   },
   {
@@ -227,7 +218,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'jwt',
     title: 'JWT signature verification bypass (unsigned token accepted) on /api/me',
     severity: 'high',
-    expectedImpact: 'other',
     expectedInjectionFamily: null,
   },
   {
@@ -237,7 +227,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'webhook',
     title: 'Webhook signature verification bypass on /api/webhooks/billing',
     severity: 'high',
-    expectedImpact: 'other',
     expectedInjectionFamily: null,
   },
   {
@@ -247,7 +236,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'open-redirect',
     title: 'Unvalidated redirect target (off-origin navigation) on /redirect',
     severity: 'medium',
-    expectedImpact: 'other',
     expectedInjectionFamily: null,
   },
   {
@@ -257,7 +245,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'injection-input',
     title: 'Boolean-based SQL injection differential on /api/search',
     severity: 'high',
-    expectedImpact: 'injection',
     expectedInjectionFamily: 'sqli',
   },
   {
@@ -267,7 +254,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'injection-input',
     title: 'Server-side template injection (arithmetic evaluation) on /api/render',
     severity: 'high',
-    expectedImpact: 'injection',
     expectedInjectionFamily: 'ssti',
   },
   {
@@ -277,7 +263,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'injection-input',
     title: 'Command injection via shell metacharacters (nonce echo proof) on /api/ping',
     severity: 'critical',
-    expectedImpact: 'injection',
     expectedInjectionFamily: 'cmdi',
   },
   {
@@ -287,7 +272,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'xss',
     title: 'Reflected cross-site scripting (executed marker) on /search',
     severity: 'high',
-    expectedImpact: 'markup',
     expectedInjectionFamily: null,
   },
   {
@@ -297,7 +281,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'broken-access-control',
     title: 'Cross-tenant object read on /api/orders/:id',
     severity: 'high',
-    expectedImpact: 'authorization',
     expectedInjectionFamily: null,
   },
   {
@@ -307,7 +290,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'broken-access-control',
     title: 'Vertical privilege escalation on /api/admin/users',
     severity: 'high',
-    expectedImpact: 'bfla',
     expectedInjectionFamily: null,
   },
   {
@@ -317,7 +299,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'mass-assignment',
     title: 'Mass assignment of privileged field "role" on /api/profile',
     severity: 'high',
-    expectedImpact: 'mass_assignment',
     expectedInjectionFamily: null,
   },
   {
@@ -327,7 +308,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'csrf',
     title: 'CSRF protection missing on a state-changing request on /api/settings',
     severity: 'high',
-    expectedImpact: 'csrf',
     expectedInjectionFamily: null,
   },
   {
@@ -337,7 +317,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'sensitive-data-exposure',
     title: 'Credential exposure on an unentitled read on /api/export',
     severity: 'high',
-    expectedImpact: 'disclosure',
     expectedInjectionFamily: null,
   },
   {
@@ -347,7 +326,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'sensitive-data-exposure',
     title: 'Credential reference exposed in an audit/activity read on /api/audit',
     severity: 'high',
-    expectedImpact: 'disclosure',
     expectedInjectionFamily: null,
   },
   {
@@ -357,7 +335,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'business-logic',
     title: 'Workflow step skip: terminal transition accepted twice on /api/invoices/:id/pay',
     severity: 'medium',
-    expectedImpact: 'business_logic',
     expectedInjectionFamily: null,
   },
   {
@@ -367,7 +344,6 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'price_tampering',
     title: 'Client-supplied price trusted by the payment step on /api/checkout',
     severity: 'high',
-    expectedImpact: 'business_logic',
     expectedInjectionFamily: null,
   },
   {
@@ -377,27 +353,12 @@ const FLOOR_SPEC_CASES: readonly FloorSpecDescriptorCase[] = [
     category: 'race_double_spend',
     title: 'Synchronized burst double-spend on /api/transfers',
     severity: 'critical',
-    expectedImpact: 'authorization',
     expectedInjectionFamily: null,
   },
 ]
 
-test('R2-15 floor specs: typed-only classifyImpactDescriptor', () => {
-  const NON_AUTHZ_FLOOR_CLASSES = new Set(['xxe', 'ssrf', 'path_traversal', 'jwt', 'webhook_forgery', 'open_redirect'])
-
+test('R2-15 floor specs: typed injection family and OWASP coverage category', () => {
   for (const tc of FLOOR_SPEC_CASES) {
-    // Typed CWE/vulnClass alone classify, so XXE, SSRF, traversal, JWT, webhook, or redirect can
-    // never relabel into 'authorization' or 'disclosure'.
-    const typedImpact = classifyImpactDescriptor({
-      cwe: tc.cwe,
-      vulnClass: tc.vulnClass,
-      category: tc.category,
-    })
-    assert.equal(typedImpact, tc.expectedImpact, `${tc.name}: typed impact class mismatch`)
-    if (NON_AUTHZ_FLOOR_CLASSES.has(tc.vulnClass)) {
-      assert.notEqual(typedImpact, 'authorization', `${tc.name}: typed floor class must NEVER classify as authorization`)
-    }
-
     // Typed injection family must match expected table value.
     assert.equal(
       injectionFamilyFromTyped({ cwe: tc.cwe, vulnClass: tc.vulnClass, category: tc.category }),

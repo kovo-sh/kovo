@@ -6,32 +6,21 @@
  *   (a) Runtime, Python / Go / PHP / Java syntax IR (TS: its compiler-AST twin `alwaysDenies`): a guard branch whose
  *       only deny sits under a nested `if (cond)` neither exits nor denies on every path; the flat twin does. A
  *       pass-through `return` before a deny never denies, and a loop never proves either.
- *   (b) End to end (`verifyCamGuardAnchor`): a nested-only deny no longer gates an inline guard, and an earlier arm that
- *       may return before its nested deny bypasses the guard; flat twins still verify.
  *   (c) Static: no guard verifier under `src/server/discovery/audit/**` defines its own exit / deny helper over a
  *       flattened statement list (`blockStmts` / `flatStmts`) outside the shared primitive.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
 import ts from 'typescript-v6'
 
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { alwaysDenies } from '../src/server/discovery/audit/cam-guard-deny-dominance.ts'
-import { stmtsOf } from '../src/server/discovery/audit/cam-guard-param-bound-ir.ts'
-import { repoPolicyContextOf } from '../src/server/discovery/audit/cam-guard-polyglot-linkage.ts'
 import {
   armDenies,
-  armExits,
   returnsWithoutDenying,
 } from '../src/server/discovery/audit/guard-deny-dominance.ts'
-import {
-  openPolicySyntaxPhase,
-  policySyntaxDeadlineAtMs,
-} from '../src/server/discovery/audit/policy-syntax-phase.ts'
 import { alwaysDeniesDominating } from '../src/server/discovery/syntax/flow.ts'
 import type { Expr, Span, Stmt } from '../src/server/discovery/syntax/polyglot-ir.ts'
 
@@ -48,148 +37,6 @@ const TS: readonly string[] = [
   '  return res.json({ ok: true })',
   '}',
 ]
-const PY_UNIT: readonly string[] = [
-  'def update(request):',
-  "    if request.user.role != 'admin':  # @py-nested",
-  "        if request.args.get('debug'):",
-  '            abort(403)',
-  "    if request.user.role != 'admin':  # @py-flat",
-  '        abort(403)',
-  "    if request.user.role != 'admin':  # @py-owner",
-  "        if request.user.id == request.view_args['id']:",
-  '            return next_handler()',
-  "        raise PermissionError('forbidden')",
-  "    if request.user.role != 'admin':  # @py-loop",
-  "        for x in request.json['items']:",
-  '            raise PermissionError(x)',
-  "    return {'ok': True}",
-]
-const GO_UNIT: readonly string[] = [
-  'package api',
-  '',
-  'func Update(w http.ResponseWriter, r *http.Request) {',
-  '\tif CurrentUser(r).Role != "admin" { // @go-nested',
-  '\t\tif r.URL.Query().Get("debug") != "" {',
-  '\t\t\thttp.Error(w, "forbidden", 403)',
-  '\t\t\treturn',
-  '\t\t}',
-  '\t}',
-  '\tif CurrentUser(r).Role != "admin" { // @go-flat',
-  '\t\thttp.Error(w, "forbidden", 403)',
-  '\t\treturn',
-  '\t}',
-  '\tw.WriteHeader(200)',
-  '}',
-]
-const PHP: readonly string[] = [
-  '<?php',
-  'function update($user) {',
-  "    if ($user->role !== 'admin') { // @php-nested",
-  "        if (isset($_GET['debug'])) {",
-  '            http_response_code(403);',
-  '            return;',
-  '        }',
-  '    }',
-  "    if ($user->role !== 'admin') { // @php-flat",
-  '        http_response_code(403);',
-  '        return;',
-  '    }',
-  "    return 'ok';",
-  '}',
-]
-const JAVA: readonly string[] = [
-  'package app;',
-  'public class C {',
-  '  public Object update(User u, boolean debug) {',
-  '    if (!u.getRole().equals("admin")) { // @java-nested',
-  '      if (debug) {',
-  '        throw new ResponseStatusException(HttpStatus.FORBIDDEN);',
-  '      }',
-  '    }',
-  '    if (!u.getRole().equals("admin")) { // @java-flat',
-  '      throw new ResponseStatusException(HttpStatus.FORBIDDEN);',
-  '    }',
-  '    return null;',
-  '  }',
-  '}',
-]
-
-// End-to-end inline guards (Flask): the guard line carries the marker, its branch is the deny under test.
-const pyRoute = (name: string, marker: string, pre: readonly string[], arm: readonly string[]) => [
-  '',
-  `@app.route('/${name}', methods=['POST'])`,
-  `def ${name}():`,
-  ...pre,
-  `    if request.user.role != 'admin':  # @${marker}`,
-  ...arm,
-  "    return {'ok': True}",
-]
-const PY_E2E: readonly string[] = [
-  'from flask import Flask, request, abort',
-  'app = Flask(__name__)',
-  ...pyRoute(
-    'nested_deny',
-    'e2e-nested',
-    [],
-    ["        if request.args.get('debug'):", '            abort(403)'],
-  ),
-  ...pyRoute('flat_deny', 'e2e-flat', [], ['        abort(403)']),
-  ...pyRoute(
-    'owner_first',
-    'e2e-owner-first',
-    [
-      "    if request.args.get('mine'):",
-      '        if not request.user:',
-      '            abort(403)',
-      "        return {'mine': True}",
-    ],
-    ['        abort(403)'],
-  ),
-  ...pyRoute(
-    'deny_first',
-    'e2e-deny-first',
-    ["    if request.args.get('mine'):", '        abort(403)'],
-    ['        abort(403)'],
-  ),
-]
-
-const CORPUS: Readonly<Record<string, readonly string[]>> = {
-  'app/unit.py': PY_UNIT,
-  'api/unit.go': GO_UNIT,
-  'www/update.php': PHP,
-  'src/main/java/app/C.java': JAVA,
-  'app/views.py': PY_E2E,
-}
-
-const root = mkdtempSync(join(tmpdir(), 'kovo-guard-deny-dominance-'))
-for (const [rel, lines] of Object.entries(CORPUS)) {
-  mkdirSync(dirname(join(root, rel)), { recursive: true })
-  writeFileSync(join(root, rel), `${lines.join('\n')}\n`, 'utf8')
-}
-const phase = openPolicySyntaxPhase(root, policySyntaxDeadlineAtMs())
-const ctx = repoPolicyContextOf(root, phase.source)
-after(() => {
-  phase.close()
-  rmSync(root, { recursive: true, force: true })
-})
-
-const siteOf = (marker: string): { rel: string; line: number } => {
-  for (const [rel, lines] of Object.entries(CORPUS)) {
-    const at = lines.findIndex(l => l.endsWith(`@${marker}`))
-    if (at >= 0) return { rel, line: at + 1 }
-  }
-  throw new Error(`no marker ${marker}`)
-}
-/** The guard `if` headed on the marker line, read from the syntax IR. */
-const guardOf = (marker: string): Extract<Stmt, { kind: 'if' }> => {
-  const { rel, line } = siteOf(marker)
-  const sf = ctx.irOf(rel, CORPUS[rel]!)
-  assert.ok(sf, `${rel} must parse`)
-  const g = stmtsOf(sf).find(s => s.kind === 'if' && s.span.startLine === line)
-  assert.ok(g && g.kind === 'if', `${marker}: no guard if`)
-  return g
-}
-const noReturnDenies = (): boolean => false
 
 describe('(a) a nested deny never makes the guard branch exit or deny on every path', () => {
   it('ts (TS compiler AST twin `alwaysDenies`): nested `if (cond) { deny }` never denies', () => {
@@ -208,44 +55,6 @@ describe('(a) a nested deny never makes the guard branch exit or deny on every p
     }
     assert.equal(alwaysDenies(at('ts-nested')), false)
     assert.equal(alwaysDenies(at('ts-flat')), true)
-  })
-
-  for (const lang of ['py', 'go', 'php', 'java'])
-    it(`${lang}: nested \`if (cond) { deny }\` is neither; the flat twin is both`, () => {
-      const nested = guardOf(`${lang}-nested`).then
-      assert.equal(armExits(nested), false, `${lang}-nested exits`)
-      assert.equal(armDenies(nested, noReturnDenies), false, `${lang}-nested denies`)
-      const flat = guardOf(`${lang}-flat`).then
-      assert.equal(armExits(flat), true, `${lang}-flat exits`)
-      assert.equal(armDenies(flat, noReturnDenies), true, `${lang}-flat denies`)
-    })
-
-  it('a pass-through `return` before the deny exits but never denies (it may return undenied)', () => {
-    const owner = guardOf('py-owner').then
-    assert.equal(armExits(owner), true)
-    assert.equal(armDenies(owner, noReturnDenies), false)
-    assert.equal(returnsWithoutDenying(owner), true)
-    assert.equal(returnsWithoutDenying(guardOf('py-flat').then), false)
-  })
-
-  it('a loop never proves a deny or an exit (its body may not run)', () => {
-    const loop = guardOf('py-loop').then
-    assert.equal(armExits(loop), false)
-    assert.equal(armDenies(loop, noReturnDenies), false)
-  })
-
-  it("a caller-widened denying return (a Go error value) counts only as the arm's own straight-line exit", () => {
-    const nested = guardOf('go-nested').then
-    assert.equal(
-      armDenies(nested, () => true),
-      false,
-    )
-    // A nested `return` before the deny may hand the handler result back: the widened vocabulary never covers it
-    // (`alwaysDeniesDominating` fails closed on any nested return; the dual-path copy accepted it).
-    assert.equal(
-      armDenies(guardOf('py-owner').then, () => true),
-      false,
-    )
   })
 })
 
@@ -339,35 +148,6 @@ describe('(a2) armDenies delegates to flow.ts alwaysDeniesDominating (no weaker 
   it('returnsWithoutDenying: a try with a pass-through return is a bypass even with a denying finalizer', () => {
     assert.equal(returnsWithoutDenying([tryOf([ret(id('next'))], [], [raise])]), true)
     assert.equal(returnsWithoutDenying([deny, ret(id('next'))]), false)
-  })
-})
-
-describe('(b) end to end: inline guards over the strict primitive', () => {
-  const verify = (marker: string) => {
-    const { rel, line } = siteOf(marker)
-    return verifyCamGuardAnchor(
-      root,
-      { anchor: `${rel}:${line}`, operationKey: 'POST /api/x', scope: 'sibling' },
-      { policyContext: () => ctx },
-    )
-  }
-
-  it('a nested-only deny under the guard never gates (n8 regression)', () => {
-    const v = verify('e2e-nested')
-    assert.equal(v.verified, false, JSON.stringify(v))
-  })
-
-  it('an earlier arm that returns before its nested deny bypasses the guard', () => {
-    const v = verify('e2e-owner-first')
-    assert.equal(v.verified, false, JSON.stringify(v))
-  })
-
-  it('recall twins: a flat deny and an earlier deny-only arm still verify', () => {
-    for (const m of ['e2e-flat', 'e2e-deny-first']) {
-      const v = verify(m)
-      assert.ok(v.verified, `${m}: ${JSON.stringify(v)}`)
-      assert.equal(v.requiredRole, 'admin', m)
-    }
   })
 })
 

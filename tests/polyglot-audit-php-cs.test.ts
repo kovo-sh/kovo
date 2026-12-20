@@ -1,20 +1,14 @@
 /**
- * PHP structural guards and C# attributes read from the polyglot syntax IR (hermetic, <5s), driven through the public
- * seams only (`verifyCamGuardAnchor`, `extractPolicyModel`):
- *   - PHP: an `elseif` chain on one request parameter binds each arm to its own value (0-FP: never a sibling value);
- *     a `switch` with `break`s before a guard no longer blocks its dominance (break leaves only the switch); a deny
- *     callee resolves by IR call form (a free `deny()` never binds a same-named class method: fail closed); a guard
- *     inside a `switch` the lowering keeps `Opaque` (non-empty fallthrough) never verifies.
- *   - C#: `[return: X]` targets (alone or leading a mixed group) never decorate the action while a target-less group
- *     does; comments trailing a body statement never count as a guard; `AddPolicy` registered in top-level statements
- *     binds `[Authorize(Policy)]`; a custom `AuthorizeAttribute` subclass resolves its constructor's `Roles`.
+ * C# attributes read from the polyglot syntax IR (hermetic, <5s), driven through the public `extractPolicyModel` seam:
+ * `[return: X]` targets (alone or leading a mixed group) never decorate the action while a target-less group does;
+ * comments trailing a body statement never count as a guard; `AddPolicy` registered in top-level statements binds
+ * `[Authorize(Policy)]`; a custom `AuthorizeAttribute` subclass resolves its constructor's `Roles`.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import {
   extractPolicyModel,
   type PolicyModel,
@@ -36,16 +30,7 @@ function fixture(files: Files) {
   }
   let model: PolicyModel | undefined
   const modelOf = (): PolicyModel => (model ??= extractPolicyModel({ repoRoot: root, env: {} }))
-  const anchorOf = (marker: string): string => {
-    for (const [rel, lines] of Object.entries(files)) {
-      const at = lines.findIndex(l => l.includes(`@${marker}`))
-      if (at >= 0) return `${rel}:${at + 1}`
-    }
-    throw new Error(`no fixture marker ${marker}`)
-  }
   return {
-    verify: (marker: string, operationKey: string) =>
-      verifyCamGuardAnchor(root, { anchor: anchorOf(marker), operationKey, scope: 'target' }),
     roles(file: string, symbol: string): string[] {
       const rs = modelOf().rules.filter(r => r.file === file && r.enclosingSymbol === symbol)
       return [...new Set(rs.map(r => r.role).filter(r => PRIVILEGED.has(r)))].sort()
@@ -58,108 +43,6 @@ function fixture(files: Files) {
     },
   }
 }
-
-const PHP_HEAD = ['<?php', "require_once(__DIR__ . '/../system/common.php');"]
-const PHP_GUARD = 'if (!$gCurrentUser->isAdministrator()) {'
-
-describe('PHP structural guards on the syntax IR', () => {
-  const fx = fixture({
-    'system/common.php': [
-      '<?php',
-      'session_start();',
-      "$gCurrentSession = $_SESSION['gCurrentSession'];",
-      "$gCurrentUser = new User($gCurrentSession->getValue('ses_usr_id'));",
-      '$gMessage = new Message();',
-    ],
-    'system/Message.php': [
-      '<?php',
-      'class Message',
-      '{',
-      '    public function deny()',
-      '    {',
-      '        exit();',
-      '    }',
-      '}',
-    ],
-    'modules/chain.php': [
-      ...PHP_HEAD,
-      "if ($_GET['mode'] === 'view') {",
-      '    renderView();',
-      "} elseif ($_GET['mode'] === 'delete') {",
-      `    ${PHP_GUARD} // @elseif-arm-guard`,
-      '        exit;',
-      '    }',
-      '    deleteAll();',
-      '}',
-    ],
-    'modules/after-switch.php': [
-      ...PHP_HEAD,
-      "switch ($_GET['tab']) {",
-      "    case 'a':",
-      '        renderA();',
-      '        break;',
-      "    case 'b':",
-      '        renderB();',
-      '        break;',
-      '}',
-      `${PHP_GUARD} // @after-switch-guard`,
-      '    exit;',
-      '}',
-      'deleteAll();',
-    ],
-    'modules/callee-form.php': [
-      ...PHP_HEAD,
-      `${PHP_GUARD} // @method-callee`,
-      '    $gMessage->deny();',
-      '}',
-      `${PHP_GUARD} // @free-callee`,
-      '    deny();',
-      '}',
-      'deleteAll();',
-    ],
-    'modules/fallthrough.php': [
-      ...PHP_HEAD,
-      "switch ($_GET['mode']) {",
-      "    case 'delete':",
-      `        ${PHP_GUARD} // @opaque-switch-guard`,
-      '            exit;',
-      '        }',
-      '        deleteAll();',
-      "    case 'save':",
-      '        saveAll();',
-      '}',
-    ],
-  })
-
-  it('an `elseif` dispatch arm binds its own parameter value, never its sibling value (0-FP)', () => {
-    const v = fx.verify('elseif-arm-guard', 'POST /modules/chain.php?mode=delete')
-    assert.equal(v.verified && v.requiredRole, 'isadministrator', JSON.stringify(v))
-    for (const key of ['POST /modules/chain.php?mode=view', 'POST /modules/chain.php'])
-      assert.deepEqual(fx.verify('elseif-arm-guard', key), {
-        verified: false,
-        reason: 'operation_unbound',
-      })
-  })
-
-  it('`break` inside a preceding switch leaves only the switch: the later guard still dominates', () => {
-    const v = fx.verify('after-switch-guard', 'POST /modules/after-switch.php')
-    assert.equal(v.verified && v.requiredRole, 'isadministrator', JSON.stringify(v))
-  })
-
-  it('a deny callee resolves by call form: `$o->deny()` binds the method, a free `deny()` never does', () => {
-    const v = fx.verify('method-callee', 'POST /modules/callee-form.php')
-    assert.equal(v.verified && v.requiredRole, 'isadministrator', JSON.stringify(v))
-    assert.deepEqual(fx.verify('free-callee', 'POST /modules/callee-form.php'), {
-      verified: false,
-      reason: 'vacuous_guard',
-    })
-  })
-
-  it('a guard inside a fallthrough `switch` the lowering keeps Opaque never verifies (fail closed)', () => {
-    const v = fx.verify('opaque-switch-guard', 'POST /modules/fallthrough.php?mode=delete')
-    assert.equal(v.verified, false, JSON.stringify(v))
-  })
-})
 
 const CS_CTRL = 'Controllers/ReportsController.cs'
 const action = (attrs: readonly string[], sig: string, body: readonly string[]): string[] => [
