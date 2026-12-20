@@ -199,7 +199,7 @@ export function proveExchangeStamper(
 /**
  * The stamper of a chain value ablation decoy (`prove-chain-ablation.ts`): the fact log records it as an ablation
  * control (the kernel's `isCtrlArm`). It carries no custody stamp, capability handle or injected request digest, so it
- * can never stand in for a custody arm or bypass the kernel's live-digest ablation check.
+ * can never stand in for a custody arm or circumvent the kernel's live-digest ablation check.
  */
 export const chainAblationStamper: ProveExchangeStamper = () => ({
   replayAttempt: 'ablation_control',

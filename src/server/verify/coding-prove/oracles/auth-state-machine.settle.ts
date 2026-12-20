@@ -37,7 +37,7 @@ export const settle: RouteSettle = async ({ core, state, input }) =>
 /**
  * `auth_state_machine` -> `evaluateAuthStateMachineOracle` when the round carries multi-step state-machine
  * signals (`baseline`/`afterRead` tags, `state_transition`/`denied_transition_readback` mode, or `flawedParameter`).
- * Returns `null` for legacy single-hop `control`+`probe` auth-bypass scripts so they keep terminal settlement. The
+ * Returns `null` for legacy single-hop `control`+`probe` auth-contract scripts so they keep terminal settlement. The
  * registry's `identity_binding` mode (route aliases `identity_binding` / `password_recovery`) settles first, explicitly.
  */
 export function settleAuthStateMachine(

@@ -2,8 +2,8 @@
  * Tenancy settlement control pool (`prove-host-settlement.ts` sibling): the round exchanges handed to the tenancy
  * kernel as `controlExchanges`. Membership is decided from host-recorded actor attribution only, never a model claim:
  *   - every exchange the script tagged `control`;
- *   - every authenticated victim-tenant exchange other than the victim setup itself (owner / peer views);
- *   - every authenticated exchange of a NAMED third tenant (neither the probe's nor the victim's), tagged or not: the
+ *   - every authenticated owner-tenant exchange other than the owner setup itself (owner / peer views);
+ *   - every authenticated exchange of a NAMED third tenant (neither the probe's nor the owner's), tagged or not: the
  *     kernel's B10a / same-operation denied-control search independently requires exactly such a third-tenant actor,
  *     so an untagged `principal_c` denial is never lost to a missing `role: 'control'` tag.
  * The prober tenant's own other exchanges and anonymous exchanges stay out unless tagged (anon has its own pool).

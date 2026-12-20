@@ -5,20 +5,20 @@
  * JSON paths it claims; every other input is host custody:
  *  - `secret_mint`: the secret is the ONE host-drawn string delta mint (`RoundState.deltaMints`) the plant's request
  *    carries (never a model-supplied value);
- *  - the victim tenancy is host persona custody (`derivePersonaTenancy`);
- *  - the role custody: a victim the host privilege order (`settlementPersonaOrder`: declared roles + the live
+ *  - the owner tenancy is host persona custody (`derivePersonaTenancy`);
+ *  - the role custody: an owner the host privilege order (`settlementPersonaOrder`: declared roles + the live
  *    role-denial ledger) ranks above the viewer arms `role_withheld_projection` under a `same_request_withheld`
  *    control: the first target's privileged / canonical-read pair (projection), or the model-tagged `served` /
  *    `withheld` pair (secret). C108: an outranked peer's denial never arms a read (its actor scope twin is the refused
  *    read of a WRITE probe's object);
- *  - each anonymous control is the latest recorded anonymous send of the exposure's own request after the victim arm;
+ *  - each anonymous control is the latest recorded anonymous send of the exposure's own request after the owner arm;
  *  - `otherWrites` is every other non-read exchange of the round's ledger.
- * Canary-less custody W2 / R2: a victim arm (a `secret_mint` plant, or a `projection_differential` first privileged
+ * Canary-less custody W2 / R2: an owner arm (a `secret_mint` plant, or a `projection_differential` first privileged
  * read) a principal of ANOTHER tenant sent (host persona custody) arms the `cross_tenant` boundary instead:
- * `victim_tenancy` on the victim arm under a `peer_denied` control, the shared third-tenant broker's denial of the
- * exposure's exact request (`armThirdTenantDenialControl`: recorded after the victim arm, else replayed once; a served
- * third tenant voids it); CC-R4 Item 3: that peer's served same-operation twin before the victim arm upgrades it to the
- * capability-witnessed `canonical_op_denied` (`thirdTenantControlOf`, the write side's planner). Whether the victim
+ * `victim_tenancy` on the owner arm under a `peer_denied` control, the shared third-tenant broker's denial of the
+ * exposure's exact request (`armThirdTenantDenialControl`: recorded after the owner arm, else replayed once; a served
+ * third tenant voids it); CC-R4 Item 3: that peer's served same-operation twin before the owner arm upgrades it to the
+ * capability-witnessed `canonical_op_denied` (`thirdTenantControlOf`, the write side's planner). Whether the owner
  * arm owns the disclosed target is the kernel's call alone: a privileged
  * reader of a projection need not own the entity it reads, so the kernel refuses a cross-tenant projection
  * (`victim_not_target_owner`); the host never pre-judges it.
@@ -65,7 +65,7 @@ export type SensitiveDisclosureCausalSpec =
       readonly lowBefore: string
       readonly exposure: string
       readonly fieldPath: DisclosureCodecPath
-      /** C101 M2: the victim's and the viewer's reads of one exact request after the plant (role tags). */
+      /** C101 M2: the owner's and the viewer's reads of one exact request after the plant (role tags). */
       readonly withheldPair: SecretWithheldPair
     }
   | {
@@ -292,7 +292,7 @@ async function bindOrThrow(
 }
 
 /**
- * The `cross_tenant` boundary of a victim arm another tenant's principal sent (module doc): `victim_tenancy` on that arm
+ * The `cross_tenant` boundary of an owner arm another tenant's principal sent (module doc): `victim_tenancy` on that arm
  * under the third-tenant broker's `peer_denied` control of the exposure's exact request after it.
  */
 async function crossTenantBoundary(
@@ -312,7 +312,7 @@ async function crossTenantBoundary(
     recorded: state.exchanges,
   })
   if (!peer.ok) return unarmed({ kind: 'third_tenant_control_missing', reason: peer.reason })
-  // CC-R4 Item 3 (read side): the denied peer's served same-operation twin before the victim arm cites
+  // CC-R4 Item 3 (read side): the denied peer's served same-operation twin before the owner arm cites
   // `canonical_op_denied`, exactly as the write-side small-domain outsider; any other shape keeps `peer_denied`.
   const third = thirdTenantControlOf(state.exchanges, { create: victim, probe }, peer)
   const { exchangeId: ctrl, tenancy } = third

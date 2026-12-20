@@ -4,7 +4,7 @@
  * `cors_browser_witness_missing` only after every header / private-leaf check passed); this module then drives ONE real
  * Chromium credentialed read of the variant's exact URL from the host-minted canary origin through the run browser's
  * persona-scoped port (`ProveCorsReadPort`, boundary-owned credential custody: this layer never sees a cookie). Only when
- * Chromium's own CORS enforcement let the canary page script read the body AND that body carries one of the victim
+ * Chromium's own CORS enforcement let the canary page script read the body AND that body carries one of the owner
  * read's private leaves (absent from the anonymous control) does it mint the witness; a blocked read, a read missing every
  * private leaf (e.g. `SameSite` kept the cookie home), or no browser runtime returns no witness, so the kernel keeps its
  * fail-closed rejection. Never fabricated: the leaked-leaf digest is computed from the bytes the page script read.
@@ -83,7 +83,7 @@ function cookieCustodyOf(
   return `${outcome.seededCookies} cookie(s) seeded, ${attached} attached by Chromium`
 }
 
-/** The first leaf of the page-read body whose value digest is a victim-private leaf of the witnessed read. */
+/** The first leaf of the page-read body whose value digest is an owner-private leaf of the witnessed read. */
 function leakedLeafDigest(
   outcome: Extract<CorsCrossOriginReadOutcome, { kind: 'read' }>,
   privateDigests: ReadonlySet<string>,

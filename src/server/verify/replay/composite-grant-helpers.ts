@@ -216,7 +216,7 @@ export function resolveSingleTenantOwner(actor: CrossTenantOwnerCandidate): {
 }
 
 /**
- * Strict fail-closed eligibility gate for a single-tenant owner/admin acting as a cross-tenant attacker: the owner's
+ * Strict fail-closed eligibility gate for a single-tenant owner/admin acting as a cross-tenant caller: the owner's
  * whole account spans exactly its one tenant, and the target is a different tenant another account declares.
  */
 export function isCrossTenantOwnerEligible(params: {
@@ -265,7 +265,7 @@ function grantTenantTopology(
 }
 
 /**
- * H-11 / R4-H-6: Derive `CompositeVerifyOptions` attacker/forbidden-shortcut persona lists from
+ * H-11 / R4-H-6: Derive `CompositeVerifyOptions` caller/forbidden-shortcut persona lists from
  * the run's `Grant` whenever the caller did not supply explicit options. Mixed-role / dual-
  * membership personas (admin in tenant A, low-priv in tenant B) stay in `forbiddenShortcutPersonas`
  * by default (never unconditionally in `attackerPersonas`) and are recorded in

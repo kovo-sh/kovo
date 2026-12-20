@@ -16,7 +16,7 @@ import type {
   RoundState,
 } from './prove-round-state.ts'
 
-/** Any URL the navigation drove (start or `navigate` step) or value it typed in delivering the payload carries it. */
+/** Any URL the navigation drove (start or `navigate` step) or value it typed in delivering the variant input carries it. */
 export const carriesNonceOf = (
   rec: BrowserAttestationRecord,
   mint: BrowserExecNonceMintRecord,
@@ -27,10 +27,10 @@ export const carriesNonceOf = (
 export const XSS_STORED = 'xss_stored'
 
 /**
- * Host-derived kernel class (bh-proof-9499a8723-18). Stored writer / viewer separation follows from how the payload
+ * Host-derived kernel class (bh-proof-9499a8723-18). Stored writer / viewer separation follows from how the variant input
  * reached the probe page, never from the script's claim: a host-observed planting write (accepted, handle-carrying,
  * non-read, recorded before the probe started) or a probe that executed the nonce without its own navigation
- * carrying it (the payload came from persisted state) is judged `xss_stored`, so a script-supplied `xss_dom` /
+ * carrying it (the variant input came from persisted state) is judged `xss_stored`, so a script-supplied `xss_dom` /
  * `xss_reflected` can never let a writer confirm by rendering its own stored input. Otherwise the claim stands.
  */
 function kernelVulnClassOf(claimed: string, planted: boolean, probeCarriesNonce: boolean): string {

@@ -1,8 +1,8 @@
 /**
  * Host causal arms for `auth_bypass` settlement (`layer: verify`, `C93-W0-AUTHBYPASS`, M3).
  *
- * A probe that turns the script's denied `control` into a `2xx` proves a bypass only when (a) the probe minus its
- * bypass elements, sent without credentials, is denied (else the endpoint is permit-all: the untouched kernel's
+ * A probe that turns the script's denied `control` into a `2xx` proves a contract violation only when (a) the probe minus its
+ * circumvention elements, sent without credentials, is denied (else the endpoint is permit-all: the untouched kernel's
  * `R4-H-7` anonymous-ablation stage) and (b) each element the probe added is not a value-gated secret (presenting a
  * valid app secret is authentication: the kernel's value-gated carrier stage). Before settlement the host supplies both
  * facts itself, so the script never has to hand-author them:
@@ -317,7 +317,7 @@ function isBareAnonymousOf(e: RecordedProveExchange, probe: RecordedProveExchang
 
 /**
  * The probe minus every non-transport header and every probe-added query pair (body verbatim), or `null` when that
- * drops nothing (the probe has no header / query bypass element to ablate).
+ * drops nothing (the probe has no header / query circumvention element to ablate).
  */
 function bareAblationRequest(probe: RecordedProveExchange, control: RecordedProveExchange) {
   const headers = Object.fromEntries(

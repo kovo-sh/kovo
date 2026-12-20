@@ -44,7 +44,7 @@ export type NegControlArm =
       readonly plan: AnonControlPlan
     }
   | {
-      /** The prober's replay of `probe` with the small-int victim FK swapped to a never-served integer (kernel leg c). */
+      /** The prober's replay of `probe` with the small-int owner FK swapped to a never-served integer (kernel leg c). */
       readonly kind: 'small_int_fk_unissued'
       readonly probe: RecordedProveExchange
       readonly premise: SmallIntFkControlPremise

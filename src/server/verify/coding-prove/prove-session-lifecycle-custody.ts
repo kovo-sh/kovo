@@ -8,7 +8,7 @@
  * The kernel judges that chain over the arms it is given; it cannot see whether an arm came from another proof round,
  * was never recorded into this run's host fact log, or ran against another origin. Each of those breaks the chain's
  * causality (a leaf served on origin A and redeemed on origin B, or a token leaked in round 1 and redeemed in round 2,
- * is not one same-run exploit), so every chain arm must be:
+ * is not one same-run contract violation), so every chain arm must be:
  *  - `run`: recorded by this host's transport into THIS run's fact log (`ProveEvidenceBinding` `recorded`, its
  *    `recordedIds`); an unbound fact log seals nothing;
  *  - `round`: one of the settling round's own recorded exchanges;
@@ -26,7 +26,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
  * Registry role whose recorded arm proves a session END, by the oracle contract that declares it, and the role of the
  * arm that CAUSES that end:
  *  - `revocationEvent` (temporal revocation): the round's own revocation arm ends the subject's login or grant;
- *  - `victimAfter` (`forced_session_invalidation`): the victim's replay after the actor's `probe` ended its session.
+ *  - `victimAfter` (`forced_session_invalidation`): the owner's replay after the actor's `probe` ended its session.
  */
 type SessionEndingRole = 'revocationEvent' | 'victimAfter'
 
@@ -49,7 +49,7 @@ function causeRoleOf(endingRole: SessionEndingRole): 'revocationEvent' | 'probe'
  *    session (no target login per round);
  *  - `session_ending`: a contract role ({@link SessionEndingRole}) ends a session as its evidence, so each persona
  *    the round may end rides its own upstream login, re-minted every round: the shared persona session survives it
- *    and the next round finds a live victim again. `contracts` resolve the cause arm's registry synonyms.
+ *    and the next round finds a live owner again. `contracts` resolve the cause arm's registry synonyms.
  */
 export type RoundSessionLifecycle =
   | { readonly kind: 'session_preserving' }
@@ -102,7 +102,7 @@ export function sessionEndingAutoReauth(
  * `revocationKind` (`--args` + `kovo.bind` so far) never ends the issuer's own login rides the jar (no target login: a
  * 429-limited login endpoint is never burned on a revoker). An unbound / unknown kind, and every
  * `forced_session_invalidation` persona whatever it binds (its probe ends ANOTHER principal's session, so any persona
- * may be the victim), keeps the isolated login: fail safe, the shared session never carries a session end.
+ * may be the owner), keeps the isolated login: fail safe, the shared session never carries a session end.
  */
 export function sessionEndingPersonaSession(
   lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>,

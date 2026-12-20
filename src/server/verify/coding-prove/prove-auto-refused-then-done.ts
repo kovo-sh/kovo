@@ -212,7 +212,7 @@ function altCandidateOf(a: AltRouteArms): Candidate {
   const refusedRoute = routeOf(denied)
   const alt = `${alternate.method.toUpperCase()} ${normalizePathTemplate(alternate.path)}`
   const key = `${denied.actorPersona}|${refusedRoute}|alt ${alt}|${readback.actorPersona}`
-  // The finding names the bypassed alternate route; the refused primary route is its positive control.
+  // The finding names the circumventing alternate route; the refused primary route is its positive control.
   return { key, endpoint: routeOf(alternate), denied, replay, readback, canary, alt: a }
 }
 

@@ -441,7 +441,7 @@ export function roundMintApi(
       const deltaMint = canaryDeltaMintOf(kind, format, handle, plaintext)
       if (deltaMint) state.deltaMints.set(handle, deltaMint)
       state.canaries.push({ handle, kind, plaintext, ...(format ? { format } : {}) })
-      // principal_b's seeded canary: a callback echo of it is attested egress of the victim's secret (egress_exfil).
+      // principal_b's seeded canary: a callback echo of it is attested egress of the owner's secret (egress_exfil).
       if (kind === 'victimCanary')
         watchRunSecret(core, state, { secretKind: 'principal_b_canary', value: plaintext })
       return handle

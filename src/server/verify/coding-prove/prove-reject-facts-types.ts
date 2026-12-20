@@ -230,7 +230,7 @@ interface PrivateReadCustodyGapFacts {
 /**
  * The anonymous publicness controls behind a kernel public veto (`public_route_or_anon_canary_leak`): the round's
  * anonymous exchanges other than the probe, the 2xx ones among them, and those whose recorded response carries the
- * victim canary verbatim. Observed steps only; the veto decision stays the kernel's.
+ * owner canary verbatim. Observed steps only; the veto decision stays the kernel's.
  */
 interface PublicVetoFacts {
   readonly kind: 'public_veto'
@@ -238,7 +238,7 @@ interface PublicVetoFacts {
   readonly anonControlSteps: readonly number[]
   /** The anonymous control steps answered 2xx. */
   readonly anonOkSteps: readonly number[]
-  /** The anonymous control steps whose recorded response text carries the victim canary verbatim. */
+  /** The anonymous control steps whose recorded response text carries the owner canary verbatim. */
   readonly canaryEchoSteps: readonly number[]
 }
 

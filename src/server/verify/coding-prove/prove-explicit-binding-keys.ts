@@ -49,7 +49,7 @@ export const HOST_CONTROL_TAGS: ReadonlySet<string> = new Set([
 export const CROSS_SITE_CDP_TAG = 'crossSiteCdp'
 
 /**
- * Host-read single slots no registry mode names: the tenancy attacker baseline, the generic readback, the step-up
+ * Host-read single slots no registry mode names: the tenancy caller baseline, the generic readback, the step-up
  * capability pair, `self_role_grant`'s `switchDenied` (principal_a's denied switch into the `superiorControl`
  * tenant on a foreign-scope self bind, `oracles/intra-tenant-rbac/self-role-grant.variant.ts`), the
  * `session_elevation` step-up witness / wrong-factor readback (`prove-protocol-step-up-settlement.ts`), the

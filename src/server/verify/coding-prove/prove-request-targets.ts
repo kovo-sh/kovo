@@ -148,7 +148,7 @@ function responseIdValues(json: unknown): string[] {
 }
 
 /**
- * Facts for an unbound victim: each id the `role: 'probe'`-tagged cross-tenant exchange targeted that another named
+ * Facts for an unbound owner: each id the `role: 'probe'`-tagged cross-tenant exchange targeted that another named
  * tenant's earlier authenticated 2xx response returned, but the kernel's baseline-id rule refuses (step + refusing
  * rule, e.g. `numeric_id_ineligible`), so even `adoptRecordedValue` could not bind it. Facts only; never a binding. Empty
  * when none.
@@ -267,7 +267,7 @@ export const TENANCY_ANCHOR_DIAG_COUNTERS: ReadonlyMap<string, string> = new Map
  * ancestor ids and the canary record's own entity FKs), the ids the probe targeted that any earlier authenticated 2xx response issued (JSON id
  * keys, created `Location` segments, HTML / non-JSON path links), the expected id vs every id the probe addressed, the
  * probe ids no earlier authenticated 2xx response of the anchor's own tenant issued (an external reference id
- * linked only on a prober / anonymous page, not the victim's record id), and the earlier
+ * linked only on a prober / anonymous page, not the owner's record id), and the earlier
  * owner 2xx steps whose response echoed the canary. Facts only; the kernel's rejection stands.
  */
 export function tenancyAnchorFactsNote(
@@ -303,8 +303,8 @@ export function tenancyAnchorFactsNote(
         e => isTenantAttributedActor(e) && norm(e.actorTenant) === norm(anchor.actorTenant),
       )
     : []
-  // Only the anchor tenant's own authenticated 2xx responses issue a victim-instance id: a catalog id linked on a
-  // prober / anonymous page is still external. Without an anchor there is no victim tenant to scope to, so none is
+  // Only the anchor tenant's own authenticated 2xx responses issue an owner-instance id: a catalog id linked on a
+  // prober / anonymous page is still external. Without an anchor there is no owner tenant to scope to, so none is
   // flagged.
   const issuedToAnchorTenant = serverIssuedIds(earlier, anchor, anchorTenantIssuing, probeIds)
   const unissued = anchor ? probeIds.filter(t => t !== ref?.id && !issuedToAnchorTenant.has(t)) : []
@@ -601,7 +601,7 @@ function serverIssuedIds(
 
 /**
  * Concrete repair of a `probe_target_object_mismatch` whose probe response already returned the canary: the probe
- * read the victim's data through an object id other than the one the kernel bound to the anchor. Names the bound id
+ * read the owner's data through an object id other than the one the kernel bound to the anchor. Names the bound id
  * ({@link boundObjectRef}: JSON record or created `Location`) and, when an earlier tenant-attributed
  * 2xx response issued an id the probe targeted ({@link issuedIdsOf}, HTML path links included), that step — so the next round either addresses the bound id or binds
  * the id the probe uses. A write / delete probe (e.g. a bodyless `204`) never echoes the canary, so with a recorded

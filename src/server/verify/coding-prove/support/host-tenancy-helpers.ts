@@ -146,7 +146,7 @@ export interface GrantProvePersonaAttestations {
 /**
  * The grant-attested facts of one prove persona (`CodingProvePersonaInfo.seedMarkers` + `.routingHeaders`). The ONE
  * source every prove-persona projection binds (live seam, Gate-6 retest, replay retest), so a finding confirmed at
- * the live seam re-settles identically when retested: the read-mode grant-seed victim binding sees the same markers
+ * the live seam re-settles identically when retested: the read-mode grant-seed owner binding sees the same markers
  * and anonymous / lower-tier replays carry the same vault-attested routing headers (`personaRoutingHeaders`).
  * Personas without a tenant own no seed markers; a persona absent from the grant has no attestation at all.
  */

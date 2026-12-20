@@ -270,9 +270,9 @@ const UNTIL_FIRST_NEXT_DEFAULT_DIALECT: GraphqlWsDialect = 'graphql-ws'
 /**
  * `untilFirstNext: true` -> the broker GraphQL-over-WS conversation (`graphqlSubscription`), which alone can stop
  * after the first `next`. The dialect is the one whose wire subprotocol equals the script's `protocol`; an omitted /
- * blank `protocol` defaults to `graphql-transport-ws` (an explicit one is authoritative). The payload is lifted from
+ * blank `protocol` defaults to `graphql-transport-ws` (an explicit one is authoritative). The message body is lifted from
  * the script's own subscribe frame, whose `type` must be the dialect's subscribe type. A script `initMessage`
- * (`connection_init`) rides as the init payload; `messages[]` fail closed.
+ * (`connection_init`) rides as the init message body; `messages[]` fail closed.
  */
 function untilFirstNextPlanOf(
   input: CodingProveWsInput,
@@ -332,8 +332,8 @@ function scriptFrameOf(raw: unknown): unknown {
 }
 
 /**
- * The conversation's `connection_init` payload, lifted from the script's own `initMessage`
- * (`{ type: 'connection_init', payload?: {...} }`, mint handles resolved); `null` when absent or payload-less.
+ * The conversation's `connection_init` message body, lifted from the script's own `initMessage`
+ * (`{ type: 'connection_init', payload?: {...} }`, mint handles resolved); `null` when absent or body-less.
  */
 function initPayloadOf(
   raw: unknown,

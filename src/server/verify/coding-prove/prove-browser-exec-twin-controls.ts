@@ -46,7 +46,7 @@ export type StoredTwinParityDrift = 'persona' | 'origin' | 'route_template' | 'q
 /**
  * Sorted decoded query key multiset (lossless `parseDecodedQueryPlane`, every repeated key kept) of the URL the
  * navigation requested (its start URL; a redirect's server-chosen final query is not part of the request), without
- * the variant slot: a key whose value carries the minted nonce is the payload input itself, the one thing a clean twin
+ * the variant slot: a key whose value carries the minted nonce is the variant input itself, the one thing a clean twin
  * differs in. `null` = unparsable request URL or malformed percent-encoding.
  */
 function queryShapeOf(rec: BrowserAttestationRecord, nonce: string): string | null {

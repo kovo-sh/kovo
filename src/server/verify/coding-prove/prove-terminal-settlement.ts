@@ -1,7 +1,7 @@
 /**
  * Terminal / OOB settlement (`layer: verify`; the `terminal` fallback of `oracles/terminal.settle.ts`): a round no richer
  * arm owns settles through the kernel's terminal oracle, after the host's OOB custody attestation (with host arms) and
- * the auth-bypass causal ablation replays. The script's own return value is never consulted.
+ * the auth-contract causal ablation replays. The script's own return value is never consulted.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { SECRET_READBACK_REPLY } from '../../boundary/transport/canary-broker-readback-reply.ts'

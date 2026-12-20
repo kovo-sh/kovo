@@ -1,5 +1,5 @@
 /**
- * The no-anchor tenancy settlement diagnostic (`layer: verify`, pure): when settlement bound no victim anchor it names
+ * The no-anchor tenancy settlement diagnostic (`layer: verify`, pure): when settlement bound no owner anchor it names
  * the ONE hop that broke (facts over the recorded round, never a re-mint when a mint exists). Write mode needs no
  * canary: a canary-less write settles on the causal kernel (`prove-canaryless-write-settlement.ts`) before this hint
  * is ever rendered, so write hints never claim a canary is required; only delete mode keeps the verbatim seed pair.
@@ -86,7 +86,7 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
 }
 
 /**
- * Settlement found no victim anchor. Inspects the transmitted canaries and names the broken hop:
+ * Settlement found no owner anchor. Inspects the transmitted canaries and names the broken hop:
  *   - a minted handle never reached the wire verbatim, or a `victimSetup` send carried a mangled (case-changed /
  *     sliced) handle instead of a seed handle (`victim_canary_handle_not_transmitted`);
  *   - every owner setup send carrying the seed got a non-2xx (`setup_rejected_non2xx`): `victimSetup` statuses are

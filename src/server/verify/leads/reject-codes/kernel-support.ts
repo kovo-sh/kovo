@@ -12,7 +12,7 @@ import type { OracleRejectCodes } from './types.ts'
  *
  * Every code is registered at `inconclusive`: the exact class these codes already resolved to as unregistered codes
  * (zero verdict, lead-admission or retest flips). Never `integrity` / `refuted` by analogy: both suppress every lead on
- * the same operation, so promoting a code needs its own adversarial review.
+ * the same operation, so promoting a code needs its own independent negative-control review.
  */
 const inconclusive = <const K extends string>(codes: readonly K[]): Record<K, 'inconclusive'> =>
   Object.fromEntries(codes.map(c => [c, 'inconclusive'])) as Record<K, 'inconclusive'>

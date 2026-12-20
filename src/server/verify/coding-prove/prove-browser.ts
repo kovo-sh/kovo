@@ -3,8 +3,8 @@
  * the host's broker-proxied `ScopedBrowser` runtime port. Scripts name a persona HANDLE and an in-scope URL; this
  * module validates both fail-closed BEFORE any browser lease opens, never sees or returns credential material
  * (the port projection is header-free and secret-scrubbed), and returns a frozen, plain-data copy. C-8 attestation:
- * a script that plants a payload BEFORE the visit mints its own `attestationNonce`, embeds
- * `__kovoAttestExecution(nonce)` in that payload and passes the same nonce here; `c8Attested` is true only when the
+ * a script that plants a variant input BEFORE the visit mints its own `attestationNonce`, embeds
+ * `__kovoAttestExecution(nonce)` in that variant input and passes the same nonce here; `c8Attested` is true only when the
  * rendered page presented it through the host binding from the approved origin. Round mint handles in the url,
  * `attestationNonce` and fill values resolve to host plaintext (`ProveBrowserCustody`), so a host-minted
  * `kovo.mint('browserExecNonce')` handle arms the visit; every armed navigation (with its `role` slot and the host
@@ -78,7 +78,7 @@ const VISIT_OPTION_KEYS: ReadonlySet<string> = new Set([
 
 export interface ProveBrowserVisitOptions {
   readonly attest?: boolean
-  /** C-8 nonce (a `browserExecNonce` mint handle or script-made) the planted payload presents (implies `attest`). */
+  /** C-8 nonce (a `browserExecNonce` mint handle or script-made) the planted variant input presents (implies `attest`). */
   readonly attestationNonce?: string
   /** `browser_exec` settlement slot of this armed navigation (requires `attestationNonce`). */
   readonly role?: ProveBrowserRole
@@ -536,7 +536,7 @@ export function armedVisitFactsOf(
   if (verified && a.callbacks.length > 0)
     emitCounter('coding_prove.browser.frame_ancestry_attested')
   return {
-    // The armed nonce is plaintext here (handles resolved): the payload it rides reached live rendered markup.
+    // The armed nonce is plaintext here (handles resolved): the variant input it rides reached live rendered markup.
     renderedMarkupCarriesNonce: nonceInLiveMarkup(result.domHtml, nonce),
     callback,
     callbackCount: a?.callbackCount ?? 0,
@@ -669,7 +669,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         navigatedUrls: [target.href, ...stepUrls, result.finalUrl],
         entry,
         ...armedVisitFactsOf(result, nonce, emitCounter),
-        // Typed-in payloads (handles resolved) deliver the nonce as much as a navigated URL does.
+        // Typed-in variant inputs (handles resolved) deliver the nonce as much as a navigated URL does.
         stepsCarryNonce: steps.some(s =>
           s.kind === 'fill' || s.kind === 'selectOption'
             ? s.value.includes(nonce)

@@ -8,7 +8,7 @@
  *   2. collect same-origin script assets structurally from the HTML: `<script src>`, `<link rel=modulepreload>`
  *      (and `rel=preload as=script`) `href`s, inline import-map module addresses (parsed as JSON), plus `.js` /
  *      `.mjs` paths among the JS string-literal tokens (`ts.createScanner`) of other inline `<script>` bodies
- *      (bootstrap / streamed-payload chunks, JSON-escaped references inside a string literal included);
+ *      (bootstrap / streamed-body chunks, JSON-escaped references inside a string literal included);
  *   3. GET each same-origin asset (bounded, every omission counted in the result) as the same persona;
  *   4. optionally search the page body (inline scripts included) and every fetched asset for `opts.match`,
  *      returning compact `{ url, index, snippet, bodyTruncated }` snippets, never whole bundles;
@@ -193,7 +193,7 @@ function slashStartsRegex(previous: ts.SyntaxKind): boolean {
 /**
  * Script asset references among the JS string-literal tokens of `text` (comments, regex literals and template
  * substitutions skipped). Standalone references must be URLs as written in the source. Decoded string values
- * containing quotes are re-scanned as source for streamed payloads that embed JSON-escaped quotes.
+ * containing quotes are re-scanned as source for streamed bodies that embed JSON-escaped quotes.
  * Each re-scan reads a strictly shorter decoded value, so the recursion terminates.
  */
 function scriptStringAssets(text: string, out: string[]): void {

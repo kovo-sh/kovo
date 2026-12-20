@@ -2,9 +2,9 @@
  * Fresh-object clean-anchor recovery (`layer: verify`, C93 M6a / SE-C93-06).
  *
  * Residual Heuristic (Debt): escapes OBJECT-scoped grant poisoning only. When the tenancy kernel refuses a read, write
- * or delete claim with `intervening_share_or_grant` and cites a grant exchange that targets the reused victim object
+ * or delete claim with `intervening_share_or_grant` and cites a grant exchange that targets the reused owner object
  * `oldId` itself (e.g. an earlier benign owner share / edit of exactly that object, or a run-wide read whose response
- * named it), the host replays the round's own victim create with a FRESH `victimCanary`, binds the new object id `newId`
+ * named it), the host replays the round's own owner create with a FRESH `victimCanary`, binds the new object id `newId`
  * strictly from custody (the round's `adoptRecordedValue` pointer on that create, re-read on the replay; else the
  * replay's custodied created-object `Location` at the segment position that named `oldId`; zero JSON field-name
  * guessing), then:
@@ -176,7 +176,7 @@ async function reanchorOutcome(
 
   return withSubRound<FreshReanchorOutcome>(state, [], async sub => {
     const mint = roundMintApi(core, sub, policy.usedPlaintexts, claim.mode)
-    // The fresh victim canary keeps the bound mint's own format: a strict field that took it takes the fresh one.
+    // The fresh owner canary keeps the bound mint's own format: a strict field that took it takes the fresh one.
     const handle = mint('victimCanary', formatOptOf(ownerMint))
     if (typeof handle !== 'string') throw new Error('victimCanary mint returned no round handle')
     // A write's fresh mutation canary, in the bound mint's own format (identity swap for read / delete).
@@ -275,7 +275,7 @@ const formatOptOf = (mint: ProveCanaryMint): { format: ProveCanaryFormat } | und
   mint.format === undefined ? undefined : { format: mint.format }
 
 /**
- * The custody source of the victim object id: the round's ONE `adoptRecordedValue` on the create (its pointer, re-read on the
+ * The custody source of the owner object id: the round's ONE `adoptRecordedValue` on the create (its pointer, re-read on the
  * replay; a `/location/...` pointer reads the created `Location`), else the create's custodied `Location` segment the probe addresses (exactly one, never one of the create path's own segments).
  */
 function newIdSourceOf(

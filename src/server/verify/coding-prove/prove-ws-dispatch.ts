@@ -209,7 +209,7 @@ function recordWebsocketExchange(
 /**
  * Replay a `kovo.ws` probe's own conversation anonymously (`kovo.http` control parity; the dedup decision is
  * `prove-stream-controls.ts`'): re-planned without persona, its URL and framing headers byte-identical (credential /
- * bypass header names stripped), every host-minted secret blanked from its frames (except the plan's `keepSecrets`),
+ * circumvention header names stripped), every host-minted secret blanked from its frames (except the plan's `keepSecrets`),
  * upgraded via `wsSend(null, ...)` (the egress blanks attested credential bytes from anonymous frames) and recorded as an
  * `anon` WS exchange. A failed upgrade is counted, never silent; settlement still judges the missing control.
  */

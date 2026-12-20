@@ -289,7 +289,7 @@ export function closeRoundSockets(state: Pick<RoundState, 'openWsSockets'>): voi
 export type RegisteredProofScriptOutcome = ProofScriptOutcomeAdt<RegisteredRejectCode>
 
 /**
- * C93 M4: a rejected RBAC round's peer pivot whose equal-rank peer owns the round's host-bound victim canary. The proof
+ * C93 M4: a rejected RBAC round's peer pivot whose equal-rank peer owns the round's host-bound owner canary. The proof
  * driver re-proves it as a FRESH 2-round tenancy proof with `route` / `mode` fixed for both rounds (never re-judged).
  */
 export interface PeerTenancyRetarget {
@@ -382,7 +382,7 @@ export function hostMintedExchangeId(runId: string, state: RoundState, local: st
   return `${runId}:${state.session}:${local}`
 }
 
-/** Blank every host-minted secret from a control body except the `keep` plaintexts (victim id, mutation canary). */
+/** Blank every host-minted secret from a control body except the `keep` plaintexts (owner id, mutation canary). */
 export function blankSecretsExcept(
   body: string | undefined,
   state: RoundState,

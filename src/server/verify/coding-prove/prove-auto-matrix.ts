@@ -495,12 +495,12 @@ const skipped = (core: ProveHostCore, reason: AutoMatrixSkipReason): AutoMatrixS
   return { kind: 'skipped' }
 }
 
-/** The tenancy reject a round gets when no victim anchor bound (`missingOwnerCanaryDiagnostic`). */
+/** The tenancy reject a round gets when no owner anchor bound (`missingOwnerCanaryDiagnostic`). */
 const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingOwnerCanaryCode
 const PLANTED_ANCHOR_NOTE_LABEL = 'auto_matrix_planted'
 
 /**
- * A round rejected for a missing victim anchor that read no planted row: one structured host-fact line naming the
+ * A round rejected for a missing owner anchor that read no planted row: one structured host-fact line naming the
  * round's planted owners, how many sealed `db_plant_custody` markers each holds and the planted form that binds one,
  * so the next round reads an existing planted row instead of inventing an unsealed marker. Marker plaintext is never printed: an
  * agent that echoes an owner marker under another persona poisons it (`marker_sent_by_non_owner`) for the whole run.
@@ -513,7 +513,7 @@ function notePlantedAnchors(
 ): void {
   if (settled.reasonCode !== NO_VICTIM_ANCHOR) return
   const owners = personas.flatMap(p => {
-    // Only sealed host custody binds a victim anchor: an `unattested_read_seed` marker never earns a planted hint.
+    // Only sealed host custody binds an owner anchor: an `unattested_read_seed` marker never earns a planted hint.
     const count = ownerPlantedMarkers(personas, p.id).filter(
       m => m.origin.kind === 'db_plant_custody',
     ).length

@@ -1,7 +1,7 @@
 /**
  * C56-M7B `derived_copy` settlement input for `CodingProveHost` (`layer: verify`, selection only). The script names every
  * hop by `role:` tag; the host only resolves them against the round's recorded exchanges and the host mint ledger:
- *   - victim seed: the bound 128-bit `victimCanary` mint (never a baseline id) and its `victimSetup` exchange (O_b);
+ *   - owner seed: the bound 128-bit `victimCanary` mint (never a baseline id) and its `victimSetup` exchange (O_b);
  *   - `probe`: principal_a's derivation (template / clone / fork / import) of O_b into its own O_a;
  *   - `afterRead`: principal_a's read of O_a; `attackerBaseline`: principal_a's canary-free prior read;
  *   - `control`: principal_a's direct read of O_b; anonymous exchanges: the O_b read and the derivation replay.

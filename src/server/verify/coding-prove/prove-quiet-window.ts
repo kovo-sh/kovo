@@ -7,7 +7,7 @@
  * - Round open: such a round arms its exclusive lease on the target origin and takes it on its FIRST target-origin
  *   hop, before that hop reaches the wire (C96 M3 SC-1) — a standard `exclusive_prove` hold (foreign mutations wait,
  *   foreign reads pass) for a mutation-epoch window, an `exclusive_burst` hold (every foreign exchange waits) for the
- *   burst window — so no setup exchange (the victim seed, a second principal's setup) reaches the wire outside the
+ *   burst window — so no setup exchange (the owner seed, a second principal's setup) reaches the wire outside the
  *   hold, and a script that crashes before any traffic never queues on the barrier. Every later hop of the round on that origin
  *   re-enters the same hold (`roundQuiesceLeaseOf`); round end releases it after settlement, under the barrier's
  *   registered `ORIGIN_QUIESCE_HOLD_MAX_MS` revocation ceiling.

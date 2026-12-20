@@ -5,7 +5,7 @@
  * handle, under that exchange's persona) and the run's auth custody (`HostFactLog.authCustody()`: digests of the vault
  * login identifiers / observed JWT `sub`, the only principal identity the kernel lets displace R's self). C80: a call
  * reaches it only through the registry's explicit `identity_binding` mode (or its `identity_binding` /
- * `password_recovery` route aliases), never by sniffing a foreign victim canary out of a plain `auth_state_machine`
+ * `password_recovery` route aliases), never by sniffing a foreign owner canary out of a plain `auth_state_machine`
  * round; a mode-selected round without a canary minted by another persona than the self-read's fails closed.
  */
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
@@ -136,7 +136,7 @@ export function roundMintedCanaries(state: RoundState): HostCanaryMint[] {
   })
 }
 
-/** Identity-binding premise of a round: a victim canary sent by another persona than the self-read's. */
+/** Identity-binding premise of a round: an owner canary sent by another persona than the self-read's. */
 type IdentityBindingPremise =
   | { readonly kind: 'none' }
   | { readonly kind: 'identity_binding'; readonly mint: HostCanaryMint; readonly attacker: string }
@@ -161,7 +161,7 @@ export function isIdentityBindingCall(input: ProofScriptInput): boolean {
 
 /**
  * Settle an `identity_binding` call: role:'probe' is the binding step F, role:'afterRead' the selector-free self-read R
- * (a same-shape role:'baseline' read sent after the victim mint and before F is the kernel's pre-F control), read with
+ * (a same-shape role:'baseline' read sent after the owner mint and before F is the kernel's pre-F control), read with
  * the mode's registry role synonyms. Emits the seam-edge counter `coding_prove.identity_binding.<confirmed|code>`.
  */
 export function settleIdentityBindingCall(
@@ -230,7 +230,7 @@ function settleIdentityBindingRound(
       canary: premise.mint.value,
       attackerPrincipal: premise.attacker,
       victimPrincipal: premise.mint.persona,
-      // Host custody: R was sent under the attacker persona's own session (rotations are kernel-attested from F).
+      // Host custody: R was sent under the caller persona's own session (rotations are kernel-attested from F).
       credentialOwner: premise.attacker,
       bindingExchangeId: probe.exchangeId,
       selfReadExchangeId: afterRead.exchangeId,

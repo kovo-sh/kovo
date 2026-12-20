@@ -5,11 +5,11 @@
  * that claim needs strictly BEFORE the probe, and only when the claim's typed custody premise already exists:
  *
  * - `delete_anon_control`: a tenancy `delete` probe's same-object anonymous control (afterwards the object is gone),
- *   for a victim object held as a `victimCanary` mint, an `adoptRecordedValue` binding or an operator `grant_seed`
+ *   for an owner object held as a `victimCanary` mint, an `adoptRecordedValue` binding or an operator `grant_seed`
  *   (RBAC: an HTTP `DELETE` probe, or a disposable-twin form `POST` probe with its `twin_disposal_read`);
- * - `attacker_baseline`: a tenancy `read` / `write` peer pair (the probe persona in the victim owner's tenant, a
+ * - `attacker_baseline`: a tenancy `read` / `write` peer pair (the probe persona in the resource owner's tenant, a
  *   distinct persona): the probe persona's REST parent-collection read (no query, no body) the kernel requires;
- * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created victim object (Residual Heuristic).
+ * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created owner object (Residual Heuristic).
  *
  * Every arm rides the shared round-local sandwich (`prove-arm-sandwich.ts`): one dispatch per demand per round, R1/R2
  * isolated, zero numeric cap. Anonymous replays keep the probe's structured wire body (multipart / base64 bytes).
@@ -129,7 +129,7 @@ function tenancyArmsOf(
   }
 }
 
-/** A victim object held by a typed custody premise: a `victimCanary` mint, an `adoptRecordedValue` binding or a grant seed. */
+/** An owner object held by a typed custody premise: a `victimCanary` mint, an `adoptRecordedValue` binding or a grant seed. */
 function victimCustodyPremise(core: ProveHostCore, state: RoundState): boolean {
   if (state.canaries.some(c => c.kind === 'victimCanary')) return true
   if (state.bindings.adopted.length > 0) return true
@@ -141,7 +141,7 @@ function victimCustodyPremise(core: ProveHostCore, state: RoundState): boolean {
 /**
  * The destructive probe's same-object anonymous control: credential-stripped headers (plus the actor's declared
  * routing headers) and the probe's body — its structured wire body when it carries one (multipart parts / base64
- * bytes, never flattened to their text transcript) — with every host-minted secret blanked except victim canaries.
+ * bytes, never flattened to their text transcript) — with every host-minted secret blanked except owner canaries.
  */
 function deleteAnonArm(
   core: ProveHostCore,
@@ -204,7 +204,7 @@ export function anonReplayBodyOf(
 }
 
 /**
- * The tenancy kernel's `attackerBaseline` arm of a peer pair: the victim `victimCanary` owner (host-attributed) and the
+ * The tenancy kernel's `attackerBaseline` arm of a peer pair: the `victimCanary` owner (host-attributed) and the
  * probe persona share a named tenant under distinct personas. Sent only for a REST probe whose decoded template has a
  * kernel-accepted parent ({@link restParentOf}) and whose concrete parent read decodes to exactly that template; never
  * when the round already holds a tagged `attackerBaseline`.
@@ -250,7 +250,7 @@ function attackerBaselineArm(
 }
 
 /**
- * Residual Heuristic (Debt): a 2nd independent owner read of an HTML / PRG-created victim object. A server-rendered
+ * Residual Heuristic (Debt): a 2nd independent owner read of an HTML / PRG-created owner object. A server-rendered
  * create (a `3xx` redirect, or an HTML response) whose owner read the object exactly once may have shown the canary
  * only in a one-shot flash slot; the owner's same read replayed once more (bare `GET`, the broker re-injects the
  * owner's credentials, the read's own `beforeRead` tag kept, else untagged) lets the kernel tell a persisted object

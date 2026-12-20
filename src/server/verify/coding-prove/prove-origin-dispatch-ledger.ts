@@ -13,7 +13,7 @@
  * The origin-quiesce window reads it (fail closed): a recorded fact counts from its dispatch mark, and a `wire` dispatch
  * that is still in flight or was abandoned without a fact (transport failure: it may still have committed) counts too.
  * A fact recorded without an admission (a transport that never fires the barrier hook) keeps its send-time mark and is
- * reported as `recorded_unadmitted` so the caller surfaces the bypass.
+ * reported as `recorded_unadmitted` so the caller surfaces the circumvention.
  *
  * EP-W0 M4a: a fact recorded by a writer that opens no dispatch here has no honest send mark. Its completion order may
  * stand only while the ledger has observed strictly serial execution ({@link OriginDispatchMode} `serial_retest`: at

@@ -40,10 +40,10 @@ export type PlantedRowSlot =
 const NO_PLANTED_ROW: PlantedRowSlot = Object.freeze({ kind: 'none' })
 
 /**
- * Where a pre-existing seed marker's victim-exclusivity comes from. `db_plant_custody`: the host planted the marker
+ * Where a pre-existing seed marker's owner-exclusivity comes from. `db_plant_custody`: the host planted the marker
  * into one attested row (owner exclusivity is a host fact). `unattested_read_seed`: a marker the owner merely reads
  * back (operator recipe, shared object, untagged replay row): its readback never proves the object is owner-exclusive,
- * so it never becomes a trusted `victim_seed` (an admin's readback of a shared object is no victim).
+ * so it never becomes a trusted `victim_seed` (an admin's readback of a shared object is no owner).
  */
 export type OriginProvenance =
   | { readonly kind: 'db_plant_custody'; readonly row: PlantedRowRef }
@@ -107,7 +107,7 @@ export function plantedRowSlotOf(
 }
 
 /**
- * Why a planted marker did not bind (the kernel would read each as an unbound victim mint). `marker_sent_by_non_owner`:
+ * Why a planted marker did not bind (the kernel would read each as an unbound owner mint). `marker_sent_by_non_owner`:
  * a principal outside the marker's owner personas (prober, anonymous, another tenant) sent the marker in a request, so
  * the owner's readback may serve a value the prober wrote: never an owner-exclusive canary. `unattested_read_seed`: the
  * owner read the marker back, but no host `DbPlant` custody attests the object is owner-exclusive.

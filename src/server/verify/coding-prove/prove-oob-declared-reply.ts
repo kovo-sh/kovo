@@ -2,7 +2,7 @@
  * `kovo.mint.callback({ reply })` (`layer: verify`): the host reads a realm `new Response(body, init)` as its
  * construction-time snapshot (`prove-sandbox-response.ts`), interpolates the round's sealed mint handles into the body
  * bytes, and seals the result as the live readback's declared reply. Only the round's `oobCanary` handles (a callback's
- * `.url` / `.inertUrl`) interpolate: a victim / password / FS canary handle is refused, so the broker never serves a
+ * `.url` / `.inertUrl`) interpolate: an owner / password / FS canary handle is refused, so the broker never serves a
  * principal's secret plaintext to whoever fetches the live URL. The broker serves exactly those bytes (no dynamic
  * code on the listener) and records a digest-free `readback_served` receipt: the reply is Stage-1 provenance only, so
  * a 2-stage proof (an external DTD naming a second callback) still confirms only from Stage-2 broker evidence vs the

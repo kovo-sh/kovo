@@ -427,7 +427,7 @@ export function visibilityLeafOf(
   return null
 }
 
-/** Settlements that need neither a second tenant nor a tenant-private victim anchor. */
+/** Settlements that need neither a second tenant nor a tenant-private owner anchor. */
 const TENANT_FREE_PIVOT_SETTLEMENTS = [
   'intra_tenant_rbac',
   'missing_authentication',

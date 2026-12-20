@@ -3,7 +3,7 @@
  * upload bytes (multipart file parts / raw `bodyBase64`) attests what they carry before the fact log records them as a
  * content digest only. Never model-claimed: the bytes are the ones the broker sent.
  *
- * A payload naming any ZIP record signature must parse as ONE strict archive through the shared directory parser
+ * A wire body naming any ZIP record signature must parse as ONE strict archive through the shared directory parser
  * (`parseZipDirectory`), every member stored or deflated, unencrypted, and its inflated bytes exactly the directory's
  * size and CRC-32; otherwise (truncated, spoofed `PK` header, malformed, encrypted / unknown method, corrupt, or past
  * the registered inflate / window ceilings) the upload is `opaque` (fail closed). A `scanned` upload stamps the whole
@@ -74,7 +74,7 @@ function memberBytes(bytes: Buffer, e: ZipDirectoryEntry, budget: { left: number
   return data
 }
 
-/** Every byte view a server could store from one payload: the raw bytes, and each member's name and content. */
+/** Every byte view a server could store from one wire body: the raw bytes, and each member's name and content. */
 function payloadViews(bytes: Buffer, budget: { left: number }): Buffer[] {
   if (!ZIP_SIGNATURES.some(sig => bytes.includes(sig))) return [bytes]
   const dir = parseZipDirectory(bytes)
@@ -109,7 +109,7 @@ function windowRuns(text: string): string[] {
 }
 
 /**
- * The host attestation of a request's binary upload payloads; `undefined` when it sent none (a text-only body).
+ * The host attestation of a request's binary upload wire bodies; `undefined` when it sent none (a text-only body).
  * `roundMints` is the sending prove round's host canary ledger (plaintexts; empty for a hop no prove round sent): only
  * those exact values are attested beside the `kovo_*` seed grammar. Throws only on a host defect (never on hostile
  * bytes: every structural doubt is `opaque`).

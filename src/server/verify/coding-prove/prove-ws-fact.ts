@@ -223,7 +223,7 @@ function blankJsonLeaves(value: unknown, text: (t: string) => string): unknown {
 
 /**
  * The recorded frame texts + upgrade headers of one conversation: the broker's Plane-1 capture re-redacted with its
- * own redaction secrets (seq order, exact payload bytes, unfolded header lines folded once), or, for a broker port that
+ * own redaction secrets (seq order, exact frame-body bytes, unfolded header lines folded once), or, for a broker port that
  * delivers no capture (`onRawWs` is optional on the port, `onRawResponse` parity), its redacted projection.
  */
 function recordedWsPlanes(res: BrokerWebsocketResult, plane1: BrokerWsRawCapture | null) {

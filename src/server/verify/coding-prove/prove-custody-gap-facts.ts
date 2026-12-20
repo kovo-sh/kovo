@@ -32,7 +32,7 @@ export function causalTransitionGapOf(
   }
 }
 
-/** The `private_read_custody_gap` of a read round no victim anchor bound (`probe`: its one tagged probe, if any). */
+/** The `private_read_custody_gap` of a read round no owner anchor bound (`probe`: its one tagged probe, if any). */
 export function privateReadCustodyGapOf(
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange | null,

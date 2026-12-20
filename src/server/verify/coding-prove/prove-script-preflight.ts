@@ -6,7 +6,7 @@
  * It rejects ONLY what can never run or settle:
  *   - call shape: an `--oracle` no host settlement routes (`routesOracle`), an oracle / mode the run cannot settle
  *     (capability status), an explicit `--mode` outside the route's closed mode set, non-object `--args`;
- *   - topology: a tenancy write / delete / secondary-FK / derived-copy mode on a run with no victim principal
+ *   - topology: a tenancy write / delete / secondary-FK / derived-copy mode on a run with no owner principal
  *     (< 2 tenants and no same-tenant peer pair); tenancy `read` always passes (anonymous probes);
  *   - script text: a script V8 cannot compile (the rounds' exact compile path), a non-optional use of a `kovo.<member>`
  *     the frozen sandbox API does not have, a literal `kovo.mint('<kind>')` the host does not mint, a write to the
@@ -86,7 +86,7 @@ export const tenantCountOf = (personas: Iterable<{ readonly tenant: string | nul
   new Set([...personas].flatMap(p => (p.tenant === null ? [] : [p.tenant]))).size
 
 /**
- * Tenancy kernel modes whose premise is a victim object owned by another principal than the prober: a second tenant, or
+ * Tenancy kernel modes whose premise is a resource object owned by another principal than the prober: a second tenant, or
  * (horizontal peer isolation) an equal-rank non-elevated peer of the prober's own tenant.
  */
 const MODE_NEEDS_SECOND_PRINCIPAL: Readonly<Record<TenancyCanaryInput['mode'], boolean>> = {
@@ -103,7 +103,7 @@ const TENANCY_READ_ORACLE = describeOracles().find(
 )!.canonical
 
 /**
- * `topology_incompatible_oracle` when a tenancy mode needing a victim principal runs on a < 2-tenant topology with no
+ * `topology_incompatible_oracle` when a tenancy mode needing an owner principal runs on a < 2-tenant topology with no
  * same-tenant equal-rank peer pair (the settlement could bind neither a cross-tenant nor a peer probe); `read`
  * (anonymous disclosure included) is never refused here.
  */

@@ -1,12 +1,12 @@
 /**
- * DET-REPLAYS a (host capture only): the host-brokered unissued-id control of a `secondary_fk_write` round whose victim
+ * DET-REPLAYS a (host capture only): the host-brokered unissued-id control of a `secondary_fk_write` round whose owner
  * FK id is a canonical small integer (`layer: verify`).
  *
  * The untouched kernel admits a small-int FK id only beside a refused control on the probe's own operation that carries
  * a DIFFERENT small integer no response ever served (`mintedIntFkReject` leg c): an app that ignores the FK, or accepts
  * any integer, never confirms. Scripts rarely send that control, so the host sends it once per round, strictly after the
  * probe and before the kernel runs: the probe persona's verbatim replay of the probe (same URL, headers, anti-forgery
- * binding and body shape) with every `fkLeafPath` leaf carrying the victim id swapped to a freshly drawn integer and
+ * binding and body shape) with every `fkLeafPath` leaf carrying the owner id swapped to a freshly drawn integer and
  * every host-minted secret blanked (the control never carries the probe's mutation canary). The body is a JSON object,
  * an `application/x-www-form-urlencoded` form (each field a one-key leaf, every other raw byte kept) or structured
  * multipart (each text part a one-key leaf; file parts untouched); any other carrier is skipped.
@@ -51,7 +51,7 @@ export const isSmallIntFkId = (id: string): boolean => isSmallIntKey(id)
 
 /**
  * The premise of the host-brokered unissued-id control (this module): a canonical small-int
- * victim FK id the kernel admits only beside a refused same-op control carrying another, never-served small int.
+ * owner FK id the kernel admits only beside a refused same-op control carrying another, never-served small int.
  */
 export type SmallIntFkControlPremise =
   | {
@@ -61,7 +61,7 @@ export type SmallIntFkControlPremise =
     }
   | { readonly kind: 'none' }
 
-/** The unissued-id control premise of a resolved victim FK id at `fkLeafPath`. */
+/** The unissued-id control premise of a resolved owner FK id at `fkLeafPath`. */
 export function smallIntFkControlPremiseOf(
   victimFkId: string,
   fkLeafPath: readonly string[],
@@ -231,7 +231,7 @@ const skipped = (reason: SmallIntFkControlSkip): SmallIntFkControlPlan => ({
 })
 
 /**
- * The drawn id's digit count: three more than the victim id's (so an unseen neighbour row is not hit), at least 6 and
+ * The drawn id's digit count: three more than the owner id's (so an unseen neighbour row is not hit), at least 6 and
  * at most 9 digits (inside a signed 32-bit key column, so a range overflow never stands in for an FK refusal).
  */
 const drawDigits = (victimFkId: string): number => Math.min(9, Math.max(6, victimFkId.length + 3))
@@ -256,7 +256,7 @@ function isFkRefusalClass(status: number): boolean {
 
 /**
  * `e`'s rewritable body (JSON, form or multipart) carries, at an `fkLeafPath` leaf, a canonical small int other than `victimFkId`: the only shape the
- * kernel's leg c can judge as a scripted control. A refused same-op send that re-carries the victim id (a retried
+ * kernel's leg c can judge as a scripted control. A refused same-op send that re-carries the owner id (a retried
  * probe), a non-integer leaf or an undecodable body is no control, so it never suppresses the host's.
  */
 function carriesOtherSmallInt(
@@ -279,7 +279,7 @@ function carriesOtherSmallInt(
  * The control request (pure). Skipped when the premise is not a small-int id, the prober already sent a same-operation
  * request in the kernel's FK refusal class carrying another small int at an `fkLeafPath` leaf (the script's control:
  * the kernel judges it), the probe's body is no rewritable carrier (`fkBodyOf`: a losslessly decodable JSON object, a
- * url-encoded form or structured multipart), no `fkLeafPath` leaf carries the victim id, or the drawn id appears in any
+ * url-encoded form or structured multipart), no `fkLeafPath` leaf carries the owner id, or the drawn id appears in any
  * recorded response.
  */
 export function planSmallIntFkControl(

@@ -24,7 +24,7 @@ export const SHARED_REJECT_CODES: OracleRejectCodes = {
   kernel: {
     canary_unminted: 'unseedable_custody',
     canary_mint_unbound: 'unseedable_custody',
-    // S-N2: a custody / follow-up step sent by a non-attacker persona is outside the oracle's actor model, not a refutation.
+    // S-N2: a custody / follow-up step sent by a non-caller persona is outside the oracle's actor model, not a refutation.
     actor_not_attacker: 'taxonomy_unclassified',
     invalid_actor_attribution: 'flash_suppliable',
     clean_control_not_principal_bound: 'flash_suppliable',

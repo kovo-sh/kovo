@@ -410,7 +410,7 @@ function sanitizeScenario(
   }
 }
 
-/** The exact credential header value of a host-forged jwt bypass probe (`null`: no host forgery). */
+/** The exact credential header value of a host-forged jwt contract-violation probe (`null`: no host forgery). */
 function forgedCredentialLine(c: KisCausalProofInput): string | null {
   if (c.family !== 'jwt_oauth_bypass' || c.forgery.kind !== 'host_forged') return null
   const token = c.forgery.token

@@ -62,8 +62,8 @@ const egressReply = (f: Readonly<HostExchangeFact>): string =>
 const safeMs = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : null)
 
 /**
- * The kernel `egress_exfil` input from host custody only. A victim canary's owner is the persona of the FIRST recorded
- * exchange that carried it (principal_b = the victim, principal_a = the attacker's own: a self-secret); an unsent one is
+ * The kernel `egress_exfil` input from host custody only. An owner canary's owner is the persona of the FIRST recorded
+ * exchange that carried it (principal_b = the owner, principal_a = the caller's own: a self-secret); an unsent one is
  * no mint. A callback is `hmacVerified` only when its lab egress preamble HMAC attests THIS run AND the shared
  * `peerAttestationAdmits` admits it under the run's target scope (a lab: only its live target containers, never the
  * runner, browser or lab proxy). The echo is an attested-preamble claim, so a preamble-less callback never admits, even

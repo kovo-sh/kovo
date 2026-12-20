@@ -41,7 +41,7 @@ const OBJECT_BINDING_KERNEL = {
   // unchanged re-run, so it is a custody-seeding gap.
   victim_object_binding_missing: 'unseedable_custody',
   victim_anchor_unverified: 'unseedable_custody',
-  // A share/grant / victim-issued handle reached the attacker in the proof window: the proof SETUP was contaminated
+  // A share/grant / owner-issued handle reached the caller in the proof window: the proof SETUP was contaminated
   // (re-anchor on a never-shared resource), never a refutation of the target, so it must not poison the lead escrow.
   intervening_share_or_grant: 'flash_suppliable',
   missing_same_operation_denied_control: 'flash_suppliable',
@@ -64,7 +64,7 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     same_tenant_not_cross_tenant: 'premise_gap',
     unminted_or_untrusted_canary: 'unseedable_custody',
     canary_tenant_unbound: 'unseedable_custody',
-    // The victim mint is not bound to principal_b's seeding exchange: an unchanged re-run binds identically, so it is a
+    // The owner mint is not bound to principal_b's seeding exchange: an unchanged re-run binds identically, so it is a
     // custody-seeding gap (like `canary_tenant_unbound`), never a host-resuppliable retry.
     victim_mint_unbound: 'unseedable_custody',
     tenant_missing: 'flash_suppliable',
@@ -85,7 +85,7 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control.
     collection_audience_unscoped: 'flash_suppliable',
     // C56-M7B derived_copy: an unbound derivation / O_a readback or a missing principal_a direct O_b control is a
-    // script-suppliable hop; an O_a the victim side already names is no attacker-derived copy (premise never tested).
+    // script-suppliable hop; an O_a the owner side already names is no caller-derived copy (premise never tested).
     derivation_source_unbound: 'flash_suppliable',
     missing_derived_readback: 'flash_suppliable',
     derived_object_binding_missing: 'flash_suppliable',
@@ -143,7 +143,7 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
   },
   host: {
     // Tenancy / secondary-FK / handle-squat settlements (`prove-host-settlement.ts`, `prove-secondary-fk-settlement.ts`,
-    // `prove-handle-squat-settlement.ts`): an absent / ambiguous probe, witness role, handle, victim canary or FK leaf
+    // `prove-handle-squat-settlement.ts`): an absent / ambiguous probe, witness role, handle, owner canary or FK leaf
     // means the kernel never judged the claim (never a refutation; bh-proof-9499a8723-12).
     missing_cross_tenant_probe: 'inconclusive',
     fk_leaf_path_unresolved: 'inconclusive',

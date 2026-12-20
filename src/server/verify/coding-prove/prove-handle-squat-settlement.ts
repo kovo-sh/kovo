@@ -112,9 +112,9 @@ export async function settleHandleSquat(
     )
   const probe = hop('probe')
   const victimSetup = hop('victimSetup')
-  // principal_b's seeding hop is the one the kernel binds the victim mint to: `victimWrite` under pre_registration
+  // principal_b's seeding hop is the one the kernel binds the owner mint to: `victimWrite` under pre_registration
   // (the claim's `victimSetup` precedes it), `victimSetup` under sequential_prediction. Binding from that hop onward
-  // keeps the generic `victimSetup` preference from stealing a pre_registration mint; a 302 / 303 seeder still binds
+  // keeps the generic `victimSetup` preference from claiming a pre_registration mint; a 302 / 303 seeder still binds
   // through its later owner readback.
   const seeder = witness === 'pre_registration' ? hop('victimWrite') : victimSetup
   const ownerMint = bindOwnerCanary(
@@ -133,7 +133,7 @@ export async function settleHandleSquat(
     witness === 'pre_registration'
       ? bindMutationCanary(state.canaries, hop('attackerWrite'), victimSetup.actorTenant)
       : undefined
-  // pre_registration's attacker write must carry a host-bound mutation mint: absent, the kernel never judged the claim
+  // pre_registration's caller write must carry a host-bound mutation mint: absent, the kernel never judged the claim
   // (a registered `inconclusive` host gap), so settle here instead of handing the kernel a fabricated empty canary.
   if (witness === 'pre_registration' && !mutationMint)
     return rejectedSettlement(

@@ -3,7 +3,7 @@ import type { OracleRejectCodes } from './types.ts'
 /**
  * `browser_clickjacking` oracle reject codes (`kernel/oracles/browser-clickjacking.ts`). Codes that fold an unreadable
  * or indeterminate fact into a target-behaviour reading (framing policy, dialog count, frame survival, pre-click drift)
- * never refute; only an unauthenticated framed click that also changed the protected state (no victim authority
+ * never refute; only an unauthenticated framed click that also changed the protected state (no owner authority
  * exercised, read over lossless host-ordered readbacks) refutes the claim.
  */
 export const BROWSER_CLICKJACKING_REJECT_CODES: OracleRejectCodes = {

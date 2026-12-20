@@ -87,7 +87,7 @@ const custodyPrecedes = (a: HostOrderArm | null, b: HostOrderArm | null): boolea
   a !== null && b !== null && strictlyBeforeByHostOrder(a, b, () => true)
 
 /**
- * Custody of a schema-shaped exchange as the target's own OpenAPI / Swagger document: a payload-free `GET` on the
+ * Custody of a schema-shaped exchange as the target's own OpenAPI / Swagger document: a body-free `GET` on the
  * probe's origin, completed before the probe was sent and before any round exchange carrying script-authored bytes was
  * sent (canonical host order: `strictlyBeforeByHostOrder` over the round's host send / done stamps, so an overlapping
  * or concurrently bursted request never satisfies precedence, and an unstamped arm never orders), whose

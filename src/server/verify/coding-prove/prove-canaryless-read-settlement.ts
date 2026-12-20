@@ -1,6 +1,6 @@
 /**
  * Canary-less custody R2 (Item 1): the canary-less cross-tenant READ settlement (`layer: verify`), the read sibling of
- * `prove-canaryless-write-settlement.ts`. A `tenancy_canary` read round that binds no victim canary (no seed mint, no
+ * `prove-canaryless-write-settlement.ts`. A `tenancy_canary` read round that binds no owner canary (no seed mint, no
  * adopted baseline) cannot reach the legacy tenancy kernel, but a prober read that serves a secret another tenant's
  * principal planted is still a causal disclosure claim. This module cites it as a `secret_mint` disclosure across the
  * `cross_tenant` boundary and settles it on `kernel.evaluateCausalProof` (`settleSensitiveDisclosureCausal`, the one

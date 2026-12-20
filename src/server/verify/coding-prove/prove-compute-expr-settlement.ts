@@ -341,7 +341,7 @@ interface RenderSeries {
  * The render series of a stored step: the first later `afterRead` readback plus the `afterRead` readbacks recorded
  * directly behind it that re-issue the same request (a `kovo.settle` poll re-runs one render). The first other recorded
  * exchange ends the series. Only the series' extent is chosen here; the kernel re-checks every read (same request
- * payload, strict host order after the store) and fails closed on drift.
+ * wire body, strict host order after the store) and fails closed on drift.
  */
 function renderSeriesAfter(
   exchanges: readonly RecordedRoundExchange[],

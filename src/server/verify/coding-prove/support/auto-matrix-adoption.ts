@@ -26,7 +26,7 @@ import { rejectedSettlement } from '../prove-terminal-evidence.ts'
  */
 export type AutoMatrixAdoption = 'adopt_same_endpoint_read' | 'summary_only'
 
-/** The tenancy reject of a round no victim anchor bound (`missingOwnerCanaryDiagnostic`). */
+/** The tenancy reject of a round no owner anchor bound (`missingOwnerCanaryDiagnostic`). */
 const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingOwnerCanaryCode
 
 /** A round's own settlement, then the auto-matrix sweep under `adoption` (see the module doc). */
@@ -93,7 +93,7 @@ function isOwnerReadbackOnly(state: RoundState): boolean {
 }
 
 /**
- * A host-authored owner-readback round its own settlement rejected only for a missing victim anchor (no probe of
+ * A host-authored owner-readback round its own settlement rejected only for a missing owner anchor (no probe of
  * its own) carries the sweep's real verdict instead: the same-endpoint representative's kernel rejection, else, when
  * the complete sweep saw no wire leak, the clean pre-kernel `auto_matrix_no_wire_leak`. Any other round (or an
  * inconclusive / unsettled-leak sweep) keeps its own verdict. Never a confirmation: only the caller adopts one.

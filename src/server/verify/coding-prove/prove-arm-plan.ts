@@ -111,7 +111,7 @@ export function roundSettlementIntentOf(
 
 /**
  * Residual Heuristic (Debt): host copy of the tenancy kernel's REST parent derivation (`tenancy-canary.ts`, the
- * attacker-baseline `restParentPath`): the probe's decoded `pathTemplate` minus its last segment, only when that last
+ * caller-baseline `restParentPath`): the probe's decoded `pathTemplate` minus its last segment, only when that last
  * segment is an id placeholder (`{id}` / `:id`) and at least two segments remain; else `null` (the kernel accepts no
  * parent read). Pinned by the host/decoder parity test in `tests/coding-prove-preprobe-and-multipart.test.ts`.
  * Deletion trigger: the kernel exports its parent derivation, or returns it in a typed rejection (future R3-05).
@@ -127,13 +127,13 @@ export function restParentOf(pathTemplate: string): string | null {
 /**
  * Where a same-operation anonymous control must sit relative to its probe for the kernel that judges it:
  * `after_probe` (read / write tenancy, secondary FK: a post-probe replay), `before_probe` (destructive delete: only the
- * control sent ahead of the probe at dispatch (`brokerPreProbeArms`, `delete_anon_control`) can still reach the victim
+ * control sent ahead of the probe at dispatch (`brokerPreProbeArms`, `delete_anon_control`) can still reach the owner
  * object;
  * settlement never sends one after it), `any` (the caller's kernel orders the control itself).
  */
 export type AnonControlPlacement = 'any' | 'after_probe' | 'before_probe'
 
-/** `keepSecrets`: host-minted plaintexts the control keeps verbatim (the victim object id, the probe's mutation canary). */
+/** `keepSecrets`: host-minted plaintexts the control keeps verbatim (the owner object id, the probe's mutation canary). */
 export interface AnonControlPlan {
   readonly placement: AnonControlPlacement
   readonly keepSecrets: readonly string[]

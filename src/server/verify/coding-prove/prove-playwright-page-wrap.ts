@@ -110,7 +110,7 @@ export interface PageRegistry {
 /**
  * Action-transcript `LiveNavCustody` of one Mode 2 cross-site page: its navigation and wire facts are witnessed via CDP
  * (never Mode 1 WireTap nav custody), but every non-entry script action (`ActionSite` path + verb + args) is recorded
- * host-side so the `browser_clickjacking` kernel can bind the unauthenticated twin's click to the victim's.
+ * host-side so the `browser_clickjacking` kernel can bind the unauthenticated twin's click to the owner's.
  */
 export function crossSiteActionCustody(): LiveNavCustody {
   const actions: string[] = []

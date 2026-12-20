@@ -95,7 +95,7 @@ export const autoMatrixRead =
 
 /**
  * The read-mode seed lane. Only a baseline-id-eligible bound seed (`slug` / `uuid`) the probe addresses demotes to the
- * probe-addressed client-ID lane (`formattedOwnerBinding`); an `email` / `url` / `httpsUrl` seed stays the victim seed
+ * probe-addressed client-ID lane (`formattedOwnerBinding`); an `email` / `url` / `httpsUrl` seed stays the owner seed
  * so a probe reflection hits `canary_reflected_from_request`. With no bound seed (failed / unanchored setup) the
  * formatted lane stays closed: nothing falls through.
  */
@@ -160,7 +160,7 @@ export async function settleTenancy(
         )
   // C106: a marker without `DbPlant` custody is an `unattested_read_seed`, blocked (never a trusted owner seed).
   countGrantSeedOrigin(grantSeedBinding, core.onCounter)
-  // A same-tenant owner readback only the probe's tier refuses: name the tier, never a missing victim canary.
+  // A same-tenant owner readback only the probe's tier refuses: name the tier, never a missing owner canary.
   if (grantSeedBinding.kind === 'tier_refused') {
     core.onCounter?.(GRANT_SEED_TIER_REFUSED_COUNTER)
     const hint = grantSeedTierRefusalHint(grantSeedBinding)
@@ -185,7 +185,7 @@ export async function settleTenancy(
   }
   const ownerMint = seedOrAdoptMint ?? grantSeed ?? undefined
   const ownerTenant = (ownerMint ? ownerMint.ownerTenant : baseline?.ownerTenant) ?? null
-  // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
+  // Owner tenants a probe candidate must differ from: the bound owner's, else (unbound adopt) the adopt anchors'.
   const ownerTenants =
     ownerTenant !== null
       ? [ownerTenant]
@@ -234,7 +234,7 @@ export async function settleTenancy(
     baseline?.anchor ?? state.exchanges.find(e => e.exchangeId === ownerMint?.mintedInExchangeId)
   const mutationMint = bindMutationCanary(state.canaries, probe, ownerTenant)
   const victimCanary = ownerMint ? ownerMint.plaintext : baseline!.canary
-  // Same-object anon control (victim id kept verbatim; never a self-vetoing replay of an anonymous read probe).
+  // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
   await armPlannedNegControls(core, state, {
     family: 'tenancy_canary',
     mode,
@@ -242,7 +242,7 @@ export async function settleTenancy(
     victimMinted: ownerMint !== undefined,
     keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
   })
-  // The bound victim owner's own readbacks only: a same-tenant peer's read never stands in for the owner's.
+  // The bound resource owner's own readbacks only: a same-tenant peer's read never stands in for the owner's.
   const readbacks = selectOwnerReadbacks(
     state.exchanges,
     probe,
@@ -408,7 +408,7 @@ async function settleSecondaryFk(
   })
   const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy')
   const planned = plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce)
-  // The plan's bound victim seed / readback hops (their kernel exchanges, resolved back to the round's records).
+  // The plan's bound owner seed / readback hops (their kernel exchanges, resolved back to the round's records).
   const hop = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)
   const bindingLedger = tenancyBindingLedgerOf(core, state, {
     victimCanary: planned.victimCanary,

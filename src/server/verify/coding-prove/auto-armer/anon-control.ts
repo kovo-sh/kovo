@@ -20,7 +20,7 @@
  *   owner readback is the one existing post-probe arm (`after_read_replay`, sent after this control), so `V` there is
  *   a live anonymous write and `M` an inert one. Body parity never lets a script's `M`-bearing anon call stand in for
  *   the swapped post-probe control. Only a body that cannot address the object is swapped (none, or a JSON / form body
- *   whose one scalar leaf is `M`): any other body may carry the victim id, and the kernel's same-object parity
+ *   whose one scalar leaf is `M`): any other body may carry the owner id, and the kernel's same-object parity
  *   (`sameConcreteObject`) then reads the control's body verbatim against the probe's, so the `M`-bearing control
  *   stays (GraphQL variables, tRPC input, Server Action arguments).
  */
@@ -134,7 +134,7 @@ export async function runIsolatedAnonControl(
   // Multiplexed endpoints (GraphQL, tRPC, Server Actions) share one URL: only an anon call of the probe's own
   // canonical operation counts, so an earlier anonymous login on `POST /graphql` never suppresses the control.
   const targetOp = proveOperationKeyOf({ ...probe, method: targetMethod })
-  // Every host-minted secret blanked except `keepSecrets` (the victim object id and the probe's own attacker mutation
+  // Every host-minted secret blanked except `keepSecrets` (the owner object id and the probe's own caller mutation
   // canary, which same-object controls need byte-identical).
   const blank = (t: string): string => blankSecretsExcept(t, state, plan.keepSecrets) ?? t
   const toSwap = writeCanaryToSwap(state, plan, probe, read)
@@ -178,7 +178,7 @@ export async function runIsolatedAnonControl(
     count('coding_prove.anon_control.write_canary_swap_refused.decoy_unmintable')
     return
   }
-  // Protocol-faithful control: the probe's headers minus credentials (static auth/bypass names, broker-attested
+  // Protocol-faithful control: the probe's headers minus credentials (static auth/circumvention names, broker-attested
   // injected names, persona-credential-bearing values) and its body envelope, so any framework's framing / legitimacy
   // checks still pass on a public endpoint.
   const replay = probeAnonReplayHeaders(core, probe)

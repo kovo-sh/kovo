@@ -18,8 +18,8 @@ export const CAUSAL_PROOF_REJECT_CODES: OracleRejectCodes = {
   kernel: {
     ...KERNEL,
     // Gap 2A W2 (Move 6) `causal_effect_unwitnessed` reason: the owner's calibration of the same action-button submitter
-    // moved the field to another value than the victim's observed after value (a wrong-direction coincidental flip).
-    // Not a refutation: the victim's flip is unexplained by the probe, and a fresh calibration window may re-witness.
+    // moved the field to another value than the owner's observed after value (a wrong-direction coincidental flip).
+    // Not a refutation: the owner's flip is unexplained by the probe, and a fresh calibration window may re-witness.
     calibration_value_mismatch: 'flash_suppliable',
   },
   host: {

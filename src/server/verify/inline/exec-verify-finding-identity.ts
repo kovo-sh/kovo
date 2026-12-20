@@ -68,7 +68,7 @@ export type ReplayVerificationResult = Awaited<ReturnType<typeof verifyReplaySpe
  * Returns true when this run has live runtime verification available (`kovo_verify` supported by
  * the active worker backend AND the run is NOT an offline / static-repo-only Tier 0 or `prepared`
  * audit). On live-target runtime runs, static AST pattern matches cannot distinguish hardened/decoy
- * controls from runtime-exploitable vulnerabilities and must be recorded as `code_audit_suspect`
+ * controls from runtime-confirmable contract violations and must be recorded as `code_audit_suspect`
  * facts + proved with `kovo_verify` rather than persisted as findings.
  */
 export function isLiveRuntimeVerificationRun(

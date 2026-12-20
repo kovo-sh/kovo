@@ -3,7 +3,7 @@ import type { OracleRejectCodes } from './types.ts'
 /**
  * `browser_sso` oracle reject codes (`kernel/oracles/browser-sso.ts`). Codes that fold a non-lossless response or
  * readback into a target-behaviour reading (no disclosure, no session swap) never refute; only an anonymous baseline
- * that already discloses the victim canary (3A) or a tampered callback that also logs into the attacker account (3B)
+ * that already discloses the owner canary (3A) or a tampered callback that also logs into the caller account (3B)
  * refutes the claim.
  */
 export const BROWSER_SSO_REJECT_CODES: OracleRejectCodes = {

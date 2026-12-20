@@ -3,7 +3,7 @@
  * `layer: verify`).
  *
  * Every shape is cut from one host-drawn lowercase-hex secret (`canarySecretBytesOf`: `randomBytes(17)` behind every
- * `mutationCanary` and every slug / email / URL secret, `randomBytes(16)` behind a `uuid` layout and the default victim
+ * `mutationCanary` and every slug / email / URL secret, `randomBytes(16)` behind a `uuid` layout and the default owner
  * seed), so the script never chooses the value and strict slug / email / UUID / URL validators accept it verbatim:
  *   - `slug`  — the hex secret itself;
  *   - `email` — the hex secret as the local part of a reserved `.invalid` (RFC 6761, never deliverable) domain;
@@ -81,7 +81,7 @@ export function canaryMintFormatOf(
   )
 }
 
-/** Random bytes behind a `uuid` layout (its 32 hex digits) and the default `kovo_tc_` victim seed. */
+/** Random bytes behind a `uuid` layout (its 32 hex digits) and the default `kovo_tc_` owner seed. */
 const CANARY_SECRET_BYTES = 16
 /**
  * Random bytes behind every `mutationCanary` and every slug / email / URL secret: 34 lowercase-hex chars,
@@ -167,7 +167,7 @@ export function formattedDrawOf(c: CanaryMintDrawFields): HostCanaryDraw | null 
 }
 
 /**
- * A victim mint that settles as a `victim_seed` in every mode: a default `kovo_tc_` seed (the kernel judges its entropy
+ * An owner mint that settles as a `victim_seed` in every mode: a default `kovo_tc_` seed (the kernel judges its entropy
  * verbatim), or a formatted mint whose host draw clears the kernel's own `victim_seed` bar (`admitsSeedCanary`: a
  * 128-bit `slug` / `email` / `httpsUrl`, or a v4 `uuid`'s 122 random bits; only a `mutationCanary` needs 128).
  */

@@ -26,7 +26,7 @@ export type RejectCodeTable = 'kernel' | 'host' | 'refuted'
  * C74 M7: the closed retry disposition a reject code carries, keyed to the lattice classes it may sit on. A typed
  * annotation of the code only; it never blocks, gates, or refuses a prove round.
  *   - `transient_glue`      host scheduling artifact (throttling): the same script may settle on an unchanged re-run
- *   - `reanchorable_setup`  contaminated proof SETUP (the attacker held a share/grant in the window): re-anchor
+ *   - `reanchorable_setup`  contaminated proof SETUP (the caller held a share/grant in the window): re-anchor
  *   - `window_scheduling`   proof-WINDOW scheduling artifact (sibling mutations, unquiesced origin, non-overlapping
  *                           burst): the same script may settle in a fresh window
  *   - `owner_seed_absence`  refutation that the probe lacked the owner's canary, real only when the owner seed persisted
