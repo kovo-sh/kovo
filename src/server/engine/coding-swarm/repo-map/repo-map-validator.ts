@@ -8,7 +8,8 @@
  *     file's line count. An invalid ref is dropped (a route / auth file / high-value row whose own anchor fails is
  *     dropped whole; an invalid guard or `principalFrom` ref alone); every drop counts in `refsDropped`. Enum fields
  *     outside their closed set read `unknown`; a route without string `method` / `path` or boolean `stateChanging`
- *     drops (fail closed, never guessed).
+ *     drops (fail closed, never guessed). A document left with zero routes once jailed is `empty_routes` (an empty
+ *     `routes: []` skeleton never publishes as a map).
  *   - `computeRepoMapCoverageGaps`: deterministic set differences over `METHOD /shape` keys (`normalizeRouteShape`
  *     folds every template parameter syntax to `{id}`), never an LLM judgment.
  */
@@ -124,15 +125,23 @@ function tenancyOf(raw: unknown, c: RefChecker): RepoMapTenancy {
   }
 }
 
+/** A `kovo-repo-map/v1` document's jailed artifact: `valid` (>= 1 route) or `empty_routes` (0 routes, never published). */
+type RepoMapValidation = {
+  readonly kind: 'valid' | 'empty_routes'
+  readonly artifact: RepoMapArtifact
+  readonly refsDropped: number
+}
+
 /**
  * Validate one untrusted repo-map document against the run's admitted repo files. `null` = not a `kovo-repo-map/v1`
- * document at all; otherwise the jailed artifact and the number of refs dropped (`repo_map.ref_dropped`).
+ * document at all; otherwise the jailed artifact, the number of refs dropped (`repo_map.ref_dropped`) and whether any
+ * route survived (`empty_routes`: `routes: []`, or every route row dropped).
  */
 export function validateRepoMapArtifact(
   raw: unknown,
   repoFiles: ReadonlySet<string>,
   lineCount: (rel: string) => number | null,
-): { readonly artifact: RepoMapArtifact; readonly refsDropped: number } | null {
+): RepoMapValidation | null {
   if (!isRecord(raw) || raw.schema !== REPO_MAP_SCHEMA) return null
   const { routes, authFiles, highValue } = raw
   if (!Array.isArray(routes) || !Array.isArray(authFiles) || !Array.isArray(highValue)) return null
@@ -144,7 +153,8 @@ export function validateRepoMapArtifact(
     tenancy: tenancyOf(raw.tenancy, c),
     highValue: highValue.flatMap(h => highValueOf(h, c) ?? []),
   }
-  return { artifact, refsDropped: c.dropped }
+  const kind = artifact.routes.length === 0 ? 'empty_routes' : 'valid'
+  return { kind, artifact, refsDropped: c.dropped }
 }
 
 /** The `METHOD /shape` key of one `METHOD /path` route string (`null` when it has no method / path pair). */

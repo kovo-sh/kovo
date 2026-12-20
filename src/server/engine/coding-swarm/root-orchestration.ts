@@ -60,6 +60,7 @@ import {
   renderRootFooter,
   splitTotal,
   untestedStrataOpCount,
+  unprobedWriteRouteCount,
   writeFinishFacts,
   writeRouteCoverage,
   type FinishFacts,
@@ -72,6 +73,7 @@ import {
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import { type PersonaExchangeCount } from './persona-exchange-coverage.ts'
+import type { RepoMapFailReason, RepoMapOutcome } from './repo-map/repo-map-types.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   DEFAULT_ROOT_WORKER_MODE,
@@ -346,6 +348,8 @@ export class RootOrchestrator {
   private plane: RunSharedPlane | null = null
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
   private routeCoverageFile: string | null = null
+  /** Why the settled Turn-0 repo-map recon failed (`repo_map` footer fact; `null` until `bindRepoMap` / not failed). */
+  private repoMapFailure: RepoMapFailReason | null = null
 
   constructor(o: RootOrchestratorOptions) {
     this.o = o
@@ -382,6 +386,11 @@ export class RootOrchestrator {
   /** Bind the run-shared plane (known once the Root's workspace opens) every later `finish_scan` spills into. */
   bindSharedPlane(plane: RunSharedPlane): void {
     this.plane = plane
+  }
+
+  /** Bind the settled Turn-0 repo-map outcome (before the Root's first turn): a failure rides `repo_map=<reason>`. */
+  bindRepoMap(outcome: RepoMapOutcome): void {
+    this.repoMapFailure = outcome.kind === 'failed' ? outcome.reason : null
   }
 
   /** (Re)write `/kovo-shared/route-coverage.json` (each round fold and `finish_scan`); counted while unbound. */
@@ -480,10 +489,12 @@ export class RootOrchestrator {
       boardLeadsUnclaimed: this.unclaimedLeads(events).length,
       tier0Open: host.openFrontier().tier0Open.length,
       sourceModules: host.sourceModulesProgress(),
+      repoMapFailure: this.repoMapFailure,
       unprobedRouteFamilies: host.unprobedRouteFamilies().length,
       unproved2xxOps: routes.unprovedLive2xxOps.length,
       untestedStrataOps: untestedStrataOpCount(routes),
       unprobedRoutes: routes.unprobedRoutes.length,
+      unprobedWriteRoutes: unprobedWriteRouteCount(routes.unprobedRoutes),
       notFoundOnlyRoutes: routes.notFoundOnlyRoutes.length,
       noWriteSiblingOps: noWriteSiblingOpCount(routes),
       topThrash: renderTopThrash(routes.thrashRoutes),

@@ -132,10 +132,12 @@ export type RootFooterKey =
   | 'tier0_open'
   | 'source_modules'
   | 'dirs_touched'
+  | 'repo_map'
   | 'unprobed_route_families'
   | 'unproved_2xx_ops'
   | 'untested_strata_ops'
   | 'unprobed_routes'
+  | 'unprobed_write_routes'
   | 'notfound_only_routes'
   | 'no_write_sibling'
   | 'prove_thrash_max'
@@ -143,7 +145,7 @@ export type RootFooterKey =
 
 /** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
 const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
-  left: '$<usd> (<pct>%) / <sec>s remaining budget and seconds to the deadline (host notices only)',
+  left: '$<usd> (<pct>%) / <sec>s budget and seconds left (host notices only)',
   active_children: 'sub-workers running now',
   idle_worker_slots: 'max_children minus active_children',
   max_children: 'the live concurrent sub-worker ceiling',
@@ -154,24 +156,24 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   status_403: 'brokered sends answered 403 / all brokered sends (share)',
   persona_exchanges: 'brokered sends per configured persona as <id>:<n>,...',
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
-  target_surface_collapsed:
-    'paths that stopped answering after one mutation (its METHOD path, persona and board seq)',
+  target_surface_collapsed: 'paths silent after one mutation (its METHOD path, persona, board seq)',
   board_leads_unclaimed: 'board leads no verify worker covers',
   tier0_open: 'tier-0 coverage obligations still owed an attempt',
   source_modules: '<inspected>/<total> white-box source modules read',
   dirs_touched: '<touched>/<total> source directories with a module read',
-  unprobed_route_families: 'wire-observed route prefixes no prove has named yet',
+  repo_map: 'why the Turn-0 repo map failed (empty_routes: 0 routes)',
+  unprobed_route_families: 'wire-observed route prefixes no prove named',
   unproved_2xx_ops:
-    'operations an anonymous persona or two or more distinct (tenant, role) strata got a 2xx on that no prove settled',
+    'operations an anonymous persona or 2+ distinct (tenant, role) strata got a 2xx on, no prove settled',
   untested_strata_ops: 'operations missing a configured (tenant, role) stratum',
-  unprobed_routes: 'wire-discovered METHOD /template no explore round sent and no prove named',
-  notfound_only_routes: 'explored routes every sighting of which answered 404',
-  no_write_sibling:
-    'GET collections with no write (POST/PUT/PATCH/DELETE) sent on them or their /:id',
-  prove_thrash_max: '<n>(<op>) the operation with the most non-confirmed proves, never confirmed',
+  unprobed_routes: 'repo-map/wire/served-spec METHOD /template no explore round sent, no prove named',
+  unprobed_write_routes: 'unprobed_routes not GET / HEAD / OPTIONS',
+  notfound_only_routes: 'explored routes that only ever answered 404',
+  no_write_sibling: 'GET collections with no POST/PUT/PATCH/DELETE sent on them or their /:id',
+  prove_thrash_max: '<n>(<op>) the never-confirmed operation with the most proves',
   route_coverage:
-    'path of route-coverage.json with the full unprovedLive2xxOps, routeStrataGaps, untouchedDirs, unprobedRoutes, ' +
-    'notFoundOnlyRoutes and thrashRoutes lists (jq it)',
+    'path of route-coverage.json: full unprovedLive2xxOps, routeStrataGaps, untouchedDirs, unprobedRoutes, ' +
+    'notFoundOnlyRoutes, thrashRoutes lists (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */
@@ -183,8 +185,8 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
-    'Each [host progress] line appends your footer: its first line carries every fact, later lines only the facts ' +
-    'whose value changed (a fact that drops out reads <key>=none, i.e. now zero / cleared); a zero or empty fact ' +
-    `is omitted, and host notices carry the full footer: ${rows.join('; ')}.`
+    'Each [host progress] line appends your footer: the first carries every fact, later ones only changed facts ' +
+    '(one that drops out reads <key>=none: now zero / cleared); zero or empty facts are omitted; host notices ' +
+    `carry the full footer: ${rows.join('; ')}.`
   )
 }
