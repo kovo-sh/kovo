@@ -44,13 +44,13 @@ function seed(file: string): void {
 /** The Postgres catalog JSON of `seed`'s schema, classified as `PG_VALUE_CLASS` does (`uuid`, `jsonb` -> `json`). */
 const CATALOG = {
   columns: [
-    { t: 'users', c: 'id', ty: 'bigint', len: null, cls: 'signed_int', req: false },
-    { t: 'users', c: 'email', ty: 'text', len: null, cls: 'text', req: true },
-    { t: 'docs', c: 'id', ty: 'uuid', len: null, cls: 'uuid', req: true },
-    { t: 'docs', c: 'user_id', ty: 'bigint', len: null, cls: 'signed_int', req: true },
-    { t: 'docs', c: 'body', ty: 'text', len: null, cls: 'text', req: false },
-    { t: 'docs', c: 'meta', ty: 'jsonb', len: null, cls: 'json', req: true },
-    { t: 'docs', c: 'ref', ty: 'uuid', len: null, cls: 'uuid', req: true },
+    { t: 'users', c: 'id', ty: 'bigint', len: null, cls: 'signed_int', fill: 'engine_filled' },
+    { t: 'users', c: 'email', ty: 'text', len: null, cls: 'text', fill: 'required' },
+    { t: 'docs', c: 'id', ty: 'uuid', len: null, cls: 'uuid', fill: 'required' },
+    { t: 'docs', c: 'user_id', ty: 'bigint', len: null, cls: 'signed_int', fill: 'required' },
+    { t: 'docs', c: 'body', ty: 'text', len: null, cls: 'text', fill: 'nullable' },
+    { t: 'docs', c: 'meta', ty: 'jsonb', len: null, cls: 'json', fill: 'required' },
+    { t: 'docs', c: 'ref', ty: 'uuid', len: null, cls: 'uuid', fill: 'required' },
   ],
   primaryKeys: [
     { t: 'users', c: 'id', seq: 1 },

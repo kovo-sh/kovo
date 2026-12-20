@@ -16,13 +16,13 @@ const text = (maxLength: number | null = null): DbColumnSchema => ({
   declaredType: 'TEXT',
   valueClass: 'text',
   maxLength,
-  required: true,
+  fill: 'required',
 })
 const uuidCol: DbColumnSchema = {
   declaredType: 'UUID',
   valueClass: 'uuid',
   maxLength: null,
-  required: true,
+  fill: 'required',
 }
 const bounds = (lo: string | null, hi: string | null) => ({ lo, hi })
 

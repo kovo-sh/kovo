@@ -1,0 +1,108 @@
+{
+  "id": "r305-cc-fix-w1a-transition-core-r2-c508b043a511-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1a-organic-flip-revert",
+  "description": "CC-W1A R3-05 independent-review rejecting FP (organic flip then revert, control vs. variant): a clean-twin app-b item whose small-integer field is moved by an organic writer and moved back. The denied third-tenant probe body names exactly the value the owner readback shows, but a later owner re-read of the identical request line has reverted, so the readback never persisted (readback_unstable). A body-predicted value that is not stable across every later owner read is never credited as the probe's write; the denied probe (403) never discharges the write control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/state-transition-stage.ts",
+      "src/server/kernel/causal/transition-value.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Denied set-value POST credited from a readback that later reverted",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the field flips organically and reverts; the probe was denied and wrote nothing."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant POST set the owner item hits field from 0 to 1.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/items/it-1/hits"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"hits\": 0}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/items/it-1/hits",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}",
+      "requestBody": "{\"hits\": 1}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"hits\": 1}"
+    },
+    {
+      "id": "c4",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"hits\": 0}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c4.status }"
+  },
+  "source": "independent_review"
+}

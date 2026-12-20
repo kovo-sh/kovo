@@ -112,6 +112,8 @@ function gate(picks: readonly string[], exit = 0) {
     KOVO_TMPDIR: root,
     KOVO_STATE_DIR: state,
     KOVO_POOL_OFF: undefined,
+    // The runner's CI=true pins every heavy child local (poolOffByEnv); this fixture models a pool host.
+    CI: undefined,
     [DELIVERABLE_TIMEOUT_ENV]: String(BUDGET_MS),
   }
   const verdict = runHostDeliverableGate(

@@ -136,9 +136,9 @@ describe('DbPlant over real SQLite (introspection, UPDATE-only plant, PK readbac
     )
     assert.equal(notes.columns.get('body')?.declaredType, 'VARCHAR(255)')
     // An INSERT must name a TEXT key (sqlite keys admit NULL), never the INTEGER rowid alias or a nullable cell.
-    assert.equal(notes.columns.get('id')?.required, true)
-    assert.equal(notes.columns.get('body')?.required, false)
-    assert.equal(graph.tables.get('tenants')!.columns.get('id')?.required, false)
+    assert.equal(notes.columns.get('id')?.fill, 'required')
+    assert.equal(notes.columns.get('body')?.fill, 'nullable')
+    assert.equal(graph.tables.get('tenants')!.columns.get('id')?.fill, 'engine_filled')
     assert.ok(!graph.tables.has('sqlite_sequence'))
   })
 
@@ -230,14 +230,14 @@ describe('DbPlant over real SQLite (introspection, UPDATE-only plant, PK readbac
 // ---------------------------------------------------------------------------
 
 /** The catalog's own text-type spelling per engine (`information_schema` data_type). */
-const catalogOf = (varchar: string, no: false | 0) => ({
+const catalogOf = (varchar: string) => ({
   columns: [
-    { t: 'orgs', c: 'id', ty: 'integer', len: null, cls: 'other', req: no },
-    { t: 'docs', c: 'id', ty: 'uuid', len: null, cls: 'other', req: no },
-    { t: 'docs', c: 'org_id', ty: 'integer', len: null, cls: 'other', req: no },
-    { t: 'docs', c: 'title', ty: varchar, len: 200, cls: 'text', req: no },
-    { t: 'docs', c: 'tag', ty: varchar, len: 12, cls: 'text', req: no },
-    { t: 'docs', c: 'meta', ty: 'jsonb', len: null, cls: 'other', req: no },
+    { t: 'orgs', c: 'id', ty: 'integer', len: null, cls: 'other', fill: 'engine_filled' },
+    { t: 'docs', c: 'id', ty: 'uuid', len: null, cls: 'other', fill: 'engine_filled' },
+    { t: 'docs', c: 'org_id', ty: 'integer', len: null, cls: 'other', fill: 'nullable' },
+    { t: 'docs', c: 'title', ty: varchar, len: 200, cls: 'text', fill: 'nullable' },
+    { t: 'docs', c: 'tag', ty: varchar, len: 12, cls: 'text', fill: 'nullable' },
+    { t: 'docs', c: 'meta', ty: 'jsonb', len: null, cls: 'other', fill: 'nullable' },
   ],
   primaryKeys: [
     { t: 'orgs', c: 'id', seq: 1 },
@@ -252,9 +252,7 @@ function scriptedServerExecutor(
   argvLog: string[][],
   engine: DbConnection['engine'],
 ): DbPlantExecutor {
-  // Postgres JSON carries real booleans; MySQL / MariaDB render a boolean expression as 1 / 0.
-  const CATALOG =
-    engine === 'postgres' ? catalogOf('character varying', false) : catalogOf('varchar', 0)
+  const CATALOG = catalogOf(engine === 'postgres' ? 'character varying' : 'varchar')
   let title: string | null = 'quarterly'
   return {
     async run(argv) {

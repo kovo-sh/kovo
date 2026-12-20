@@ -12,6 +12,7 @@
  *            `browser_session` `originAllowlist`.
  */
 import assert from 'node:assert/strict'
+import { egressVerdict, refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,10 +21,8 @@ import { describe, test } from 'node:test'
 import { newRun } from '../src/domain.ts'
 import {
   BrowserSessionRefreshBlockedError,
-  evaluateBrowserSessionProxyOrigin,
   refreshBrowserSession,
   registerBrowserSessionPersonaFromAction,
-  resolveBrowserSessionEgressPolicy,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
@@ -491,7 +490,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
   })
 
   test('evaluateBrowserSessionProxyOrigin blocks non-GET/HEAD mutations to target origins while allowing approved IdP POST', () => {
-    const policy = resolveBrowserSessionEgressPolicy({
+    const policy = refreshPolicy({
       targetUrl: new URL('https://app.northstar.example'),
       allowLocalLab: false,
       allowedOrigins: ['https://app.northstar.example'],
@@ -505,11 +504,11 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
     })
 
     // GET & HEAD on target allowed (non-denylisted)
-    assert.equal(evaluateBrowserSessionProxyOrigin(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/dashboard')).allowed, true)
-    assert.equal(evaluateBrowserSessionProxyOrigin(policy, 'https://app.northstar.example', 'HEAD', new URL('https://app.northstar.example/health')).allowed, true)
+    assert.equal(egressVerdict(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/dashboard')).allowed, true)
+    assert.equal(egressVerdict(policy, 'https://app.northstar.example', 'HEAD', new URL('https://app.northstar.example/health')).allowed, true)
 
     // Denylisted route blocked even on GET
-    assert.equal(evaluateBrowserSessionProxyOrigin(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/admin/delete-all')).allowed, false)
+    assert.equal(egressVerdict(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/admin/delete-all')).allowed, false)
 
     // Arbitrary non-GET/HEAD requests on target origin blocked!
     for (const [method, path] of [
@@ -520,13 +519,13 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       ['PATCH', '/api/settings'],
       ['DELETE', '/api/projects/1'],
     ] as const) {
-      const verdict = evaluateBrowserSessionProxyOrigin(policy, 'https://app.northstar.example', method, new URL(`https://app.northstar.example${path}`))
+      const verdict = egressVerdict(policy, 'https://app.northstar.example', method, new URL(`https://app.northstar.example${path}`))
       assert.equal(verdict.allowed, false, `${method} ${path} to target origin MUST be blocked in unattended refresher`)
     }
 
     // Approved IdP token endpoint POST allowed, while IdP DELETE is blocked
-    assert.equal(evaluateBrowserSessionProxyOrigin(policy, 'https://idp.northstar-auth.example', 'POST', new URL('https://idp.northstar-auth.example/oauth/token')).allowed, true)
-    assert.equal(evaluateBrowserSessionProxyOrigin(policy, 'https://idp.northstar-auth.example', 'DELETE', new URL('https://idp.northstar-auth.example/oauth/token')).allowed, false)
+    assert.equal(egressVerdict(policy, 'https://idp.northstar-auth.example', 'POST', new URL('https://idp.northstar-auth.example/oauth/token')).allowed, true)
+    assert.equal(egressVerdict(policy, 'https://idp.northstar-auth.example', 'DELETE', new URL('https://idp.northstar-auth.example/oauth/token')).allowed, false)
   })
 
   test('browser_session persona creation validates originAllowlist against project scope', t => {

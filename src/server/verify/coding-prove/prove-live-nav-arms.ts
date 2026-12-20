@@ -25,6 +25,7 @@
  * control are the round's ONLY root script pages that ever navigated (`redirect_live_script_side_page`).
  */
 import { createHash, randomUUID } from 'node:crypto'
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type {
   BrokeredLiveEntry,
   LiveNavCustody,
@@ -81,6 +82,13 @@ export function roundLiveEntry(
   }
 }
 
+/**
+ * How many root script pages started a `goto` this round (`0` when none did). The kernel's round transcript never holds
+ * script-page traffic, so a round judged on its `kovo.http` arms fails closed when this is non-zero.
+ */
+export const roundScriptPagesNavigated = (state: RoundState): number =>
+  PAGES_OF_ROUND.get(state)?.navigated ?? 0
+
 export type ScriptArmGap =
   | 'redirect_live_script_control_page_missing'
   | 'redirect_live_script_entry_unsealed'
@@ -112,11 +120,20 @@ const surfaceOf = (page: EnteredScriptPage): string => {
   return JSON.stringify([ex.origin, ex.method.toUpperCase(), ex.pathAndQuery.split('?')[0]])
 }
 
+/** The run fact log's broker wire-auth custody plane of one round exchange id (`roundWireAuthCustodyOf`). */
+type RoundWireAuthCustodyOf = (exchangeId: string) => WireAuthCustodyPlane
+
 /**
  * The sealed entry exchange (the response held whole) under the round ledger's commit of the hop (`seq`, principal,
- * credential, host order); `null` when its body was cut at the broker ceiling or the round never committed or stamped it.
+ * credential, host order) and the broker wire-auth custody its run fact holds (the plane every lease hop seals with, so
+ * the kernel reads one credential plane per arm); `null` when its body was cut at the broker ceiling or the round never
+ * committed or stamped it.
  */
-function sealEntry(state: RoundState, page: EnteredScriptPage): WitnessedWireExchange | null {
+function sealEntry(
+  state: RoundState,
+  page: EnteredScriptPage,
+  custodyOf: RoundWireAuthCustodyOf,
+): WitnessedWireExchange | null {
   const ex = page.entry.exchange
   const body = readCompleteBrokerBody(ex)
   const committed = state.exchanges.find(e => e.exchangeId === page.entry.exchangeRef)
@@ -137,6 +154,7 @@ function sealEntry(state: RoundState, page: EnteredScriptPage): WitnessedWireExc
     status: ex.status,
     principal: committed.actorPersona,
     credentialFingerprint: committed.credentialFingerprint,
+    wireAuthCustody: custodyOf(page.entry.exchangeRef),
     requestHeaders: { ...ex.reqHeaders },
     requestBody: '',
     responseHeaders: { ...ex.respHeaders },
@@ -177,7 +195,11 @@ function armOf(page: EnteredScriptPage): LiveSubmitNavArm {
 }
 
 /** Pair the round's entered script pages against the minted `canaryOrigin` and mint the `live_submit_nav` witness. */
-export function pairScriptPageArms(state: RoundState, canaryOrigin: string): ScriptArmPairing {
+export function pairScriptPageArms(
+  state: RoundState,
+  canaryOrigin: string,
+  custodyOf: RoundWireAuthCustodyOf,
+): ScriptArmPairing {
   const host = URL.parse(canaryOrigin)?.hostname.toLowerCase()
   const round = PAGES_OF_ROUND.get(state) ?? { entered: [], navigated: 0 }
   const pages = round.entered
@@ -201,8 +223,8 @@ export function pairScriptPageArms(state: RoundState, canaryOrigin: string): Scr
       code: 'redirect_live_script_side_page',
       detail: `${round.navigated - 2} root script page(s) besides the variant and control navigated this round`,
     }
-  const variant = sealEntry(state, variantPage),
-    control = sealEntry(state, controlPage)
+  const variant = sealEntry(state, variantPage, custodyOf),
+    control = sealEntry(state, controlPage, custodyOf)
   if (variant === null || control === null)
     return {
       kind: 'gap',

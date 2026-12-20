@@ -7,13 +7,18 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { loadExposedSeedState } from '../scripts/bench-ledger.ts'
 import { parseMatrixArgs } from '../scripts/benchmark-agentic-matrix.ts'
 import { parseRealisticArgs } from '../scripts/benchmark-realistic-args.ts'
 import { recordMatrixSeedExposure } from '../scripts/lib/heldout-seed-exposure.ts'
 
 const env = { KOVO_RB_HELDOUT_SALT: 'synthetic-test-salt-0123456789ab' }
+
+// Explicit registries union in the host-wide store: isolate it so this suite stays hermetic.
+const hostStateDir = mkdtempSync(join(tmpdir(), 'heldout-smoke-host-'))
+process.env.KOVO_BENCH_STATE_DIR = hostStateDir
+after(() => rmSync(hostStateDir, { recursive: true, force: true }))
 
 function withRegistry(run: (path: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'heldout-smoke-exposure-'))

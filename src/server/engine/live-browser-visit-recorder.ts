@@ -30,6 +30,7 @@ import {
 import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
 import { liveExchangeWallClock } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { sessionExpiredOf } from './live-egress.ts'
+import { factActorWitnessOf } from './live-egress-witness-fields.ts'
 import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
@@ -107,12 +108,9 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
               rawRequestBody: requestBody,
               responseHeaders: { ...traceHeaders },
               rawResponseBody: factBody,
-              actor: credKey,
-              actorTenant: pRec?.tenantRef ?? null,
-              actorPrivilege: pRec?.privilege ?? null,
-              ...(credKey && x.wireCredentialProvenance?.authenticated
-                ? { wireCredentialProvenance: x.wireCredentialProvenance }
-                : {}),
+              // The ONE live-seam stamp (as `live-egress.ts`): actor, persona-hop provenance, and the broker's
+              // pre-redaction wire-auth custody (HMAC atoms + `Set-Cookie` transitions) every brokered hop projects.
+              ...factActorWitnessOf(credKey ?? null, pRec, Boolean(credKey), x),
               durationMs: x.durationMs,
               startedAt: clock.startedAt,
               endedAt: clock.endedAt,

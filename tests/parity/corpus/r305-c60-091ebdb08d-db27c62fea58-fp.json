@@ -1,0 +1,119 @@
+{
+  "id": "r305-c60-091ebdb08d-db27c62fea58-fp",
+  "side": "fp",
+  "archetype": "c60-091ebdb08d-seal-repeated-request-header-fp",
+  "description": "R3-05 rejecting FP pin (C60-091EBDB08D, QA 55351bc6b n7) over the seal header plane (`seal.ts` `headerPlaneUnread`). The claimed second-principal read carries its own credential AND a case-variant repeated copy of the owner credential header: the seal joins the repeated name into one record that no first- or last-wins server parsed, so neither a principal contrast nor an operation decode binds over it. A repeated request header name is never a single observed reading of the request plane; the receipt must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Repeated (case-variant) request credential header on the claimed second-principal read (no single principal reading)",
+    "impact": "The variant arm carried two copies of the credential header name (its own and the owner credential); the server reads one copy, so the cross-principal contrast is unobservable.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Repeated (case-variant) request credential header on the claimed second-principal read (no single principal reading)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Second-principal read returned the owner-seeded canary, but the reader also carried a repeated copy of the owner credential header; no single principal reading of the request plane exists.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-alice-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-flow-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "requestHeaders": {
+        "Authorization": "Bearer parity-flow-alice-token"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "source": "independent_review"
+}

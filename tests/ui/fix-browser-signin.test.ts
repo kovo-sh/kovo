@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { egressVerdict, interactivePolicy, refreshPolicy } from '../helpers/auth-origin-policy-helpers.ts'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -14,10 +15,7 @@ import type { Browser } from '@playwright/test'
 import {
   BrowserCaptureManager,
   classifyInteractiveCapturedOrigins,
-  evaluateBrowserSessionProxyOrigin,
-  evaluateInteractiveCaptureOrigin,
   registerBrowserSessionPersonaFromAction,
-  resolveBrowserSessionEgressPolicy,
   startInteractiveLoginCapture,
   wwwSiblingOrigin,
 } from '../../src/server/boundary/auth/browser-session-auth.ts'
@@ -113,7 +111,7 @@ test('wwwSiblingOrigin permits ONLY exact apex <-> www. first-party siblings and
 })
 
 test('R3-H-3 strict refresher policy auto-admits apex <-> www. sibling while keeping arbitrary third-party HTTPS denied', () => {
-  const policy = resolveBrowserSessionEgressPolicy({
+  const policy = refreshPolicy({
     targetUrl: new URL('https://dyad.sh'),
     allowLocalLab: false,
     allowedOrigins: ['https://dyad.sh', 'https://academy.dyad.sh'],
@@ -128,19 +126,19 @@ test('R3-H-3 strict refresher policy auto-admits apex <-> www. sibling while kee
 
   // Arbitrary subdomains (not in allowlist) and arbitrary public HTTPS stay strictly DENIED
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://www.dyad.sh', 'GET', new URL('https://www.dyad.sh/')).allowed,
+    egressVerdict(policy, 'https://www.dyad.sh', 'GET', new URL('https://www.dyad.sh/')).allowed,
     true,
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://billing.dyad.sh', 'GET', new URL('https://billing.dyad.sh/')).allowed,
+    egressVerdict(policy, 'https://billing.dyad.sh', 'GET', new URL('https://billing.dyad.sh/')).allowed,
     false,
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://attacker.example', 'CONNECT', new URL('https://attacker.example')).allowed,
+    egressVerdict(policy, 'https://attacker.example', 'CONNECT', new URL('https://attacker.example')).allowed,
     false,
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://accounts.google.com', 'CONNECT', new URL('https://accounts.google.com')).allowed,
+    egressVerdict(policy, 'https://accounts.google.com', 'CONNECT', new URL('https://accounts.google.com')).allowed,
     false,
   )
 })
@@ -149,19 +147,19 @@ test('Interactive capture policy allows public HTTPS SSO/CDNs while strictly blo
   const publicPolicy = { allowLocalLab: false, targetOrigins: ['https://www.dyad.sh'], scopePolicy: undefined }
 
   assert.equal(
-    evaluateInteractiveCaptureOrigin(publicPolicy, 'https://www.dyad.sh', 'GET', new URL('https://www.dyad.sh/')).allowed,
+    egressVerdict(interactivePolicy(publicPolicy), 'https://www.dyad.sh', 'GET', new URL('https://www.dyad.sh/')).allowed,
     true,
   )
   assert.equal(
-    evaluateInteractiveCaptureOrigin(publicPolicy, 'https://clerk.dyad.sh', 'POST', new URL('https://clerk.dyad.sh/v1/client')).allowed,
+    egressVerdict(interactivePolicy(publicPolicy), 'https://clerk.dyad.sh', 'POST', new URL('https://clerk.dyad.sh/v1/client')).allowed,
     true,
   )
   assert.equal(
-    evaluateInteractiveCaptureOrigin(publicPolicy, 'https://challenges.cloudflare.com', 'GET', new URL('https://challenges.cloudflare.com/turnstile')).allowed,
+    egressVerdict(interactivePolicy(publicPolicy), 'https://challenges.cloudflare.com', 'GET', new URL('https://challenges.cloudflare.com/turnstile')).allowed,
     true,
   )
   assert.equal(
-    evaluateInteractiveCaptureOrigin(publicPolicy, 'https://accounts.google.com', 'GET', new URL('https://accounts.google.com/o/oauth2/v2/auth')).allowed,
+    egressVerdict(interactivePolicy(publicPolicy), 'https://accounts.google.com', 'GET', new URL('https://accounts.google.com/o/oauth2/v2/auth')).allowed,
     true,
   )
 
@@ -176,14 +174,14 @@ test('Interactive capture policy allows public HTTPS SSO/CDNs while strictly blo
     'http://dyad.sh/',
   ]) {
     const parsed = new URL(blocked)
-    const verdict = evaluateInteractiveCaptureOrigin(publicPolicy, parsed.origin, 'GET', parsed)
+    const verdict = egressVerdict(interactivePolicy(publicPolicy), parsed.origin, 'GET', parsed)
     assert.equal(verdict.allowed, false, `Interactive public capture MUST block ${blocked}`)
   }
 
   // Even in local-lab mode, cloud metadata MUST remain blocked
   const metadataUrl = new URL('http://169.254.169.254/latest/meta-data/')
-  const labPolicy = { allowLocalLab: true, targetOrigins: [], scopePolicy: undefined }
-  assert.equal(evaluateInteractiveCaptureOrigin(labPolicy, metadataUrl.origin, 'GET', metadataUrl).allowed, false)
+  const labPolicy = { allowLocalLab: true, targetOrigins: ['https://app.example.test'], scopePolicy: undefined }
+  assert.equal(egressVerdict(interactivePolicy(labPolicy), metadataUrl.origin, 'GET', metadataUrl).allowed, false)
 })
 
 test('classifyInteractiveCapturedOrigins separates verifyOrigin/verifyPath, same-apex app origins, and IdP origins cleanly', () => {

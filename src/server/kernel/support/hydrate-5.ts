@@ -463,8 +463,25 @@ function hydrateEconomicOperands(
       (baseAct && (normLow(cb.actorId) !== baseAct || normLow(cf.actorId) !== baseAct))
     )
       return
-    const keyOf = (m: OptStr, p: OptStr, a: OptStr) => `${up(m)}|${cleanExactPath(p)}|${normLow(a)}`
-    const actKeys = c.actRecs.map(a => keyOf(a.method, a.route ?? a.pathAndQuery, a.actorId)),
+    // QA-36471066E n3: a serial control calibrates the probe only when it is the same operation, keyed from the sealed
+    // entry: method, route, concrete path, canonical non-auth query, actor and every request-body parser reading. A
+    // recorded body with no readable text binds no key (`null`), so the control fails closed.
+    const keyOf = (e: HEntry | undefined): string | null => {
+      if (!e) return null
+      const rp = reqPlane(e)
+      if (rp.recorded && rp.text === null) return null
+      return JSON.stringify([
+        up(e.step.method),
+        cleanExactPath(entryRoute(e)),
+        cleanExactPath(entryUrl(e)),
+        canonicalNonAuthQuery(entryUrl(e)),
+        normLow(actorOfEntry(e)),
+        rp.readings,
+      ])
+    }
+    const actKeysOrNull = c.actRecs.map(a => keyOf(c.idx.entriesById.get(a.id)))
+    if (actKeysOrNull.some(k => k === null)) return
+    const actKeys = actKeysOrNull as string[],
       actKeySet = new Set(actKeys)
     // Conservative window inclusion: every real mutation not provably outside the control window counts. Only a
     // mutation whose span completed before the control baseline was sent, or sent after the control final read
@@ -483,7 +500,7 @@ function hydrateEconomicOperands(
       !isRaceOpEntry(e) &&
       SERIAL_STATUS.has(e.step.status ?? 0) &&
       withinExclusiveHostWindow(cbArm, clockArmOf(e), cfArm, clockStrictlyBefore) &&
-      actKeySet.has(keyOf(e.step.method, entryRoute(e), actorOfEntry(e)))
+      actKeySet.has(keyOf(e) ?? '')
     if (actKeys.length === 0 || inWinMut.length === 0 || !inWinMut.every(okSerial)) return
     const inWinArms = inWinMut.map(clockArmOf)
     if (
@@ -497,7 +514,7 @@ function hydrateEconomicOperands(
       )
     )
       return
-    const serial = inWinMut.map(e => keyOf(e.step.method, entryRoute(e), actorOfEntry(e))),
+    const serial = inWinMut.map(e => keyOf(e)),
       serialOk = inWinMut.filter(e => is2xx(e.step.status)).length // 2xx = settled; 0 settled or 0 effect => no ceiling
     if (
       serial.length !== actKeys.length ||

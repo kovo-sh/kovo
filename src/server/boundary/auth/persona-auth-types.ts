@@ -5,6 +5,7 @@
  * `persona-auth.ts` facade.
  */
 
+import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
   PlaywrightBrowserLike,
@@ -274,8 +275,7 @@ export interface PersonaAuthStrategyDeps {
     allowlist: readonly string[],
   ): Promise<{ safe: boolean; addresses: string[] }>
   createFormLoopbackProxy(params: {
-    allowedOrigins: ReadonlySet<string>
-    scopeForSubresources: readonly string[]
+    policy: AuthOriginPolicy
     pinnedHosts: ReadonlyMap<string, readonly string[]>
   }): Promise<EgressLoopbackProxy>
   resolveBrowserRefresherHostInputs(

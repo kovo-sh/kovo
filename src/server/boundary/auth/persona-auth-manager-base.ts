@@ -55,9 +55,10 @@ import type { ReauthOutcome } from './session-liveness.ts'
 import { defaultScopeEvaluator } from '../../core/scope/spi.ts'
 import type { ScopeEvaluator } from '../../core/scope/spi.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
-import { isExactAllowlistedOrigin, isOriginInScope } from './persona-auth-cookies.ts'
 import { defaultAuthAdapterRegistry } from './registry.ts'
-import { isCredentialScopeHost, normalizeHostname } from '../../public-suffix.ts'
+import { normalizeHostname } from '../../public-suffix.ts'
+import { createAuthLoopbackProxy, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import { launchDefaultChromium } from './persona-auth-browser.ts'
 
 const DEFAULT_TIMEOUT_MS = 15_000
@@ -252,43 +253,18 @@ export abstract class PersonaAuthManagerBase {
     } catch {
       throw new PersonaAuthError('AUTH_FAILED', `${label} is not a valid URL.`)
     }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new PersonaAuthError('AUTH_FAILED', `${label} must use HTTPS.`)
-    }
-    if (parsed.username || parsed.password) {
-      throw new PersonaAuthError('AUTH_FAILED', `${label} must not contain URL credentials.`)
-    }
-    const originAllowed =
-      isOriginInScope(parsed.origin, allowlist) ||
-      isExactAllowlistedOrigin(parsed.origin, allowlist)
-    if (!originAllowed) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `${label} host ${parsed.hostname} is outside the persona origin allowlist.`,
-      )
-    }
-    const loopback = isLoopbackLiteral(parsed.hostname)
-    if (parsed.protocol === 'http:' && !loopback) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `${label} must use HTTPS; credentials are never sent over plaintext HTTP.`,
-      )
-    }
-    const exactAllowlisted = isExactAllowlistedOrigin(parsed.origin, allowlist)
-    if (loopback && !exactAllowlisted) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `${label} points at loopback without an explicit allowlist entry.`,
-      )
-    }
-    // A shared platform/private suffix (or a bare single label) is not a security boundary:
-    // every sibling tenant would otherwise be in scope.
-    if (!loopback && !isCredentialScopeHost(parsed.hostname)) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `${label} host ${parsed.hostname} is a shared public/private suffix or an opaque single-label host and cannot anchor a credential scope.`,
-      )
-    }
+    const policy = resolveAuthOriginPolicy({
+      profile: 'credential_fetch',
+      targetUrl: parsed,
+      allowlist,
+      allowLocalLab: false,
+      idpOrigins: undefined,
+      scopePolicy: undefined,
+      custodyManifest: undefined,
+    })
+    const verdict = policy.evaluateEgress({ origin: parsed.origin, method: 'GET', url: parsed })
+    if (!verdict.allowed) throw new PersonaAuthError('AUTH_FAILED', `${label} ${verdict.reason}`)
+    const exactAllowlisted = policy.isExactAllowlisted(parsed.origin)
     // An injected transport without an injected resolver is an embedding/test seam: Kovo
     // cannot observe or pin that transport's DNS, so resolution is the injector's contract.
     // Production (default EgressGateway) always resolves and pins.
@@ -487,66 +463,24 @@ export abstract class PersonaAuthManagerBase {
       : null
   }
 
+  /** The `form_login` loopback proxy: the shared auth proxy, dialing only the launch-validated DNS pins. */
   private async createFormLoopbackProxy(params: {
-    allowedOrigins: ReadonlySet<string>
-    scopeForSubresources: readonly string[]
+    policy: AuthOriginPolicy
     pinnedHosts: ReadonlyMap<string, readonly string[]>
   }): Promise<EgressLoopbackProxy> {
-    const { allowedOrigins, scopeForSubresources, pinnedHosts } = params
-    const allowedLoopbackHosts = new Set<string>()
-    const allowedPorts = new Set<number>([443])
-    for (const origin of allowedOrigins) {
-      try {
-        const parsed = new URL(origin)
-        const norm = normalizeHostname(parsed.hostname)
-        if (norm && isLoopbackLiteral(norm)) allowedLoopbackHosts.add(norm)
-        const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80
-        if (Number.isInteger(port) && port >= 1 && port <= 65_535) allowedPorts.add(port)
-      } catch {
-        // Ignore malformed entries.
-      }
-    }
-    return await this.egress.createLoopbackProxy({
-      allowLocalLab: false,
-      // No `allowHttp` override: the gateway admits plaintext only for the exact allowlisted loopback hosts below
-      // (the JSON-login loopback grant); every non-loopback `http:` origin stays `scheme_blocked`.
-      ...(allowedLoopbackHosts.size > 0
-        ? { allowedLoopbackOnlyHosts: [...allowedLoopbackHosts] }
-        : {}),
-      allowConnectPort: port => allowedPorts.has(port),
-      allowOrigin: (origin, method, url) => {
-        const exactAllowed = allowedOrigins.has(origin)
-        if (method === 'CONNECT') {
-          if (exactAllowed || isOriginInScope(origin, scopeForSubresources)) return true
-          if (allowedLoopbackHosts.size > 0 && origin.startsWith('https://')) {
-            const httpAlt = origin.replace(/^https:/i, 'http:')
-            if (allowedOrigins.has(httpAlt)) return true
-          }
-          return { allowed: false, reason: `Form-login proxy denied CONNECT origin "${origin}".` }
-        }
-        if (url.protocol === 'http:' && !exactAllowed) {
-          return {
-            allowed: false,
-            reason: `Form-login proxy denied non-allowlisted HTTP origin "${origin}".`,
-          }
-        }
-        const isReadOnly = method === 'GET' || method === 'HEAD'
-        if (exactAllowed || (isReadOnly && isOriginInScope(origin, scopeForSubresources)))
-          return true
-        return {
-          allowed: false,
-          reason: `Form-login proxy denied out-of-scope origin "${origin}".`,
-        }
+    const { policy, pinnedHosts } = params
+    return await createAuthLoopbackProxy(
+      { current: policy },
+      {
+        egress: this.egress,
+        timeoutMs: this.timeoutMs,
+        resolveHost: async hostname => {
+          const pinned = pinnedHosts.get(normalizeHostname(hostname))
+          if (pinned && pinned.length > 0) return [...pinned]
+          return await this.resolveHost(hostname)
+        },
       },
-      resolveHost: async hostname => {
-        const norm = normalizeHostname(hostname)
-        const pinned = pinnedHosts.get(norm)
-        if (pinned && pinned.length > 0) return [...pinned]
-        return await this.resolveHost(hostname)
-      },
-      timeoutMs: this.timeoutMs,
-      maxResponseBytes: MAX_PINNED_RESPONSE_BYTES,
-    })
+    )
   }
 
   async startRunRefreshers(

@@ -73,9 +73,13 @@ const SQLITE_TEXT_LENGTH =
   "OR instr(upper(p.type), 'CLOB') > 0 OR instr(upper(p.type), 'TEXT') > 0) " +
   "THEN CAST(substr(p.type, instr(p.type, '(') + 1) AS INTEGER) ELSE NULL END"
 
-/** No value unless named: NOT NULL or a key column (sqlite keys admit NULL), no default, not the `INTEGER` rowid alias. */
-const SQLITE_REQUIRED =
-  '((p."notnull" = 1 OR p.pk > 0) AND p.dflt_value IS NULL AND NOT (p.pk > 0 AND upper(p.type) = \'INTEGER\'))'
+/**
+ * `DbColumnFill`: a default or the `INTEGER` rowid alias is engine-filled; else NOT NULL or a key column (sqlite keys
+ * admit NULL) is required. `pragma_table_info` never lists a GENERATED column (only `pragma_table_xinfo` does).
+ */
+const SQLITE_FILL =
+  "CASE WHEN p.dflt_value IS NOT NULL OR (p.pk > 0 AND upper(p.type) = 'INTEGER') THEN 'engine_filled' " +
+  "WHEN p.\"notnull\" = 1 OR p.pk > 0 THEN 'required' ELSE 'nullable' END"
 
 const PG_BASE_TABLES =
   "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'"
@@ -92,6 +96,14 @@ const PG_VALUE_CLASS =
   "WHEN 'E' THEN 'enum' ELSE 'other' END END " +
   'FROM pg_catalog.pg_type AS ty JOIN pg_catalog.pg_namespace AS ns ON ns.oid = ty.typnamespace ' +
   "WHERE ty.typname = c.udt_name AND ns.nspname = c.udt_schema), 'other')"
+
+/**
+ * `DbColumnFill`: a default, an identity or a GENERATED ALWAYS (stored) column is engine-filled (naming a generated
+ * column is an engine error); else NOT NULL is required.
+ */
+const PG_FILL =
+  "CASE WHEN c.column_default IS NOT NULL OR c.is_identity = 'YES' OR c.is_generated <> 'NEVER' " +
+  "THEN 'engine_filled' WHEN c.is_nullable = 'NO' THEN 'required' ELSE 'nullable' END"
 
 /** The OID of the session's current schema (every catalog row below is scoped to it, like the column query). */
 const PG_CURRENT_NAMESPACE =
@@ -146,8 +158,7 @@ const POSTGRES: Dialect = {
   introspection: {
     columns:
       "SELECT COALESCE(json_agg(json_build_object('t', c.table_name, 'c', c.column_name, 'ty', c.data_type, " +
-      "'len', c.character_maximum_length, 'req', (c.is_nullable = 'NO' AND c.column_default IS NULL " +
-      `AND c.is_identity = 'NO' AND c.is_generated = 'NEVER'), 'cls', ${PG_VALUE_CLASS})), '[]'::json) ` +
+      `'len', c.character_maximum_length, 'fill', ${PG_FILL}, 'cls', ${PG_VALUE_CLASS})), '[]'::json) ` +
       'FROM information_schema.columns AS c ' +
       `WHERE c.table_schema = current_schema() AND c.table_name IN (${PG_BASE_TABLES})`,
     primaryKeys: pgConstraintColumns('p', "'t', cl.relname, 'c', a.attname, 'seq', k.seq"),
@@ -190,6 +201,16 @@ const MYSQL_VALUE_CLASS =
   "WHEN c.DATA_TYPE IN ('tinyint', 'smallint', 'mediumint', 'int', 'bigint') AND c.COLUMN_TYPE LIKE '%unsigned%' " +
   "THEN 'unsigned_int' WHEN c.DATA_TYPE IN ('smallint', 'mediumint', 'int', 'bigint') THEN 'signed_int' ELSE 'other' END"
 
+/**
+ * `DbColumnFill`: an `auto_increment`, a VIRTUAL / STORED GENERATED column (or an expression default,
+ * `DEFAULT_GENERATED`) is engine-filled; a nullable column defaulting to NULL (MariaDB renders that default as the bare
+ * word `NULL`, a string default stays quoted) is nullable; else no default is required and any other default engine-filled.
+ */
+const MYSQL_FILL =
+  "CASE WHEN c.EXTRA LIKE '%auto_increment%' OR c.EXTRA LIKE '%GENERATED%' THEN 'engine_filled' " +
+  "WHEN c.IS_NULLABLE = 'YES' AND (c.COLUMN_DEFAULT IS NULL OR c.COLUMN_DEFAULT = 'NULL') THEN 'nullable' " +
+  "WHEN c.COLUMN_DEFAULT IS NULL THEN 'required' ELSE 'engine_filled' END"
+
 const MYSQL: Dialect = {
   ident: name => `\`${name.replaceAll('`', '``')}\``,
   text: v => `CONVERT(X'${hex(v)}' USING utf8mb4)`,
@@ -206,9 +227,7 @@ const MYSQL: Dialect = {
   introspection: {
     columns:
       "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('t', c.TABLE_NAME, 'c', c.COLUMN_NAME, 'ty', c.DATA_TYPE, " +
-      "'len', c.CHARACTER_MAXIMUM_LENGTH, 'req', (c.IS_NULLABLE = 'NO' AND c.COLUMN_DEFAULT IS NULL " +
-      "AND c.EXTRA NOT LIKE '%auto_increment%' AND c.EXTRA NOT LIKE '%GENERATED%'), " +
-      `'cls', ${MYSQL_VALUE_CLASS}` +
+      `'len', c.CHARACTER_MAXIMUM_LENGTH, 'fill', ${MYSQL_FILL}, 'cls', ${MYSQL_VALUE_CLASS}` +
       `)), JSON_ARRAY()) FROM ${MYSQL_BASE_COLUMNS}`,
     primaryKeys:
       "SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('t', TABLE_NAME, 'c', COLUMN_NAME, 'seq', ORDINAL_POSITION)), " +
@@ -252,7 +271,7 @@ const SQLITE: Dialect = {
     columns:
       "SELECT json_group_array(json_object('t', m.name, 'c', p.name, 'ty', p.type, " +
       `'len', ${SQLITE_TEXT_LENGTH}, ` +
-      `'cls', ${SQLITE_VALUE_CLASS}, 'req', ${SQLITE_REQUIRED})) ` +
+      `'cls', ${SQLITE_VALUE_CLASS}, 'fill', ${SQLITE_FILL})) ` +
       `FROM ${sqliteCatalog('pragma_table_info', 'p')}`,
     primaryKeys:
       "SELECT json_group_array(json_object('t', m.name, 'c', p.name, 'seq', p.pk)) " +

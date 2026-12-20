@@ -32,9 +32,11 @@ import {
 } from '../src/server/boundary/auth/persona-refresh-flight.ts'
 import {
   buildObservedHeaderMaps,
-  createTargetRequestObserver,
+  createAuthWireObserver,
   mergeRefreshObservedHeaders,
-} from '../src/server/boundary/auth/browser-session-headers.ts'
+} from '../src/server/boundary/auth/auth-wire-observer.ts'
+import type { AuthPwRequest, AuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
+import { refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import {
   alignSeedCookieDomain,
   seedStorageInitScript,
@@ -469,12 +471,32 @@ test('capture keeps per-origin observed headers for multi-origin apps and the le
   assert.equal(frameForSessionOrigin(session, [APP, API], APP)?.headers.Authorization, 'Bearer app_scoped_token_1234567890')
 })
 
+/** The headless-refresh wire observer: exact persona-origin header scope. */
+function refreshObserver(allowedOrigins: string[], target: string, allowLocalLab = false): AuthWireObserver & {
+  onRequest(req: AuthPwRequest): void
+  observedHeaders(): Record<string, string>
+  observedHeadersByOrigin(): Record<string, Record<string, string>>
+} {
+  const observer = createAuthWireObserver({
+    policy: refreshPolicy({ targetUrl: new URL(target), allowLocalLab, allowedOrigins }),
+    exactOriginHeadersOnly: true,
+    recordCustody: false,
+    onNavigationOrigin: undefined,
+  })
+  return Object.assign(observer, {
+    onRequest: (req: AuthPwRequest) => observer.observeRouted(req),
+    observedHeaders: () => ({ ...observer.snapshot().flatHeaders }),
+    observedHeadersByOrigin: () =>
+      Object.fromEntries([...observer.snapshot().headersByOrigin].map(([o, h]) => [o, { ...h }])),
+  })
+}
+
 test('refresh merges observed headers per origin and never drops prior per-origin buckets', () => {
-  const observer = createTargetRequestObserver(new Set([APP, API]), APP)
+  const observer = refreshObserver([APP, API], APP)
   observer.onRequest({ url: () => `${APP}/dash`, headers: () => ({ authorization: 'Bearer app_fresh' }) })
   observer.onRequest({ url: () => `${API}/v1/me`, headers: () => ({ authorization: 'Bearer api_fresh', 'x-api-key': 'k1' }) })
   observer.onRequest({ url: () => 'https://idp.example.org/x', headers: () => ({ authorization: 'Bearer idp' }) })
-  assert.deepEqual(Object.keys(observer.observedHeadersByOrigin).sort(), [API, APP])
+  assert.deepEqual(Object.keys(observer.observedHeadersByOrigin()).sort(), [API, APP])
 
   const preserved = mergeRefreshObservedHeaders({
     targetOrigin: APP,
@@ -496,8 +518,8 @@ test('refresh merges observed headers per origin and never drops prior per-origi
     targetOrigin: APP,
     nowMs: Date.now(),
     priorObservedHeaders: { 'x-csrf-token': 'csrf_old', Authorization: 'Bearer app_old' },
-    freshObservedHeaders: observer.observedHeaders,
-    freshObservedHeadersByOrigin: observer.observedHeadersByOrigin,
+    freshObservedHeaders: observer.observedHeaders(),
+    freshObservedHeadersByOrigin: observer.observedHeadersByOrigin(),
     storageJwt: () => null,
   })
   assert.deepEqual(upgraded.observedHeadersByOrigin?.[APP], { Authorization: 'Bearer app_fresh' })
@@ -517,24 +539,27 @@ test('refresh merges observed headers per origin and never drops prior per-origi
 
 test('refresh observer scopes header capture to exact origins, never same-host other port or scheme', () => {
   const target = 'http://localhost:3000'
-  const observer = createTargetRequestObserver(new Set([target]), target)
+  const observer = refreshObserver([target], target, true)
   // Same host, different port (a same-host IdP) and different scheme: distinct origins, never captured.
   observer.onRequest({ url: () => 'http://localhost:8080/realms/x/token', headers: () => ({ authorization: 'Bearer idp' }) })
   observer.onRequest({ url: () => 'https://localhost:3000/api', headers: () => ({ authorization: 'Bearer tls' }) })
   observer.onRequest({ url: () => 'not a url', headers: () => ({ authorization: 'Bearer junk' }) })
-  assert.deepEqual(observer.observedHeaders, {})
-  assert.deepEqual(observer.observedHeadersByOrigin, {})
+  assert.deepEqual(observer.observedHeaders(), {})
+  assert.deepEqual(observer.observedHeadersByOrigin(), {})
   // Exact origin (case-folded host) is captured under its canonical key.
   observer.onRequest({ url: () => 'http://LOCALHOST:3000/api/me', headers: () => ({ authorization: 'Bearer app' }) })
-  assert.deepEqual(observer.observedHeadersByOrigin, { [target]: { Authorization: 'Bearer app' } })
+  assert.deepEqual(observer.observedHeadersByOrigin(), { [target]: { Authorization: 'Bearer app' } })
 
   // An explicit default port is the same origin as the bare spelling.
-  const tls = createTargetRequestObserver(new Set([APP]), APP)
+  const tls = refreshObserver([APP], APP)
   tls.onRequest({ url: () => 'https://app.northstar.example:443/x', headers: () => ({ authorization: 'Bearer ok' }) })
   tls.onRequest({ url: () => 'https://app.northstar.example:8443/x', headers: () => ({ authorization: 'Bearer alt' }) })
-  assert.deepEqual(tls.observedHeadersByOrigin, { [APP]: { Authorization: 'Bearer ok' } })
+  assert.deepEqual(tls.observedHeadersByOrigin(), { [APP]: { Authorization: 'Bearer ok' } })
 
-  assert.throws(() => createTargetRequestObserver(new Set(), 'not an origin'), /not a valid origin/)
+  assert.throws(
+    () => refreshPolicy({ targetUrl: new URL('file:///etc/passwd'), allowLocalLab: false }),
+    /targetOrigin must be a valid HTTP\(S\) origin/,
+  )
 })
 
 // ---------------------------------------------------------------------------

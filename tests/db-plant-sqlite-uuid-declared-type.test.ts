@@ -103,7 +103,7 @@ describe('SQLite declared ORM types classify by their declared type name', () =>
       j: 'text',
       k: 'other',
     })
-    assert.equal(graph.tables.get('t')!.columns.get('a')!.required, true)
+    assert.equal(graph.tables.get('t')!.columns.get('a')!.fill, 'required')
   })
 })
 

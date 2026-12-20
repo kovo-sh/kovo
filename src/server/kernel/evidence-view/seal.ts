@@ -182,6 +182,11 @@ function repeatsHeaderName(p: Placed): boolean {
   const lines = headerLinesOf(p, 'request') ?? []
   return new Set(lines.map(([n]) => n.trim().toLowerCase())).size !== lines.length
 }
+/**
+ * QA 55351bc6b n7: no single reading of the request header plane (unrecorded, or a repeated name the seal joined), so
+ * every header-reading site (dimensions, operation decode, sealed event, impact target) fails closed on it.
+ */
+const headerPlaneUnread = (p: Placed): boolean => headersUnrecorded(p) || repeatsHeaderName(p)
 
 const codecOperation = (x: SealInput, r: SealInputRequest) =>
   requestOperation({
@@ -198,7 +203,7 @@ const eventRequestCustody = (p: Placed): EventRequestCustody =>
     ? 'absent'
     : isLossy(p.req.body)
       ? 'pre_parsed_lossy'
-      : headersUnrecorded(p)
+      : headerPlaneUnread(p)
         ? 'headers_unrecorded'
         : 'recorded'
 /** Raw-wire JSON decode of a response body for its sealed event (only a provably complete envelope decodes). */
@@ -230,7 +235,7 @@ function requestDimensionReason(
   cite: Placed & { readonly req: SealInputRequest },
 ): EvidenceUnboundReason | null {
   // R3-05: every dimension but `origin` reads the request headers; an unrecorded plane is not an empty one.
-  if (dimension !== 'origin' && (headersUnrecorded(claim) || headersUnrecorded(cite)))
+  if (dimension !== 'origin' && (headerPlaneUnread(claim) || headerPlaneUnread(cite)))
     return 'unobserved_fact'
   switch (dimension) {
     case 'origin':
@@ -251,7 +256,6 @@ function requestDimensionReason(
       return operationsAgree(a, b) ? null : 'operation_mismatch'
     }
     case 'principal': {
-      if (repeatsHeaderName(claim) || repeatsHeaderName(cite)) return 'unobserved_fact'
       if (claim.auth !== null || cite.auth !== null)
         return atomPrincipalReason(claim.auth, cite.auth)
       const [a, b] = [claim.req, cite.req].map(r => credentialHeaderEntries(headerPlane(r)))
@@ -264,7 +268,6 @@ function requestDimensionReason(
     case 'persona':
       return personaReason(claim.auth, cite.auth)
     case 'requestPlane':
-      if (repeatsHeaderName(claim) || repeatsHeaderName(cite)) return 'unobserved_fact'
       return nonCredHeadersMatch(headerPlane(claim.req), headerPlane(cite.req))
         ? null
         : 'request_plane_mismatch'
@@ -383,6 +386,8 @@ function decodeRequestOperation(p: Placed): DecodedRequestValue<DecodedRequest> 
   if (p.req === null) return decodeFailure('request_absent')
   if (isLossy(p.req.body)) return LOSSY_DECODE
   if (headersUnrecorded(p)) return decodeFailure('headers_unrecorded')
+  // A joined repeated header (e.g. two `Content-Type` lines) is not the one copy the server parsed.
+  if (repeatsHeaderName(p)) return decodeFailure('operation_undecodable')
   const query = decodeQueryPairs(p.x.target)
   if (!query.ok) return query
   if (new Set(query.value.map(([key]) => key)).size !== query.value.length)
@@ -541,7 +546,14 @@ function sealView(
     event: eventOf,
     precedes: (a: Placed, b: Placed) => orderable([a, b]) && precedes(a.arm, b.arm),
     sameImpactTarget: (a: Placed, b: Placed) =>
-      both(a, b, (x, y) => sameImpactTarget(bindingStep(x.x, x.req), bindingStep(y.x, y.req))),
+      both(
+        a,
+        b,
+        (x, y) =>
+          !headerPlaneUnread(x) &&
+          !headerPlaneUnread(y) &&
+          sameImpactTarget(bindingStep(x.x, x.req), bindingStep(y.x, y.req)),
+      ),
     sameRead: (a: Placed, b: Placed) =>
       both(a, b, (x, y) => SAME_READ.every(d => requestDimensionReason(d, x, y) === null)),
     sameOrigin: (a: Placed, b: Placed) => both(a, b, (x, y) => originReason(x.req, y.req) === null),

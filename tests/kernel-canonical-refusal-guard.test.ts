@@ -37,7 +37,7 @@ const DENIAL_HELPER =
 const RESIDUE: Readonly<Record<string, number>> = {
   // `wireOrCode`: an evidence-basis conjunct on the canonical `isRefusedExchange`, never a refusal decision alone.
   'src/server/kernel/oracles/auth-state-machine.ts': 1,
-  'src/server/kernel/oracles/boundary-witness.ts': 3,
+  'src/server/kernel/oracles/boundary-witness.ts': 2,
   // Wire-only `isHttpDeniedOrNotFound` control fold (narrower than the canonical reading; migration tracked separately).
   'src/server/kernel/oracles/family-4.ts': 1,
   'src/server/kernel/oracles/field-scope-rls.ts': 1,
@@ -53,7 +53,7 @@ const RESIDUE: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/tenancy-context-swap.ts': 1,
   // Wire-only `isHttpDeniedOrNotFound` swap / anon ports (narrower than the canonical reading).
   'src/server/kernel/oracles/tenancy-created-id.ts': 3,
-  'src/server/kernel/oracles/tenancy-derived-copy.ts': 3,
+  'src/server/kernel/oracles/tenancy-derived-copy.ts': 2,
   'src/server/kernel/oracles/tenancy-handle-veto.ts': 5,
   // Provenance `refused` port (already GraphQL-partial guarded); migration tracked separately.
   'src/server/kernel/oracles/tenancy-prior-grant-scope.ts': 1,
@@ -80,6 +80,11 @@ const ROUTED: Readonly<Record<string, RegExp>> = {
   'src/server/kernel/oracles/family-2.ts':
     /\{ authDenied: isAuthDenied\(f\), bounce: isLoginBounce\(f\) \}/,
   'src/server/kernel/oracles/tenancy-handle-squat.ts': /\bconst refused = isAttestedRefusal\(df\)/,
+  // c60-01c1ec334f: a login / IdP bounce never credits a named control or the direct O_b read refusal.
+  'src/server/kernel/oracles/boundary-witness.ts':
+    /\bisRefusedControl: typeof exactReplayRefusal400 = \(x, f, pf, v\) =>\s+\(isAnonExchange\(x\) \? isRefusedExchange\(f\) : isAttestedRefusal\(f\)\) \|\|/,
+  'src/server/kernel/oracles/tenancy-derived-copy.ts':
+    /\(isAnonExchange\(x\) \? isRefusedExchange\(fact\(x\)\) : isAttestedRefusal\(fact\(x\)\)\) && !carries\(x\)/,
 }
 
 const walk = (dir: string): string[] =>

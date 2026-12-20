@@ -218,6 +218,21 @@ describe('tenancy handle veto: a refused cookieless prober safe read redeems not
       assert.equal(verdict([ownerRead(), refusedRead(o)]), VETO, JSON.stringify(o))
   })
 
+  it('rejecting twins: a bodiless HEAD -> 403 carrying Set-Cookie or Location still vetoes', () => {
+    const head: Over = { method: 'HEAD', responseBody: undefined, responseJson: undefined }
+    const twins: Over[] = [
+      {
+        ...head,
+        responseHeaders: { ...CUT, 'set-cookie': 'sid=s_8Hd3Qp6Wn1Zr; Path=/; HttpOnly' },
+      },
+      { ...head, responseHeaders: { ...CUT, 'set-cookie': 'grant=g_5Tk9Lx2Rb7Vm; Path=/' } },
+      { ...head, responseHeaders: { ...CUT, location: '/login' } },
+      { ...head, responseHeaders: { ...JSON_HDR, location: `/docs/${DOC_ID}` } },
+    ]
+    for (const o of twins)
+      assert.equal(verdict([ownerRead(), refusedRead(o)]), VETO, JSON.stringify(o))
+  })
+
   it('the issuer plane is untouched: a blind victim refusal still vetoes the prober carrier', () => {
     const victimRefused = ex('victim_refused', 2, 'owner_b', {
       path: DOC_PATH,

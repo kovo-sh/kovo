@@ -126,7 +126,8 @@ test('sanitizes Messages tool arguments and persona secrets without altering unr
     JSON.parse(output[0].delta.partial_json + output[2].delta.partial_json + output[4].delta.partial_json),
     { status: 'ready', note: marker, p: '[persona:tenant_a:secret]' },
   )
-  assert.equal(output[5].delta.partial_json, '{}')
+  // Truncated args keep their bytes (never erased to an empty-object call) so the parser surfaces argumentsError.
+  assert.equal(output[5].delta.partial_json, '{"note":"incomplete')
   assert.ok(![left, right, pLeft, pRight, personaSecret].some(secret => safe.includes(secret)))
 })
 

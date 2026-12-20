@@ -57,6 +57,7 @@ import { victimIssuedHandle } from './tenancy-handle-veto.ts'
 import { citationOf, type KernelCitations } from '../support/kernel-citations.ts'
 import { windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
+import { isAttestedRefusal, isRefusedExchange } from '../support/canonical-refusal.ts'
 import { hostWindowOf, surelyAfter } from './tenancy-probe-window.ts'
 import { sanitizedSubsetVeto } from './tenancy-sanitized-subset.ts'
 import {
@@ -403,7 +404,10 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       !targetsExactObject(x, copyId, f)
     )
   }
-  const refused = (x: TenancyCanaryExchange) => isDeniedOrNotFoundFact(fact(x)) && !carries(x)
+  // c60-01c1ec334f: a login / IdP bounce (untyped refusal) refuses only an anonymous arm; principal_a's own read needs an
+  // attested refusal (its bounce is a broken session, never O_b's direct-read denial).
+  const refused = (x: TenancyCanaryExchange) =>
+    (isAnonExchange(x) ? isRefusedExchange(fact(x)) : isAttestedRefusal(fact(x))) && !carries(x)
   // DJ-K1: an anonymous control credits only as the canonical refusal (credential-free, not overridden, no REST 2xx
   // soft denial, canary-free); every anon-labelled read still feeds the served veto above it.
   const anonRefused = (x: TenancyCanaryExchange) =>

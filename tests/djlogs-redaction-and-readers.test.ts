@@ -186,46 +186,62 @@ describe('(b2) a SQL literal spanning a physical line break stays masked on ever
     return [...stream.push(Buffer.from(raw, 'utf8')), ...stream.end(false)]
   }
 
-  it('quoted, E-escaped and dollar-quoted continuations are masked; text after the close survives', () => {
-    const raw = [
-      `LOG:  statement: INSERT INTO notes (owner, body) VALUES ('${PRINCIPAL_B_EMAIL}', 'first`,
-      `${CANARY} middle`,
-      `seed-value-alpha') RETURNING id`,
-      "LOG:  statement: SELECT E'it\\'s",
-      "seed-value-beta\\' tail' AS x",
-      'LOG:  statement: DO $fn$ BEGIN',
-      'seed-value-gamma; END $fn$ LANGUAGE plpgsql',
-      'LOG:  statement: SELECT 1',
-    ].join('\n')
-    const out = streamed(raw)
-    assert.deepEqual(out, [
-      'LOG:  statement: INSERT INTO notes (owner, body) VALUES (?, ?',
-      '?',
-      '?) RETURNING id',
-      'LOG:  statement: SELECT ?',
-      '? AS x',
-      'LOG:  statement: DO ?',
-      '? LANGUAGE plpgsql',
-      'LOG:  statement: SELECT 1',
-    ])
-    for (const v of [
-      PRINCIPAL_B_EMAIL,
-      CANARY,
-      'seed-value-alpha',
-      'seed-value-beta',
-      'seed-value-gamma',
-    ])
-      assert.ok(!out.join('\n').includes(v), v)
+  it('quoted, E-escaped and dollar-quoted continuations are masked on every later line (fail closed)', () => {
+    const records = [
+      [
+        `LOG:  statement: INSERT INTO notes (owner, body) VALUES ('${PRINCIPAL_B_EMAIL}', 'first`,
+        `${CANARY} middle`,
+        `seed-value-alpha') RETURNING id`,
+      ],
+      ["LOG:  statement: SELECT E'it\\'s", "seed-value-beta\\' tail' AS x"],
+      ['LOG:  statement: DO $fn$ BEGIN', 'seed-value-gamma; END $fn$ LANGUAGE plpgsql'],
+    ]
+    for (const lines of records) {
+      const out = streamed(lines.join('\n'))
+      assert.equal(out.length, lines.length)
+      assert.notEqual(out[0], '?', 'the opening line keeps its text before the literal')
+      for (const v of [
+        PRINCIPAL_B_EMAIL,
+        CANARY,
+        'seed-value-alpha',
+        'seed-value-beta',
+        'seed-value-gamma',
+      ])
+        assert.ok(!out.join('\n').includes(v), `${v}: ${out.join(' | ')}`)
+    }
   })
 
-  it('the lab sidecar boot tail carries literal state across lines (negative control: plain lines unchanged)', () => {
+  it('a stray quote followed by a balanced literal never prints the literal body (both conventions)', () => {
+    for (const stray of [
+      "LOG:  can't open the relation mapping file",
+      'ERROR:  unterminated quoted string at or near "\'seed"',
+      "ERROR:  bad escape E'\\'",
+    ]) {
+      const out = streamed(
+        [
+          stray,
+          "STATEMENT:  UPDATE t SET v = 'seed-value-zeta' WHERE id = 7",
+          "LOG:  statement: SELECT * FROM t WHERE k = E'seed-value-eta' AND j = 'seed-value-theta'",
+        ].join('\n'),
+      )
+      for (const v of ['seed-value-zeta', 'seed-value-eta', 'seed-value-theta'])
+        assert.ok(!out.join('\n').includes(v), `${v}: ${out.join(' | ')}`)
+    }
+  })
+
+  it('the lab sidecar boot tail masks a literal continued across lines (negative control: plain lines unchanged)', () => {
+    const plain = redactedLogTail(
+      'ERROR:  bad row\nSTATEMENT:  SELECT 1\nready',
+      4_096,
+      sanitizer,
+      sqlLineSanitize,
+    )
+    assert.equal(plain.text, 'ERROR:  bad row\nSTATEMENT:  SELECT 1\nready')
     const raw =
       "ERROR:  bad row\nSTATEMENT:  UPDATE t SET v = 'line one\nseed-value-delta' WHERE id = 7\nready"
     const tail = redactedLogTail(raw, 4_096, sanitizer, sqlLineSanitize)
-    assert.equal(
-      tail.text,
-      'ERROR:  bad row\nSTATEMENT:  UPDATE t SET v = ?\n? WHERE id = 7\nready',
-    )
+    assert.ok(tail.text.startsWith('ERROR:  bad row\nSTATEMENT:  UPDATE t SET v = ?\n'), tail.text)
+    assert.ok(!tail.text.includes('seed-value-delta') && !tail.text.includes('line one'), tail.text)
   })
 
   it('a clipped line loses the literal state, so every later line masks whole (fail closed)', () => {

@@ -41,6 +41,8 @@ import {
 import { normalizeHostname } from '../../public-suffix.ts'
 import { newHardenedBrowserContext } from '../browser/launch.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
+import { resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import { createAuthWireObserver } from './auth-wire-observer.ts'
 
 /** One-time-code input by its HTML autofill token / OTP field name (never by label copy). */
 const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
@@ -112,18 +114,16 @@ export async function browserLoginStrategy(
     { requireResolution: false },
   )
   // `authOrigins` are the existing allowlisted origins (target + IdP); a runtime extra list is
-  // only honoured when every entry is already inside that allowlist.
-  const authOrigins = [
-    ...new Set([
-      ...allowlistOrigins(persona.originAllowlist),
-      loginTarget.url.origin,
-      ...(Array.isArray(ext.authOrigins) ? ext.authOrigins : []),
-    ]),
-  ].filter(
-    origin => origin === loginTarget.url.origin || isOriginInScope(origin, persona.originAllowlist),
-  )
-  const allowedOrigins = new Set<string>([...authOrigins, loginTarget.url.origin])
-  const scopeForSubresources = [...persona.originAllowlist, loginTarget.url.origin]
+  // only honoured when every entry is already inside that allowlist (the `form_login` policy).
+  const policy = resolveAuthOriginPolicy({
+    profile: 'form_login',
+    targetUrl: loginTarget.url,
+    allowlist: persona.originAllowlist,
+    allowLocalLab: false,
+    idpOrigins: Array.isArray(ext.authOrigins) ? ext.authOrigins : [],
+    scopePolicy: undefined,
+    custodyManifest: undefined,
+  })
   const totpSeed = typeof ext.totpSeed === 'string' ? ext.totpSeed : ''
   if (totpSeed && !normalizeTotpSeed(totpSeed)) {
     throw new PersonaAuthError('AUTH_FAILED', 'Persona TOTP seed is not valid base32.')
@@ -136,7 +136,7 @@ export async function browserLoginStrategy(
       normalizeHostname(loginTarget.url.hostname),
       normalizeHostname(new URL(targetOrigin).hostname),
       ...allowedHostnames(persona.originAllowlist),
-      ...authOrigins.map(origin => {
+      ...[...policy.personaOrigins].map(origin => {
         try {
           return normalizeHostname(new URL(origin).hostname)
         } catch {
@@ -144,15 +144,19 @@ export async function browserLoginStrategy(
         }
       }),
     ],
-    allowedOrigins,
+    policy.personaOrigins,
   )
 
   let browser: PlaywrightFormBrowserLike | undefined
   let context: PlaywrightFormContext | undefined
   let page: PlaywrightFormPage | undefined
   let loopbackProxy: EgressLoopbackProxy | undefined
-  const interceptedBearer = new Set<string>()
-  const wireBearers = new Map<string, Record<string, string>>()
+  const observer = createAuthWireObserver({
+    policy,
+    exactOriginHeadersOnly: false,
+    recordCustody: false,
+    onNavigationOrigin: undefined,
+  })
 
   const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
@@ -163,11 +167,7 @@ export async function browserLoginStrategy(
   }
 
   try {
-    loopbackProxy = await deps.createFormLoopbackProxy({
-      allowedOrigins,
-      scopeForSubresources,
-      pinnedHosts,
-    })
+    loopbackProxy = await deps.createFormLoopbackProxy({ policy, pinnedHosts })
     browser = await deps.launchBrowser(pinnedHosts)
     context = await newHardenedBrowserContext(browser, {
       ignoreHTTPSErrors: false,
@@ -176,15 +176,8 @@ export async function browserLoginStrategy(
       serviceWorkers: 'block',
       proxy: loopbackProxy.proxyConfig,
     })
-    await installFormContextEgressGuards(deps, context, allowedOrigins, scopeForSubresources)
-    await installFormLoginRouteGuard(deps, context, {
-      originAllowlist: persona.originAllowlist,
-      allowedOrigins,
-      scopeForSubresources,
-      pinnedHosts,
-      wireBearers,
-      interceptedBearer,
-    })
+    await installFormContextEgressGuards(deps, context, policy)
+    await installFormLoginRouteGuard(deps, context, { policy, pinnedHosts, observer })
 
     page = await context.newPage()
     const navRes = await page.goto(validatedLoginUrl, {
@@ -293,7 +286,7 @@ export async function browserLoginStrategy(
     const cookieRecords = personaCookieRecords(await context.cookies([...persona.originAllowlist]))
     const loginBearers = selectLoginWireTruthBearers(
       targetOrigin,
-      wireBearers,
+      observer.snapshot().wireBearers,
       await harvestStorageTokenCandidates(page),
     )
     const { storageTokens, primary: bearerToken } = loginBearers
@@ -320,7 +313,7 @@ export async function browserLoginStrategy(
         value: bearerToken,
         adapterUsed: 'browser_session',
         ...(claims?.exp ? { expiresAt: claims.exp * 1000 } : {}),
-        scrubTokens: [bearerToken, ...storageTokens, ...interceptedBearer],
+        scrubTokens: [bearerToken, ...storageTokens, ...observer.snapshot().interceptedBearers],
       }
     } else {
       bindWireTruthBearers(headersByOrigin, loginBearers.byOrigin, origin =>
@@ -340,7 +333,7 @@ export async function browserLoginStrategy(
             ...(session.scrubTokens ?? []),
             bearerToken,
             ...storageTokens,
-            ...interceptedBearer,
+            ...observer.snapshot().interceptedBearers,
           ]),
         ]
     }

@@ -277,12 +277,12 @@ describe('multi-database Postgres', () => {
     seed(appDb, ['notes'])
     const catalog = {
       columns: [
-        { t: 'users', c: 'id', ty: 'bigint', len: null, cls: 'other', req: false },
-        { t: 'users', c: 'email', ty: 'text', len: null, cls: 'text', req: true },
-        { t: 'users', c: 'name', ty: 'text', len: null, cls: 'text', req: false },
-        { t: 'notes', c: 'id', ty: 'bigint', len: null, cls: 'other', req: false },
-        { t: 'notes', c: 'user_id', ty: 'bigint', len: null, cls: 'other', req: true },
-        { t: 'notes', c: 'body', ty: 'text', len: null, cls: 'text', req: false },
+        { t: 'users', c: 'id', ty: 'bigint', len: null, cls: 'other', fill: 'engine_filled' },
+        { t: 'users', c: 'email', ty: 'text', len: null, cls: 'text', fill: 'required' },
+        { t: 'users', c: 'name', ty: 'text', len: null, cls: 'text', fill: 'nullable' },
+        { t: 'notes', c: 'id', ty: 'bigint', len: null, cls: 'other', fill: 'engine_filled' },
+        { t: 'notes', c: 'user_id', ty: 'bigint', len: null, cls: 'other', fill: 'required' },
+        { t: 'notes', c: 'body', ty: 'text', len: null, cls: 'text', fill: 'nullable' },
       ],
       primaryKeys: [
         { t: 'users', c: 'id', seq: 1 },

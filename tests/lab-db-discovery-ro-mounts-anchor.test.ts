@@ -47,7 +47,7 @@ const ctr = (over: Partial<FakeCtr>): FakeCtr => ({
 /** One-table catalog with no FK: a reached DB yields a report without any planting SQL. */
 function catalogAnswer(sql: string): string {
   if (sql.includes("'cls'"))
-    return '[{"t":"widgets","c":"id","ty":"int","len":null,"cls":"other","req":false}]'
+    return '[{"t":"widgets","c":"id","ty":"int","len":null,"cls":"other","fill":"engine_filled"}]'
   if (sql.includes("'seq'") && !sql.includes("'rt'") && !sql.includes('pg_index'))
     return '[{"t":"widgets","c":"id","seq":1}]'
   return '[]'

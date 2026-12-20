@@ -423,7 +423,7 @@ async function textKeyShapes(
   for (const { req } of staged) {
     const pk = singlePkOf(host.graph, req.table)!
     const c = host.graph.tables.get(req.table)!.columns.get(pk)
-    if (c !== undefined && c.required && (c.valueClass === 'text' || c.valueClass === 'uuid'))
+    if (c?.fill === 'required' && (c.valueClass === 'text' || c.valueClass === 'uuid'))
       columns.set(req.table, { ...c, name: pk })
   }
   return textKeyShapesOf(host.graph, columns, host.keyBounds, signal)
@@ -479,7 +479,7 @@ function planOf(
   }
   const unique = new Set(table.uniqueKeys.flat())
   for (const [name, c] of table.columns) {
-    if (cells.has(name) || !c.required) continue
+    if (cells.has(name) || c.fill !== 'required') continue
     if (table.foreignKeys.some(f => f.column === name)) return 'insert_unsatisfiable'
     const role: NonKeyRole = unique.has(name) ? 'unique' : 'plain'
     const key = table.primaryKey.includes(name)
@@ -499,9 +499,12 @@ function planOf(
         return assertNever(fill)
     }
   }
-  // Optional cells a sibling copies: never a key, FK, UNIQUE (a copy collides) or integer / uuid (a soft reference).
+  // Nullable cells a sibling copies: never a key, FK, UNIQUE (a copy collides) or integer / uuid (a soft reference),
+  // nor an engine-filled one (a default, e.g. a creation timestamp or initial enum state, or a GENERATED column the
+  // engine refuses to be named).
   for (const [name, c] of table.columns) {
-    if (cells.has(name) || templated.has(name) || table.primaryKey.includes(name)) continue
+    if (c.fill !== 'nullable' || cells.has(name) || templated.has(name)) continue
+    if (table.primaryKey.includes(name)) continue
     if (unique.has(name) || holdsKey(c.valueClass)) continue
     if (!table.foreignKeys.some(f => f.column === name)) templated.set(name, { kind: 'optional' })
   }

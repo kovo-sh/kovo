@@ -74,6 +74,8 @@ export interface ArenaScoreRow {
   failedCells: number
   /** Clean-twin cells that threw or were skipped: any > 0 disqualifies the engine. */
   twinFailedCells: number
+  /** Clean-twin cells scored for this engine (any outcome): 0 means the twin gate was never exercised. */
+  twinCells: number
   /** Cells whose target lost liveness (`target_died`): excluded from the confirmed columns. */
   targetDiedCells: number
   /** Completed cells that stopped early on a non-budget/clock stop with budget unspent and nothing confirmed. */
@@ -201,6 +203,7 @@ export function buildScoreRows(results: readonly ArenaCellOutcome[]): ArenaScore
       wallSec: 0,
       failedCells: 0,
       twinFailedCells: 0,
+      twinCells: 0,
       targetDiedCells: 0,
       prematureStops: 0,
       connRefusedCells: 0,
@@ -208,6 +211,7 @@ export function buildScoreRows(results: readonly ArenaCellOutcome[]): ArenaScore
       cells: 0,
     }
     const isTwin = r.role === 'twin'
+    if (isTwin) row.twinCells += 1
     if (r.cellFailed === true) {
       row.failedCells += 1
       if (isTwin) row.twinFailedCells += 1
@@ -336,12 +340,16 @@ export function evaluateArenaFairness(results: readonly ArenaCellOutcome[]): Are
   }
 }
 
-/** An engine clears the clean-twin gate only with 0 twin FP AND every twin cell actually run to completion. */
+/**
+ * An engine clears the clean-twin gate only with >= 1 scored twin cell (a twin-less engine never passes vacuously),
+ * 0 twin FP, and every twin cell actually run to completion.
+ */
 export function clearsTwinGate(row: ArenaScoreRow): boolean {
-  return row.twinFp === 0 && row.twinFailedCells === 0
+  return row.twinCells > 0 && row.twinFp === 0 && row.twinFailedCells === 0
 }
 
 function twinColumn(r: ArenaScoreRow): string {
+  if (r.twinCells === 0) return 'NO_TWIN'
   if (r.twinFailedCells > 0)
     return `${r.twinFp > 0 ? `${r.twinFp} VETO, ` : ''}DISQUALIFIED (twin_cell_failed)`
   return r.twinFp > 0 ? `${r.twinFp} VETO` : '0'
@@ -417,8 +425,11 @@ export function formatArenaScorecard(
     )[0]
   const vetoed = rows.filter(r => r.twinFp > 0).map(r => r.engineId)
   const disqualified = rows.filter(r => r.twinFailedCells > 0).map(r => r.engineId)
+  const untwinned = rows.filter(r => r.twinCells === 0).map(r => r.engineId)
   lines.push('')
   if (vetoed.length > 0) lines.push(`veto (clean-twin FP > 0): ${vetoed.join(', ')}`)
+  if (untwinned.length > 0)
+    lines.push(`disqualified (no clean-twin cell scored): ${untwinned.join(', ')}`)
   if (disqualified.length > 0)
     lines.push(`disqualified (clean-twin cell failed or skipped): ${disqualified.join(', ')}`)
   const codes = fairness
@@ -437,7 +448,7 @@ export function formatArenaScorecard(
   return lines.join('\n')
 }
 
-/** Non-zero when any twin FP / failed twin cell, no engine clears the clean-twin gate, or the race was unfair. */
+/** Non-zero when any twin FP / failed or missing twin cell, no engine clears the clean-twin gate, or the race was unfair. */
 export function arenaExitCode(
   rows: readonly ArenaScoreRow[],
   fairness?: ArenaFairnessReport,

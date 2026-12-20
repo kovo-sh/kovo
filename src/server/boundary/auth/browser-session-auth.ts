@@ -24,11 +24,11 @@
  *      persists the updated `BrowserStorageBundle` back to disk (`0600`), and returns fresh
  *      `MintedPersonaSession` material.
  *
- * Module layout: this file is the backward-compatible facade and keeps the scope/egress guards, the
- * loopback proxies, and the exported tunables; split-out siblings reach them only through host ports bound
- * here. Siblings: `browser-session-auth-types.ts` (shared types), `-origins.ts` (host/origin admission,
- * launch options, refresh storage scoping), `-interactive.ts` (capture request observation + origin
- * classification), `-capture.ts` (capture session runner), `-capture-input.ts` (CDP mouse/keyboard
+ * Module layout: this file is the backward-compatible facade and binds the auth context guards, the auth
+ * loopback proxy, and the exported tunables into host ports for the split-out siblings. Egress/scope verdicts live
+ * in `auth-origin-policy.ts` (one policy per `AuthEgressProfile`); request/header/bearer observation lives in
+ * `auth-wire-observer.ts`. Siblings: `browser-session-auth-types.ts` (shared types), `-interactive.ts` (navigation
+ * error surfacing + origin classification), `-capture.ts` (capture session runner), `-capture-input.ts` (CDP mouse/keyboard
  * forwarding), `-escrow.ts` (capture escrow + capture registry), `-persona.ts` (persona persistence), and
  * `-refresh.ts` (unattended `storageState` refresh).
  */
@@ -41,7 +41,6 @@ import {
 } from '../browser/launch.ts'
 export { formatChromiumSandboxError as formatChromiumSandboxLaunchError }
 import { defaultEgressBoundary as egressBoundary } from '../egress/spi.ts'
-import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type {
   BrowserStorageBundle,
@@ -56,27 +55,17 @@ export type {
   PlaywrightStorageOrigin,
   PlaywrightStorageState,
 }
-import { isIpLiteralHost, normalizeHostname } from '../../public-suffix.ts'
-import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
-import { defaultScopeEvaluator as scopeEvaluator } from '../../core/scope/spi.ts'
 import { runInteractiveLoginCapture } from './browser-session-auth-capture.ts'
 import { bindCaptureEscrowHost } from './browser-session-auth-escrow.ts'
 import { bindBrowserSessionPersonaHost } from './browser-session-auth-persona.ts'
 import { refreshBrowserSessionWith } from './browser-session-auth-refresh.ts'
 import type { BrowserSessionRefreshHost } from './browser-session-auth-refresh.ts'
 import { classifyCapturedOriginsWithIdpHosts } from './browser-session-auth-interactive.ts'
-import { credentialMintingOrigins, isRefreshRequestAllowed } from './observed-custody-manifest.ts'
+import { credentialMintingOrigins } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
-import {
-  assertAllowedBrowserHost,
-  isInteractiveConnectPortAllowed,
-  isInteractiveTargetOrigin,
-  admitBrowserHttpUrl,
-  validateAndNormalizeOriginEntry,
-  wwwSiblingOrigin,
-} from './browser-session-auth-origins.ts'
-import type { InteractiveCaptureOriginPolicy } from './browser-session-auth-origins.ts'
+import { admitBrowserHttpUrl, createAuthLoopbackProxy, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import type { AuthPolicyCell } from './auth-origin-policy.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
   CaptureSessionState,
@@ -105,12 +94,8 @@ export {
   formatInteractiveNavigationError,
   summarizeBrowserStorageBundle,
 } from './browser-session-auth-interactive.ts'
-export {
-  cookieMatchesAllowedOrigins,
-  filterStorageStateForRefresh,
-  isVerifyPathModifiedByRun,
-  wwwSiblingOrigin,
-} from './browser-session-auth-origins.ts'
+export { wwwSiblingOrigin } from './auth-origin-policy.ts'
+export { isVerifyPathModifiedByRun } from './browser-session-auth-refresh.ts'
 export type {
   BrowserSessionChromiumLaunchOptions,
   BrowserSessionRefreshBlockedCode,
@@ -196,228 +181,49 @@ async function launchDefaultBrowserSessionChromium(
   })
 }
 
-export interface BrowserSessionEgressPolicy {
-  readonly targetOrigin: string
-  /** Target + persona.originAllowlist origins (intersected with ScopePolicy when provided). */
-  readonly personaOrigins: ReadonlySet<string>
-  /** Explicit, operator-approved IdP origins (from explicit IdP config and/or ScopePolicy.authOrigins). */
-  readonly idpOrigins: ReadonlySet<string>
-  /** Union of `personaOrigins` and `idpOrigins` — the ONLY origins permitted by the proxy. */
-  readonly allowedOrigins: ReadonlySet<string>
-  readonly allowLocalLab: boolean
-  /** Effective ScopePolicy (with approved `idpOrigins` merged into `authOrigins`) when provided. */
-  readonly scopePolicy?: ScopePolicy
-  /** Login-capture custody manifest: its exact `(origin, method, path)` minters may be replayed unattended. */
-  readonly custodyManifest?: ObservedCustodyManifest
-}
-
 /**
- * R3-H-3: Resolve the strict egress policy for unattended browser-session refresh.
- * Egress is strictly scoped to:
- *   1. `persona.originAllowlist` (plus `targetOrigin` and automatic `apex <-> www.` sibling alias,
- *      intersected with `scopePolicy` when provided), AND
- *   2. Explicit, operator-approved IdP origins (`idpOrigins` + `scopePolicy.authOrigins`).
- * Arbitrary public HTTPS origins are NEVER permitted.
+ * The ONE auth-browser context guard: every context request, WebSocket upgrade, and plaintext `ws:` decision is
+ * admitted by `cell.current` (the interactive capture swaps operator grants into the cell; refresh never does).
  */
-export function resolveBrowserSessionEgressPolicy(params: {
-  targetUrl: URL
-  allowLocalLab: boolean
-  allowedOrigins?: readonly string[] | undefined
-  idpOrigins?: readonly string[] | undefined
-  scopePolicy?: ScopePolicy | undefined
-  custodyManifest?: ObservedCustodyManifest | undefined
-}): BrowserSessionEgressPolicy {
-  const { targetUrl, allowLocalLab, allowedOrigins, idpOrigins, scopePolicy, custodyManifest } = params
-  const targetOrigin = normalizeScopeOrigin(targetUrl.origin)
-  if (!targetOrigin) {
-    throw new Error('targetOrigin must be a valid HTTP(S) origin.')
-  }
-
-  const approvedIdpSet = new Set<string>()
-  for (const entry of idpOrigins ?? []) {
-    const normalized = validateAndNormalizeOriginEntry(entry, allowLocalLab, 'idpOrigins', true)
-    if (normalized) approvedIdpSet.add(normalized)
-  }
-  for (const entry of scopePolicy?.authOrigins ?? []) {
-    const normalized = validateAndNormalizeOriginEntry(entry, allowLocalLab, 'scopePolicy.authOrigins', false)
-    if (normalized) approvedIdpSet.add(normalized)
-  }
-
-  let effectiveScopePolicy: ScopePolicy | undefined = scopePolicy
-    ? {
-        ...scopePolicy,
-        authOrigins: [...new Set([...(scopePolicy.authOrigins ?? []), ...approvedIdpSet])],
-      }
-    : undefined
-
-  if (effectiveScopePolicy && scopeEvaluator.originRole(effectiveScopePolicy, targetOrigin) === null) {
-    throw new Error(`targetOrigin "${targetOrigin}" is outside the project ScopePolicy.`)
-  }
-
-  const personaSet = new Set<string>([targetOrigin])
-  for (const entry of allowedOrigins ?? []) {
-    const normalized = validateAndNormalizeOriginEntry(entry, allowLocalLab, 'originAllowlist', false)
-    if (!normalized) continue
-    if (effectiveScopePolicy && scopeEvaluator.originRole(effectiveScopePolicy, normalized) === null) continue
-    personaSet.add(normalized)
-  }
-
-  // Automatically permit the exact `apex <-> www.` sibling alias for first-party persona origins
-  // so apex -> www. redirects (e.g. 308 https://dyad.sh/ -> https://www.dyad.sh/) never fail
-  // with ERR_TUNNEL_CONNECTION_FAILED. Never expands arbitrary subdomains or multi-tenant suffixes.
-  const addedWwwSiblings: string[] = []
-  for (const origin of [...personaSet]) {
-    const sibling = wwwSiblingOrigin(origin)
-    if (!sibling || personaSet.has(sibling)) continue
-    const validatedSibling = validateAndNormalizeOriginEntry(sibling, allowLocalLab, 'originAllowlist', false)
-    if (!validatedSibling || personaSet.has(validatedSibling)) continue
-    personaSet.add(validatedSibling)
-    addedWwwSiblings.push(validatedSibling)
-  }
-
-  if (effectiveScopePolicy && addedWwwSiblings.length > 0) {
-    effectiveScopePolicy = {
-      ...effectiveScopePolicy,
-      targetOrigins: [...new Set([...effectiveScopePolicy.targetOrigins, ...addedWwwSiblings])],
-    }
-  }
-
-  const unionSet = new Set<string>([...personaSet, ...approvedIdpSet])
-  return {
-    targetOrigin,
-    personaOrigins: personaSet,
-    idpOrigins: approvedIdpSet,
-    allowedOrigins: unionSet,
-    allowLocalLab,
-    ...(effectiveScopePolicy ? { scopePolicy: effectiveScopePolicy } : {}),
-    ...(custodyManifest ? { custodyManifest } : {}),
-  }
-}
-
-/**
- * R3-H-3 / R4-H-3: Fail-closed origin and method predicate for the browser-session loopback proxy
- * and browser routes.
- * Permits ONLY origins in `policy.allowedOrigins` (persona allowlist + explicit approved IdP origins),
- * enforcing scheme, `allowLocalLab`, `ScopePolicy` (`routeDenylist`), and blocking non-GET/HEAD
- * mutations unless they POST to an operator-approved IdP origin or match an exact custody-manifest
- * `(origin, method, path)` minter tuple (no manifest admits no first-party mutation).
- */
-export function evaluateBrowserSessionProxyOrigin(
-  policy: BrowserSessionEgressPolicy,
-  origin: string,
-  method: string,
-  url: URL,
-): { allowed: true } | { allowed: false; reason: string } {
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    return { allowed: false, reason: `Browser session proxy refused unsupported scheme "${url.protocol}" for "${origin}".` }
-  }
-  if (url.protocol === 'http:' && !policy.allowLocalLab) {
-    return { allowed: false, reason: `Browser session proxy refused plaintext HTTP origin "${origin}".` }
-  }
-  const normalized = normalizeScopeOrigin(origin) ?? normalizeScopeOrigin(url.origin)
-  if (!normalized || !policy.allowedOrigins.has(normalized)) {
-    return {
-      allowed: false,
-      reason: `Browser session proxy refused out-of-scope origin "${normalized ?? origin}" (not in persona allowlist or approved IdP origins).`,
-    }
-  }
-  const upperMethod = (method || 'GET').toUpperCase()
-  const isApprovedIdpOrigin = policy.idpOrigins.has(normalized)
-  if (policy.scopePolicy) {
-    const role = scopeEvaluator.originRole(policy.scopePolicy, normalized)
-    if (!role) {
-      return {
-        allowed: false,
-        reason: `Browser session proxy refused origin "${normalized}" outside project ScopePolicy.`,
-      }
-    }
-    if (upperMethod !== 'CONNECT' && role === 'target') {
-      const pathAndQuery = `${url.pathname}${url.search}`
-      if (scopeEvaluator.isRouteDenylisted(policy.scopePolicy, pathAndQuery)) {
-        return {
-          allowed: false,
-          reason: `Browser session proxy refused denylisted route "${pathAndQuery}" on "${normalized}".`,
-        }
-      }
-    }
-  }
-  // R4-H-3: Block non-GET/HEAD requests inside the unattended refresher unless they POST to an
-  // operator-approved IdP origin or replay an exact custody-manifest minter tuple.
-  if (
-    upperMethod !== 'GET' &&
-    upperMethod !== 'HEAD' &&
-    upperMethod !== 'OPTIONS' &&
-    upperMethod !== 'CONNECT'
-  ) {
-    const allowedTokenPost =
-      (upperMethod === 'POST' && isApprovedIdpOrigin) ||
-      isRefreshRequestAllowed(policy.custodyManifest, { method: upperMethod, url })
-    if (!allowedTokenPost) {
-      return {
-        allowed: false,
-        reason:
-          `Browser session refresher blocked non-GET/HEAD method "${upperMethod}" to "${normalized}${url.pathname}" ` +
-          '(only approved IdP token endpoints or custody-manifest minters may accept mutations).',
-      }
-    }
-  }
-  return { allowed: true }
-}
-
-/**
- * Create an SSRF- and scope-enforcing `EgressGateway.createLoopbackProxy` for browser sessions.
- *
- * R3-H-3: Strictly limits egress to `persona.originAllowlist` (intersected with `scopePolicy` when
- * provided) plus explicit, operator-approved `idpOrigins`. Denies every other origin fail-closed.
- */
-export async function createBrowserSessionProxy(params: {
-  targetUrl: URL
-  allowLocalLab: boolean
-  allowedOrigins?: readonly string[] | undefined
-  idpOrigins?: readonly string[] | undefined
-  scopePolicy?: ScopePolicy | undefined
-  egressPolicy?: BrowserSessionEgressPolicy
-  resolveHost?: ((hostname: string) => Promise<string[]>) | undefined
-  timeoutMs?: number | undefined
-}): Promise<EgressLoopbackProxy> {
-  const { resolveHost, timeoutMs } = params
-  const egressPolicy = params.egressPolicy ?? resolveBrowserSessionEgressPolicy(params)
-  const { allowLocalLab } = egressPolicy
-
-  const allowedConnectTargets = new Set<string>()
-  for (const origin of egressPolicy.allowedOrigins) {
-    try {
-      const parsed = new URL(origin)
-      const normHost = normalizeHostname(parsed.hostname)
-      const port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80)
-      if (normHost && Number.isInteger(port) && port >= 1 && port <= 65_535) {
-        allowedConnectTargets.add(`${normHost}:${port}`)
-      }
-    } catch {
-      // Ignore malformed origin entries.
-    }
-  }
-
-  return await egressBoundary.createLoopbackProxy({
-    allowLocalLab,
-    ...(allowLocalLab ? { allowHttp: true } : {}),
-    allowedOrigins: [...egressPolicy.allowedOrigins],
-    allowConnectPort: (port, hostname) => {
-      if (!Number.isInteger(port) || port < 1 || port > 65_535) return false
-      const normHost = normalizeHostname(hostname)
-      if (!normHost) return false
-      return allowedConnectTargets.has(`${normHost}:${port}`)
+async function installAuthContextGuards(context: PlaywrightContextLike, cell: AuthPolicyCell): Promise<void> {
+  const allow = (url: URL, method: string) =>
+    cell.current.evaluateEgress({ origin: url.origin, method, url }).allowed
+  const interactive = cell.current.profile === 'interactive_capture'
+  await installBrowserContextEgressGuards(context, {
+    blockedReason: interactive ? 'Blocked by Kovo browser session policy.' : 'Blocked by Kovo browser session scope.',
+    allowPlaintextWebSocket: () => cell.current.allowLocalLab,
+    allowWebSocket: url => allow(url, 'GET'),
+    requestGate: {
+      passthroughPrefixes: interactive ? ['about:', 'data:', 'blob:'] : ['about:'],
+      allow: (parsed, method) => allow(parsed, method),
     },
-    allowOrigin: (origin, method, url) => evaluateBrowserSessionProxyOrigin(egressPolicy, origin, method, url),
-    ...(resolveHost ? { resolveHost } : {}),
-    timeoutMs: timeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS,
-    maxResponseBytes: 8 * 1024 * 1024,
+    wsFrames: {
+      kind: 'auto_forward',
+      reason: interactive
+        ? 'interactive login capture: auth custody, not a probe visit'
+        : 'browser session refresh: auth custody, not a probe visit',
+    },
+  })
+}
+
+/** The facade-owned auth loopback proxy (default egress boundary; refresh-timeout default). */
+async function createAuthBrowserProxy(
+  cell: AuthPolicyCell,
+  opts: {
+    readonly resolveHost: ((hostname: string) => Promise<string[]>) | undefined
+    readonly timeoutMs: number | undefined
+  },
+): Promise<EgressLoopbackProxy> {
+  return await createAuthLoopbackProxy(cell, {
+    egress: egressBoundary,
+    timeoutMs: opts.timeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS,
+    resolveHost: opts.resolveHost,
   })
 }
 
 /**
  * Classify origins visited/observed during interactive sign-in into:
- * - `verifyOrigin` + `verifyPath`: exact signed-in origin & path (e.g. `https://academy.dyad.sh` + `/dashboard`)
+ * - `verifyOrigin` + `verifyPath`: exact signed-in origin & path (e.g. `https://app.app-a.example` + `/dashboard`)
  * - `capturedAppOrigins`: visited first-party app origins (same apex or initial allowlist)
  * - `capturedIdpOrigins`: visited auth/IdP origins approved by the human operator during sign-in
  */
@@ -432,116 +238,6 @@ export function classifyInteractiveCapturedOrigins(
   return classifyCapturedOriginsWithIdpHosts(origin => minting.has(origin), rest)
 }
 
-/**
- * Egress predicate used ONLY for human-driven `startInteractiveLoginCapture`.
- * Permits public HTTPS navigation & subresources (SSO providers, Clerk JS, Turnstile, CDNs,
- * `www.` redirects) while enforcing `EgressGateway` SSRF/private-IP/metadata/loopback protection
- * (and `allowLocalLab` gating for loopback/plaintext HTTP) plus optional `ScopePolicy` routeDenylist.
- *
- * Unattended `refreshBrowserSession` NEVER calls this — it uses strict `evaluateBrowserSessionProxyOrigin`.
- */
-export function evaluateInteractiveCaptureOrigin(
-  policy: InteractiveCaptureOriginPolicy,
-  origin: string,
-  method: string,
-  url: URL,
-): { allowed: true } | { allowed: false; reason: string } {
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    return { allowed: false, reason: `Interactive sign-in browser refused unsupported scheme "${url.protocol}" for "${origin}".` }
-  }
-  if (url.protocol === 'http:' && !policy.allowLocalLab) {
-    return { allowed: false, reason: `Interactive sign-in browser refused plaintext HTTP origin "${origin}".` }
-  }
-  try {
-    assertAllowedBrowserHost(url.hostname, policy.allowLocalLab, 'Interactive sign-in browser')
-  } catch (err) {
-    return {
-      allowed: false,
-      reason: err instanceof Error ? err.message : `Interactive sign-in browser refused host "${url.hostname}".`,
-    }
-  }
-  const normalized = normalizeScopeOrigin(origin) ?? normalizeScopeOrigin(url.origin)
-  if (!normalized) {
-    return { allowed: false, reason: `Interactive sign-in browser refused malformed origin "${origin}".` }
-  }
-  // B5: local-lab loopback/private literals and plaintext HTTP are reachable ONLY on granted target origins, so a
-  // third-party script cannot probe arbitrary localhost/LAN ports (DNS names are pinned public by the gateway).
-  if (policy.allowLocalLab && !isInteractiveTargetOrigin(policy, normalized)) {
-    if (url.protocol === 'http:') {
-      return { allowed: false, reason: `Interactive sign-in browser refused plaintext HTTP to non-target origin "${normalized}".` }
-    }
-    const bare = url.hostname.replace(/^\[|\]$/g, '')
-    if (isLoopbackLiteral(bare) || (isIpLiteralHost(bare) && classifyDetailedAddress(bare) !== 'public')) {
-      return { allowed: false, reason: `Interactive sign-in browser refused non-target local address "${normalized}".` }
-    }
-  }
-  if (policy.scopePolicy) {
-    const role = scopeEvaluator.originRole(policy.scopePolicy, normalized)
-    const upperMethod = (method || 'GET').toUpperCase()
-    if (upperMethod !== 'CONNECT' && role === 'target') {
-      const pathAndQuery = `${url.pathname}${url.search}`
-      if (scopeEvaluator.isRouteDenylisted(policy.scopePolicy, pathAndQuery)) {
-        return {
-          allowed: false,
-          reason: `Interactive sign-in browser refused denylisted route "${pathAndQuery}" on "${normalized}".`,
-        }
-      }
-    }
-  }
-  return { allowed: true }
-}
-
-async function createInteractiveCaptureProxy(params: {
-  policy: InteractiveCaptureOriginPolicy
-  resolveHost?: ((hostname: string) => Promise<string[]>) | undefined
-  timeoutMs?: number | undefined
-}): Promise<EgressLoopbackProxy> {
-  const { policy, resolveHost, timeoutMs } = params
-  const { allowLocalLab } = policy
-  return await egressBoundary.createLoopbackProxy({
-    allowLocalLab,
-    ...(allowLocalLab ? { allowHttp: true } : {}),
-    allowLocalLabOrigin: origin => isInteractiveTargetOrigin(policy, origin),
-    allowConnectPort: (port, hostname) => isInteractiveConnectPortAllowed(policy, port, hostname),
-    allowOrigin: (origin, method, url) => evaluateInteractiveCaptureOrigin(policy, origin, method, url),
-    ...(resolveHost ? { resolveHost } : {}),
-    timeoutMs: timeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS,
-    maxResponseBytes: 12 * 1024 * 1024,
-  })
-}
-
-async function installInteractiveCaptureContextGuards(
-  context: PlaywrightContextLike,
-  policy: InteractiveCaptureOriginPolicy,
-): Promise<void> {
-  await installBrowserContextEgressGuards(context, {
-    blockedReason: 'Blocked by Kovo browser session policy.',
-    allowPlaintextWebSocket: () => policy.allowLocalLab,
-    allowWebSocket: url => evaluateInteractiveCaptureOrigin(policy, url.origin, 'GET', url).allowed,
-    requestGate: {
-      passthroughPrefixes: ['about:', 'data:', 'blob:'],
-      allow: (parsed, method) => evaluateInteractiveCaptureOrigin(policy, parsed.origin, method, parsed).allowed,
-    },
-    wsFrames: { kind: 'auto_forward', reason: 'interactive login capture: auth custody, not a probe visit' },
-  })
-}
-
-async function installBrowserSessionContextGuards(
-  context: PlaywrightContextLike,
-  egressPolicy: BrowserSessionEgressPolicy,
-): Promise<void> {
-  await installBrowserContextEgressGuards(context, {
-    blockedReason: 'Blocked by Kovo browser session scope.',
-    allowPlaintextWebSocket: () => egressPolicy.allowLocalLab,
-    allowWebSocket: url => evaluateBrowserSessionProxyOrigin(egressPolicy, url.origin, 'GET', url).allowed,
-    requestGate: {
-      passthroughPrefixes: ['about:'],
-      allow: (parsed, method) => evaluateBrowserSessionProxyOrigin(egressPolicy, parsed.origin, method, parsed).allowed,
-    },
-    wsFrames: { kind: 'auto_forward', reason: 'browser session refresh: auth custody, not a probe visit' },
-  })
-}
-
 // ---------------------------------------------------------------------------
 // 1. Interactive Login Capture via Embedded CDP Screencast
 // ---------------------------------------------------------------------------
@@ -550,17 +246,15 @@ async function installBrowserSessionContextGuards(
 export interface InteractiveCaptureHost {
   readonly launchDefaultBrowserSessionChromium: typeof launchDefaultBrowserSessionChromium
   readonly classifyInteractiveCapturedOrigins: typeof classifyInteractiveCapturedOrigins
-  readonly createInteractiveCaptureProxy: typeof createInteractiveCaptureProxy
-  readonly installInteractiveCaptureContextGuards: typeof installInteractiveCaptureContextGuards
-  readonly evaluateInteractiveCaptureOrigin: typeof evaluateInteractiveCaptureOrigin
+  readonly createAuthBrowserProxy: typeof createAuthBrowserProxy
+  readonly installAuthContextGuards: typeof installAuthContextGuards
 }
 
 const INTERACTIVE_CAPTURE_HOST: InteractiveCaptureHost = Object.freeze({
   launchDefaultBrowserSessionChromium,
   classifyInteractiveCapturedOrigins,
-  createInteractiveCaptureProxy,
-  installInteractiveCaptureContextGuards,
-  evaluateInteractiveCaptureOrigin,
+  createAuthBrowserProxy,
+  installAuthContextGuards,
 })
 
 /**
@@ -616,11 +310,11 @@ export async function refreshBrowserSession(
   options: RefreshBrowserSessionOptions,
 ): Promise<RefreshedBrowserSession> {
   // R3-08: the host is built here (not a module const) so the strict egress/scope guards stay directly
-  // AST-reachable from this production entry (`evaluateBrowserSessionProxyOrigin` via `createBrowserSessionProxy`).
+  // AST-reachable from this production entry (`resolveAuthOriginPolicy` -> `createAuthLoopbackProxy`).
   const host: BrowserSessionRefreshHost = Object.freeze({
-    resolveBrowserSessionEgressPolicy,
-    createBrowserSessionProxy,
-    installBrowserSessionContextGuards,
+    resolveAuthOriginPolicy,
+    createAuthBrowserProxy,
+    installAuthContextGuards,
     launchDefaultBrowserSessionChromium,
     newRefreshBrowserContext,
     DEFAULT_REFRESH_SETTLE_MS,

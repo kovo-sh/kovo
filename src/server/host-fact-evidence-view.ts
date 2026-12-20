@@ -215,6 +215,7 @@ export function sealHostFactEvidence(
 /**
  * An exchange a verdict may credit: sealed into the view, never a claim, and never a response the capture cut (the bytes
  * past the cut are unobserved, so no value read from the kept prefix is attested). An absent body has nothing to cut.
+ * A blind `304` (no matched issuing `200`) frames a complete envelope whose content was never observed: no credit.
  */
 export function assessHostFactCredit(sealed: SealedHostFactEvidence, exchangeId: string): boolean {
   if (sealed.claimed.has(exchangeId)) return false
@@ -222,6 +223,8 @@ export function assessHostFactCredit(sealed: SealedHostFactEvidence, exchangeId:
   if ('suffix' in ref) return false
   const envelope = sealed.view.envelope(ref)
   if (envelope.kind === 'truncated') return false
+  if (envelope.kind === 'complete' && 'suffix' in sealed.view.rawBodyText(ref, 'response'))
+    return false
   if (envelope.kind === 'pre_parsed_lossy') {
     const marks = sealed.view.wireHeaders(ref, 'response', BROKER_CUT_MARK_HEADER)
     if (!Array.isArray(marks) || marks.length > 0) return false
