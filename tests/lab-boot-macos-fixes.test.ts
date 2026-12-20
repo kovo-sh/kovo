@@ -88,6 +88,8 @@ function world(f: F, s: Scenario) {
     docker: async (args: string[]) => {
       const cmd = args.join(' ')
       if (cmd.startsWith('volume ls')) return ok(s.volumes ?? '')
+      // The out-of-memory check: no lab container was killed for memory.
+      if (cmd.startsWith('ps -aq --filter')) return ok('')
       if (cmd.startsWith('ps -q --filter')) {
         const service = args.at(-1)!.split('=').at(-1)!
         if (service === 'kovo') return ok(`${KOVO_ID}\n`)

@@ -477,7 +477,9 @@ export const labBootFixes = result =>
       )
     : result.kind === 'failed' && result.fixBy === 'compose_file'
       ? [remediation('Retry after updating the lab configuration', LAB_BOOT)]
-      : [remediation('Retry once the Kovo problem in the message is resolved', LAB_BOOT)]
+      : result.kind === 'failed' && result.fixBy === 'sandbox_memory'
+        ? [remediation('Retry after making the lab build lighter or giving the sandbox more memory', LAB_BOOT)]
+        : [remediation('Retry once the Kovo problem in the message is resolved', LAB_BOOT)]
 
 /** A finished lab job result as a setup step outcome. @param {LabJobResult} result */
 export const labOutcome = (result, data) =>
