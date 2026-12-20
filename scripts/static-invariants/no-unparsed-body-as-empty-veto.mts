@@ -75,7 +75,8 @@ function keyBlindLeafVisitor(n: ts.Node): boolean {
     if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn) && !ts.isMethodDeclaration(fn))
       return false
     const key = fn.parameters[0]
-    blind = key === undefined || (ts.isIdentifier(key.name) && !readsIdentifier(fn.body!, key.name.text))
+    blind =
+      key === undefined || (ts.isIdentifier(key.name) && !readsIdentifier(fn.body!, key.name.text))
   }
   return blind
 }

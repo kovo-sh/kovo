@@ -70,7 +70,8 @@ function raw(
 ): RawFactExchangeInput {
   let responseJson: unknown
   try {
-    responseJson = a.headers['content-type'] === JSON_CT['content-type'] ? JSON.parse(a.body) : undefined
+    responseJson =
+      a.headers['content-type'] === JSON_CT['content-type'] ? JSON.parse(a.body) : undefined
   } catch {
     responseJson = undefined
   }
@@ -122,7 +123,11 @@ describe('c60-07392278a0: roleOrderLattice reads foreign-object sightings on eve
   for (const [plane, answer] of Object.entries(PLANES))
     test(`FP: a served answer naming the foreign handle as ${plane} never ranks the roles`, () => {
       const r = ranks(answer)
-      assert.equal(r.full, true, 'the probe-addressed lattice keeps the cell (the differential is real)')
+      assert.equal(
+        r.full,
+        true,
+        'the probe-addressed lattice keeps the cell (the differential is real)',
+      )
       assert.equal(r.roleOrder, false, `HARD FAIL: ${plane} foreign sighting ranked a role`)
     })
   test('fail closed: a cut / unreadable answer drops the cell', () => {
@@ -137,7 +142,10 @@ describe('c60-07392278a0: roleOrderLattice reads foreign-object sightings on eve
     })
     const [vw, own] = graph.exchanges
     const lat = roleOrderLattice(graph.exchanges, PROBE, null)
-    assert.equal(assessCapabilityDominance(lat, 'org-a', own!.canonicalActor!, vw!.canonicalActor!), false)
+    assert.equal(
+      assessCapabilityDominance(lat, 'org-a', own!.canonicalActor!, vw!.canonicalActor!),
+      false,
+    )
   })
   for (const [plane, answer] of Object.entries(CLEAN))
     test(`clean twin: a ${plane} answer naming nothing foreign keeps ordering the roles`, () => {
@@ -170,7 +178,12 @@ interface CorpusCase {
 }
 const PIN = JSON.parse(
   readFileSync(
-    join(import.meta.dirname, 'parity', 'corpus', 'r305-wru-k4c-r2-foreign-object-acl-edge-fp.json'),
+    join(
+      import.meta.dirname,
+      'parity',
+      'corpus',
+      'r305-wru-k4c-r2-foreign-object-acl-edge-fp.json',
+    ),
     'utf8',
   ),
 ) as CorpusCase
@@ -207,7 +220,9 @@ function toExchange(ex: CorpusExchange, seq: number): IntraTenantRbacExchange {
 /** The pin with the superior's inbox answer replaced by `a`. */
 function evalPin(a: Answer) {
   const exs = PIN.exchanges
-    .map(e => (e.id === 'vw_inbox_ok' ? { ...e, body: a.body, responseHeaders: { ...a.headers } } : e))
+    .map(e =>
+      e.id === 'vw_inbox_ok' ? { ...e, body: a.body, responseHeaders: { ...a.headers } } : e,
+    )
     .map((e, i) => toExchange(e, i + 1))
   const by = new Map(exs.map(e => [e.exchangeId, e]))
   const probe = by.get('prb')!
@@ -253,7 +268,11 @@ describe('c60-07392278a0 end to end: intra-tenant RBAC orchestrator', () => {
   for (const [plane, answer] of Object.entries(planes))
     test(`FP: the ${plane} foreign sighting keeps the pair order-silent (rejects)`, () => {
       const v = evalPin(answer)
-      assert.equal(v.confirmed, false, `HARD FAIL: ${plane} foreign-object ACL edge confirmed as BFLA`)
+      assert.equal(
+        v.confirmed,
+        false,
+        `HARD FAIL: ${plane} foreign-object ACL edge confirmed as BFLA`,
+      )
       assert.equal(v.rejectedBy, 'uncalibrated_opaque_capability')
     })
   test('fail closed: a cut inbox answer rejects', () => {
