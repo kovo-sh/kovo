@@ -104,7 +104,7 @@ import {
 import { SOFT_DEPENDS_ON_KEY, nodeReadiness, parseOrderEdges } from './kovo-dispatch-dag-order.mts'
 import { branchLandedOnMainline, retryStreamLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
 import { defaultTargetRequeueDeps, requeueTargetHeadsSafely } from './kovo-dispatch-dag-requeue.mts'
-import { onDagNodeFailed } from './dag-runner.mts'
+import { onDagNodeFailed, settleNodeResult } from './dag-runner.mts'
 import { runHostDeliverableGate } from './host-deliverable-gate.mts'
 import { jobDoneHeavyRunner } from './job-done-offload.mts'
 import { HANDOFF_OVERRIDE_DETAIL } from './gate-override.mts'
@@ -1381,7 +1381,7 @@ export async function runDagDispatch(opts, host) {
       say,
     }
     const out = await onDagNodeFailed(node.id, failure, deps)
-    return out.salvaged ? { ...r, exit: 0, detail: null, salvaged: true } : r
+    return settleNodeResult(r, out)
   }
   const runNodeBody = async node => {
     if (node.kind === 'cmd') {
