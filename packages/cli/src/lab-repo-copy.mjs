@@ -71,6 +71,25 @@ export async function listCommittable(repo, git, within) {
   return { kind: 'git', files }
 }
 
+/**
+ * Files under `within` that git ignores (untracked and matched by a `.gitignore`, `.git/info/exclude` or the global
+ * excludes file): exactly what {@link listCommittable} leaves out of the code copy. A plain folder ignores nothing.
+ * @param {string} repo host path @param {GitRunner} git @param {string} within repo-relative POSIX dir
+ * @returns {Promise<{ kind: 'git', files: string[] } | { kind: 'folder' } | { kind: 'failed', reason: string }>}
+ */
+export async function listIgnored(repo, git, within) {
+  if (!existsSync(join(repo, '.git'))) return { kind: 'folder' }
+  const args = ['-C', repo, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', within]
+  const res = await git(args)
+  if (res.code !== 0) {
+    return {
+      kind: 'failed',
+      reason: `git ls-files --ignored failed in ${repo} (exit ${res.code}): ${String(res.stderr).trim().slice(-300)}`,
+    }
+  }
+  return { kind: 'git', files: [...new Set(String(res.stdout).split('\0').filter(Boolean))].sort() }
+}
+
 /** False for a path git still lists but the work tree deleted. */
 const isRegularFile = path => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true
 

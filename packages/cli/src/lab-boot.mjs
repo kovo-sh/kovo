@@ -52,7 +52,7 @@ import {
   PROJECT_LABEL,
 } from './lab-network.mjs'
 import { isProjectId, registerLabProject } from './lab-register.mjs'
-import { prepareLabRepo, scrubLabSecrets } from './lab-repo-config.mjs'
+import { checkLabSourcesCommittable, labModelSources, prepareLabRepo, scrubLabSecrets } from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
@@ -114,7 +114,9 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--wait', '--wait-timeout'
  * @typedef {{ name: string, healthy: boolean, logTail: string[] }} FailedLabService
  * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
  * @typedef {import('./lab-repo-config.mjs').ExternalService} ExternalService
- * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[] }
+ * @typedef {import('./lab-repo-config.mjs').LabWarning} LabWarning
+ * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
+ *     warnings: LabWarning[] }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[] }
  *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string }
  * } LabBootResult
@@ -365,7 +367,8 @@ async function bootLab(ctx, input, secrets) {
       `${composePath} does not exist. Write the lab compose file there, then retry.`,
     )
   }
-  const prepared = await prepareLabRepo(repoDir, args => ctx.runner('git', args, {}))
+  const git = args => ctx.runner('git', args, {})
+  const prepared = await prepareLabRepo(repoDir, git)
   if (prepared.kind === 'refused') return failed('validate', 'compose_file', [], redactText(prepared.hint))
   secrets.push(...prepared.secrets)
   const shown = rel.split(sep).join('/')
@@ -422,6 +425,8 @@ async function bootLab(ctx, input, secrets) {
         `${first.fix}${violations.length > 1 ? ` ${violations.length - 1} more problem(s) are listed in the logs.` : ''}`,
     )
   }
+  const sources = await checkLabSourcesCommittable(repoDir, git, labModelSources(model, input.labRoot), shown)
+  if (sources.kind === 'refused') return failed('validate', 'compose_file', [], redactText(sources.hint))
   const entry = chooseLabEntry(model, { service: input.service, port: input.port })
   if (entry.kind === 'ambiguous')
     return { kind: 'needs_human', reason: entry.reason, candidates: entry.candidates }
@@ -551,7 +556,8 @@ async function bootLab(ctx, input, secrets) {
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)
 
   const services = readyServices(await serviceStates(lab))
-  return { kind: 'ready', origin, projectId: registered.projectId, services, externalServices: prepared.externalServices }
+  const { externalServices, warnings } = prepared
+  return { kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings }
 }
 
 /** Healthy/unhealthy per service from `compose ps`. @returns {LabService[]} */

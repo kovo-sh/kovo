@@ -36,7 +36,7 @@ const LOOPBACK_BIND = '127.0.0.1'
  */
 const LAB_ONLY_DNS_SUFFIXES = Object.freeze(['.test', '.internal', '.localhost'])
 /** @param {string} name */
-const isPublicDnsShape = name => {
+export const isPublicDnsShape = name => {
   const n = name.toLowerCase().replace(/\.$/, '')
   return n.includes('.') && !LAB_ONLY_DNS_SUFFIXES.some(suffix => n.endsWith(suffix))
 }

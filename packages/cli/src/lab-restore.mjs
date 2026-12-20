@@ -155,5 +155,6 @@ async function restoreLab(ctx, input, externalServices) {
     return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
   }
   const services = readyServices(await serviceStates(lab))
-  return { kind: 'ready', origin: record.origin, projectId: record.projectId, services, externalServices }
+  // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab.
+  return { kind: 'ready', origin: record.origin, projectId: record.projectId, services, externalServices, warnings: [] }
 }

@@ -510,6 +510,7 @@ export function labData(result) {
           projectId: result.projectId,
           hostPorts: result.hostPorts,
           externalServices: result.externalServices,
+          warnings: result.warnings,
         }
       return {
         health,
