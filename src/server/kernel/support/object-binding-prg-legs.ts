@@ -44,7 +44,13 @@ import type { BindingExchange, BindingView } from './object-binding-types.ts'
 import { foldRequestHeaders } from './object-address-planes.ts'
 import { URL_ATTRS, requestNamesHandle } from './object-binding-controls.ts'
 import { addressSlotsOf, queryPkWitnesses, selectorKey } from './object-binding-selector-custody.ts'
-import { pathSwap, pkFact, pkPorts, readdressed, tenantRefMatch } from './object-binding-path-swap.ts'
+import {
+  pathSwap,
+  pkFact,
+  pkPorts,
+  readdressed,
+  tenantRefMatch,
+} from './object-binding-path-swap.ts'
 import type { PathSwap, PkFact, SwapMode } from './object-binding-path-swap.ts'
 import { peerDenials } from './object-binding-prg-peer.ts'
 import {
@@ -187,10 +193,16 @@ type PrgAudience =
  * DJ6-S2: the probe path `segs` against the node's page prefix under the ONE {@link pathSwap} (the probe's first spelling
  * of the node, then route words only; a length change is an alias prefix rewrite `pathSwap` refuses when mixed).
  */
-function swapOf(c: PrgSealedCase, o: PrgCreated, segs: readonly string[], mode: SwapMode): PathSwap {
+function swapOf(
+  c: PrgSealedCase,
+  o: PrgCreated,
+  segs: readonly string[],
+  mode: SwapMode,
+): PathSwap {
   const i = o.page.index
   const k = segs[i] === o.id ? i : segs.indexOf(o.id)
-  if (k < 0 || !segs.slice(k + 1).every(isRouteWord)) return { kind: 'refused', refusal: 'swap_shape' }
+  if (k < 0 || !segs.slice(k + 1).every(isRouteWord))
+    return { kind: 'refused', refusal: 'swap_shape' }
   const anchor = { at: o.at, segments: o.page.segments.slice(0, i + 1) }
   return pathSwap(c, anchor, segs.slice(0, k + 1), i, mode)
 }
@@ -230,7 +242,9 @@ function querySelectorArm(
   const ports = pkPorts(c, o.id)
   const ledger = c.ledger.map(pkFact)
   const hit = o.reads.find(r => {
-    const key = surelyBefore(c.view, r, c.probe) ? selectorKey(pkFact(r), probe, o.id, planes) : null
+    const key = surelyBefore(c.view, r, c.probe)
+      ? selectorKey(pkFact(r), probe, o.id, planes)
+      : null
     const witnesses = key === null ? null : queryPkWitnesses(ledger, pkFact(r), probe, key, ports)
     return witnesses !== null && !foreignSighted(c, o.id, new Set([...witnesses].map(w => w.x)))
   })
@@ -351,11 +365,7 @@ function baselineQueryDelta(c: PrgSealedCase, o: PrgCreated): QueryDelta | null 
  * route: absent a foreign sighting), or (1b, collection route only) selects the owner's tenant ref where the baseline
  * named none or the prober's own, while the probe never names the node.
  */
-function listingArm(
-  c: PrgSealedCase,
-  o: PrgCreated,
-  segs: readonly string[],
-): PrgArm | null {
+function listingArm(c: PrgSealedCase, o: PrgCreated, segs: readonly string[]): PrgArm | null {
   const i = o.page.index
   const route =
     i > 0 &&
@@ -454,7 +464,11 @@ function writeArm(
     return refuse('no_owner_readback')
   const sw = swapOf(c, o, segs, 'write')
   const arm: PrgArm | null =
-    sw.kind === 'equivalent' ? 'write_readback' : aliasAction(c, o, bf, segs) ? 'alias_action' : null
+    sw.kind === 'equivalent'
+      ? 'write_readback'
+      : aliasAction(c, o, bf, segs)
+        ? 'alias_action'
+        : null
   if (arm === null) return unaddressed(sw)
   if (foreignSighted(c, o.id, sw.kind === 'equivalent' ? sw.witnesses : new Set()))
     return refuse('foreign_sighting')
@@ -495,7 +509,8 @@ function deleteArm(
     i > 0 && segs.indexOf(o.id) === i && !segs.some(s => s === '.' || s === '..')
       ? swapOf(c, o, segs, 'delete')
       : null
-  if (sw === null || sw.kind === 'refused') return sw === null ? refuse('not_addressed') : unaddressed(sw)
+  if (sw === null || sw.kind === 'refused')
+    return sw === null ? refuse('not_addressed') : unaddressed(sw)
   if (foreignSighted(c, o.id, sw.witnesses)) return refuse('foreign_sighting')
   return bound('delete_readback', bf)
 }

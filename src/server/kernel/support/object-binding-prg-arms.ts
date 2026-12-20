@@ -114,7 +114,8 @@ export const sameSegments = (a: readonly string[], b: readonly string[]): boolea
 export const pathOf = (x: BindingExchange): readonly string[] | null =>
   x.request.target.split('?', 1)[0]!.includes('%') ? null : requestPathSegments(x.request.target)
 
-export const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+export const isAsciiLetter = (ch: string): boolean =>
+  (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
 export const isAsciiDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 /** A static route word: ASCII letter-led, letters, `_` and `-` only (the legacy static-segment class). */
 export const isStaticWord = (s: string): boolean =>
@@ -199,7 +200,11 @@ function recordedRequestOf(x: BindingExchange): RecordedRequest | null {
 }
 
 /** `cited` binds `claim`'s decoded operation (and, with `origin`, its origin) through the evidence-binding layer. */
-export function sameOperation(claim: BindingExchange, cited: BindingExchange, origin: boolean): boolean {
+export function sameOperation(
+  claim: BindingExchange,
+  cited: BindingExchange,
+  origin: boolean,
+): boolean {
   const [a, b] = [recordedRequestOf(claim), recordedRequestOf(cited)]
   return (
     a !== null &&
@@ -303,7 +308,7 @@ export const foreignSighted = (
  * than its page. The page prefix is the create's attested collection (the `POST` path, or it plus ONE static segment,
  * or the `Location` itself), and the probe prefix only adds or drops LEADING namespace segments, so the segment directly
  * before the node is the page's own collection segment. Every other probe segment is a static word, and neither path
- * spells a named tenant attested on the ledger (`tenant_ref` swaps are the `path` arm's).
+ * spells a named tenant attested on the ledger (`tenant_ref` swaps are `pathSwap`'s).
  */
 export function aliasRoute(c: PrgSealedCase, o: PrgCreated, segs: readonly string[]): boolean {
   const k = segs.indexOf(o.id)
@@ -359,4 +364,3 @@ export function aliasAction(
     surelyBefore(c.view, before, c.probe)
   )
 }
-

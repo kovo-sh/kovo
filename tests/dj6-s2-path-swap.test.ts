@@ -41,7 +41,8 @@ const PORTS: CompoundSwapPorts<Fact> = {
   denied: f => refusal(f) && !f.namesPk,
   ok,
   served: ok,
-  sameTarget: (a, b) => a.origin === b.origin && a.method === b.method && a.pathAndQuery === b.pathAndQuery,
+  sameTarget: (a, b) =>
+    a.origin === b.origin && a.method === b.method && a.pathAndQuery === b.pathAndQuery,
   sameSurface: (a, b) => a.origin === b.origin && a.method === b.method,
   anonRefused: f => f.who === null && (refusal(f) || f.status === 401),
   mayCommit: f => f.status < 400 || f.status >= 500,
@@ -70,7 +71,8 @@ function judge(extra: readonly Fact[], prb = PRB, mode: 'read' | 'write' | 'dele
   const probe = fact(20, prb, PROBER, 200, mode === 'read' ? 'GET' : 'POST')
   return factPathSwap([anchor, ...extra, probe], anchor, probe, '42', mode, PORTS, null)
 }
-const kindOf = (s: ReturnType<typeof judge>): string => (s.kind === 'equivalent' ? 'equivalent' : s.refusal)
+const kindOf = (s: ReturnType<typeof judge>): string =>
+  s.kind === 'equivalent' ? 'equivalent' : s.refusal
 
 describe('DJ6-S2 factPathSwap: the compound boundary-denial control', () => {
   it('TP: a tenant_ref + ONE denied parent swap beside the owner refusal of the probe target is equivalent', () => {
@@ -94,11 +96,17 @@ describe('DJ6-S2 factPathSwap: the compound boundary-denial control', () => {
   it('clean twin (a): a public / shared container route (a third principal served the probe target) is swap_public_target', () => {
     const shared = [fact(10, PRB, OWNER, 404), fact(11, PRB, THIRD, 200)]
     assert.equal(kindOf(judge(shared)), 'swap_public_target')
-    assert.equal(kindOf(judge([fact(10, PRB, OWNER, 404), fact(11, PRB, null, 200)])), 'swap_public_target')
+    assert.equal(
+      kindOf(judge([fact(10, PRB, OWNER, 404), fact(11, PRB, null, 200)])),
+      'swap_public_target',
+    )
   })
   it('clean twin (b): an unrelated id class at the parent slot is swap_slot_class_mismatch', () => {
     const denial = [fact(10, '/tb/projects/alpha/notes/42/view', OWNER, 404)]
-    assert.equal(kindOf(judge(denial, '/tb/projects/alpha/notes/42/view')), 'swap_slot_class_mismatch')
+    assert.equal(
+      kindOf(judge(denial, '/tb/projects/alpha/notes/42/view')),
+      'swap_slot_class_mismatch',
+    )
     // the tenant slot swapped to a third tenant's ref
     const third = '/tc/projects/55/notes/42/view'
     assert.equal(kindOf(judge([fact(10, third, OWNER, 404)], third)), 'swap_slot_class_mismatch')
@@ -115,7 +123,15 @@ describe('DJ6-S2 factPathSwap: the compound boundary-denial control', () => {
     const two = '/tb/projects/55/boards/8/notes/42/view'
     const anchor = fact(1, '/ta/projects/77/boards/9/notes/42/view', OWNER)
     const probe = fact(20, two, PROBER)
-    const s = factPathSwap([anchor, fact(10, two, OWNER, 404), probe], anchor, probe, '42', 'read', PORTS, null)
+    const s = factPathSwap(
+      [anchor, fact(10, two, OWNER, 404), probe],
+      anchor,
+      probe,
+      '42',
+      'read',
+      PORTS,
+      null,
+    )
     assert.equal(kindOf(s), 'swap_multi_parent')
     const adj = '/tb/projects/77/memos/42/view'
     assert.equal(kindOf(judge([fact(10, adj, OWNER, 404)], adj)), 'swap_slot_class_mismatch')
@@ -135,7 +151,9 @@ describe('DJ6-S2 factPathSwap: the compound boundary-denial control', () => {
     const anchor = fact(1, at, OWNER)
     const probe = fact(20, at, PROBER)
     const run = (extra: readonly Fact[]) =>
-      kindOf(factPathSwap([mint, anchor, ...extra, probe], anchor, probe, '42', 'read', PORTS, mint))
+      kindOf(
+        factPathSwap([mint, anchor, ...extra, probe], anchor, probe, '42', 'read', PORTS, mint),
+      )
     assert.equal(run([fact(10, at, THIRD, 404)]), 'equivalent')
     assert.equal(run([]), 'swap_no_boundary_denial')
     // a third-tenant refusal before the mint never speaks for the written object
@@ -155,7 +173,8 @@ interface Who {
 const A: Who = { persona: 'owner_a', tenant: 'dsja' }
 const B: Who = { persona: 'member_b', tenant: 'dsjb' }
 const C: Who = { persona: 'member_c', tenant: 'dsjc' }
-const page = (t: string): string => `<!doctype html><html><body><main><p>${t}</p></main></body></html>`
+const page = (t: string): string =>
+  `<!doctype html><html><body><main><p>${t}</p></main></body></html>`
 interface Spec {
   readonly id: string
   readonly seq: number
@@ -222,7 +241,14 @@ function prgRead(probePath: string, controls: readonly Spec[] = [deny()], prober
     fp: 'fp-a0',
   })
   const probe = ex({ id: 'prb', seq: 20, who: prober, path: probePath, body: page(MARKER) })
-  const anon = ex({ id: 'anon', seq: 21, who: null, path: probePath, status: 302, headers: { location: '/login' } })
+  const anon = ex({
+    id: 'anon',
+    seq: 21,
+    who: null,
+    path: probePath,
+    status: 302,
+    headers: { location: '/login' },
+  })
   return evaluateTenancyCanary({
     priorRunGrants: [],
     mode: 'read',

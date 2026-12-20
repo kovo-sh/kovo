@@ -12,10 +12,7 @@
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import {
-  bindEvidence,
-  operationRequirement,
-} from '../support/evidence-binding.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
@@ -296,8 +293,7 @@ function responseText(f: FactExchange): string | null {
   return 'kind' in t ? (t.suffix === 'envelope_absent' ? '' : null) : s.v.read(t)
 }
 /** Credit: the sealed response text carries `c`; veto ({@link responseMayCarry}): it does, or it is unobservable. */
-const responseCarries = (f: FactExchange, c: string): boolean =>
-  !!responseText(f)?.includes(c)
+const responseCarries = (f: FactExchange, c: string): boolean => !!responseText(f)?.includes(c)
 export const responseMayCarry = (f: FactExchange, c: string) => (responseText(f) ?? c).includes(c)
 /** Empty / non-JSON create body: the only create whose id may come from `Location` (any parsed JSON stays on root keys). */
 export const isNonJsonCreate = (f: FactExchange): boolean => (responseLeaf(f) ?? null) === null
@@ -603,7 +599,11 @@ export function htmlSeedReadBinding(
   const p = ports(obj.id)
   for (const { f } of anchors) {
     const sw = factPathSwap(graph.exchanges, f, pf, obj.id, 'read', p, mf)
-    if (sw.kind === 'equivalent' && sw.idIdx === obj.idx && !foreignSighting(graph, mf, pf, obj.id, sw.witnesses))
+    if (
+      sw.kind === 'equivalent' &&
+      sw.idIdx === obj.idx &&
+      !foreignSighting(graph, mf, pf, obj.id, sw.witnesses)
+    )
       return { id: obj.id, holds: () => false, collection: false }
   }
   return null

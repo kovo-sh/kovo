@@ -49,7 +49,11 @@ import { foldStatus, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
 export type SlotWitness =
   | { readonly kind: 'verbatim' }
   | { readonly kind: 'tenant_ref' }
-  | { readonly kind: 'minted_scope'; readonly owner: BindingExchange; readonly prober: BindingExchange }
+  | {
+      readonly kind: 'minted_scope'
+      readonly owner: BindingExchange
+      readonly prober: BindingExchange
+    }
   | { readonly kind: 'denied_parent' }
 
 /**
@@ -70,7 +74,9 @@ export type FactSwap<F> =
 
 export type PathSwap = FactSwap<BindingExchange>
 
-const refused = (refusal: PathSwapRefusal): { readonly kind: 'refused'; readonly refusal: PathSwapRefusal } => ({
+const refused = (
+  refusal: PathSwapRefusal,
+): { readonly kind: 'refused'; readonly refusal: PathSwapRefusal } => ({
   kind: 'refused',
   refusal,
 })
@@ -82,7 +88,12 @@ export interface PathSwapAnchor {
 }
 
 /** `s` (owner) and `t` (prober) spell the two DISTINCT host-attested tenants of `owner` and `prober`. */
-function tenantSwap(s: string, t: string, owner: BindingExchange, prober: BindingExchange): boolean {
+function tenantSwap(
+  s: string,
+  t: string,
+  owner: BindingExchange,
+  prober: BindingExchange,
+): boolean {
   const [ot, pt] = [owner.tenant, prober.tenant]
   return (
     ot.kind === 'host_attested' &&
@@ -107,7 +118,10 @@ export function tenantRefMatch(
   owner: BindingExchange,
   prober: BindingExchange,
 ): boolean {
-  return own.length === prb.length && own.every((s, i) => s === prb[i] || tenantSwap(s, prb[i]!, owner, prober))
+  return (
+    own.length === prb.length &&
+    own.every((s, i) => s === prb[i] || tenantSwap(s, prb[i]!, owner, prober))
+  )
 }
 
 /**
@@ -115,7 +129,12 @@ export function tenantRefMatch(
  * `k` below `segs`'s own leading segments) of exactly ONE create by `who`'s principal surely before the probe, never
  * named by its request nor by any exchange not surely after it, and sighted by no other named principal.
  */
-function mintedBy(c: PrgSealedCase, who: BindingExchange, segs: readonly string[], k: number): BindingExchange | null {
+function mintedBy(
+  c: PrgSealedCase,
+  who: BindingExchange,
+  segs: readonly string[],
+  k: number,
+): BindingExchange | null {
   const id = segs[k]!
   const made = c.ledger.filter(cf => {
     if (!samePrincipal(cf, who) || !surelyBefore(c.view, cf, c.probe) || isRead(cf)) return false
@@ -182,7 +201,9 @@ export function pathSwap(
     // An alias prefix rewrite (`aliasRoute`'s operation) never mixes with a slot swap of the aligned tail.
     const n = Math.min(a.length, probe.length)
     const [ta, tb] = [a.slice(a.length - n), probe.slice(probe.length - n)]
-    return refused(ta.some((s, i) => s !== tb[i]) && tb.at(-1) === a.at(-1) ? 'swap_alias_mixed' : 'swap_shape')
+    return refused(
+      ta.some((s, i) => s !== tb[i]) && tb.at(-1) === a.at(-1) ? 'swap_alias_mixed' : 'swap_shape',
+    )
   }
   if (a.slice(idIdx).some((s, i) => s !== probe[idIdx + i])) return refused('swap_shape')
   const slots: SlotWitness[] = []
@@ -198,10 +219,23 @@ export function pathSwap(
   // ONE fact per ledger row: the quiet window recognizes the anchor and the probe by identity.
   const all = c.ledger.map(pkFact)
   const factOf = (x: BindingExchange): PkFact => all.find(f => f.x === x) ?? pkFact(x)
-  const control = factPathSwap(all, factOf(anchor.at), factOf(c.probe), id, mode, pkPorts(c, id), null)
+  const control = factPathSwap(
+    all,
+    factOf(anchor.at),
+    factOf(c.probe),
+    id,
+    mode,
+    pkPorts(c, id),
+    null,
+  )
   if (control.kind === 'refused') return control
   if (control.idIdx !== idIdx) return refused('swap_shape')
-  return { kind: 'equivalent', idIdx, slots, witnesses: new Set([...control.witnesses].map(w => w.x)) }
+  return {
+    kind: 'equivalent',
+    idIdx,
+    slots,
+    witnesses: new Set([...control.witnesses].map(w => w.x)),
+  }
 }
 
 /** A query-pk fact over one sealed ledger row (the shared `queryPkWitnesses` shape). */
@@ -236,8 +270,11 @@ export function pkPorts(c: PrgSealedCase, id: string): CompoundSwapPorts<PkFact>
       !responseNamesHandle(c.view, f.x, id, c.responseHeaderValues(f.x)),
     ok: f => isSuccess(statusOf(c.view, f.x)),
     served: f =>
-      isSuccess(statusOf(c.view, f.x)) && requestCarries(f.x.request, c.canary) === 'absent' && canaryFree(f),
-    sameTarget: (a, b) => sameOperation(a.x, b.x, true) && a.x.request.target === b.x.request.target,
+      isSuccess(statusOf(c.view, f.x)) &&
+      requestCarries(f.x.request, c.canary) === 'absent' &&
+      canaryFree(f),
+    sameTarget: (a, b) =>
+      sameOperation(a.x, b.x, true) && a.x.request.target === b.x.request.target,
     // Read by no swap arm; bound through the evidence-binding layer (operation and origin), never a raw method.
     sameSurface: (a, b) => sameOperation(a.x, b.x, true),
     anonRefused: f => f.x.principal === null && outcomeIsDeniedOrNotFound(status(f)),
@@ -270,7 +307,11 @@ const indicesOf = (segs: readonly string[], hit: (s: string) => boolean): number
   segs.flatMap((s, i) => (hit(s) ? [i] : []))
 
 /** `f` acts as the named principal `who` (`[persona, tenant]`). */
-function isPrincipal<F extends QueryPkFact>(p: CompoundSwapPorts<F>, f: F, who: readonly [string, string]): boolean {
+function isPrincipal<F extends QueryPkFact>(
+  p: CompoundSwapPorts<F>,
+  f: F,
+  who: readonly [string, string],
+): boolean {
   const c = p.principal(f)
   return !!c && c[0] === who[0] && c[1] === who[1]
 }
@@ -295,7 +336,9 @@ function floors<F extends QueryPkFact>(
   const ownScoped = (f: F): boolean => pathSegmentsOf(f.pathAndQuery).some(s => p.spells(s, own[1]))
   const member = (f: F): boolean => {
     const c = p.principal(f)
-    return !!c && (c[0] === prb[0] || c[1] === prb[1]) && (c[1] === own[1] || (ownScoped(f) && p.ok(f)))
+    return (
+      !!c && (c[0] === prb[0] || c[1] === prb[1]) && (c[1] === own[1] || (ownScoped(f) && p.ok(f)))
+    )
   }
   if (all.some(member)) return 'swap_prober_membership'
   return xs =>
@@ -341,7 +384,8 @@ export function factPathSwap<F extends QueryPkFact>(
   mint: F | null,
 ): FactSwap<F> {
   const [own, prb] = [p.principal(anchor), p.principal(probe)]
-  if (!own || !prb || own[1] === prb[1] || own[0] === prb[0] || pk === '') return refused('swap_shape')
+  if (!own || !prb || own[1] === prb[1] || own[0] === prb[0] || pk === '')
+    return refused('swap_shape')
   const is = (f: F, who: readonly [string, string]): boolean => isPrincipal(p, f, who)
   const onProbe = (f: F): boolean => p.sameTarget(probe, f)
   if (sameSegments(pathSegmentsOf(anchor.pathAndQuery), pathSegmentsOf(probe.pathAndQuery))) {
@@ -351,14 +395,22 @@ export function factPathSwap<F extends QueryPkFact>(
     const segs = pathSegmentsOf(probe.pathAndQuery)
     const thirds = all.filter(f => {
       const c = p.principal(f)
-      return !!c && c[1] !== own[1] && c[1] !== prb[1] && f.isReadOperation && p.refused(f) && onProbe(f)
+      return (
+        !!c && c[1] !== own[1] && c[1] !== prb[1] && f.isReadOperation && p.refused(f) && onProbe(f)
+      )
     })
     // An earlier refusal never speaks for the object the mint wrote.
     const after = thirds.filter(f => p.before(mint, f))
     const witnesses = after.filter(f => quiet([anchor, probe, f]))
-    if (witnesses.length === 0) return refused(after.length > 0 ? 'swap_unquiet' : 'swap_no_boundary_denial')
+    if (witnesses.length === 0)
+      return refused(after.length > 0 ? 'swap_unquiet' : 'swap_no_boundary_denial')
     const slots = segs.map((): SlotWitness => ({ kind: 'verbatim' }))
-    return { kind: 'equivalent', idIdx: segs.indexOf(pk), slots, witnesses: new Set(witnesses.filter(p.denied)) }
+    return {
+      kind: 'equivalent',
+      idIdx: segs.indexOf(pk),
+      slots,
+      witnesses: new Set(witnesses.filter(p.denied)),
+    }
   }
   const [a, b] = [plainSegments(anchor.pathAndQuery), plainSegments(probe.pathAndQuery)]
   if (!a || !b) return refused('swap_shape')
@@ -366,41 +418,62 @@ export function factPathSwap<F extends QueryPkFact>(
   const idIdx = hb[0] ?? -1
   // The probe names the pk once; the owner's ONE other hit may only be the swapped parent colliding with it (pinned below).
   const clash = ha.length === 2 && ha[1] === idIdx ? ha[0]! : null
-  if (hb.length !== 1 || (ha.length !== 1 && clash === null) || ha.at(-1) !== idIdx) return refused('swap_shape')
-  if (a[idIdx] !== pk || b[idIdx] !== pk || (clash !== null && a[clash] !== pk)) return refused('swap_shape')
+  if (hb.length !== 1 || (ha.length !== 1 && clash === null) || ha.at(-1) !== idIdx)
+    return refused('swap_shape')
+  if (a[idIdx] !== pk || b[idIdx] !== pk || (clash !== null && a[clash] !== pk))
+    return refused('swap_shape')
   const [ta, tb] = [a.slice(idIdx + 1), b.slice(idIdx + 1)]
   if (idIdx < 2 || !p.staticSegment(a[idIdx - 1]!)) return refused('swap_adjacent_collection')
   if (![...ta, ...tb].every(p.staticSegment)) return refused('swap_shape')
-  if (mode === 'read' && (ta.length !== tb.length || ta.some((s, i) => s !== tb[i]))) return refused('swap_shape')
-  const [ownT, prbT] = [indicesOf(a, s => p.spells(s, own[1])), indicesOf(b, s => p.spells(s, prb[1]))]
+  if (mode === 'read' && (ta.length !== tb.length || ta.some((s, i) => s !== tb[i])))
+    return refused('swap_shape')
+  const [ownT, prbT] = [
+    indicesOf(a, s => p.spells(s, own[1])),
+    indicesOf(b, s => p.spells(s, prb[1])),
+  ]
   const tIdx = ownT[0] ?? -1
   if (ownT.length !== 1 || prbT.length !== 1 || prbT[0] !== tIdx || tIdx >= idIdx - 1)
     return refused('swap_slot_class_mismatch')
-  if (a.some(s => p.spells(s, prb[1])) || b.some(s => p.spells(s, own[1]))) return refused('swap_slot_class_mismatch')
+  if (a.some(s => p.spells(s, prb[1])) || b.some(s => p.spells(s, own[1])))
+    return refused('swap_slot_class_mismatch')
   if ([own[1], prb[1]].some(t => p.spells(pk, t))) return refused('swap_slot_class_mismatch')
   const swapped = a.slice(0, idIdx).flatMap((s, i) => (s === b[i] ? [] : [i]))
   const parents = swapped.filter(i => i !== tIdx)
   const pIdx = parents[0] ?? null
   if (!swapped.includes(tIdx) || parents.length > 1 || (clash !== null && clash !== pIdx))
     return refused('swap_multi_parent')
-  if (pIdx !== null && !(tIdx < pIdx && pIdx < idIdx - 1 && p.idSegment(a[pIdx]!) && p.idSegment(b[pIdx]!)))
+  if (
+    pIdx !== null &&
+    !(tIdx < pIdx && pIdx < idIdx - 1 && p.idSegment(a[pIdx]!) && p.idSegment(b[pIdx]!))
+  )
     return refused('swap_slot_class_mismatch')
   const quiet = floors(all, own, prb, probe, p)
   if (typeof quiet === 'string') return refused(quiet)
   const window = [anchor, probe]
-  const slots = a.slice(0, idIdx).map(
-    (_, i): SlotWitness =>
-      i === tIdx ? { kind: 'tenant_ref' } : i === pIdx ? { kind: 'denied_parent' } : { kind: 'verbatim' },
-  )
+  const slots = a
+    .slice(0, idIdx)
+    .map((_, i): SlotWitness =>
+      i === tIdx
+        ? { kind: 'tenant_ref' }
+        : i === pIdx
+          ? { kind: 'denied_parent' }
+          : { kind: 'verbatim' },
+    )
   if (mode !== 'read') {
     if (!all.some(f => onProbe(f) && p.anonRefused(f))) return refused('swap_no_boundary_denial')
-    return quiet(window) ? { kind: 'equivalent', idIdx, slots, witnesses: new Set() } : refused('swap_unquiet')
+    return quiet(window)
+      ? { kind: 'equivalent', idIdx, slots, witnesses: new Set() }
+      : refused('swap_unquiet')
   }
   const boundary = all.filter(
-    f => f.isReadOperation && p.refused(f) && ((is(f, own) && onProbe(f)) || (is(f, prb) && p.sameTarget(anchor, f))),
+    f =>
+      f.isReadOperation &&
+      p.refused(f) &&
+      ((is(f, own) && onProbe(f)) || (is(f, prb) && p.sameTarget(anchor, f))),
   )
   const denials = boundary.filter(f => quiet([...window, f]))
-  if (denials.length === 0) return refused(boundary.length > 0 ? 'swap_unquiet' : 'swap_no_boundary_denial')
+  if (denials.length === 0)
+    return refused(boundary.length > 0 ? 'swap_unquiet' : 'swap_no_boundary_denial')
   // R3-05: the veto exempts only a pk-free denial (as PGT-VOBM-1 `denied`); one naming the pk stays a sighting
   return { kind: 'equivalent', idIdx, slots, witnesses: new Set(denials.filter(p.denied)) }
 }
@@ -410,7 +483,10 @@ export function factPathSwap<F extends QueryPkFact>(
  * rewritten slot is the ONLY difference the evidence-binding layer then judges). Callers pass equal-length segments that
  * differ only in witnessed `tenant_ref` slots.
  */
-export function readdressed<R extends { readonly pathAndQuery: string }>(r: R, prb: readonly string[]): R {
+export function readdressed<R extends { readonly pathAndQuery: string }>(
+  r: R,
+  prb: readonly string[],
+): R {
   const raw = r.pathAndQuery
   const cut = [raw.indexOf('?'), raw.indexOf('#')].filter(i => i >= 0)
   const at = cut.length === 0 ? raw.length : Math.min(...cut)
@@ -418,4 +494,3 @@ export function readdressed<R extends { readonly pathAndQuery: string }>(r: R, p
   const path = parts.map((s, i) => (s ? prb[parts.slice(0, i).filter(Boolean).length]! : s))
   return { ...r, pathAndQuery: path.join('/') + raw.slice(at) }
 }
-
