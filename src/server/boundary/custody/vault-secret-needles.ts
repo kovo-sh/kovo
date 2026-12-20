@@ -10,7 +10,11 @@ import {
   isBrowserSessionConfig,
   type ResolvedPersona,
 } from './vault-types.ts'
-import type { PersonaCredentialBundle, PersonaStorageSnapshot } from './vault-bundle.ts'
+import {
+  custodyHeaderMap,
+  type PersonaCredentialBundle,
+  type PersonaStorageSnapshot,
+} from './vault-bundle.ts'
 import { refreshPersonaSecret, refreshPersonaSession } from './vault-credential-files.ts'
 import { personaVaultSlotValue } from './vault-persona-slots.ts'
 import { personaExtraHeaderSecrets, registerLoginHeaderNeedles } from './vault-login-headers.ts'
@@ -535,7 +539,14 @@ export function createSecretNeedleBuilder(): SecretNeedleBuilder {
     // is primary (fail closed; neither the header name nor the value shape decides). A routing / tenant selector value
     // is non-secret only when the operator declares it as persona identity (`tenantRef`), which `finalize` excludes, or
     // declares the header in `routingHeaders`, which is never registered here (credential names rejected at load).
-    registerLoginHeaderNeedles({ addHeader }, placeholder, personaExtraHeaderSecrets(persona))
+    // A value naming one of the persona's own allowlisted origins (an `Origin` / `Referer` extra) is the target's
+    // public address, never a credential (same guard as 5b); every other value stays primary.
+    const extraSecrets = Object.entries(personaExtraHeaderSecrets(persona).secretHeaders).filter(
+      ([, value]) => !namesAllowlistedOrigin(value, persona.originAllowlist),
+    )
+    registerLoginHeaderNeedles({ addHeader }, placeholder, {
+      secretHeaders: custodyHeaderMap(Object.fromEntries(extraSecrets)),
+    })
     // 5b. Operator-declared login-request headers (`loginConfig.headers`: public client keys, custom auth headers) are
     // primary with no name gate. A value naming one of the persona's own allowlisted origins (an `Origin` / `Referer`
     // override) is the target's public address, never a credential.

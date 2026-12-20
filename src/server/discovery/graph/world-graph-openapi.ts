@@ -130,6 +130,7 @@ export function resolveOpenApiServerMount(doc: Record<string, unknown>): OpenApi
     const server = asRecord(doc.servers[0])
     const rawUrl = server?.url
     const url = server && typeof rawUrl === 'string' ? substituteServerVariables(server, rawUrl) : null
+    if (url !== null && REDACTED_PLACEHOLDER_OPENERS.some(o => url.includes(o))) return redactedServerMount(url)
     if (url === null || !URL.canParse(url, ORIGINLESS_SERVER_BASE)) return { origin: null, basePrefix: '' }
     const parsed = new URL(url, ORIGINLESS_SERVER_BASE)
     const absolute = URL.canParse(url) && (parsed.protocol === 'http:' || parsed.protocol === 'https:')
@@ -137,6 +138,26 @@ export function resolveOpenApiServerMount(doc: Record<string, unknown>): OpenApi
   }
   const basePrefix = typeof doc.basePath === 'string' && doc.basePath.startsWith('/') ? trimBasePrefix(doc.basePath) : ''
   return { origin: null, basePrefix }
+}
+
+/** Openers of the host's redaction placeholders (`[persona:<handle>:secret]`, `[redacted]`) a scrubbed spec may carry. */
+const REDACTED_PLACEHOLDER_OPENERS = ['[persona:', '[redacted'] as const
+
+/**
+ * Mount of a server URL a redaction placeholder replaced part of: never an origin, and a path prefix only when one
+ * placeholder stands in for the whole origin (`[persona:u1:secret]/api/v2`, `https://[redacted]/api/v2`) followed by a
+ * clean `/path`; any other shape fails closed to no mount (a placeholder never becomes a path segment).
+ */
+function redactedServerMount(url: string): OpenApiServerMount {
+  const none: OpenApiServerMount = { origin: null, basePrefix: '' }
+  const open = url.indexOf('[')
+  const close = url.indexOf(']', open)
+  if (open !== url.lastIndexOf('[') || close < 0 || url.indexOf(']', close + 1) >= 0) return none
+  const before = url.slice(0, open).toLowerCase()
+  if (before !== '' && before !== 'http://' && before !== 'https://') return none
+  const suffix = url.slice(close + 1)
+  if (!suffix.startsWith('/') || suffix.startsWith('//') || !URL.canParse(suffix, ORIGINLESS_SERVER_BASE)) return none
+  return { origin: null, basePrefix: trimBasePrefix(new URL(suffix, ORIGINLESS_SERVER_BASE).pathname) }
 }
 
 /** Mount a declared `paths` key under `basePrefix` (single slash; keys already carrying the prefix are kept). */
