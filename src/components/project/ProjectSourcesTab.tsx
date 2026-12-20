@@ -1,22 +1,10 @@
-import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  importSpec,
-  listGithubRepositories,
-  removeProjectSpec,
-  syncGithubRepositories,
-} from '../../actions.ts'
-import {
-  listProjectReposAction,
-  readProjectSpecContentAction,
-  resyncProjectRepoAction,
-  unlinkProjectRepoAction,
-  updateProjectSpecAction,
-} from '../../actions-sources.ts'
+import { importSpec, listGithubRepositories, removeProjectSpec, syncGithubRepositories } from '../../actions.ts'
+import { listProjectReposAction } from '../../actions-sources.ts'
 import { maxSpecBytes } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
-import { GITHUB_REPO_LIST_MAX, GITHUB_SYNC_REPO_MAX } from '../../shared/github-limits.ts'
+import { GITHUB_SYNC_REPO_MAX } from '../../shared/github-limits.ts'
 import type { ProjectMountedRepo } from '../../shared/github-types.ts'
 import { FormError, useAction } from '../common.tsx'
 import { formatFullDateTime, formatRelativeTime } from '../shell/AppShell.tsx'
@@ -24,20 +12,12 @@ import { Icon } from '../run/icons.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button, buttonVariants } from '../ui/button.tsx'
 import { Card, CardBody, CardFooter, CardHeader } from '../ui/card.tsx'
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '../ui/dialog.tsx'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
 import { EmptyState } from '../ui/empty-state.tsx'
 import { Input, NativeSelect, Textarea } from '../ui/input.tsx'
-import { GithubInstallBanner } from './GithubInstallBanner.tsx'
-import { GroupedRepoPicker } from './GroupedRepoPicker.tsx'
+import { LinkedReposCard, UnlinkRepoDialog } from './LinkedReposSection.tsx'
+import { RepoDiscoverySheet } from './RepoDiscoverySheet.tsx'
+import { SpecEditDialog, useSpecEditor } from './SpecEditDialog.tsx'
 import type { DiscoveredGithubRepo, ProjectLoaderData } from './types.ts'
 import { formatGithubPatBadge, safeHost } from './types.ts'
 
@@ -47,8 +27,6 @@ const SPEC_FILTER_THRESHOLD = 5
 interface Props {
   data: ProjectLoaderData
 }
-
-type SpecKind = ProjectLoaderData['specs'][number]['kind']
 
 function SourcesEmptyIllustration() {
   return (
@@ -75,225 +53,7 @@ function SourcesEmptyIllustration() {
   )
 }
 
-/** "Installed on 3 accounts" */
-export function formatInstallationSummary(count: number): string {
-  return `Installed on ${count} ${count === 1 ? 'account' : 'accounts'}`
-}
-
-interface RepoDiscoverySheetProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  status: ProjectLoaderData['githubPatStatus']
-  loading: boolean
-  reposLoaded: boolean
-  reposTruncated: boolean
-  repos: DiscoveredGithubRepo[]
-  selectedRepos: string[]
-  onChangeSelectedRepos: (repos: string[]) => void
-  search: string
-  onSearchChange: (value: string) => void
-  maxSyncBatch: number
-  showBroadNote: boolean
-  error: string
-  onRefresh: () => void
-  onSync: () => void
-}
-
-const SHEET_MOTION = [
-  'transition-[opacity,translate] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
-  'data-[starting-style]:translate-x-6 data-[starting-style]:opacity-0',
-  'data-[ending-style]:translate-x-6 data-[ending-style]:opacity-0 data-[ending-style]:duration-150',
-  'motion-reduce:data-[starting-style]:translate-x-0 motion-reduce:data-[ending-style]:translate-x-0',
-].join(' ')
-
-/**
- * Repo discovery as a right-hand slide-over ([U15]): pinned search/filter bar
- * with a collapsed installation pill, one scroll region with sticky org headers,
- * and a bottom selection tray that is always on screen.
- */
-function RepoDiscoverySheet({
-  open,
-  onOpenChange,
-  status,
-  loading,
-  reposLoaded,
-  reposTruncated,
-  repos,
-  selectedRepos,
-  onChangeSelectedRepos,
-  search,
-  onSearchChange,
-  maxSyncBatch,
-  showBroadNote,
-  error,
-  onRefresh,
-  onSync,
-}: RepoDiscoverySheetProps) {
-  const [installationsOpen, setInstallationsOpen] = useState(false)
-  const installations = status.installations ?? []
-  const overCap = selectedRepos.length > maxSyncBatch
-  const banner = (
-    <GithubInstallBanner
-      authKind={status.authKind}
-      tokenKind={status.tokenKind}
-      login={status.login}
-      installUrl={status.installUrl}
-      installations={installations}
-      privateRepoCount={status.privateRepoCount}
-      needsAppInstall={status.needsAppInstall}
-      loading={loading}
-      onRefresh={onRefresh}
-      flush
-    />
-  )
-  const installPill = installations.length > 0 && !status.needsAppInstall ? (
-    <button
-      type="button"
-      aria-expanded={installationsOpen}
-      data-slot="installations-pill"
-      className="ml-1 inline-flex h-6 flex-none cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-line-2 bg-sunk px-2 text-[11.5px] font-medium text-fg-muted shadow-none hover:bg-hover hover:text-fg"
-      onClick={() => setInstallationsOpen(prev => !prev)}
-    >
-      {formatInstallationSummary(installations.length)}
-      <Icon
-        name="chevD"
-        size={11}
-        className={cn('transition-[rotate] duration-150 ease-kovo motion-reduce:transition-none', installationsOpen && 'rotate-180')}
-      />
-    </button>
-  ) : null
-  const notes = (
-    <>
-      {(installationsOpen || status.needsAppInstall || (installations.length === 0 && (status.authKind === 'github_app_device' || status.tokenKind === 'github_app'))) && banner}
-      {(reposTruncated || status.source === 'fixture' || (showBroadNote && repos.length > 0)) && (
-        <div className="grid gap-1.5 border-b border-line bg-panel px-4 py-2 text-[12px] text-fg-subtle">
-          {reposTruncated && <p className="m-0">Showing the {GITHUB_REPO_LIST_MAX} most recently updated repositories.</p>}
-          {status.source === 'fixture' && (
-            <p className="m-0 text-[11.5px]">
-              Using a local fallback GitHub token. Open{' '}
-              <Link to="/settings" search={{}} className="font-medium text-accent hover:underline">
-                Settings
-              </Link>{' '}
-              to sign in with GitHub or save your own read-only token instead.
-            </p>
-          )}
-          {showBroadNote && repos.length > 0 && (
-            <p className="m-0 rounded-[7px] border border-warn-line bg-warn-soft px-2.5 py-1.5 text-fg-muted">
-              {status.tokenKind === 'classic'
-                ? `Classic GitHub token detected (${repos.length} accessible repos).`
-                : `Found ${repos.length} accessible repos.`}{' '}
-              {repos.length > 10
-                ? 'Nothing was pre-selected so you do not accidentally clone everything.'
-                : 'Consider scoping a read-only token or GitHub App installation to only the target repositories.'}
-            </p>
-          )}
-        </div>
-      )}
-    </>
-  )
-
-  return (
-    <DialogPrimitive.Root open={open} onOpenChange={next => onOpenChange(next)}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop
-          data-slot="repo-sheet-backdrop"
-          className="fixed inset-0 z-[60] bg-scrim transition-opacity duration-200 ease-kovo data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
-        />
-        <DialogPrimitive.Popup
-          data-slot="repo-discovery-sheet"
-          aria-label="Discover repositories"
-          className={cn(
-            'pw-repo-sheet fixed inset-y-0 right-0 z-[60] flex h-dvh w-[min(640px,100vw)] max-w-[100vw] flex-col overflow-hidden border-l border-line-2 bg-panel text-fg shadow-popover outline-none',
-            SHEET_MOTION,
-          )}
-        >
-          <header className="flex min-h-12 flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-raise py-2 pl-4 pr-2.5">
-            <Icon name="search" size={14} className="flex-none text-fg-subtle" />
-            <DialogPrimitive.Title className="m-0 min-w-0 text-[13px] font-semibold text-fg">
-              Discover repositories
-            </DialogPrimitive.Title>
-            <DialogPrimitive.Description className="m-0 min-w-0 flex-1 truncate text-[12px] text-fg-subtle">
-              Read-only shallow clone + OpenAPI, GraphQL, route &amp; lockfile extraction
-            </DialogPrimitive.Description>
-            <div className="ml-auto flex flex-none items-center gap-1">
-              <Button type="button" variant="ghost" disabled={loading} onClick={onRefresh}>
-                {loading && !reposLoaded ? 'Loading…' : 'Refresh'}
-              </Button>
-              <Link to="/settings" search={{}} className={cn(buttonVariants({ variant: 'ghost' }), 'no-underline')}>
-                GitHub settings
-              </Link>
-              <DialogPrimitive.Close
-                aria-label="Close"
-                className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'size-[26px]')}
-              >
-                <Icon name="close" size={14} />
-              </DialogPrimitive.Close>
-            </div>
-          </header>
-
-          {loading && !reposLoaded ? (
-            <div className="flex min-h-0 flex-1 flex-col">
-              {notes}
-              <div className="px-4 py-3.5 text-[12.5px] text-fg-subtle">Discovering accessible repositories…</div>
-            </div>
-          ) : (
-            <GroupedRepoPicker
-              repos={repos}
-              selectedRepos={selectedRepos}
-              onChangeSelectedRepos={onChangeSelectedRepos}
-              search={search}
-              onSearchChange={onSearchChange}
-              maxSelectable={maxSyncBatch}
-              disabled={loading}
-              variant="detailed"
-              layout="sheet"
-              toolbarAccessory={installPill}
-              toolbarPanel={notes}
-              searchPlaceholder="Filter repositories by name, branch, or description…"
-              emptyMessage="No repositories were returned for this account. Verify the GitHub App installation or token grants Contents: Read-only on at least one repository."
-            />
-          )}
-
-          <footer
-            className="flex flex-none flex-wrap items-center gap-2 border-t border-line bg-raise px-4 py-2.5"
-            data-slot="repo-selection-tray"
-          >
-            {(overCap || error) && (
-              <div className="grid basis-full gap-1">
-                {overCap && (
-                  <p role="alert" className="m-0 text-[12px] text-danger">
-                    Select at most {maxSyncBatch} repositories per sync batch.
-                  </p>
-                )}
-                <FormError error={error} />
-              </div>
-            )}
-            <span className="mr-auto text-[12.5px] font-medium tabular-nums text-fg" data-slot="repo-selection-count" aria-live="polite">
-              {selectedRepos.length} selected
-              <span className="font-normal text-fg-subtle">{` of ${repos.length}`}</span>
-            </span>
-            {selectedRepos.length > 0 && (
-              <Button type="button" variant="ghost" disabled={loading} onClick={() => onChangeSelectedRepos([])}>
-                Clear
-              </Button>
-            )}
-            <DialogPrimitive.Close className={buttonVariants({ variant: 'ghost' })} disabled={loading && reposLoaded}>
-              Cancel
-            </DialogPrimitive.Close>
-            <Button
-              type="button"
-              variant="default"
-              disabled={loading || selectedRepos.length === 0 || overCap}
-              onClick={onSync}
-            >
-              {loading && reposLoaded ? 'Syncing…' : 'Sync'}
-            </Button>
-          </footer>
-        </DialogPrimitive.Popup>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
-  )
-}
+export { formatInstallationSummary } from './RepoDiscoverySheet.tsx'
 
 export function ProjectSourcesTab({ data }: Props) {
   const { project, specs, githubPatStatus } = data
@@ -321,19 +81,10 @@ export function ProjectSourcesTab({ data }: Props) {
   const [resyncingRepoSlug, setResyncingRepoSlug] = useState<string | null>(null)
   const [repoToUnlink, setRepoToUnlink] = useState<ProjectMountedRepo | null>(null)
 
-  const [editingSpec, setEditingSpec] = useState<ProjectLoaderData['specs'][number] | null>(null)
-  const [specModalLoading, setSpecModalLoading] = useState(false)
-  const [specModalLoadError, setSpecModalLoadError] = useState('')
-  const [editSpecName, setEditSpecName] = useState('')
-  const [editSpecKind, setEditSpecKind] = useState<SpecKind>('openapi')
-  const [editSpecOrigin, setEditSpecOrigin] = useState('')
-  const [editSpecContent, setEditSpecContent] = useState('')
-  const specLoadSeqRef = useRef(0)
-
   const githubAction = useAction()
   const repoAction = useAction()
   const specAction = useAction()
-  const specEditAction = useAction()
+  const specEditor = useSpecEditor(project)
 
   const specQuery = specFilter.trim().toLowerCase()
   const visibleSpecs = specs.length > SPEC_FILTER_THRESHOLD && specQuery
@@ -420,42 +171,6 @@ export function ProjectSourcesTab({ data }: Props) {
     if (!reposLoaded) loadGithubRepos()
   }
 
-  async function loadSpecIntoModal(spec: ProjectLoaderData['specs'][number]) {
-    const seq = ++specLoadSeqRef.current
-    setEditingSpec(spec)
-    setSpecModalLoading(true)
-    setSpecModalLoadError('')
-    setEditSpecName(spec.name)
-    setEditSpecKind(spec.kind)
-    setEditSpecOrigin(spec.origin ?? '')
-    setEditSpecContent('')
-    try {
-      const full = await readProjectSpecContentAction({
-        data: { projectId: project.id, specId: spec.id },
-      })
-      if (specLoadSeqRef.current !== seq) return
-      setEditSpecName(full.name)
-      setEditSpecKind(full.kind)
-      setEditSpecOrigin(full.origin ?? '')
-      setEditSpecContent(full.content)
-    } catch (err) {
-      if (specLoadSeqRef.current !== seq) return
-      setSpecModalLoadError(err instanceof Error ? err.message : 'Failed to load spec content.')
-    } finally {
-      if (specLoadSeqRef.current === seq) {
-        setSpecModalLoading(false)
-      }
-    }
-  }
-
-  function closeSpecModal() {
-    if (specEditAction.pending) return
-    specLoadSeqRef.current += 1
-    setEditingSpec(null)
-    setSpecModalLoading(false)
-    setSpecModalLoadError('')
-  }
-
   async function onSpecFileSelected(file: File | undefined) {
     if (!file) return
     if (file.size > maxSpecBytes) {
@@ -474,8 +189,6 @@ export function ProjectSourcesTab({ data }: Props) {
   // Keep strictly ONE primary CTA visible at a time across header, active sheet, and empty state.
   const emptyOwnsPrimary = specs.length === 0 && linkedRepos.length === 0 && liveGithubStatus.configured && !showRepoSheet
   const headerShowDiscoverBtn = specs.length > 0 || linkedRepos.length > 0 || showRepoSheet
-  const editSpecByteCount = new TextEncoder().encode(editSpecContent).length
-  const editSpecTooLarge = editSpecByteCount > maxSpecBytes
 
   return (
     <section aria-label="Source repositories">
@@ -595,122 +308,22 @@ export function ProjectSourcesTab({ data }: Props) {
       />
 
       {showLinkedReposCard && (
-        <Card className="mb-4 overflow-hidden border-line">
-          <CardHeader className="flex-wrap items-center gap-y-1.5 py-2.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="text-[13px] font-semibold text-fg">
-                Linked repositories{' '}
-                <span className="font-normal tabular-nums text-fg-subtle">({linkedRepos.length})</span>
-              </span>
-              <Badge variant="neutral" className="bg-sunk">Read-only checkout</Badge>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={reposLoadingMounted || repoAction.pending}
-              onClick={() => void refreshLinkedRepos(true)}
-            >
-              <Icon name="replay" size={12} />
-              Refresh
-            </Button>
-          </CardHeader>
-          <CardBody className="p-0">
-            {reposLoadingMounted ? (
-              <div className="px-4 py-3 text-[12.5px] text-fg-subtle">Loading linked repositories…</div>
-            ) : reposLoadError ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-[12.5px]">
-                <span role="alert" className="text-danger">{reposLoadError}</span>
-                <Button type="button" variant="outline" onClick={() => void refreshLinkedRepos(true)}>
-                  Retry
-                </Button>
-              </div>
-            ) : linkedRepos.length === 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-[12.5px] text-fg-subtle">
-                <span>No repositories synced to this project yet.</span>
-                {/* The open picker already offers Refresh; don't stack a third discover/refresh action. */}
-                {liveGithubStatus.configured && !showRepoSheet && (
-                  <Button type="button" variant="outline" onClick={openRepoPicker}>
-                    Discover repositories
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <div>
-                {linkedRepos.map(repo => {
-                  const updated = formatRelativeTime(repo.updatedAt)
-                  const isResyncing = repoAction.pending && resyncingRepoSlug === repo.fullName
-                  return (
-                    <div
-                      key={repo.fullName}
-                      className="flex min-h-[48px] flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-2.5 last:border-b-0 transition-colors hover:bg-hover"
-                    >
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <strong className="font-mono text-[12px] font-semibold text-fg">{repo.fullName}</strong>
-                          {repo.branch && (
-                            <Badge variant="neutral" className="bg-sunk">{repo.branch}</Badge>
-                          )}
-                          {repo.commitSha && (
-                            <Badge variant="neutral" className="bg-sunk font-mono">{repo.commitSha}</Badge>
-                          )}
-                        </div>
-                        <div className="text-[12px] tabular-nums text-fg-subtle">
-                          {Math.max(1, Math.round(repo.sizeBytes / 1024))} KiB
-                          {updated && (
-                            <>
-                              {' · '}
-                              <span title={formatFullDateTime(repo.updatedAt)}>Updated {updated}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex flex-none items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={repoAction.pending || !liveGithubStatus.configured}
-                          title={!liveGithubStatus.configured ? 'Connect GitHub in Settings to re-sync' : undefined}
-                          onClick={() => {
-                            setGithubNotice('')
-                            setResyncingRepoSlug(repo.fullName)
-                            void repoAction.submit(
-                              () => resyncProjectRepoAction({ data: { projectId: project.id, repoSlug: repo.fullName } }),
-                              async result => {
-                                setResyncingRepoSlug(null)
-                                await refreshLinkedRepos()
-                                const warnText = result.warnings.length ? ` Warnings: ${result.warnings.join('; ')}` : ''
-                                setGithubNotice(
-                                  `Re-synced ${result.fullName}: ${result.specsImported} specs updated, ${result.dependenciesCount} dependencies extracted.${warnText}`,
-                                )
-                              },
-                            ).finally(() => setResyncingRepoSlug(null))
-                          }}
-                        >
-                          <Icon name="replay" size={12} />
-                          {isResyncing ? 'Re-syncing…' : 'Re-sync'}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="data-[slot=button]:text-danger data-[slot=button]:hover:bg-danger-soft data-[slot=button]:hover:text-danger"
-                          disabled={repoAction.pending}
-                          onClick={() => setRepoToUnlink(repo)}
-                        >
-                          Unlink
-                        </Button>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-            {repoAction.error && !repoToUnlink && (
-              <div className="border-t border-line px-4 py-2.5">
-                <FormError error={repoAction.error} />
-              </div>
-            )}
-          </CardBody>
-        </Card>
+        <LinkedReposCard
+          project={project}
+          liveGithubStatus={liveGithubStatus}
+          linkedRepos={linkedRepos}
+          reposLoadingMounted={reposLoadingMounted}
+          reposLoadError={reposLoadError}
+          showRepoSheet={showRepoSheet}
+          openRepoPicker={openRepoPicker}
+          refreshLinkedRepos={refreshLinkedRepos}
+          repoAction={repoAction}
+          resyncingRepoSlug={resyncingRepoSlug}
+          setResyncingRepoSlug={setResyncingRepoSlug}
+          repoToUnlink={repoToUnlink}
+          setRepoToUnlink={setRepoToUnlink}
+          setGithubNotice={setGithubNotice}
+        />
       )}
 
       <div className="mb-2 mt-[18px] flex flex-wrap items-center justify-between gap-3">
@@ -826,8 +439,8 @@ export function ProjectSourcesTab({ data }: Props) {
                     <Button
                       type="button"
                       variant="outline"
-                      disabled={specAction.pending || specEditAction.pending}
-                      onClick={() => void loadSpecIntoModal(spec)}
+                      disabled={specAction.pending || specEditor.specEditAction.pending}
+                      onClick={() => void specEditor.loadSpecIntoModal(spec)}
                     >
                       <Icon name="edit" size={12} />
                       View / Edit
@@ -996,248 +609,16 @@ export function ProjectSourcesTab({ data }: Props) {
         </Disclosure>
       </div>
 
-      <Dialog
-        open={Boolean(repoToUnlink)}
-        closeOnEscape={!repoAction.pending}
-        onOpenChange={nextOpen => {
-          if (!nextOpen && !repoAction.pending) setRepoToUnlink(null)
-        }}
-      >
-        <DialogContent
-          role="alertdialog"
-          className="flex max-h-[calc(100vh-56px)] max-w-[440px] flex-col overflow-hidden p-0"
-        >
-          {repoToUnlink && (
-            <>
-              <DialogHeader className="flex-row items-center justify-between gap-2.5 border-b border-line bg-raise px-4 py-2.5">
-                <DialogTitle className="inline-flex items-center gap-2 text-[13px] font-semibold text-fg">
-                  <Icon name="trash" size={15} className="text-danger" />
-                  <span>Unlink repository</span>
-                </DialogTitle>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-[26px]"
-                  disabled={repoAction.pending}
-                  onClick={() => setRepoToUnlink(null)}
-                  aria-label="Close"
-                >
-                  <Icon name="close" size={14} />
-                </Button>
-              </DialogHeader>
-              <DialogBody className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-                <DialogDescription className="text-[12.5px] leading-5 text-fg-muted">
-                  Remove the local checkout of{' '}
-                  <strong className="font-mono font-semibold text-fg">{repoToUnlink.fullName}</strong> from this project.
-                  Imported snapshots &amp; specs remain until deleted separately, and you can re-sync the repository anytime.
-                </DialogDescription>
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-sunk px-3 py-2.5 tabular-nums">
-                  {repoToUnlink.branch && (
-                    <Badge variant="neutral" className="bg-panel">{repoToUnlink.branch}</Badge>
-                  )}
-                  {repoToUnlink.commitSha && (
-                    <Badge variant="neutral" className="bg-panel font-mono">{repoToUnlink.commitSha}</Badge>
-                  )}
-                  <Badge variant="neutral" className="bg-panel">
-                    {Math.max(1, Math.round(repoToUnlink.sizeBytes / 1024))} KiB
-                  </Badge>
-                </div>
-                {repoAction.error && (
-                  <p className="m-0 text-[12px] text-danger" role="alert">
-                    {repoAction.error}
-                  </p>
-                )}
-              </DialogBody>
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={repoAction.pending}
-                  onClick={() => setRepoToUnlink(null)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  variant="default"
-                  className="data-[slot=button]:bg-danger data-[slot=button]:text-white data-[slot=button]:hover:bg-danger hover:brightness-[1.08]"
-                  disabled={repoAction.pending}
-                  onClick={() => {
-                    const target = repoToUnlink
-                    setGithubNotice('')
-                    void repoAction.submit(
-                      () => unlinkProjectRepoAction({ data: { projectId: project.id, repoSlug: target.fullName } }),
-                      async () => {
-                        setRepoToUnlink(null)
-                        await refreshLinkedRepos()
-                        setGithubNotice(`Unlinked repository "${target.fullName}".`)
-                      },
-                    )
-                  }}
-                >
-                  <Icon name="trash" size={13} />
-                  {repoAction.pending ? 'Unlinking…' : 'Unlink repository'}
-                </Button>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+      <UnlinkRepoDialog
+        project={project}
+        refreshLinkedRepos={refreshLinkedRepos}
+        repoAction={repoAction}
+        repoToUnlink={repoToUnlink}
+        setRepoToUnlink={setRepoToUnlink}
+        setGithubNotice={setGithubNotice}
+      />
 
-      <Dialog
-        open={Boolean(editingSpec)}
-        closeOnEscape={!specEditAction.pending}
-        onOpenChange={nextOpen => {
-          if (!nextOpen) closeSpecModal()
-        }}
-      >
-        <DialogContent className="flex max-h-[calc(100vh-48px)] max-w-[760px] flex-col overflow-hidden p-0">
-          {editingSpec && (
-            <form
-              className="flex min-h-0 flex-1 flex-col"
-              onSubmit={event => {
-                event.preventDefault()
-                if (specModalLoading || specModalLoadError || editSpecTooLarge) return
-                const target = editingSpec
-                void specEditAction.submit(
-                  () => updateProjectSpecAction({
-                    data: {
-                      requestId: crypto.randomUUID(),
-                      projectId: project.id,
-                      specId: target.id,
-                      name: editSpecName.trim(),
-                      kind: editSpecKind,
-                      origin: editSpecOrigin.trim() || null,
-                      content: editSpecContent,
-                    },
-                  }),
-                  saved => {
-                    closeSpecModal()
-                    setSpecNotice(`Updated spec "${saved.name}" (${saved.kind}).`)
-                  },
-                )
-              }}
-            >
-              <DialogHeader className="flex-row items-center justify-between gap-2.5 border-b border-line bg-raise px-4 py-2.5">
-                <DialogTitle className="inline-flex items-center gap-2 text-[13px] font-semibold text-fg">
-                  <Icon name="edit" size={14} className="text-accent" />
-                  <span>View / Edit spec</span>
-                </DialogTitle>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-[26px]"
-                  disabled={specEditAction.pending}
-                  onClick={closeSpecModal}
-                  aria-label="Close"
-                >
-                  <Icon name="close" size={14} />
-                </Button>
-              </DialogHeader>
-              <DialogBody className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-                {specModalLoading ? (
-                  <p className="m-0 py-6 text-center text-[12.5px] text-fg-subtle">Loading spec content…</p>
-                ) : specModalLoadError ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-sunk px-3 py-2.5">
-                    <span role="alert" className="text-[12.5px] text-danger">{specModalLoadError}</span>
-                    <Button type="button" variant="outline" onClick={() => void loadSpecIntoModal(editingSpec)}>
-                      Retry
-                    </Button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-1 items-start gap-2.5 sm:grid-cols-2">
-                      <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                        Name
-                        <Input
-                          className="w-full"
-                          name="name"
-                          required
-                          maxLength={160}
-                          value={editSpecName}
-                          onChange={e => setEditSpecName(e.target.value)}
-                        />
-                      </label>
-                      <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                        Kind
-                        <NativeSelect
-                          className="w-full"
-                          name="kind"
-                          value={editSpecKind}
-                          onChange={e => setEditSpecKind(e.target.value as SpecKind)}
-                        >
-                          <option value="openapi">OpenAPI / Swagger</option>
-                          <option value="graphql">GraphQL schema</option>
-                          <option value="routes">Route map / Server handlers</option>
-                          <option value="notes">Lockfile / Dependencies / Notes</option>
-                        </NativeSelect>
-                      </label>
-                    </div>
-                    <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                      Target origin (optional)
-                      <Input
-                        className="w-full"
-                        name="origin"
-                        value={editSpecOrigin}
-                        onChange={e => setEditSpecOrigin(e.target.value)}
-                        placeholder={project.seeds[0] ?? 'https://api.example.com'}
-                      />
-                    </label>
-                    <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                      <span className="flex items-center justify-between gap-2">
-                        <span>Content</span>
-                        <span className="font-normal tabular-nums text-fg-subtle">
-                          {Math.max(1, Math.round(editSpecByteCount / 1024))} KiB
-                        </span>
-                      </span>
-                      <Textarea
-                        className="w-full font-mono text-[12px]"
-                        name="content"
-                        rows={14}
-                        required
-                        value={editSpecContent}
-                        onChange={e => setEditSpecContent(e.target.value)}
-                      />
-                    </label>
-                    {editSpecTooLarge && (
-                      <p role="alert" className="m-0 text-[12px] text-danger">
-                        Spec content exceeds the {Math.round(maxSpecBytes / (1024 * 1024))} MiB limit.
-                      </p>
-                    )}
-                    <FormError error={specEditAction.error} />
-                  </>
-                )}
-              </DialogBody>
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={specEditAction.pending}
-                  onClick={closeSpecModal}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="default"
-                  disabled={
-                    specModalLoading
-                    || Boolean(specModalLoadError)
-                    || specEditAction.pending
-                    || !editSpecName.trim()
-                    || !editSpecContent.trim()
-                    || editSpecTooLarge
-                  }
-                >
-                  {specEditAction.pending ? 'Saving…' : 'Save changes'}
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
+      <SpecEditDialog project={project} editor={specEditor} setSpecNotice={setSpecNotice} />
     </section>
   )
 }
