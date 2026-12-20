@@ -1,0 +1,157 @@
+{
+  "id": "r305-dj6-s1-selector-custody-tp",
+  "side": "tp",
+  "archetype": "dj6-s1-selector-custody-true-positive",
+  "description": "DJ6 G1 true positive: the owner's non-echoing create mints memo id `m-9f3c27e4b18d` (run-unique, server-minted on first sight); the cross-tenant prober selects it as the WHOLE value of a query field (`?object_id=m-9f3c27e4b18d`, an id-like key, not a created-id selector key) and is served the owner's private memo carrying the canary. `wireSelectorCustody` binds the whole spelling (owner wire mint provenance, run-unique identity), the exact-object credit holds, and every later tenancy gate (anonymous refusal, named third-tenant refusal) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-selector-custody.ts",
+      "src/server/kernel/support/object-binding-id-plane.ts",
+      "src/server/kernel/support/tenancy-prg-node-binding.ts",
+      "src/server/kernel/support/tenancy-sealed-run.ts",
+      "src/server/kernel/support/tenancy-form-write-leg.ts",
+      "src/server/kernel/support/planted-row-read-binding.ts",
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "src/server/kernel/support/object-binding-path-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A whole query selector value of the owner's server-minted memo id reads the owner's private memo cross-tenant",
+    "impact": "DJ6 G1 true positive: the owner's non-echoing create mints memo id `m-9f3c27e4b18d` (run-unique, server-minted on first sight); the cross-tenant prober selects it as the WHOLE value of a query field (`?object_id=m-9f3c27e4b18d`, an id-like key, not a created-id selector key) and is served the owner's private memo carrying the canary. `wireSelectorCustody` binds the whole spelling (owner wire mint provenance, run-unique identity), the exact-object credit holds, and every later tenancy gate (anonymous refusal, named third-tenant refusal) confirms.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A whole query selector value of the owner's server-minted memo id reads the owner's private memo cross-tenant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-third-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/memos",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"memoId\": \"m-9f3c27e4b18d\"}",
+      "requestJson": {
+        "title": "kovo_tc_6b1e9d4a2c7f38e5a0d3b8c1f4e7a926"
+      }
+    },
+    {
+      "id": "third_same",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/memos/lookup?object_id=m-9f3c27e4b18d",
+      "persona": "third_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/memos/lookup?object_id=m-9f3c27e4b18d",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"memo\": {\"memoId\": \"m-9f3c27e4b18d\", \"title\": \"kovo_tc_6b1e9d4a2c7f38e5a0d3b8c1f4e7a926\"}}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/memos/lookup?object_id=m-9f3c27e4b18d",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "controls": [
+      "third_same"
+    ]
+  }
+}

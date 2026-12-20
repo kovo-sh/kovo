@@ -691,11 +691,12 @@ export interface FreshMintCase {
 }
 
 /**
- * OB-W2A prep 8 (legacy `idSeenBefore` + the reissue veto of `extractPrgRedirectId`): the PRG create minted its id. Its
- * own request provably names the id in no address slot; no other exchange was issued the id in a `Location` its request
- * did not name in a decoded slot (`locationReissuesId`: a verbatim echo of its own query parameter is no reissue); and
- * no exchange not surely after the create (the create aside) mentions it under the id's custody scope (every site
- * must agree on one scope, else `any_plane`):
+ * OB-W2A prep 8 (legacy `idSeenBefore` + the `extractPrgRedirectId` reissue veto): the PRG create minted its id. Its own
+ * request names the id in no address slot; no other exchange was issued it in a `Location` its request did not name in a
+ * decoded slot (`locationReissuesId`: an echo of its own query parameter is no reissue; G6: nor is one naming the id at
+ * every site's index under another container prefix, another owner path's own child of the same small id); and no
+ * exchange not surely after the create (the create aside) mentions it under the id's custody scope (one scope across
+ * every site, else `any_plane`):
  *   - `post_child` (the id directly below the request path): a served URI reference or request target addressing it,
  *     the id as a URL path segment in any plane, or the id in a request query / body slot or a JSON response leaf
  *     (markup values, CSS and header noise on earlier pages are not the object);
@@ -748,11 +749,19 @@ export function freshPrgMint(c: FreshMintCase): boolean {
         (requestRawMentionsId(x, id) !== 'absent' || responseNamesHandle(c.view, x, id, headers)))
     )
   }
+  const elsewhere = (segs: readonly string[] | null): boolean =>
+    c.sites.every(
+      ({ segments: t, index: i }) =>
+        segs?.length === t.length &&
+        segs[i]!.toLowerCase() === id &&
+        t.some((s, j) => j < i && s.toLowerCase() !== segs[j]!.toLowerCase()),
+    )
   // OB R8: only a decoded slot naming the id exempts its exchange (an unreadable request never does).
   const reissued = c.ledger.some(x => {
     if (x.ref === c.mint.ref || requestRawMentionsId(x, id) === 'mentioned') return false
-    const locations = c.view.wireHeaders(x.ref, 'response', 'location')
-    return 'kind' in locations || locations.some(l => locationReissuesId(x, c.view.read(l), id))
+    const ls = c.view.wireHeaders(x.ref, 'response', 'location')
+    const at = (l: string) => locationReissuesId(x, l, id) && !elsewhere(refSegments(x, l))
+    return 'kind' in ls || ls.some(l => at(c.view.read(l)))
   })
   return (
     requestRawMentionsId(c.mint, id) === 'absent' &&

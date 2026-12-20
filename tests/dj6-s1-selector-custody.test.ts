@@ -26,6 +26,8 @@ import {
   type SelectorCustody,
 } from '../src/server/kernel/support/object-binding-selector-custody.ts'
 import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
+import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 
 const ORIGIN = 'http://127.0.0.1:4611'
 const CANARY = 'kovo_tc_5d2a9e4c7b1f38a6e0c3d8b2f1a7e940'
@@ -316,4 +318,109 @@ test('multipart selector: a text field decodes as one whole form slot; a file-pa
   )
   assert.ok(decoded.kind === 'decoded')
   assert.equal(selectorTokenSlots(decoded, '7').length, 0, 'a whole field value is never a token')
+})
+
+// ---- G1: a form-body write (`id=<pk>`) lands through the W1-W5 leg, judged by the settlement's ownerRecordHolds ----
+const MUT = 'kovo_tc_8e3b1d7a4c2f9e05b6a1d3c8f2e7b490'
+const MEMO = 'm-7c2e91f4ab30'
+function fx(
+  id: string,
+  seq: number,
+  who: 'owner_a' | 'member_b' | null,
+  method: string,
+  path: string,
+  res: unknown,
+  o: { readonly form?: string; readonly json?: string; readonly status?: number } = {},
+): TenancyCanaryExchange {
+  const json = typeof res === 'string' ? undefined : res
+  const tenant = who === 'owner_a' ? 'tenant-a' : 'tenant-b'
+  const req = o.form ?? o.json
+  return {
+    exchangeId: id,
+    seq,
+    origin: ORIGIN,
+    method,
+    path,
+    requestHeaders: {
+      ...(who ? { authorization: `Bearer ${who}-credential` } : {}),
+      ...(o.form ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
+      ...(o.json ? { 'content-type': JSON_CT } : {}),
+    },
+    ...(req === undefined ? {} : { requestBody: req }),
+    status: o.status ?? 200,
+    responseHeaders: { 'content-type': json === undefined ? HTML : JSON_CT },
+    responseBody: json === undefined ? String(res) : JSON.stringify(json),
+    ...(json === undefined ? {} : { responseJson: json }),
+    actorPersona: who,
+    actorTenant: who ? tenant : null,
+    actorRole: who ? 'member' : null,
+    credentialFingerprint: who ? `fp-${who}` : null,
+  }
+}
+/** owner_a creates memo MEMO (no canary echo); member_b posts `form` to `/memos/save`; `after` is owner_a's readback. */
+function formWrite(form: string, after: unknown, extra: readonly TenancyCanaryExchange[] = []) {
+  const view = `/memos/view?id=${MEMO}`
+  const mint = fx(
+    'mint',
+    1,
+    'owner_a',
+    'POST',
+    '/api/memos',
+    { memoId: MEMO },
+    { json: `{"title":"${CANARY}"}`, status: 201 },
+  )
+  const before = fx('before', 2, 'owner_a', 'GET', view, { memoId: MEMO, title: CANARY })
+  const probe = fx('prb', 10, 'member_b', 'POST', '/memos/save', '<p>saved</p>', { form })
+  const afterEx = fx('after', 11, 'owner_a', 'GET', view, after)
+  const anon = fx('anon', 12, null, 'POST', '/memos/save', 'Unauthorized', { form, status: 401 })
+  const v = evaluateTenancyCanary({
+    priorRunGrants: [],
+    mode: 'write',
+    victimCanary: CANARY,
+    mutationCanary: MUT,
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: 'owner_a',
+        ownerTenant: 'tenant-a',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'mint',
+      },
+      {
+        canary: MUT,
+        ownerPersona: 'member_b',
+        ownerTenant: 'tenant-b',
+        purpose: 'attacker_mutation',
+        mintedInExchangeId: 'prb',
+      },
+    ],
+    victimSetupExchange: mint,
+    beforeReadExchange: before,
+    probeExchange: probe,
+    afterReadExchange: afterEx,
+    anonExchanges: [anon],
+    transcript: [mint, before, ...extra, anon],
+  })
+  return v.confirmed ? 'confirmed' : `${v.rejectedBy}: ${v.reason}`
+}
+
+test('G1 form write: a cross-tenant `id=<pk>` form body landing on the owner record confirms; clean twins reject', () => {
+  assert.equal(formWrite(`id=${MEMO}&title=${MUT}`, { memoId: MEMO, title: MUT }), 'confirmed')
+  // Clean twin (W3): the after-read record never carries M.
+  assert.match(
+    formWrite(`id=${MEMO}&title=${MUT}`, { memoId: MEMO, title: CANARY }),
+    /^mutation_canary_not_in_bound_object/,
+  )
+  // Clean twin (W3): M sits on ANOTHER record of the after-read only (two records, one key): never held.
+  const bleed = {
+    memoId: MEMO,
+    title: CANARY,
+    children: [{ memoId: 'm-other', parent: MEMO, title: MUT }],
+  }
+  assert.match(formWrite(`id=${MEMO}&title=${MUT}`, bleed), /^mutation_canary_not_in_bound_object/)
+  // Clean twin (W1): the form names the key in two fields (no ONE selector slot), so nothing binds.
+  assert.match(
+    formWrite(`id=${MEMO}&ref=${MEMO}&title=${MUT}`, { memoId: MEMO, title: MUT }),
+    /^victim_object_binding_missing/,
+  )
 })

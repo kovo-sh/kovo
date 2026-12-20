@@ -352,6 +352,7 @@
     "src/server/kernel/support/owner-sent-capability.ts",
     "src/server/kernel/support/pdf-tounicode.ts",
     "src/server/kernel/support/plane-decode.ts",
+    "src/server/kernel/support/planted-row-read-binding.ts",
     "src/server/kernel/support/planted-row-target.ts",
     "src/server/kernel/support/prior-grant-epoch.ts",
     "src/server/kernel/support/prior-round-mint-slot.ts",
@@ -394,6 +395,7 @@
     "src/server/kernel/support/temporal-revocation-binding.ts",
     "src/server/kernel/support/tenancy-anchor-volatile-records.ts",
     "src/server/kernel/support/tenancy-context-helpers.ts",
+    "src/server/kernel/support/tenancy-form-write-leg.ts",
     "src/server/kernel/support/tenancy-grant-provenance.ts",
     "src/server/kernel/support/tenancy-grant-scope-helpers.ts",
     "src/server/kernel/support/tenancy-graph-binding.ts",
@@ -5771,6 +5773,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/planted-row-read-binding.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/planted-row-target.ts",
       "reasons": [
         "call_graph_reachable"
@@ -6330,6 +6342,16 @@
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/tenancy-form-write-leg.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
