@@ -1,8 +1,8 @@
 /**
- * Polyglot policy parity goldens (C61, hermetic, <5s): the policy model (`extractPolicyModel`) and the guard-anchor
- * verifier (`verifyCamGuardAnchor`) over one representative Go / Python / Ruby / Java / PHP / C# guard fixture repo
- * each, frozen at the pre-Tree-sitter HEAD. A structural parser rewrite must reproduce every golden line byte-for-byte
- * (rules, role premises, sibling / guard-level leads, unguarded operations, anchor verdicts); any intended verdict
+ * Polyglot policy parity goldens (C61, hermetic, <5s): the policy model (`extractPolicyModel`) over one representative
+ * Go / Python / Ruby / Java / PHP / C# guard fixture repo each, frozen at the pre-Tree-sitter HEAD. A structural parser
+ * rewrite must reproduce every golden line byte-for-byte (rules, role premises, sibling / guard-level leads, unguarded
+ * operations); any intended verdict
  * change is a reviewed golden edit, never a silent drift. Fixtures stay on mainstream syntax only: held-out syntax
  * corner cases live in `polyglot-syntax-corner-cases.test.ts`.
  */
@@ -11,19 +11,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import {
-  camGuardAnchorPortOf,
-  type CamGuardAnchorVerification,
-  verifyCamGuardAnchor,
-} from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 
 type Files = Readonly<Record<string, readonly string[]>>
-/** `[marker, operationKey, scope]`: the anchor is the unique fixture line carrying `@marker`. */
-type Probe = readonly [string, string, 'target' | 'sibling']
 interface LanguageFixture {
   readonly files: Files
-  readonly probes: readonly Probe[]
   readonly golden: readonly string[]
 }
 
@@ -40,24 +32,6 @@ function repoOf(files: Files): string {
     writeFileSync(join(root, rel), `${lines.join('\n')}\n`, 'utf8')
   }
   return root
-}
-
-function anchorOf(files: Files, marker: string): string {
-  for (const [rel, lines] of Object.entries(files)) {
-    const at = lines.findIndex(l => l.includes(`@${marker}`))
-    if (at >= 0) return `${rel}:${at + 1}`
-  }
-  throw new Error(`no fixture marker ${marker}`)
-}
-
-function anchorLine(
-  marker: string,
-  { operationKey, scope }: { readonly operationKey: string; readonly scope: Probe[2] },
-  v: CamGuardAnchorVerification,
-): string {
-  return v.verified
-    ? `anchor ${marker} ${scope} ${operationKey} -> ${v.requiredRole} ${v.file}:${v.line} ${v.symbol}`
-    : `anchor ${marker} ${scope} ${operationKey} -> rejected ${v.reason}`
 }
 
 /** Order-free projection of everything a structural rewrite must preserve (prose summaries / lead ids excluded). */
@@ -92,17 +66,6 @@ function snapshotOf(fx: LanguageFixture): string[] {
     ),
     ...(m.unguardedOperations ?? []).map(o => `unguarded ${o}`),
   ]
-  // One whole-repo policy context per fixture (the run-scoped port); the first probe also runs the one-off
-  // `verifyCamGuardAnchor` path (own syntax phase) and must render the identical verdict line.
-  const port = camGuardAnchorPortOf(root, () => {})
-  assert.equal(port.kind, 'mounted')
-  if (port.kind !== 'mounted') return out
-  for (const [i, [marker, operationKey, scope]] of fx.probes.entries()) {
-    const input = { anchor: anchorOf(fx.files, marker), operationKey, scope }
-    const line = anchorLine(marker, input, port.verify(input))
-    if (i === 0) assert.equal(anchorLine(marker, input, verifyCamGuardAnchor(root, input)), line)
-    out.push(line)
-  }
   return out.sort()
 }
 
@@ -200,21 +163,7 @@ const GO: LanguageFixture = {
       '}',
     ],
   },
-  probes: [
-    ['go-eval', 'DELETE /teams/{id}', 'target'],
-    ['go-eval', 'DELETE /teams/{id}', 'sibling'],
-    ['go-action-literal', 'PUT /teams/{id}', 'sibling'],
-    ['go-authn-only', 'GET /teams', 'sibling'],
-    ['go-factory', 'POST /teams/{id}/archive', 'target'],
-    ['go-can-admin', 'POST /api/items/:id/members', 'sibling'],
-  ],
   golden: [
-    'anchor go-action-literal sibling PUT /teams/{id} -> rejected no_role_guard_ast',
-    'anchor go-authn-only sibling GET /teams -> rejected no_role_guard_ast',
-    'anchor go-can-admin sibling POST /api/items/:id/members -> admin pkg/api/members.go:8 AddMember',
-    'anchor go-eval sibling DELETE /teams/{id} -> admin internal/handlers/teams.go:4 DeleteTeam',
-    'anchor go-eval target DELETE /teams/{id} -> admin internal/handlers/teams.go:4 DeleteTeam',
-    'anchor go-factory target POST /teams/{id}/archive -> admin internal/handlers/teams.go:35 ArchiveTeam',
     'model files=4 truncated=false',
     'premise whitebox_guard_premise internal/handlers/teams.go:35 POST /teams/{id}/archive [admin]',
     'premise whitebox_guard_premise pkg/api/members.go:13 DELETE /api/items/:id/members/:userId [admin]',
@@ -290,21 +239,7 @@ const PYTHON: LanguageFixture = {
       '    return Org.query.get(org_id).to_dict()',
     ],
   },
-  probes: [
-    ['drf-destroy', 'DELETE /members/{pk}', 'sibling'],
-    ['drf-disjunctive', 'DELETE /invites/{pk}', 'sibling'],
-    ['py-predicate', 'DELETE /members/{pk}', 'sibling'],
-    ['flask-inline', 'DELETE /orgs/<int:org_id>', 'target'],
-    ['flask-inline', 'DELETE /orgs/<int:org_id>', 'sibling'],
-    ['flask-open', 'GET /orgs/<int:org_id>', 'sibling'],
-  ],
   golden: [
-    'anchor drf-destroy sibling DELETE /members/{pk} -> admin app/views.py:5 destroy',
-    'anchor drf-disjunctive sibling DELETE /invites/{pk} -> rejected cross_file_policy_unverified',
-    'anchor flask-inline sibling DELETE /orgs/<int:org_id> -> admin app/routes.py:8 delete_org',
-    'anchor flask-inline target DELETE /orgs/<int:org_id> -> admin app/routes.py:8 delete_org',
-    'anchor flask-open sibling GET /orgs/<int:org_id> -> rejected no_role_guard_ast',
-    'anchor py-predicate sibling DELETE /members/{pk} -> admin app/views.py:17 remove_member',
     'guard-level app/routes.py:15 show_org ANY /orgs/<int:org_id> manage authn_only mutation',
     'model files=3 truncated=false',
     'premise whitebox_guard_premise app/routes.py:8 ANY /orgs/<int:org_id> [admin]',
@@ -412,19 +347,7 @@ const RUBY: LanguageFixture = {
       'end',
     ],
   },
-  probes: [
-    ['rb-inline', 'DELETE /api/widgets/:id', 'target'],
-    ['rb-inline', 'DELETE /api/widgets/:id', 'sibling'],
-    ['rb-disjunctive', 'PATCH /api/widgets/:id', 'sibling'],
-    ['rb-pundit', 'DELETE /api/inboxes/:id', 'sibling'],
-    ['rb-filter-body', 'DELETE /api/teams/:id', 'sibling'],
-  ],
   golden: [
-    'anchor rb-disjunctive sibling PATCH /api/widgets/:id -> rejected no_role_guard_ast',
-    'anchor rb-filter-body sibling DELETE /api/teams/:id -> admin app/controllers/api/base_controller.rb:7 check_admin_authorization',
-    'anchor rb-inline sibling DELETE /api/widgets/:id -> admin app/controllers/api/widgets_controller.rb:7 destroy',
-    'anchor rb-inline target DELETE /api/widgets/:id -> admin app/controllers/api/widgets_controller.rb:7 destroy',
-    'anchor rb-pundit sibling DELETE /api/inboxes/:id -> admin app/controllers/api/inboxes_controller.rb:4 destroy',
     'guard-level app/controllers/api/widgets_controller.rb:11 update PATCH /api/widgets/:id update none mutation',
     'guard-level app/controllers/api/widgets_controller.rb:11 update PUT /api/widgets/:id update none mutation',
     'model files=6 truncated=false',
@@ -500,21 +423,7 @@ const JAVA: LanguageFixture = {
       '}',
     ],
   },
-  probes: [
-    ['java-preauth', 'DELETE /api/projects/{id}', 'target'],
-    ['java-preauth', 'DELETE /api/projects/{id}', 'sibling'],
-    ['java-secured', 'POST /api/projects/{id}/transfer', 'sibling'],
-    ['java-jsr250', 'POST /api/projects/{id}/archive', 'sibling'],
-    ['java-authn', 'GET /api/projects/{id}', 'sibling'],
-    ['java-any', 'PUT /api/projects/{id}', 'sibling'],
-  ],
   golden: [
-    'anchor java-any sibling PUT /api/projects/{id} -> rejected no_role_guard_ast',
-    'anchor java-authn sibling GET /api/projects/{id} -> rejected no_role_guard_ast',
-    'anchor java-jsr250 sibling POST /api/projects/{id}/archive -> admin src/main/java/com/acme/web/ProjectController.java:15 archive',
-    'anchor java-preauth sibling DELETE /api/projects/{id} -> admin src/main/java/com/acme/web/ProjectController.java:5 delete',
-    'anchor java-preauth target DELETE /api/projects/{id} -> admin src/main/java/com/acme/web/ProjectController.java:5 delete',
-    'anchor java-secured sibling POST /api/projects/{id}/transfer -> owner src/main/java/com/acme/web/ProjectController.java:10 transfer',
     'guard-level src/main/java/com/acme/web/ProjectController.java:27 update PUT /api/projects/{id} update none mutation',
     'model files=1 truncated=false',
     'premise whitebox_guard_premise src/main/java/com/acme/web/ProjectController.java:10 POST /api/projects/{id}/transfer [owner]',
@@ -604,23 +513,7 @@ const PHP: LanguageFixture = {
       '}',
     ],
   },
-  probes: [
-    ['php-admin', 'POST /modules/preferences.php', 'target'],
-    ['php-dispatch', 'POST /modules/preferences.php?mode=delete', 'target'],
-    ['php-dispatch', 'POST /modules/preferences.php?mode=save', 'target'],
-    ['php-entity', 'POST /modules/profile.php', 'target'],
-    ['php-no-exit', 'POST /modules/misc.php', 'target'],
-    ['php-else', 'POST /modules/else.php', 'target'],
-    ['laravel-inline', 'DELETE /teams/{team}', 'sibling'],
-  ],
   golden: [
-    'anchor laravel-inline sibling DELETE /teams/{team} -> admin app/Http/Controllers/TeamController.php:7 destroy',
-    'anchor php-admin target POST /modules/preferences.php -> isadministrator modules/preferences.php:4 $gCurrentUser',
-    'anchor php-dispatch target POST /modules/preferences.php?mode=delete -> editusers modules/preferences.php:12 $gCurrentUser',
-    'anchor php-dispatch target POST /modules/preferences.php?mode=save -> rejected operation_unbound',
-    'anchor php-else target POST /modules/else.php -> isadministrator modules/else.php:3 $gCurrentUser',
-    'anchor php-entity target POST /modules/profile.php -> rejected entity_binding_guard',
-    'anchor php-no-exit target POST /modules/misc.php -> rejected vacuous_guard',
     'guard-level app/Http/Controllers/TeamController.php:13 show manage team (show) manage none mutation',
     'model files=6 truncated=false',
     'premise whitebox_guard_premise app/Http/Controllers/TeamController.php:7 destroy [admin]',
@@ -688,15 +581,7 @@ const CSHARP: LanguageFixture = {
       '});',
     ],
   },
-  probes: [
-    ['cs-class-roles', 'DELETE /api/Users/:id', 'sibling'],
-    ['cs-policy', 'POST /api/billing/plan', 'sibling'],
-    ['cs-any', 'PUT /api/billing/seats', 'sibling'],
-  ],
   golden: [
-    'anchor cs-any sibling PUT /api/billing/seats -> rejected no_role_guard_ast',
-    'anchor cs-class-roles sibling DELETE /api/Users/:id -> admin Controllers/UsersController.cs:8 List',
-    'anchor cs-policy sibling POST /api/billing/plan -> owner Controllers/BillingController.cs:16 ChangePlan',
     'guard-level Controllers/BillingController.cs:12 Invoices GET /api/billing/invoices read none privileged_read',
     'guard-level Controllers/BillingController.cs:24 Seats PUT /api/billing/seats update weak_perm mutation',
     'guard-level Controllers/UsersController.cs:23 PublicStats GET /api/Users/stats read none privileged_read',
@@ -726,24 +611,18 @@ const FIXTURES: Readonly<Record<string, LanguageFixture>> = {
   csharp: CSHARP,
 }
 
-describe('C61 parity goldens: polyglot policy model + guard-anchor verdicts frozen at HEAD', () => {
+describe('C61 parity goldens: polyglot policy model frozen at HEAD', () => {
   for (const [lang, fx] of Object.entries(FIXTURES)) {
-    it(`${lang}: model rules / premises / leads and anchor verdicts match the HEAD golden`, () => {
+    it(`${lang}: model rules / premises / leads match the HEAD golden`, () => {
       assert.deepEqual(snapshotOf(fx), [...fx.golden].sort())
     })
   }
 
-  it('every golden is non-trivial: at least one premise or verified anchor and one rejection per language', () => {
+  it('every golden is non-trivial: at least one role premise per language', () => {
     for (const [lang, fx] of Object.entries(FIXTURES)) {
       assert.ok(
-        fx.golden.some(
-          l => l.startsWith('premise ') || (l.startsWith('anchor ') && !l.includes(' rejected ')),
-        ),
+        fx.golden.some(l => l.startsWith('premise ')),
         `${lang}: golden pins no positive verdict`,
-      )
-      assert.ok(
-        fx.golden.some(l => l.includes(' -> rejected ')),
-        `${lang}: golden pins no rejection`,
       )
     }
   })

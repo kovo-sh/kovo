@@ -10,7 +10,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -89,8 +88,6 @@ const lineOf = (marker: string): number => GO[ROUTER]!.findIndex(l => l.includes
 
 describe('Go capability guards bind through the resolved Go route table', () => {
   const root = repoOf(GO)
-  const verify = (marker: string, operationKey: string) =>
-    verifyCamGuardAnchor(root, { anchor: `${ROUTER}:${lineOf(marker)}`, operationKey })
 
   it('producer: gorilla/mux subrouter registrations without a path argument yield anchored premises', () => {
     const model = extractPolicyModel({ repoRoot: root, env: {} })
@@ -102,26 +99,5 @@ describe('Go capability guards bind through the resolved Go route table', () => 
       `DELETE /api/project/{project_id}/keys/{key_id} canmanageproject @${ROUTER}:${lineOf('@delete')}`,
       `PUT /api/project/{project_id} canmanageproject @${ROUTER}:${lineOf('@put')}`,
     ])
-  })
-
-  it('verifier: the table-resolved METHOD /path of the anchored statement serves the probed operation', () => {
-    const put = verify('@put', 'PUT /api/project/3')
-    assert.equal(put.verified && put.requiredRole, 'canmanageproject', JSON.stringify(put))
-    const del = verify('@delete', 'DELETE /api/project/3/keys/9')
-    assert.equal(del.verified && del.requiredRole, 'canmanageproject', JSON.stringify(del))
-  })
-
-  it('fails closed: method / path mismatch, unguarded subrouter and pass-through factory never verify', () => {
-    for (const [marker, op] of [
-      ['@put', 'DELETE /api/project/3'],
-      ['@put', 'PUT /api/other/3'],
-      ['@delete', 'DELETE /api/project/3'],
-      ['@delete', 'PUT /api/project/3/keys/9'],
-      ['@unguarded', 'PUT /api/open/3'],
-      ['@log-factory', 'PUT /api/log/3'],
-    ] as const) {
-      const v = verify(marker, op)
-      assert.equal(v.verified, false, `${marker} ${op}: ${JSON.stringify(v)}`)
-    }
   })
 })

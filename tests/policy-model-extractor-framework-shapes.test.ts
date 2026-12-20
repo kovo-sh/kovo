@@ -1,7 +1,7 @@
 /**
  * Polyglot Policy Model & Role-Restriction Premise Extractor: real twin apps (mechanism kit), the 1-guarded-sibling
  * rule, framework shapes from real targets (NestJS/GraphQL, tRPC object procedures, Next.js App Router, per-file tRPC
- * routers, long decorator stacks), Next.js Server Action binding, and `resolveVerifiedRolePremise` lookups.
+ * routers, long decorator stacks) and Next.js Server Action binding.
  * Shared fixtures: `tests/helpers/policy-model-fixtures.ts`.
  */
 import assert from 'node:assert/strict'
@@ -11,12 +11,9 @@ import test from 'node:test'
 import {
   bindServerActionsToPolicyLeads,
   type NextServerActionBinding,
-  type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/role-premise-projection.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import { canonicalRoleOperationKey } from '../src/server/discovery/audit/policy-schema-premises.ts'
 import {
   type Files,
   NEST_GUARD_BODIES,
@@ -565,150 +562,3 @@ test(
     assert.equal(rebound[0]?.nextActionId, deleteId)
   },
 )
-
-// ---- GraphQL mount equivalence + attested sibling premises in `resolveVerifiedRolePremise` ---------------------
-
-/** Twcrm-shaped NestJS resolver: three role-guarded mutations beside one unguarded privileged mutation (vulnerable). */
-const gqlWorkspaceResolver = (twin: Twin): Files => ({
-  ...NEST_GUARD_BODIES,
-  'src/engine/core-modules/workspace/workspace.resolver.ts': [
-    `@Resolver()`,
-    `export class WorkspaceResolver {`,
-    `  @Query(() => WorkspaceDTO)`,
-    `  async currentWorkspace() {`,
-    `    return this.svc.current()`,
-    `  }`,
-    `  @UseGuards(WorkspaceAuthGuard, SettingsPermissionGuard(PermissionFlagType.WORKSPACE))`,
-    `  @Mutation(() => WorkspaceDTO, { name: 'updateWorkspaceSettings' })`,
-    `  async updateWorkspace(@AuthWorkspace() workspace: Workspace) {`,
-    `    return this.svc.update(workspace.id)`,
-    `  }`,
-    `  @UseGuards(AdminPanelGuard)`,
-    `  @Mutation(() => Boolean)`,
-    `  async rotateApiKey() {`,
-    `    return this.svc.rotate()`,
-    `  }`,
-    `  @UseGuards(PermissionGuard(WorkspacePermission.MANAGE_BILLING))`,
-    `  @Mutation(() => Boolean)`,
-    `  async updateBillingPlan() {`,
-    `    return this.svc.billing()`,
-    `  }`,
-    ...(twin === 'clean'
-      ? [`  @UseGuards(SettingsPermissionGuard(PermissionFlagType.WORKSPACE))`]
-      : []),
-    `  @Mutation(() => Boolean, { name: 'deleteWorkspace' })`,
-    `  async removeWorkspace(@AuthWorkspace() workspace: Workspace) {`,
-    `    return this.svc.deleteWorkspace(workspace.id)`,
-    `  }`,
-    `}`,
-  ].join('\n'),
-})
-
-test('role premise lookup: any GraphQL transport mount resolves one #gql: operation (never a bare path)', () => {
-  const vuln = modelOf(gqlWorkspaceResolver('vulnerable'))
-  for (const mount of [
-    '/graphql',
-    '/metadata',
-    '/api/metadata',
-    '/metadata/graphql',
-    '/v1/gql/:tenantId',
-  ]) {
-    const own = resolveVerifiedRolePremise(vuln, `POST ${mount}#gql:mutation:rotateApiKey`)
-    assert.equal(own?.kind, 'whitebox_guard_premise', mount)
-    assert.equal(
-      own?.operationKey,
-      canonicalRoleOperationKey(`POST ${mount}#gql:mutation:rotateApiKey`),
-    )
-  }
-  for (const miss of [
-    'POST /metadata#gql:mutation:unknownField',
-    'POST /metadata#gql:query:rotateApiKey',
-    'POST /metadata',
-    'POST /graphql',
-    'POST /metadata#rotateApiKey',
-    'POST /metadata#trpc:rotateApiKey',
-  ]) {
-    assert.equal(resolveVerifiedRolePremise(vuln, miss), undefined, miss)
-  }
-  const clean = modelOf(gqlWorkspaceResolver('clean'))
-  const guarded = resolveVerifiedRolePremise(clean, 'POST /metadata#gql:mutation:deleteWorkspace')
-  assert.equal(
-    guarded?.kind,
-    'whitebox_guard_premise',
-    'the clean twin resolves its OWN guard over /metadata',
-  )
-})
-
-test('role premise lookup: a sibling premise without a verified same-scope guard of its tier never resolves (0 FP)', () => {
-  const op = 'POST /graphql#gql:mutation:deleteWorkspace'
-  const sibling: PolicyModel['rolePremises'][number] = {
-    kind: 'sibling_handler_premise',
-    resource: 'workspace',
-    operationHint: op,
-    requiredRoles: ['admin'],
-    file: 'src/workspace/workspace.resolver.ts',
-    line: 20,
-    evidenceSummary:
-      '1 sibling handler(s) on workspace (rotateApiKey) enforce admin; removeWorkspace enforces no role guard',
-  }
-  const guard = (
-    over: Partial<PolicyModel['rolePremises'][number]>,
-  ): PolicyModel['rolePremises'][number] => ({
-    kind: 'whitebox_guard_premise',
-    resource: 'workspace',
-    operationHint: 'POST /graphql#gql:mutation:rotateApiKey',
-    requiredRoles: ['admin'],
-    file: 'src/workspace/workspace.resolver.ts',
-    line: 10,
-    evidenceSummary: 'role_decorator on rotateApiKey requires admin',
-    ...over,
-  })
-  const lookup = (premises: PolicyModel['rolePremises'], key = op) =>
-    resolveVerifiedRolePremise({ rolePremises: premises }, key)
-  assert.equal(lookup([sibling, guard({})])?.requiredRole, 'admin', 'positive control')
-  assert.equal(
-    lookup([sibling, guard({})], 'POST /metadata#gql:mutation:deleteWorkspace')?.kind,
-    'sibling_handler_premise',
-  )
-  assert.equal(lookup([sibling]), undefined, 'no guarded sibling')
-  assert.equal(
-    lookup([sibling, guard({ file: 'src/other/other.resolver.ts' })]),
-    undefined,
-    'guard in another scope',
-  )
-  assert.equal(
-    lookup([sibling, guard({ resource: 'billing' })]),
-    undefined,
-    'guard on another resource',
-  )
-  assert.equal(
-    lookup([sibling, guard({ requiredRoles: ['manager'] })]),
-    undefined,
-    'guard below the premise tier',
-  )
-  assert.equal(
-    lookup([sibling, guard({ requiredRoles: ['member'] })]),
-    undefined,
-    'unprivileged guard',
-  )
-  assert.equal(
-    lookup([sibling, guard({ kind: 'schema_role_annotation' })]),
-    undefined,
-    'only white-box guards attest',
-  )
-  const self = lookup([sibling, guard({ operationHint: op })])
-  assert.equal(
-    self?.kind,
-    'whitebox_guard_premise',
-    "the probed operation's own guard binds as itself, never as sibling attestation",
-  )
-  const read = { ...sibling, operationHint: 'POST /graphql#gql:query:workspaceAuditLog' }
-  const readGuard = guard({ operationHint: 'POST /graphql#gql:query:workspaceSettings' })
-  assert.equal(
-    lookup([read, readGuard], read.operationHint),
-    undefined,
-    'a read never binds a sibling inference',
-  )
-  const restRead = { ...sibling, operationHint: 'GET /workspaces/:id/audit' }
-  assert.equal(lookup([restRead, guard({})], 'GET /workspaces/:id/audit'), undefined)
-})

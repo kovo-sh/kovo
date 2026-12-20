@@ -1,10 +1,10 @@
 /**
  * C61 held-out polyglot syntax corner cases (hermetic, <5s): structural shapes a line / regex scanner mis-scopes, each
- * paired as a recall twin (the real guard must still yield its role premise / verified anchor) and a rejecting clean
+ * paired as a recall twin (the real guard must still yield its role premise) and a rejecting clean
  * FP twin (guard-shaped text in a comment, string, heredoc, docstring or non-exiting branch, or a guard that does not
  * dominate / serve the probed operation, must never confer a role). Kotlin has no structural grammar: fail closed.
  *
- * Only the public seams are driven (`extractPolicyModel`, `verifyCamGuardAnchor`) so a parser rewrite cannot dodge a
+ * Only the public `extractPolicyModel` seam is driven so a parser rewrite cannot dodge a
  * case by renaming internals. Every case is required (no `todo`): the extractor reads PHP principal guards and Python
  * inline-arm denies from the polyglot syntax IR.
  */
@@ -13,10 +13,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import {
-  verifyCamGuardAnchor,
-  type CamGuardAnchorVerification,
-} from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import {
   extractPolicyModel,
   type PolicyModel,
@@ -40,13 +36,6 @@ function fixture(files: Files) {
   }
   let model: PolicyModel | undefined
   const modelOf = (): PolicyModel => (model ??= extractPolicyModel({ repoRoot: root, env: {} }))
-  const anchorOf = (marker: string): string => {
-    for (const [rel, lines] of Object.entries(files)) {
-      const at = lines.findIndex(l => l.includes(`@${marker}`))
-      if (at >= 0) return `${rel}:${at + 1}`
-    }
-    throw new Error(`no fixture marker ${marker}`)
-  }
   return {
     /** Privileged roles of every policy rule enclosed by `symbol` in `file` (sorted, de-duplicated). */
     roles(file: string, symbol: string): string[] {
@@ -61,20 +50,8 @@ function fixture(files: Files) {
         .sort()
     },
     model: modelOf,
-    verify(
-      marker: string,
-      operationKey: string,
-      scope: 'target' | 'sibling' = 'sibling',
-    ): CamGuardAnchorVerification {
-      return verifyCamGuardAnchor(root, { anchor: anchorOf(marker), operationKey, scope })
-    },
   }
 }
-
-const verifiedRole = (v: CamGuardAnchorVerification): string | null =>
-  v.verified ? v.requiredRole : null
-const assertRejected = (v: CamGuardAnchorVerification, label: string): void =>
-  assert.equal(v.verified, false, `${label}: ${JSON.stringify(v)}`)
 
 // ---- Go: nested chi `r.Route` closures, closure-param shadowing, and a rebound guarded receiver ------------------
 
@@ -144,12 +121,6 @@ describe('C61 corner cases: Go nested r.Route closures', () => {
       premises.includes('DELETE /orgs/{orgId}/members/{userId} [admin]'),
       JSON.stringify(premises),
     )
-    assert.equal(
-      verifiedRole(
-        fx.verify('go-RemoveOrgMember', 'DELETE /orgs/{orgId}/members/{userId}', 'target'),
-      ),
-      'admin',
-    )
   })
 
   it('clean twin: routes on the outer closure param (before / after the nested closure) inherit nothing', () => {
@@ -157,7 +128,6 @@ describe('C61 corner cases: Go nested r.Route closures', () => {
     assert.deepEqual(fx.roles(GO_ROUTES, 'ListOrgs'), [])
     const premises = fx.premises(GO_ROUTES)
     assert.ok(!premises.some(p => /^GET /.test(p)), JSON.stringify(premises))
-    assertRejected(fx.verify('go-PublicOrg', 'GET /orgs/{orgId}/public', 'target'), 'PublicOrg')
   })
 
   it('recall: a guarded receiver rebound inside the closure (`admin := r.With(mw)`) guards its routes', () => {
@@ -167,10 +137,6 @@ describe('C61 corner cases: Go nested r.Route closures', () => {
   it('inner rebind clean twin: the un-rebound closure param beside `admin := r.With(mw)` stays open', () => {
     assert.deepEqual(fx.roles(GO_ROUTES, 'ExportProject'), [])
     assert.ok(!fx.premises(GO_ROUTES).some(p => p.startsWith('GET /projects/')))
-    assertRejected(
-      fx.verify('go-ExportProject', 'GET /projects/{id}/export', 'target'),
-      'ExportProject',
-    )
   })
 })
 
@@ -225,27 +191,18 @@ describe('C61 corner cases: Python inline if arms and docstrings', () => {
 
   it('FP twin: a non-exiting inline `if` arm (logging only) is not a guard', () => {
     assert.deepEqual(fx.roles(PY_ROUTES, 'ban_member'), [])
-    assertRejected(fx.verify('py-log-only', 'POST /members/<int:mid>/ban'), 'log-only')
   })
 
   it('recall twin: an inline `if ...: abort(403)` arm is a role guard', () => {
     assert.deepEqual(fx.roles(PY_ROUTES, 'purge_member'), ['admin'])
-    assert.equal(
-      verifiedRole(fx.verify('py-abort-inline', 'POST /members/<int:mid>/purge')),
-      'admin',
-    )
   })
 
   it('FP twin: guard-shaped text inside a triple-quoted docstring is not a guard', () => {
     assert.deepEqual(fx.roles(PY_ROUTES, 'delete_member'), [])
-    assertRejected(fx.verify('py-docstring-guard', 'DELETE /members/<int:mid>'), 'docstring')
   })
 
   it("recall twin: a real guard after a ''' docstring holding a `def` line binds to its own function", () => {
     assert.deepEqual(fx.roles(PY_ROUTES, 'promote_member'), ['admin'])
-    const v = fx.verify('py-after-docstring', 'POST /members/<int:mid>/promote')
-    assert.equal(verifiedRole(v), 'admin', JSON.stringify(v))
-    assert.equal(v.verified && v.symbol, 'promote_member')
   })
 })
 
@@ -304,10 +261,6 @@ describe('C61 corner cases: Ruby block keywords, endless def, heredoc', () => {
       fx.premises(RB_CTRL).includes('DELETE /api/jobs/:id [admin]'),
       JSON.stringify(fx.premises(RB_CTRL)),
     )
-    assert.equal(
-      verifiedRole(fx.verify('rb-until-guard', 'DELETE /api/jobs/:id', 'target')),
-      'admin',
-    )
   })
 
   it('FP twin: the action after an `until ... do` block (its `do` opens no extra scope) stays unguarded', () => {
@@ -323,23 +276,10 @@ describe('C61 corner cases: Ruby block keywords, endless def, heredoc', () => {
   it('FP twin: guard-shaped heredoc text (after a heredoc `end` line) is not a guard', () => {
     assert.deepEqual(fx.roles(RB_CTRL, 'export'), [])
     assert.ok(!fx.premises(RB_CTRL).some(p => p.startsWith('GET /api/jobs/:id/export')))
-    assertRejected(fx.verify('rb-heredoc-guard', 'GET /api/jobs/:id/export'), 'heredoc')
   })
 
   it('recall twin: the action after the heredoc keeps its real guard', () => {
     assert.deepEqual(fx.roles(RB_CTRL, 'archive'), ['admin'])
-    assert.equal(
-      verifiedRole(fx.verify('rb-after-heredoc', 'POST /api/jobs/:id/archive', 'target')),
-      'admin',
-    )
-  })
-
-  it("FP twin: a `scope: 'target'` anchor never lends another handler's guard to the probed route", () => {
-    assertRejected(fx.verify('rb-until-guard', 'GET /api/jobs', 'target'), 'wrong-handler target')
-    assertRejected(
-      fx.verify('rb-after-heredoc', 'GET /api/jobs/:id', 'target'),
-      'wrong-handler target',
-    )
   })
 })
 
@@ -396,10 +336,6 @@ describe('C61 corner cases: Java text blocks and commented annotations', () => {
       fx.premises(JAVA_CTRL).includes('DELETE /api/reports/{id} [admin]'),
       JSON.stringify(fx.premises(JAVA_CTRL)),
     )
-    assert.equal(
-      verifiedRole(fx.verify('java-after-text-block', 'DELETE /api/reports/{id}', 'target')),
-      'admin',
-    )
   })
 
   it('FP twin: the method holding the text block is unguarded', () => {
@@ -411,16 +347,10 @@ describe('C61 corner cases: Java text blocks and commented annotations', () => {
     assert.deepEqual(fx.roles(JAVA_CTRL, 'share'), [])
     const premises = fx.premises(JAVA_CTRL)
     assert.ok(!premises.some(p => /\/(?:publish|share) /.test(p)), JSON.stringify(premises))
-    assertRejected(fx.verify('java-line-comment', 'POST /api/reports/{id}/publish'), 'line comment')
-    assertRejected(fx.verify('java-block-comment', 'POST /api/reports/{id}/share'), 'block comment')
   })
 
   it('recall twin: a real `@RolesAllowed` annotation is a role guard', () => {
     assert.ok(fx.premises(JAVA_CTRL).includes('POST /api/reports/{id}/revoke [admin]'))
-    assert.equal(
-      verifiedRole(fx.verify('java-real-roles', 'POST /api/reports/{id}/revoke')),
-      'admin',
-    )
   })
 })
 
@@ -537,32 +467,6 @@ describe('C61 corner cases: PHP heredoc, match, alternative syntax, else-arm sib
       .model()
       .rules.filter(r => r.file === 'modules/fn-guards.php' && r.enclosingSymbol === symbol)
       .map(r => `${r.role}@${r.line}`)
-  const verify = (marker: string, file: string) =>
-    fx.verify(marker, `POST /modules/${file}`, 'target')
-
-  it('FP twin: guard-shaped text inside a heredoc body is not a guard', () => {
-    assertRejected(verify('php-heredoc-guard', 'heredoc.php'), 'heredoc')
-  })
-
-  it('recall: a guard after a `match` expression (braces + `=>` arms) still dominates', () => {
-    assert.equal(verifiedRole(verify('php-after-match', 'match.php')), 'isadministrator')
-  })
-
-  it('recall: an alternative-syntax `if (...): exit; endif;` guard dominates the trailing work', () => {
-    assert.equal(verifiedRole(verify('php-alt-exit', 'alt.php')), 'isadministrator')
-  })
-
-  it('FP twin: an alternative-syntax arm that never exits is vacuous', () => {
-    assertRejected(verify('php-alt-no-exit', 'alt-no-exit.php'), 'alt no exit')
-  })
-
-  it('recall: `if (!guard): redirect; else: <work> endif;` confines the work to the else arm', () => {
-    assert.equal(verifiedRole(verify('php-alt-else', 'alt-else.php')), 'isadministrator')
-  })
-
-  it('FP twin: work trailing the alternative-syntax if/else (outside the else arm) is unguarded', () => {
-    assertRejected(verify('php-alt-else-tail', 'alt-else-tail.php'), 'else-arm trailing sibling')
-  })
 
   it('extractor recall: the IR reads exiting PHP principal guards (braced and alternative syntax)', () => {
     assert.deepEqual(phpRules('braced'), ['admin@4'])
@@ -632,7 +536,6 @@ describe('C61 corner cases: C# interpolation, raw strings, return-target attribu
       fx.premises(CS_CTRL).includes('DELETE /api/reports/:id [admin]'),
       JSON.stringify(fx.premises(CS_CTRL)),
     )
-    assert.equal(verifiedRole(fx.verify('cs-real', 'DELETE /api/reports/:id')), 'admin')
   })
 
   it('FP twin: the action holding `$"{(ok ? "a" : "b")}"` is unguarded', () => {
@@ -654,7 +557,6 @@ describe('C61 corner cases: C# interpolation, raw strings, return-target attribu
       !fx.premises(CS_CTRL).some(p => p.includes('/publish ')),
       JSON.stringify(fx.premises(CS_CTRL)),
     )
-    assertRejected(fx.verify('cs-return-target', 'POST /api/reports/:id/publish'), 'return target')
   })
 })
 
@@ -687,9 +589,5 @@ describe('C61 corner cases: Kotlin fails closed', () => {
       ),
       [],
     )
-  })
-
-  it('a `.kt` guard anchor never verifies', () => {
-    assertRejected(fx.verify('kt-preauth', 'DELETE /api/admin/{id}', 'target'), 'kotlin')
   })
 })

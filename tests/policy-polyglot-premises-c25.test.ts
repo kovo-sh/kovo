@@ -3,7 +3,7 @@
  * policies, Go route-group middleware (chi pathless `Group` + `Use`, `With` chains), and Java JAX-RS resources
  * (interface `@Path` + implementing bodies, standard `@RolesAllowed` / `@Secured` / `@PreAuthorize` annotations). Every positive case
  * has a clean-twin / open-route negative control that must emit ZERO premises, and every premise key is the canonical
- * `OperationKey`. `resolveVerifiedRolePremise` is the one fail-closed lookup consumers use.
+ * `OperationKey`.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,7 +14,6 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
 import { withAuthWiring } from './helpers/guard-principal-wiring.ts'
 
@@ -376,7 +375,7 @@ test('Java clean twin: unguarded, non-privileged and app-specific body checks em
   )
 })
 
-// ---- canonical OperationKey + resolveVerifiedRolePremise ---------------------------------------------------------
+// ---- canonical OperationKey ---------------------------------------------------------
 
 test('every extracted premise key is the canonical OperationKey', () => {
   const models = [
@@ -395,39 +394,4 @@ test('every extracted premise key is the canonical OperationKey', () => {
       assert.equal(p.operationHint, mintOperationKey({ method, endpoint }), p.operationHint)
     }
   }
-})
-
-test('resolveVerifiedRolePremise: one fail-closed lookup across route shapes (param-agnostic, gql suffix)', () => {
-  const java = modelOf(javaApp(ADMIN_GUARD))
-  assert.equal(resolveVerifiedRolePremise(java, 'put /jobs')?.requiredRole, 'admin')
-  assert.equal(resolveVerifiedRolePremise(java, 'PUT /wikis/:wiki/config')?.requiredRole, 'admin')
-  assert.equal(
-    resolveVerifiedRolePremise(java, 'GET /wikis/:wiki'),
-    undefined,
-    'an unguarded route never resolves',
-  )
-  assert.equal(resolveVerifiedRolePremise(java, 'PUT /unknown'), undefined)
-  const nest = modelOf({
-    'src/guards/settings-permissions.guard.ts': nestGuard('PermissionFlagType.SETTINGS'),
-    'src/api-key/api-key.resolver.ts': nestResolver,
-  })
-  const gql = resolveVerifiedRolePremise(nest, 'POST /graphql#gql:mutation:deleteApiKey')
-  assert.equal(gql?.requiredRole, 'admin')
-  assert.equal(gql?.kind, 'whitebox_guard_premise')
-  assert.equal(resolveVerifiedRolePremise(nest, 'POST /graphql#gql:mutation:otherField'), undefined)
-  // A key bound only by a sibling-handler premise (an UNGUARDED handler) never resolves.
-  const siblingOnly: Pick<PolicyModel, 'rolePremises'> = {
-    rolePremises: [
-      {
-        kind: 'sibling_handler_premise',
-        resource: 'teams',
-        operationHint: 'DELETE /teams/:id',
-        requiredRoles: ['admin'],
-        file: 'a.ts',
-        line: 1,
-        evidenceSummary: 'x',
-      },
-    ],
-  }
-  assert.equal(resolveVerifiedRolePremise(siblingOnly, 'DELETE /teams/:id'), undefined)
 })

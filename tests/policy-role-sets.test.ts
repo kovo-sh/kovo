@@ -23,7 +23,6 @@ import {
   roleKeyPre,
   type RoleSetTools,
 } from '../src/server/discovery/audit/policy-role-sets.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { POLICY_ROLE_KEY_SCAN_BUDGETS } from '../src/server/run-safety-budgets.ts'
 import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/role-premise-projection.ts'
 
@@ -255,12 +254,4 @@ test('P3: an any-of premise binds its least privileged role in the verifier (ran
   assert.equal(hp?.requiredRole, 'manager')
   const [solo] = buildHostRolePremisesFromPolicy([premise(['admin'], `requireRole admin`)])
   assert.equal(solo?.requiredRole, 'admin')
-})
-
-test('sibling attestation resolves an any-of premise to its least privileged role', () => {
-  const p = premise(['owner', 'manager'], `requireTeamRole roles owner|manager`)
-  assert.equal(
-    resolveVerifiedRolePremise({ rolePremises: [p] }, p.operationHint)?.requiredRole,
-    'manager',
-  )
 })

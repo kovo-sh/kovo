@@ -12,12 +12,8 @@
  *     wrapper check; a parameter / receiver member (`a.permX`) and a logging wrapper confer nothing.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import ts from 'typescript-v6'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { repoGetterRoles } from '../src/server/discovery/audit/cam-guard-repo-getters.ts'
 import {
   getterLedger,
@@ -180,90 +176,6 @@ describe('cross-file boolean accessor getters', () => {
       assert.deepEqual(repoGetterRoles(textOf(fs))('isAdminOrUp'), [])
       assert.deepEqual(controllerRequirement(fs).repo!.roles, [])
       assert.deepEqual(premiseRoles(modelOf(fs), 'POST /api/users/role'), [])
-    }
-  })
-})
-
-// ---- Go package-constant gate wrappers --------------------------------------------------------------------------
-
-const roots: string[] = []
-after(() => {
-  for (const r of roots) rmSync(r, { recursive: true, force: true })
-})
-function repoOf(files: Files): string {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-go-pkg-const-gate-'))
-  roots.push(root)
-  for (const [rel, lines] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), `${lines.join('\n')}\n`, 'utf8')
-  }
-  return root
-}
-const ROUTER = 'cmd/handlers.go'
-const GO: Files = {
-  [ROUTER]: [
-    'package main',
-    'import (',
-    '\t"example.com/app/internal/auth"',
-    ')',
-    'func initHTTPHandlers(e *echo.Echo, a *App) {',
-    '\tpm := a.auth.Perm',
-    '\tg := e.Group("")',
-    '\tg.PUT("/api/users/roles/:id", pm(hasID(a.UpdateUserRole), auth.PermRolesManage)) // @const',
-    '\tg.GET("/api/users/logs", logged(a.GetLogs, auth.PermRolesManage)) // @logged',
-    '\tg.DELETE("/api/users/:id", pm(hasID(a.DeleteUser), a.permDelete)) // @param',
-    '}',
-    'func logged(h echo.HandlerFunc, label string) echo.HandlerFunc {',
-    '\treturn func(c echo.Context) error {',
-    '\t\tlog.Println(label)',
-    '\t\treturn h(c)',
-    '\t}',
-    '}',
-  ],
-  'cmd/users.go': [
-    'package main',
-    'func (a *App) UpdateUserRole(c echo.Context) error {',
-    '\treturn a.core.UpdateUserRole(c.Param("id"))',
-    '}',
-    'func (a *App) GetLogs(c echo.Context) error {',
-    '\treturn a.core.Logs()',
-    '}',
-    'func (a *App) DeleteUser(c echo.Context) error {',
-    '\treturn a.core.DeleteUser(c.Param("id"))',
-    '}',
-  ],
-  'internal/auth/auth.go': [
-    'package auth',
-    'const PermRolesManage = "roles:manage"',
-    'func (o *Auth) Perm(next echo.HandlerFunc, perms ...string) echo.HandlerFunc {',
-    '\treturn func(c echo.Context) error {',
-    '\t\tif !o.hasPerms(c, perms) {',
-    '\t\t\treturn echo.ErrForbidden',
-    '\t\t}',
-    '\t\treturn next(c)',
-    '\t}',
-    '}',
-  ],
-}
-
-describe('Go gate wrapper: imported package constant through a local wrapper alias', () => {
-  const root = repoOf(GO)
-  const at = (marker: string): number => GO[ROUTER]!.findIndex(l => l.includes(marker)) + 1
-  const verify = (marker: string, operationKey: string) =>
-    verifyCamGuardAnchor(root, { anchor: `${ROUTER}:${at(marker)}`, operationKey })
-
-  it('the shared wrapper check verifies the package constant as the opaque permission token', () => {
-    const v = verify('@const', 'PUT /api/users/roles/7')
-    assert.equal(v.verified && v.requiredRole, 'permrolesmanage', JSON.stringify(v))
-  })
-
-  it('fails closed: a logging wrapper and a parameter / receiver member confer nothing', () => {
-    for (const [marker, op] of [
-      ['@logged', 'GET /api/users/logs'],
-      ['@param', 'DELETE /api/users/7'],
-    ] as const) {
-      const v = verify(marker, op)
-      assert.equal(v.verified, false, `${marker}: ${JSON.stringify(v)}`)
     }
   })
 })

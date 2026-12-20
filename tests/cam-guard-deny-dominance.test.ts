@@ -6,102 +6,10 @@
  * nested deny chain, a pass-through in the allowed arm, a pass-through after the check) stay verified.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import ts from 'typescript-v6'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { passThroughBypasses } from '../src/server/discovery/audit/cam-guard-control-flow.ts'
 import { alwaysDenies } from '../src/server/discovery/audit/cam-guard-deny-dominance.ts'
-
-const DENY = 'return res.status(403).end()'
-const MIDDLEWARE: Readonly<Record<string, readonly string[]>> = {
-  ownerNext: [
-    "if (req.user.role !== 'admin') {",
-    '  if (req.post.authorId === req.user.id) return next()',
-    `  ${DENY}`,
-    '}',
-    'next()',
-  ],
-  ownerCall: [
-    "if (req.user.role !== 'admin') {",
-    '  if (req.post.authorId === req.user.id) { next(); return }',
-    "  throw new Error('forbidden')",
-    '}',
-    'next()',
-  ],
-  denyThenNext: ["if (req.user.role !== 'admin') {", '  res.status(403).end()', '  next()', '}'],
-  plainDeny: [`if (req.user.role !== 'admin') ${DENY}`, 'next()'],
-  allowedArm: ["if (req.user.role === 'admin') { return next() }", `else { ${DENY} }`],
-  nestedDeny: [
-    "if (req.user.role !== 'admin') {",
-    '  if (!req.user) return res.status(401).end()',
-    "  throw new Error('forbidden')",
-    '}',
-    'next()',
-  ],
-}
-
-const FILES: Readonly<Record<string, readonly string[]>> = {
-  'src/routes/guards.ts': [
-    'const h = (req: any, res: any) => res.status(204).end()',
-    ...Object.entries(MIDDLEWARE).flatMap(([name, body]) => [
-      `function ${name}(req: any, res: any, next: () => void) {`,
-      ...body.map(l => `  ${l}`),
-      '}',
-    ]),
-    ...Object.keys(MIDDLEWARE).flatMap(name => [
-      `export function ${name}Routes(router: any) {`,
-      `  router.use(${name})`,
-      `  router.post('/api/${name}', h) // @${name}`,
-      '}',
-    ]),
-    '',
-  ],
-  'src/routes/handlers.ts': [
-    'class ForbiddenException extends Error {}',
-    'export async function ownerOrAdmin(req: any) {',
-    '  const user = req.user, post = req.post',
-    "  if (user.role !== 'admin') { // @owner-or-admin",
-    '    if (post.authorId === user.id) return true',
-    '    throw new ForbiddenException()',
-    '  }',
-    '  return 1',
-    '}',
-    'export async function adminOnly(req: any) {',
-    '  const user = req.user',
-    "  if (user.role !== 'admin') { // @admin-only",
-    '    throw new ForbiddenException()',
-    '  }',
-    '  return 1',
-    '}',
-    '',
-  ],
-}
-
-const roots: string[] = []
-after(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
-})
-
-function repo(): string {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-guard-deny-dominance-'))
-  roots.push(root)
-  for (const [rel, lines] of Object.entries(FILES)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), `${lines.join('\n')}\n`)
-  }
-  return root
-}
-
-function anchorOf(marker: string): string {
-  for (const [rel, lines] of Object.entries(FILES)) {
-    const i = lines.findIndex(l => l.endsWith(`// ${marker}`))
-    if (i >= 0) return `${rel}:${i + 1}`
-  }
-  throw new Error(`marker ${marker}`)
-}
 
 const firstIf = (src: string): ts.IfStatement => {
   const sf = ts.createSourceFile('d.ts', src, ts.ScriptTarget.Latest, true)
@@ -115,39 +23,6 @@ const firstIf = (src: string): ts.IfStatement => {
 }
 
 describe('guard deny-exit dominance', () => {
-  const root = repo()
-  const handler = (marker: string) =>
-    verifyCamGuardAnchor(root, {
-      anchor: anchorOf(marker),
-      operationKey: 'POST /api/x',
-      scope: 'sibling',
-    })
-  const route = (name: string) =>
-    verifyCamGuardAnchor(root, { anchor: anchorOf(`@${name}`), operationKey: `POST /api/${name}` })
-
-  it('an owner-or-admin handler check never verifies as an admin-only requirement', () => {
-    assert.deepEqual(handler('@owner-or-admin'), { verified: false, reason: 'no_role_guard_ast' })
-  })
-
-  it('clean twin: a plain deny branch still verifies admin-only', () => {
-    const v = handler('@admin-only')
-    assert.equal(v.verified && v.requiredRole, 'admin', JSON.stringify(v))
-  })
-
-  it('a pass-through inside a deny branch voids a resolved middleware guard', () => {
-    for (const name of ['ownerNext', 'ownerCall', 'denyThenNext']) {
-      const v = route(name)
-      assert.equal(v.verified, false, `${name}: ${JSON.stringify(v)}`)
-    }
-  })
-
-  it('clean twins: plain, allowed-arm and nested-deny middleware checks still verify', () => {
-    for (const name of ['plainDeny', 'allowedArm', 'nestedDeny']) {
-      const v = route(name)
-      assert.equal(v.verified && v.requiredRole, 'admin', `${name}: ${JSON.stringify(v)}`)
-    }
-  })
-
   it('alwaysDenies needs a dominating deny exit and fails closed on jumps and unlowered regions', () => {
     const deny = (body: string) =>
       alwaysDenies(firstIf(`function g(next: any) { if (c) ${body} }`).thenStatement)

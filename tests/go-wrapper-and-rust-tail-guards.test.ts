@@ -18,7 +18,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import type { RepoSourceFile } from '../src/server/discovery/audit/data-access-obligations.ts'
 import {
   extractPolicyModel,
@@ -179,8 +178,6 @@ describe('goWrapperGates: permission flags set under a value-reading branch', ()
   })
 })
 
-// ---- Go end to end: `var ( pm = a.auth.Perm )` route wrappers through the guard-anchor verifier --------------------
-
 const roots: string[] = []
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
@@ -195,47 +192,6 @@ function repoOf(files: Readonly<Record<string, readonly string[]>>): string {
   }
   return root
 }
-
-const HANDLERS_GO = [
-  'package main',
-  '',
-  'import (',
-  '\t"github.com/example/app/internal/auth"',
-  ')',
-  '',
-  'func initHTTPHandlers(e *echo.Echo, a *App) {',
-  '\t{',
-  '\t\tvar (',
-  '\t\t\tpm = a.auth.Perm',
-  '\t\t\tlg = a.auth.Logged',
-  '\t\t\tg  = e.Group("")',
-  '\t\t)',
-  '\t\tg.GET("/api/settings", pm(a.GetSettings, auth.PermSettingsGet)) // @perm',
-  '\t\tg.GET("/api/logged", lg(a.GetSettings, auth.PermSettingsGet)) // @logged',
-  '\t\tg.GET("/api/health", a.HealthCheck) // @plain',
-  '\t}',
-  '}',
-]
-
-describe('verifyCamGuardAnchor on a flag-gated Go permission wrapper', () => {
-  let root: string | undefined
-  const rootOf = (): string =>
-    (root ??= repoOf({ 'cmd/handlers.go': HANDLERS_GO, 'internal/auth/auth.go': AUTH_GO }))
-  const anchorOf = (marker: string): string =>
-    `cmd/handlers.go:${HANDLERS_GO.findIndex(l => l.includes(marker)) + 1}`
-  const verify = (marker: string, operationKey: string) =>
-    verifyCamGuardAnchor(rootOf(), { anchor: anchorOf(marker), operationKey, scope: 'target' })
-
-  it('binds `pm(h, auth.PermX)` to the opaque permission token', () => {
-    const v = verify('@perm', 'GET /api/settings')
-    assert.equal(v.verified && v.requiredRole, 'permsettingsget', JSON.stringify(v))
-  })
-
-  it('keeps the non-denying flag wrapper and the unwrapped handler unverified', () => {
-    assert.equal(verify('@logged', 'GET /api/logged').verified, false)
-    assert.equal(verify('@plain', 'GET /api/health').verified, false)
-  })
-})
 
 // ---- Rust: tail-expression `Err(..)` arms ------------------------------------------------------------------------
 

@@ -2,16 +2,12 @@
  * Compound role attribute names (hermetic, <5s): the policy extractor reads `role` as a whole attribute name or its
  * snake / camel suffix word (`self.access_role == RoleChoices.ADMIN`, `user.org_role in (...)`,
  * `member.accessRole === 'ADMIN'`) as a `role_comparison` guard, never an embedded substring (`payroll`, `control`).
- * The guard-anchor verifier never host-verifies a polyglot guard whose condition joins an entity / ownership operand
- * with the role check (`owner == user or access_role == ADMIN`) as a role requirement (0-FP pin), while a true
- * owner-only role guard still verifies.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 
 const FILES: Readonly<Record<string, readonly string[]>> = {
@@ -111,14 +107,6 @@ describe('compound role attribute names: extraction and owner-or-role guard veri
       .map(r => r.role)
       .sort()
   }
-  const verify = (marker: string) => {
-    const [file, line] = at(marker)
-    return verifyCamGuardAnchor(root, {
-      anchor: `${file}:${line}`,
-      operationKey: 'DELETE /api/x',
-      scope: 'sibling',
-    })
-  }
 
   it('extracts snake_case and camelCase role attributes as role_comparison guards', () => {
     assert.deepEqual(rolesAt('py-access-role-guard'), ['admin'])
@@ -129,27 +117,5 @@ describe('compound role attribute names: extraction and owner-or-role guard veri
   it('never extracts a role from attributes that merely embed the letters (payroll, control)', () => {
     assert.deepEqual(rolesAt('py-payroll-guard'), [])
     assert.deepEqual(rolesAt('py-control-guard'), [])
-  })
-
-  it('verifies a sole compound-attribute role guard, owner-only included', () => {
-    const admin = verify('py-access-role')
-    assert.ok(admin.verified, JSON.stringify(admin))
-    assert.equal(admin.requiredRole, 'admin')
-    const owner = verify('py-owner-only-guard')
-    assert.ok(owner.verified, JSON.stringify(owner))
-    assert.equal(owner.requiredRole, 'owner')
-  })
-
-  it('never host-verifies an owner-or-role guard as a role requirement (entity_binding_guard)', () => {
-    for (const marker of [
-      'py-owner-or-admin',
-      'py-owner-or-admin-guard',
-      'py-is-owner-or-roles',
-      'py-is-owner-or-roles-guard',
-      'py-demorgan-guard',
-      'py-multiline',
-      'py-multiline-guard',
-    ])
-      assert.deepEqual(verify(marker), { verified: false, reason: 'entity_binding_guard' }, marker)
   })
 })

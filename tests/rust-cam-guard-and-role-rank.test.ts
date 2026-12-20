@@ -15,7 +15,6 @@ import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
 import { createPersonaRankPort } from '../src/server/core/auth/persona-rank.ts'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import {
   languageOf,
   verifyDefinition,
@@ -112,24 +111,9 @@ function anchorOf(marker: string): string {
 
 describe('Rust guard anchors read declarations through the Rust declaration view', () => {
   const root = repo()
-  const verify = (marker: string) =>
-    verifyCamGuardAnchor(root, { anchor: anchorOf(marker), operationKey: 'DELETE /api/files' })
 
   it('maps `.rs` to the rust policy language', () => {
     assert.equal(languageOf('src/api/files.rs'), 'rust')
-  })
-
-  it('pub fn / pub async fn handler anchors bind their inline deny guard (declaration or guard line)', () => {
-    for (const marker of ['@inline-decl', '@inline-guard', '@cmp-decl']) {
-      const v = verify(marker)
-      assert.equal(v.verified && v.premise.hostVerified, true, `${marker} ${JSON.stringify(v)}`)
-      assert.equal(v.verified && v.requiredRole, 'admin', marker)
-    }
-  })
-
-  it('a pub(crate) handler whose inline role check never exits fails closed', () => {
-    for (const marker of ['@leaky-decl', '@leaky-guard'])
-      assert.equal(verify(marker).verified, false, marker)
   })
 
   it('a Rust role match needs a denying default and must run before a successful return', () => {
@@ -139,21 +123,7 @@ describe('Rust guard anchors read declarations through the Rust declaration view
         rules.some(r => `${r.file}:${r.line}` === anchorOf(marker)),
         marker,
       )
-      assert.equal(verify(marker).verified, false, marker)
     }
-  })
-
-  it('a ?-propagated parameter-bound pub fn callee returning Err binds the role', () => {
-    for (const marker of ['@param-decl', '@param-call']) {
-      const v = verify(marker)
-      assert.equal(v.verified && v.premise.hostVerified, true, `${marker} ${JSON.stringify(v)}`)
-      assert.equal(v.verified && v.requiredRole, 'admin', marker)
-    }
-  })
-
-  it('a discarded Result or a callee returning Ok on mismatch never binds the role', () => {
-    for (const marker of ['@dropped-decl', '@bare-decl', '@lenient-decl'])
-      assert.equal(verify(marker).verified, false, marker)
   })
 
   it('verifyDefinition reads a Rust `pub fn` head (rejected only when the language is not rust)', () => {

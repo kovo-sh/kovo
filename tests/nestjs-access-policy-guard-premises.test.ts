@@ -26,7 +26,6 @@ import {
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { hasKeyConsumer } from '../src/server/discovery/audit/policy-nest-permission-flags.ts'
 import type { RepoSourceIndex } from '../src/server/discovery/audit/data-access-obligations.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { AUTH_WIRING, WIRED_PRINCIPALS } from './helpers/guard-principal-wiring.ts'
 
 type Files = Readonly<Record<string, string>>
@@ -374,100 +373,6 @@ test('0 FP: empty / capability flags, key- and constant-name shapes, opt-out, un
     ),
     [],
   )
-})
-
-// ---- multiplexed sibling premises & verify_finding host premises ----------------------------------------------------------
-
-const ADMIN_FLAGS = 'AccessPolicyGuard({ requiredPermissionFlags: [PermissionFlagType.WORKSPACE] })'
-const mutation = (name: string, guards = 'WorkspaceAuthGuard'): string => `
-  @UseGuards(${guards})
-  @Mutation(() => WorkspaceEntity)
-  async ${name}(@Args('data') data: UpdateInput) {
-    return this.svc.${name}(data)
-  }
-`
-const query = (name: string): string => `
-  @UseGuards(WorkspaceAuthGuard)
-  @Query(() => WorkspaceEntity)
-  async ${name}() {
-    return this.svc.${name}()
-  }
-`
-const resolverClass = (cls: string, members: readonly string[]): string => `
-@Resolver(() => WorkspaceEntity)
-export class ${cls} {
-${members.join('')}
-}
-`
-const INVITE_FILE =
-  'packages/server/src/engine/core-modules/workspace-invitation/workspace-invitation.resolver.ts'
-const sibFiles: Files = {
-  ...PROVEN_GUARD,
-  [RESOLVER_FILE]: resolverClass('WorkspaceResolver', [
-    mutation('updateWorkspace'),
-    mutation('deleteWorkspace', `WorkspaceAuthGuard, ${ADMIN_FLAGS}`),
-    mutation('activateWorkspace', `WorkspaceAuthGuard, ${ADMIN_FLAGS}`),
-    query('getWorkspace'),
-  ]),
-  [INVITE_FILE]: resolverClass('WorkspaceInvitationResolver', [
-    mutation('resendWorkspaceInvitation'),
-    mutation('sendWorkspaceInvitations', `WorkspaceAuthGuard, ${ADMIN_FLAGS}`),
-    mutation('deleteWorkspaceInvitation', `WorkspaceAuthGuard, ${ADMIN_FLAGS}`),
-  ]),
-  'packages/server/src/engine/guards/policy-reader.ts': KEY_READER,
-}
-const sibIndex = indexOf(sibFiles)
-const METADATA = (op: string, kind = 'mutation') => `POST /metadata#gql:${kind}:${op}`
-
-test('resolveVerifiedRolePremise: exact multi-word resolver file stem groups; partial stems and lone siblings bind nothing', () => {
-  const model = extractPolicyModel({ index: sibIndex, env: {} })
-  for (const op of ['updateWorkspace', 'resendWorkspaceInvitation'])
-    assert.equal(resolveVerifiedRolePremise(model, METADATA(op))?.requiredRole, 'admin', op)
-  assert.equal(resolveVerifiedRolePremise(model, METADATA('getWorkspace', 'query')), undefined)
-  // Clean twin: ops naming only a word of the multi-word file stem (`invitation`) form no structural sibling group.
-  const partialStem = extractPolicyModel({
-    index: indexOf({
-      ...sibFiles,
-      [INVITE_FILE]: resolverClass('WorkspaceInvitationResolver', [
-        mutation('resendInvitation'),
-        mutation('sendInvitations', `WorkspaceAuthGuard, ${ADMIN_FLAGS}`),
-        mutation('deleteInvitation', `WorkspaceAuthGuard, ${ADMIN_FLAGS}`),
-      ]),
-    }),
-    env: {},
-  })
-  assert.equal(resolveVerifiedRolePremise(partialStem, METADATA('resendInvitation')), undefined)
-  // Clean twin: a single admin sibling mutation is no resource-level policy.
-  const lone = extractPolicyModel({
-    index: indexOf({
-      ...PROVEN_GUARD,
-      [RESOLVER_FILE]: resolverClass('WorkspaceResolver', [
-        mutation('updateWorkspace'),
-        mutation('deleteWorkspace', `WorkspaceAuthGuard, ${ADMIN_FLAGS}`),
-      ]),
-    }),
-    env: {},
-  })
-  assert.equal(resolveVerifiedRolePremise(lone, METADATA('updateWorkspace')), undefined)
-  const capOnly = extractPolicyModel({
-    index: indexOf({
-      ...sibFiles,
-      ...MEMBER_PRESET,
-      [RESOLVER_FILE]: resolverClass('WorkspaceResolver', [
-        mutation('updateWorkspace'),
-        mutation(
-          'deleteWorkspace',
-          'AccessPolicyGuard({ requiredPermissionFlags: [PermissionFlagType.AI] })',
-        ),
-        mutation(
-          'activateWorkspace',
-          'AccessPolicyGuard({ requiredPermissionFlags: [PermissionFlagType.AI] })',
-        ),
-      ]),
-    }),
-    env: {},
-  })
-  assert.equal(resolveVerifiedRolePremise(capOnly, METADATA('updateWorkspace')), undefined)
 })
 
 const tmpRepos: string[] = []

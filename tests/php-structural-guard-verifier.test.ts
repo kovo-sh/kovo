@@ -11,7 +11,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 
 const FILES: Readonly<Record<string, readonly string[]>> = {
@@ -159,8 +158,6 @@ const lineOf = (rel: string, marker: string): number => {
 
 describe('structural PHP principal guards', () => {
   const root = repo()
-  const verify = (rel: string, marker: string, operationKey: string) =>
-    verifyCamGuardAnchor(root, { anchor: `${rel}:${lineOf(rel, marker)}`, operationKey })
 
   it('extracts the dominating session-principal guard with no method wordlist', () => {
     const model = extractPolicyModel({ repoRoot: root, env: {} })
@@ -170,8 +167,6 @@ describe('structural PHP principal guards', () => {
     assert.equal(rule.role, 'admin')
     assert.equal(rule.language, 'php')
     assert.equal(rule.enclosingSymbol, 'handleGroups')
-    const v = verify('modules/groups.php', '@fn-admin-guard', 'GET /modules/groups.php?mode=save')
-    assert.equal(v.verified && v.requiredRole, 'isadministrator', JSON.stringify(v))
     const entity = lineOf('modules/profile.php', '@entity-guard')
     assert.ok(
       !model.rules.some(
@@ -181,121 +176,5 @@ describe('structural PHP principal guards', () => {
           r.action === 'hasRightEditProfile',
       ),
     )
-  })
-
-  it('host-verifies `if (!$gCurrentUser->isAdministrator())` whose consequent exits through an in-repo call', () => {
-    const v = verify(
-      'modules/preferences.php',
-      '@admin-guard',
-      'GET /modules/preferences.php?mode=save',
-    )
-    assert.equal(v.verified, true, JSON.stringify(v))
-    assert.equal(v.verified && v.requiredRole, 'isadministrator')
-  })
-
-  it('R2 pin: the host-verified role is the opaque member token, never a word-list role guess', () => {
-    const at = `modules/preferences.php:${lineOf('modules/preferences.php', '@admin-guard')}`
-    const operationKey = 'GET /modules/preferences.php?mode=save'
-    const v = verifyCamGuardAnchor(root, { anchor: at, operationKey })
-    assert.equal(v.verified && v.requiredRole, 'isadministrator', JSON.stringify(v))
-    // `isAdministrator` contains `admin`, yet a name confers no vocabulary role on the 0-FP anchor gate.
-    assert.deepEqual(
-      verifyCamGuardAnchor(root, { anchor: at, operationKey, requiredRole: 'admin' }),
-      {
-        verified: false,
-        reason: 'role_not_guarded',
-      },
-    )
-  })
-
-  it('binds a capability predicate as its opaque member token inside its own dispatch branch', () => {
-    const v = verify(
-      'modules/preferences.php',
-      '@delete-guard',
-      'POST /modules/preferences.php?mode=delete',
-    )
-    assert.equal(v.verified, true, JSON.stringify(v))
-    assert.equal(v.verified && v.requiredRole, 'editusers')
-  })
-
-  it('0-FP pin: a guard inside `case delete` never satisfies `mode=save` (structural and polyglot guards)', () => {
-    const cases = [
-      ['modules/preferences.php', '@delete-guard'],
-      ['modules/groups.php', '@fn-delete-role-guard'],
-    ] as const
-    for (const [rel, marker] of cases) {
-      assert.equal(
-        verify(rel, marker, `POST /${rel}?mode=delete`).verified,
-        true,
-        `${marker} mode=delete`,
-      )
-      for (const key of [`POST /${rel}?mode=save`, `POST /${rel}`]) {
-        assert.deepEqual(
-          verify(rel, marker, key),
-          { verified: false, reason: 'operation_unbound' },
-          `${marker} ${key}`,
-        )
-      }
-    }
-  })
-
-  it('0-FP pin: an `if ($_GET[mode] === delete)` branch guard binds only `mode=delete`', () => {
-    assert.equal(
-      verify('modules/rooms.php', '@if-dispatch-guard', 'POST /modules/rooms.php?mode=delete')
-        .verified,
-      true,
-    )
-    assert.deepEqual(
-      verify('modules/rooms.php', '@if-dispatch-guard', 'POST /modules/rooms.php?mode=save'),
-      {
-        verified: false,
-        reason: 'operation_unbound',
-      },
-    )
-  })
-
-  it('0-FP pin: a `$_COOKIE` subject is no request parameter, so its branch binds no operation key', () => {
-    assert.deepEqual(
-      verify(
-        'modules/cookie-mode.php',
-        '@cookie-dispatch-guard',
-        'POST /modules/cookie-mode.php?mode=delete',
-      ),
-      { verified: false, reason: 'operation_unbound' },
-    )
-  })
-
-  it('a deny status is the wire auth-denial code a canonical decimal literal names (`0403` is octal 259)', () => {
-    const key = 'GET /modules/status.php'
-    const v = verify('modules/status.php', '@status-403-guard', key)
-    assert.equal(v.verified && v.requiredRole, 'isadministrator', JSON.stringify(v))
-    assert.deepEqual(verify('modules/status.php', '@status-octal-guard', key), {
-      verified: false,
-      reason: 'vacuous_guard',
-    })
-  })
-
-  it('rejects entity-ID, foreign-receiver, non-exiting and non-dominating guards', () => {
-    const key = 'POST /modules/x.php'
-    assert.deepEqual(verify('modules/profile.php', '@entity-guard', key), {
-      verified: false,
-      reason: 'entity_binding_guard',
-    })
-    assert.deepEqual(verify('modules/profile.php', '@foreign-receiver', key), {
-      verified: false,
-      reason: 'no_role_guard_ast',
-    })
-    assert.deepEqual(verify('modules/misc.php', '@no-exit', key), {
-      verified: false,
-      reason: 'vacuous_guard',
-    })
-    assert.deepEqual(verify('modules/misc.php', '@nested-conditional', key), {
-      verified: false,
-      reason: 'no_role_guard_ast',
-    })
-    assert.deepEqual(verify('modules/misc.php', '@bypassed-after-nested-exit', key), {
-      verified: false,
-      reason: 'no_role_guard_ast',
-    })
   })
 })

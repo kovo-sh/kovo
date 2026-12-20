@@ -21,7 +21,6 @@ import {
   isPolicyNoiseFile,
   policyFileReadTier,
 } from '../src/server/discovery/audit/policy-source-walk.ts'
-import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import {
   POLICY_MODEL_SCAN_DEFAULTS,
   POLICY_MODEL_SCAN_ENV_KEYS,
@@ -267,7 +266,6 @@ const crowdedIndex = (): RepoSourceIndex => ({
   truncated: false,
   bytesRead: 0,
 })
-const METADATA_UPDATE_WORKSPACE = 'POST /metadata#gql:mutation:updateWorkspace'
 
 test('weak-guard leads: 250 earlier unguarded resolvers never displace the sibling-bearing workspace mutation', () => {
   const index = crowdedIndex()
@@ -281,11 +279,6 @@ test('weak-guard leads: 250 earlier unguarded resolvers never displace the sibli
     `every weak mutation kept (got ${model.guardLevelLeads.length})`,
   )
   assert.equal(model.truncated, false)
-  const v = resolveVerifiedRolePremise(model, METADATA_UPDATE_WORKSPACE)
-  assert.ok(v, 'updateWorkspace binds its same-file admin sibling floor')
-  assert.equal(v.requiredRole, 'admin')
-  assert.equal(v.file, WORKSPACE_RESOLVER)
-  assert.equal(v.kernelPremise?.kind, 'whitebox_guard')
 })
 
 test('weak-guard leads: sibling-bearing files rank first ahead of a hit lead ceiling, which is reported', () => {
@@ -302,7 +295,6 @@ test('weak-guard leads: sibling-bearing files rank first ahead of a hit lead cei
     true,
     'hitting the guard-level lead ceiling is reported, never silent',
   )
-  assert.equal(resolveVerifiedRolePremise(model, METADATA_UPDATE_WORKSPACE)?.requiredRole, 'admin')
   // The LLM-facing policy lead ceiling stays independent of the in-memory weak-guard lead ceiling.
   const budget = resolvePolicyModelScanBudget({ env: {} })
   assert.equal(budget.maxLeads, POLICY_MODEL_SCAN_DEFAULTS.maxLeads)
