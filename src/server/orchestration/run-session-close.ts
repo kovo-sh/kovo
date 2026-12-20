@@ -68,7 +68,8 @@ function sqliteResultCodeName(errcode: number): string {
 }
 
 function classifyCloseStepFailure(err: unknown): CloseStepFailureClass {
-  const rec = err !== null && typeof err === 'object' ? (err as { code?: unknown; errcode?: unknown }) : {}
+  const rec =
+    err !== null && typeof err === 'object' ? (err as { code?: unknown; errcode?: unknown }) : {}
   const code =
     typeof rec.errcode === 'number'
       ? sqliteResultCodeName(rec.errcode)
@@ -92,7 +93,14 @@ function emitCloseStepWarning(
     `Run session close step ${step} failed (${errorName}, ${failure.kind}${failure.code ? ` ${failure.code}` : ''}); ${sink}.`,
     {
       code: 'KOVO_SESSION_CLOSE',
-      detail: JSON.stringify({ runId, step, errorName, failureKind: failure.kind, errorCode: failure.code, sink }),
+      detail: JSON.stringify({
+        runId,
+        step,
+        errorName,
+        failureKind: failure.kind,
+        errorCode: failure.code,
+        sink,
+      }),
     },
   )
 }

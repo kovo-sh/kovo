@@ -449,10 +449,18 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
     } catch (err) {
       if (!isSqliteBusyError(err)) throw err
       const errorName = err instanceof Error ? err.name : typeof err
-      process.emitWarning(`fact.recorded event for committed fact ${fact.id} skipped: run store locked (${errorName}).`, {
-        code: 'KOVO_FACT_EVENT',
-        detail: JSON.stringify({ runId: run.id, factId: fact.id, step: 'fact_recorded_event', errorName }),
-      })
+      process.emitWarning(
+        `fact.recorded event for committed fact ${fact.id} skipped: run store locked (${errorName}).`,
+        {
+          code: 'KOVO_FACT_EVENT',
+          detail: JSON.stringify({
+            runId: run.id,
+            factId: fact.id,
+            step: 'fact_recorded_event',
+            errorName,
+          }),
+        },
+      )
     }
     return fact
   }

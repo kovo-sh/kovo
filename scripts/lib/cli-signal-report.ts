@@ -31,14 +31,19 @@ interface CliDiagnosticSnapshot {
 }
 
 function reportJsStack(): readonly string[] | null {
-  const report = process.report?.getReport() as { javascriptStack?: { stack?: unknown } } | undefined
+  const report = process.report?.getReport() as
+    | { javascriptStack?: { stack?: unknown } }
+    | undefined
   const stack = report?.javascriptStack?.stack
-  return Array.isArray(stack) ? stack.filter((frame): frame is string => typeof frame === 'string') : null
+  return Array.isArray(stack)
+    ? stack.filter((frame): frame is string => typeof frame === 'string')
+    : null
 }
 
 function buildCliDiagnosticSnapshot(state: Readonly<CliDiagnosticState>): CliDiagnosticSnapshot {
   const activeResources: Record<string, number> = {}
-  for (const kind of process.getActiveResourcesInfo()) activeResources[kind] = (activeResources[kind] ?? 0) + 1
+  for (const kind of process.getActiveResourcesInfo())
+    activeResources[kind] = (activeResources[kind] ?? 0) + 1
   const mem = process.memoryUsage()
   return {
     kind: 'kovo.cli.diagnostic',

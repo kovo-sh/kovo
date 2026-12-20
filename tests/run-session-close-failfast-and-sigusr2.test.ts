@@ -4,7 +4,6 @@
  * scan process writes one structured diagnostic line and the process keeps running.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -18,6 +17,7 @@ import { closeRunSession } from '../src/server/orchestration/run-session-close.t
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -72,9 +72,17 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
     },
   })
   const warnings: Array<{ message: string; code: string; detail: Record<string, unknown> }> = []
-  t.mock.method(process, 'emitWarning', (message: string, opts: { code: string; detail: string }) => {
-    warnings.push({ message, code: opts.code, detail: JSON.parse(opts.detail) as Record<string, unknown> })
-  })
+  t.mock.method(
+    process,
+    'emitWarning',
+    (message: string, opts: { code: string; detail: string }) => {
+      warnings.push({
+        message,
+        code: opts.code,
+        detail: JSON.parse(opts.detail) as Record<string, unknown>,
+      })
+    },
+  )
   const graph = composeRun(
     {
       storage,
@@ -113,7 +121,11 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
   )
   await pending
   assert.equal(judgedStarted, true, 'the Tier 2 hook runs after the locked close step')
-  assert.equal(real.run(runId).status, 'complete', 'run settlement runs after the locked close step')
+  assert.equal(
+    real.run(runId).status,
+    'complete',
+    'run settlement runs after the locked close step',
+  )
 
   // The lock step skipped the (locked) sink entirely; the non-lock fault tried it once, then fell back to a warning.
   assert.deepEqual(sinkCalls, ['dispose_clones'])
@@ -135,59 +147,43 @@ test('a SQLite lock in a close step and in the event sink fails fast; Tier 2 and
   assert.equal(fault.detail.runId, runId)
   assert.equal(fault.detail.failureKind, 'exception')
   assert.equal(fault.detail.errorName, 'TypeError')
-  assert.match(String(fault.detail.sink), /run event sink unavailable \(Error, sqlite_lock SQLITE_BUSY\)/)
+  assert.match(
+    String(fault.detail.sink),
+    /run event sink unavailable \(Error, sqlite_lock SQLITE_BUSY\)/,
+  )
 })
 
-test('SIGUSR2 writes one structured diagnostic to stderr and the process keeps running', async () => {
+test('SIGUSR2 writes one structured diagnostic to stderr and the process keeps running', async t => {
   const moduleUrl = pathToFileURL(resolve(import.meta.dirname, '../scripts/lib/cli-signal-report.ts')).href
-  const child = spawn(
-    process.execPath,
-    [
-      '--input-type=module',
-      '-e',
-      `import { installCliSignalReport } from ${JSON.stringify(moduleUrl)}
+  // The real handler on the real stderr; a later listener proves the process outlives the signal it just handled.
+  const script = `import { installCliSignalReport } from ${JSON.stringify(moduleUrl)}
 const state = { runId: 'run-diag-1', stage: 'scan', runPhase: 'investigation', runStatus: 'running' }
 installCliSignalReport(state)
-process.stdin.resume()
-process.stdin.on('end', () => { console.log('alive-after-signal'); process.exit(0) })
-console.log('ready')`,
-    ],
-    { stdio: ['pipe', 'pipe', 'pipe'] },
-  )
-  let stdout = ''
-  let stderr = ''
-  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
-  const diagnostic = new Promise<string>(resolveLine => {
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString()
-      const line = stderr.split('\n').find(l => l.startsWith('[kovo] diagnostic '))
-      if (line) resolveLine(line)
-    })
+const keepAlive = setTimeout(() => {}, 60_000)
+process.once('SIGUSR2', () => setImmediate(() => {
+  clearTimeout(keepAlive)
+  console.log('alive-after-signal')
+}))
+process.kill(process.pid, 'SIGUSR2')`
+  const res = await spawnAsync(t, process.execPath, ['--input-type=module', '-e', script], {
+    cwd: import.meta.dirname,
+    signal: t.signal,
   })
-  await new Promise<void>(ready => {
-    child.stdout.on('data', () => {
-      if (stdout.includes('ready')) ready()
-    })
-  })
-  child.kill('SIGUSR2')
-  const line = await diagnostic
-  const snapshot = JSON.parse(line.slice('[kovo] diagnostic '.length)) as Record<string, unknown>
+  assert.equal(res.signal, null, 'SIGUSR2 never terminates the process')
+  assert.equal(res.status, 0, res.stderr)
+  assert.match(res.stdout, /alive-after-signal/)
+  const lines = res.stderr.split('\n').filter(l => l.startsWith('[kovo] diagnostic '))
+  assert.equal(lines.length, 1)
+  const snapshot = JSON.parse(lines[0]!.slice('[kovo] diagnostic '.length)) as Record<string, unknown>
   assert.equal(snapshot.kind, 'kovo.cli.diagnostic')
   assert.equal(snapshot.signal, 'SIGUSR2')
-  assert.equal(snapshot.pid, child.pid)
   assert.equal(snapshot.runId, 'run-diag-1')
   assert.equal(snapshot.stage, 'scan')
   assert.equal(snapshot.runPhase, 'investigation')
   assert.equal(snapshot.runStatus, 'running')
+  assert.equal(typeof snapshot.pid, 'number')
   assert.equal(typeof snapshot.uptimeMs, 'number')
   assert.equal(typeof snapshot.rssBytes, 'number')
   assert.equal(typeof snapshot.activeResources, 'object')
   assert.ok(Array.isArray(snapshot.jsStack), 'process.report supplies the JS stack')
-  child.stdin.end()
-  const [code, signal] = await new Promise<[number | null, NodeJS.Signals | null]>(done =>
-    child.on('exit', (c, s) => done([c, s])),
-  )
-  assert.equal(signal, null, 'SIGUSR2 never terminates the process')
-  assert.equal(code, 0)
-  assert.match(stdout, /alive-after-signal/)
 })
