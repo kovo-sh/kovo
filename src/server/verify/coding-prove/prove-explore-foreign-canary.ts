@@ -7,6 +7,11 @@
  *   tenant-exclusive, so neither a holder nor a same-tenant colleague is foreign (the host planted-matrix rule).
  * A marker the exchange's own request carried (URL, body or headers) is a self-reflection and never a hit.
  *
+ * Reader rank (host-declared persona roles only, `declaredPersonaRank`; an undeclared rank never orders a pair):
+ * - an outranking reader (declared privileged, rank strictly above every owner's) is entitled: never a foreign hit;
+ * - a same-tenant reader ranked strictly below every `grant_seed` holder is a `vertical_canary` hit (a lower-role
+ *   persona read a higher-role persona's seed), rendered `[wire_fact vertical_canary] ...`, never a foreign one.
+ *
  * Advisory only: the hit is rendered as `[foreign-canary-hit: persona=<owner> offset=<bytes> snippet="..."]` so a
  * deep cross-persona leak is never hidden past the preview clip; confirmation still goes through `--prove`.
  * A `grant_seed` plaintext is masked as `[planted_marker:<owner>]` inside hit snippets only (previews stay verbatim).
@@ -16,6 +21,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ExploreForeignCanaryHit } from '../../core/ports/kovo-scan-runtime.ts'
 import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
+import { declaredPersonaPrivilege, declaredPersonaRank } from './prove-persona-privilege.ts'
 import { clipUtf8, clipUtf8Tail, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 
 /** Counter bumped once per `grant_seed` foreign hit an explore round surfaces. */
@@ -32,9 +38,13 @@ export interface ExploreCanaryMintView {
 export interface PlantedPersonaView {
   readonly id: string
   readonly tenant: string | null
+  readonly role: string | null
   readonly authenticated: boolean
   readonly seedMarkers?: readonly string[]
 }
+
+/** Normalised canonical persona ids, the key every reader set uses. */
+type ReaderIds = ReadonlySet<string>
 
 /** A canary with exactly one owner principal: a round mint's persona, or a grant seed's one named tenant. */
 export type OwnedPersonaCanary =
@@ -43,6 +53,8 @@ export type OwnedPersonaCanary =
       readonly handle: string
       readonly plaintext: string
       readonly ownerPersona: string
+      /** Readers entitled by rank: declared privileged personas outranking the owner (never a foreign hit). */
+      readonly outrankedBy: ReaderIds
     }
   | {
       readonly source: 'grant_seed'
@@ -51,6 +63,10 @@ export type OwnedPersonaCanary =
       /** Every authenticated persona holding the seed (sorted operator ids). */
       readonly ownerPersonaIds: readonly string[]
       readonly plaintext: string
+      /** Readers entitled by rank: declared privileged personas outranking every holder (never a foreign hit). */
+      readonly outrankedBy: ReaderIds
+      /** Readers ranked strictly below every holder: a same-tenant read is a `vertical_canary` hit. */
+      readonly subordinates: ReaderIds
     }
 
 /** The recorded-exchange fields the fact reads (`ExploreRecordedExchange` satisfies it structurally). */
@@ -66,10 +82,51 @@ export interface ForeignCanaryExchangeView {
 
 export type ForeignCanaryHit = ExploreForeignCanaryHit
 
+const readerIdOf = (id: string): string => norm(canonicalPersonaId(id))
+
+/**
+ * The owners' declared rank band over `personas`: `null` unless every owner is a configured persona with a declared
+ * rank (an undeclared owner never orders a pair, so no reader is entitled or subordinate to it).
+ */
+function ownerRankBandOf(
+  ownerIds: readonly string[],
+  personas: readonly PlantedPersonaView[],
+): { readonly min: number; readonly max: number } | null {
+  const ranks = ownerIds.map(id => {
+    const p = personas.find(q => readerIdOf(q.id) === readerIdOf(id))
+    return p === undefined ? null : declaredPersonaRank(p)
+  })
+  if (ranks.length === 0 || ranks.some(r => r === null)) return null
+  const known = ranks as number[]
+  return { min: Math.min(...known), max: Math.max(...known) }
+}
+
+/** The rank-ordered readers of `ownerIds`: declared privileged personas above every owner, personas below every one. */
+function rankedReadersOf(
+  ownerIds: readonly string[],
+  personas: readonly PlantedPersonaView[],
+): { readonly outrankedBy: ReaderIds; readonly subordinates: ReaderIds } {
+  const band = ownerRankBandOf(ownerIds, personas)
+  const outrankedBy = new Set<string>()
+  const subordinates = new Set<string>()
+  if (band === null) return { outrankedBy, subordinates }
+  const owners = new Set(ownerIds.map(readerIdOf))
+  for (const p of personas) {
+    const rank = declaredPersonaRank(p)
+    if (rank === null || owners.has(readerIdOf(p.id))) continue
+    if (rank > band.max && declaredPersonaPrivilege(p) === 'privileged')
+      outrankedBy.add(readerIdOf(p.id))
+    if (rank < band.min) subordinates.add(readerIdOf(p.id))
+  }
+  return { outrankedBy, subordinates }
+}
+
 /** The round's owner-attributed canaries (an unattributed mint has no owner to be foreign to). */
 export function ownedPersonaCanariesOf(
   canaries: readonly ExploreCanaryMintView[],
+  personas: Iterable<PlantedPersonaView>,
 ): OwnedPersonaCanary[] {
+  const roster = [...personas]
   return canaries.flatMap(c =>
     c.ownerPersona && c.plaintext
       ? [
@@ -78,6 +135,7 @@ export function ownedPersonaCanariesOf(
             handle: c.handle,
             plaintext: c.plaintext,
             ownerPersona: c.ownerPersona,
+            outrankedBy: rankedReadersOf([c.ownerPersona], roster).outrankedBy,
           },
         ]
       : [],
@@ -99,16 +157,21 @@ export function ownedPlantedCanariesOf(
     const [ownerTenant] = tenants
     if (plaintext.length === 0 || tenants.size !== 1 || !isNamedTenant(ownerTenant)) return []
     const ownerPersonaIds = holders.map(p => p.id).sort()
-    return [{ source: 'grant_seed' as const, ownerTenant, ownerPersonaIds, plaintext }]
+    const { outrankedBy, subordinates } = rankedReadersOf(ownerPersonaIds, authed)
+    const seed = { ownerTenant, ownerPersonaIds, plaintext, outrankedBy, subordinates }
+    return [{ source: 'grant_seed' as const, ...seed }]
   })
 }
 
-/** `grant_seed` hits across a round's summarised exchanges (the `GRANT_SEED_FOREIGN_HIT_COUNTER` delta). */
+/** `grant_seed` foreign hits across a round's summarised exchanges (the `GRANT_SEED_FOREIGN_HIT_COUNTER` delta). */
 export function grantSeedHitCountOf(
   exchanges: readonly { readonly foreignCanaryHits: readonly ForeignCanaryHit[] }[],
 ): number {
   return exchanges.reduce(
-    (n, ex) => n + ex.foreignCanaryHits.filter(h => h.source === 'grant_seed').length,
+    (n, ex) =>
+      n +
+      ex.foreignCanaryHits.filter(h => h.relation === 'foreign_canary' && h.source === 'grant_seed')
+        .length,
     0,
   )
 }
@@ -126,18 +189,25 @@ const plantedLabelOf = (ownerPersonaIds: readonly string[]) => ownerPersonaIds.j
 const plantedMaskOf = (ownerPersonaIds: readonly string[]) =>
   `[planted_marker:${plantedLabelOf(ownerPersonaIds)}]`
 
-/** Is `c` foreign to the exchange's actor (never the actor's own canary nor, for a seed, its own tenant's)? */
-function isForeignTo(ex: ForeignCanaryExchangeView, c: OwnedPersonaCanary): boolean {
-  const actor = norm(canonicalPersonaId(ex.actorPersona))
+/**
+ * How `c` relates to the exchange's actor: `foreign_canary` (another principal's canary), `vertical_canary` (a
+ * same-tenant actor ranked below every seed holder), or `null` (the actor's own canary, its own tenant's seed, or an
+ * outranking privileged reader's entitled read).
+ */
+function readRelationOf(
+  ex: ForeignCanaryExchangeView,
+  c: OwnedPersonaCanary,
+): ForeignCanaryHit['relation'] | null {
+  const actor = readerIdOf(ex.actorPersona)
+  if (c.outrankedBy.has(actor)) return null
   switch (c.source) {
     case 'round_mint':
-      return norm(canonicalPersonaId(c.ownerPersona)) !== actor
+      return readerIdOf(c.ownerPersona) !== actor ? 'foreign_canary' : null
     case 'grant_seed':
-      return (
-        ex.actorTenant !== undefined &&
-        norm(ex.actorTenant) !== c.ownerTenant &&
-        !c.ownerPersonaIds.some(id => norm(canonicalPersonaId(id)) === actor)
-      )
+      if (ex.actorTenant === undefined) return null
+      if (c.ownerPersonaIds.some(id => readerIdOf(id) === actor)) return null
+      if (norm(ex.actorTenant) !== c.ownerTenant) return 'foreign_canary'
+      return c.subordinates.has(actor) ? 'vertical_canary' : null
     default:
       return assertNever(c, 'OwnedPersonaCanary')
   }
@@ -166,13 +236,15 @@ export function foreignCanaryHitsOf(
     ))
   const hits: ForeignCanaryHit[] = []
   for (const c of canaries) {
-    if (!isForeignTo(ex, c)) continue
+    const relation = readRelationOf(ex, c)
+    if (relation === null) continue
     const at = ex.responseBody.indexOf(c.plaintext)
     if (at < 0 || echoed(c.plaintext)) continue
     const offset = Buffer.byteLength(ex.responseBody.slice(0, at), 'utf8')
     switch (c.source) {
       case 'round_mint':
         hits.push({
+          relation: 'foreign_canary',
           source: c.source,
           persona: c.ownerPersona,
           offset,
@@ -181,7 +253,8 @@ export function foreignCanaryHitsOf(
         break
       case 'grant_seed': {
         const snippet = snippetAround(maskedBody(), plantedMaskOf(c.ownerPersonaIds))
-        hits.push({ source: c.source, persona: plantedLabelOf(c.ownerPersonaIds), offset, snippet })
+        const persona = plantedLabelOf(c.ownerPersonaIds)
+        hits.push({ relation, source: c.source, persona, offset, snippet })
         break
       }
       default:
@@ -191,7 +264,18 @@ export function foreignCanaryHitsOf(
   return hits
 }
 
-/** `[foreign-canary-hit: persona=<owner> offset=<bytes> snippet="..."]` (snippet JSON-escaped onto one line). */
+/**
+ * `[foreign-canary-hit: persona=<owner> offset=<bytes> snippet="..."]`, or for a lower-role read of a higher-role seed
+ * `[wire_fact vertical_canary] persona=<owner> offset=<bytes> snippet="..."` (snippet JSON-escaped onto one line).
+ */
 export function renderForeignCanaryHit(hit: ForeignCanaryHit): string {
-  return `[foreign-canary-hit: persona=${hit.persona} offset=${hit.offset} snippet=${JSON.stringify(hit.snippet)}]`
+  const tail = `persona=${hit.persona} offset=${hit.offset} snippet=${JSON.stringify(hit.snippet)}`
+  switch (hit.relation) {
+    case 'foreign_canary':
+      return `[foreign-canary-hit: ${tail}]`
+    case 'vertical_canary':
+      return `[wire_fact vertical_canary] ${tail}`
+    default:
+      return assertNever(hit, 'ExploreForeignCanaryHit')
+  }
 }
