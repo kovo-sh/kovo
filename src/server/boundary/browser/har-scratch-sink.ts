@@ -21,6 +21,10 @@
  * `redact()`ed, so tenant selectors like `x-team-id: 42` survive — and the scrubbed request-body template, plus a
  * `visit` + `line` back-reference to the lossless per-visit record (`browser.wiretap_ops_indexed`). The same template
  * rides the visit's `RuntimeBrowserExchange` projection.
+ *
+ * Closing a visit writes its join sidecar `<visitId>.meta.json` ({@link HarVisitMeta}) atomically (temp file +
+ * `rename`), so `visitId <-> exchangeId` joins against `broker_exchanges` never parse a half-written file and the
+ * JSONL stays strictly one captured frame per line.
  */
 import { randomBytes } from 'node:crypto'
 import {
@@ -30,6 +34,8 @@ import {
   fchmodSync,
   mkdirSync,
   openSync,
+  renameSync,
+  unlinkSync,
   writeSync,
 } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
@@ -102,6 +108,16 @@ export interface HarScratchRecord {
   readonly frameworkRpc: boolean
 }
 
+/** The `<visitId>.meta.json` join sidecar: the visit's JSONL and the host ids of every exchange it brokered. */
+export interface HarVisitMeta {
+  readonly visitId: string
+  /** Container-visible per-visit JSONL path (`<visitId>.jsonl`). */
+  readonly har: string
+  readonly frames: number
+  /** Host `broker_exchanges` ids recorded during the visit, in record order. */
+  readonly exchangeIds: readonly string[]
+}
+
 export interface HarScratchSummary {
   /** Container-visible JSONL path. */
   readonly path: string
@@ -143,8 +159,11 @@ export interface BrowserScratchVisit {
    * repeated multiplexed calls on one URL pair in capture order); `undefined` when no frame was captured for it.
    */
   takeRequestTemplate(method: string, scrubbedUrl: string): WireRequestTemplate | undefined
-  /** Close the JSONL file; rethrows the first write failure (fail closed). */
-  close(): HarScratchSummary
+  /**
+   * Close the JSONL file and atomically write the `<visitId>.meta.json` join sidecar naming the visit's recorded
+   * exchange ids; rethrows the first write failure (fail closed, no sidecar for a failed visit).
+   */
+  close(exchangeIds: readonly string[]): HarScratchSummary
   /** Release the file descriptor without reporting (error paths; no-op after {@link close}). */
   release(): void
 }
@@ -323,6 +342,29 @@ function createExclusive(path: string): number {
   return fd
 }
 
+/** Write `<visitId>.meta.json` via an exclusive temp file + `rename`: readers see the whole sidecar or none. */
+function writeVisitMeta(dir: string, meta: HarVisitMeta): void {
+  const finalPath = join(dir, `${meta.visitId}.meta.json`)
+  const tmpPath = `${finalPath}.${randomBytes(4).toString('hex')}.tmp`
+  const fd = createExclusive(tmpPath)
+  try {
+    try {
+      writeSync(fd, `${JSON.stringify(meta)}\n`)
+    } finally {
+      closeSync(fd)
+    }
+    renameSync(tmpPath, finalPath)
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath)
+    } catch (cleanup) {
+      if ((cleanup as NodeJS.ErrnoException).code !== 'ENOENT')
+        throw withCloseErrors(err, [cleanup])
+    }
+    throw err
+  }
+}
+
 /** Open the visit's JSONL file (created empty, so a zero-frame visit still cites a real file). */
 export function openBrowserScratchVisit(
   target: BrowserScratchTarget,
@@ -399,10 +441,11 @@ export function openBrowserScratchVisit(
       }
       return posix.join(target.containerDir, name)
     },
-    close(): HarScratchSummary {
+    close(exchangeIds: readonly string[]): HarScratchSummary {
       const errors = closeAll()
       if (failure !== null) throw withCloseErrors(failure, errors)
       if (errors.length > 0) throw closeFailure(errors)
+      writeVisitMeta(target.dir, { visitId, har: visitPath, frames, exchangeIds: [...exchangeIds] })
       return { path: visitPath, frames, wireIndex: indexPath }
     },
   })

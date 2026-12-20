@@ -236,6 +236,7 @@ function grantRuntime(result: Partial<BrowserVisitResult>) {
             xhrRequests: [],
             consoleMessages: [],
             exchanges: [],
+            exchangeIds: [],
             ...result,
           }) as unknown as BrowserVisitResult,
       },

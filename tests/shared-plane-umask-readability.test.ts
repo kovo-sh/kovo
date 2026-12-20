@@ -130,7 +130,7 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
       },
       { scrub: text => text },
     )
-    visit.close()
+    visit.close([])
 
     const { dirs, files } = walk(shared)
     const rel = (p: string) => relative(shared, p)

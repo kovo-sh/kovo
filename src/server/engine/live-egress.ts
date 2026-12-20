@@ -280,7 +280,7 @@ export function toBrokerRequest(
   req: V9EngineHttpRequest,
   onRaw: (raw: RawResponseCapture) => void,
   timeoutMs?: number,
-): { brokerReq: BrokerHttpRequest; usePersona: boolean } {
+): { brokerReq: BrokerHttpRequest & { readonly assignmentId: string }; usePersona: boolean } {
   const persona = req.principalId ? e.grant.personas?.get(req.principalId) : undefined
   const usePersona = Boolean(req.principalId && !req.capabilityId && persona)
   const method = normalizeHttpMethod(req.method)
@@ -500,7 +500,9 @@ function recordV9Exchange(
   e: V9EgressCtx,
   req: V9EngineHttpRequest,
   usePersona: boolean,
-  sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery' | 'csrfBind'>,
+  sent: Pick<BrokerHttpRequest, 'headers' | 'pathAndQuery' | 'csrfBind'> & {
+    readonly assignmentId: string
+  },
   wire: BrokerExchangeResult,
   raw: RawResponseCapture | null,
   sent0: { readonly atMs: number; readonly ledgerOrder: number },
@@ -539,7 +541,8 @@ function recordV9Exchange(
     exchange: res,
     secrets,
     requestedPersona: req.principalId,
-    attribution: { workerId: assignmentId },
+    // The hop's per-worker broker assignment (`toBrokerRequest`): concurrent swarm workers never share one `worker_id`.
+    attribution: { workerId: sent.assignmentId },
   })
   host.trace.count('swarm.exchange.host_id_passthrough')
   host.storage.noteEndpointProbe({
