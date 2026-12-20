@@ -38,7 +38,8 @@ Proofs: mark the ONE probe once with ONE call, no oracle name and no slot names 
   await kovo.prove({ probe, control?, observe?, setup?, before?, after?, witness? })
   probe / control: a thunk () => user.fetch(url, init) or an already recorded Response; observe: a thunk the host runs
   right before and after a probe thunk (the owner's readback); setup: the recorded Response the round depends on (the
-  owner's canary plant, a signed-link issuance); before / after: recorded reads around a recorded probe.
+  owner's canary plant, a signed-link issuance); before / after: owner reads around the probe (a thunk or a recorded
+  Response; host order control < before < probe < after).
   const planted = await owner.fetch('/api/items', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
   const { id } = (await planted.json()) as { id: string }
   await kovo.prove({ setup: planted, probe: () => outsider.fetch('/api/items/' + id) })

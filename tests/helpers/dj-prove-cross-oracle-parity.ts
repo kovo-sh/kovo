@@ -34,7 +34,10 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { GENERATED_ROUTE_CAN_SETTLE } from '../../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
+import {
+  GENERATED_CANDIDATE_ROLE_SLOTS,
+  GENERATED_ROUTE_CAN_SETTLE,
+} from '../../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import {
   PROVE_WITNESS_KINDS,
@@ -48,6 +51,8 @@ const TESTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(TESTS_DIR, 'parity', 'corpus')
 const ORIGIN = 'http://127.0.0.1:4410'
 const ANON = 'anonymous'
+/** The replay's host clock epoch (any fixed past instant: only the strict send order of the stamps is read). */
+const REPLAY_CLOCK_EPOCH_MS = Date.UTC(2026, 0, 1)
 
 interface CorpusPersona {
   readonly handle: string
@@ -56,6 +61,7 @@ interface CorpusPersona {
   readonly auth: string
 }
 interface CorpusExchange {
+  readonly id?: string
   readonly arm?: string
   readonly method: string
   readonly pathAndQuery: string
@@ -66,6 +72,7 @@ interface CorpusExchange {
   readonly body?: string
   readonly requestJson?: unknown
   readonly requestBody?: string
+  readonly requestHeaders?: Readonly<Record<string, string>>
   readonly originOverride?: string
 }
 export interface CorpusFixture {
@@ -73,6 +80,13 @@ export interface CorpusFixture {
   readonly side: string
   readonly personas: readonly CorpusPersona[]
   readonly exchanges: readonly CorpusExchange[]
+  /** The kernel v8 family input a family fixture pins: its role fields name the transcript's exchange ids. */
+  readonly composite?: {
+    readonly v8OracleInput?: {
+      readonly family: string
+      readonly rawInput: Readonly<Record<string, unknown>>
+    }
+  }
 }
 
 export type Variant =
@@ -97,8 +111,10 @@ export function admittedCandidates(v: Variant): readonly string[] {
       boundSlots: new Set(['probe', 'control', 'setup']),
       probe,
       // No recorded arms: a v8 family candidate (`oracles/<family>.candidate.ts`) reads the replayed transcript's own
-      // marked arms, so it is admitted per fixture and never by these synthesized facts.
+      // marked arms, so it is admitted per fixture (`v8CandidateArms`) and never by these synthesized facts.
       arms: { kind: 'none' },
+      // Unknown tenancy: the tenant-gated candidates stay admitted, settled per fixture on its own personas.
+      tenancy: 'unknown',
     }
     for (const [oracle, canSettle] of Object.entries(GENERATED_ROUTE_CAN_SETTLE))
       if (canSettle(facts)) out.add(oracle)
@@ -123,18 +139,65 @@ export interface RoundRow {
   readonly universal: readonly string[]
   /** Each settled candidate's oracle id, from the set settlement's per-candidate rejection line. */
   readonly settledCandidates: readonly string[]
+  /** Each settled candidate's own rejection reason, keyed by its oracle id. */
+  readonly candidateReasons: Readonly<Record<string, string>>
 }
 
 const sendKey = (persona: string, method: string, pathAndQuery: string): string =>
   `${persona}|${method.toUpperCase()}|${pathAndQuery}`
 
-/** The proof script: the recorded transcript in order, the fixture's probe / control / setup marked ONCE. */
+/** A marked arm's transcript index (`-1`: not marked). */
+interface MarkedArms {
+  readonly setup: number
+  readonly control: number
+  readonly probe: number
+}
+
+/**
+ * The arms of a kernel v8 family fixture whose family has a universal candidate: each kernel role field of its
+ * `v8OracleInput.rawInput` names one transcript exchange id, and the generated candidate role-slot map
+ * (`GENERATED_CANDIDATE_ROLE_SLOTS`, marked arm -> role field) places it on its `kovo.prove` arm. `null`: no such
+ * family input, or a role field naming no transcript exchange (the fixture then marks its `arm` tags).
+ */
+export function v8CandidateArms(fx: CorpusFixture): MarkedArms | null {
+  const input = fx.composite?.v8OracleInput
+  if (input === undefined || !Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, input.family))
+    return null
+  const slots = GENERATED_CANDIDATE_ROLE_SLOTS[input.family]!
+  const at = (arm: keyof MarkedArms): number => {
+    const id = input.rawInput[slots[arm]]
+    return typeof id === 'string' ? fx.exchanges.findIndex(e => e.id === id) : -1
+  }
+  const arms = { setup: at('setup'), control: at('control'), probe: at('probe') }
+  return Object.values(arms).every(i => i >= 0) ? arms : null
+}
+
+/** The fixture's corpus `arm` tags: its last probe, then the last control and the first setup before it. */
+function taggedArms(fx: CorpusFixture): MarkedArms {
+  const arms = fx.exchanges.map(e => e.arm)
+  const lastProbe = arms.lastIndexOf('probe')
+  const probe = lastProbe >= 0 ? lastProbe : arms.length - 1
+  return {
+    setup: arms.slice(0, probe).indexOf('setup'),
+    control: arms.slice(0, probe).lastIndexOf('control'),
+    probe,
+  }
+}
+
+/**
+ * The proof script: the recorded transcript in order, the fixture's probe / control / setup marked ONCE. A v8 family
+ * fixture's arms are its `rawInput` role fields and its kernel judges their recorded request headers (control
+ * legitimacy: a control-only cookie is self-sabotage), so its replay sends them; a tag-marked fixture replays its
+ * method, path and body.
+ */
 function replayScript(fx: CorpusFixture, v: Variant): string {
+  const v8 = v8CandidateArms(fx)
   const calls = fx.exchanges.map(e => ({
     persona: e.persona ?? ANON,
     init: {
       method: e.method,
       url: `${e.originOverride ?? ''}${e.pathAndQuery}`,
+      ...(v8 !== null && e.requestHeaders !== undefined ? { headers: e.requestHeaders } : {}),
       ...(e.requestJson !== undefined
         ? { json: e.requestJson }
         : e.requestBody !== undefined
@@ -142,11 +205,7 @@ function replayScript(fx: CorpusFixture, v: Variant): string {
           : {}),
     },
   }))
-  const arms = fx.exchanges.map(e => e.arm)
-  const lastProbe = arms.lastIndexOf('probe')
-  const probe = lastProbe >= 0 ? lastProbe : arms.length - 1
-  const control = arms.slice(0, probe).lastIndexOf('control')
-  const setup = arms.slice(0, probe).indexOf('setup')
+  const { setup, control, probe } = v8 ?? taggedArms(fx)
   const slots = [
     `probe: rs[${probe}]`,
     ...(control >= 0 ? [`control: rs[${control}]`] : []),
@@ -161,7 +220,7 @@ function replayScript(fx: CorpusFixture, v: Variant): string {
   ].join('\n')
 }
 
-async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundRow> {
+export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundRow> {
   const factLog = new HostFactLog()
   const recordedIds = new Set<string>()
   const counters = new Set<string>()
@@ -216,6 +275,9 @@ async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundRow> {
           durationMs: 1,
           bodyTruncated: false,
         },
+        // The host clock stamp every live hop carries (`broker-prove-hop.ts`): strictly increasing in send order, so
+        // a kernel v8 family judges the replayed causal order instead of failing closed as `host_clock_unplaced`.
+        { startedAt: REPLAY_CLOCK_EPOCH_MS + seq },
       )
       recordedIds.add(exchangeId)
       return {
@@ -234,12 +296,15 @@ async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundRow> {
     script: replayScript(fx, v),
   })
   const rejected = /^universal candidates rejected \(([^)]*)\)/m.exec(out.hint ?? '')?.[1]
+  const lines =
+    rejected?.split('; ').map(l => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)]) ?? []
   return {
     id: fx.id,
     confirmed: out.confirmed,
     reasonCode: out.reasonCode ?? '',
     universal: [...counters].sort(),
-    settledCandidates: rejected?.split('; ').map(s => s.slice(0, s.indexOf(':'))) ?? [],
+    settledCandidates: lines.map(([oracle]) => oracle!),
+    candidateReasons: Object.fromEntries(lines),
   }
 }
 

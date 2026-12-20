@@ -2,7 +2,7 @@
 import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { unwitnessed, singleProbe } from '../prove-sealed-round-facts.ts'
+import { singleProbe, singleTenantRound, unwitnessed } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   ...AUTHZ_ROUTE_ROWS.cross_tenant_read,
@@ -15,4 +15,5 @@ export const spec: RouteRow = {
  * Universal `kovo-run --prove` candidate (auto): a read probe (owner canary or host delta-mint foreign plant; the
  * kernel judges the tenancy).
  */
-export const canSettle: RouteCanSettle = f => unwitnessed(f) && singleProbe(f)?.read === true
+export const canSettle: RouteCanSettle = f =>
+  unwitnessed(f) && !singleTenantRound(f) && singleProbe(f)?.read === true

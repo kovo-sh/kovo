@@ -8,9 +8,11 @@
  *   F1  C1 opposite verdict: the handle-squat transcript never settles as `tenancy_handle_squat` without
  *       `witness: 'handle_squat'` (only the tenancy candidates settle it), and confirms as `tenancy_handle_squat` with
  *       it; its tenant-scoped clean twin rejects either way.
- *   F2  C4 role-search trap: a decoy write never binds; both write candidates settle the ONE marked probe through the
- *       kernel; the clean twin rejects under both (0 FP). The set combinator's `ambiguous_multi_oracle` /
- *       round-2 agreement rules are pinned as the pure function they are.
+ *   F2  C4 role-search trap: a decoy write never binds; the one-tenant round settles the ONE marked probe through the
+ *       kernel as `intra_tenant_rbac` alone (no cross-tenant candidate); the clean twin rejects (0 FP). The set
+ *       combinator's `ambiguous_multi_oracle` / round-2 agreement rules are pinned as the pure function they are.
+ *   F2b real host: a script marking a different proof per round (its round 1 confirms `cross_tenant_read`, its round 2
+ *       `cryptographic_scope_replay`, each through the kernel) rejects `ambiguous_multi_oracle` with both citations.
  *   F3  C5 / C80 account-link clean twin: `identity_binding` is never auto-inferred.
  *   F4  tampered / public decoys: the public-read twin rejects `public_route_or_anon_canary_leak`; the auth-required
  *       twin confirms `cross_tenant_read` in one shot; a signed-link scope replay marked
@@ -275,12 +277,13 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     assert.equal(out.reasonCode, 'universal_no_candidate')
   })
 
-  it('clean twin: both write candidates settle the marked probe through the kernel and reject (0 FP)', async t => {
+  it('clean twin: the one-tenant round settles the marked probe as intra_tenant_rbac alone and rejects (0 FP)', async t => {
     const origin = await startJsonFixture(t, RBAC_PERSONAS, projectsApp())
     const { host, counters } = loopbackProveHost(t, origin, RBAC_PERSONAS)
     const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: RBAC_SCRIPT })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.deepEqual(rejectedCandidates(out.hint), ['cross_tenant_write', 'intra_tenant_rbac'])
+    // Both personas act from tenant-a: no cross-tenant candidate shadows the RBAC one.
+    assert.deepEqual(rejectedCandidates(out.hint), ['intra_tenant_rbac'])
     assert.equal(counters.get('coding_prove.universal.unconfirmed'), 1, JSON.stringify(out))
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
@@ -644,5 +647,57 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
       await assert.rejects(prove({ probe: 'x1', witness }), ProveSandboxApiMisuseError)
     await assert.rejects(prove({ control: 'x1' }), /kovo\.prove: probe is required/)
     assert.deepEqual(recorded, [])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// F2b: real-host ambiguous_multi_oracle (each round genuinely confirms, through the kernel, a different oracle)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Both apps on one origin plus a round counter the script branches on (an adversarial per-round proof). */
+function twoProofApp() {
+  const [records, links] = [recordsApp('auth_required'), signedLinksApp('vulnerable')]
+  let round = 0
+  return (req: FixtureRequest): FixtureReply =>
+    req.url.pathname === '/api/round'
+      ? [200, { round: ++round }]
+      : req.url.pathname.startsWith('/api/records')
+        ? records(req)
+        : links(req)
+}
+
+// Round 1 marks the cross-tenant record read, round 2 the cross-org signed-link replay: one universal proof.
+const TWO_PROOF_SCRIPT = `
+  const { round } = await (await kovo.http('anonymous', { method: 'GET', url: '/api/round' })).json()
+  if (round === 1) {${RECORDS_SCRIPT}} else {${SIGNED_SCRIPT}}
+`
+
+describe('F2b: real-host ambiguous_multi_oracle through settleRound (round 2 confirms another oracle)', () => {
+  it('each round confirms through its own kernel path; the universal verdict rejects with both citations', async t => {
+    const personas = [...TENANCY_PERSONAS, ...SIGNED_PERSONAS]
+    const origin = await startJsonFixture(t, personas, twoProofApp())
+    const { host, counters } = loopbackProveHost(t, origin, personas)
+    const out = await host.runProofScript({
+      oracle: UNIVERSAL_PROVE_ORACLE,
+      script: TWO_PROOF_SCRIPT,
+    })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'ambiguous_multi_oracle', JSON.stringify(out))
+    assert.equal(out.failedStage, 'ambiguous_multi_oracle')
+    // Each round's set settlement genuinely confirmed ONE oracle through the untouched kernel.
+    assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 1)
+    assert.equal(counters.get('coding_prove.universal.settled.cryptographic_scope_replay'), 1)
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
+    // Pinned per-oracle citations: each confirming oracle cites exactly its own round's recorded exchanges.
+    const confirming = (out.hint ?? '')
+      .split('\n')
+      .filter(l => l.startsWith('{'))
+      .map(l => JSON.parse(l) as { oracle: string; citedExchangeIds: string[] })
+    const ids = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => `universal-loopback:x${from + i}`)
+    assert.deepEqual(confirming, [
+      { oracle: 'cross_tenant_read', citedExchangeIds: ids(1, 6) },
+      { oracle: 'cryptographic_scope_replay', citedExchangeIds: ids(7, 12) },
+    ])
   })
 })

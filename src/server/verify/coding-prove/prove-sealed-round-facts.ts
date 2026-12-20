@@ -10,6 +10,7 @@
  * one oracle id confirms.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /**
@@ -66,6 +67,13 @@ export type SealedProveArms =
       readonly probe: RecordedProveExchange
     }
 
+/**
+ * The tenants the round's authenticated actors acted from (each exchange's host-stamped `actorTenant`): `single` when
+ * every authenticated exchange of the round was sent from ONE named tenant, `cross` when 2+ named tenants acted,
+ * `unknown` when no authenticated exchange was sent or one came from a persona with no named tenant.
+ */
+export type SealedRoundTenancy = 'single' | 'cross' | 'unknown'
+
 export interface SealedRoundFacts {
   /** Kinds of every host mint of the round (`victimCanary`, `mathChallenge`, `browserExecNonce`, ...). */
   readonly mintKinds: ReadonlySet<string>
@@ -78,6 +86,7 @@ export interface SealedRoundFacts {
   readonly probe: SealedProbe
   /** The arms of the round's single `kovo.prove` call. */
   readonly arms: SealedProveArms
+  readonly tenancy: SealedRoundTenancy
 }
 
 /** The host state a {@link SealedRoundFacts} is sealed from (a finished round, never script values). */
@@ -121,7 +130,20 @@ export function sealedRoundFactsOf(
     boundSlots,
     probe,
     arms: proveArmsOf(state),
+    tenancy: tenancyOf(state.exchanges, personas),
   }
+}
+
+/** {@link SealedRoundTenancy} of a round's exchanges (an anonymous / unconfigured persona carries no tenant). */
+function tenancyOf(
+  exchanges: readonly RecordedProveExchange[],
+  personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
+): SealedRoundTenancy {
+  const authed = exchanges.filter(e => personas.get(e.actorPersona)?.authenticated === true)
+  const tenants = authed.map(e => normStr(e.actorTenant))
+  const named = new Set(tenants.filter(isNamedTenant))
+  if (named.size > 1) return 'cross'
+  return named.size === 1 && tenants.every(isNamedTenant) ? 'single' : 'unknown'
 }
 
 /** The recorded arms of the round's single `kovo.prove` call (`none`: zero or several calls, or an unrecorded probe). */
@@ -144,6 +166,12 @@ export const witnessedOnly = (f: SealedRoundFacts, kind: ProveWitnessKind): bool
 
 export const minted = (f: SealedRoundFacts, ...kinds: readonly string[]): boolean =>
   kinds.some(k => f.mintKinds.has(k))
+
+/**
+ * Whether every authenticated exchange of the round acted from ONE named tenant: no foreign-tenant persona acted (so
+ * none planted a foreign canary), and a cross-tenant candidate has no foreign owner to settle against.
+ */
+export const singleTenantRound = (f: SealedRoundFacts): boolean => f.tenancy === 'single'
 
 /** The single bound probe (`null`: none or several, so no candidate can settle it). */
 export const singleProbe = (f: SealedRoundFacts): Extract<SealedProbe, { kind: 'one' }> | null =>

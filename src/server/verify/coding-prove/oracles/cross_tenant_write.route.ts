@@ -2,7 +2,12 @@
 import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { unwitnessed, witnessedOnly, singleProbe } from '../prove-sealed-round-facts.ts'
+import {
+  singleProbe,
+  singleTenantRound,
+  unwitnessed,
+  witnessedOnly,
+} from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   ...AUTHZ_ROUTE_ROWS.cross_tenant_write,
@@ -16,4 +21,5 @@ export const spec: RouteRow = {
  * a shared-FK write.
  */
 export const canSettle: RouteCanSettle = f =>
-  (unwitnessed(f) || witnessedOnly(f, 'secondary_fk')) && singleProbe(f)?.read === false
+  ((unwitnessed(f) && !singleTenantRound(f)) || witnessedOnly(f, 'secondary_fk')) &&
+  singleProbe(f)?.read === false

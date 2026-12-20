@@ -419,8 +419,9 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   prove: member(
     '(input: KovoProveInput) => Promise<KovoProveResult>',
     'Universal proof marker, settled by a bare `kovo-run --prove` (no oracle token): mark the ONE `probe` (a thunk',
-    'the host runs, or a recorded response) and optionally its `control`, owner `observe` reads (thunk probe) or',
-    '`before`/`after` (recorded probe) and the owner-canary `setup`. The host settles through the one oracle its',
+    'the host runs, or a recorded response) and optionally its `control`, owner `before`/`after` reads (thunk or',
+    'recorded; host order `control < before < probe < after`) or one `observe` thunk for both, and the owner-canary',
+    '`setup`. The host settles through the one oracle its',
     'sealed facts (mints, witness, probe) admit; 2+ confirming oracles fail closed (`ambiguous_multi_oracle`).',
     'Add `witness: { kind }` only for a physical transducer or a clean-twin family (`handle_squat`, `field_scope`).',
   ),
@@ -691,7 +692,7 @@ interface KovoDiffHostControlResult<S> {
 type KovoExchangeOrThunk = KovoExchangeRef | (() => Promise<KovoResponse>)
 /** A physically distinct transducer or an irreducible clean-twin disambiguator (never needed for plain HTTP proofs). */
 interface KovoProveWitness { readonly kind: ${unionOf(PROVE_WITNESS_KINDS)} }
-/** \`kovo.prove\`: \`control < observe < probe < observe\` (thunks), or recorded \`before < probe < after\`. */
+/** \`kovo.prove\`: host order \`control < before < probe < after\`; thunks run there, recorded arms must sit there. */
 interface KovoProveInput {
   readonly probe: KovoExchangeOrThunk
   readonly control?: KovoExchangeOrThunk
@@ -699,8 +700,10 @@ interface KovoProveInput {
   readonly setup?: KovoExchangeRef
   /** Owner readback the host runs right before and after a probe thunk. */
   readonly observe?: () => Promise<KovoResponse>
-  readonly before?: KovoExchangeRef
-  readonly after?: KovoExchangeRef
+  /** Owner readback right before the probe (a thunk needs a probe thunk). */
+  readonly before?: KovoExchangeOrThunk
+  /** Owner readback right after the probe (a recorded one needs a recorded probe). */
+  readonly after?: KovoExchangeOrThunk
   readonly witness?: KovoProveWitness
 }
 /** Each marked arm's response (\`null\`: not marked). */

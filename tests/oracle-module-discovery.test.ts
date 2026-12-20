@@ -50,9 +50,10 @@ const ROUTE_ROW_DEPS = [
   'oracle-spec-authz-rows.ts',
   'oracle-spec-session-lifecycle-rows.ts',
   'oracle-spec-recipe-copy.ts',
-  // The route rows' universal candidate predicates (`canSettle`) and their one core import.
+  // The route rows' universal candidate predicates (`canSettle`) and their core / kernel-leaf imports.
   'prove-sealed-round-facts.ts',
   '../../core/http/method-semantics.ts',
+  '../../kernel/support/tenant-identity.ts',
 ].map(f => `src/server/verify/coding-prove/${f}`)
 
 type Run = { status: number | null; stdout: string; stderr: string }

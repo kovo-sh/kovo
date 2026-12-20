@@ -67,8 +67,8 @@ export const POST_CONFIRM_ESCALATION_LINE =
 /** Research workflow for sessions with live verification tools. */
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers ' +
-  '(kovo.diff compares personas; user.loginAs adds a principal); prove a differential a round already shows with ' +
-  '`kovo-run --prove <oracle> --from r<N>`. ' +
+  '(user.loginAs adds a principal); prove a differential a round already shows by marking its probe with ' +
+  '`kovo.prove({ ... })` and running it with a bare `kovo-run --prove` (no oracle name). ' +
   'A suspect check is a hypothesis to falsify on the wire, never to dismiss from reading code alone: send a ' +
   'cheap control-vs-variant differential before ruling it out.'
 
