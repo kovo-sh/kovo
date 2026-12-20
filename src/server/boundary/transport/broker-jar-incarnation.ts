@@ -54,7 +54,6 @@ export interface PrincipalLineageRegistry {
   nextJarIncarnation(runKey: string): number
   beginHop(runKey: string, personaHandle: string): PrincipalHop
   beginExternalChannel(runKey: string, personaHandle: string): PrincipalChannel
-  notePrincipalEpochBump(runKey: string, personaHandle: string): void
   /** Release the run's counters (later values restart above every released one). */
   disposeRun(runKey: string): void
 }
@@ -123,9 +122,6 @@ export function createPrincipalLineageRegistry(): PrincipalLineageRegistry {
           if (sentClientActivity) state.principalEpoch += 1
         },
       }
-    },
-    notePrincipalEpochBump(runKey, personaHandle) {
-      stateOf(runKey, personaHandle).principalEpoch += 1
     },
     disposeRun(runKey) {
       floor = Math.max(floor, incarnations.get(runKey) ?? 0)

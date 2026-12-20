@@ -489,3 +489,23 @@ describe('DJ-RCP S2 pure lineage rules', () => {
     assert.equal(other.setCookieLineTruncated, false)
   })
 })
+
+describe('principal lineage registry surface (pmr-969682dd6542)', () => {
+  test('the principal epoch moves only through a hop settle or a channel close', () => {
+    const registry = createPrincipalLineageRegistry()
+    assert.deepEqual(Object.keys(registry).sort(), [
+      'beginExternalChannel',
+      'beginHop',
+      'disposeRun',
+      'nextJarIncarnation',
+    ])
+    const hop = registry.beginHop('run', 'p')
+    assert.equal(
+      hop.settle({ bumpEpoch: true }).principalEpochAtSettle,
+      hop.principalEpochAtSend + 1,
+    )
+    const channel = registry.beginExternalChannel('run', 'p')
+    channel.close(true)
+    assert.equal(registry.beginHop('run', 'p').principalEpochAtSend, hop.principalEpochAtSend + 2)
+  })
+})
