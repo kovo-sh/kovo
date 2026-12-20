@@ -6,6 +6,9 @@
  *     sidecar the round still resolves to its exchanges (`call_sidecar_absent`); a relayed round (`toolCallId: null`) resolves as `relayed`.
  *   - `visitId <-> exchangeId`: a browser visit is `browser/<visitId>.jsonl`; `browser/<visitId>.meta.json` names its
  *     exchanges. Without the meta sidecar the visit resolves to its frame count only (`meta_sidecar_absent`).
+ *   - `visitId -> toolCallId`: derived, never read from the visit sidecar (its writer records no tool call). A visit
+ *     belongs to every tool call whose round archived one of the visit's exchange ids (`exchangeIds` shared between
+ *     `browser/<visitId>.meta.json` and `exchanges/r<N>-e<M>.meta.json`, round -> call via `r<N>.call.json`).
  *   - Counterfactual `why`: the run's kernel-input snapshots through the UNCHANGED diagnostic analyzer
  *     (`analyzeCounterfactuals` / `rejectTuplesFromSnapshots`), the same calls `scripts/kovo-why.ts` native KIS mode
  *     makes; no oracle logic lives here.
@@ -94,13 +97,7 @@ function parseVisitMeta(
   if (!isRec(v)) return 'not a JSON object'
   if (v.visitId !== visitId) return 'visitId does not match file name'
   if (!isStringArray(v.exchangeIds)) return 'exchangeIds is not a string array'
-  if (v.toolCallId !== undefined && v.toolCallId !== null && typeof v.toolCallId !== 'string')
-    return 'toolCallId is not a string'
-  return {
-    visitId,
-    exchangeIds: v.exchangeIds,
-    toolCallId: typeof v.toolCallId === 'string' ? v.toolCallId : null,
-  }
+  return { visitId, exchangeIds: v.exchangeIds }
 }
 
 /** Every explore round of one worker scratch dir, in round order. */
@@ -152,13 +149,7 @@ function readVisits(scratchDir: string): VisitLink[] {
       const parsed = parseVisitMeta(meta, visitId)
       return typeof parsed === 'string'
         ? { kind: 'meta_sidecar_invalid', visitId, frames, reason: parsed }
-        : {
-            kind: 'linked',
-            visitId,
-            frames,
-            exchangeIds: parsed.exchangeIds,
-            toolCallId: parsed.toolCallId,
-          }
+        : { kind: 'linked', visitId, frames, exchangeIds: parsed.exchangeIds }
     })
 }
 
@@ -175,7 +166,6 @@ export function readScratchJoins(scope: ScratchScope): ScratchJoins {
 
 const visitExchangeIds = (v: VisitLink): readonly string[] =>
   v.kind === 'linked' ? v.exchangeIds : []
-const visitToolCallId = (v: VisitLink): string | null => (v.kind === 'linked' ? v.toolCallId : null)
 const roundToolCallId = (r: RoundLink): string | null => (r.kind === 'linked' ? r.toolCallId : null)
 
 /** Rounds / visits citing one exchange id. */
@@ -189,12 +179,17 @@ export function joinsForExchange(
   }
 }
 
-/** One tool call resolved to its session turn and the rounds / visits its sidecars attribute to it. */
+/**
+ * One tool call resolved to its session turn, the rounds its `r<N>.call.json` sidecars attribute to it, and the visits
+ * sharing an exchange id with one of those rounds.
+ */
 export function joinToolCall(
   session: SessionRead,
   joins: ScratchJoins,
   toolCallId: string,
 ): ToolCallJoin {
+  const rounds = joins.rounds.filter(r => roundToolCallId(r) === toolCallId)
+  const roundExchangeIds = new Set(rounds.flatMap(r => r.exchangeIds))
   const turn =
     session.kind === 'read'
       ? session.turns.find(t => t.toolCalls.some(c => c.id === toolCallId))
@@ -203,8 +198,8 @@ export function joinToolCall(
     toolCallId,
     turn:
       turn === undefined ? { kind: 'not_found', id: toolCallId } : { kind: 'found', value: turn },
-    rounds: joins.rounds.filter(r => roundToolCallId(r) === toolCallId),
-    visits: joins.visits.filter(v => visitToolCallId(v) === toolCallId),
+    rounds,
+    visits: joins.visits.filter(v => visitExchangeIds(v).some(id => roundExchangeIds.has(id))),
   }
 }
 

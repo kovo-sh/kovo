@@ -244,6 +244,7 @@ function recordedPairReplay(
     notes: new Map(),
     console: new ProveConsoleBuffer(text => text),
     session: 'distilled-v4-quote-frame-replay',
+    personaSessionOf: () => 'distilled-v4-quote-frame-replay',
     caller: { kind: 'run_session' as const },
     bindings: newProveRoundBindings(),
     ...newRoundExecLedgers(),

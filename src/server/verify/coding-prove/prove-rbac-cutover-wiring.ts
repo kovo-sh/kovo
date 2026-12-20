@@ -140,16 +140,22 @@ export function mergeRbacWitnessTranscript(
 }
 
 /**
- * The kernel `controlExchanges` of a round: an H2 `same_handler_read_framing` premise's specificity control is the
- * probe principal's own same-framing 2xx (a premise leg), never a lower-role control whose 2xx vetoes the probe as a
- * public operation.
+ * The kernel `controlExchanges` of a round: an H2 `same_handler_read_framing` premise's specificity control (and a
+ * DJ-VIS `visibility_item_collection_parity` premise's specificity control and unfiltered member collection read) is
+ * the probe principal's own 2xx (a premise leg), never a lower-role control whose 2xx vetoes the probe as a public
+ * operation.
  */
 export function controlExchangesFor<E extends { readonly exchangeId: string }>(
   premise: IntraTenantRolePremise | null,
   controls: readonly E[],
 ): readonly E[] {
-  if (premise?.kind !== 'same_handler_read_framing') return controls
-  return controls.filter(e => e.exchangeId !== premise.specificityControlId)
+  const legs =
+    premise?.kind === 'same_handler_read_framing'
+      ? [premise.specificityControlId]
+      : premise?.kind === 'visibility_item_collection_parity'
+        ? [premise.specificityControlId, premise.memberCollectionId]
+        : []
+  return legs.length === 0 ? controls : controls.filter(e => !legs.includes(e.exchangeId))
 }
 
 /**

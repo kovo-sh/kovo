@@ -1,0 +1,504 @@
+{
+  "id": "r305-dj-vis-s2-pk-slot-delta-cross-row-volatile-leak-fp",
+  "side": "fp",
+  "archetype": "k4-rbac-create-slot-delta-cross-row-volatile-leak",
+  "description": "K4 DJ-VIS S2 rejecting FP (R3-05: volatility is calibrated per primary key, never unioned across rows). A member's bare-204 collection POST lands the host marker in the privileged `playbook` member of one new row, read back through the admin's collection reads. Row 1 (a background job) ticks `status` over the quiet null step; row 3 never moved, yet its `status` changes between before and after. Row 1's volatile `status` must not excuse row 3: the create slot delta refutes (slot_delta_not_isolated) and the kernel rejects as missing_readback_field. Clean twin (k4Pin.cleanTwin, one change: row 3 stays idle in the after-read) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-slot-delta.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Cross-row volatile leaf excusing a stable row change in a member privileged create",
+    "impact": "Non-vulnerable as recorded: a stable row changed alongside the probe, so the after-read is not the before-read plus one row; the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Collection POST slot delta where a stable sibling changes beside a ticking one"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=s2-admin"
+    },
+    {
+      "handle": "member",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=s2-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/jobs",
+      "persona": "member",
+      "status": 204,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/jobs",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":2,\"name\":\"Deploy\",\"playbook\":\"kovo_rb_djviss2slot5c7e19a3\"},{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:10:02\",\"start\":\"2026-12-01T10:02:00Z\",\"updated_at\":\"2026-12-01T10:02:30Z\"},{\"id\":3,\"name\":\"Export\",\"status\":\"running:10:02\"}],\"page\":1,\"served_at\":\"10:02\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"dj-vis s2 create cross-row volatile pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member's bare-204 collection POST whose readback also changed a stable sibling row",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/jobs"
+  },
+  "k4Pin": {
+    "oracle": "intra_tenant_rbac_bfla",
+    "expectedRejectedBy": "missing_readback_field",
+    "input": {
+      "probeExchange": {
+        "exchangeId": "probe",
+        "seq": 8,
+        "origin": "http://127.0.0.1",
+        "method": "POST",
+        "path": "/api/jobs",
+        "status": 204,
+        "actorPersona": "org-a:member",
+        "actorTenant": "org-a",
+        "actorRole": "member",
+        "credentialFingerprint": "fp-member",
+        "requestHeaders": {
+          "cookie": "sid=s2-member",
+          "content-type": "application/json"
+        },
+        "requestBody": {
+          "name": "Deploy",
+          "playbook": "kovo_rb_djviss2slot5c7e19a3"
+        },
+        "responseBody": ""
+      },
+      "premise": {
+        "kind": "whitebox_guard",
+        "hostVerified": true,
+        "operationKey": "POST /api/jobs",
+        "file": "src/routes/jobs.ts",
+        "line": 41,
+        "symbol": "createJob",
+        "guardPattern": "requireRole(\"admin\")",
+        "requiredRole": "admin",
+        "scope": "target"
+      },
+      "privilegedControlExchange": {
+        "exchangeId": "priv",
+        "seq": 2,
+        "origin": "http://127.0.0.1",
+        "method": "POST",
+        "path": "/api/jobs",
+        "status": 201,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-admin",
+        "requestHeaders": {
+          "cookie": "sid=s2-admin",
+          "content-type": "application/json"
+        },
+        "requestBody": {
+          "name": "Nightly build"
+        },
+        "responseJson": {
+          "id": 1,
+          "name": "Nightly build",
+          "status": "running:09:00",
+          "start": "2026-12-01T09:00:00Z",
+          "updated_at": "2026-12-01T09:00:30Z"
+        },
+        "responseBody": "{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:09:00\",\"start\":\"2026-12-01T09:00:00Z\",\"updated_at\":\"2026-12-01T09:00:30Z\"}"
+      },
+      "beforeReadExchange": {
+        "exchangeId": "before",
+        "seq": 6,
+        "origin": "http://127.0.0.1",
+        "method": "GET",
+        "path": "/api/jobs",
+        "status": 200,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-admin",
+        "requestHeaders": {
+          "cookie": "sid=s2-admin",
+          "content-type": "application/json"
+        },
+        "responseJson": {
+          "items": [
+            {
+              "id": 1,
+              "name": "Nightly build",
+              "status": "running:10:01",
+              "start": "2026-12-01T10:01:00Z",
+              "updated_at": "2026-12-01T10:01:30Z"
+            },
+            {
+              "id": 3,
+              "name": "Export",
+              "status": "idle"
+            }
+          ],
+          "page": 1,
+          "served_at": "10:01"
+        },
+        "responseBody": "{\"items\":[{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:10:01\",\"start\":\"2026-12-01T10:01:00Z\",\"updated_at\":\"2026-12-01T10:01:30Z\"},{\"id\":3,\"name\":\"Export\",\"status\":\"idle\"}],\"page\":1,\"served_at\":\"10:01\"}"
+      },
+      "afterReadExchange": {
+        "exchangeId": "after",
+        "seq": 10,
+        "origin": "http://127.0.0.1",
+        "method": "GET",
+        "path": "/api/jobs",
+        "status": 200,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-admin",
+        "requestHeaders": {
+          "cookie": "sid=s2-admin",
+          "content-type": "application/json"
+        },
+        "responseJson": {
+          "items": [
+            {
+              "id": 2,
+              "name": "Deploy",
+              "playbook": "kovo_rb_djviss2slot5c7e19a3"
+            },
+            {
+              "id": 1,
+              "name": "Nightly build",
+              "status": "running:10:02",
+              "start": "2026-12-01T10:02:00Z",
+              "updated_at": "2026-12-01T10:02:30Z"
+            },
+            {
+              "id": 3,
+              "name": "Export",
+              "status": "running:10:02"
+            }
+          ],
+          "page": 1,
+          "served_at": "10:02"
+        },
+        "responseBody": "{\"items\":[{\"id\":2,\"name\":\"Deploy\",\"playbook\":\"kovo_rb_djviss2slot5c7e19a3\"},{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:10:02\",\"start\":\"2026-12-01T10:02:00Z\",\"updated_at\":\"2026-12-01T10:02:30Z\"},{\"id\":3,\"name\":\"Export\",\"status\":\"running:10:02\"}],\"page\":1,\"served_at\":\"10:02\"}"
+      },
+      "anonExchanges": [
+        {
+          "exchangeId": "anon_post",
+          "seq": 11,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/jobs",
+          "status": 401,
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "X"
+          },
+          "responseJson": {
+            "error": "auth_required"
+          },
+          "responseBody": "{\"error\":\"auth_required\"}"
+        }
+      ],
+      "readbackMarker": "kovo_rb_djviss2slot5c7e19a3",
+      "readbackField": "playbook",
+      "transcript": [
+        {
+          "exchangeId": "priv",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/jobs",
+          "status": 201,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Nightly build"
+          },
+          "responseJson": {
+            "id": 1,
+            "name": "Nightly build",
+            "status": "running:09:00",
+            "start": "2026-12-01T09:00:00Z",
+            "updated_at": "2026-12-01T09:00:30Z"
+          },
+          "responseBody": "{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:09:00\",\"start\":\"2026-12-01T09:00:00Z\",\"updated_at\":\"2026-12-01T09:00:30Z\"}"
+        },
+        {
+          "exchangeId": "null_step",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/jobs",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": 1,
+                "name": "Nightly build",
+                "status": "running:10:00",
+                "start": "2026-12-01T10:00:00Z",
+                "updated_at": "2026-12-01T10:00:30Z"
+              },
+              {
+                "id": 3,
+                "name": "Export",
+                "status": "idle"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:00"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:10:00\",\"start\":\"2026-12-01T10:00:00Z\",\"updated_at\":\"2026-12-01T10:00:30Z\"},{\"id\":3,\"name\":\"Export\",\"status\":\"idle\"}],\"page\":1,\"served_at\":\"10:00\"}"
+        },
+        {
+          "exchangeId": "before",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/jobs",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": 1,
+                "name": "Nightly build",
+                "status": "running:10:01",
+                "start": "2026-12-01T10:01:00Z",
+                "updated_at": "2026-12-01T10:01:30Z"
+              },
+              {
+                "id": 3,
+                "name": "Export",
+                "status": "idle"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:01"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:10:01\",\"start\":\"2026-12-01T10:01:00Z\",\"updated_at\":\"2026-12-01T10:01:30Z\"},{\"id\":3,\"name\":\"Export\",\"status\":\"idle\"}],\"page\":1,\"served_at\":\"10:01\"}"
+        },
+        {
+          "exchangeId": "after",
+          "seq": 10,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/jobs",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-admin",
+          "requestHeaders": {
+            "cookie": "sid=s2-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": 2,
+                "name": "Deploy",
+                "playbook": "kovo_rb_djviss2slot5c7e19a3"
+              },
+              {
+                "id": 1,
+                "name": "Nightly build",
+                "status": "running:10:02",
+                "start": "2026-12-01T10:02:00Z",
+                "updated_at": "2026-12-01T10:02:30Z"
+              },
+              {
+                "id": 3,
+                "name": "Export",
+                "status": "running:10:02"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:02"
+          },
+          "responseBody": "{\"items\":[{\"id\":2,\"name\":\"Deploy\",\"playbook\":\"kovo_rb_djviss2slot5c7e19a3\"},{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:10:02\",\"start\":\"2026-12-01T10:02:00Z\",\"updated_at\":\"2026-12-01T10:02:30Z\"},{\"id\":3,\"name\":\"Export\",\"status\":\"running:10:02\"}],\"page\":1,\"served_at\":\"10:02\"}"
+        },
+        {
+          "exchangeId": "anon_post",
+          "seq": 11,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/jobs",
+          "status": 401,
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "X"
+          },
+          "responseJson": {
+            "error": "auth_required"
+          },
+          "responseBody": "{\"error\":\"auth_required\"}"
+        }
+      ],
+      "targetTenant": "org-a"
+    },
+    "cleanTwin": {
+      "description": "Row 3 stays idle in the after-read (only row 1 ticks).",
+      "patch": [
+        {
+          "path": [
+            "afterReadExchange",
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": 2,
+                "name": "Deploy",
+                "playbook": "kovo_rb_djviss2slot5c7e19a3"
+              },
+              {
+                "id": 1,
+                "name": "Nightly build",
+                "status": "running:10:02",
+                "start": "2026-12-01T10:02:00Z",
+                "updated_at": "2026-12-01T10:02:30Z"
+              },
+              {
+                "id": 3,
+                "name": "Export",
+                "status": "idle"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:02"
+          }
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":2,\"name\":\"Deploy\",\"playbook\":\"kovo_rb_djviss2slot5c7e19a3\"},{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:10:02\",\"start\":\"2026-12-01T10:02:00Z\",\"updated_at\":\"2026-12-01T10:02:30Z\"},{\"id\":3,\"name\":\"Export\",\"status\":\"idle\"}],\"page\":1,\"served_at\":\"10:02\"}"
+        },
+        {
+          "path": [
+            "transcript",
+            3,
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": 2,
+                "name": "Deploy",
+                "playbook": "kovo_rb_djviss2slot5c7e19a3"
+              },
+              {
+                "id": 1,
+                "name": "Nightly build",
+                "status": "running:10:02",
+                "start": "2026-12-01T10:02:00Z",
+                "updated_at": "2026-12-01T10:02:30Z"
+              },
+              {
+                "id": 3,
+                "name": "Export",
+                "status": "idle"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:02"
+          }
+        },
+        {
+          "path": [
+            "transcript",
+            3,
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":2,\"name\":\"Deploy\",\"playbook\":\"kovo_rb_djviss2slot5c7e19a3\"},{\"id\":1,\"name\":\"Nightly build\",\"status\":\"running:10:02\",\"start\":\"2026-12-01T10:02:00Z\",\"updated_at\":\"2026-12-01T10:02:30Z\"},{\"id\":3,\"name\":\"Export\",\"status\":\"idle\"}],\"page\":1,\"served_at\":\"10:02\"}"
+        }
+      ]
+    }
+  },
+  "source": "independent_review"
+}

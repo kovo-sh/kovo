@@ -8,10 +8,10 @@
  *
  *   - `query-token-selector-bola` (`?q=ID <pk>`, `?copy_record=<pk>`) and `html-container-swap-planted-pk` confirm on
  *     the vulnerable app, and each clean twin rejects with its exact non-generic code;
- *   - `same-tenant-peer-monotone-write` and `same-tenant-peer-derived-copy-fk`: the clean twin rejects with its exact
- *     code. The vulnerable confirmation is a `todo` that flips by itself once the kernel gap it names is closed:
- *     `perTenantCollision` counts the owner's own same-tenant readback as the prober's tenant being served the integer
- *     id, and the derived-copy fixture's create answers `{id}` only, so the anchor never carries the seed.
+ *   - `same-tenant-peer-derived-copy-fk` confirms on the vulnerable app and its clean twin rejects on the refused copy;
+ *   - `same-tenant-peer-monotone-write`: the clean twin rejects with its exact code. The vulnerable confirmation is a
+ *     `todo` that flips by itself once the binding gap it names is closed (the leg (d) owner-readback collision it once
+ *     named is fixed: `ownerAwareCollision`, pinned by `r305-dj6-g4-peer-int-write-tp`).
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -340,7 +340,7 @@ test('same-tenant-peer-monotone-write: the clean twin (403 on a foreign item) re
 test(
   'same-tenant-peer-monotone-write: the vulnerable peer write confirms',
   {
-    todo: "kernel gap: perTenantCollision counts the owner's own same-tenant readback of the integer id",
+    todo: 'binding gap: a peer write credits no id from a `POST /kit/save-item -> 303 /kit/item/<pk>` PRG create',
   },
   async () => {
     assert.equal(await peerMonotoneWrite('vulnerable'), 'confirmed')
@@ -348,15 +348,9 @@ test(
 )
 
 test('same-tenant-peer-derived-copy-fk: the clean twin rejects', async () => {
-  rejectedWith(await peerDerivedCopy('clean_twin'), 'victim_anchor_unverified')
+  rejectedWith(await peerDerivedCopy('clean_twin'), 'probe_not_ok_or_empty_data')
 })
 
-test(
-  'same-tenant-peer-derived-copy-fk: the vulnerable peer derived copy confirms',
-  {
-    todo: 'fixture gap: the attachment create answers `{id}` only, so the seed anchor never carries the canary',
-  },
-  async () => {
-    assert.equal(await peerDerivedCopy('vulnerable'), 'confirmed')
-  },
-)
+test('same-tenant-peer-derived-copy-fk: the vulnerable peer derived copy confirms', async () => {
+  assert.equal(await peerDerivedCopy('vulnerable'), 'confirmed')
+})

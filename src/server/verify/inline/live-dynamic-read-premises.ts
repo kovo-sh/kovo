@@ -12,6 +12,8 @@ import {
   type SameHandlerReadFramingPremise,
 } from '../../kernel/support/rbac-wire-read-premise.ts'
 import { repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
+import type { VisibilityItemCollectionPremise } from '../../kernel/support/rbac-wire-visibility-denial.ts'
+import { collectCollectionItemPrimaryIds } from '../../kernel/support/rbac-wire-premise-kit.ts'
 import { nonCredHeadersMatch } from '../../kernel/support/request-credentials.ts'
 import type { ResponseCarrier } from '../../kernel/support/response-leaves.ts'
 import { stableJson } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
@@ -37,6 +39,10 @@ export type ReadPremiseUnresolvedReason =
   | 'read_premise_no_specificity_control'
   | 'read_premise_no_post_probe_denial'
   | 'read_premise_no_custody_residue'
+  | 'visibility_no_not_found_witness'
+  | 'visibility_no_specificity_control'
+  | 'visibility_no_post_probe_denial'
+  | 'visibility_no_collection_differential'
 
 /** A resolved read premise `P` (+ ledger witnesses to inject), or the first missing leg. */
 export type ReadPremiseOutcome<P> =
@@ -328,6 +334,158 @@ export function resolveLiveReadFramingPremise(
         memberDeniedId: w.memberExchange.exchangeId,
         specificityControlId: control.exchangeId,
         reDeniedId: reDenial.exchangeId,
+        sibEffectRank: 0,
+        ...(w.attestedAuthHeaders.length > 0
+          ? { attestedAuthHeaders: [...w.attestedAuthHeaders] }
+          : {}),
+      },
+      injectedExchanges: [w.ownerExchange, w.memberExchange],
+      aliveSource: 'none',
+    }
+  }
+  return unresolved(firstMiss)
+}
+
+const segsOf = (pq: string): string[] =>
+  splitTarget(pq)
+    .base.split('/')
+    .filter(Boolean)
+    .map(seg => norm(decodeURIComponentSafe(seg)))
+const sameSegs = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((s, i) => s === b[i])
+type Addressable = { readonly method: string; readonly origin: string; readonly status: number }
+const getOn = (e: Addressable, origin: string): boolean =>
+  e.method.toUpperCase() === 'GET' && normOrigin(e.origin) === origin
+
+/**
+ * DJ-VIS S1: resolve a `visibility_item_collection_parity` premise for a READ probe `GET P?<k>=R` from a ledger
+ * `visibility_not_found` (or JSON GET 403) witness on `GET P/R`, else name the first missing leg. Diagnostics only: the
+ * untouched kernel re-derives every invariant (first-touch bracket, lifecycle, request-plane closure, filtered list,
+ * full-record parity, anonymous veto) from the transcript.
+ */
+export function resolveLiveVisibilityItemCollectionPremise(
+  input: ResolveDynamicPremiseInput,
+): ReadPremiseOutcome<VisibilityItemCollectionPremise> {
+  const { probe, probeReq, roleOf, probeRank } = input
+  if (
+    !probeReq.isReadOperation ||
+    probeReq.transport !== 'rest' ||
+    probe.method.toUpperCase() !== 'GET'
+  )
+    return unresolved('read_premise_probe_not_read')
+  const tenant = norm(input.tenant),
+    actor = norm(probe.actorPersona),
+    origin = normOrigin(probe.origin)
+  const { query } = splitTarget(rbacPathAndQuery(probe))
+  const ids = new Set([...query.values()].map(norm))
+  const rid = ids.size === 1 ? [...ids][0]! : ''
+  const probeSegs = segsOf(rbacPathAndQuery(probe)),
+    itemSegs = [...probeSegs, rid]
+  if (!tenant || !actor || !rid) return unresolved('visibility_no_not_found_witness')
+  const outranks = (persona: string | null | undefined): boolean => {
+    const r = roleOf(persona)
+    return !!r?.role && r.roleRank > probeRank && norm(r.tenant) === tenant
+  }
+  const witnesses = (input.witnesses ?? []).filter(
+    (w: LiveDynamicDenialWitness) =>
+      (w.kind === 'visibility_not_found' ||
+        (w.kind === 'operation_denial' && w.memberExchange.status === 403)) &&
+      getOn(w.memberExchange, origin) &&
+      norm(w.tenant) === tenant &&
+      norm(w.memberExchange.persona) === actor &&
+      outranks(w.ownerExchange.persona) &&
+      splitTarget(w.memberExchange.pathAndQuery).query.size === 0 &&
+      sameSegs(segsOf(w.memberExchange.pathAndQuery), itemSegs),
+  )
+  if (witnesses.length === 0) return unresolved('visibility_no_not_found_witness')
+  const seqOf = (e: IntraTenantRbacExchange): number => e.seq ?? Number.NaN
+  const others = input.allExchanges.filter(
+    e => e.exchangeId !== probe.exchangeId && getOn(e, origin) && norm(e.actorTenant) === tenant,
+  )
+  const mine = others.filter(e => norm(e.actorPersona) === actor)
+  const bare = (e: IntraTenantRbacExchange): boolean =>
+    splitTarget(rbacPathAndQuery(e)).query.size === 0
+  const at = (e: IntraTenantRbacExchange, segs: readonly string[]): boolean =>
+    bare(e) && sameSegs(segsOf(rbacPathAndQuery(e)), segs)
+  const refused = (e: IntraTenantRbacExchange): boolean => e.status === 404 || e.status === 403
+  let firstMiss: ReadPremiseUnresolvedReason = 'visibility_no_specificity_control'
+  const order: readonly ReadPremiseUnresolvedReason[] = [
+    'visibility_no_specificity_control',
+    'visibility_no_post_probe_denial',
+    'visibility_no_collection_differential',
+  ]
+  const missAt = (r: ReadPremiseUnresolvedReason): void => {
+    if (order.indexOf(r) > order.indexOf(firstMiss)) firstMiss = r
+  }
+  for (const w of witnesses) {
+    const memSeq = input.allExchanges.find(e => e.exchangeId === w.memberExchange.exchangeId)?.seq
+    const reDenied = mine.find(e => refused(e) && at(e, itemSegs) && seqOf(e) > seqOf(probe))
+    const control = mine.find(e => {
+      const s = segsOf(rbacPathAndQuery(e))
+      return (
+        is2xx(e.status) &&
+        bare(e) &&
+        sameSegs(s.slice(0, -1), probeSegs) &&
+        s.length === itemSegs.length &&
+        s.at(-1) !== rid &&
+        (memSeq === undefined || seqOf(e) > memSeq) &&
+        (reDenied === undefined || seqOf(e) < seqOf(reDenied))
+      )
+    })
+    if (!control) {
+      missAt('visibility_no_specificity_control')
+      continue
+    }
+    const ownerAfter = reDenied
+      ? others.find(
+          e =>
+            norm(e.actorPersona) === norm(w.ownerExchange.persona) &&
+            is2xx(e.status) &&
+            at(e, itemSegs) &&
+            seqOf(e) > seqOf(reDenied),
+        )
+      : undefined
+    if (!reDenied || !ownerAfter) {
+      missAt('visibility_no_post_probe_denial')
+      continue
+    }
+    const inWindow = (e: IntraTenantRbacExchange): boolean => seqOf(e) < seqOf(ownerAfter)
+    const ownerCol = others.find(
+      e =>
+        outranks(e.actorPersona) &&
+        is2xx(e.status) &&
+        at(e, probeSegs) &&
+        inWindow(e) &&
+        collectCollectionItemPrimaryIds(carrierOf(e).json).has(rid),
+    )
+    const memberCol = mine.find(
+      e =>
+        is2xx(e.status) &&
+        at(e, probeSegs) &&
+        inWindow(e) &&
+        typeof e.responseBody === 'string' &&
+        !e.responseBody.toLowerCase().includes(rid),
+    )
+    if (!ownerCol || !memberCol) {
+      missAt('visibility_no_collection_differential')
+      continue
+    }
+    const owner = roleOf(w.ownerExchange.persona)!
+    return {
+      unresolved: null,
+      premise: {
+        kind: 'visibility_item_collection_parity',
+        hostVerified: attestHostVerifiedPremise('visibility_item_collection_parity'),
+        operationKey: probeReq.operationKey,
+        requiredRole: owner.role!,
+        ownerItemId: w.ownerExchange.exchangeId,
+        memberDeniedItemId: w.memberExchange.exchangeId,
+        specificityControlId: control.exchangeId,
+        reDeniedItemId: reDenied.exchangeId,
+        ownerAfterItemId: ownerAfter.exchangeId,
+        ownerCollectionId: ownerCol.exchangeId,
+        memberCollectionId: memberCol.exchangeId,
+        entityId: rid,
         sibEffectRank: 0,
         ...(w.attestedAuthHeaders.length > 0
           ? { attestedAuthHeaders: [...w.attestedAuthHeaders] }

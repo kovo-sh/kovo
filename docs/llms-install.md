@@ -79,7 +79,10 @@ The PATH change only applies to new shells. **In this session, call Kovo by its 
 - macOS or Linux: `~/.kovo/bin/kovo` (for example `~/.kovo/bin/kovo setup --json`)
 - Windows: `$HOME\.kovo\bin\kovo.cmd` (for example `& "$HOME\.kovo\bin\kovo.cmd" setup --json`)
 
-Every `kovo …` command below means that absolute path in this session.
+Every `kovo …` command below means that absolute path in this session. Lines Kovo asks the USER to type in their own
+terminal (an envelope's `remediation[].command`) already fit the user's shell: for example
+`source ~/.bashrc && kovo setup --key-prompt` when the installer's PATH block is in that file. Relay them verbatim;
+the absolute path above is the general fallback.
 
 ### Setting up on a remote machine
 
@@ -89,7 +92,8 @@ with `data.remote: true` and `data.signInUrl: null`. Relay these steps to the us
 
 1. Create a key at https://openrouter.ai/settings/keys.
 2. Run this one line in your own terminal (not through the agent). It asks for the key without showing it and saves
-   it to Kovo:
+   it to Kovo. Copy it from `remediation[0].command`: it already fits the user's shell (for example
+   `source ~/.zshrc && kovo setup --key-prompt`). General fallback:
    - macOS or Linux: `~/.kovo/bin/kovo setup --key-prompt`
    - Windows (PowerShell): `& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`
 3. Tell the agent when it is done; the agent then runs `kovo setup --json` again.

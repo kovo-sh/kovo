@@ -1,5 +1,5 @@
 /**
- * DJ-BL4 S1 proof-kernel DAG fence (wired into `scripts/check-layer-boundaries.ts`, never baselineable).
+ * DJ-BL4 proof-kernel DAG fence (wired into `scripts/check-layer-boundaries.ts`, never baselineable).
  *
  *   F2 strict allowlist  — every local import out of `src/server/proof-kernel/**` (value or type-only) targets
  *                          `proof-kernel/**`, `core/**`, `protocol/**`, `oracle-spec.ts`, `kernel/{ir,evidence-view,
@@ -7,8 +7,9 @@
  *                          high-layer support files; a flat `src/server/*.ts` barrel or any
  *                          `kernel/{invariants,oracles,receipts,causal,composite,facade}/**` target fails
  *                          `PROOF_KERNEL_UPWARD_IMPORT`.
- *   F1-value             — no value-import SCC (Tarjan over value edges only) holds a `proof-kernel/**` file
- *                          (`PROOF_KERNEL_VALUE_CYCLE`).
+ *   F1 (S3: all edges)   — no import SCC (Tarjan over every value AND type-only edge) holds a `proof-kernel/**`
+ *                          file (`PROOF_KERNEL_CYCLE`). The matching file-SCC baseline ban (F3,
+ *                          `PROOF_KERNEL_CYCLE_FORBIDDEN`) lives in `file-scc.ts::parseBaseline`.
  *
  * Pure over the caller's resolved import edges: no I/O.
  */
@@ -58,7 +59,7 @@ export type ProofKernelDagViolation =
       readonly detail: string
     }
   | {
-      readonly code: 'PROOF_KERNEL_VALUE_CYCLE'
+      readonly code: 'PROOF_KERNEL_CYCLE'
       readonly file: string
       readonly members: readonly string[]
       readonly detail: string
@@ -84,17 +85,15 @@ export function checkProofKernelDagFence(
       detail: `proof-kernel ${e.kind} import of '${e.to}' is outside the F2 allowlist (import the pure leaf instead)`,
     })
   }
-  const valueEdges = input.edges
-    .filter(e => e.kind === 'value' && e.from !== e.to)
-    .map(e => [e.from, e.to] as const)
-  for (const scc of fileSccs(valueEdges)) {
+  const edges = input.edges.filter(e => e.from !== e.to).map(e => [e.from, e.to] as const)
+  for (const scc of fileSccs(edges)) {
     const pk = scc.filter(isProofKernelFile)
     if (pk.length === 0) continue
     violations.push({
-      code: 'PROOF_KERNEL_VALUE_CYCLE',
+      code: 'PROOF_KERNEL_CYCLE',
       file: pk[0]!,
       members: scc,
-      detail: `value-import cycle through proof-kernel {${scc.join(', ')}}`,
+      detail: `import cycle (value or type-only) through proof-kernel {${scc.join(', ')}}`,
     })
   }
   return violations

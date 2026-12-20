@@ -374,6 +374,7 @@
     "src/server/kernel/support/rbac-wire-read-premise.ts",
     "src/server/kernel/support/rbac-wire-readback.ts",
     "src/server/kernel/support/rbac-wire-soft-denial.ts",
+    "src/server/kernel/support/rbac-wire-visibility-denial.ts",
     "src/server/kernel/support/redirect-browser-nav.ts",
     "src/server/kernel/support/redirect-canary-location.ts",
     "src/server/kernel/support/redirect-live-nav.ts",
@@ -1830,7 +1831,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -6027,7 +6029,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -6037,7 +6040,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -6051,7 +6055,8 @@
         "assessMarkupReadback"
       ],
       "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
@@ -6064,6 +6069,16 @@
         "assessFactSoftDenial",
         "assessSoftDenial"
       ],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/rbac-wire-visibility-denial.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]

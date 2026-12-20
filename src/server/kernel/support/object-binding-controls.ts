@@ -479,8 +479,9 @@ export interface ShareVetoWireControlQuery {
  * exists only after it) and before the probe: a credential-free twin 401 / 403 differing from the probe only by the
  * credential and showing no canary, and a live (`aliveAfter`, never later served) equal-tier principal of a third
  * tenant (neither the victim's nor the prober's) 403 / 404 with header parity. No non-owner was served (2xx) the
- * probe's raw target or the key on the probe's template (the prober only before the probe; any principal, anonymous
- * included, at any time otherwise), and no possibly-committed mutation lies between the later of the two denials and
+ * probe's raw target, the key on the probe's template, or any request naming the key in any plane with the probe's
+ * method and origin (a query variant, another spelling: `servedAfter` polarity) (the prober only before the probe; any
+ * principal, anonymous included, at any time otherwise), and no possibly-committed mutation lies between the later of the two denials and
  * the probe (`cleanGrantWindow`). It only lifts the veto: every other leg, the mandatory outsider control included, still
  * decides.
  */
@@ -535,7 +536,9 @@ export function wireControlRefutesShareVeto(
     if (x.principal === p.principal && surelyBefore(view, p, x)) return false
     const at = addressed(x)
     return (
-      x.request.target === p.request.target || (at !== null && sameAddressTemplate(at, q.address))
+      x.request.target === p.request.target ||
+      (at !== null && sameAddressTemplate(at, q.address)) ||
+      (!methodOrOriginContradicted(x, p) && requestNamesKey(x.request, q.key))
     )
   })
   const window = (start: BindingExchange | null): boolean =>

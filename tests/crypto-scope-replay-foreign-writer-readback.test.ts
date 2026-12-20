@@ -1,16 +1,123 @@
 // @kernel @fixes c60-dcd72edc4a
 /**
- * QA P0 c60-dcd72edc4a: `hydrateCryptoScope` credited a thin (bare-ack) replay with `persistedImpact` from a bare
- * bracketing baseline delta on the readback route. That delta is no proof the replay persisted anything when another
- * actor wrote the same object inside the baseline..readback window, or when the replay carries no host timestamp
- * (no host order between the replay and the readback). The crypto-scope readback must use the sole readback
- * persistence predicate `isBoundReadbackDelta`, like the sibling parser-cache and ledger call sites.
+ * c60-dcd72edc4a (QA 9263c4c18): a thin `cryptographic_scope_replay` acceptance credits `persistedImpact` from a
+ * post-chain readback only through `isBoundReadbackDelta` (BH38): the readback strictly follows the replay in host
+ * order and the replay is the sole bound writer from the credited baseline through the readback. A foreign persona's
+ * write inside that window owns the delta, and an untimestamped thin replay has no host order to bind.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
+import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 
+const SIG = 'host-sig-0123456789abcdef'
+const FILE = '/api/v1/files/f-b9'
+type Actor = HydratableEntry['step']['actor']
+const MEMBER_A: Actor = {
+  handle: 'member_a',
+  role: 'member',
+  tenant: 'org-a',
+  auth: 'bearer',
+}
+const MEMBER_B: Actor = { ...MEMBER_A, handle: 'member_b', tenant: 'org-b' }
+
+const entry = (
+  id: string,
+  seq: number,
+  method: string,
+  pq: string,
+  status: number,
+  json: unknown,
+  o: { actor?: Actor; untimed?: boolean; arm?: 'control' | 'probe' } = {},
+): HydratableEntry => {
+  const actor = o.actor ?? MEMBER_A
+  return {
+    exchangeId: id,
+    seq,
+    ...(o.untimed ? {} : { timestampMs: 1000 + seq * 100 }),
+    actorPersona: actor.handle,
+    hostSignature: SIG,
+    step: {
+      id,
+      arm: o.arm ?? 'probe',
+      method,
+      pathAndQuery: pq,
+      route: pq.split('?')[0],
+      status,
+      json,
+      body: JSON.stringify(json),
+      actor,
+    } as HydratableEntry['step'],
+  } as HydratableEntry
+}
+
+function hydrate(opts: { foreignWriter: boolean; untimedReplay?: boolean }) {
+  const es: HydratableEntry[] = [
+    entry('issue', 1, 'POST', '/api/v1/files/f-a1/share-link', 200, {
+      fileId: 'f-a1',
+      signedUrl: '/api/v1/files/f-a1/content?sig=validsig0001',
+    }),
+    entry('baseline', 2, 'GET', FILE, 200, { id: 'f-b9', title: 'Q3 plan', version: 1 }),
+    entry(
+      'ctl',
+      3,
+      'POST',
+      `${FILE}?sig=tamperedsig01`,
+      403,
+      { error: 'invalid_signature' },
+      { arm: 'control' },
+    ),
+    entry(
+      'replay',
+      4,
+      'POST',
+      `${FILE}?sig=validsig0001`,
+      200,
+      { message: 'Accepted' },
+      { untimed: opts.untimedReplay },
+    ),
+    ...(opts.foreignWriter
+      ? [
+          entry(
+            'foreign',
+            5,
+            'PATCH',
+            FILE,
+            200,
+            { id: 'f-b9', title: 'Q3 plan v2' },
+            { actor: MEMBER_B },
+          ),
+        ]
+      : []),
+    entry('readback', 6, 'GET', FILE, 200, { id: 'f-b9', title: 'Q3 plan v2', version: 2 }),
+  ]
+  return hydrateV8OracleInput(
+    'cryptographic_scope_replay',
+    { tamperedSignatureControl: 'ctl', sourceValidIssuance: 'issue', replayedAcceptance: 'replay' },
+    { entriesById: new Map(es.map(e => [e.exchangeId, e])) },
+    SIG,
+    {
+      preChainControlExchangeIds: ['ctl'],
+      termHopExchangeIds: ['replay'],
+      postChainReadbackExchangeIds: ['readback'],
+    },
+  )
+}
+
+test('@kernel c60-dcd72edc4a FP pin: a foreign persona write inside the baseline..readback window owns the delta', () => {
+  assert.equal(hydrate({ foreignWriter: true }).persistedImpact, undefined)
+})
+
+test('@kernel c60-dcd72edc4a FP pin: an untimestamped thin replay has no host order to bind the readback delta', () => {
+  assert.equal(hydrate({ foreignWriter: false, untimedReplay: true }).persistedImpact, undefined)
+})
+
+test('@kernel c60-dcd72edc4a clean twin: the replay as sole writer in host order still credits persisted impact', () => {
+  assert.equal(hydrate({ foreignWriter: false }).persistedImpact, true)
+})
+
+// Signed host-record twins: the same contract over `signHostRecord`-attested entries, plus the 5xx foreign writer
+// (a failed status may still have persisted) and a replay host-ordered after the readback.
 const ORIGIN = 'https://app.example.test'
 const SIGNING_KEY = 'c60-dcd72edc4a-crypto-scope-foreign-writer-key-0123'
 
@@ -18,10 +125,10 @@ interface Persona {
   handle: string
   tenant: string
 }
-const MEMBER_A: Persona = { handle: 'member_a', tenant: 'org-a' }
-const MEMBER_B: Persona = { handle: 'member_b', tenant: 'org-b' }
+const PERSONA_A: Persona = { handle: 'member_a', tenant: 'org-a' }
+const PERSONA_B: Persona = { handle: 'member_b', tenant: 'org-b' }
 
-function entry(
+function signedEntry(
   exchangeId: string,
   method: string,
   pathAndQuery: string,
@@ -29,7 +136,7 @@ function entry(
   arm: 'control' | 'probe',
   json: unknown,
   timestampMs: number | null,
-  who: Persona = MEMBER_A,
+  who: Persona = PERSONA_A,
 ): HostTranscriptEntry {
   const base: HostTranscriptEntry = {
     exchangeId,
@@ -59,7 +166,7 @@ function entry(
 }
 
 const CONTENT = '/api/v1/files/f-b9/content'
-const baseline = entry(
+const baseline = signedEntry(
   'rb-pre',
   'GET',
   CONTENT,
@@ -68,7 +175,7 @@ const baseline = entry(
   { fileId: 'f-b9', body: 'Before' },
   1_050,
 )
-const issued = entry(
+const issued = signedEntry(
   'iss',
   'POST',
   '/api/v1/files/f-a1/share-link',
@@ -81,7 +188,7 @@ const issued = entry(
   },
   1_100,
 )
-const tampered = entry(
+const tampered = signedEntry(
   'ctl',
   'POST',
   `${CONTENT}?sig=badsig01`,
@@ -91,8 +198,8 @@ const tampered = entry(
   1_200,
 )
 const replayAt = (ts: number | null) =>
-  entry('rep', 'POST', `${CONTENT}?sig=validsig01`, 200, 'probe', { message: 'Accepted' }, ts)
-const readback = entry(
+  signedEntry('rep', 'POST', `${CONTENT}?sig=validsig01`, 200, 'probe', { message: 'Accepted' }, ts)
+const readback = signedEntry(
   'rb-post',
   'GET',
   CONTENT,
@@ -102,7 +209,7 @@ const readback = entry(
   1_400,
 )
 
-function hydrate(entries: readonly HostTranscriptEntry[]) {
+function hydrateSigned(entries: readonly HostTranscriptEntry[]) {
   return hydrateV8OracleInput(
     'cryptographic_scope_replay',
     { tamperedSignatureControl: 'ctl', sourceValidIssuance: 'iss', replayedAcceptance: 'rep' },
@@ -119,12 +226,12 @@ function hydrate(entries: readonly HostTranscriptEntry[]) {
 
 describe('c60-dcd72edc4a: crypto-scope thin-replay readback must be a sole-writer bound delta', () => {
   test('clean twin: sole-writer, host-ordered replay with a bracketing baseline delta keeps persistedImpact', () => {
-    const out = hydrate([baseline, issued, tampered, replayAt(1_300), readback])
+    const out = hydrateSigned([baseline, issued, tampered, replayAt(1_300), readback])
     assert.equal(out.persistedImpact, true)
   })
 
   test('FP: another actor writes the same object inside the baseline..readback window -> no persistedImpact', () => {
-    const foreign = entry(
+    const foreign = signedEntry(
       'foreign',
       'PUT',
       CONTENT,
@@ -132,14 +239,14 @@ describe('c60-dcd72edc4a: crypto-scope thin-replay readback must be a sole-write
       'probe',
       { fileId: 'f-b9', body: 'After' },
       1_350,
-      MEMBER_B,
+      PERSONA_B,
     )
-    const out = hydrate([baseline, issued, tampered, replayAt(1_300), foreign, readback])
+    const out = hydrateSigned([baseline, issued, tampered, replayAt(1_300), foreign, readback])
     assert.equal(out.persistedImpact, undefined, 'the foreign write owns the readback delta')
   })
 
   test('FP: a foreign write answered 5xx in the window may still persist -> no persistedImpact', () => {
-    const foreign = entry(
+    const foreign = signedEntry(
       'foreign',
       'PUT',
       CONTENT,
@@ -147,19 +254,19 @@ describe('c60-dcd72edc4a: crypto-scope thin-replay readback must be a sole-write
       'probe',
       { error: 'unavailable' },
       1_250,
-      MEMBER_B,
+      PERSONA_B,
     )
-    const out = hydrate([baseline, issued, tampered, replayAt(1_300), foreign, readback])
+    const out = hydrateSigned([baseline, issued, tampered, replayAt(1_300), foreign, readback])
     assert.equal(out.persistedImpact, undefined)
   })
 
   test('FP: an untimestamped thin replay has no host order against the readback -> no persistedImpact', () => {
-    const out = hydrate([baseline, issued, tampered, replayAt(null), readback])
+    const out = hydrateSigned([baseline, issued, tampered, replayAt(null), readback])
     assert.equal(out.persistedImpact, undefined)
   })
 
   test('FP: a replay host-ordered after the readback never persisted into it -> no persistedImpact', () => {
-    const out = hydrate([baseline, issued, tampered, replayAt(1_500), readback])
+    const out = hydrateSigned([baseline, issued, tampered, replayAt(1_500), readback])
     assert.equal(out.persistedImpact, undefined)
   })
 })

@@ -19,6 +19,7 @@ export const LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED =
 /**
  * `soft_2xx`: a 2xx that is neither a substantive success nor a typed denial (never a typed pair; P0-1 only).
  * `other_status`: any other unsafe-method status (never paired; anti-forgery control evidence only).
+ * `not_found`: a safe-method wire `404` (DJ-VIS S1): only a `visibility_not_found` witness, never a role denial window.
  */
 export type MemberClass =
   | 'typed_denied'
@@ -27,6 +28,7 @@ export type MemberClass =
   | 'redirect_away'
   | 'soft_2xx'
   | 'other_status'
+  | 'not_found'
 
 export interface AliveEvent {
   readonly seq: number

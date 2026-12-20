@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { detectStructuralGuards } from '../scripts/lib/repeat-hit-adt-gate.mts'
 import {
   TSC_BUDGET_BASELINE,
   evaluateTscBudget,
@@ -389,4 +390,27 @@ test('R3-01.4: check-tsc-budget parses extendedDiagnostics, enforces ceilings, a
   assert.match(verifyYml, /NODE_OPTIONS:\s*"--max-old-space-size=6144"/)
   assert.match(verifyYml, /--extendedDiagnostics/)
   assert.match(verifyYml, /node scripts\/check-tsc-budget\.ts/)
+})
+
+const astGateFiles = (files: string[]): readonly string[] =>
+  detectStructuralGuards({ commits: [], files, addedLines: [] }).find(g => g.kind === 'ast_gate')
+    ?.files ?? []
+
+test('repeat-hit gate: static-invariants plugin satisfies ast_gate; legacy check-* kept; others rejected', () => {
+  assert.deepEqual(astGateFiles(['scripts/static-invariants/my-new-rule.mts']), [
+    'scripts/static-invariants/my-new-rule.mts',
+  ])
+  assert.deepEqual(astGateFiles(['scripts/check-foo.ts', 'scripts/check-bar.mts']), [
+    'scripts/check-bar.mts',
+    'scripts/check-foo.ts',
+  ])
+  assert.deepEqual(
+    astGateFiles([
+      'scripts/lib/helper.mts',
+      'scripts/run-static-checks.ts',
+      'scripts/static-invariants/fixtures/bad.mts',
+      'scripts/static-invariants/notes.md',
+    ]),
+    [],
+  )
 })

@@ -91,5 +91,5 @@ Close once ALL lenses returned (pass Step 1's `headSha`, never a newer `HEAD`; d
 
 ```bash
 node scripts/bug-hunt-gate.mjs --mark-audited <headSha> \
-  --summary '{"lenses":["delta","storage-ui-mcp","kernel-replay-narrative","c16-protocol-floor","real-cve-circularity","lifecycle-concurrency","accel-vel-infra","golden-arch","hotspots","sibling-sweeps"],"newP0":0,"newP1":0,"soakOk":true}'
+  --summary '{"lenses":["delta",<each gate lenses[] id>,"hotspots","sibling-sweeps"],"newP0":0,"newP1":0,"soakOk":true}'
 ```

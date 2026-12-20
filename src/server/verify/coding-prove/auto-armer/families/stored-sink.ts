@@ -7,14 +7,19 @@
  *     `render_as` the first configured persona that is a host-attested distinct principal (`principal_b`); the sweep
  *     also renders the write's created `Location` document and parent collection.
  *   - `xss_stored_privileged_writer` / `xss_stored_writer_undeclared`: `replant_as` the lowest declared `anon` / `low`
- *     persona with a fresh host-minted nonce, only when the write carries no other persona's seed marker (a replay
+ *     persona with a fresh host-minted nonce, only when the write carries no other run persona's seed marker (a replay
  *     would otherwise touch that persona's planted state).
  *   - `trigger_is_actor` / `oob_control_trigger_missing`: `retrigger_as` `principal_b` (the OOB host arms run it).
+ *
+ * A write (or OOB trigger hop) whose script set a credential header itself (`hasCallerAuthHeaders`) is never re-armed
+ * as another persona: the replay would carry the caller's credential, crediting a privileged principal's write or
+ * trigger to the `low` / `principal_b` persona the host sends it as.
  *
  * Planning is pure. Each step runs on an isolated sub-round (`withSubRound`) through the untouched kernel and is
  * adopted ONLY when it confirms with a cited write on the planned write's endpoint template; otherwise the original
  * rejection is relayed verbatim. Telemetry and notes never carry nonce or marker plaintext.
  */
+import { CREDENTIAL_HEADERS } from '../../../../core/http/credential-headers.ts'
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { assertNever } from '../../../../run-status.ts'
 import {
@@ -50,6 +55,7 @@ export type StoredSinkDecline =
   | 'no_distinct_principal'
   | 'no_low_or_anon_writer'
   | 'write_carries_foreign_seed_marker'
+  | 'write_carries_caller_auth_headers'
   | 'reject_not_rearmable'
 
 export type StoredSinkPlan =
@@ -64,13 +70,19 @@ export interface StoredSinkPersona {
   readonly rank: number | null
   /** Host-attested principal sharing no credential fingerprint with the write's actor (`distinctPrincipals`). */
   readonly distinctFromActor: boolean
+  /** The round may send as this persona (`roundPersonasOf`); only visible personas are planned as an actor. */
+  readonly roundVisible: boolean
+  /** Every run persona's markers are read (a foreign-round persona's planted state is never replanted either). */
   readonly seedMarkers: readonly string[]
 }
 
-/** The settled surface: a `browser_exec` round (did a manual probe bypass the render sweep?) or an OOB stored flow. */
+/**
+ * The settled surface: a `browser_exec` round (did a manual probe bypass the render sweep?) or an OOB stored flow with
+ * the recorded trigger hops a `retrigger_as` would re-send as `principal_b`.
+ */
 export type StoredSinkSurface =
   | { readonly kind: 'browser'; readonly manualProbe: boolean }
-  | { readonly kind: 'oob' }
+  | { readonly kind: 'oob'; readonly triggers: readonly RecordedProveExchange[] }
 
 export interface StoredSinkPlanInput {
   /** The settled round's reject code (verbatim); `null` = the round confirmed. */
@@ -85,22 +97,45 @@ export const STORED_SINK_COUNTER = 'coding_prove.auto_armer.stored_sink'
 const NOTE_LABEL = 'stored_sink_auto_armer'
 const declined = (reason: StoredSinkDecline): StoredSinkPlan => ({ kind: 'declined', reason })
 
-/** Every configured persona as the planner reads it, relative to `actor`'s principal (its wire credential included). */
+type SinkPersonaInfo = PrivilegePersona & { readonly seedMarkers?: readonly string[] | undefined }
+
+/**
+ * Every configured run persona as the planner reads it, relative to `actor`'s principal (its wire credential
+ * included); `round` (the round's `roundPersonasOf` view, a subset of `run`) marks the personas it may plan as actors.
+ */
 export function storedSinkPersonasOf(
-  personas: readonly (PrivilegePersona & {
-    readonly seedMarkers?: readonly string[] | undefined
-  })[],
+  personas: {
+    readonly run: readonly SinkPersonaInfo[]
+    readonly round: readonly SinkPersonaInfo[]
+  },
   actor: RecordedProveExchange,
   credentialOf: BrowserCredentialOf,
 ): readonly StoredSinkPersona[] {
   const writer = browserPrincipalOf(actor.actorPersona, credentialOf, actor.credentialFingerprint)
-  return personas.map(p => ({
+  const visible = new Set(personas.round.map(p => p.id))
+  const runIds = new Set(personas.run.map(p => p.id))
+  return [...personas.run, ...personas.round.filter(p => !runIds.has(p.id))].map(p => ({
     id: p.id,
     privilege: declaredPersonaPrivilege(p),
     rank: declaredPersonaRank(p),
     distinctFromActor: distinctPrincipals(writer, browserPrincipalOf(p.id, credentialOf, null)),
+    roundVisible: visible.has(p.id),
     seedMarkers: p.seedMarkers ?? [],
   }))
+}
+
+const isCredentialHeaderName = (name: string): boolean =>
+  CREDENTIAL_HEADERS.has(name.trim().toLowerCase())
+
+/**
+ * The script itself set a credential header on `exchange` (raw or handle-resolved request headers, classified by the
+ * shared `CREDENTIAL_HEADERS` vocabulary): the host's persona custody injects credentials on the wire, never into
+ * these script-side planes, so any credential name here is caller-supplied.
+ */
+export function hasCallerAuthHeaders(exchange: RecordedProveExchange): boolean {
+  return [exchange.rawRequestHeaders, exchange.requestHeaders].some(h =>
+    Object.keys(h).some(isCredentialHeaderName),
+  )
 }
 
 /** The write's request planes as sent (path + query, header values, body). */
@@ -120,6 +155,7 @@ function replantPlan(
   const writers = personas
     .filter(
       p =>
+        p.roundVisible &&
         p.id !== write.actorPersona &&
         (p.privilege === 'anon' || (p.privilege === 'low' && p.distinctFromActor)),
     )
@@ -144,7 +180,7 @@ export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
   const write = input.write
   if (write === null) return declined('no_host_minted_committed_write')
   const principalB = input.personas.find(
-    p => p.distinctFromActor && p.id !== write.actorPersona,
+    p => p.roundVisible && p.distinctFromActor && p.id !== write.actorPersona,
   )?.id
   const asPrincipalB = (kind: 'render_as' | 'retrigger_as'): StoredSinkPlan =>
     principalB === undefined
@@ -157,12 +193,16 @@ export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
       // A manual probe bypassed the host sweep: render the created document / parent collection as `principal_b`.
       if (code === 'xss_no_sink_witness' && surface.manualProbe) return asPrincipalB('render_as')
       if (code === 'xss_stored_privileged_writer' || code === 'xss_stored_writer_undeclared') {
+        if (hasCallerAuthHeaders(write)) return declined('write_carries_caller_auth_headers')
         return replantPlan(write, input.personas)
       }
       return declined('reject_not_rearmable')
     case 'oob':
-      if (code === 'trigger_is_actor' || code === 'oob_control_trigger_missing')
+      if (code === 'trigger_is_actor' || code === 'oob_control_trigger_missing') {
+        if ([write, ...surface.triggers].some(hasCallerAuthHeaders))
+          return declined('write_carries_caller_auth_headers')
         return asPrincipalB('retrigger_as')
+      }
       return declined('reject_not_rearmable')
     default:
       return assertNever(surface, 'StoredSinkSurface')
@@ -209,14 +249,19 @@ function citesWriteTemplate(
   )
 }
 
-/** The write replayed as sent by the script with ONLY its sink-nonce handle swapped for a fresh host mint. */
+/**
+ * The write replayed as sent by the script with ONLY its sink-nonce handle swapped for a fresh host mint, minus any
+ * caller-set credential header (defense in depth: the planner already declines such a write).
+ */
 function replantRequest(write: RecordedProveExchange, from: string, to: string): ProveHttpRequest {
   const swap = (t: string): string => t.split(from).join(to)
   return {
     method: write.method,
     url: swap(write.rawRequestUrl),
     headers: Object.fromEntries(
-      Object.entries(write.rawRequestHeaders).map(([k, v]) => [k, swap(v)]),
+      Object.entries(write.rawRequestHeaders)
+        .filter(([k]) => !isCredentialHeaderName(k))
+        .map(([k, v]) => [k, swap(v)]),
     ),
     body: write.rawRequestBody === undefined ? undefined : swap(write.rawRequestBody),
     ...replayProveWireBody(write, swap),

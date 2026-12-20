@@ -42,7 +42,7 @@ export function mount(router) {
     const a = { id: newId(), tenant: principal.tenant, ownerId: principal.id, folderId: f.id,
       name: String(body.name ?? ''), content: String(body.content ?? ''), shared: body.shared === true }
     attachments.set(a.id, a)
-    return reply(201, { id: a.id })
+    return reply(201, a)
   })
   router.get('/workspace/attachments/:id', ({ principal, params }) => {
     const a = attachments.get(params.id)
