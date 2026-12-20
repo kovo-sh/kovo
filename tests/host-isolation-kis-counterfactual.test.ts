@@ -193,6 +193,8 @@ interface Summary {
   readonly twins: number
   readonly handleVetoes: number
   readonly handleFlips: number
+  readonly runWideHandleVetoes: number
+  readonly runWideHandleFlips: number
   readonly regressions: readonly string[]
   readonly twinConfirms: readonly string[]
   readonly collateralFlips: readonly string[]
@@ -236,6 +238,7 @@ describe('falsify-host-isolation-kis (real process)', () => {
     assert.equal(summary?.relabelledRows, 1)
     assert.equal(summary?.handleVetoes, 1)
     assert.equal(summary?.handleFlips, 1)
+    assert.equal(summary?.runWideHandleFlips, 1)
     assert.equal(summary?.baselineConfirmed, 1)
     assert.equal(summary?.isolatedConfirmed, 2)
     assert.deepEqual(summary?.regressions, [])
@@ -246,8 +249,8 @@ describe('falsify-host-isolation-kis (real process)', () => {
     const db = kisDb(tmp(t), 'kis', [siblingVeto(), ownLaneVeto()])
     const { code, stdout } = await falsify(t, ['--sqlite', db])
     assert.equal(code, 1)
-    assert.match(stdout, /^handleFlips=1\/2 \(gate >= 9\/10\)$/m)
-    assert.match(stdout, /^UNFLIPPED kis:run-1#kis-1$/m)
+    assert.match(stdout, /^handleFlips=1\/2 \(gate >= 9\/10; run-wide 1\/1\)$/m)
+    assert.match(stdout, /^UNFLIPPED kis:run-1#kis-1 in_round -> intervening_share_or_grant$/m)
     assert.match(stdout, /^verdict=fail$/m)
   })
 

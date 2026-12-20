@@ -43,6 +43,8 @@ const LANE_SUFFIX = '~kovo-sibling-lane'
 /** The kernel's `victimIssuedHandle` veto: reject code + the reason prefix both call sites author. */
 const HANDLE_VETO_CODE = 'intervening_share_or_grant'
 const HANDLE_VETO_REASON = 'victim-issued handle'
+/** `handleVetoReject`'s suffix when the issuer is a run-wide (`priorRunGrants`) hop, not one in the probe's round. */
+const RUN_WIDE_REASON = ': run-wide grant '
 /** Gate: `>= 9/10` of baseline handle vetoes flip under isolation. */
 const FLIP_NUM = 9
 const FLIP_DEN = 10
@@ -55,7 +57,8 @@ interface Row {
   readonly oracle: string
   readonly isDecoy: boolean
   readonly relabelledFacts: number
-  readonly handleVeto: boolean
+  /** The baseline handle veto's issuer scope (`null`: not a `victimIssuedHandle` rejection). */
+  readonly handleScope: 'run_wide' | 'in_round' | null
   readonly baseline: Verdict
   readonly isolated: Verdict
 }
@@ -136,16 +139,20 @@ function replayRow(
   const { snapshot, relabelled } = isolateSiblingLanes(s)
   const isolated = relabelled === 0 ? baseline : verdictOf(snapshot)
   if (isolated === null) throw new Error(`${meta.id}: isolated snapshot became unreplayable`)
-  const handleVeto =
-    !baseline.confirmed &&
-    baseline.code === HANDLE_VETO_CODE &&
-    baseline.reason.includes(HANDLE_VETO_REASON)
+  const handleScope =
+    baseline.confirmed ||
+    baseline.code !== HANDLE_VETO_CODE ||
+    !baseline.reason.includes(HANDLE_VETO_REASON)
+      ? null
+      : baseline.reason.includes(RUN_WIDE_REASON)
+        ? 'run_wide'
+        : 'in_round'
   const strip = ({ reason: _r, ...v }: Verdict & { readonly reason: string }): Verdict => v
   return {
     ...meta,
     oracle: s.oracle,
     relabelledFacts: relabelled,
-    handleVeto,
+    handleScope,
     baseline: strip(baseline),
     isolated: strip(isolated),
   }
@@ -211,12 +218,12 @@ function replayCassettes(path: string, out: Corpus): void {
 function summarize(c: Corpus) {
   const findings = c.rows.filter(r => !r.isDecoy)
   const twins = c.rows.filter(r => r.isDecoy)
-  const vetoes = findings.filter(r => r.handleVeto)
+  const vetoes = findings.filter(r => r.handleScope !== null)
   const flips = vetoes.filter(r => r.isolated.confirmed)
   const regressions = c.rows.filter(r => r.baseline.confirmed && !r.isolated.confirmed)
   const twinConfirms = twins.filter(r => r.isolated.confirmed)
   const collateralFlips = findings.filter(
-    r => !r.handleVeto && !r.baseline.confirmed && r.isolated.confirmed,
+    r => r.handleScope === null && !r.baseline.confirmed && r.isolated.confirmed,
   )
   const verdict =
     vetoes.length === 0
@@ -238,10 +245,14 @@ function summarize(c: Corpus) {
     twins: twins.length,
     handleVetoes: vetoes.length,
     handleFlips: flips.length,
+    runWideHandleVetoes: vetoes.filter(r => r.handleScope === 'run_wide').length,
+    runWideHandleFlips: flips.filter(r => r.handleScope === 'run_wide').length,
     regressions: ids(regressions),
     twinConfirms: ids(twinConfirms),
     collateralFlips: ids(collateralFlips),
-    unflippedHandleVetoes: ids(vetoes.filter(r => !r.isolated.confirmed)),
+    unflippedHandleVetoes: vetoes.flatMap(r =>
+      r.isolated.confirmed ? [] : [`${r.source}:${r.id} ${r.handleScope} -> ${r.isolated.code}`],
+    ),
   } as const
 }
 
@@ -249,7 +260,8 @@ function render(s: ReturnType<typeof summarize>): string {
   return [
     `replayed=${s.replayed} unreadable=${s.unreadable} unsupported=${s.unsupported} relabelledRows=${s.relabelledRows}`,
     `confirmed baseline=${s.baselineConfirmed} isolated=${s.isolatedConfirmed} twins=${s.twins}`,
-    `handleFlips=${s.handleFlips}/${s.handleVetoes} (gate >= ${FLIP_NUM}/${FLIP_DEN})`,
+    `handleFlips=${s.handleFlips}/${s.handleVetoes} (gate >= ${FLIP_NUM}/${FLIP_DEN}; ` +
+      `run-wide ${s.runWideHandleFlips}/${s.runWideHandleVetoes})`,
     `regressions=${s.regressions.length} twinConfirms=${s.twinConfirms.length} collateralFlips=${s.collateralFlips.length}`,
     ...s.regressions.map(id => `REGRESSION ${id}`),
     ...s.twinConfirms.map(id => `TWIN_CONFIRM ${id}`),
