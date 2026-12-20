@@ -134,9 +134,23 @@ describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard
     kind: 'mounted',
     verify: ({ anchor }) =>
       anchor === 'src/routes.ts:5'
-        ? { verified: true, file: 'src/routes.ts', line: 5, symbol: 'router.patch /api/members/:id/role', requiredRole: 'admin', guardPattern: "requireRole('admin')" }
+        ? {
+            verified: true,
+            file: 'src/routes.ts',
+            line: 5,
+            symbol: 'router.patch /api/members/:id/role',
+            requiredRole: 'admin',
+            guardPattern: "requireRole('admin')",
+          }
         : anchor === 'src/teams.ts:2'
-          ? { verified: true, file: 'src/teams.ts', line: 2, symbol: 'router.delete /api/teams/:tid/projects/:pid', requiredRole: 'admin', guardPattern: "requireRole('admin')" }
+          ? {
+              verified: true,
+              file: 'src/teams.ts',
+              line: 2,
+              symbol: 'router.delete /api/teams/:tid/projects/:pid',
+              requiredRole: 'admin',
+              guardPattern: "requireRole('admin')",
+            }
           : { verified: false, reason: 'vacuous_guard' },
     resolve: () => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }),
     list: () => [],

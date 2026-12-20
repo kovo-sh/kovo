@@ -260,7 +260,10 @@ describe('guard_anchor_* detail names the nearest host-verified guard', () => {
     assert.equal(seen.length, 1, 'resolver keyed to the probe operation')
     assert.match(line!, /^guard anchor: nearest host-verified guard src\/routes\/teams\.ts:12 /)
     assert.match(line!, /symbol requireTeamAdmin, requiredRole admin/)
-    assert.ok(line!.endsWith(LIVE_PREMISE_ADVICE), 'points at the live wire premise, never a retired flag')
+    assert.ok(
+      line!.endsWith(LIVE_PREMISE_ADVICE),
+      'points at the live wire premise, never a retired flag',
+    )
     assert.ok(!line!.includes('--guard-anchor'))
   })
 

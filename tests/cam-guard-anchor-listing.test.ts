@@ -148,7 +148,9 @@ describe('host listing query + the retired argument-less --premise CLI', () => {
     assert.equal(typeof parseKovoRunArgv(['--premise=']), 'string')
     assert.equal(isZeroEgressKovoRun(['--premise']), false)
     assert.match(
-      String(parseKovoRunArgv(['--premise', 'DELETE /a', '--as', 'm', '--guard-anchor', 'src/a.ts:3'])),
+      String(
+        parseKovoRunArgv(['--premise', 'DELETE /a', '--as', 'm', '--guard-anchor', 'src/a.ts:3']),
+      ),
       /unknown flag '--guard-anchor'/,
     )
     assert.deepEqual(
@@ -252,7 +254,10 @@ describe('worker loopback: --premise over the real white-box runtime (retired gu
       assert.ok(listing!.includes('--premise needs a value'), listing)
       const one = answer(single!)
       assert.ok(one.ok && one.kind === 'operation', JSON.stringify(one))
-      assert.deepEqual(one.autoGuard, { status: 'unavailable', reason: 'static_guard_verifier_retired' })
+      assert.deepEqual(one.autoGuard, {
+        status: 'unavailable',
+        reason: 'static_guard_verifier_retired',
+      })
       assert.equal(sends, 0, 'neither premise query sent a request')
       assert.equal(rt.counters()['kernel.prove_calls'] ?? 0, 0)
     } finally {

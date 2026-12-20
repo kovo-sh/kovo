@@ -209,7 +209,10 @@ async function settle(
 
 describe('RBAC: unguarded route binds its attested same-file guarded sibling (untouched kernel)', () => {
   it('vulnerable twin: the verified sibling guard binds as the target premise and the kernel CONFIRMS', async () => {
-    const res = await settle(siblingGuard(11, 'router.get /api/admin/users'), round({ memberSibling: 403, probeStatus: 200 }))
+    const res = await settle(
+      siblingGuard(11, 'router.get /api/admin/users'),
+      round({ memberSibling: 403, probeStatus: 200 }),
+    )
     assert.equal(res.out.confirmed, true, `${res.out.reasonCode}: ${res.out.hint}`)
     const p = res.premise
     assert.ok(p?.kind === 'whitebox_guard', JSON.stringify(p))
@@ -232,7 +235,10 @@ describe('RBAC: unguarded route binds its attested same-file guarded sibling (un
   })
 
   it('clean twin 2: no guarded sibling (member legitimately allowed) -> REJECTED with the unresolved auto-guard fact', async () => {
-    const res = await settle(unresolvedGuard('no_verified_route_guard'), round({ memberSibling: 200, probeStatus: 200 }))
+    const res = await settle(
+      unresolvedGuard('no_verified_route_guard'),
+      round({ memberSibling: 200, probeStatus: 200 }),
+    )
     assert.equal(res.out.confirmed, false)
     assert.equal(res.premise, null)
     assert.equal(res.out.reasonCode, 'missing_role_restriction_premise')

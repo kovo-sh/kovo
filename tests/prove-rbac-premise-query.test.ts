@@ -254,13 +254,10 @@ const answered = (r: RbacPremiseQueryResult): OperationAnswer => {
 
 describe('premise query parity with settleProveIntraTenantRbac', () => {
   it('guarded siblings: the auto guard resolves, the settlement binds it and confirms', async () => {
-    const h = harness(
-      adminGuardPort(true),
-      {
-        kind: 'unavailable',
-        reason: 'test_no_ledger',
-      },
-    )
+    const h = harness(adminGuardPort(true), {
+      kind: 'unavailable',
+      reason: 'test_no_ledger',
+    })
     const q = answered(h.query({ target: SETTINGS }))
     assert.equal(q.autoGuard.status, 'resolved')
     assert.equal(q.binds, 'auto_guard')
@@ -272,13 +269,10 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
   })
 
   it('no guard anywhere: the query names the same gap facts the missing-premise rejection carries', async () => {
-    const h = harness(
-      adminGuardPort(false),
-      {
-        kind: 'unavailable',
-        reason: 'test_no_ledger',
-      },
-    )
+    const h = harness(adminGuardPort(false), {
+      kind: 'unavailable',
+      reason: 'test_no_ledger',
+    })
     const q = answered(h.query({ target: SETTINGS, guardAnchor: STALE }))
     const out = await h.settle(SETTINGS, STALE)
     assert.equal(out.reasonCode, 'missing_role_restriction_premise')
@@ -354,8 +348,14 @@ describe('kovo-run --premise grammar', () => {
       guardAnchor: null,
     })
     // The static guard verifier is retired: its CLI flags are unknown, and a bare `--premise` lists nothing.
-    assert.match(String(parse([...argv, '--guard-anchor', 'src/a.ts:3'])), /unknown flag '--guard-anchor'/)
-    assert.match(String(parse([...argv, '--guard-scope', 'sibling'])), /unknown flag '--guard-scope'/)
+    assert.match(
+      String(parse([...argv, '--guard-anchor', 'src/a.ts:3'])),
+      /unknown flag '--guard-anchor'/,
+    )
+    assert.match(
+      String(parse([...argv, '--guard-scope', 'sibling'])),
+      /unknown flag '--guard-scope'/,
+    )
     assert.match(String(parse(['--premise'])), /--premise needs a value/)
     assert.equal(isZeroEgressKovoRun(argv), true)
     assert.equal(isZeroEgressKovoRun(['--args', '{}']), false)

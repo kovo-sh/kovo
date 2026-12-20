@@ -218,10 +218,7 @@ describe('BH83 intra_tenant_rbac: completion-order straddle of the readback wind
   })
 
   it('owner write committed before the after-read is served but completing after it -> rejected', async () => {
-    const out = await settle([
-      ...ARMS,
-      write('straddle', 'owner', 200, 'owner-tweak', [75, 130]),
-    ])
+    const out = await settle([...ARMS, write('straddle', 'owner', 200, 'owner-tweak', [75, 130])])
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'intervening_role_mutation', `${out.reasonCode}: ${out.hint}`)
   })
