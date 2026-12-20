@@ -86,7 +86,8 @@ describe('prove-reject-guidance', () => {
     }
     assert.deepEqual(rejectGuidanceOf(base).fix, [])
     assert.deepEqual(rejectGuidanceOf({ ...base, denialWitnessCount: 0 }).fix, [
-      "kovo-run --premise 'POST /fixture-a/it'\\''s' --as 'member'",
+      'wire premise first: admin 200 (lists the id) vs kovo.user("member") 403 on the parent collection, ' +
+        'then kovo.user("member") reads /me (200) before the probe',
     ])
     const pivot = { route: 'cross_tenant_write', mode: 'write' as const, peers: ['bob'] }
     assert.deepEqual(rejectGuidanceOf({ ...base, peerPivot: pivot }).fix, [
