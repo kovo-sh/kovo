@@ -57,13 +57,47 @@ export function renderRecordedBody(obs: RecordedBody): string {
   }
 }
 
+const DIGEST_HEAD = 'sha256:'
+const BYTES_HEAD = ' bytes:'
+const SHA256_HEX_CHARS = 64
+/** Legacy and canonical whole-stand-in wrappers (longest first): `[binary body sha256:..]`, `[binary sha256:..]`. */
+const WRAPPERS = ['[binary body ', '[binary '] as const
+const isHex = (ch: string): boolean => (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')
+const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+
+interface StandIn {
+  readonly start: number
+  readonly end: number
+  readonly leaf: DigestBodyObservation
+}
+
 /**
- * Every digest stand-in spelling ever recorded: the canonical `[binary sha256:..]`, the legacy live whole-body
- * `[binary body sha256:..]`, and the legacy live multipart part content (a bare `sha256:<hex> bytes:<n>`).
+ * The digest stand-in whose `sha256:` starts at `at` (never reaching before `from`), else `null`. Every spelling ever
+ * recorded: the canonical `[binary sha256:<hex> bytes:<n>]`, the legacy live whole body `[binary body sha256:..]`, and
+ * the legacy live multipart part content (a bare `sha256:<hex> bytes:<n>`). Linear in the stand-in's length.
  */
-// @syntactic-regex: wire-grammar
-const DIGEST_STANDIN_RE =
-  /\[binary (?:body )?sha256:([0-9a-f]{64}) bytes:(\d+)\]|sha256:([0-9a-f]{64}) bytes:(\d+)/g
+function standInAt(text: string, at: number, from: number): StandIn | null {
+  const hex = at + DIGEST_HEAD.length
+  const hexEnd = hex + SHA256_HEX_CHARS
+  if (hexEnd > text.length) return null
+  for (let i = hex; i < hexEnd; i++) if (!isHex(text[i]!)) return null
+  if (!text.startsWith(BYTES_HEAD, hexEnd)) return null
+  const digits = hexEnd + BYTES_HEAD.length
+  let end = digits
+  while (end < text.length && isDigit(text[end]!)) end++
+  if (end === digits) return null
+  const leaf: DigestBodyObservation = {
+    kind: 'digest',
+    sha256: text.slice(hex, hexEnd),
+    bytes: Number(text.slice(digits, end)),
+  }
+  const wrapper = WRAPPERS.find(
+    w => text[end] === ']' && at - w.length >= from && text.startsWith(w, at - w.length),
+  )
+  return wrapper === undefined
+    ? { start: at, end, leaf }
+    : { start: at - wrapper.length, end: end + 1, leaf }
+}
 
 const NUL_BYTE: BodyObservation = Object.freeze({ kind: 'lossy', reason: 'nul_byte' })
 const TRANSFER_ENCODED: BodyObservation = Object.freeze({
@@ -80,10 +114,16 @@ export function decodeRecordedBody(text: string): BodyObservation {
   if (text.toLowerCase().includes('content-transfer-encoding')) return TRANSFER_ENCODED
   const parts: BodyObservation[] = []
   let from = 0
-  for (const m of text.matchAll(DIGEST_STANDIN_RE)) {
-    if (m.index > from) parts.push({ kind: 'text', text: text.slice(from, m.index) })
-    parts.push({ kind: 'digest', sha256: m[1] ?? m[3] ?? '', bytes: Number(m[2] ?? m[4]) })
-    from = m.index + m[0].length
+  for (
+    let at = text.indexOf(DIGEST_HEAD);
+    at >= 0;
+    at = text.indexOf(DIGEST_HEAD, Math.max(at + 1, from))
+  ) {
+    const hit = standInAt(text, at, from)
+    if (hit === null) continue
+    if (hit.start > from) parts.push({ kind: 'text', text: text.slice(from, hit.start) })
+    parts.push(hit.leaf)
+    from = hit.end
   }
   if (parts.length === 0) return { kind: 'text', text }
   if (from < text.length) parts.push({ kind: 'text', text: text.slice(from) })

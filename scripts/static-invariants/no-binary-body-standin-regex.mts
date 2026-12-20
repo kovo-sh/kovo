@@ -81,7 +81,7 @@ const CLEAN_READER = [
   "import { observedBodyText } from './body-presence.ts'",
   '/** The `[binary sha256:..]` stand-in is read through the codec (comments are not literals). */',
   'export const bodyPlane = text => (text === null ? null : observedBodyText(decodeRecordedBody(text)))',
-  "export const pinned = /^sha256:[0-9a-f]{64}$/ // an image digest, never a body stand-in",
+  'export const pinned = /^sha256:[0-9a-f]{64}$/ // an image digest, never a body stand-in',
   '',
 ].join('\n')
 const VIOLATING_READER = [

@@ -79,13 +79,19 @@ describe('BodyObservation codec: one spelling out, every spelling back in', () =
   it('every recorded upload spelling decodes with an unobserved leaf (observed text: none)', () => {
     for (const [label, text] of SPELLINGS) {
       assert.equal(observedBodyText(decodeRecordedBody(text)), null, label)
-      assert.equal(bodyPresence(decodeRecordedBody(text), '77', (t, n) => t.includes(n)), 'unreadable', label)
+      assert.equal(
+        bodyPresence(decodeRecordedBody(text), '77', (t, n) => t.includes(n)),
+        'unreadable',
+        label,
+      )
     }
   })
   it('the prove multipart transcript keeps its text part heads beside the digest leaf', () => {
     const obs = decodeRecordedBody(SPELLINGS[1]![1])
     assert.equal(obs.kind, 'parts')
-    assert.ok(obs.kind === 'parts' && obs.parts.some(p => p.kind === 'digest' && p.bytes === PNG.length))
+    assert.ok(
+      obs.kind === 'parts' && obs.parts.some(p => p.kind === 'digest' && p.bytes === PNG.length),
+    )
   })
   it('a NUL byte or a transfer-encoded part is lossy', () => {
     assert.deepEqual(decodeRecordedBody('a\0b'), { kind: 'lossy', reason: 'nul_byte' })
@@ -95,13 +101,21 @@ describe('BodyObservation codec: one spelling out, every spelling back in', () =
     })
   })
   it('clean twins: text-only bodies stay observed text, byte for byte', () => {
-    const textParts = proveWireBodyTranscript({ multipartParts: [{ name: 'msg', value: '77 boxes' }] })
+    const textParts = proveWireBodyTranscript({
+      multipartParts: [{ name: 'msg', value: '77 boxes' }],
+    })
     const utf8 = proveWireBodyRequestText({ bodyBase64: Buffer.from('id=77').toString('base64') })
     for (const text of [textParts, utf8, 'title=77', '{"id":77}']) {
       assert.equal(observedBodyText(decodeRecordedBody(text)), text)
-      assert.equal(bodyPresence(decodeRecordedBody(text), '77', (t, n) => t.includes(n)), 'mentioned')
+      assert.equal(
+        bodyPresence(decodeRecordedBody(text), '77', (t, n) => t.includes(n)),
+        'mentioned',
+      )
     }
-    assert.equal(bodyPresence(decodeRecordedBody('title=x'), '77', (t, n) => t.includes(n)), 'absent')
+    assert.equal(
+      bodyPresence(decodeRecordedBody('title=x'), '77', (t, n) => t.includes(n)),
+      'absent',
+    )
   })
 })
 
@@ -179,7 +193,10 @@ const page = `<html><body><h1>Note</h1><p>${CANARY}</p></body></html>`
 /** Owner create `POST /notes/add/` (`createBody`) -> `302 /notes/77/`, owner readbacks, anon refused, peer reads it. */
 function verdict(
   earlier: readonly Spec[],
-  createBody: readonly [string, string | null] = [`title=${CANARY}`, 'application/x-www-form-urlencoded'],
+  createBody: readonly [string, string | null] = [
+    `title=${CANARY}`,
+    'application/x-www-form-urlencoded',
+  ],
 ): string {
   const [body, contentType] = createBody
   const create = ex({
@@ -214,18 +231,17 @@ function verdict(
     probeExchange: probe,
     anonExchanges: [anon],
     controlExchanges: [],
-    transcript: [
-      ...earlier.map(ex),
-      create,
-      read('follow', 11),
-      read('readback', 12),
-      anon,
-    ],
+    transcript: [...earlier.map(ex), create, read('follow', 11), read('readback', 12), anon],
   }
   const v = evaluateTenancyCanary(input)
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
-const CONTENT_TYPES = ['multipart/form-data; boundary=x', 'application/octet-stream', 'application/json', null]
+const CONTENT_TYPES = [
+  'multipart/form-data; boundary=x',
+  'application/octet-stream',
+  'application/json',
+  null,
+]
 /** The create's own multipart body (title = the canary) in every recorded spelling, with or without the file part. */
 const createBodies = (withFile: boolean): readonly (readonly [string, string])[] => {
   const parts = [{ name: 'title', value: CANARY }, ...(withFile ? [FILE_PART] : [])]
@@ -240,7 +256,7 @@ const createBodies = (withFile: boolean): readonly (readonly [string, string])[]
   ]
 }
 
-describe("PRG create: an id the client may have sent inside its own hashed upload is no fresh mint", () => {
+describe('PRG create: an id the client may have sent inside its own hashed upload is no fresh mint', () => {
   it('clean twin: the form create confirms (the pins are non-vacuous)', () => {
     assert.equal(verdict([]), 'confirmed')
   })
@@ -388,8 +404,14 @@ describe('c60-fb45 parity pins: each rejecting pin replays to its signature; its
     return JSON.stringify((JSON.parse(body) as { name: string }[]).filter(p => p.name !== 'file'))
   }
   const pins: readonly (readonly [string, (p: Pin) => string])[] = [
-    ['r305-c60-fb45-prg-create-prove-multipart-digest-fp', p => pinVerdict(p, [], { setup: textOnly(p) })],
-    ['r305-c60-fb45-prg-create-live-json-parts-digest-fp', p => pinVerdict(p, [], { setup: textOnly(p) })],
+    [
+      'r305-c60-fb45-prg-create-prove-multipart-digest-fp',
+      p => pinVerdict(p, [], { setup: textOnly(p) }),
+    ],
+    [
+      'r305-c60-fb45-prg-create-live-json-parts-digest-fp',
+      p => pinVerdict(p, [], { setup: textOnly(p) }),
+    ],
     [
       'r305-c60-fb45-prg-create-live-legacy-json-parts-digest-fp',
       p => pinVerdict(p, [], { setup: textOnly(p) }),

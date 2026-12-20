@@ -71,7 +71,10 @@ export type RequestMention = 'mentioned' | 'absent' | 'unreadable'
 function bodyTokenMention(body: string, x: BindingExchange, id: string): 'absent' | 'unreadable' {
   const tokens = (text: string, key: string): boolean => {
     const decoded = asciiDecodings(text)
-    return decoded === null || [text, ...decoded].some(t => carriesToken(stripOriginAuthority(t, x), key))
+    return (
+      decoded === null ||
+      [text, ...decoded].some(t => carriesToken(stripOriginAuthority(t, x), key))
+    )
   }
   return bodyPresence(decodeRecordedBody(body), id, tokens) === 'absent' ? 'absent' : 'unreadable'
 }
