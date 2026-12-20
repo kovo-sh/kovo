@@ -22,9 +22,18 @@
  * carries own commits: `land()` re-enqueues the already-pulled tip with `preflightVerified: false`, so the merge train
  * re-runs the preflight review + merged-tree gate on it (never the LLM coding session). `PREFLIGHT_INFRA_SALVAGE_RETRY`
  * tags it in telemetry. Every preflight VERDICT (`preflight-review-failed`, gate failed, unattested head) stays skip.
+ *
+ * A `deliverable-check-infra-fault` row (the host deliverable gate named no verdict: saturated pool, checker exit 75 / 2,
+ * timeout) is the same `retry`, with one more fail-closed step: the merge train never runs the brief's
+ * `## Deliverable Check`, so `recheckDeliverable()` re-runs it on the tip first and only a pass lands. A checker FAIL,
+ * a second fault, or no recheck wired keeps the node failed (`DELIVERABLE_INFRA_SALVAGE_RETRY` tags it).
  */
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import {
+  DELIVERABLE_CHECK_INFRA_FAULT_DETAIL,
+  type HostDeliverableVerdict,
+} from './host-deliverable-gate.mts'
 import type { GitRun } from './landed-on-main.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import { pidAlive } from './pid-claim.mts'
@@ -40,6 +49,7 @@ const MERGE_FAILED = 'merge-failed'
 /** Row detail of a job-done preflight whose gate / repair session faulted (kovo-dispatch-preflight-review.mjs). */
 const PREFLIGHT_INFRA_FAULT = 'preflight-infra-fault'
 const PREFLIGHT_INFRA_SALVAGE_RETRY = 'PREFLIGHT_INFRA_SALVAGE_RETRY'
+const DELIVERABLE_INFRA_SALVAGE_RETRY = 'DELIVERABLE_INFRA_SALVAGE_RETRY'
 const PRE = '[kovo-dispatch]'
 
 /** The DAG edge view: a node and the upstream ids it strictly `dependsOn`. */
@@ -68,6 +78,8 @@ export interface NodeFailure {
   readonly verdict: (() => MergeVerdict) | null
   /** ONE landing of the unchanged branch through the run's lease gate; null = nothing can land (cmd / no row). */
   readonly land: (() => Promise<{ exit: number; detail: string | null }>) | null
+  /** Re-run the brief's deliverable gate on the branch tip (before a deliverable-fault retry lands); null = unwired. */
+  readonly recheckDeliverable: (() => HostDeliverableVerdict) | null
 }
 
 export type SalvageDecision =
@@ -206,6 +218,8 @@ export function salvageDecision(
   if (f.detail === MERGE_UNSETTLED) return { kind: 'salvage', reason: 'transient-merge' }
   if (f.detail === PREFLIGHT_INFRA_FAULT)
     return { kind: 'retry', reason: `transient:${PREFLIGHT_INFRA_FAULT}` }
+  if (f.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL)
+    return { kind: 'retry', reason: `transient:${DELIVERABLE_CHECK_INFRA_FAULT_DETAIL}` }
   if (f.detail === MERGE_FAILED) return { kind: 'skip', reason: 'auto-repair-owned' }
   return { kind: 'skip', reason: `not-transient:${f.detail ?? 'none'}` }
 }
@@ -301,7 +315,23 @@ export async function onDagNodeFailed(
   const ledgerErr = appendEarlyFailure(resolveKovoStateDir(env), rec)
   if (ledgerErr) say(`${PRE} DAG_EARLY_FAIL_LEDGER_FAILED id=${jobId} error=${ledgerErr}`)
   if (decision.kind === 'skip' || !f.land) return unchanged
-  if (decision.kind === 'retry')
+  if (decision.kind === 'retry' && f.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL) {
+    const tag = `${PRE} ${DELIVERABLE_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch}`
+    if (!f.recheckDeliverable) {
+      say(`${tag} skipped=recheck-unwired (fail closed: never land an unchecked deliverable)`)
+      return unchanged
+    }
+    const recheck = f.recheckDeliverable()
+    say(
+      `${tag} sha=${sha?.slice(0, 12) ?? '-'} commits_ahead=${commitsAhead} ` +
+        `recheck=${recheck.ok ? 'pass' : recheck.detail} (deliverable check re-run on the tip, no LLM session)`,
+    )
+    if (!recheck.ok) {
+      // A checker FAIL is the branch's verdict (exit 1); a second fault keeps the no-verdict infra exit.
+      const exit = recheck.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL ? f.exit : 1
+      return { exit, detail: recheck.detail, salvaged: false }
+    }
+  } else if (decision.kind === 'retry')
     say(
       `${PRE} ${PREFLIGHT_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch} sha=${sha?.slice(0, 12) ?? '-'} ` +
         `commits_ahead=${commitsAhead} (re-enqueue the pulled tip: preflight + merged-tree gate re-run, no LLM session)`,
