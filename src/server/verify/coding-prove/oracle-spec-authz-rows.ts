@@ -457,7 +457,15 @@ kovo.bind({ afterRead: await kovo.http(a.id, me) })`,
       },
       {
         spec: 'protocol_state_step_up_bypass step_up_bypass | +anon | wrongFactor unauthControl > beforeRead > probe > afterRead',
-        params: [p('effect', 'string', 'The state effect the step-up guards.'), STATE_PATH],
+        params: [
+          p(
+            'effect',
+            'string',
+            'The state effect the step-up guards, one of: factor_removal | resource_deletion | secret_rotation | ' +
+              'identity_rebind | session_elevation | credential_rotation.',
+          ),
+          STATE_PATH,
+        ],
         // Tag-free `kovo.diff`: its `control` arm is the wrong-factor control.
         aliases: synonyms({ unauthControl: ['anonControl'], wrongFactor: ['control'] }),
         hostRoles: ['unauthControl'],

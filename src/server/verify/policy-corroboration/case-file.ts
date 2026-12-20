@@ -46,6 +46,7 @@ import type {
   KisFact,
   KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
+import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 
 /**
@@ -266,12 +267,24 @@ const rankOf = (role: string | null, anonymous: boolean): string => {
   return at < 0 ? 'unranked' : String(at + 1)
 }
 
-function previewOf(fact: KisFact, secrets: readonly NamedSecret[]): CaseBodyPreview {
+/**
+ * The fact's whole recorded body: its non-empty raw text, else its decoded JSON (a `''` raw text never hides a recorded
+ * JSON body). Host-minted canaries stay verbatim through redaction (even under a credential-shaped key), so a
+ * canary-bearing probe body is never projected as a bare `[redacted]` beside an empty control.
+ */
+function previewOf(
+  fact: KisFact,
+  secrets: readonly NamedSecret[],
+  canaries: readonly string[],
+): CaseBodyPreview {
   const raw =
-    fact.responseBody ??
-    (fact.responseJson === undefined ? null : JSON.stringify(fact.responseJson))
+    fact.responseBody !== undefined && fact.responseBody !== ''
+      ? fact.responseBody
+      : fact.responseJson === undefined
+        ? null
+        : JSON.stringify(fact.responseJson)
   if (raw === null || raw === '') return { kind: 'none' }
-  return { kind: 'full', text: redact(raw, secrets) }
+  return { kind: 'full', text: redactKeepingCanaries(raw, canaries, secrets) }
 }
 
 /** Host-drawn neutral tokens for every distinct value (`prefix<n>`; the draw decides which value gets which token). */
@@ -501,6 +514,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     path: redact(x.path, secrets),
     status: x.status,
   })
+  const canaries = snapshot.canaries.map(c => c.value)
   const slots = slotsOf(snapshot.claims)
   const byId = new Map(facts.map(f => [f.exchangeId, f]))
   const probe = probeFact
@@ -526,7 +540,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     slot: slots.get(f.exchangeId) ?? 'other',
     party: partyOf(f),
     status: f.status,
-    body: previewOf(f, secrets),
+    body: previewOf(f, secrets, canaries),
   }))
   const opId = snapshot.opId === null ? '' : `#${snapshot.opId}`
   return {
