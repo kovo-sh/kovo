@@ -100,6 +100,7 @@ function newState(cliArgs: Readonly<Record<string, unknown>> = {}): RoundState {
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',
+    personaSessionOf: () => 'r1:1',
     caller: { kind: 'run_session' as const },
     bindings: newProveRoundBindings(cliArgs),
     ...newRoundExecLedgers(),
