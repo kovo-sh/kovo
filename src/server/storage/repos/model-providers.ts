@@ -10,7 +10,10 @@ import type { StoreDb } from '../store-session-types.ts'
 
 export type ModelProviderRow = typeof modelProviders.$inferSelect
 type ModelProviderValues = Omit<typeof modelProviders.$inferInsert, 'id' | 'workspaceId'>
-export type ModelProviderKeyHealth = Pick<ModelProviderRow, 'keyHealth' | 'keyError' | 'keyHealthAt'>
+export type ModelProviderKeyHealth = Pick<
+  ModelProviderRow,
+  'keyHealth' | 'keyError' | 'keyHealthAt'
+>
 
 export class ModelProvidersRepository {
   /** The owning facade; `db` is read per query so a replaced `store.db` handle is always honoured. */

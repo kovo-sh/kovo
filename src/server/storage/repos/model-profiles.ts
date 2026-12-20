@@ -51,7 +51,12 @@ export class ModelProfilesRepository {
     return this.db
       .select({ id: modelProfiles.id, name: modelProfiles.name })
       .from(modelProfiles)
-      .where(and(eq(modelProfiles.workspaceId, this.workspaceId), eq(modelProfiles.providerId, providerId)))
+      .where(
+        and(
+          eq(modelProfiles.workspaceId, this.workspaceId),
+          eq(modelProfiles.providerId, providerId),
+        ),
+      )
       .orderBy(desc(modelProfiles.priority), desc(modelProfiles.updatedAt))
       .all()
   }
@@ -61,7 +66,12 @@ export class ModelProfilesRepository {
     this.db
       .update(modelProfiles)
       .set({ healthState: 'closed', cooldownUntil: null, lastError: null })
-      .where(and(eq(modelProfiles.workspaceId, this.workspaceId), eq(modelProfiles.providerId, providerId)))
+      .where(
+        and(
+          eq(modelProfiles.workspaceId, this.workspaceId),
+          eq(modelProfiles.providerId, providerId),
+        ),
+      )
       .run()
   }
 

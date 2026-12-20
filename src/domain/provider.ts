@@ -275,7 +275,11 @@ export const providerSaveInput = z
   })
   .superRefine((val, ctx) => {
     if (!val.id && !val.key)
-      ctx.addIssue({ code: 'custom', path: ['key'], message: 'API key is required when adding a provider.' })
+      ctx.addIssue({
+        code: 'custom',
+        path: ['key'],
+        message: 'API key is required when adding a provider.',
+      })
   })
 export const providerRotateKeyInput = z.object({ providerId: id, key: providerKey })
 export const providerRemoveInput = z.object({ providerId: id })

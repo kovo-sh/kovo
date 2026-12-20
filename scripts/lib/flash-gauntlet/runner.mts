@@ -312,7 +312,9 @@ async function operatorModelCustody(dataDir: string, scratchRoot: string): Promi
     let providerRows: ModelProviderRow[]
     try {
       rows = copy.modelProfileRows.list({ enabledOnly: true })
-      providerRows = copy.modelProviderRows.list().filter(provider => rows.some(row => row.providerId === provider.id))
+      providerRows = copy.modelProviderRows
+        .list()
+        .filter(provider => rows.some(row => row.providerId === provider.id))
     } finally {
       copy.close()
     }

@@ -13,6 +13,7 @@ import {
 import type { Stats } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { ProviderSettings } from '../../../domain.ts'
+import { runtimeConfigEnv, type ConfigEnv } from '../../core/config/index.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 
 // M-15 credential endpoint pins + HMAC-authenticated pin ledger (filesystem-only; no storage imports).
@@ -352,7 +353,7 @@ export interface ResolvedCredentialsDir {
  */
 export function resolveCredentialsDir(
   directory: string,
-  env: NodeJS.ProcessEnv = process.env,
+  env: ConfigEnv = runtimeConfigEnv(),
 ): ResolvedCredentialsDir {
   const overrideRaw = env[CREDENTIALS_DIR_ENV]?.trim()
   if (overrideRaw) {
@@ -366,7 +367,9 @@ export function resolveCredentialsDir(
     }
     const modeBits = st.mode & 0o7777
     if (modeBits !== 0o700 && modeBits !== 0o500) {
-      throw new Error(`The ${CREDENTIALS_DIR_ENV} credentials directory must have owner-only permissions (mode 0700 or 0500).`)
+      throw new Error(
+        `The ${CREDENTIALS_DIR_ENV} credentials directory must have owner-only permissions (mode 0700 or 0500).`,
+      )
     }
     accessSync(resolved, constants.R_OK | constants.X_OK)
     return { dir: resolved, isOverride: true }

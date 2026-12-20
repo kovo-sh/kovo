@@ -21,7 +21,8 @@ import type { MigrationContext, MigrationStep } from './store-session.ts'
 const RETIRED_MODEL_CREDENTIALS_SETTING = 'model_credentials_retired'
 
 const SAFE_CREDENTIAL_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
-const isSafeCredentialId = (id: string): boolean => SAFE_CREDENTIAL_ID_RE.test(id) && id !== '.' && id !== '..'
+const isSafeCredentialId = (id: string): boolean =>
+  SAFE_CREDENTIAL_ID_RE.test(id) && id !== '.' && id !== '..'
 
 const MODEL_PROVIDERS_DDL = `
   CREATE TABLE IF NOT EXISTS model_providers (
@@ -41,9 +42,23 @@ const MODEL_PROVIDERS_DDL = `
 
 /** Per-model columns carried over verbatim from the pre-v15 `model_profiles` table. */
 const PROFILE_COLUMNS = [
-  'id', 'workspace_id', 'name', 'model', 'priority', 'enabled', 'context_window', 'max_tokens', 'thinking_level',
-  'role_affinity', 'input_cost_per_mtok', 'cached_input_cost_per_mtok', 'output_cost_per_mtok', 'health_state',
-  'cooldown_until', 'last_error', 'updated_at',
+  'id',
+  'workspace_id',
+  'name',
+  'model',
+  'priority',
+  'enabled',
+  'context_window',
+  'max_tokens',
+  'thinking_level',
+  'role_affinity',
+  'input_cost_per_mtok',
+  'cached_input_cost_per_mtok',
+  'output_cost_per_mtok',
+  'health_state',
+  'cooldown_until',
+  'last_error',
+  'updated_at',
 ] as const
 
 const MODEL_PROFILES_V15_DDL = `
@@ -90,17 +105,22 @@ type LegacyKeyRead =
 
 function readLegacyKeyDigest(credentialsDir: string | null, credentialId: string): LegacyKeyRead {
   if (credentialsDir === null) return { kind: 'unreadable', reason: 'in_memory_database' }
-  if (!isSafeCredentialId(credentialId)) return { kind: 'unreadable', reason: 'unsafe_credential_id' }
+  if (!isSafeCredentialId(credentialId))
+    return { kind: 'unreadable', reason: 'unsafe_credential_id' }
   const path = join(credentialsDir, credentialId)
   try {
     const st = lstatSync(path)
-    if (st.isSymbolicLink() || !st.isFile() || (st.mode & 0o077) !== 0) return { kind: 'unreadable', reason: 'not_owner_only_file' }
+    if (st.isSymbolicLink() || !st.isFile() || (st.mode & 0o077) !== 0)
+      return { kind: 'unreadable', reason: 'not_owner_only_file' }
     const key = readFileSync(path, 'utf8').trim()
     if (!key) return { kind: 'unreadable', reason: 'empty' }
     return { kind: 'read', digest: createHash('sha256').update(key, 'utf8').digest('hex') }
   } catch (error) {
     // ENOENT / EACCES: the model keeps its own credential; the runtime loader reports the unreadable key as before.
-    return { kind: 'unreadable', reason: String((error as NodeJS.ErrnoException).code ?? 'read_failed') }
+    return {
+      kind: 'unreadable',
+      reason: String((error as NodeJS.ErrnoException).code ?? 'read_failed'),
+    }
   }
 }
 
@@ -127,7 +147,10 @@ interface ProviderGroup {
 }
 
 /** Group legacy rows (newest first) into providers; the newest member's credential survives as the provider key. */
-function groupLegacyProfiles(rows: readonly LegacyProfileRow[], credentialsDir: string | null): ProviderGroup[] {
+function groupLegacyProfiles(
+  rows: readonly LegacyProfileRow[],
+  credentialsDir: string | null,
+): ProviderGroup[] {
   const groups = new Map<string, ProviderGroup>()
   for (const row of rows) {
     const key = readLegacyKeyDigest(credentialsDir, row.credential_id)
@@ -153,9 +176,9 @@ function uniqueProviderName(base: string, taken: Set<string>): string {
 }
 
 function readRetiredSetting(client: DatabaseSync): string[] {
-  const row = client.prepare('SELECT value FROM store_settings WHERE key = ?').get(RETIRED_MODEL_CREDENTIALS_SETTING) as
-    | { value: string }
-    | undefined
+  const row = client
+    .prepare('SELECT value FROM store_settings WHERE key = ?')
+    .get(RETIRED_MODEL_CREDENTIALS_SETTING) as { value: string } | undefined
   if (!row) return []
   const parsed: unknown = JSON.parse(row.value)
   if (!Array.isArray(parsed) || !parsed.every(id => typeof id === 'string'))
@@ -178,7 +201,15 @@ function migrateModelProfilesToProviders(ctx: MigrationContext): void {
       'SELECT id, workspace_id, endpoint, protocol, credential_id, updated_at FROM model_profiles ' +
         'ORDER BY workspace_id, updated_at DESC, id',
     )
-    .all() as unknown as LegacyProfileRow[]
+    .all()
+    .map(row => ({
+      id: String(row.id),
+      workspace_id: String(row.workspace_id),
+      endpoint: String(row.endpoint),
+      protocol: String(row.protocol),
+      credential_id: String(row.credential_id),
+      updated_at: Number(row.updated_at),
+    }))
   const groups = groupLegacyProfiles(rows, credentialsDir)
 
   const insertProvider = client.prepare(
@@ -191,8 +222,13 @@ function migrateModelProfilesToProviders(ctx: MigrationContext): void {
     namesByWorkspace.set(group.row.workspace_id, taken)
     const { row } = group
     insertProvider.run(
-      group.providerId, row.workspace_id, uniqueProviderName(providerNameFor(row.endpoint), taken),
-      row.endpoint, row.protocol, row.credential_id, row.updated_at,
+      group.providerId,
+      row.workspace_id,
+      uniqueProviderName(providerNameFor(row.endpoint), taken),
+      row.endpoint,
+      row.protocol,
+      row.credential_id,
+      row.updated_at,
     )
   }
 
@@ -201,7 +237,8 @@ function migrateModelProfilesToProviders(ctx: MigrationContext): void {
   const copyProfile = client.prepare(
     `INSERT INTO model_profiles_v15 (${columns}, provider_id) SELECT ${columns}, ? FROM model_profiles WHERE id = ?`,
   )
-  for (const group of groups) for (const profileId of group.memberIds) copyProfile.run(group.providerId, profileId)
+  for (const group of groups)
+    for (const profileId of group.memberIds) copyProfile.run(group.providerId, profileId)
   client.exec(`
     DROP TABLE model_profiles;
     ALTER TABLE model_profiles_v15 RENAME TO model_profiles;
@@ -244,9 +281,11 @@ export function sweepRetiredModelCredentials(client: DatabaseSync, directory: st
   const pending = readRetiredSetting(client)
   if (pending.length === 0) return
   const referenced = new Set(
-    (client.prepare('SELECT credential_id FROM model_providers').all() as Array<{ credential_id: string }>).map(
-      row => row.credential_id,
-    ),
+    (
+      client.prepare('SELECT credential_id FROM model_providers').all() as Array<{
+        credential_id: string
+      }>
+    ).map(row => row.credential_id),
   )
   const credentialsDir = kovoCredentialsDir(directory)
   for (const credentialId of pending) {

@@ -533,12 +533,17 @@ export async function ensureCliRuntimeModelProfiles(
   const mirroredProviders = new Map<string, string>()
   for (const p of profiles) {
     const operatorProfile = operator.modelProfileRows.find(p.id)
-    const operatorProvider = operatorProfile && operator.modelProviderRows.find(operatorProfile.providerId)
-    if (!operatorProvider) throw new Error(`operator model profile '${p.name}' changed while it was mirrored`)
+    const operatorProvider =
+      operatorProfile && operator.modelProviderRows.find(operatorProfile.providerId)
+    if (!operatorProvider)
+      throw new Error(`operator model profile '${p.name}' changed while it was mirrored`)
     let providerId = mirroredProviders.get(operatorProvider.id)
     if (providerId === undefined) {
       const { name } = operatorProvider
-      providerId = saveModelProvider({ name, endpoint: p.endpoint, protocol: p.protocol, key: p.key }, storage).providerId
+      providerId = saveModelProvider(
+        { name, endpoint: p.endpoint, protocol: p.protocol, key: p.key },
+        storage,
+      ).providerId
       mirroredProviders.set(operatorProvider.id, providerId)
     }
     await saveModelProfile(

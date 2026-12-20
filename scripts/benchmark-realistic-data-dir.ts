@@ -414,14 +414,23 @@ interface EnabledProfileCredential {
 /** Enabled profiles with their key's credential id, on a v15+ (`model_providers`) or an older snapshot DB. */
 function enabledProfileCredentials(db: DatabaseSync): EnabledProfileCredential[] {
   const columns = new Set(
-    (db.prepare('PRAGMA table_info(model_profiles)').all() as Array<{ name: string }>).map(column => column.name),
+    (db.prepare('PRAGMA table_info(model_profiles)').all() as Array<{ name: string }>).map(
+      column => column.name,
+    ),
   )
   const sql = columns.has('provider_id')
     ? 'select p.id, p.provider_id, v.credential_id, p.name, p.model from model_profiles p ' +
       'join model_providers v on v.id = p.provider_id where p.enabled = 1 order by p.priority desc, p.updated_at desc'
     : 'select id, null as provider_id, credential_id, name, model from model_profiles where enabled = 1 ' +
       'order by priority desc, updated_at desc'
-  return db.prepare(sql).all() as unknown as EnabledProfileCredential[]
+  const text = (value: unknown) => (value === null || value === undefined ? undefined : String(value))
+  return db.prepare(sql).all().map(row => ({
+    id: text(row.id),
+    provider_id: text(row.provider_id) ?? null,
+    credential_id: text(row.credential_id),
+    name: text(row.name),
+    model: text(row.model),
+  }))
 }
 
 /**

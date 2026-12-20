@@ -103,7 +103,16 @@ function writeLegacyDataDir(dir: string, profiles: readonly LegacyProfile[]): vo
         'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     )
     for (const p of profiles) {
-      insert.run(p.id, workspaceId, `Model ${p.id}`, p.endpoint, 'vendor/model-x', p.protocol, p.credentialId, p.updatedAt)
+      insert.run(
+        p.id,
+        workspaceId,
+        `Model ${p.id}`,
+        p.endpoint,
+        'vendor/model-x',
+        p.protocol,
+        p.credentialId,
+        p.updatedAt,
+      )
       if (p.key !== null) {
         writeFileSync(credentialFile(dir, p.credentialId), `${p.key}\n`, { mode: 0o600 })
         chmodSync(credentialFile(dir, p.credentialId), 0o600)
@@ -116,14 +125,49 @@ function writeLegacyDataDir(dir: string, profiles: readonly LegacyProfile[]): vo
 
 const LEGACY: readonly LegacyProfile[] = [
   // a + b: same endpoint, protocol and key bytes -> one provider; b is newest, so its key file survives.
-  { id: 'a', endpoint: E1, protocol: 'responses', credentialId: 'model-legacy-a', key: K1, updatedAt: 1_000 },
-  { id: 'b', endpoint: E1, protocol: 'responses', credentialId: 'model-legacy-b', key: K1, updatedAt: 2_000 },
+  {
+    id: 'a',
+    endpoint: E1,
+    protocol: 'responses',
+    credentialId: 'model-legacy-a',
+    key: K1,
+    updatedAt: 1_000,
+  },
+  {
+    id: 'b',
+    endpoint: E1,
+    protocol: 'responses',
+    credentialId: 'model-legacy-b',
+    key: K1,
+    updatedAt: 2_000,
+  },
   // c: same endpoint, different key -> its own provider.
-  { id: 'c', endpoint: E1, protocol: 'responses', credentialId: 'model-legacy-c', key: K2, updatedAt: 1_500 },
+  {
+    id: 'c',
+    endpoint: E1,
+    protocol: 'responses',
+    credentialId: 'model-legacy-c',
+    key: K2,
+    updatedAt: 1_500,
+  },
   // d: same key, other protocol -> its own provider.
-  { id: 'd', endpoint: E1, protocol: 'chat-completions', credentialId: 'model-legacy-d', key: K1, updatedAt: 1_200 },
+  {
+    id: 'd',
+    endpoint: E1,
+    protocol: 'chat-completions',
+    credentialId: 'model-legacy-d',
+    key: K1,
+    updatedAt: 1_200,
+  },
   // e: key file missing -> never guessed at, keeps its own credential in its own provider.
-  { id: 'e', endpoint: E1, protocol: 'responses', credentialId: 'model-legacy-e', key: null, updatedAt: 900 },
+  {
+    id: 'e',
+    endpoint: E1,
+    protocol: 'responses',
+    credentialId: 'model-legacy-e',
+    key: null,
+    updatedAt: 900,
+  },
 ]
 
 function profileProviders(storage: Store): Map<string, string> {
@@ -137,17 +181,29 @@ test('v15 groups legacy profiles into providers by endpoint, protocol and key by
 
   const byProfile = profileProviders(storage)
   assert.equal(byProfile.size, 5, 'every legacy model profile is migrated, none dropped')
-  assert.equal(byProfile.get('a'), byProfile.get('b'), 'same key on the same endpoint shares one provider')
+  assert.equal(
+    byProfile.get('a'),
+    byProfile.get('b'),
+    'same key on the same endpoint shares one provider',
+  )
   assert.equal(new Set(byProfile.values()).size, 4)
   assert.equal(storage.modelProviderRows.list().length, 4)
 
   const shared = storage.modelProviderRows.find(byProfile.get('a')!)!
-  assert.equal(shared.credentialId, 'model-legacy-b', "the newest member's key file survives as the provider key")
+  assert.equal(
+    shared.credentialId,
+    'model-legacy-b',
+    "the newest member's key file survives as the provider key",
+  )
   assert.equal(shared.endpoint, E1)
   assert.equal(shared.name, 'api.provider-a.example')
   assert.equal(providerCredentialId(storage, byProfile.get('e')!), 'model-legacy-e')
 
-  assert.equal(existsSync(credentialFile(dir, 'model-legacy-a')), false, 'the duplicate key file is removed after commit')
+  assert.equal(
+    existsSync(credentialFile(dir, 'model-legacy-a')),
+    false,
+    'the duplicate key file is removed after commit',
+  )
   for (const kept of ['model-legacy-b', 'model-legacy-c', 'model-legacy-d'])
     assert.equal(existsSync(credentialFile(dir, kept)), true, `${kept} is still referenced`)
   const pending = storage.client
@@ -157,7 +213,10 @@ test('v15 groups legacy profiles into providers by endpoint, protocol and key by
 
   const load = privateModelProfiles(storage)
   const keyOf = (id: string) => load.find(p => p.id === id)?.key
-  assert.deepEqual([keyOf('a'), keyOf('b'), keyOf('c'), keyOf('d'), keyOf('e')], [K1, K1, K2, K1, undefined])
+  assert.deepEqual(
+    [keyOf('a'), keyOf('b'), keyOf('c'), keyOf('d'), keyOf('e')],
+    [K1, K1, K2, K1, undefined],
+  )
   assert.equal(load.find(p => p.id === 'd')?.protocol, 'chat-completions')
 })
 
@@ -173,7 +232,10 @@ test('v15 is idempotent: reopening, or re-running the step on a migrated DB, cha
   db.exec('PRAGMA user_version = 14')
   db.close()
   storage = openStore(t, dir)
-  assert.deepEqual(storage.migrationReport.applied.map(step => step.name), ['v15_model_providers'])
+  assert.deepEqual(
+    storage.migrationReport.applied.map(step => step.name),
+    ['v15_model_providers'],
+  )
   assert.deepEqual(profileProviders(storage), before)
   assert.deepEqual(storage.modelProviderRows.list(), providersBefore)
   for (const kept of ['model-legacy-b', 'model-legacy-c', 'model-legacy-d'])
@@ -190,24 +252,47 @@ test('v15 is idempotent: reopening, or re-running the step on a migrated DB, cha
 test('rotating a provider key updates every model on it and retires the old key file', async t => {
   const dir = tempDir(t)
   const storage = openStore(t, dir)
-  const created = saveModelProvider({ name: 'Provider A', endpoint: E1, protocol: 'responses', key: K1 }, storage)
+  const created = saveModelProvider(
+    { name: 'Provider A', endpoint: E1, protocol: 'responses', key: K1 },
+    storage,
+  )
   assert.equal(created.kind, 'created')
   const providerId = created.providerId
-  const first = await saveModelProfile({ ...model('First'), providerId }, storage, { skipConnectionCheck: true })
-  const second = await saveModelProfile({ ...model('Second', { model: 'vendor/model-y' }), providerId }, storage, {
+  const first = await saveModelProfile({ ...model('First'), providerId }, storage, {
     skipConnectionCheck: true,
   })
+  const second = await saveModelProfile(
+    { ...model('Second', { model: 'vendor/model-y' }), providerId },
+    storage,
+    {
+      skipConnectionCheck: true,
+    },
+  )
   assert.deepEqual(first.provider, { kind: 'attached', providerId })
   assert.deepEqual(second.provider, { kind: 'attached', providerId })
-  assert.deepEqual(privateModelProfiles(storage).map(p => p.key), [K1, K1])
+  assert.deepEqual(
+    privateModelProfiles(storage).map(p => p.key),
+    [K1, K1],
+  )
 
-  recordProfileFailure(first.id, 'HTTP 401 invalid key', true, storage, { failureKind: 'auth', status: 401 })
-  assert.equal(listModelProviders(storage)[0]!.keyHealth.state, 'rejected', 'a 401 is shown on the provider')
+  recordProfileFailure(first.id, 'HTTP 401 invalid key', true, storage, {
+    failureKind: 'auth',
+    status: 401,
+  })
+  assert.equal(
+    listModelProviders(storage)[0]!.keyHealth.state,
+    'rejected',
+    'a 401 is shown on the provider',
+  )
   const oldCredential = providerCredentialId(storage, providerId)
 
   const rotated = rotateModelProviderKey({ providerId, key: K2 }, storage)
   assert.deepEqual(rotated, { kind: 'rotated', providerId, models: 2 })
-  assert.deepEqual(privateModelProfiles(storage).map(p => p.key), [K2, K2], 'both models use the new key')
+  assert.deepEqual(
+    privateModelProfiles(storage).map(p => p.key),
+    [K2, K2],
+    'both models use the new key',
+  )
   assert.equal(existsSync(credentialFile(dir, oldCredential)), false)
   assert.equal(existsSync(`${credentialFile(dir, oldCredential)}.pin`), false)
   const newCredential = providerCredentialId(storage, providerId)
@@ -221,8 +306,13 @@ test('rotating a provider key updates every model on it and retires the old key 
 test('removing a provider is refused while models use it, then removes its key file', async t => {
   const dir = tempDir(t)
   const storage = openStore(t, dir)
-  const { providerId } = saveModelProvider({ name: 'Provider A', endpoint: E1, protocol: 'responses', key: K1 }, storage)
-  const saved = await saveModelProfile({ ...model('Uses A'), providerId }, storage, { skipConnectionCheck: true })
+  const { providerId } = saveModelProvider(
+    { name: 'Provider A', endpoint: E1, protocol: 'responses', key: K1 },
+    storage,
+  )
+  const saved = await saveModelProfile({ ...model('Uses A'), providerId }, storage, {
+    skipConnectionCheck: true,
+  })
   const credentialId = providerCredentialId(storage, providerId)
 
   const refused = removeModelProvider({ providerId }, storage)
@@ -233,7 +323,11 @@ test('removing a provider is refused while models use it, then removes its key f
   assert.equal(existsSync(credentialFile(dir, credentialId)), true)
 
   deleteModelProfile(saved.id, storage)
-  assert.equal(existsSync(credentialFile(dir, credentialId)), true, 'deleting a model keeps the provider key')
+  assert.equal(
+    existsSync(credentialFile(dir, credentialId)),
+    true,
+    'deleting a model keeps the provider key',
+  )
   assert.deepEqual(removeModelProvider({ providerId }, storage), { kind: 'removed', providerId })
   assert.equal(existsSync(credentialFile(dir, credentialId)), false)
   assert.deepEqual(listModelProviders(storage), [])
@@ -241,17 +335,33 @@ test('removing a provider is refused while models use it, then removes its key f
 
 test('a provider update keeps its key, but moving endpoint or protocol needs a new key', t => {
   const storage = openStore(t, tempDir(t))
-  const { providerId } = saveModelProvider({ name: 'Provider A', endpoint: E1, protocol: 'responses', key: K1 }, storage)
-  assert.deepEqual(saveModelProvider({ id: providerId, name: 'Renamed', endpoint: E1, protocol: 'responses' }, storage), {
-    kind: 'renamed',
-    providerId,
-  })
+  const { providerId } = saveModelProvider(
+    { name: 'Provider A', endpoint: E1, protocol: 'responses', key: K1 },
+    storage,
+  )
+  assert.deepEqual(
+    saveModelProvider(
+      { id: providerId, name: 'Renamed', endpoint: E1, protocol: 'responses' },
+      storage,
+    ),
+    {
+      kind: 'renamed',
+      providerId,
+    },
+  )
   assert.throws(
-    () => saveModelProvider({ id: providerId, name: 'Renamed', endpoint: E2, protocol: 'responses' }, storage),
+    () =>
+      saveModelProvider(
+        { id: providerId, name: 'Renamed', endpoint: E2, protocol: 'responses' },
+        storage,
+      ),
     /endpoint or protocol requires re-entering the API key/,
   )
   assert.equal(
-    saveModelProvider({ id: providerId, name: 'Renamed', endpoint: E2, protocol: 'responses', key: K2 }, storage).kind,
+    saveModelProvider(
+      { id: providerId, name: 'Renamed', endpoint: E2, protocol: 'responses', key: K2 },
+      storage,
+    ).kind,
     'rotated',
   )
   assert.equal(storage.modelProviderRows.find(providerId)?.endpoint, E2)
@@ -264,7 +374,11 @@ test('endpoint + key saves find the provider, rotate its key, or create it', asy
   const storage = openStore(t, dir)
   const opts = { skipConnectionCheck: true }
   const viaEndpoint = (name: string, key: string, extra: Record<string, unknown> = {}) =>
-    saveModelProfile({ ...model(name), endpoint: E1, protocol: 'responses', key, ...extra }, storage, opts)
+    saveModelProfile(
+      { ...model(name), endpoint: E1, protocol: 'responses', key, ...extra },
+      storage,
+      opts,
+    )
 
   const first = await viaEndpoint('One', K1)
   assert.equal(first.provider.kind, 'created')
@@ -272,35 +386,74 @@ test('endpoint + key saves find the provider, rotate its key, or create it', asy
   const credentialId = providerCredentialId(storage, providerId)
 
   const second = await viaEndpoint('Two', K1)
-  assert.deepEqual(second.provider, { kind: 'matched', providerId }, 'the same key reuses the provider')
-  assert.equal(providerCredentialId(storage, providerId), credentialId, 'no new key file for the same key')
+  assert.deepEqual(
+    second.provider,
+    { kind: 'matched', providerId },
+    'the same key reuses the provider',
+  )
+  assert.equal(
+    providerCredentialId(storage, providerId),
+    credentialId,
+    'no new key file for the same key',
+  )
 
   const edited = await viaEndpoint('One', '', { id: first.id, priority: 50 })
   assert.deepEqual(edited.provider, { kind: 'kept', providerId })
 
   const third = await viaEndpoint('Three', K2)
-  assert.deepEqual(third.provider, { kind: 'rotated', providerId }, 'one provider on the endpoint gets the new key')
-  assert.deepEqual(privateModelProfiles(storage).map(p => p.key), [K2, K2, K2])
+  assert.deepEqual(
+    third.provider,
+    { kind: 'rotated', providerId },
+    'one provider on the endpoint gets the new key',
+  )
+  assert.deepEqual(
+    privateModelProfiles(storage).map(p => p.key),
+    [K2, K2, K2],
+  )
   assert.equal(existsSync(credentialFile(dir, credentialId)), false)
 
-  const other = saveModelProvider({ name: 'Second account', endpoint: E1, protocol: 'responses', key: K3 }, storage)
-  await assert.rejects(viaEndpoint('Four', K1), /2 providers .* already use https:\/\/api\.provider-a\.example\/v1/)
+  const other = saveModelProvider(
+    { name: 'Second account', endpoint: E1, protocol: 'responses', key: K3 },
+    storage,
+  )
+  await assert.rejects(
+    viaEndpoint('Four', K1),
+    /2 providers .* already use https:\/\/api\.provider-a\.example\/v1/,
+  )
   const fourth = await viaEndpoint('Four', K3)
   assert.deepEqual(fourth.provider, { kind: 'matched', providerId: other.providerId })
 
-  const elsewhere = await saveModelProfile({ ...model('Five'), endpoint: E2, protocol: 'responses', key: K1 }, storage, opts)
+  const elsewhere = await saveModelProfile(
+    { ...model('Five'), endpoint: E2, protocol: 'responses', key: K1 },
+    storage,
+    opts,
+  )
   assert.equal(elsewhere.provider.kind, 'created')
   await assert.rejects(viaEndpoint('Six', ''), /API key is required/)
 })
 
 test('a 401 marks the provider key rejected and the next success clears it', async t => {
   const storage = openStore(t, tempDir(t))
-  const saved = await saveModelProfile({ ...model('One'), endpoint: E1, protocol: 'responses', key: K1 }, storage, {
-    skipConnectionCheck: true,
+  const saved = await saveModelProfile(
+    { ...model('One'), endpoint: E1, protocol: 'responses', key: K1 },
+    storage,
+    {
+      skipConnectionCheck: true,
+    },
+  )
+  recordProfileFailure(saved.id, 'HTTP 503 upstream', false, storage, {
+    failureKind: 'server',
+    status: 503,
   })
-  recordProfileFailure(saved.id, 'HTTP 503 upstream', false, storage, { failureKind: 'server', status: 503 })
-  assert.deepEqual(listModelProviders(storage)[0]!.keyHealth, { state: 'ok' }, 'model errors stay on the model')
-  recordProfileFailure(saved.id, 'HTTP 402 no credit', true, storage, { failureKind: 'quota', status: 402 })
+  assert.deepEqual(
+    listModelProviders(storage)[0]!.keyHealth,
+    { state: 'ok' },
+    'model errors stay on the model',
+  )
+  recordProfileFailure(saved.id, 'HTTP 402 no credit', true, storage, {
+    failureKind: 'quota',
+    status: 402,
+  })
   const health = listModelProviders(storage)[0]!.keyHealth
   assert.equal(health.state, 'no_credit')
   recordProfileSuccess(saved.id, storage)

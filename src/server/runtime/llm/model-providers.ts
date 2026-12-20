@@ -55,7 +55,10 @@ export function openProviderKeyReader(storage: Store): ProviderKeyReader {
   const credTarget = resolveCredentialsDir(storage.directory)
   const ledger = readPinLedgerFromDir(credTarget.dir)
   const localCredDir = resolve(kovoCredentialsDir(storage.directory))
-  const localLedger = credTarget.isOverride && localCredDir !== credTarget.dir ? readPinLedgerFromDir(localCredDir) : null
+  const localLedger =
+    credTarget.isOverride && localCredDir !== credTarget.dir
+      ? readPinLedgerFromDir(localCredDir)
+      : null
   return { read: provider => readPinnedKey(storage, credTarget, ledger, localLedger, provider) }
 }
 
@@ -82,7 +85,8 @@ function readPinnedKey(
   } else {
     const ledgerPin = ledger.get(safeId)
     if (ledgerPin !== undefined) {
-      if (!pinsEqual(ledgerPin, expectedPin)) throw new Error(pinnedElsewhere('pin ledger mismatch'))
+      if (!pinsEqual(ledgerPin, expectedPin))
+        throw new Error(pinnedElsewhere('pin ledger mismatch'))
     } else if (credTarget.isOverride) {
       // Read-only host-side override: never write to it. Validate the host credential, then bind it in this
       // workspace's own local ledger.
@@ -90,7 +94,8 @@ function readPinnedKey(
       if (localLedger) {
         const localPin = localLedger.get(safeId)
         if (localPin !== undefined) {
-          if (!pinsEqual(localPin, expectedPin)) throw new Error(pinnedElsewhere('local workspace pin ledger mismatch'))
+          if (!pinsEqual(localPin, expectedPin))
+            throw new Error(pinnedElsewhere('local workspace pin ledger mismatch'))
         } else {
           updatePinLedger(storage.directory, pins => {
             if (!pins.has(safeId)) pins.set(safeId, expectedPin)
@@ -114,7 +119,9 @@ function readStoredProviderKey(storage: Store, provider: ModelProviderRow): stri
   return openProviderKeyReader(storage).read(provider)
 }
 
-type StoredKeyRead = { readonly kind: 'key'; readonly key: string } | { readonly kind: 'unreadable'; readonly reason: string }
+type StoredKeyRead =
+  | { readonly kind: 'key'; readonly key: string }
+  | { readonly kind: 'unreadable'; readonly reason: string }
 
 function tryReadStoredProviderKey(storage: Store, provider: ModelProviderRow): StoredKeyRead {
   try {
@@ -132,7 +139,12 @@ interface MintedCredential {
   discard(): void
 }
 
-function mintProviderCredential(storage: Store, key: string, endpoint: string, protocol: ProviderProtocol): MintedCredential {
+function mintProviderCredential(
+  storage: Store,
+  key: string,
+  endpoint: string,
+  protocol: ProviderProtocol,
+): MintedCredential {
   const directory = ensureCredentialsDir(storage.directory)
   const credentialId = 'model-' + randomUUID()
   const path = join(directory, credentialId)
@@ -151,7 +163,11 @@ function retireCredential(storage: Store, credentialId: string): void {
 }
 
 /** Run `write` (row changes referencing `minted`) in one transaction; a failed write never leaves the new key file. */
-function commitWithCredential(storage: Store, minted: MintedCredential | null, write: () => void): void {
+function commitWithCredential(
+  storage: Store,
+  minted: MintedCredential | null,
+  write: () => void,
+): void {
   try {
     storage.transaction(write)
   } catch (error) {
@@ -159,14 +175,24 @@ function commitWithCredential(storage: Store, minted: MintedCredential | null, w
     try {
       minted.discard()
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Saving the provider failed, and removing its new key file failed.')
+      throw new AggregateError(
+        [error, cleanupError],
+        'Saving the provider failed, and removing its new key file failed.',
+      )
     }
     throw error
   }
 }
 
-const sameEndpoint = (provider: Pick<ModelProviderRow, 'endpoint' | 'protocol'>, endpoint: string, protocol: ProviderProtocol) =>
-  pinsEqual(computeCredentialEndpointPin(provider.endpoint, provider.protocol), computeCredentialEndpointPin(endpoint, protocol))
+const sameEndpoint = (
+  provider: Pick<ModelProviderRow, 'endpoint' | 'protocol'>,
+  endpoint: string,
+  protocol: ProviderProtocol,
+) =>
+  pinsEqual(
+    computeCredentialEndpointPin(provider.endpoint, provider.protocol),
+    computeCredentialEndpointPin(endpoint, protocol),
+  )
 
 function providerNameForEndpoint(endpoint: string): string {
   try {
@@ -179,7 +205,10 @@ function providerNameForEndpoint(endpoint: string): string {
 function uniqueProviderName(storage: Store, requested: string, excludeId: string | null): string {
   const base = requested.trim().slice(0, 150)
   const taken = new Set(
-    storage.modelProviderRows.listNames().filter(row => row.id !== excludeId).map(row => row.name.trim().toLowerCase()),
+    storage.modelProviderRows
+      .listNames()
+      .filter(row => row.id !== excludeId)
+      .map(row => row.name.trim().toLowerCase()),
   )
   let name = base
   for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${base} (${n})`
@@ -224,25 +253,57 @@ export type ProviderResolution =
 /** What a model save names: a provider, or the endpoint + key convenience shape. */
 export type ModelProviderRef =
   | { readonly kind: 'provider'; readonly providerId: string }
-  | { readonly kind: 'endpoint'; readonly endpoint: string; readonly protocol: ProviderProtocol; readonly key: string }
+  | {
+      readonly kind: 'endpoint'
+      readonly endpoint: string
+      readonly protocol: ProviderProtocol
+      readonly key: string
+    }
 
 /** A provider decision made before any write; `key` is the key the model will use (for the connection check). */
 export type ProviderPlan =
-  | { readonly kind: 'use'; readonly resolution: 'attached' | 'kept' | 'matched'; readonly provider: ModelProviderRow; readonly key: string }
+  | {
+      readonly kind: 'use'
+      readonly resolution: 'attached' | 'kept' | 'matched'
+      readonly provider: ModelProviderRow
+      readonly key: string
+    }
   | { readonly kind: 'rotate'; readonly provider: ModelProviderRow; readonly key: string }
-  | { readonly kind: 'create'; readonly endpoint: string; readonly protocol: ProviderProtocol; readonly key: string }
+  | {
+      readonly kind: 'create'
+      readonly endpoint: string
+      readonly protocol: ProviderProtocol
+      readonly key: string
+    }
 
-export function planModelProvider(storage: Store, ref: ModelProviderRef, existing: ModelProfileRow | undefined): ProviderPlan {
+export function planModelProvider(
+  storage: Store,
+  ref: ModelProviderRef,
+  existing: ModelProfileRow | undefined,
+): ProviderPlan {
   if (ref.kind === 'provider') {
     const provider = storage.modelProviderRows.find(ref.providerId)
-    if (!provider) throw new Error('That model provider no longer exists. Reload settings and pick a provider.')
-    return { kind: 'use', resolution: 'attached', provider, key: readStoredProviderKey(storage, provider) }
+    if (!provider)
+      throw new Error('That model provider no longer exists. Reload settings and pick a provider.')
+    return {
+      kind: 'use',
+      resolution: 'attached',
+      provider,
+      key: readStoredProviderKey(storage, provider),
+    }
   }
   const current = existing ? storage.modelProviderRows.find(existing.providerId) : undefined
   if (current && sameEndpoint(current, ref.endpoint, ref.protocol)) {
-    if (!ref.key) return { kind: 'use', resolution: 'kept', provider: current, key: readStoredProviderKey(storage, current) }
+    if (!ref.key)
+      return {
+        kind: 'use',
+        resolution: 'kept',
+        provider: current,
+        key: readStoredProviderKey(storage, current),
+      }
     const stored = tryReadStoredProviderKey(storage, current)
-    if (stored.kind === 'key' && stored.key === ref.key) return { kind: 'use', resolution: 'matched', provider: current, key: ref.key }
+    if (stored.kind === 'key' && stored.key === ref.key)
+      return { kind: 'use', resolution: 'matched', provider: current, key: ref.key }
     return { kind: 'rotate', provider: current, key: ref.key }
   }
   if (!ref.key) {
@@ -282,13 +343,20 @@ export function commitModelWithProvider(
       const { provider } = plan
       // M-15 lazy-pin: a legacy key without a `.pin` sidecar (its ledger pin was just verified) is pinned on save.
       if (!existsSync(credentialPinPath(storage.directory, provider.credentialId)))
-        writeCredentialPin(storage.directory, provider.credentialId, provider.endpoint, provider.protocol)
+        writeCredentialPin(
+          storage.directory,
+          provider.credentialId,
+          provider.endpoint,
+          provider.protocol,
+        )
       commitWithCredential(storage, null, () => writeProfile(provider.id))
       return { kind: plan.resolution, providerId: provider.id }
     }
     case 'rotate': {
       const { provider } = plan
-      replaceProviderKey(storage, provider, { ...provider, key: plan.key }, () => writeProfile(provider.id))
+      replaceProviderKey(storage, provider, { ...provider, key: plan.key }, () =>
+        writeProfile(provider.id),
+      )
       return { kind: 'rotated', providerId: provider.id }
     }
     case 'create': {
@@ -349,7 +417,11 @@ export function recordProviderKeySuccess(storage: Store, profileId: string): voi
   if (!profile) return
   const provider = storage.modelProviderRows.find(profile.providerId)
   if (!provider || provider.keyHealth === 'ok') return
-  storage.modelProviderRows.setKeyHealth(provider.id, { keyHealth: 'ok', keyError: null, keyHealthAt: Date.now() })
+  storage.modelProviderRows.setKeyHealth(provider.id, {
+    keyHealth: 'ok',
+    keyError: null,
+    keyHealthAt: Date.now(),
+  })
 }
 
 // --- Provider RPCs ----------------------------------------------------------------------------------------------
@@ -379,7 +451,8 @@ export type ProviderSaveResult =
 
 function requireProvider(storage: Store, providerId: string): ModelProviderRow {
   const provider = storage.modelProviderRows.find(providerId)
-  if (!provider) throw new Error('That model provider no longer exists. Reload settings and try again.')
+  if (!provider)
+    throw new Error('That model provider no longer exists. Reload settings and try again.')
   return provider
 }
 
@@ -414,8 +487,17 @@ export function saveModelProvider(
     storage.modelProviderRows.update(provider.id, { name, updatedAt: Date.now() })
     return { kind: 'renamed', providerId: provider.id }
   }
-  replaceProviderKey(storage, provider, { name, endpoint: data.endpoint, protocol: data.protocol, key: data.key })
-  return { kind: 'rotated', providerId: provider.id, models: storage.modelProfileRows.listByProvider(provider.id).length }
+  replaceProviderKey(storage, provider, {
+    name,
+    endpoint: data.endpoint,
+    protocol: data.protocol,
+    key: data.key,
+  })
+  return {
+    kind: 'rotated',
+    providerId: provider.id,
+    models: storage.modelProfileRows.listByProvider(provider.id).length,
+  }
 }
 
 /** Rotate a provider key; every model on the provider uses the new key from its next call. */
@@ -426,12 +508,21 @@ export function rotateModelProviderKey(
   const data = providerRotateKeyInput.parse(input)
   const provider = requireProvider(storage, data.providerId)
   replaceProviderKey(storage, provider, { ...provider, key: data.key })
-  return { kind: 'rotated', providerId: provider.id, models: storage.modelProfileRows.listByProvider(provider.id).length }
+  return {
+    kind: 'rotated',
+    providerId: provider.id,
+    models: storage.modelProfileRows.listByProvider(provider.id).length,
+  }
 }
 
 export type ProviderRemoveResult =
   | { readonly kind: 'removed'; readonly providerId: string }
-  | { readonly kind: 'in_use'; readonly providerId: string; readonly models: readonly string[]; readonly message: string }
+  | {
+      readonly kind: 'in_use'
+      readonly providerId: string
+      readonly models: readonly string[]
+      readonly message: string
+    }
 
 /** Remove a provider and its key file; refused while any model uses it. */
 export function removeModelProvider(

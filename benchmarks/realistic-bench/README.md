@@ -118,7 +118,7 @@ newgrp docker -c 'cd <repo> && node scripts/benchmark-realistic.ts \
 ```
 
 Each cell creates `<out-dir>/data/<app>-seed<seed>-<mode>/`, initializes a fresh Kovo
-Store, copies only the enabled `model_profiles` rows (+ workspace identity), and symlinks
+Store, copies only the enabled `model_profiles` rows, their `model_providers` rows (+ workspace identity), and symlinks
 `credentials/` to the source data dir. The key is never copied into the out-dir. Isolated
 dirs are removed after grading unless `--keep-data-dirs` is passed; `--isolate-data-dir`
 can also be forced for a single cell.

@@ -41,10 +41,7 @@ export const modelProviders = sqliteTable('model_providers', {
   keyError: text('key_error'),
   keyHealthAt: integer('key_health_at'),
   updatedAt: integer('updated_at').notNull(),
-}, table => [
-  index('model_providers_workspace_endpoint').on(table.workspaceId, table.endpoint, table.protocol),
-  uniqueIndex('model_providers_credential').on(table.credentialId),
-])
+}, table => [index('model_providers_workspace_endpoint').on(table.workspaceId, table.endpoint, table.protocol)])
 
 export const modelProfiles = sqliteTable('model_profiles', {
   id: text('id').primaryKey().notNull(),

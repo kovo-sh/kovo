@@ -254,19 +254,26 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
         // The key, endpoint and protocol live on the remote provider row the profile references.
         const providerOf = () => {
           const all = storage.modelProviderRows.list()
-          return all.find((x: ProfileRow) => x.id === r.providerId) ?? all.find((x: ProfileRow) => x.credentialId === r.credentialId)
+          return (
+            all.find((x: ProfileRow) => x.id === r.providerId) ??
+            all.find((x: ProfileRow) => x.credentialId === r.credentialId)
+          )
         }
         let prov = providerOf()
         const providerState = () =>
           !prov
             ? 'missing'
-            : prov.endpoint === r.endpoint && prov.protocol === r.protocol && prov.credentialId === r.credentialId
+            : prov.endpoint === r.endpoint &&
+                prov.protocol === r.protocol &&
+                prov.credentialId === r.credentialId
               ? 'ok'
               : 'drift'
         const rowState = () =>
           !cur
             ? 'missing'
-            : providerState() === 'ok' && cur.providerId === prov.id && fields.every(f => cur[f] === r[f])
+            : providerState() === 'ok' &&
+                cur.providerId === prov.id &&
+                fields.every(f => cur[f] === r[f])
               ? 'ok'
               : 'drift'
         const applied = []
@@ -292,7 +299,11 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
             applied.push('pin')
           }
           if (rowState() !== 'ok') {
-            const providerColumns = { endpoint: r.endpoint, protocol: r.protocol, credentialId: r.credentialId }
+            const providerColumns = {
+              endpoint: r.endpoint,
+              protocol: r.protocol,
+              credentialId: r.credentialId,
+            }
             if (!prov) {
               storage.modelProviderRows.insert(r.providerId, {
                 name: r.providerName,
@@ -300,13 +311,27 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
                 updatedAt: Date.now(),
               })
             } else if (providerState() !== 'ok') {
-              storage.modelProviderRows.update(prov.id, { ...providerColumns, updatedAt: Date.now() })
+              storage.modelProviderRows.update(prov.id, {
+                ...providerColumns,
+                updatedAt: Date.now(),
+              })
             }
             prov = providerOf()
-            const mirrored = { ...Object.fromEntries(fields.map(f => [f, r[f]])), providerId: prov.id }
+            const mirrored = {
+              ...Object.fromEntries(fields.map(f => [f, r[f]])),
+              providerId: prov.id,
+            }
             if (cur) storage.modelProfileRows.update(cur.id, { ...mirrored, updatedAt: Date.now() })
             else {
-              const { id, providerId: _p, providerName: _n, endpoint: _e, protocol: _pr, credentialId: _c, ...columns } = r
+              const {
+                id,
+                providerId: _p,
+                providerName: _n,
+                endpoint: _e,
+                protocol: _pr,
+                credentialId: _c,
+                ...columns
+              } = r
               storage.modelProfileRows.insert(id, {
                 ...columns,
                 providerId: prov.id,
