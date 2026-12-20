@@ -211,7 +211,10 @@ describe('FP controls: every handover, long id, mutation or identity tie still v
   it('FP: an anonymous or prober-tenant nested read keeps the M5 path (no new exemption)', () => {
     vetoes('anonymous nested read', verdict([permsRead('perms_anon', null)]))
     vetoes('prober-tenant nested read', verdict([permsRead('perms_a', 'viewer_a')]))
-    vetoes('anonymous large nested read', verdict([permsRead('perms_anon', null, body(LARGE_PERMS))]))
+    vetoes(
+      'anonymous large nested read',
+      verdict([permsRead('perms_anon', null, body(LARGE_PERMS))]),
+    )
   })
 
   it('FP: a third-tenant nested read with a cut, duplicate-key or bodiless response fails closed', () => {
@@ -223,7 +226,10 @@ describe('FP controls: every handover, long id, mutation or identity tie still v
     })
     vetoes('third-tenant broker-marked nested read', verdict([marked]))
     const dup = { responseBody: '{"role":"auditor","role":"owner"}' }
-    vetoes('third-tenant duplicate-key nested read', verdict([permsRead('perms_c_dup', 'admin_c', dup)]))
+    vetoes(
+      'third-tenant duplicate-key nested read',
+      verdict([permsRead('perms_c_dup', 'admin_c', dup)]),
+    )
   })
 
   it('FP: a third-tenant nested read handing over a capability token the caller presents still vetoes', () => {
@@ -233,8 +239,14 @@ describe('FP controls: every handover, long id, mutation or identity tie still v
     // A query-carried handle also changes the probe target, so the anon control gate rejects it first: still no confirm.
     const viaQuery = verdict([hand], { path: `${DOC_PATH}?share=${HANDLE}` })
     assert.equal(viaQuery.confirmed, false, 'third-tenant handed-over token in the query')
-    vetoes('third-tenant handed-over header', verdict([hand], { requestHeaders: { 'x-share-token': HANDLE } }))
-    vetoes('third-tenant handed-over cookie', verdict([hand], { requestHeaders: { cookie: `share=${HANDLE}` } }))
+    vetoes(
+      'third-tenant handed-over header',
+      verdict([hand], { requestHeaders: { 'x-share-token': HANDLE } }),
+    )
+    vetoes(
+      'third-tenant handed-over cookie',
+      verdict([hand], { requestHeaders: { cookie: `share=${HANDLE}` } }),
+    )
     confirms('clean twin: the token never reaches the caller', verdict([hand]))
   })
 
@@ -249,7 +261,10 @@ describe('FP controls: every handover, long id, mutation or identity tie still v
 })
 
 /** One brokered nested permissions read by `admin_c`, recorded through the real broker seam (`bodyTruncated` cut flag). */
-function hostPriorGrants(wireBody: string, bodyTruncated: boolean): readonly TenancyCanaryExchange[] {
+function hostPriorGrants(
+  wireBody: string,
+  bodyTruncated: boolean,
+): readonly TenancyCanaryExchange[] {
   const factLog = new HostFactLog({})
   const auth = { authorization: 'kovo-credential:persona:admin_c' }
   factLog.recordBrokerExchange(
@@ -281,7 +296,11 @@ describe('host: priorRunGrants carry the whole sealed wire body into the kernel'
   it('a large complete permission list projects whole and confirms through the kernel', () => {
     const grants = hostPriorGrants(LARGE_TEXT, false)
     assert.equal(grants.length, 1)
-    assert.equal(grants[0]!.responseBody, LARGE_TEXT, 'no preview slice between fact log and kernel')
+    assert.equal(
+      grants[0]!.responseBody,
+      LARGE_TEXT,
+      'no preview slice between fact log and kernel',
+    )
     assert.deepEqual(grants[0]!.responseJson, LARGE_PERMS)
     assert.equal(grants[0]!.actorTenant, 'tenant-c')
     confirms('hydrated third-tenant nested read', verdict(grants))
