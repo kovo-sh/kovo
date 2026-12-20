@@ -1,28 +1,20 @@
 /**
- * Run-session static surface: ONE static white-box pass per run over every mounted workspace unit (declared-spec route
- * IR -> sink hypotheses), structured counts-only telemetry, and empty surfaces for black-box / aborted runs. The Track d
- * entrypoint -> guard -> id -> sink index rides the SAME policy walk + polyglot IR (no extra grammar worker spawn) and is
- * staged in the run scratch root the live seam's sandbox publishes onto `/kovo-shared`.
+ * Run-session static surface: ONE deterministic declared-spec pass per run over every mounted workspace unit
+ * (OpenAPI / Swagger route IR + declared GraphQL SDL operations), structured counts-only telemetry, and empty surfaces
+ * for black-box / aborted runs. The retired static policy / ORM extractors leave `policyLeads` / `hostRolePremises`
+ * empty and stage nothing on the plane.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { after, describe } from 'node:test'
-import { runtimeConfigEnv } from '../src/server/core/config/index.ts'
-import { ENTRYPOINT_SINK_INDEX_DOC } from '../src/server/discovery/surface-entrypoint-sink-index.ts'
-import {
-  closePolyglotParseClient,
-  polyglotParseClientStats,
-} from '../src/server/discovery/syntax/polyglot-client.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
-import { resolveRunScratchRoot } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import type { Run } from '../src/server/store.ts'
 
 const roots: string[] = []
-after(async () => {
-  await closePolyglotParseClient()
+after(() => {
   for (const r of roots) rmSync(r, { recursive: true, force: true })
 })
 
@@ -97,7 +89,6 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_1',
       repoDir: root,
-      runtimeServerActions: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.deepEqual(
@@ -114,90 +105,64 @@ describe('session static surface', () => {
     )
     const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
     assert.equal(built.routeIrRecords, 2)
-    // Obligation-stage truncation / adapter faults are surfaced as counts, never dropped silently.
-    assert.equal(built.obligationsTruncated, false)
-    assert.equal(built.obligationsDropped, 0)
-    assert.equal(built.obligationAdapterErrors, 0)
-    assert.deepEqual(built.obligationAdapterFaults, [])
+    // Retired static extractors: empty leads / premises, no obligation / policy / sink-index telemetry.
+    assert.deepEqual(surface.policyLeads, [])
+    assert.deepEqual(surface.hostRolePremises, [])
+    for (const retired of ['obligations', 'policyLeads', 'entrypointSinkIndex', 'policySyntaxCoverage'])
+      assert.equal(Object.hasOwn(built, retired), false, `${retired} telemetry retired`)
     // Unread static-surface stages stay retired: no restricted-field premise / advisory lead / mount-prefix counts.
     for (const retired of ['restrictedFieldPremises', 'advisoryPolicyLeads', 'policyMountPrefixes'])
       assert.equal(Object.hasOwn(built, retired), false, `${retired} telemetry retired`)
     assert.equal(kinds.includes('discovery.restricted_field_premises_extracted'), false)
     for (const retired of ['obligations', 'restrictedFieldPremises', 'advisoryPolicyLeads'])
       assert.equal(Object.hasOwn(surface, retired), false, `surface.${retired} retired`)
+    assert.equal(
+      kinds.some(k => k.startsWith('session.entrypoint_sink_index') || k === 'session.polyglot_parse'),
+      false,
+      'no sink index staged and no grammar worker phase',
+    )
     // Secret-free, counts-only telemetry: no repo paths or source text in any event detail.
     assert.ok(!JSON.stringify(events).includes('apps/'), 'no repo paths in telemetry')
     assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
   })
 
-  test('Track d index: built from the policy walk + run IR, staged in the run scratch root', () => {
+  test('declared GraphQL SDL documents feed diskSdlOperations; code-first source is never pre-harvested', () => {
     const root = fixture({
-      'app/views.py':
-        'from flask import Flask\nimport subprocess\napp = Flask(__name__)\n\n' +
-        "@app.route('/api/orgs/<org_id>/export')\n@login_required\ndef export_org(org_id):\n" +
-        "    return subprocess.run(['tar', org_id])\n\n" +
-        "@app.route('/api/orgs/<org_id>/public')\ndef public_org(org_id):\n    return org_id\n",
-      'api/routes.ts':
-        "import express from 'express'\nconst r = express.Router()\n" +
-        "r.get('/api/items/:itemId', requireAuth, getItem)\nr.post('/api/items/:itemId', putItem)\n" +
-        'function getItem(req) {\n  return req.params.itemId\n}\nfunction putItem(req) {\n  return req.body.ownerId\n}\n',
+      'schema/app.graphql':
+        'type Query {\n  project(id: ID!): Project\n}\n\ntype Mutation {\n  archiveProject(id: ID!): Project\n}\n',
+      'api/resolvers.ts': "export const typeDefs = gql`\n  type Query {\n    hidden: Int\n  }\n`\n",
     })
-    const dataDir = mkdtempSync(join(tmpdir(), 'kovo-session-surface-data-'))
-    roots.push(dataDir)
-    const { graph, events } = fakeGraph(new AbortController().signal, dataDir)
-    const before = polyglotParseClientStats()
-    buildSessionStaticSurface({
-      graph,
-      run: RUN,
-      assignmentId: 'asg_index',
-      repoDir: root,
-      runtimeServerActions: [],
-      deadlineMs: Date.now() + 30_000,
-    })
-    const after = polyglotParseClientStats()
-    const kinds = events.map(e => e.kind)
-    assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
-    // Zero extra grammar work: every spawn / call happened inside the policy phase (its own counts-only event).
-    const parse = events.find(e => e.kind === 'session.polyglot_parse')?.detail
-    assert.ok(parse, 'policy phase lowered the Python file')
-    assert.equal(after.spawns - before.spawns, parse.spawns)
-    assert.equal(after.calls - before.calls, parse.calls)
-    const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
-    const counts = built.entrypointSinkIndex as Record<string, number>
-    assert.equal(counts.irFiles, 1)
-    assert.equal(counts.entrypoint, 4)
-    assert.equal(
-      counts.unguardedAmongGuarded,
-      2,
-      'public_org + putItem diverge from guarded siblings',
-    )
-    assert.ok(kinds.includes('session.entrypoint_sink_index.staged'))
-    const runRoot = resolveRunScratchRoot(dataDir, RUN.id, runtimeConfigEnv())
-    assert.ok(runRoot, 'run id is a custody token')
-    const rows = readFileSync(join(runRoot, ENTRYPOINT_SINK_INDEX_DOC), 'utf8')
-      .trim()
-      .split('\n')
-      .map(l => JSON.parse(l) as { kind: string; at: string; symbol: string })
-    const at = (kind: string, symbol: string): string | undefined =>
-      rows.find(r => r.kind === kind && r.symbol === symbol)?.at
-    assert.equal(at('entrypoint', 'public_org'), 'app/views.py:10')
-    assert.equal(at('entrypoint', 'putItem'), 'api/routes.ts:4')
-    assert.equal(at('sink', 'export_org'), 'app/views.py:8')
-    assert.ok(!JSON.stringify(events).includes('views.py'), 'telemetry stays counts-only')
-  })
-
-  test('a fake storage without a data dir reports the index unstaged (never silent)', () => {
     const { graph, events } = fakeGraph()
-    buildSessionStaticSurface({
+    const surface = buildSessionStaticSurface({
       graph,
       run: RUN,
-      assignmentId: 'asg_unstaged',
-      repoDir: fixture({ 'api/routes.ts': "app.get('/api/x/:id', h)\n" }),
-      runtimeServerActions: [],
+      assignmentId: 'asg_sdl',
+      repoDir: root,
       deadlineMs: Number.POSITIVE_INFINITY,
     })
-    const unstaged = events.find(e => e.kind === 'session.entrypoint_sink_index.unstaged')
-    assert.equal(unstaged?.detail.reason, 'write_failed')
+    assert.deepEqual(
+      surface.diskSdlOperations.map(o => `${o.type}.${o.field}@${o.file}:${o.line}`),
+      ['Query.project@schema/app.graphql:2', 'Mutation.archiveProject@schema/app.graphql:6'],
+    )
+    const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
+    assert.equal(built.sdlOperations, 2)
+    assert.equal(built.sdlTruncated, false)
+    assert.equal(built.reposIndexed, 1, 'the SDL walk counts toward repo coverage')
+    assert.ok(!JSON.stringify(events).includes('app.graphql'), 'telemetry stays counts-only')
+  })
+
+  test('a passed deadline degrades every stage (aborted) and never walks the repo', () => {
+    const { graph, events } = fakeGraph()
+    const surface = buildSessionStaticSurface({
+      graph,
+      run: RUN,
+      assignmentId: 'asg_deadline',
+      repoDir: fixture(MONOREPO),
+      deadlineMs: Date.now() - 1,
+    })
+    assert.equal(surface.routeIr.length + surface.diskSdlOperations.length, 0)
+    const degraded = events.filter(e => e.kind === 'session.advisory_stage.degraded')
+    assert.ok(degraded.length > 0, 'degraded stages are reported, never silent')
   })
 
   test('black-box and aborted runs produce an empty surface with zero events', () => {
@@ -207,7 +172,6 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_3',
       repoDir: null,
-      runtimeServerActions: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(empty.routeIr.length + empty.diskSdlOperations.length, 0)
@@ -220,7 +184,6 @@ describe('session static surface', () => {
       run: RUN,
       assignmentId: 'asg_4',
       repoDir: fixture(MONOREPO),
-      runtimeServerActions: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(none.routeIr.length, 0)

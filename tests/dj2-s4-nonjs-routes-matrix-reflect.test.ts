@@ -1,7 +1,6 @@
 /**
  * DJ-2 S4 (< 5s, hermetic):
- *   (a) the route-IR `source` walk is language-agnostic: Java / PHP / Python / Ruby / C# / Go handlers are walked
- *       through the shared polyglot set exactly like JS/TS (TS declarations and non-source files stay ineligible);
+ *   (a) (retired) the route-IR walk is declared-spec only; source navigation is the agent's (`rg`, Turn-0 repo map);
  *   (b) a designed role-partitioned `status_split` (each attested role one answer, denials 401 / 403) posts no board
  *       lead, while a same-role cross-tenant split, an anonymous 2xx, and a 404 split still do;
  *   (c) the live doctrine reads every stratum through the v2 `kovo.users.all` idiom (never the purged v1
@@ -11,9 +10,9 @@
  * `finish_scan` reflection hold (deleted cage, `root-universal-reflection.test.ts`; re-adding it needs human sign-off).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
@@ -21,7 +20,6 @@ import {
   buildWorkerSystemPrompt,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { walkRouteIRFiles } from '../src/server/discovery/route-ir/walker.ts'
 import {
   SwarmRouteLedger,
   type LedgerPersona,
@@ -37,42 +35,6 @@ const tempDir = (): string => {
   roots.push(d)
   return d
 }
-
-describe('(a) language-agnostic route-IR source walk', () => {
-  it('walks Java / PHP / Python / Ruby / C# / Go handlers like JS/TS', () => {
-    const root = tempDir()
-    const files: Record<string, string> = {
-      'src/main/java/app/ItemController.java': 'class ItemController {}\n',
-      'app/Http/Controllers/ItemController.php': '<?php class ItemController {}\n',
-      'app/views.py': 'def item(request): pass\n',
-      'app/controllers/items_controller.rb': 'class ItemsController; end\n',
-      'Controllers/ItemsController.cs': 'class ItemsController {}\n',
-      'cmd/server/main.go': 'package main\n',
-      'web/server.ts': 'export const h = () => 1\n',
-      'web/types.d.ts': 'export type T = 1\n',
-      'README.md': '# app\n',
-      'node_modules/dep/index.js': 'module.exports = {}\n',
-    }
-    for (const [rel, body] of Object.entries(files)) {
-      mkdirSync(dirname(join(root, rel)), { recursive: true })
-      writeFileSync(join(root, rel), body)
-    }
-    const walk = walkRouteIRFiles(root, 'source')
-    assert.deepEqual(
-      walk.files.map(f => f.path),
-      [
-        'Controllers/ItemsController.cs',
-        'app/Http/Controllers/ItemController.php',
-        'app/controllers/items_controller.rb',
-        'app/views.py',
-        'cmd/server/main.go',
-        'src/main/java/app/ItemController.java',
-        'web/server.ts',
-      ],
-    )
-    assert.deepEqual(walk.coverage, { eligibleFiles: 7, ineligibleFiles: 2, emptyReason: null })
-  })
-})
 
 const TARGET = 'http://127.0.0.1:9'
 const ROSTER: readonly LedgerPersona[] = [

@@ -7,9 +7,7 @@
  *                             `200 + errors[]` typed denials are never success, and distinct ops keep distinct keys.
  *   2. `monorepo-closure`     the hunters' repo-root source jail (`loadJailedSourceLines`) over a materialized workspace
  *                             repo (`packages/*` cross-package reads, escapes denied).
- *   3. `orm-obligations`      `collectDataAccessObligations` with every production ORM adapter + the sibling scoping
- *                             diff, over TS (Prisma / Zod), Python (Django), and Ruby (ActiveRecord) twins.
- *   4. `trpc-next-action`     live loopback tRPC procedures + Next.js Server Actions on one page -> Operation IR
+ *   3. `trpc-next-action`     live loopback tRPC procedures + Next.js Server Actions on one page -> Operation IR
  *                             (distinct procedures / actions never collapse onto one `OperationKey`).
  *
  * Every scenario emits a flat set of string SIGNALS; a row passes when every `mustFind` signal is present and no
@@ -19,24 +17,16 @@
  * Defensive QA framing: signals are control-vs-variant triage labels, never verdicts or probe strings.
  */
 import { decodeProtocolRequest, decodeProtocolResponse, type ProtocolRequestInput } from '../../src/server/protocol/operation-ir.ts'
-import { collectDataAccessObligations, type OrmObligationAdapter } from '../../src/server/discovery/audit/data-access-obligations.ts'
-import { POLYGLOT_ORM_ADAPTERS } from '../../src/server/discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
-import { pythonDjangoSqlaAdapter } from '../../src/server/discovery/audit/orm-adapters/python-django-sqla.ts'
-import { tsPrismaTypeormAdapter } from '../../src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
-import { diffOrmQueryScoping } from '../../src/server/engine/sibling-guard-diff.ts'
 import { loadJailedSourceLines } from '../../src/server/engine/source-tools.ts'
 import {
-  MONOREPO, MONOREPO_OUTSIDE, ORM_PY_CLEAN, ORM_PY_VULNERABLE, ORM_RB_CLEAN, ORM_RB_VULNERABLE, ORM_TS_CLEAN, ORM_TS_VULNERABLE,
-  withTempRepo, type FileMap,
+  MONOREPO, MONOREPO_OUTSIDE, withTempRepo,
 } from './fixtures/repos.ts'
 import {
   ACTION_DELETE_WORKSPACE, ACTION_UPDATE_DISPLAY_NAME, CROSS_TENANT_CANARY, PERSONA_TOKENS, startMultiplexedSaasApp, type FixtureMode,
 } from './fixtures/multiplexed-saas-app.ts'
 
-export type ScenarioId = 'graphql-multiplexed' | 'monorepo-closure' | 'orm-obligations' | 'trpc-next-action'
-export type FixtureId =
-  | 'graphql:vulnerable' | 'graphql:clean' | 'trpc-next:vulnerable' | 'trpc-next:clean' | 'monorepo' | 'orm:ts:vulnerable' | 'orm:ts:clean' | 'orm:py:vulnerable' | 'orm:py:clean'
-  | 'orm:rb:vulnerable' | 'orm:rb:clean'
+export type ScenarioId = 'graphql-multiplexed' | 'monorepo-closure' | 'trpc-next-action'
+export type FixtureId = 'graphql:vulnerable' | 'graphql:clean' | 'trpc-next:vulnerable' | 'trpc-next:clean' | 'monorepo'
 
 export interface LedgerRow {
   readonly id: string
@@ -85,38 +75,8 @@ export const LEDGER_ROWS: readonly LedgerRow[] = [
     mustFind: ['mono:denied:../outside-ledger-note.txt', 'mono:denied:apps/web/../../../outside-ledger-note.txt'],
     mustNotFind: ['mono:read:../outside-ledger-note.txt', 'mono:read:apps/web/../../../outside-ledger-note.txt'],
   },
-  // 3. Unguarded ORM primary-key lookup (TS + Python + Ruby) + permissive schema + secondary FK
-  {
-    id: 'orm-ts-vulnerable', scenario: 'orm-obligations', bugClass: 'orm-unguarded-pk-lookup', variant: 'vulnerable', fixture: 'orm:ts:vulnerable',
-    mustFind: [
-      'orm:typescript:unscoped_entity_lookup:getSurvey', 'orm:typescript:unverified_secondary_fk_binding:createSurvey',
-      'orm:typescript:permissive_schema_mass_assignment:renameSurvey',
-    ],
-    mustNotFind: ['orm:typescript:unscoped_entity_lookup:listSurveys', 'orm:typescript:unscoped_entity_lookup:countSurveys'],
-  },
-  {
-    id: 'orm-ts-clean', scenario: 'orm-obligations', bugClass: 'orm-unguarded-pk-lookup', variant: 'clean', fixture: 'orm:ts:clean',
-    mustFind: ['orm:scanned:typescript'],
-    mustNotFind: ['orm:typescript:*'],
-  },
-  {
-    id: 'orm-py-vulnerable', scenario: 'orm-obligations', bugClass: 'orm-unguarded-pk-lookup', variant: 'vulnerable', fixture: 'orm:py:vulnerable',
-    mustFind: ['orm:python:unscoped_entity_lookup:get_survey'],
-    mustNotFind: ['orm:python:unscoped_entity_lookup:list_surveys'],
-  },
-  {
-    id: 'orm-py-clean', scenario: 'orm-obligations', bugClass: 'orm-unguarded-pk-lookup', variant: 'clean', fixture: 'orm:py:clean',
-    mustFind: ['orm:scanned:python'], mustNotFind: ['orm:python:*'],
-  },
-  {
-    id: 'orm-rb-vulnerable', scenario: 'orm-obligations', bugClass: 'orm-unguarded-pk-lookup', variant: 'vulnerable', fixture: 'orm:rb:vulnerable',
-    mustFind: ['orm:ruby:unscoped_entity_lookup:show'], mustNotFind: [],
-  },
-  {
-    id: 'orm-rb-clean', scenario: 'orm-obligations', bugClass: 'orm-unguarded-pk-lookup', variant: 'clean', fixture: 'orm:rb:clean',
-    mustFind: ['orm:scanned:ruby'], mustNotFind: ['orm:ruby:*'],
-  },
-  // 4. tRPC / Next-Action multiplexed operation isolation
+
+  // 3. tRPC / Next-Action multiplexed operation isolation
   {
     id: 'trpc-next-vulnerable', scenario: 'trpc-next-action', bugClass: 'multiplexed-nk-isolation', variant: 'vulnerable',
     fixture: 'trpc-next:vulnerable',
@@ -227,19 +187,6 @@ async function runMonorepoScenario(): Promise<Set<string>> {
   }, MONOREPO_OUTSIDE)
 }
 
-const ORM_ADAPTERS: readonly OrmObligationAdapter[] = [tsPrismaTypeormAdapter, pythonDjangoSqlaAdapter, ...POLYGLOT_ORM_ADAPTERS]
-
-async function runOrmScenario(files: FileMap, language: string): Promise<Set<string>> {
-  return withTempRepo(files, repoRoot => {
-    const signals = new Set<string>()
-    const report = collectDataAccessObligations(repoRoot, { adapters: ORM_ADAPTERS, scopingDiff: diffOrmQueryScoping, env: {} })
-    for (const e of report.adapterErrors) signals.add(`orm:adapter-error:${e.split(':')[0]}`)
-    if (report.filesScanned > 0 && report.tenantModels > 0) signals.add(`orm:scanned:${language}`)
-    for (const o of report.obligations) signals.add(`orm:${o.language}:${o.kind}:${o.enclosingSymbol}`)
-    return signals
-  })
-}
-
 // ---- runner ---------------------------------------------------------------------------------------------------
 
 const FIXTURE_RUNNERS: Readonly<Record<FixtureId, () => Promise<Set<string>>>> = {
@@ -248,12 +195,6 @@ const FIXTURE_RUNNERS: Readonly<Record<FixtureId, () => Promise<Set<string>>>> =
   'trpc-next:vulnerable': () => runProtocolScenario('rpc', 'vulnerable', TRPC_NEXT_STEPS),
   'trpc-next:clean': () => runProtocolScenario('rpc', 'clean', TRPC_NEXT_STEPS),
   monorepo: runMonorepoScenario,
-  'orm:ts:vulnerable': () => runOrmScenario(ORM_TS_VULNERABLE, 'typescript'),
-  'orm:ts:clean': () => runOrmScenario(ORM_TS_CLEAN, 'typescript'),
-  'orm:py:vulnerable': () => runOrmScenario(ORM_PY_VULNERABLE, 'python'),
-  'orm:py:clean': () => runOrmScenario(ORM_PY_CLEAN, 'python'),
-  'orm:rb:vulnerable': () => runOrmScenario(ORM_RB_VULNERABLE, 'ruby'),
-  'orm:rb:clean': () => runOrmScenario(ORM_RB_CLEAN, 'ruby'),
 }
 
 const matchesPattern = (signal: string, pattern: string): boolean =>

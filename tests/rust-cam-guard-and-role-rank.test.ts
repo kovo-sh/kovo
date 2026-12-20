@@ -1,145 +1,19 @@
 /**
- * Rust guard-anchor declaration view and soft redirect rank soundness:
- *   (a) Rust `pub fn` / `pub async fn` / `pub(crate) async fn` handler anchors verify through the polyglot linkage and the
- *       parameter-bound verifier, while a no-deny inline guard, a discarded `Result` and a `return Ok(..)` mismatch arm
- *       fail closed (Rust denies only by a propagated `Err`);
- *   (b) a non-following member `302` never pairs against an owner `200` once the owner was itself redirected away on the
+ * Soft redirect rank soundness:
+ *   (a) a non-following member `302` never pairs against an owner `200` once the owner was itself redirected away on the
  *       same request (a followed landing, not a role-exclusive page);
- *   (c) a redirect-only reverse witness never inverts a declared, `403`-backed strict order, while a hard reverse `403`
+ *   (b) a redirect-only reverse witness never inverts a declared, `403`-backed strict order, while a hard reverse `403`
  *       (or an undeclared side) still vetoes.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 
 import { createPersonaRankPort } from '../src/server/core/auth/persona-rank.ts'
-import {
-  languageOf,
-  verifyDefinition,
-} from '../src/server/discovery/audit/cam-guard-param-bound.ts'
-import { extractPolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import {
   type SequentialDenialExchange,
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
-
-const FILES: Readonly<Record<string, readonly string[]>> = {
-  'src/api/files.rs': [
-    'pub async fn delete_file(user: User) -> Result<HttpResponse, ApiError> { // @inline-decl',
-    '    if !user.is_admin() { // @inline-guard',
-    '        return Err(ApiError::Forbidden);',
-    '    }',
-    '    Ok(HttpResponse::NoContent().finish())',
-    '}',
-    'pub fn purge(user: User) -> Result<HttpResponse, ApiError> { // @cmp-decl',
-    '    if user.role != "admin" {',
-    '        return Err(ApiError::Forbidden);',
-    '    }',
-    '    Ok(HttpResponse::NoContent().finish())',
-    '}',
-    'pub(crate) async fn leaky(user: User) -> Result<HttpResponse, ApiError> { // @leaky-decl',
-    '    if user.role != "admin" { // @leaky-guard',
-    '        log::info!("denied");',
-    '    }',
-    '    Ok(HttpResponse::NoContent().finish())',
-    '}',
-    'pub fn require_role(user: &User, role: &str) -> Result<(), ApiError> {',
-    '    if user.role != role {',
-    '        return Err(ApiError::Forbidden);',
-    '    }',
-    '    Ok(())',
-    '}',
-    'pub async fn wipe(user: User) -> Result<HttpResponse, ApiError> { // @param-decl',
-    '    require_role(&user, "admin")?; // @param-call',
-    '    Ok(HttpResponse::NoContent().finish())',
-    '}',
-    'pub async fn dropped(user: User) -> Result<HttpResponse, ApiError> { // @dropped-decl',
-    '    let _ = require_role(&user, "admin");',
-    '    Ok(HttpResponse::NoContent().finish())',
-    '}',
-    'pub async fn bare(user: User) -> Result<HttpResponse, ApiError> { // @bare-decl',
-    '    require_role(&user, "admin");',
-    '    Ok(HttpResponse::NoContent().finish())',
-    '}',
-    'pub fn lenient_role(user: &User, role: &str) -> Result<(), ApiError> {',
-    '    if user.role != role {',
-    '        return Ok(());',
-    '    }',
-    '    Ok(())',
-    '}',
-    'pub async fn lenient(user: User) -> Result<HttpResponse, ApiError> { // @lenient-decl',
-    '    lenient_role(&user, "admin")?;',
-    '    Ok(HttpResponse::NoContent().finish())',
-    '}',
-    'pub fn match_returns_ok(user: User) -> Result<(), ApiError> {',
-    '    match user.role { Role::Admin | Role::Owner => {}, _ => return Ok(()) } // @match-ok',
-    '    Ok(())',
-    '}',
-    'pub fn match_after_early_exit(user: User, cached: bool) -> Result<(), ApiError> {',
-    '    if cached { return Ok(()); }',
-    '    match user.role { Role::Admin | Role::Owner => {}, _ => return Err(ApiError::Forbidden) } // @match-after-exit',
-    '    Ok(())',
-    '}',
-  ],
-}
-
-const roots: string[] = []
-after(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true })
-})
-
-function repo(): string {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-rust-cam-guard-'))
-  roots.push(root)
-  for (const [rel, lines] of Object.entries(FILES)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), `${lines.join('\n')}\n`)
-  }
-  return root
-}
-
-function anchorOf(marker: string): string {
-  for (const [rel, lines] of Object.entries(FILES)) {
-    const i = lines.findIndex(l => l.endsWith(`// ${marker}`))
-    if (i >= 0) return `${rel}:${i + 1}`
-  }
-  throw new Error(`marker ${marker}`)
-}
-
-describe('Rust guard anchors read declarations through the Rust declaration view', () => {
-  const root = repo()
-
-  it('maps `.rs` to the rust policy language', () => {
-    assert.equal(languageOf('src/api/files.rs'), 'rust')
-  })
-
-  it('a Rust role match needs a denying default and must run before a successful return', () => {
-    const { rules } = extractPolicyModel({ repoRoot: root, env: {} })
-    for (const marker of ['@match-ok', '@match-after-exit']) {
-      assert.ok(
-        rules.some(r => `${r.file}:${r.line}` === anchorOf(marker)),
-        marker,
-      )
-    }
-  })
-
-  it('verifyDefinition reads a Rust `pub fn` head (rejected only when the language is not rust)', () => {
-    const lines = FILES['src/api/files.rs']!
-    const def = (language: 'rust' | 'go') => ({
-      symbol: 'purge',
-      rules: [{ line: 8, role: 'admin', language }],
-    })
-    assert.deepEqual(verifyDefinition(def('rust'), lines), {
-      kind: 'verified',
-      roles: ['admin'],
-      line: 8,
-    })
-    assert.deepEqual(verifyDefinition(def('go'), lines), { kind: 'rejected', reason: 'name_only' })
-  })
-})
 
 describe('a redirect-followed owner 200 never pairs against a non-following member 302', () => {
   const ORIGIN = 'http://app.local'

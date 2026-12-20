@@ -2,23 +2,19 @@
  * `--no-llm` vs `agentic` protocol-surface seam parity (<2s, hermetic).
  *
  * Locks that:
- *   1. every GraphQL op/mount, bound role premise, Server Action, and observed tenant header the deterministic floor
+ *   1. every GraphQL op/mount, session role premise, Server Action, and observed tenant header the deterministic floor
  *      (matrix sweep) consumes is visible on the shared `buildProtocolSurface` (agentic dominates or equals `--no-llm`);
  *   2. static `trpc:` / `#trpc:` route forms project onto the observed live tRPC mount.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { GraphqlSdlOperation } from '../src/server/discovery/route-ir/graphql-sdl.ts'
-import {
-  bindServerActionsToPolicyLeads,
-  type MissingRoleGuardLead,
-} from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { buildProtocolSurface } from '../src/server/engine/app-knowledge-index.ts'
 import { withSuffixGraphqlOperations } from '../src/server/engine/matrix-sweep-graphql-ops.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import type { RuntimeServerAction } from '../src/server/engine/probing-helpers.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
-import { buildHostRolePremisesFromPolicy } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import type { IntraTenantRolePremise } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 
 const O = 'http://app.local'
 const ACTION_ID = 'a'.repeat(39) + '1'
@@ -52,57 +48,30 @@ const ACTIONS: RuntimeServerAction[] = [
   { origin: O, actionId: ACTION_ID, exportName: 'archiveProject', pageRoute: '/projects/[id]' },
 ]
 
-const lead = (
-  over: Partial<MissingRoleGuardLead> & Pick<MissingRoleGuardLead, 'id'>,
-): MissingRoleGuardLead => {
-  const operationHint = over.routeHint ?? over.operationHint ?? 'archiveProject'
-  return {
-    language: 'typescript',
-    resource: 'workspace',
+const PREMISES: IntraTenantRolePremise[] = [
+  {
+    kind: 'whitebox_guard',
+    hostVerified: true,
+    operationKey: 'POST /metadata#removeWorkspaceMember',
+    requiredRole: 'admin',
     file: 'server/policy.ts',
     line: 10,
-    enclosingSymbol: 'archiveProject',
-    operationHint,
-    requiredRoles: ['admin'],
-    guardedSiblings: ['deleteProject'],
-    confidence: 'high',
-    reason: 'privileged_sibling_divergence',
-    rolePremise: {
-      kind: 'whitebox_guard_premise',
-      resource: 'workspace',
-      operationHint,
-      requiredRoles: ['admin'],
-      file: 'server/policy.ts',
-      line: 10,
-      evidenceSummary: "requireRole('admin')",
-    },
-    ...over,
-  } as MissingRoleGuardLead
-}
-
-const LEADS: MissingRoleGuardLead[] = [
-  lead({
-    id: 'lead-meta',
-    enclosingSymbol: 'removeMember',
-    routeHint: 'POST /metadata#removeWorkspaceMember',
-  }),
-  lead({ id: 'lead-action', confidence: 'medium', reason: 'role_defining_mutation' }),
+    symbol: 'removeMember',
+    guardPattern: "requireRole('admin')",
+    scope: 'target',
+  },
 ]
 
 describe('agentic vs --no-llm protocol-surface seam parity', () => {
   const surface = buildProtocolSurface({
     routes: ROUTES,
-    policyLeads: LEADS,
     sdlOperations: SDL,
     serverActions: ACTIONS,
+    hostRolePremises: PREMISES,
   })
 
-  it('every GraphQL op and mount the floor sweeps (SDL + suffix + policy-lead + runtime /metadata) is visible', () => {
-    const floor = withSuffixGraphqlOperations({
-      routes: ROUTES,
-      sdlOperations: SDL,
-      policyLeads: LEADS,
-    })
+  it('every GraphQL op and mount the floor sweeps (SDL + suffix + runtime /metadata) is visible', () => {
+    const floor = withSuffixGraphqlOperations({ routes: ROUTES, sdlOperations: SDL })
     const agentic = new Set(surface.graphqlOperations.map(op => `${op.type}:${op.field}`))
     for (const op of floor.sdlOperations ?? [])
       assert.ok(agentic.has(`${op.type}:${op.field}`), `${op.type}.${op.field}`)
@@ -114,19 +83,10 @@ describe('agentic vs --no-llm protocol-surface seam parity', () => {
     assert.ok(surface.graphqlMounts.includes('/metadata'))
   })
 
-  it('every bound role premise and Server Action the floor consumes is visible to the agentic swarm', () => {
-    const bound = bindServerActionsToPolicyLeads(LEADS, ACTIONS)
-    const byLead = new Map(surface.rolePremises.map(p => [p.leadId, p] as const))
-    for (const l of bound) {
-      const p = byLead.get(l.id)
-      assert.ok(p, `premise for ${l.id}`)
-      assert.deepEqual(p.requiredRoles, l.requiredRoles)
-    }
-    const hostKeys = new Set(
-      surface.rolePremises.filter(p => p.hostVerified).map(p => p.operationKey),
-    )
-    for (const hp of buildHostRolePremisesFromPolicy(bound.map(l => l.rolePremise)))
-      assert.ok(hostKeys.has(hp.operationKey), `host premise ${hp.operationKey}`)
+  it('every session role premise and Server Action the floor consumes is visible to the agentic swarm', () => {
+    const keys = new Set(surface.rolePremises.map(p => `${p.operationKey}|${p.requiredRoles.join(',')}`))
+    for (const p of PREMISES) assert.ok(keys.has(`${p.operationKey}|${p.requiredRole}`), p.operationKey)
+    assert.ok(surface.rolePremises.every(p => p.source === 'session_premise' && p.hostVerified))
     const ids = new Set(surface.serverActions.map(a => a.actionId))
     for (const a of ACTIONS) assert.ok(ids.has(a.actionId))
   })

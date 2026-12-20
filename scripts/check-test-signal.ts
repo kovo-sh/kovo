@@ -60,7 +60,7 @@ const FAULT_ENV = 'KOVO_LEDGER_FAULT'
 const GQL_ROWS = ['graphql-idor-vulnerable', 'graphql-idor-clean'] as const
 const RPC_ROWS = ['trpc-next-vulnerable', 'trpc-next-clean'] as const
 
-/** The museum: one exhibit per historical regression (>= 6 distinct escaped bug classes). */
+/** The museum: one exhibit per historical regression (each ledger bug class keeps >= 1 exhibit). */
 export const BUG_MUSEUM_FAULTS: readonly BugMuseumFault[] = [
   {
     id: 'graphql-opkey-collapse', bugClass: 'graphql-200-errors-typed-denial',
@@ -96,27 +96,6 @@ export const BUG_MUSEUM_FAULTS: readonly BugMuseumFault[] = [
     find: "  const segments = normalized.split('/')",
     replace: "  const segments = normalized.split('/'); if (segments[0] === 'packages') return { ok: false, errorCode: 'PATH_TRAVERSAL', message: 'bug-museum fault', hint: '' }",
     expectedRows: ['monorepo-closure-reads'],
-  },
-  {
-    id: 'permissive-schema-omission', bugClass: 'orm-unguarded-pk-lookup',
-    file: 'src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts',
-    find: "return name === 'looseObject' || (loosened && ",
-    replace: "return (loosened && ",
-    expectedRows: ['orm-ts-vulnerable'],
-  },
-  {
-    id: 'secondary-fk-connect-omission', bugClass: 'orm-unguarded-pk-lookup',
-    file: 'src/server/discovery/audit/orm-adapters/ts-prisma-typeorm.ts',
-    find: "(k !== 'connect' && k !== 'set'",
-    replace: "(k !== 'connectNever' && k !== 'set'",
-    expectedRows: ['orm-ts-vulnerable'],
-  },
-  {
-    id: 'django-pk-get-not-a-lookup', bugClass: 'orm-unguarded-pk-lookup',
-    file: 'src/server/discovery/audit/orm-adapters/python-django-sqla.ts',
-    find: "(opKind === 'read' && op !== 'get' && op !== 'first' && !pkOnly)",
-    replace: "(opKind === 'read' && op !== 'first' && !pkOnly)",
-    expectedRows: ['orm-py-vulnerable'],
   },
 ]
 

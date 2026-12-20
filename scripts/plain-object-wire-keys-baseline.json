@@ -41,7 +41,6 @@
     "src/server/core/coverage/source-map-frontier.ts": 1,
     "src/server/core/ports/lifecycle.ts": 1,
     "src/server/coverage-category.ts": 3,
-    "src/server/discovery/audit/data-access-obligations.ts": 2,
     "src/server/discovery/providers/index.ts": 1,
     "src/server/discovery/workspace-file-budget.ts": 1,
     "src/server/engine/captured-wire-vault.ts": 3,

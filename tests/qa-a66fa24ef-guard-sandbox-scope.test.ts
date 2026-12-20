@@ -1,9 +1,7 @@
 /**
- * Guard-body provenance through non-chain initializers, realm callback results crossing into host promise resolution,
- * and round attribution of floating script rejections: each fails closed.
+ * Realm callback results crossing into host promise resolution, and round attribution of floating script rejections:
+ * each fails closed.
  *
- * - A local bound from request data through `??` / `||` / `&&` / `?:` / a template keeps its principal / input provenance,
- *   so a guard returning a comparison on it is never certified `vacuous`.
  * - A script callback whose result carries a live `then` (getter, Proxy, thenable) never has that `then` read by host
  *   promise resolution, outside the round watchdog: the callback fails closed instead.
  * - A floating rejection on a script-built (Proxy) prototype chain fails its own round only, never a concurrent one.
@@ -11,7 +9,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { type Context, Script } from 'node:vm'
-import { classifyGuardBody } from '../src/server/discovery/audit/guard-body-liveness.ts'
 import {
   openProveRealm,
   ProveRoundClock,
@@ -23,55 +20,6 @@ import {
   unboxRealmValue,
   type VmRejectionScope,
 } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
-import { WIRED_PRINCIPALS } from './helpers/guard-principal-wiring.ts'
-
-const REQUEST = 'const req = context.switchToHttp().getRequest()\n'
-const verdictOf = (body: string): string => {
-  const ev = classifyGuardBody(REQUEST + body, WIRED_PRINCIPALS)
-  return `${ev.verdict}${ev.admin ? '+admin' : ''}`
-}
-
-describe('guard body: non-chain initializers keep principal / input provenance', () => {
-  it('a principal read through `?.` / `??` stays principal: its comparison is an enforced identity check', () => {
-    assert.equal(
-      verdictOf("const role = req.user?.role ?? 'guest'\nreturn role === 'admin'"),
-      'proven_enforced+admin',
-    )
-    assert.equal(
-      verdictOf(
-        "const role = req.user?.role ?? 'guest'\nif (role !== 'admin') throw new ForbiddenException()\nreturn true",
-      ),
-      'proven_enforced+admin',
-    )
-    assert.equal(
-      verdictOf("const u = req.user ?? {}\nreturn u.role === 'admin'"),
-      'proven_enforced+admin',
-    )
-  })
-
-  it('request data bound through `??` / `||` / `&&` / `?:` / a template is an input: never vacuous', () => {
-    const shapes = [
-      "const r = req.headers ?? {}\nreturn r.x === 'admin'",
-      "const r = req.headers['x-role'] || 'guest'\nreturn r === 'admin'",
-      "const r = req.query.a && req.query.b\nreturn r === 'admin'",
-      "const r = req.query.a ? req.query.a : req.body.b\nreturn r === 'admin'",
-      "const r = `${req.headers.x}`\nreturn r === 'admin'",
-      "const r = req.headers.x === 'admin'\nreturn r",
-      "const { x } = req.headers ?? {}\nreturn x === 'admin'",
-    ]
-    for (const body of shapes) assert.equal(verdictOf(body), 'unknown', body)
-  })
-
-  it('a pure request read binding a local no provenance (array destructuring) is never vacuous', () => {
-    assert.equal(verdictOf("const [r] = req.query.roles\nreturn r === 'admin'"), 'unknown')
-  })
-
-  it('bodies that read no request data stay vacuous', () => {
-    assert.equal(verdictOf('return true'), 'vacuous')
-    assert.equal(verdictOf('const flag = this.enabled ?? true\nreturn flag'), 'vacuous')
-    assert.equal(verdictOf('const id = req.params.id\nreturn true'), 'vacuous')
-  })
-})
 
 function realmValue(realm: Context, source: string): unknown {
   return new Script(source, { filename: 'qa-realm-fixture.js' }).runInContext(realm)

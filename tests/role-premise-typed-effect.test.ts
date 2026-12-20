@@ -1,12 +1,10 @@
 /**
  * C72 W1 S1: the host role-premise projection mints a `role_defining_mutation` ONLY from the extractor's typed
  * `mutatesRole` bit on the attributed `targetHandler` — never from route, resource, or handler prose — so a
- * wire-observed readback effect is never shadowed by an English guess. The extractor carries the typed fields.
+ * wire-observed readback effect is never shadowed by an English guess.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { siblingHandlerPremise } from '../src/server/discovery/audit/policy-model-extractor-helpers.ts'
-import type { Unit } from '../src/server/discovery/audit/policy-model-types.ts'
 import {
   buildHostRolePremisesFromPolicy,
   type PolicyRolePremiseInput,
@@ -74,37 +72,4 @@ test('a typed mutatesRole target emits role_change plus the sibling lattice guar
     ),
     [],
   )
-})
-
-test('siblingHandlerPremise carries the unit typed mutation bit and handler name', () => {
-  const unit = (mutatesRole: boolean): Unit => ({
-    name: 'rotatePhoto',
-    file: 'src/routes/photos.ts',
-    lang: 'typescript',
-    start: 30,
-    end: 40,
-    deco: 0,
-    resource: 'photos',
-    isPrivate: false,
-    policyClass: false,
-    handlerLike: true,
-    isServerAction: false,
-    mutatesRole,
-    denySignal: false,
-    tokens: new Set(),
-    guards: [],
-  })
-  const fields = {
-    operationHint: 'POST /photos/:id/rotate',
-    requiredRoles: ['admin'],
-    guardedSiblings: ['removeOne'],
-    confidence: 'high' as const,
-    reason: 'privileged_sibling_divergence' as const,
-  }
-  for (const typed of [true, false]) {
-    const p = siblingHandlerPremise(unit(typed), 1, fields)
-    assert.equal(p.mutatesRole, typed)
-    assert.equal(p.targetHandler, 'rotatePhoto')
-    assert.deepEqual(kinds(p).includes('mutation:role_change'), typed)
-  }
 })

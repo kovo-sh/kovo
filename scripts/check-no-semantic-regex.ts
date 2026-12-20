@@ -69,7 +69,6 @@ export const SYNTACTIC_ALLOWLIST_FILES: ReadonlySet<string> = new Set([
   'redact.ts',
   'boundary/egress/sanitizer.ts',
   'safe-regex.ts',
-  'discovery/audit/guard-body-liveness.ts',
   // Wave BL-4: tracked wire-token sets (RFC 6749 / OIDC `error` codes; non-credential shaping header names).
   'core/http/auth-custody-facts.ts',
   'core/http/credential-headers.ts',

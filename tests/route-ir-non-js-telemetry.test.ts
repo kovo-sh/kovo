@@ -55,9 +55,9 @@ const NO_SOURCE: Readonly<Record<string, string>> = {
 }
 
 describe('route-ir walk coverage telemetry', () => {
-  it('reports no_eligible_files for a repo with no server sources, without throwing', () => {
+  it('reports no_eligible_files for a repo with no spec documents, without throwing', () => {
     const root = repo(NO_SOURCE)
-    const walk = walkRouteIRFiles(root, 'source')
+    const walk = walkRouteIRFiles(root)
     assert.deepEqual(walk.files, [])
     assert.deepEqual(walk.truncated, [])
     // page.html.heex + guide.md + app.toml + .gitignore; pruned node_modules and ignored deps/ never count.
@@ -66,20 +66,16 @@ describe('route-ir walk coverage telemetry', () => {
       ineligibleFiles: 4,
       emptyReason: 'no_eligible_files',
     })
-    const spec = walkRouteIRFiles(root, 'declared_spec')
-    assert.equal(spec.coverage.emptyReason, 'no_eligible_files')
-    assert.equal(spec.coverage.ineligibleFiles, 4)
   })
 
   it('keeps listed-path and in-memory coverage in parity with the disk walk', () => {
     const root = repo(NO_SOURCE)
-    const listed = readRouteIRPaths(root, Object.keys(NO_SOURCE), 'source')
+    const listed = readRouteIRPaths(root, Object.keys(NO_SOURCE))
     assert.equal(listed.coverage.emptyReason, 'no_eligible_files')
     // The path list carries no gitignore semantics, so deps/vendored.heex counts; node_modules stays pruned.
     assert.equal(listed.coverage.ineligibleFiles, 5)
     const selected = selectRouteIRFiles(
       Object.entries(NO_SOURCE).map(([path, content]) => ({ path, content })),
-      'source',
     )
     assert.deepEqual(selected.files, [])
     assert.deepEqual(selected.coverage, {
@@ -89,33 +85,33 @@ describe('route-ir walk coverage telemetry', () => {
     })
   })
 
-  it('preserves normal indexing for a JS/TS repo with emptyReason null', () => {
+  it('preserves normal indexing for a repo with a spec document, emptyReason null', () => {
     const root = repo({
+      'api/openapi.yaml': 'openapi: 3.0.0\npaths: {}\n',
+      'api/openapi.min.json': '{"openapi":"3.0.0"}\n',
       'src/server.ts': 'export const handler = () => 1\n',
-      'src/client.jsx': 'export default function A() { return null }\n',
-      'src/types.d.ts': 'export type T = 1\n',
       'README.md': '# app\n',
     })
-    const walk = walkRouteIRFiles(root, 'source')
+    const walk = walkRouteIRFiles(root)
     assert.deepEqual(
       walk.files.map(f => f.path),
-      ['src/client.jsx', 'src/server.ts'],
+      ['api/openapi.yaml'],
     )
     assert.deepEqual(walk.truncated, [])
-    assert.deepEqual(walk.coverage, { eligibleFiles: 2, ineligibleFiles: 2, emptyReason: null })
+    assert.deepEqual(walk.coverage, { eligibleFiles: 1, ineligibleFiles: 3, emptyReason: null })
   })
 
   it('separates no_retained_files and truncated from no_eligible_files', () => {
     const root = repo({ 'package.json': '{"name":"app"}\n', 'mix.exs': 'x\n' })
-    const spec = walkRouteIRFiles(root, 'declared_spec')
+    const spec = walkRouteIRFiles(root)
     assert.deepEqual(spec.files, [])
     assert.deepEqual(spec.coverage, {
       eligibleFiles: 1,
       ineligibleFiles: 1,
       emptyReason: 'no_retained_files',
     })
-    const big = repo({ 'src/huge.ts': `export const x = '${'a'.repeat(256)}'\n` })
-    const walk = walkRouteIRFiles(big, 'source', { ...DEFAULT_ROUTE_IR_BUDGET, maxFileBytes: 64 })
+    const big = repo({ 'api/openapi.json': JSON.stringify({ openapi: '3.0.0', info: 'a'.repeat(256) }) })
+    const walk = walkRouteIRFiles(big, { ...DEFAULT_ROUTE_IR_BUDGET, maxFileBytes: 64 })
     assert.deepEqual(walk.files, [])
     assert.equal(walk.truncated[0]?.budget, 'maxFileBytes')
     assert.equal(walk.coverage.emptyReason, 'truncated')
@@ -166,7 +162,6 @@ describe('route-ir walk coverage reaches production run output', () => {
       run: { id: 'run_route_ir_coverage' } as Run,
       assignmentId: 'asg_route_ir_coverage',
       repoDir: repo(NO_SOURCE),
-      runtimeServerActions: [],
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
