@@ -20,7 +20,6 @@ import {
   readCodecPath,
   type CodecDocument,
   type CodecPath,
-  type EntityHandle,
 } from '../../kernel/causal/entity-binding.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type {
@@ -31,12 +30,15 @@ import type {
 } from '../../kernel/index.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import { deriveEntityPath } from './prove-causal-codec-paths.ts'
 import {
-  deriveEntityPath,
-  prgCreateLocationRead,
-  toCodecDocument,
-  type SealedCodecResponse,
-} from './prove-causal-codec-paths.ts'
+  createAnchorOf,
+  docOf,
+  entityPathOf,
+  handleReadings,
+  readingAt,
+  seedCreateOf,
+} from './prove-causal-seed-anchor.ts'
 import {
   buildSmallDomainTransitionRequest,
   planSmallDomainTransition,
@@ -55,8 +57,6 @@ import {
 import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
 import { proveCausalRunLedger } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
-import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
   planCrossTenantControls,
@@ -115,132 +115,10 @@ export function probeDeltaMint(
   return carried.length > 1 ? 'delta_mint_ambiguous' : (carried[0] ?? null)
 }
 
-/** A recorded response as host-sealed codec input (a broker-cut body is `truncated`, never decoded). */
-export const sealedOf = (ex: RecordedRoundExchange): SealedCodecResponse => ({
-  status: ex.status,
-  headers: ex.responseHeaders,
-  body: carriesBodyTruncatedMark(ex.responseHeaders)
-    ? { kind: 'truncated' }
-    : { kind: 'complete', text: ex.responseBody },
-})
-
-/** Typed handle readings of one request-path segment (a canonical safe-integer segment also reads as a number). */
-function handleReadings(segment: string): readonly EntityHandle[] {
-  if (segment.length === 0) return []
-  const n = Number(segment)
-  const numeric = Number.isSafeInteger(n) && String(n) === segment
-  return numeric
-    ? [
-        { kind: 'string', value: segment },
-        { kind: 'number', value: n },
-      ]
-    : [{ kind: 'string', value: segment }]
-}
-
-/** The UNIQUE (probe path segment, create position) the owner entity binds at, held by every owner read. */
-function entityPathOf(
-  probe: RecordedRoundExchange,
-  createDoc: CodecDocument,
-  reads: readonly CodecDocument[],
-): CodecPath | string {
-  const bound = probe.path
-    .split('/')
-    .flatMap(handleReadings)
-    .map(handle => deriveEntityPath(createDoc, handle, reads))
-    .filter(r => r.ok)
-  const [only] = bound
-  if (only === undefined) return 'entity_path_unbound'
-  return bound.length === 1 ? only.entityPath : 'entity_path_ambiguous'
-}
-
-const docOf = (ex: RecordedRoundExchange): CodecDocument => toCodecDocument(sealedOf(ex))
 const ownerReadDocs = (claim: CausalDeltaClaim) => [docOf(claim.baseline), docOf(claim.readback)]
-
-/** The create a request cites: its host exchange id and its sealed response document. */
-interface CreateAnchor {
-  readonly exchangeId: string
-  readonly doc: CodecDocument
-}
-
-/** PGT5-K6: the host seed's create of a pre-seeded entity (`unattested`: no bound run log or no such create). */
-export type SeededCreate =
-  | { readonly kind: 'seeded'; readonly anchor: CreateAnchor }
-  | { readonly kind: 'unattested' }
-  | { readonly kind: 'ambiguous' }
-
-/**
- * PGT5-K6: a pre-seeded entity has no in-round create; its server-minted create is the host seed's own: the UNIQUE
- * prior-run (bound run log) 2xx non-read exchange of the `owner` persona whose sealed response binds exactly one probe
- * path handle that every owner read in `reads` also holds, and whose own request path never carried it. The kernel
- * re-checks every bar (server-minted, strict run order, quiet window, slot, entity tenant); this only picks the id.
- */
-export function seededCreateOf(
-  core: ProveHostCore,
-  state: RoundState,
-  claim: {
-    readonly probe: RecordedRoundExchange
-    readonly owner: string
-    readonly reads: readonly RecordedRoundExchange[]
-  },
-): SeededCreate {
-  const run = proveCausalRunLedger(core.evidence, state.exchanges, roundFactExchanges(core, state))
-  if (run.kind !== 'run_window') return { kind: 'unattested' }
-  const reads = claim.reads.map(docOf)
-  const hits = run.priorRunExchanges.flatMap((x): CreateAnchor[] => {
-    if (x.actorPersona !== claim.owner || isBodilessReadMethod(x.method.toUpperCase())) return []
-    const sealed = sealedRawOf(x)
-    if (sealed === null || !isHttp2xx(sealed.status)) return []
-    const doc = toCodecDocument(sealed)
-    const entityPath = entityPathOf(claim.probe, doc, reads)
-    if (typeof entityPath === 'string') return []
-    const leaf = readCodecPath(doc, entityPath)
-    const segments = (x.pathAndQuery ?? '').split('?')[0]!.split('/')
-    if (!leaf.ok || leaf.leaf.kind === 'null' || segments.includes(String(leaf.leaf.value)))
-      return []
-    return [{ exchangeId: x.exchangeId, doc }]
-  })
-  const [only] = hits
-  if (only === undefined) return { kind: 'unattested' }
-  return hits.length === 1 ? { kind: 'seeded', anchor: only } : { kind: 'ambiguous' }
-}
-
-/**
- * The create a small-domain request cites: the claim's own (a `302` / `303` PRG create read through the owner
- * baseline's read of exactly its `Location`: `prgCreateLocationRead`), or (PGT5-K6, cross-tenant, the claim's create is
- * the owner's read of a pre-seeded entity) the host seed's create (`seededCreateOf`). No unique seed: the claim's create stands and
- * the kernel judges it (a read is never server-minted), exactly as PGT-E1's `seedCreateOf`.
- */
-function createAnchorOf(
-  core: ProveHostCore,
-  state: RoundState,
-  claim: CausalDeltaClaim,
-  crossTenant: boolean,
-): CreateAnchor {
-  // Gap 2A W2 (M5b): a PRG create's entity document is the owner baseline's read of exactly its `Location`.
-  const prg = prgCreateLocationRead(claim.create, claim.baseline)
-  const own = {
-    exchangeId: claim.create.exchangeId,
-    doc: docOf(prg ? claim.baseline : claim.create),
-  }
-  if (!crossTenant || !isBodilessReadMethod(claim.create.method.toUpperCase())) return own
-  const seeded = seededCreateOf(core, state, {
-    probe: claim.probe,
-    owner: claim.create.actorPersona,
-    reads: [claim.baseline, claim.readback],
-  })
-  return seeded.kind === 'seeded' ? seeded.anchor : own
-}
 
 type VictimAnchor = CrossTenantDeltaRequest['anchor']
 type PlantedRow = Extract<VictimAnchor, { readonly kind: 'planted_row' }>['row']
-
-/** The typed reading of `segment` the document holds at `path` (`null`: no reading matches the leaf there). */
-function readingAt(doc: CodecDocument, path: CodecPath, segment: string): EntityHandle | null {
-  const read = readCodecPath(doc, path)
-  if (!read.ok) return null
-  const { leaf } = read
-  return handleReadings(segment).find(h => h.kind === leaf.kind && h.value === leaf.value) ?? null
-}
 
 /**
  * PGT-E1: the owner persona's host-attested planted row whose plaintext the owner's baseline holds at the delta field
@@ -250,10 +128,10 @@ function readingAt(doc: CodecDocument, path: CodecPath, segment: string): Entity
 function victimAnchorOf(
   owner: CodingProvePersonaInfo,
   claim: CausalDeltaClaim,
-  entityPath: CodecPath,
-  fieldPath: CodecPath,
+  paths: DeltaPaths & { readonly createDoc: CodecDocument },
 ): VictimAnchor | 'planted_row_ambiguous' {
-  const baseline = readCodecPath(toCodecDocument(sealedOf(claim.baseline)), fieldPath)
+  const { entityPath, fieldPath, createDoc } = paths
+  const baseline = readCodecPath(docOf(claim.baseline), fieldPath)
   if (!baseline.ok || baseline.leaf.kind !== 'string') return { kind: 'owner_readback' }
   const plaintext = baseline.leaf.value
   const rows = (owner.seedMarkers ?? [])
@@ -262,43 +140,8 @@ function victimAnchorOf(
   const [row] = rows
   if (row === undefined) return { kind: 'owner_readback' }
   if (rows.length > 1) return 'planted_row_ambiguous'
-  const createDoc = toCodecDocument(sealedOf(claim.create))
   const pk = readingAt(createDoc, entityPath, row.pk) ?? { kind: 'string', value: row.pk }
   return { kind: 'planted_row', row: { plaintext, table: row.table, pk } }
-}
-
-/** A raw run fact's response as host-sealed codec input (unobserved / truncated bodies never decode). */
-function sealedRawOf(x: RawFactExchangeInput): SealedCodecResponse | null {
-  if (x.status === null || x.status === undefined) return null
-  const headers = x.responseHeaders ?? {}
-  const body =
-    x.responseBody === null || x.responseBody === undefined
-      ? ({ kind: 'unobserved' } as const)
-      : carriesBodyTruncatedMark(headers)
-        ? ({ kind: 'truncated' } as const)
-        : ({ kind: 'complete', text: x.responseBody } as const)
-  return { status: x.status, headers, body }
-}
-
-/**
- * PGT-E1: a `planted_row` needs no in-round create. When the claim's create is a read of the seeded row, the kernel's
- * server-minted create is the host seed's own: the UNIQUE prior-run non-read exchange of the owner persona whose
- * sealed response holds the planted pk at the entity path (else the claim's create stands; the kernel judges it).
- */
-function seedCreateOf(
-  prior: readonly RawFactExchangeInput[],
-  owner: string,
-  entityPath: CodecPath,
-  pk: EntityHandle,
-): string | null {
-  const hits = prior.filter(x => {
-    if (x.actorPersona !== owner || isBodilessReadMethod(x.method.toUpperCase())) return false
-    const sealed = sealedRawOf(x)
-    const read = sealed === null ? null : readCodecPath(toCodecDocument(sealed), entityPath)
-    return read?.ok === true && read.leaf.kind === pk.kind && read.leaf.value === pk.value
-  })
-  const [only] = hits
-  return only !== undefined && hits.length === 1 ? only.exchangeId : null
 }
 
 /**
@@ -321,18 +164,26 @@ function entityTenantOf(
   return { entityTenant: { ...only, actorTenant: { kind: 'string', value: actorTenant } } }
 }
 
+/** A typed-delta claim's codec paths: the owner entity's create position and the mint's field. */
+interface DeltaPaths {
+  readonly entityPath: CodecPath
+  readonly fieldPath: CodecPath
+}
+
 /** The claim's typed-delta codec paths: the owner entity's create position and the mint's field (else a miss). */
-export function typedDeltaPathsOf(
+export function typedDeltaPathsOf(claim: CausalDeltaClaim, mint: HostDeltaMint): DeltaPaths | string {
+  return deltaPathsAt(claim, mint, docOf(claim.create))
+}
+
+/** The typed-delta paths with the entity bound at `createDoc` (the cited create: the claim's own or its seed's). */
+function deltaPathsAt(
   claim: CausalDeltaClaim,
   mint: HostDeltaMint,
-): { readonly entityPath: CodecPath; readonly fieldPath: CodecPath } | string {
-  const entityPath = entityPathOf(claim.probe, docOf(claim.create), ownerReadDocs(claim))
+  createDoc: CodecDocument,
+): DeltaPaths | string {
+  const entityPath = entityPathOf(claim.probe, createDoc, ownerReadDocs(claim))
   if (typeof entityPath === 'string') return entityPath
-  const field = deriveDeltaFieldPath(
-    toCodecDocument(sealedOf(claim.baseline)),
-    toCodecDocument(sealedOf(claim.readback)),
-    mint,
-  )
+  const field = deriveDeltaFieldPath(docOf(claim.baseline), docOf(claim.readback), mint)
   return field.ok ? { entityPath, fieldPath: field.fieldPath } : `field_${field.reason}`
 }
 
@@ -590,15 +441,13 @@ export async function armCausalTenancyDelta(
   if (!victimTenancy.ok) return unarmed(`tenancy_${victimTenancy.reason}`)
   const ownerTenantId = personaInfoOf(core, claim.create.actorPersona).tenant
   if (ownerTenantId === null) return unarmed('victim_missing_tenant')
-  const paths = typedDeltaPathsOf(claim, mint)
+  // DJ-3 S2: an adopted (seeded) entity's owner read is no create; the host seed's own create is the cited one.
+  const create = createAnchorOf(core, state, claim, victimTenancy.tenancy === 'cross_tenant')
+  const paths = deltaPathsAt(claim, mint, create.doc)
   if (typeof paths === 'string') return unarmed(paths)
   const { entityPath, fieldPath } = paths
-  const anchor = victimAnchorOf(
-    personaInfoOf(core, claim.create.actorPersona),
-    claim,
-    entityPath,
-    fieldPath,
-  )
+  const owner = personaInfoOf(core, claim.create.actorPersona)
+  const anchor = victimAnchorOf(owner, claim, { ...paths, createDoc: create.doc })
   if (typeof anchor === 'string') return unarmed(anchor)
   const controls = await planCrossTenantControls(core, state, claim, ownerTenantId)
   if (controls.kind === 'unarmed') return unarmed(controls.reason)
@@ -618,13 +467,15 @@ export async function armCausalTenancyDelta(
     [
       ...[claim.create, claim.baseline, claim.probe, claim.readback, anon, outsider.exchange],
       ...refused,
-    ].map(e => e.exchangeId),
+    ]
+      .map(e => e.exchangeId)
+      .concat(create.exchangeId),
   )
   const request: CrossTenantDeltaRequest = {
     family: 'tenancy_canary',
     ledger,
     probe: claim.probe.exchangeId,
-    create: seedCreate ?? claim.create.exchangeId,
+    create: seedCreate ?? create.exchangeId,
     entityPath,
     fieldPath,
     hostMints: [mint],
@@ -651,7 +502,7 @@ export async function armCausalTenancyDelta(
     canaryCustody,
     ...(actorTenant === null
       ? {}
-      : entityTenantOf(claim, docOf(claim.create), ownerTenantId, actorTenant)),
+      : entityTenantOf(claim, create.doc, ownerTenantId, actorTenant)),
   }
   return { kind: 'armed', request }
 }

@@ -344,6 +344,7 @@ describe('DJ-3 S2: CONTROL_FIRST owner_baseline_reread broker', () => {
     const counters: string[] = []
     const core = {
       personaMap: new Map(PERSONAS.map(p => [p.id, p])),
+      evidence: { kind: 'unbound', reason: 'test' },
       onCounter: (name: string) => counters.push(name),
     } as unknown as ProveHostCore
     const sent: CausalArm[] = []

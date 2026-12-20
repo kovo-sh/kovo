@@ -20,7 +20,8 @@ export type CounterSink = (name: string, delta?: number) => void
  * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created object (Residual Heuristic, below);
  * - `twin_disposal_read`: a disposable-twin RBAC form-`POST` round's `beforeRead` replayed on the twin before the probe;
  * - CONTROL_FIRST tenancy write arms (`prove-control-first-arms.ts`), sent before an unsafe write probe in this order:
- *   the peer's `forgery_plane_render` (a read), `control_first_anon`, `control_first_peer`, then `post_control_reread`;
+ *   the peer's `forgery_plane_render` (a read), `owner_baseline_reread` (an adopted entity's single owner read
+ *   replayed), `control_first_anon`, `control_first_peer`, then `post_control_reread`;
  * - post-probe tenancy arms (`prove-causal-arm-broker.ts`): `owner_probe_readback` (the owner's view of the probe's
  *   exact safe read), `prober_listing` / `prober_source_read` (E2 prior-entitlement witnesses) and `after_read_replay`
  *   (the owner's bodiless `beforeRead` replayed after a write / delete probe).
@@ -32,6 +33,7 @@ export type ArmDemandCode =
   | 'twin_disposal_read'
   | 'control_first_anon'
   | 'forgery_plane_render'
+  | 'owner_baseline_reread'
   | 'control_first_peer'
   | 'post_control_reread'
   | 'owner_probe_readback'

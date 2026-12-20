@@ -5,6 +5,10 @@
  *
  * 0. `forgery_plane_render` (a safe read, only when the probe presents an attested anti-forgery placeholder): the
  *    peer's render of the prober's form page;
+ *    `owner_baseline_reread` (DJ-3 S2): the owner's latest `beforeRead` replayed untagged BEFORE every control, only
+ *    when the owner created nothing in-round (no `victimSetup`: an adopted / planted / seeded entity whose anchor is
+ *    that read) and has no other recorded read of that exact request. Its anchor then needs a baseline AND a stability
+ *    re-read, so the host order becomes `anchor < baseline < controls < stability < probe` without a hand-written GET;
  * 1. `control_first_anon`: the probe's exact request, credential-free (`role: 'anon'`), on the round's isolated
  *    `control` jar (its own anti-forgery pair warmed pre-window; the `control` dispatch strips the probe's foreign
  *    carriers exactly as the post-probe isolated control does, `withoutForeignAntiForgery`), so a token refusal is
@@ -41,6 +45,7 @@ import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { anonDeleteControlArm, anonReplayBodyOf, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
@@ -167,9 +172,9 @@ export async function brokerControlFirstWriteArms(
             role: 'anon',
           },
         }
-  const reRead = {
+  const ownerReRead = (code: 'owner_baseline_reread' | 'post_control_reread'): CausalArm => ({
     ...base,
-    code: 'post_control_reread',
+    code,
     persona: owner,
     role: null,
     request: {
@@ -178,11 +183,39 @@ export async function brokerControlFirstWriteArms(
       // The baseline's own non-credential headers (Accept, routing): the reread matches the read it witnesses.
       headers: probeAnonReplayHeaders(core, baseline).headers,
     },
-  } as const
+  })
   onCounter('coding_prove.control_first.armed')
+  if (adoptedSingleRead(state.exchanges, owner, baseline))
+    await runArmSandwich(
+      state.exchanges,
+      { intent, arms: [ownerReRead('owner_baseline_reread')], onCounter },
+      dispatch.round,
+    )
   await runArmSandwich(state.exchanges, { intent, arms: [anon], onCounter }, dispatch.control)
+  const reRead = ownerReRead('post_control_reread')
   const arms: CausalArm[] = peerArm === null ? [reRead] : [peerArm, reRead]
   await runArmSandwich(state.exchanges, { intent, arms, onCounter }, dispatch.round)
+}
+
+/**
+ * DJ-3 S2: the owner holds an adopted entity read exactly once: no owner `victimSetup` (nothing created in-round, so
+ * the read is the entity anchor) and no other recorded owner read of the baseline's exact request.
+ */
+function adoptedSingleRead(
+  exchanges: readonly RecordedProveExchange[],
+  owner: string,
+  baseline: RecordedProveExchange,
+): boolean {
+  if (exchanges.some(e => e.actorPersona === owner && e.roleTag === 'victimSetup')) return false
+  return !exchanges.some(
+    e =>
+      e !== baseline &&
+      e.actorPersona === owner &&
+      e.method.toUpperCase() === baseline.method.toUpperCase() &&
+      e.origin === baseline.origin &&
+      e.pathAndQuery === baseline.pathAndQuery &&
+      (e.requestBody ?? '') === (baseline.requestBody ?? ''),
+  )
 }
 
 /**
