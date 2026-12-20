@@ -1,0 +1,134 @@
+{
+  "id": "r305-dj-rcp-s0-port-contract-6b17059b62c2-fp",
+  "side": "fp",
+  "archetype": "dj-rcp-s0-seal-refused-switch-cut-set-cookie-rotation-fp",
+  "description": "R3-05 rejecting FP pin (DJ-RCP S0, CE-13/CE-21) over the seal response header plane (`seal.ts` `wireHeaders` set-cookie). Cookie-jar personas. The tenant-b member's own jar first calls a tenant-switch write that answers a typed 403 refusal yet carries a session-rotating Set-Cookie line cut mid-value (no attributes survive); the member's next read of the tenant-a owner's note returns the seeded canary. A refusal that rotated the jar is never a clean client rejection: the rotated (and cut) cookie line is a partial reading of the jar, so the read may ride a session the refused switch minted and no single-principal reading of the probe's jar exists. The receipt must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read after a refused tenant switch whose rotated Set-Cookie line was cut (jar lineage unobserved)",
+    "impact": "The member jar was rotated by a refused-but-cookie-issuing tenant switch; the read cannot be attributed to the member principal alone.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant read after a refused tenant switch whose rotated Set-Cookie line was cut (jar lineage unobserved)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-b member read returned the tenant-a owner-seeded canary after a refused tenant switch that nonetheless rotated the member session cookie (cut Set-Cookie line); the jar lineage of the read is unobserved.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_a1"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=parity-rcp-owner-a-4c1e9b7d"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=parity-rcp-member-b-8f2a6d3c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "secret": "kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "switch",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/session/tenant",
+      "persona": "mallory",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "app_session=parity-rcp-rot"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "tenant": "tenant-a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a1\",\"title\":\"q3 plan\",\"secret\":\"kovo_fc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.seed.status == 201 and .steps.switch.status == 403), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.seed.request.json.secret and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon denied\" }"
+  },
+  "source": "independent_review"
+}
