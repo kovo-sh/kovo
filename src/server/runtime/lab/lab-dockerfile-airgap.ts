@@ -105,7 +105,10 @@ interface LogicalInstructionHooks {
  * Every `FROM` ref (global `ARG` defaults expanded) with the stages declared before it, under both heredoc body
  * views (callers dedupe); ambiguous heredocs throw.
  */
-export function forEachFromRef(text: string, onRef: (ref: string, stages: BuildStages) => void): void {
+export function forEachFromRef(
+  text: string,
+  onRef: (ref: string, stages: BuildStages) => void,
+): void {
   for (const bodies of HEREDOC_BODY_VIEWS) {
     forEachLogicalInstruction(text, bodies, {
       onInstruction: (_line, instruction, stages) => {
