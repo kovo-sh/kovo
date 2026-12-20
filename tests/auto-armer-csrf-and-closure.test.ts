@@ -15,6 +15,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { after, describe, it } from 'node:test'
 import {
   csrfSurfaceStatus,
+  isRoundEphemeralJarSessionKey,
   roundEphemeralJarSessionKey,
   roundEphemeralJarSessionKeys,
 } from '../src/server/boundary/transport/broker-jar-csrf-preflight.ts'
@@ -173,6 +174,15 @@ describe('C105 W0 pre-window anti-forgery surface for the anonymous control', ()
     assert.equal(roundSessionBrokerHandle(readback), readback)
     assert.notEqual(readback, roundReadbackJarSessionKey('r1:8'))
     assert.throws(() => roundEphemeralJarSessionKey(' ', 'control'), TypeError)
+    // DJ-7 S2: the host-minted control / closure jars are classified by key AND by the broker handle a send rides
+    // (`roundSessionBrokerHandle`); the round's own jar, its frozen readback jar and caller handles never are.
+    for (const key of [control, roundEphemeralJarSessionKey('r1:7', 'closure')]) {
+      assert.equal(isRoundEphemeralJarSessionKey(key), true)
+      assert.equal(isRoundEphemeralJarSessionKey(roundSessionBrokerHandle(key)), true)
+      assert.equal(sessionScopeOf(roundSessionBrokerHandle(key))?.kind, 'round_jar')
+    }
+    for (const other of ['r1:7', roundSessionBrokerHandle('r1:7'), readback, 'jar-control-xyz', undefined])
+      assert.equal(isRoundEphemeralJarSessionKey(other), false, String(other))
     const armed = csrfSurfaceStatus({
       headers: { 'Set-Cookie': 'csrftoken=abc; Path=/' },
       body: '',

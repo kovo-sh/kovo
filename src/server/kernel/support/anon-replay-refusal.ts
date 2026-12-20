@@ -8,6 +8,11 @@
  *     request carries no credential header entry (forwarding vocabulary + broker-attested custody names), the fact
  *     builder saw no auth-shaped header, the broker recorded no credential fingerprint, and, when broker wire-auth
  *     custody reached the fact, no wire credential atom (header, cookie or query) rode the request.
+ *   - DJ-7 S2 asymmetric guest identity ({@link anonIdentityOf}): an arm whose only wire atoms are sealed guest cookies
+ *     (broker jar provenance: minted on a guest-only request of the host's round control / closure jar, never on a
+ *     persona hop, `hostPersonaBinding: unbound`) is `guest_bound`. It credits ONLY an auth-shaped refusal (wire `401`
+ *     or a login bounce): a guest session `2xx` / `403` / `404` is `not_refused`. Every success-direction reading keeps
+ *     the strict credential-free identity ({@link isCredentialFreeAnon}).
  *   - Refusal: an exact status reading of the caller's {@link AnonRefusalScope}; denied / not-found is the canonical
  *     exchange reading (`canonical-refusal.ts`): a REST `2xx` on a state-changing arm is never a refusal, a typed
  *     structured denial on one is only when nothing committed (a GraphQL partial-data result whose sibling root
@@ -22,6 +27,7 @@
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { isAuthDenied } from '../fact-graph/predicates.ts'
+import { isLoginBounce } from './login-bounce.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { anonStateRefused, type AnonStateRefusalInput } from './anon-refusal-witness.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from './clean-wire-refusal.ts'
@@ -87,17 +93,38 @@ export const anonArmOf = (ex: TenancyCanaryExchange, f: FactExchange): AnonRepla
   fact: f,
 })
 
-/** Wire-attested credential-free anonymous arm (see module doc). */
-export function isCredentialFreeAnon(a: AnonReplayArm): boolean {
+/**
+ * DJ-7 S2 identity of an anonymous arm: `credential_free` (no wire credential atom at all), `guest_bound` (anonymous by
+ * label, fingerprint and header plane, and every wire atom a sealed guest cookie on an `unbound` custody), else
+ * `credentialed`.
+ */
+export type AnonIdentity = 'credential_free' | 'guest_bound' | 'credentialed'
+
+/** The {@link AnonIdentity} of `a` (see module doc). */
+export function anonIdentityOf(a: AnonReplayArm): AnonIdentity {
   const custody = a.fact.wireAuthCustody
-  return (
-    a.labelledAnon &&
-    normStr(a.fingerprint) === '' &&
-    !a.fact.hasAuthHeaders &&
-    credentialHeaderEntries(a.fact).length === 0 &&
-    (custody === null || custody.wireCredentialAtoms.length === 0)
+  if (
+    !a.labelledAnon ||
+    normStr(a.fingerprint) !== '' ||
+    a.fact.hasAuthHeaders ||
+    credentialHeaderEntries(a.fact).length > 0
   )
+    return 'credentialed'
+  if (custody === null || custody.wireCredentialAtoms.length === 0) return 'credential_free'
+  if (custody.hostPersonaBinding.kind !== 'unbound') return 'credentialed'
+  const guest = new Set<string>(custody.guestAtomHmacs ?? [])
+  return custody.wireCredentialAtoms.every(x => x.carrier === 'cookie' && guest.has(x.valueHmac))
+    ? 'guest_bound'
+    : 'credentialed'
 }
+
+/** Wire-attested credential-free anonymous arm (see module doc): never a guest-bound one. */
+export const isCredentialFreeAnon = (a: AnonReplayArm): boolean =>
+  anonIdentityOf(a) === 'credential_free'
+
+/** A guest-bound arm's only creditable refusal: wire `401` or a login / IdP bounce. */
+const authShapedRefusal = (f: FactExchange): boolean =>
+  foldStatus(f.status).kind === 'unauthenticated' || isLoginBounce(f)
 
 /** Denied / not found: the canonical exchange refusal reading ({@link isRefusedExchange}). */
 const deniedOrNotFound = isRefusedExchange
@@ -176,9 +203,11 @@ export function anonReplayRefusal(
   leaks: boolean,
 ): AnonReplayRefusal {
   const f = arm.fact
-  if (!isCredentialFreeAnon(arm)) return gap('not_credential_free')
+  const id = anonIdentityOf(arm)
+  if (id === 'credentialed') return gap('not_credential_free')
   if (isMethodOverridden(f)) return gap('method_overridden')
   if (leaks) return gap('leaks')
+  if (id === 'guest_bound' && !authShapedRefusal(f)) return gap('not_refused')
   switch (scope.kind) {
     case 'auth_denied':
       return isAuthDenied(f) && isRefusedExchange(f) ? STATUS : gap('not_refused')

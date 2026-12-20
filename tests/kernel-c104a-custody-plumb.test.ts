@@ -59,6 +59,9 @@ function brokerResult(
     secrets: [],
     rawResponseHeaders: { 'set-cookie': ['sid=s-c104a-rot-9a2e; Path=/; HttpOnly'] },
     nowMs: 1_800_000_000_000,
+    jar: { kind: 'other' },
+    callerAuthHeaderNames: [],
+    authMutated: false,
     // The persona vault put the authorization header and the `sid` cookie on the wire (PGI M2 per-atom stamp).
     vault: personaHandle
       ? {

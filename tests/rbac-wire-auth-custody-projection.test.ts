@@ -65,6 +65,9 @@ function recordPersonaHop(
     secrets: [],
     rawResponseHeaders: {},
     nowMs: 1_800_000_000_000,
+    jar: { kind: 'other' },
+    callerAuthHeaderNames: [],
+    authMutated: false,
     vault: {
       kind: 'persona_vault',
       personaHandle: persona,

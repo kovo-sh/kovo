@@ -73,6 +73,7 @@ const atom = (name: string, valueHmac: string): WireCredentialAtom => ({
 const stamped = (name: string, valueHmac: string, vaultOrigin: VaultOrigin): VaultStampedAtom => ({
   ...atom(name, valueHmac),
   vaultOrigin,
+  jarOrigin: 'other',
 })
 const persona = (personaHandle: string, atomHmacs: readonly string[]): HostPersonaBinding => ({
   kind: 'persona',

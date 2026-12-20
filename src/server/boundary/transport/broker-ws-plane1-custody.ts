@@ -190,6 +190,10 @@ export function attestWsUpgradeCredentials(
     nowMs: input.nowMs,
     // Plane-1 binds the whole atom set; it never reads a per-atom vault stamp.
     vault: { kind: 'no_vault_credential' },
+    // A WebSocket upgrade never rides a round-ephemeral guest jar: no atom is ever a guest stamp here.
+    jar: { kind: 'other' },
+    callerAuthHeaderNames: [],
+    authMutated: false,
   })
   const wireBindingHmac =
     wireCredentialAtoms.length === 0

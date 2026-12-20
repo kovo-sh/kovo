@@ -8,10 +8,12 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
+  anonIdentityOf,
   anonReplayRefusal,
   isCredentialFreeAnon,
   type AnonReplayArm,
 } from '../src/server/kernel/support/anon-replay-refusal.ts'
+import { sealWireAuthCustody } from '../src/server/kernel/support/evidence-binding-types.ts'
 
 const fact = (over: Partial<Record<keyof FactExchange, unknown>>): FactExchange =>
   ({
@@ -95,5 +97,107 @@ describe('DJ-K1 anonReplayRefusal', () => {
       'not_refused',
     )
     assert.equal(anonReplayRefusal(arm(f), { kind: 'unauthenticated' }, false).kind, 'not_refused')
+  })
+})
+
+describe('DJ-7 S2 guest-bound anonymous arm: asymmetric refusal', () => {
+  const G1 = 'a'.repeat(64),
+    G2 = 'b'.repeat(64)
+  const cookie = (valueHmac: string, name = 'app_session') => ({ carrier: 'cookie', name, valueHmac })
+  const guestCustody = (
+    atoms: readonly unknown[],
+    guestAtomHmacs: readonly string[] | undefined,
+    hostPersonaBinding: unknown = { kind: 'unbound' },
+  ) => ({
+    ...custody(atoms),
+    hostPersonaBinding,
+    ...(guestAtomHmacs === undefined ? {} : { guestAtomHmacs }),
+  })
+  const guestFact = (status: number, over: Partial<Record<keyof FactExchange, unknown>> = {}) =>
+    fact({
+      status,
+      origin: 'http://127.0.0.1:1',
+      pathAndQuery: '/api/docs/7',
+      wireAuthCustody: guestCustody([cookie(G1), cookie(G2, 'XSRF-TOKEN')], [G1, G2]),
+      ...over,
+    })
+  const WRITE = { kind: 'write_protected', ambientFree: true } as const
+
+  it('identity: guest-only cookies are guest_bound and NEVER credential-free', () => {
+    const g = arm(guestFact(401))
+    assert.equal(anonIdentityOf(g), 'guest_bound')
+    assert.equal(isCredentialFreeAnon(g), false)
+    assert.equal(anonIdentityOf(arm(fact({}))), 'credential_free')
+    assert.equal(anonIdentityOf(arm(fact({ wireAuthCustody: custody([]) }))), 'credential_free')
+  })
+
+  it('a guest-bound arm credits a wire 401 and a login bounce only', () => {
+    assert.deepEqual(anonReplayRefusal(arm(guestFact(401)), AUTH, false), {
+      kind: 'refused',
+      basis: 'status',
+    })
+    assert.equal(anonReplayRefusal(arm(guestFact(401)), WRITE, false).kind, 'refused')
+    const bounce = guestFact(302, { responseHeaders: { location: '/login?next=/api/docs/7' } })
+    assert.equal(
+      anonReplayRefusal(arm(bounce), { kind: 'denied_or_not_found' }, false).kind,
+      'refused',
+    )
+    for (const status of [200, 204, 403, 404, 419, 500]) {
+      for (const scope of [AUTH, WRITE, { kind: 'denied_or_not_found' } as const])
+        assert.deepEqual(
+          anonReplayRefusal(arm(guestFact(status)), scope, false),
+          { kind: 'not_refused', cause: 'not_refused' },
+          `guest ${status} under ${scope.kind}`,
+        )
+    }
+    // A non-login 3xx is no auth-shaped refusal either.
+    const other = guestFact(302, { responseHeaders: { location: '/dashboard' } })
+    assert.equal(anonReplayRefusal(arm(other), { kind: 'denied_or_not_found' }, false).kind, 'not_refused')
+  })
+
+  it('header / query carriers, unlisted cookies, a persona binding or missing guest set stay credentialed', () => {
+    const cases = [
+      guestCustody([{ carrier: 'header', name: 'authorization', valueHmac: G1 }], [G1]),
+      guestCustody([{ carrier: 'query', name: 'k', valueHmac: G1 }], [G1]),
+      guestCustody([cookie(G1), cookie(G2, 'other')], [G1]),
+      guestCustody([cookie(G1)], undefined),
+      guestCustody([cookie(G1)], []),
+      guestCustody([cookie(G1)], [G1], { kind: 'persona', personaHandle: 'alice', atomHmacs: [G1] }),
+    ]
+    for (const c of cases) {
+      const a = arm(fact({ wireAuthCustody: c }))
+      assert.equal(anonIdentityOf(a), 'credentialed', JSON.stringify(c))
+      assert.deepEqual(anonReplayRefusal(a, AUTH, false), {
+        kind: 'not_refused',
+        cause: 'not_credential_free',
+      })
+    }
+    // The label / fingerprint / header-plane bars still apply before any guest reading.
+    assert.equal(anonIdentityOf({ ...arm(guestFact(401)), labelledAnon: false }), 'credentialed')
+    assert.equal(anonIdentityOf(arm(guestFact(401), 'kis-fp:x')), 'credentialed')
+    assert.equal(anonIdentityOf(arm(guestFact(401, { hasAuthHeaders: true }))), 'credentialed')
+    // A guest-bound leak or method override is vetoed exactly like a credential-free one.
+    assert.equal(anonReplayRefusal(arm(guestFact(401)), AUTH, true).kind, 'not_refused')
+  })
+
+  it('seal: guest HMACs keep only on-wire cookie atoms disjoint from the persona binding; malformed seals []', () => {
+    const plane = (c: unknown) => ({ kind: 'projected', custody: c }) as never
+    const sealed = (c: unknown) => sealWireAuthCustody(plane(c))?.guestAtomHmacs ?? []
+    const header = { carrier: 'header', name: 'authorization', valueHmac: G2 }
+    assert.deepEqual(sealed(guestCustody([cookie(G1)], [G1])), [G1])
+    assert.deepEqual(sealed(guestCustody([cookie(G1), header], [G1, G2])), [G1])
+    assert.deepEqual(sealed(guestCustody([cookie(G1)], [G1, 'c'.repeat(64)])), [G1])
+    assert.deepEqual(
+      sealed(guestCustody([cookie(G1), cookie(G2, 'x')], [G1, G2], {
+        kind: 'persona',
+        personaHandle: 'alice',
+        atomHmacs: [G2],
+      })),
+      [G1],
+    )
+    for (const bad of [undefined, null, 'x', [G1, ''], [G1, 7], {}])
+      assert.deepEqual(sealed(guestCustody([cookie(G1)], bad as never)), [], JSON.stringify(bad))
+    // A guest-free custody seals byte-identically to its pre-DJ-7 record (no field written).
+    assert.equal('guestAtomHmacs' in (sealWireAuthCustody(plane(custody([cookie(G1)]))) ?? {}), false)
   })
 })

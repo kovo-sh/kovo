@@ -14,6 +14,11 @@
  *   HMAC key, so a vault atom compares equal to the same value on any other hop of the run.
  * - `setCookieTransitions`: every response `Set-Cookie` as `minted` (value HMAC) or `cleared` (empty value or an
  *   RFC 6265 expiry at/before the exchange instant).
+ * - DJ-7 S2 `jarOrigin` (per atom, by wire PROVENANCE only, never a cookie name): `ephemeral_guest` only for a cookie
+ *   sent on a host-minted round-ephemeral jar (`control` / `closure`) whose exact value a `Set-Cookie` minted on a
+ *   guest-only request of that same jar (no vault credential, no caller auth header, no auth mutation, and every
+ *   outbound atom itself guest), and which never rode or was minted on any principal-bearing request of the run
+ *   (`#principal`). Every other atom is `other`.
  * - `DerivedJwsLedger`: SHA-256 digests of compact JWS values the HOST derived from persona custody (tampering inside
  *   the broker, never exposing vault bytes). Admission admits a signed caller `Authorization` only when its digest is
  *   in this ledger; every other signed token stays denied.
@@ -51,8 +56,21 @@ export type { SetCookieTransition, WireBindingHmac, WireCredentialAtom, WireCred
  */
 export type VaultOrigin = 'pre_run_vault' | 'in_run_jar'
 
-/** One broker atom with its {@link VaultOrigin} stamp (the stamp never reaches the kernel-typed host fact). */
-export type VaultStampedAtom = WireCredentialAtom & { readonly vaultOrigin: VaultOrigin }
+/**
+ * DJ-7 S2: where one cookie atom's value came from by jar provenance. `ephemeral_guest`: minted by the server onto a
+ * guest-only request of the same host-minted round-ephemeral jar and never seen on a principal-bearing request of the
+ * run. `other`: everything else (never credited as a guest session).
+ */
+export type JarOrigin = 'ephemeral_guest' | 'other'
+
+/**
+ * One broker atom with its {@link VaultOrigin} and {@link JarOrigin} stamps (the stamps never reach the kernel-typed
+ * atoms; `hostWireAuthCustodyOf` carries the guest stamp as `guestAtomHmacs`).
+ */
+export type VaultStampedAtom = WireCredentialAtom & {
+  readonly vaultOrigin: VaultOrigin
+  readonly jarOrigin: JarOrigin
+}
 
 export interface WireAuthCustody {
   readonly wireCredentialAtoms: readonly VaultStampedAtom[]
@@ -130,10 +148,17 @@ export const DERIVED_JWT_HANDLE_ADMITTED_EVENT = 'broker.admission.derived_jwt_h
 
 const HMAC_DOMAIN = 'kovo-wire-auth-atom:v1\0'
 
-/** Run-scoped broker custody: per-run HMAC keys and the host JWS derivation ledger (module doc). */
+/**
+ * Run-scoped broker custody: per-run HMAC keys, the host JWS derivation ledger, and the DJ-7 S2 guest / principal
+ * provenance ledgers (module doc).
+ */
 export class BrokerWireAuthCustody {
   readonly #keys = new Map<string, Buffer>()
   readonly #derived = new Map<string, Set<string>>()
+  /** run -> round-ephemeral jar session -> value HMACs a guest-only request of that jar was minted. */
+  readonly #guest = new Map<string, Map<string, Set<WireBindingHmac>>>()
+  /** run -> value HMACs that rode or were minted on any principal-bearing (non-guest-only) request. */
+  readonly #principal = new Map<string, Set<WireBindingHmac>>()
 
   /** HMAC of one wire value under the run's key (minted on first use; never exported). */
   bind(runKey: string, value: string): WireBindingHmac {
@@ -168,11 +193,51 @@ export class BrokerWireAuthCustody {
     return this.#derived.get(runKey)?.has(digestSha256) === true
   }
 
+  /** Whether `hmac` was minted on a guest-only request of the round-ephemeral jar `session` (and never principal). */
+  isGuestMinted(runKey: string, session: string, hmac: WireBindingHmac): boolean {
+    return (
+      this.#guest.get(runKey)?.get(session)?.has(hmac) === true &&
+      this.#principal.get(runKey)?.has(hmac) !== true
+    )
+  }
+
+  /** Record value HMACs a guest-only request of the round-ephemeral jar `session` was minted. */
+  noteGuestMinted(runKey: string, session: string, hmacs: readonly WireBindingHmac[]): void {
+    if (hmacs.length === 0) return
+    let jars = this.#guest.get(runKey)
+    if (!jars) {
+      jars = new Map()
+      this.#guest.set(runKey, jars)
+    }
+    const set = jars.get(session) ?? new Set<WireBindingHmac>()
+    for (const h of hmacs) set.add(h)
+    jars.set(session, set)
+  }
+
+  /** Record value HMACs that rode or were minted on a principal-bearing request (never a guest value again). */
+  notePrincipal(runKey: string, hmacs: readonly WireBindingHmac[]): void {
+    if (hmacs.length === 0) return
+    const set = this.#principal.get(runKey) ?? new Set<WireBindingHmac>()
+    for (const h of hmacs) set.add(h)
+    this.#principal.set(runKey, set)
+  }
+
   disposeRun(runKey: string): void {
     this.#keys.delete(runKey)
     this.#derived.delete(runKey)
+    this.#guest.delete(runKey)
+    this.#principal.delete(runKey)
   }
 }
+
+/**
+ * DJ-7 S2: the cookie jar one exchange rode. `round_ephemeral`: a host-minted round `control` / `closure` jar
+ * (`isRoundEphemeralJarSessionKey` over the broker session handle); `other`: any persona, round, script or unjarred
+ * plane (a WebSocket upgrade included), never a guest session.
+ */
+export type WireAuthJar =
+  | { readonly kind: 'round_ephemeral'; readonly session: string }
+  | { readonly kind: 'other' }
 
 export interface WireAuthCustodyInput {
   /** Pre-redaction outbound request headers as sent. */
@@ -189,6 +254,12 @@ export interface WireAuthCustodyInput {
   readonly nowMs: number
   /** PGI M2: the exact values the hop's persona vault transmitted (stamps each atom's {@link VaultOrigin}). */
   readonly vault: VaultCredentialValues
+  /** DJ-7 S2: the jar the exchange rode (stamps each atom's {@link JarOrigin}). */
+  readonly jar: WireAuthJar
+  /** DJ-7 S2: lowercased caller-supplied auth-bearing header names (any one makes the request principal-bearing). */
+  readonly callerAuthHeaderNames: readonly string[]
+  /** DJ-7 S2: broker `authMutation` mutated the transmitted credential (principal-bearing). */
+  readonly authMutated: boolean
 }
 
 const byAtom = (a: VaultStampedAtom, b: VaultStampedAtom): number =>
@@ -207,12 +278,20 @@ function credentialAtoms(
     carrier: WireCredentialCarrier,
     name: string,
     value: string,
-  ): VaultStampedAtom => ({
-    carrier,
-    name,
-    valueHmac: custody.bind(runKey, value),
-    vaultOrigin: vaultOriginOf(input.vault, carrier, name, value),
-  })
+  ): VaultStampedAtom => {
+    const valueHmac = custody.bind(runKey, value)
+    const guest =
+      carrier === 'cookie' &&
+      input.jar.kind === 'round_ephemeral' &&
+      custody.isGuestMinted(runKey, input.jar.session, valueHmac)
+    return {
+      carrier,
+      name,
+      valueHmac,
+      vaultOrigin: vaultOriginOf(input.vault, carrier, name, value),
+      jarOrigin: guest ? 'ephemeral_guest' : 'other',
+    }
+  }
   for (const [rawName, rawValue] of Object.entries(input.outboundHeaders ?? {})) {
     if (rawValue === undefined) continue
     const name = rawName.trim().toLowerCase()
@@ -257,6 +336,36 @@ function cookieTransitions(
 }
 
 /**
+ * DJ-7 S2: whether one exchange was guest-only: it carried no persona-vault credential, no caller auth header and no
+ * broker auth mutation, and every outbound atom is an `ephemeral_guest` cookie (zero atoms included).
+ */
+const isGuestOnlyRequest = (input: WireAuthCustodyInput, atoms: readonly VaultStampedAtom[]) =>
+  input.vault.kind === 'no_vault_credential' &&
+  input.callerAuthHeaderNames.length === 0 &&
+  !input.authMutated &&
+  atoms.every(a => a.jarOrigin === 'ephemeral_guest')
+
+/**
+ * DJ-7 S2 ledger update after one exchange: a guest-only request on a round-ephemeral jar files its minted `Set-Cookie`
+ * values as that jar's guest values; any other request files its minted values and every outbound atom (persona vault,
+ * caller-supplied, or any atom on a non-ephemeral jar) as principal, which no later guest stamp ever reads past.
+ */
+function noteJarProvenance(
+  custody: BrokerWireAuthCustody,
+  runKey: string,
+  input: WireAuthCustodyInput,
+  atoms: readonly VaultStampedAtom[],
+  transitions: readonly SetCookieTransition[],
+): void {
+  const minted = transitions.flatMap(t => (t.kind === 'minted' ? [t.valueHmac] : []))
+  if (input.jar.kind === 'round_ephemeral' && isGuestOnlyRequest(input, atoms)) {
+    custody.noteGuestMinted(runKey, input.jar.session, minted)
+    return
+  }
+  custody.notePrincipal(runKey, [...atoms.map(a => a.valueHmac), ...minted])
+}
+
+/**
  * E1 producer: project one exchange's pre-redaction wire-auth custody under the run's broker HMAC and emit
  * `broker.wire_auth_atoms.projected` (atom / transition counts only) when anything was projected. A closed or failing
  * event sink never alters the exchange.
@@ -269,6 +378,7 @@ export function projectWireAuthCustody(
 ): WireAuthCustody {
   const wireCredentialAtoms = credentialAtoms(custody, runKey, input)
   const setCookieTransitions = cookieTransitions(custody, runKey, input)
+  noteJarProvenance(custody, runKey, input, wireCredentialAtoms, setCookieTransitions)
   if (store?.event && (wireCredentialAtoms.length > 0 || setCookieTransitions.length > 0)) {
     const count = (carrier: WireCredentialCarrier) =>
       wireCredentialAtoms.filter(a => a.carrier === carrier).length
@@ -284,6 +394,7 @@ export function projectWireAuthCustody(
           queryAtoms: count('query'),
           preRunVaultAtoms: wireCredentialAtoms.filter(a => a.vaultOrigin === 'pre_run_vault')
             .length,
+          guestAtoms: wireCredentialAtoms.filter(a => a.jarOrigin === 'ephemeral_guest').length,
           minted: setCookieTransitions.filter(t => t.kind === 'minted').length,
           cleared: setCookieTransitions.filter(t => t.kind === 'cleared').length,
         },
@@ -319,6 +430,11 @@ export function hostWireAuthCustodyOf(
           (a.carrier === 'cookie' && vaultCookies.has(a.name))),
     )
     .map(a => a.valueHmac)
+  const personaAtoms = new Set<WireBindingHmac>(atomHmacs)
+  // DJ-7 S2: the guest-stamped cookie atoms, never one the persona binding claims.
+  const guestAtomHmacs = wireAuth.wireCredentialAtoms
+    .filter(a => a.jarOrigin === 'ephemeral_guest' && !personaAtoms.has(a.valueHmac))
+    .map(a => a.valueHmac)
   const personaHandle = provenance?.personaHandle ?? null
   const hostPersonaBinding: HostPersonaBinding =
     personaHandle !== null && atomHmacs.length > 0
@@ -333,5 +449,7 @@ export function hostWireAuthCustodyOf(
     setCookieTransitions: wireAuth.setCookieTransitions,
     livenessAblatedAtomHmac: null,
     hostPersonaBinding,
+    // A guest-free custody stays byte-identical to its pre-DJ-7 record.
+    ...(guestAtomHmacs.length > 0 ? { guestAtomHmacs } : {}),
   }
 }

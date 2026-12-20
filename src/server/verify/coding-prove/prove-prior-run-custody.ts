@@ -15,7 +15,12 @@
  *     and prober identity attestation the causal run-grant isolation kernel reads (`kernel/causal/`).
  * Nothing here filters or drops a fact: the kernel alone decides what an exchange proves.
  */
-import type { WireAuthCustodyPlane, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import {
+  type HostWireAuthCustody,
+  isUnauthenticatedPersonaId,
+  type WireAuthCustodyPlane,
+  type WireBindingHmac,
+} from '../../core/ports/kernel-host-ports.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type {
   PreRunVaultCustody,
@@ -33,16 +38,74 @@ export const PROBER_IDENTITY_ATTESTED = 'coding_prove.run_grant_isolation.prober
 export const PROBER_IDENTITY_UNATTESTED =
   'coding_prove.run_grant_isolation.prober_identity_unattested'
 
-/** One exchange's broker wire-auth custody plane (`unprojected` names the host reason, which seals unattested). */
+/** Live counter: guest cookie atoms the settlement filter stripped (a persona hop of the run carried or minted them). */
+export const GUEST_ATOMS_STRIPPED_COUNTER = 'coding_prove.wire_auth_custody.guest_atoms_stripped'
+
+/** A fact a principal rode: a non-anonymous actor, or a broker persona binding. */
+const isPrincipalHop = (f: Readonly<HostExchangeFact>): boolean =>
+  !isUnauthenticatedPersonaId(f.actor) || f.wireAuthCustody?.hostPersonaBinding.kind === 'persona'
+
+/** Every value HMAC a principal hop of the run carried on the wire or was minted by `Set-Cookie`. */
+function runPrincipalAtomHmacs(factLog: HostFactLog): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const f of factLog.orderedExchanges()) {
+    const c = f.wireAuthCustody
+    if (!c || !isPrincipalHop(f)) continue
+    for (const a of c.wireCredentialAtoms) out.add(a.valueHmac)
+    for (const t of c.setCookieTransitions) if (t.kind === 'minted') out.add(t.valueHmac)
+  }
+  return out
+}
+
+/**
+ * DJ-7 S2 settlement disjointness filter: the broker stamps a guest cookie when it is minted, before any later persona
+ * hop could carry the same value, so settlement strips from `guestAtomHmacs` every HMAC any principal hop of the run
+ * carried or was minted (a value promoted to a principal session after minting is never a guest credential).
+ */
+function settledGuestCustody(
+  custody: Readonly<HostWireAuthCustody>,
+  factLog: HostFactLog,
+  onStripped: ((n: number) => void) | undefined,
+): Readonly<HostWireAuthCustody> {
+  const guest = custody.guestAtomHmacs ?? []
+  if (guest.length === 0) return custody
+  const principal = runPrincipalAtomHmacs(factLog)
+  const kept = guest.filter(h => !principal.has(h))
+  if (kept.length === guest.length) return custody
+  onStripped?.(guest.length - kept.length)
+  const { guestAtomHmacs: _stripped, ...rest } = custody
+  return Object.freeze(kept.length > 0 ? { ...rest, guestAtomHmacs: Object.freeze(kept) } : rest)
+}
+
+/**
+ * One exchange's broker wire-auth custody plane (`unprojected` names the host reason, which seals unattested). Its guest
+ * cookie atoms pass the run's settlement disjointness filter ({@link settledGuestCustody}) against `factLog`.
+ */
 export function wireAuthCustodyPlane(
-  bound: boolean,
+  factLog: HostFactLog | undefined,
+  fact: Readonly<HostExchangeFact> | undefined,
+  onCounter?: (name: string, delta?: number) => void,
+): WireAuthCustodyPlane {
+  if (factLog === undefined) return { kind: 'unprojected', reason: 'fact_log_unbound' }
+  if (fact === undefined) return { kind: 'unprojected', reason: 'exchange_unrecorded' }
+  if (!fact.wireAuthCustody) return { kind: 'unprojected', reason: 'broker_unprojected' }
+  const custody = settledGuestCustody(fact.wireAuthCustody, factLog, n =>
+    onCounter?.(GUEST_ATOMS_STRIPPED_COUNTER, n),
+  )
+  return { kind: 'projected', custody }
+}
+
+/**
+ * A prior-run fact's custody plane: guest stamps withheld whole (a prior-run projection is cached per fact, so no later
+ * run-wide filter could reach it; withholding keeps every such atom a credential).
+ */
+function priorRunWireAuthCustodyPlane(
   fact: Readonly<HostExchangeFact> | undefined,
 ): WireAuthCustodyPlane {
-  if (!bound) return { kind: 'unprojected', reason: 'fact_log_unbound' }
   if (fact === undefined) return { kind: 'unprojected', reason: 'exchange_unrecorded' }
-  return fact.wireAuthCustody
-    ? { kind: 'projected', custody: fact.wireAuthCustody }
-    : { kind: 'unprojected', reason: 'broker_unprojected' }
+  if (!fact.wireAuthCustody) return { kind: 'unprojected', reason: 'broker_unprojected' }
+  const { guestAtomHmacs: _withheld, ...custody } = fact.wireAuthCustody
+  return { kind: 'projected', custody: Object.freeze(custody) }
 }
 
 /** A hop's broker-attested credential header names (`wireCredentialProvenance`), `null` when unrecorded. */
@@ -65,7 +128,7 @@ export function priorRunCustodyFieldsOf(
 ): PriorRunCustodyFields {
   const attested = attestedAuthHeadersOf(fact)
   return {
-    wireAuthCustody: wireAuthCustodyPlane(true, fact),
+    wireAuthCustody: priorRunWireAuthCustodyPlane(fact),
     ...(attested !== null ? { attestedAuthHeaders: attested } : {}),
   }
 }
