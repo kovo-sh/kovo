@@ -132,7 +132,12 @@ export async function settleCanarylessCausalWrite(
   const readback = brokered.afterRead ?? reads.afterRead
   const baseline =
     planted && reads.beforeRead?.exchangeId === create.exchangeId
-      ? plantedReReadOf(state.exchanges, create, probe, probeDeltaMint(state.deltaMints.values(), probe))
+      ? plantedReReadOf(
+          state.exchanges,
+          create,
+          probe,
+          probeDeltaMint(state.deltaMints.values(), probe),
+        )
       : reads.beforeRead
   if (reads.beforeRead === undefined || readback === undefined)
     return unarmed('owner_readback_missing')

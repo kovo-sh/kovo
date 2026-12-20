@@ -66,7 +66,11 @@ export function handleReadings(segment: string): readonly EntityHandle[] {
 }
 
 /** The typed reading of `segment` the document holds at `path` (`null`: no reading matches the leaf there). */
-export function readingAt(doc: CodecDocument, path: CodecPath, segment: string): EntityHandle | null {
+export function readingAt(
+  doc: CodecDocument,
+  path: CodecPath,
+  segment: string,
+): EntityHandle | null {
   const read = readCodecPath(doc, path)
   if (!read.ok) return null
   const { leaf } = read

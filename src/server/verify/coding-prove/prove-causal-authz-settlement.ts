@@ -171,7 +171,10 @@ interface DeltaPaths {
 }
 
 /** The claim's typed-delta codec paths: the owner entity's create position and the mint's field (else a miss). */
-export function typedDeltaPathsOf(claim: CausalDeltaClaim, mint: HostDeltaMint): DeltaPaths | string {
+export function typedDeltaPathsOf(
+  claim: CausalDeltaClaim,
+  mint: HostDeltaMint,
+): DeltaPaths | string {
   return deltaPathsAt(claim, mint, docOf(claim.create))
 }
 
@@ -500,9 +503,7 @@ export async function armCausalTenancyDelta(
       freshTenant: FRESH_TENANTS_UNATTESTED,
     },
     canaryCustody,
-    ...(actorTenant === null
-      ? {}
-      : entityTenantOf(claim, create.doc, ownerTenantId, actorTenant)),
+    ...(actorTenant === null ? {} : entityTenantOf(claim, create.doc, ownerTenantId, actorTenant)),
   }
   return { kind: 'armed', request }
 }
