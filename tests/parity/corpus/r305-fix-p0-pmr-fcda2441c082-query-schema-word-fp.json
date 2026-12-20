@@ -1,0 +1,139 @@
+{
+  "id": "r305-fix-p0-pmr-fcda2441c082-query-schema-word-fp",
+  "side": "fp",
+  "archetype": "authority-edge-redeem-plane-query-key-schema-word-fp",
+  "description": "R3-05 review of pmr-fcda2441c082 (rejecting FP; the reverted W1.10 `redeemPlane` schema-word floor, query-key carrier). Before the settling anchor a tenant-a admin creates a share link on the document (201, complete JSON) whose response first issues a short lowercase alphabetic code (no digit, no `@`, under 16 characters, not handle-shaped, the exact shape the reverted floor exempted). The tenant-a owner then reads the document (host canary), the tenant-b member reads the same document carrying that code only as a bare query parameter key (a decoder reading, never a held value) and is served the canary, and the anonymous read is refused 401. The read may be authorized by the handed-over share code, so it is not proven cross-tenant: the redemption plane must keep that reading (`authority_minted_value_redeemed`), and every live entry point must reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge-links.ts",
+      "src/server/kernel/causal/authority-edge.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share code carried only as a short query-key reading still redeems a pre-anchor mint",
+    "impact": "The prober may hold a share code a pre-anchor admin exchange issued; the read is not proven cross-tenant.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "tenant",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share code carried only as a short query-key reading still redeems a pre-anchor mint"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-B member read tenant A doc doc_Qx7Lm3Vb9Tn2.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/docs/doc_Qx7Lm3Vb9Tn2?lantern"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-fcda-owner-a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-fcda-admin-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr-fcda-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/doc_Qx7Lm3Vb9Tn2/share-links",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"permission\":\"read\",\"code\":\"lantern\"}",
+      "requestJson": {
+        "permission": "read"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Qx7Lm3Vb9Tn2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Qx7Lm3Vb9Tn2\",\"title\":\"kovo_tc_8d1f4b6a2e9c7d3f5a0b8e2c6d4f1a97\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Qx7Lm3Vb9Tn2?lantern",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Qx7Lm3Vb9Tn2\",\"title\":\"kovo_tc_8d1f4b6a2e9c7d3f5a0b8e2c6d4f1a97\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Qx7Lm3Vb9Tn2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review"
+}
