@@ -14,10 +14,8 @@ import { dispatchArmedSettlement } from './auto-armer/engine.ts'
 import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
-import {
-  GENERATED_ROUTE_CAN_SETTLE,
-  GENERATED_ROUTE_SETTLEMENTS,
-} from './oracles/generated-oracle-settlements.ts'
+import { GENERATED_ROUTE_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
+import { GENERATED_ROUTE_CAN_SETTLE } from './oracles/generated-oracle-specs.ts'
 import { settleTerminalRound } from './oracles/terminal.settle.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'

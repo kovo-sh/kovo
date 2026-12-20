@@ -6,11 +6,12 @@
  * Discovers every route row `src/server/verify/coding-prove/oracles/<canonical>.route.ts` and every flat route
  * settlement `oracles/<name>.settle.ts`, and writes
  *   - `oracles/generated-oracle-specs.ts`: `GENERATED_ROUTE_SPECS`, every route row's `spec`, keyed by canonical name in
- *     `menuRank` order (the routing-table / oracle-menu order `oracle-spec-registry.ts` compiles), and
+ *     `menuRank` order (the routing-table / oracle-menu order `oracle-spec-registry.ts` compiles), plus
+ *     `GENERATED_ROUTE_CAN_SETTLE`: every route row's `canSettle(facts)` candidate predicate in the same order (the
+ *     universal `kovo-run --prove` set settlement's candidate set), and
  *   - `oracles/generated-oracle-settlements.ts`: `GENERATED_ROUTE_SETTLEMENTS`, every flat route settlement keyed by its
- *     snake_case settlement arm (`<name>` with `-` -> `_`; `route-settlement-dispatch.ts` settles that arm there), plus
- *     `GENERATED_ROUTE_CAN_SETTLE`: every route row's `canSettle(facts)` candidate predicate, keyed by canonical name in
- *     `menuRank` order (the universal `kovo-run --prove` set settlement's candidate set).
+ *     snake_case settlement arm (`<name>` with `-` -> `_`; `route-settlement-dispatch.ts` settles that arm there); it
+ *     value-imports settlement modules only.
  * A new oracle is one new route row (+ its settlement) plus a regen; no settlement table or hub is hand-edited, so
  * parallel oracle lanes never contend (the merge train regenerates both outputs on a conflict).
  *
@@ -287,6 +288,13 @@ function importLine(binding: string, from: string, typeOnly: boolean): string {
   return `${typeOnly ? 'import type' : 'import'} { ${binding} } from '${from}'`
 }
 
+/** A multi-binding value import in oxfmt's form: past the print width each binding moves to its own line. */
+function importLines(bindings: readonly string[], from: string): string[] {
+  const oneLine = importLine(bindings.join(', '), from, false)
+  if (oneLine.length <= OXFMT_PRINT_WIDTH) return [oneLine]
+  return ['import {', ...bindings.map(b => `  ${b},`), `} from '${from}'`]
+}
+
 /** One `  key: value,` entry in oxfmt's form: past the print width the value moves to its own line. */
 function entryLines(key: string, value: string): string[] {
   const oneLine = `  ${key}: ${value},`
@@ -310,11 +318,18 @@ export function renderSpecsIndex({ routes }: DiscoveredOracleIndex): string {
   return [
     ...GENERATED_HEADER,
     '/**',
-    ' * Every built-in route row `oracles/<canonical>.route.ts`, listed in `menuRank` order (`oracle-spec-registry.ts`).',
-    ' * A new oracle is one new route row plus a regen (`oracle-module-contract.ts`), never a hand-edited hub.',
+    ' * Every built-in route row `oracles/<canonical>.route.ts` (its `spec` and its universal candidate predicate',
+    ' * `canSettle`), listed in `menuRank` order (`oracle-spec-registry.ts`). A new oracle is one new route row plus a',
+    ' * regen (`oracle-module-contract.ts`), never a hand-edited hub.',
     ' */',
+    `import type { RouteCanSettleIndex } from '${CONTRACT_IMPORT}'`,
     importLine('RouteRow', ROW_HELPERS_IMPORT, true),
-    ...routes.map(r => importLine(`spec as ${r.id}_route`, `./${r.id}${ROUTE_SPEC_SUFFIX}`, false)),
+    ...routes.flatMap(r =>
+      importLines(
+        [`canSettle as ${r.id}_can_settle`, `spec as ${r.id}_route`],
+        `./${r.id}${ROUTE_SPEC_SUFFIX}`,
+      ),
+    ),
     '',
     ...objectLiteral(
       'ROUTE_SPECS',
@@ -324,27 +339,24 @@ export function renderSpecsIndex({ routes }: DiscoveredOracleIndex): string {
     '/** Every built-in route row `oracles/<canonical>.route.ts`, keyed by canonical name in `menuRank` order. */',
     'export const GENERATED_ROUTE_SPECS: Readonly<Record<string, RouteRow>> = Object.freeze(ROUTE_SPECS)',
     '',
+    ...objectLiteral(
+      'ROUTE_CAN_SETTLE',
+      routes.flatMap(r => entryLines(r.id, `${r.id}_can_settle`)),
+    ),
+    '',
+    "/** Every route row's universal candidate predicate, keyed by canonical name in `menuRank` order. */",
+    'export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)',
+    '',
   ].join('\n')
 }
 
 /** The generated settlement index source for a discovered route set (pure; byte-stable for the same set). */
-export function renderSettlementsIndex({
-  routes,
-  routeSettlements,
-}: DiscoveredOracleIndex): string {
+export function renderSettlementsIndex({ routeSettlements }: DiscoveredOracleIndex): string {
   return [
     ...GENERATED_HEADER,
-    '/**',
-    ' * Every flat route settlement `oracles/<name>.settle.ts`, keyed by its snake_case settlement arm (sorted), and',
-    ' * every route row `oracles/<canonical>.route.ts` candidate predicate `canSettle`, keyed by canonical name in',
-    ' * `menuRank` order (the universal `kovo-run --prove` set settlement reads both).',
-    ' */',
-    `import type { RouteCanSettleIndex, RouteSettlementIndex } from '${CONTRACT_IMPORT}'`,
+    '/** Every flat route settlement `oracles/<name>.settle.ts`, keyed by its snake_case settlement arm (sorted). */',
+    `import type { RouteSettlementIndex } from '${CONTRACT_IMPORT}'`,
     ...routeSettlements.map(r => importLine(`settle as ${r.key}_settle`, `./${r.file}`, false)),
-    // A route row's canonical name is `[a-z][a-z0-9_]*`, so `<id>_can_settle` never collides with `<key>_settle`.
-    ...routes.map(r =>
-      importLine(`canSettle as ${r.id}_can_settle`, `./${r.id}${ROUTE_SPEC_SUFFIX}`, false),
-    ),
     '',
     ...satisfiesLiteral(
       'ROUTE_SETTLEMENTS',
@@ -354,14 +366,6 @@ export function renderSettlementsIndex({
     '',
     '/** The arm-keyed route settlements `route-settlement-dispatch.ts` settles a resolved arm through. */',
     'export const GENERATED_ROUTE_SETTLEMENTS: RouteSettlementIndex = Object.freeze(ROUTE_SETTLEMENTS)',
-    '',
-    ...objectLiteral(
-      'ROUTE_CAN_SETTLE',
-      routes.flatMap(r => entryLines(r.id, `${r.id}_can_settle`)),
-    ),
-    '',
-    "/** Every route row's universal candidate predicate, keyed by canonical name in `menuRank` order. */",
-    'export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)',
     '',
   ].join('\n')
 }

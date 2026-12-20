@@ -24,7 +24,7 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/oracles/generated-oracle-settlements.ts'
+import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { settledRoundTwo } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { kovoProveApi } from '../src/server/verify/coding-prove/prove-prove-api.ts'

@@ -166,15 +166,13 @@ describe('oracle route index', () => {
     assert.equal(run(GEN, ['--root', root, '--check']).status, 1)
     assert.equal(run(GEN, ['--root', root, '--write']).status, 0)
     assert.equal(run(GEN, ['--root', root, '--check']).status, 0)
-    const settlements = (await import(pathToFileURL(join(root, SETTLEMENTS_REL)).href)) as {
-      GENERATED_ROUTE_CAN_SETTLE: Record<string, (facts: unknown) => boolean>
-    }
-    const candidates = Object.keys(settlements.GENERATED_ROUTE_CAN_SETTLE)
-    assert.deepEqual(candidates, [before[0], 'fixture_route', ...before.slice(1)])
-    assert.equal(settlements.GENERATED_ROUTE_CAN_SETTLE.fixture_route!({}), true)
     const specs = (await import(pathToFileURL(join(root, SPECS_REL)).href)) as {
       GENERATED_ROUTE_SPECS: Record<string, { readonly route: readonly string[] }>
+      GENERATED_ROUTE_CAN_SETTLE: Record<string, (facts: unknown) => boolean>
     }
+    const candidates = Object.keys(specs.GENERATED_ROUTE_CAN_SETTLE)
+    assert.deepEqual(candidates, [before[0], 'fixture_route', ...before.slice(1)])
+    assert.equal(specs.GENERATED_ROUTE_CAN_SETTLE.fixture_route!({}), true)
     assert.deepEqual(Object.keys(specs.GENERATED_ROUTE_SPECS), [
       before[0],
       'fixture_route',
