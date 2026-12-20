@@ -367,10 +367,7 @@ export async function insertOwnedBatch(
   for (const { i, req, ownerPk, plan, formats } of plans) {
     const at = templated.findIndex(t => t.i === i)
     const sibling = at === -1 ? null : siblings[at]!
-    const statementOf = (
-      plan: InsertPlan,
-      next: Planned['next'],
-    ): Planned | DbPlantRefusal => {
+    const statementOf = (plan: InsertPlan, next: Planned['next']): Planned | DbPlantRefusal => {
       const cells = cellsOf(d, graph, req, plan, sibling, ledger)
       if (cells === null) return 'insert_unsatisfiable'
       const into = `${d.ident(req.table)} (${[...cells.keys()].map(d.ident).join(', ')})`

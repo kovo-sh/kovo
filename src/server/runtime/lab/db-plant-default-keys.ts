@@ -33,7 +33,10 @@ export function holdsKey(c: DbValueClass): boolean {
  */
 export async function defaultAttachedKeys(
   host: Pick<InsertOwnedHost, 'graph' | 'read'>,
-  located: readonly { readonly p: { readonly named: ReadonlySet<string> }; readonly cell: DbCellRef }[],
+  located: readonly {
+    readonly p: { readonly named: ReadonlySet<string> }
+    readonly cell: DbCellRef
+  }[],
   signal: AbortSignal,
 ): Promise<boolean[]> {
   const { graph } = host
