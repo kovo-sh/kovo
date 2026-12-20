@@ -22,6 +22,7 @@ import type {
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { ownerTenantFp, soleOwnerTenant } from '../src/server/kernel/support/tenant-nouns.ts'
 import { TerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
+import { stampHostOrderBySeq } from './helpers/ep-corpus-tenancy-input.ts'
 
 // ---- row 2: derived_copy with short numeric ids ---------------------------------------------------------------------
 const ORIGIN = 'http://127.0.0.1:4452'
@@ -248,7 +249,8 @@ describe('derived_copy: whole-token O_b -> O_a twin swap', () => {
   })
 
   it('a GraphQL twin at `/api/v1/graphql` for id `1` still needs the owner-served same-op read', () => {
-    assert.equal(verdictOf(input(gqlSlots())), 'confirmed')
+    // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
+    assert.equal(verdictOf(stampHostOrderBySeq(input(gqlSlots()))), 'confirmed')
     // `1` inside `v1` is no URL-carried O_b: without the owner's read the twin is a possible wrong-kind miss.
     assert.equal(
       verdictOf(input(gqlSlots({ ownerRead: null }))),

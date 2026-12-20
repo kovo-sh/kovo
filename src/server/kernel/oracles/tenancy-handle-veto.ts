@@ -8,7 +8,7 @@ import {
   isMethodOverridden,
 } from '../support/tenancy-visibility-helpers.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
-import type { HostCanaryMintRecord, TenancyCanaryExchange } from '../support/tenancy-types.ts'
+import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import {
   hasEmptyReqBody,
   hasPeriodicBody,
@@ -604,18 +604,8 @@ const hostPrecedes = (
  * probe (`null`) always may. */
 const mayFollow = (cx: Custody, c: At | null, i: At): boolean =>
   !c || !hostPrecedes(cx, c, i, 'fact_log')
-/** TENANCY-ANON-HASH: high-entropy host-minted canaries (the verified mutationCanary is a ledger record) are never
- * server-issued handles; weak / formatted ledger values stay candidates. */
-/** Stage-5 S3 (R3-05): a host-attested `grant_seed` persona marker (planted by the host, never issued by the server) is skipped
- * too once it clears the baseline-id floor; `victim_baseline_id` records and weak markers stay candidates. */
-export const hostMinted = (ledger: readonly HostCanaryMintRecord[]): string[] =>
-  ledger
-    .filter(
-      m =>
-        isHighEntropyTenancyCanary(m.canary) ||
-        (m.purpose === 'grant_seed' && isValidBaselineObjectId(m.canary)),
-    )
-    .map(m => m.canary)
+/** PGI W1.11-C1: moved to the shared support leaf; re-exported for zero caller churn. */
+export { hostMinted } from '../support/tenancy-host-minted.ts'
 /** RFC 9111 §5.2.2 directives that bar (or force per-request revalidation of) a shared-cache copy. */
 const NON_SHARED_CC: ReadonlySet<string> = new Set([
   'private',

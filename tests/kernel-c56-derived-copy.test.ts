@@ -32,6 +32,7 @@ import type {
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { hopCustody } from './helpers/prior-grant-custody.ts'
+import { stampHostOrderBySeq } from './helpers/ep-corpus-tenancy-input.ts'
 
 const ORIGIN = 'http://127.0.0.1:4452'
 const CANARY = 'kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468'
@@ -477,7 +478,8 @@ describe('derived_copy (template / clone / fork / import)', () => {
     // GraphQL over one endpoint: the afterRead `template(id: O_a)` twin must decode to the same operation when read at
     // O_a's address. The same `template(id: O_b)` refusal confirms; a role-gated `adminTemplate(id: O_b)` refusal is
     // another operation (the shared `/graphql` URL and method match), so it never stands in for the prober twin.
-    const v = evaluateTenancyCanary(graphqlDerived())
+    // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
+    const v = evaluateTenancyCanary(stampHostOrderBySeq(graphqlDerived()))
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.evidence.controlExchangeId, 'direct')
     assert.equal(
