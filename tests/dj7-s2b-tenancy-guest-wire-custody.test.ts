@@ -375,7 +375,10 @@ function assertCookieFreeControl(
   counters: Readonly<Record<string, number>>,
   status: number,
 ): void {
-  assert.ok((counters['coding_prove.auto_armer.csrf_surface_unarmed'] ?? 0) > 0, JSON.stringify(counters))
+  assert.ok(
+    (counters['coding_prove.auto_armer.csrf_surface_unarmed'] ?? 0) > 0,
+    JSON.stringify(counters),
+  )
   assert.ok(
     wire.some(w => w.actor === 'anon' && w.method === 'GET' && w.path === '/'),
     'the warm-up GET reached the origin root',
