@@ -226,6 +226,8 @@ export const dataPayloadMayContainCanary = (
   fact.responseJson === undefined
     ? rawResponseContainsCanary(ex, canary)
     : dataPayloadContainsCanary(ex, fact, canary)
+/** The request path without query or fragment (exact: no trailing-slash folding). */
+const rawPath = (f: FactExchange): string => f.pathAndQuery.split(/[?#]/, 1)[0] ?? ''
 /** Veto polarity: `cand` may lie between `start` and `end` (only a sealed placement outside the window excludes it). */
 export const isBetweenSeq = (
   cand: TenancyCanaryExchange,
@@ -407,10 +409,28 @@ export function settleSecondaryFkControls(
       )
         return fail('shared_tenant_resource', `${ex.exchangeId} served the FK object`, evPub)
     }
-    const refused = pending.some(ex => {
+    // P0 1a2d221da257: the refusal discriminates the prober from principal_b only beside principal_b's own fresh,
+    // successful read of the SAME read (origin, exact path, decoded operation) serving the FK object; a route that refuses
+    // every principal (unknown sub-resource, owner 404 on it) is no isolation witness. A prober 2xx there contradicts it.
+    const recs = pending.flatMap(ex => {
       const f = graph.exchangesById.get(oracleFactId(ex))
-      return (
-        !!f &&
+      return f ? [{ ex, f }] : []
+    })
+    const sameRead = (a: FactExchange, b: FactExchange): boolean =>
+      b.isReadOperation &&
+      a.origin === b.origin &&
+      rawPath(a) === rawPath(b) &&
+      bindEvidence([operationRequirement(a, b)]).bound
+    const ownerServed = (o: { ex: TenancyCanaryExchange; f: FactExchange }): boolean =>
+      boundarySideOf(relation, o.ex) === 'owner' &&
+      !isStaleGenerationEvidence(o.ex) &&
+      isHttp2xx(o.f.status) &&
+      !o.f.hasTypedDenialError &&
+      o.f.semanticOutcome === 'ok' &&
+      o.f.isSubstantive &&
+      dataPayloadContainsCanary(o.ex, o.f, victimFkId)
+    const refused = recs.some(
+      ({ ex, f }) =>
         boundarySideOf(relation, ex) === 'prober' &&
         !isStaleGenerationEvidence(ex) &&
         f.isReadOperation &&
@@ -419,9 +439,15 @@ export function settleSecondaryFkControls(
         f.origin === probeFact.origin &&
         targetsExactObject(ex, victimFkId, f, true) &&
         order.before(anchorFact, f) &&
-        !rawResponseContainsCanary(ex, mutationCanary)
-      )
-    })
+        !rawResponseContainsCanary(ex, mutationCanary) &&
+        recs.some(o => ownerServed(o) && sameRead(f, o.f)) &&
+        !recs.some(
+          p =>
+            boundarySideOf(relation, p.ex) === 'prober' &&
+            isHttp2xx(p.f.status) &&
+            sameRead(f, p.f),
+        ),
+    )
     if (!refused)
       return fail(
         'missing_direct_read_denied_control',

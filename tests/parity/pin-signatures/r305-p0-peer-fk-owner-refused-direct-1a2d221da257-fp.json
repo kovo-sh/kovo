@@ -1,0 +1,4 @@
+{
+  "id": "r305-p0-peer-fk-owner-refused-direct-1a2d221da257-fp",
+  "signature": "tenancy_canary/missing_direct_read_denied_control"
+}
