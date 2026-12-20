@@ -620,7 +620,8 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
 3. Set up the test accounts as "Test accounts (personas)" in step 4 describes: pick them from the app's code, create
    them in the lab or ask for them, and check each with `kovo persona test`.
 4. Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json`. It waits
-   for the run to finish; handle the waits below.
+   for the run to finish; handle the waits below. Do not mention approval questions to the user before a lab scan:
+   Kovo approves the lab's risky requests itself.
 5. Summarise the result in the chat: the number of verified findings by severity (`data.findings.bySeverity`), the
    top few (`data.verifiedFindings` is sorted by severity) each with its route and a one-line impact from the
    report, and the `data.export.report` path. If there are findings, offer to fix them together: add Kovo's MCP
@@ -637,15 +638,22 @@ is `written`, give the user the `data.export.report` path in your reply. To (re)
 `skipped` and the user names the repo.
 
 A waiting `kovo scan --json` also stops with `needs_human` (exit 3) when the run waits for the user, and the run keeps
-waiting meanwhile. `data.hold.kind` says why: `awaiting_approval` (Kovo wants to send a risky request to the app; each
-step is in `data.pendingApprovals`), `budget_paused` (the spend cap is used up) or `paused`. Relay `message` to the
-user word for word and wait for their own answer; never approve a step or raise a budget on your own. Then run the
-matching `remediation[].command` (also in `data.nextCommands`): `kovo runs approve <run-id> <approval-id> --json`
-(that one request, once), `kovo runs approve <run-id> <approval-id> --scope route --json` (only when the user also
-allows similar requests to the same route for a while), or `kovo runs deny <run-id> <approval-id> --json`, `kovo runs budget <run-id> --budget-usd <n> --resume --json`, or
-`kovo runs resume <run-id> --json`; `kovo runs stop <run-id> --json` ends the run and keeps its findings. Check on
-the run with `kovo runs inspect <run-id> --json`: its `data.hold` and `data.nextCommands` give the next step, and
-once it ends, `kovo runs export <run-id> --json` writes the report.
+waiting meanwhile. `data.hold.kind` says why: `budget_paused` (the spend cap is used up), `paused`, or, on a live app
+only, `awaiting_approval` (Kovo wants to send a risky request to the app; each step is in `data.pendingApprovals`).
+Scans of Kovo's own lab never stop for approvals: Kovo approves those requests itself, because the lab is a
+throwaway copy of the app (its hard safety limits still refuse, never ask). A lab scan can still stop for the spend
+cap or a pause. Approval stops happen only on a live app, as set by the user's review all or auto answer. So never
+tell the user, before a lab scan, that you will pass on approval questions or that Kovo may ask about risky requests.
+
+When a scan stops, relay `message` to the user word for word and wait for their own answer; never approve a step or
+raise a budget on your own. Then run the matching `remediation[].command` (also in `data.nextCommands`):
+`kovo runs approve <run-id> <approval-id> --json` (that one request, once),
+`kovo runs approve <run-id> <approval-id> --scope route --json` (only when the user also allows similar requests to
+the same route for a while), or `kovo runs deny <run-id> <approval-id> --json`,
+`kovo runs budget <run-id> --budget-usd <n> --resume --json`, or `kovo runs resume <run-id> --json`;
+`kovo runs stop <run-id> --json` ends the run and keeps its findings. Check on the run with
+`kovo runs inspect <run-id> --json`: its `data.hold` and `data.nextCommands` give the next step, and once it ends,
+`kovo runs export <run-id> --json` writes the report.
 
 ### If the user asks for the dashboard
 
