@@ -18,6 +18,7 @@ import {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { HostMintedOracle } from '../../proof-receipt.ts'
 import { registerRoundRedeemedTokens } from './prove-redeemed-token-custody.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   applyProveBindCall,
   effectiveProveArgs,
@@ -124,7 +125,8 @@ const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({}
 const KOVO_SETTLE_USAGE =
   'await kovo.settle(() => kovo.http(persona, url), { windowMs?: number }) -> { outcome, budgetMs, reads }'
 const SETTLE_READ_SCOPE = { seriesRead: true } as const
-const AFTER_EACH_USAGE = 'afterEach(async () => { await owner.fetch(url, { method: "DELETE" }) })'
+const AFTER_EACH_USAGE =
+  'afterEach(async ({ mutatedUsers }) => { for (const u of mutatedUsers) await owner.fetch(url(u), { method: "DELETE" }) })'
 
 const settleMisuse = (problem: string) =>
   new ProveSandboxApiMisuseError(`kovo.settle: ${problem}`, KOVO_SETTLE_USAGE)
@@ -452,8 +454,18 @@ export function openRoundSandbox(
   }
   /**
    * Global `afterEach(fn)`: `fn` (sync or async, any return value) runs as a LIFO cleanup after settlement whose
-   * failures become `cleanup_warnings`, never swallowed.
+   * failures become `cleanup_warnings`, never swallowed. It receives `{ mutatedUsers }`: the `kovo.users` entries that
+   * sent a state-changing request in the settled round (host order; host-synthesized twin writes included), read when
+   * the cleanup runs, so a script restores every user the round wrote as, including users it never named.
    */
+  const afterEachContextOf = () => {
+    const writers = state.exchanges
+      .filter(e => !isReplaySafeReadMethod(e.method))
+      .map(e => e.actorPersona)
+    const byId = new Map(users.all.map(u => [u.id, u]))
+    const mutatedUsers = [...new Set(writers)].flatMap(id => byId.get(id) ?? [])
+    return Object.freeze({ mutatedUsers: Object.freeze(mutatedUsers) })
+  }
   const afterEach = (fn: unknown): void => {
     if (typeof fn !== 'function') {
       throw new ProveSandboxApiMisuseError('afterEach requires a function', AFTER_EACH_USAGE)
@@ -461,7 +473,7 @@ export function openRoundSandbox(
     // A realm entry: the callback runs only inside a watchdog-bounded drain, never on the host stack.
     state.deferred.push(() =>
       runAfterEachCleanup(
-        () => scope.call(fn as (...a: unknown[]) => unknown, []),
+        () => scope.call(fn as (...a: unknown[]) => unknown, [afterEachContextOf()]),
         w => {
           const clipped = clipUtf8(w.message, PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes).text
           const message = scrubMintedSecretsFromBody(clipped, state)

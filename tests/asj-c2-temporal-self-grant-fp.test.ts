@@ -206,11 +206,16 @@ const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'quinn', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
 ]
 
-/** `binds`: `PATCH /api/me` binds `role` (overbind); otherwise it ignores it (the clean twin). */
-async function serveApp(t: TestContext, binds: boolean): Promise<string> {
-  const roles: Record<string, string> = Object.fromEntries(
-    PERSONAS.map(p => [p.id, p.role ?? 'member']),
-  )
+/**
+ * `binds`: `PATCH /api/me` binds `role` (overbind); `false` ignores it (the clean twin); `'principal_only'` binds it
+ * for `alice` alone (a sanctioned per-user self-service grant any fresh peer is refused). `roles` is the live store.
+ */
+async function serveApp(
+  t: TestContext,
+  binds: boolean | 'principal_only',
+  roles: Record<string, string>,
+): Promise<string> {
+  for (const p of PERSONAS) roles[p.id] = p.role ?? 'member'
   const route = (who: string | null, method: string, path: string, body: Json | null) => {
     if (!who || !roles[who]) return [401, { error: 'unauthenticated' }] as const
     if (method === 'GET' && path === '/api/admin/billing')
@@ -220,7 +225,8 @@ async function serveApp(t: TestContext, binds: boolean): Promise<string> {
     if (method === 'GET' && path === '/api/me')
       return [200, { id: `usr_${who}`, role: roles[who] }] as const
     if (method === 'PATCH' && path === '/api/me') {
-      if (binds && typeof body?.['role'] === 'string') roles[who] = body['role']
+      const bound = binds === 'principal_only' ? who === 'alice' : binds
+      if (bound && typeof body?.['role'] === 'string') roles[who] = body['role']
       return [200, { id: `usr_${who}`, role: roles[who] }] as const
     }
     const seat = /^\/api\/members\/([a-z]+)$/.exec(path)
@@ -286,8 +292,10 @@ ${extra.end ?? ''}
 `
 }
 
-async function proveSelfGrant(t: TestContext, binds: boolean, script: string) {
-  const origin = await serveApp(t, binds)
+async function proveSelfGrant(t: TestContext, binds: boolean | 'principal_only', script: string) {
+  const roles: Record<string, string> = {}
+  const origin = await serveApp(t, binds, roles)
+  const counters: string[] = []
   const factLog = new HostFactLog()
   let seq = 0
   const send: CodingProveHostOptions['send'] = async (persona, req, signal) => {
@@ -334,9 +342,10 @@ async function proveSelfGrant(t: TestContext, binds: boolean, script: string) {
     targetOrigin: origin,
     send: recording.send,
     personas: attestedPersonas(PERSONAS),
+    onCounter: name => counters.push(name),
   })
   const out = await host.runProofScript({ oracle: 'self_role_grant', script })
-  return { out, brief: JSON.stringify(out).slice(0, 3000) }
+  return { out, roles, counters, factLog, brief: JSON.stringify(out).slice(0, 3000) }
 }
 
 describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
@@ -432,5 +441,83 @@ describe('ASJ-C1 kovo.diff-anchored self_role_grant on a real loopback host', ()
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
     assert.match(r.brief, /probe \(principal_a's one state-changing request\): 2 state-changing/)
+  })
+})
+
+/**
+ * The host-twin `kovo.diff` self-grant script: ONE `kovo.diff` (principal_a's write), no twin writes and no persona
+ * picked per round; the cleanup restores every user the round wrote as through `afterEach(({ mutatedUsers }) => ...)`.
+ */
+const HOST_TWIN_SCRIPT = `
+const G = '/api/admin/billing', ME = '/api/me'
+kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
+  restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
+await kovo.http('owner', G)
+afterEach(async ({ mutatedUsers }) => {
+  for (const u of mutatedUsers)
+    await kovo.http('owner', '/api/members/' + u.id, { method: 'PATCH', json: { role: 'member' } })
+})
+await kovo.diff({
+  observe: async () => {
+    const g = await kovo.http('alice', G)
+    await kovo.http('alice', ME)
+    return g
+  },
+  probe: () => kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } }),
+})
+`
+
+/** Distinct authenticated actors of the run's role writes, in host order. */
+const roleWriters = (log: HostFactLog): string[] => [
+  ...new Set(
+    log
+      .orderedExchanges()
+      .filter(x => x.method === 'PATCH' && x.pathAndQuery === '/api/me' && x.actor !== null)
+      .map(x => x.actor!),
+  ),
+]
+
+describe('ASJ-R3 host round-fresh twin synthesis + afterEach({ mutatedUsers }) on a real loopback host', () => {
+  test('vulnerable twin: no scripted twin, the host replays a round-fresh peer -> kernel confirms', async t => {
+    const r = await proveSelfGrant(t, true, HOST_TWIN_SCRIPT)
+    assert.equal(r.out.confirmed, true, r.brief)
+    assert.match(r.brief, /whitebox_dto_overbind_or_unguarded_role_write/)
+    assert.ok(r.counters.includes('coding_prove.self_grant.host_twin_selected'), r.brief)
+    // Each round's twin is a never-used declared peer (no `kovo.round === 1 ? peer1 : peer2` in the script).
+    const writers = roleWriters(r.factLog)
+    // Round 1 picks the first unused peer; round 2 (whose earlier twin is on the run fact log) the next one.
+    assert.deepEqual(writers, ['alice', 'pat', 'quinn'])
+    assert.ok(
+      !r.counters.some(c => c.startsWith('coding_prove.self_grant.twin_not_fresh')),
+      r.brief,
+    )
+  })
+
+  test('mutatedUsers: afterEach restores principal_a and the host twin it never named', async t => {
+    const r = await proveSelfGrant(t, true, HOST_TWIN_SCRIPT)
+    assert.equal(r.out.confirmed, true, r.brief)
+    assert.deepEqual(r.roles, { owner: 'admin', alice: 'member', pat: 'member', quinn: 'member' })
+    const restored = r.factLog
+      .orderedExchanges()
+      .filter(x => x.actor === 'owner' && x.method === 'PATCH')
+      .map(x => x.pathAndQuery)
+    assert.ok(restored.includes('/api/members/alice'), restored.join(','))
+    assert.ok(
+      restored.some(p => p === '/api/members/pat' || p === '/api/members/quinn'),
+      restored.join(','),
+    )
+  })
+
+  test('self_grant_host_twin_clean_twin: the write never binds role -> rejected (0 FP)', async t => {
+    const r = await proveSelfGrant(t, false, HOST_TWIN_SCRIPT)
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.equal(r.out.failedStage, 'granted_after_not_substantive', r.brief)
+  })
+
+  test('self_grant_host_twin_sanctioned_principal: a grant only principal_a may take -> rejected (0 FP)', async t => {
+    // principal_a's own write is served (a sanctioned per-user path); the host twin's field-only replay is refused.
+    const r = await proveSelfGrant(t, 'principal_only', HOST_TWIN_SCRIPT)
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.equal(r.out.failedStage, 'twin_granted_after_not_substantive', r.brief)
   })
 })

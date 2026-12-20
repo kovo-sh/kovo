@@ -403,7 +403,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
       '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
     'Arms: `setup()` > `control(s)?` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
-    'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws).',
+    'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws);',
+    '`fn({ mutatedUsers })` lists every user that wrote in the round (a host-synthesized self-grant twin included).',
     "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
     'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
     '(no preparation: it goes in `setup`), after host controls.',
