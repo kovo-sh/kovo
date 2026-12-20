@@ -18,7 +18,12 @@ import {
   requestSends,
   type AnchorBinding,
 } from './tenancy-created-id.ts'
-import { assessPeerTier, assessUnauthClaim } from './tenancy-peer-unauth.ts'
+import { assessUnauthClaim } from './tenancy-peer-unauth.ts'
+import {
+  assessTenantBoundaryRelation,
+  boundaryPartyOf,
+  holderOutranks,
+} from '../support/tenant-boundary-relation.ts'
 import * as locationId from './tenancy-location-id.ts'
 import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
 import { bracketCreditedId } from '../support/object-binding-bracket-credit.ts'
@@ -114,9 +119,6 @@ function preBirthVeto(input: TenancyCanaryInput, m: HostCanaryMintRecord): boole
     }
   })
 }
-/** DET-M2: a ranked non-elevated prober (peer ladder) and a named holder off that ladder (admin / owner / server). */
-const holderOutranks = (holder: string | null | undefined, prober: string | null | undefined) =>
-  normStr(holder) !== '' && !assessPeerTier(holder, holder) && assessPeerTier(prober, prober)
 function withholdsOnly(a: FactExchange, b: FactExchange, id: string, c: string): boolean {
   const rec = (f: FactExchange) => findObjectById(stripErrorSubtrees(responseLeaf(f)), id) ?? {}
   const [o, m] = [rec(a), rec(b)] as const
@@ -287,8 +289,15 @@ export function admitTenancyClaim(
     return no('invalid_actor_attribution', 'attacker baseline not run by the prober', ev)
   if (normStr(victimMint.ownerPersona) !== normStr(anchor.actorPersona))
     return no('victim_anchor_persona_mismatch', 'ownerPersona mismatch', ev)
-  if (peer && !assessPeerTier(anchor.actorRole, probe.actorRole) && !heldAbove(input, seedMint))
-    return no('same_tenant_not_cross_tenant', 'peer tier', ev)
+  // DJ6-S3: the one tenant boundary relation over the anchor / probe actors. A same-tenant claim stands as an equal
+  // non-elevated peer (claimed, seeded), or as DET-M2 holder custody only through its own server witness (`heldAbove`).
+  if (peer) {
+    const relation = assessTenantBoundaryRelation(boundaryPartyOf(anchor), boundaryPartyOf(probe), {
+      sameTenantPeer: input.peerIsolation === true && seedMint ? 'claimed' : 'not_claimed',
+    })
+    if (relation.kind !== 'same_tenant_peer' && !heldAbove(input, seedMint))
+      return no(relation.kind === 'rejected' ? relation.code : 'same_tenant_not_cross_tenant', 'peer tier', ev)
+  }
   if (
     victimMint.mintedInExchangeId !== anchor.exchangeId &&
     (mode === 'read' || victimMint.mintedInExchangeId === probe.exchangeId)

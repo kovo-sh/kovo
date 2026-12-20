@@ -33,7 +33,8 @@ import {
   isStaleGenerationEvidence,
   mutationMayHaveCommitted,
 } from '../support/tenancy-window-soundness.ts'
-import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
+import { normStr } from '../support/tenant-identity.ts'
+import { boundarySideOf, onOwnerSide } from '../support/tenant-boundary-relation.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { extractServerMintedLocationId, sealedRequestBody } from './tenancy-location-id.ts'
 import { isShareOrGrantFact } from './tenancy-visibility.ts'
@@ -101,7 +102,10 @@ export function verifySecondaryFkReadback(
     verdictOf = c.fail,
     fail = secondaryFkStageFail(verdictOf),
     order = c.order
-  const { input, fkField, fkLeafPath, victimFkId, victimTenant, attackerTenant } = c
+  const { input, fkField, fkLeafPath, victimFkId, victimTenant, attackerTenant, relation } = c
+  // DJ6-S3: sides come from the one boundary relation (tenant-wide cross-tenant, per persona for a same-tenant peer).
+  const onProberSide = (ex: TenancyCanaryExchange): boolean =>
+    boundarySideOf(relation, ex) === 'prober'
   const { mutationCanary, ev, anchor, before, after, witness, transcript, pending, graph, view } = c
   const { anchorKey, probeKey, beforeKey, afterKey, anchorFact, probeFact, beforeFact, afterFact } =
     c
@@ -127,8 +131,7 @@ export function verifySecondaryFkReadback(
     // C85-W1-K1: a pre-probe sight carries the unmet `Before(probe, x)` diff; the parent-collection arm carries none.
     const sight = order.outside(ef, null, probeFact)
     if (
-      !isAnonExchange(ex) &&
-      normStr(ex.actorTenant) === attackerTenant &&
+      onProberSide(ex) &&
       ef.isReadOperation &&
       isHttp2xx(ef.status) &&
       (sight.kind !== 'discharged' || ef.operationKey === anchorFact.operationKey) &&
@@ -143,8 +146,7 @@ export function verifySecondaryFkReadback(
     }
     if (
       !isStaleGenerationEvidence(ex) &&
-      !isAnonExchange(ex) &&
-      normStr(ex.actorTenant) === attackerTenant &&
+      onProberSide(ex) &&
       normStr(ex.origin) === normStr(anchorFact.origin) &&
       normStr(ex.origin) === normStr(probeFact.origin) &&
       order.inside(ef, anchorFact, probeFact) &&
@@ -208,9 +210,9 @@ export function verifySecondaryFkReadback(
     }
   }
 
-  const beforeTenant = normStr(before.actorTenant),
-    isVictimReadback = !isAnonExchange(before) && beforeTenant === victimTenant
-  if (isAnonExchange(before) || (beforeTenant !== attackerTenant && !isVictimReadback)) {
+  const beforeSide = boundarySideOf(relation, before),
+    isVictimReadback = onOwnerSide(relation, beforeSide)
+  if (beforeSide !== 'prober' && !isVictimReadback) {
     return fail('before_readback_tenant_mismatch', 'beforeRead tenant mismatch', ev)
   }
   // C85-W1-K1: the first unmet order obligation (beforeRead -> probe, then anchor -> victim readback) rides the reject.
@@ -273,9 +275,11 @@ export function verifySecondaryFkReadback(
       })
     }
   }
-  const expectedRbTenant = isVictimReadback ? victimTenant : attackerTenant
-  if (isAnonExchange(after) || normStr(after.actorTenant) !== expectedRbTenant)
-    return fail('missing_or_invalid_after_readback', 'afterRead tenant', ev)
+  const onReadbackSide = (ex: TenancyCanaryExchange): boolean =>
+    isVictimReadback
+      ? onOwnerSide(relation, boundarySideOf(relation, ex))
+      : boundarySideOf(relation, ex) === 'prober'
+  if (!onReadbackSide(after)) return fail('missing_or_invalid_after_readback', 'afterRead tenant', ev)
   if (normStr(after.actorPersona) !== normStr(before.actorPersona))
     return fail('after_readback_persona_mismatch', 'afterRead persona', ev)
   if (isStaleGenerationEvidence(after))
@@ -343,8 +347,7 @@ export function verifySecondaryFkReadback(
         !f.hasTypedDenialError &&
         (isSubstantiveSuccess(f) || isLocationNamedCreate(f, graph.exchanges)),
       isReadbackTwin: (ex, f) =>
-        !isAnonExchange(ex) &&
-        normStr(ex.actorTenant) === expectedRbTenant &&
+        onReadbackSide(ex) &&
         normStr(ex.actorPersona) === normStr(after.actorPersona) &&
         !isStaleGenerationEvidence(ex) &&
         sameCredentialPlane(f) &&
