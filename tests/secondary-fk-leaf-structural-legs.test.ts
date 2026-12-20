@@ -122,6 +122,34 @@ describe("pmr-ffcab819c9df own-FK differential: the app's own rows are the refer
     const nulled = { tasks: [row('t9', V, CANARY, { created_at: null })] }
     assert.equal(holds(nulled, control), false)
   })
+  it('kernel-pmr-ffcab819c9df-p0: own rows split across two states never make a state leaf per-row unique', () => {
+    // The host's two identical own writes land `active` and `held` (a rate-limited second write); the cross row is
+    // an unapproved `pending` request. Same scalar type everywhere, so the base-era kind check alone credited it.
+    const states = (x: unknown, a: unknown, b: unknown) => ({
+      after: { tasks: [row('t9', V, CANARY, { state: x })] },
+      control: {
+        tasks: [row('t10', B, OWN1, { state: a }), row('t11', B, OWN2, { state: b })],
+      },
+    })
+    for (const [x, a, b] of [
+      ['pending', 'active', 'held'],
+      ['queued', 'live', 'paused'],
+      [false, true, false],
+      ['active', 'active', 'held'],
+    ] as const) {
+      const { after, control } = states(x, a, b)
+      assert.equal(holds(after, control), false, JSON.stringify([x, a, b]))
+    }
+    // A numeric enum some settled row repeats is no per-row minted value either.
+    const settled = { tasks: [row('t1', B, 'Ops backlog', { state: 1 })] }
+    const num = states(0, 1, 2)
+    assert.equal(holds(num.after, num.control, 'team_id', settled), false)
+    // Per-row minted numbers / digit-bearing strings (row serials, timestamps) still credit.
+    const serial = states(9, 10, 11)
+    assert.equal(holds(serial.after, serial.control, 'team_id', settled), true)
+    const uid = states('a1f0c2', 'b7e4d9', 'c3d8e1')
+    assert.equal(holds(uid.after, uid.control), true)
+  })
   it('credits a nested unrelated subtree shared by the cross row and both own rows (owner.review.status: pending)', () => {
     const owner = { owner: { id: 'usr_b_1', review: { status: 'pending' } } }
     const after = { tasks: [row('t9', V, CANARY, owner)] }

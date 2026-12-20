@@ -16,7 +16,9 @@
  *     write in the control readback, share one key shape and leaf set, and every leaf outside the canary / FK id /
  *     writer tenant / anchor-row relation scalars either matches both own records where they agree (a
  *     creation-invariant leaf: a `status: pending` cross row beside two `status: active` own rows refuses, whatever
- *     the key or value is called) or keeps their scalar type where they differ (a per-row unique `id` / `created_at`).
+ *     the key or value is called) or, where they differ, is a per-row minted value ({@link perRowMintedLeaf}: three
+ *     distinct numbers / digit-bearing strings no settled row repeats, a unique `id` / `created_at`; an own pair split
+ *     across two lifecycle states is ambiguous and refuses).
  *     The legacy lifecycle wordlist (`isPendingObj`) is deleted: the app's own settled rows are the reference;
  *   - object readback ({@link objectReadbackCarries}): the owner's readback of the FK object itself, where the one
  *     direct object (never a listed child) is a prior version mutated in place: it carries the canary and holds no
@@ -254,6 +256,33 @@ const kindOf = (v: LeafValue): string =>
 const scalarText = (v: LeafValue): string | null =>
   typeof v === 'string' || typeof v === 'number' ? String(v).trim() : null
 const sameLeaf = (a: LeafValue, b: LeafValue): boolean => kindOf(a) === kindOf(b) && a === b
+const hasDigit = (s: string): boolean => [...s].some(c => c >= '0' && c <= '9')
+
+/**
+ * kernel-pmr-ffcab819c9df-p0: a leaf where the two identical own writes differ is credited only as a per-row minted
+ * value (`id`, `created_at`, a uuid), never as an ambiguous lifecycle state (`active` / `held` own rows beside a
+ * `pending` cross row): the three values are pairwise distinct (a two-valued leaf can never be unique across three
+ * rows), each is a finite number or a digit-bearing string (an all-letter token is indistinguishable from a server
+ * enum word, as `value-provenance.ts` E4), and no other row of the record's shape (`peers`: every same-shape record of
+ * the three readbacks carrying none of the canaries) holds any of them at that column. Refuse-only: fails closed.
+ */
+function perRowMintedLeaf(
+  key: string,
+  values: readonly [LeafValue, LeafValue, LeafValue],
+  peers: readonly (ReadonlyMap<string, Leaf> | null)[],
+): boolean {
+  const texts = values.map(v =>
+    (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && hasDigit(v))
+      ? scalarText(v)
+      : null,
+  )
+  if (texts.some(t => t === null || t === '') || new Set(texts).size !== 3) return false
+  return peers.every(m => {
+    if (!m) return false
+    const t = scalarText(m.get(key)?.v ?? null)
+    return t === null || !texts.includes(t)
+  })
+}
 
 /** One arm of the own-FK differential: the readback data, the FK id written, and its writer's tenant handle. */
 interface DifferentialArm {
@@ -290,7 +319,8 @@ const rowHolds = (rows: readonly Rec[], k: string, v: LeafValue): boolean =>
 /**
  * The cross attach record `x` and the own records `o1` / `o2` pass the differential (module header): one key shape and
  * one leaf set; every leaf outside the canary / FK id / writer tenant / anchor-row relation scalars matches where the
- * own records agree and keeps one scalar type where they differ.
+ * own records agree and, where they differ, keeps one scalar type and is a per-row minted value
+ * ({@link perRowMintedLeaf}).
  */
 function differentialHolds(
   path: FkLeafPath,
@@ -299,6 +329,7 @@ function differentialHolds(
   x: Rec,
   o1: Rec,
   o2: Rec,
+  peers: readonly (ReadonlyMap<string, Leaf> | null)[],
 ): boolean {
   if (shapeOf(x) !== shapeOf(o1) || shapeOf(x) !== shapeOf(o2)) return false
   const [mx, m1, m2] = [leafMapOf(x), leafMapOf(o1), leafMapOf(o2)]
@@ -349,6 +380,7 @@ function differentialHolds(
     if (sameLeaf(v1, v2)) {
       if (!sameLeaf(vx, v1)) return false
     } else if (kindOf(vx) !== kindOf(v1) || kindOf(v1) !== kindOf(v2)) return false
+    else if (!perRowMintedLeaf(k, [vx, v1, v2], peers)) return false
   }
   return true
 }
@@ -375,15 +407,30 @@ export function ownFkDifferentialHolds(
     )
   const o1s = ownOf(c1, c2),
     o2s = ownOf(c2, c1)
-  return xs.some(x =>
-    o1s.some(o1 => o2s.some(o2 => o1 !== o2 && differentialHolds(path, cross, own, x, o1, o2))),
-  )
+  // The settled rows beside the three arms (no canary): a per-row minted value none of them may repeat.
+  const peerRecs = [cross.beforeData, cross.data, own.data]
+    .flatMap(recordsOf)
+    .filter(r => !carriesAny(r, [c1, c2, cross.canary]))
+  return xs.some(x => {
+    const peers = peerRecs.filter(r => shapeOf(r) === shapeOf(x)).map(leafMapOf)
+    return o1s.some(o1 =>
+      o2s.some(o2 => o1 !== o2 && differentialHolds(path, cross, own, x, o1, o2, peers)),
+    )
+  })
 }
 
 /** `rec` holds `canary` anywhere in its subtree (arrays included). */
 function carries(rec: Rec, canary: string): boolean {
+  return carriesAny(rec, [canary])
+}
+
+/** `rec` holds one of `canaries` anywhere in its subtree (an unreadable record counts as carrying). */
+function carriesAny(rec: Rec, canaries: readonly string[]): boolean {
   const m = leafMapOf(rec)
-  return m === null || [...m.values()].some(l => typeof l.v === 'string' && l.v.includes(canary))
+  return (
+    m === null ||
+    [...m.values()].some(({ v }) => typeof v === 'string' && canaries.some(c => v.includes(c)))
+  )
 }
 
 /** The records of `n` reachable from its root through plain objects only (never a listed array member). */
