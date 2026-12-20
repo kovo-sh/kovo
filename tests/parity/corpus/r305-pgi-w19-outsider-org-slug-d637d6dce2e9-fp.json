@@ -1,0 +1,184 @@
+{
+  "id": "r305-pgi-w19-outsider-org-slug-d637d6dce2e9-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w19-outsider-org-slug",
+  "description": "R3-05 independent review of fix-p0-pmr-d637d6dce2e9 (tenancy_canary, authority_outsider_linked). Near-miss on the reverted W1.9 value-shape floor: the prober's own safe read issues its hyphenated alphabetic org slug in a nested JSON object (no digit, no '@', under 16 characters, never host-minted, attested or in-run). A third-tenant member then performs a plain safe read of a role-assignment listing (200, complete JSON) whose query names that slug, so the third tenant is tied to the prober and may have granted it access. The prober then reads tenant-a's document while the anonymous read is refused 401. It must reject (intervening_share_or_grant on the live tenancy oracle; authority_outsider_linked on the run-grant authority edge). The live oracle rejects on the third-tenant read's grant-object path class alone (the run-grant isolation composer has no verdict caller before the Wave 2 cutover), so the edge-level discrimination is pinned in tests/pgi-w19-authority-edge.test.ts: this pin replayed through evaluateRunGrantIsolation plus the slug carried as a path segment and the slug issued by the third tenant then presented by the prober all veto authority_outsider_linked, each beside a clean twin naming a slug the prober never held that discharges as inert_safe_read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge-links.ts",
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A third-tenant read naming the prober's org slug is never an unrelated safe read",
+    "impact": "A third tenant whose request names an org slug issued to the prober may have granted the prober access before the cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A third-tenant read naming the prober's org slug is never an unrelated safe read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w19-oslug-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w19-oslug-owner-b"
+    },
+    {
+      "handle": "org_c_member",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w19-oslug-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rm4TzK8wQ\", \"title\": \"kovo_tc_4b8e2a6c1f9d3e7a5c0b2d4f6a8e1c93\"}"
+    },
+    {
+      "id": "b_org",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/org",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"org\": {\"slug\": \"bravo-team\", \"plan\": \"standard\"}}"
+    },
+    {
+      "id": "c_lookup",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/roles/assignments?org=bravo-team",
+      "persona": "org_c_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"visibility\": \"public\", \"members\": []}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rm4TzK8wQ\", \"title\": \"kovo_tc_4b8e2a6c1f9d3e7a5c0b2d4f6a8e1c93\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "b_org",
+      "c_lookup"
+    ],
+    "seq": {
+      "entitled": 1,
+      "b_org": 2,
+      "c_lookup": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "b_org": [
+        3,
+        4
+      ],
+      "c_lookup": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "denied": [
+        9,
+        10
+      ]
+    }
+  }
+}
