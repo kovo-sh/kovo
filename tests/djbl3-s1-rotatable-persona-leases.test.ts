@@ -43,7 +43,7 @@ const INTERVAL = PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
 const STATIC: PersonaReauth = { kind: 'static_unrecoverable', reason: 'static' }
 const NO_HEADERS = { headers: {}, body: '', mediaType: 'application/json' }
 const CLEARED = { ...NO_HEADERS, headers: { 'set-cookie': 'sid=; Max-Age=0; Path=/' } }
-const OK_SIGNAL = { expired: false } as const
+const OK_SIGNAL = { expired: false, reason: null } as const
 const EXPIRED = { expired: true, reason: 'http_401' } as const
 
 const noTruncation = { event: () => assert.fail('no truncation') }
@@ -72,7 +72,12 @@ function fakeHost() {
   }
 }
 
-function exchange(handle: string, path: string, status: number, startedAt: number): CustodyExchange {
+function exchange(
+  handle: string,
+  path: string,
+  status: number,
+  startedAt: number,
+): CustodyExchange {
   return {
     ...{ runKey: RUN, personaKey: `${RUN}\0${handle}\0shared`, handle, persona: persona(handle) },
     ...{ origin: ORIGIN, pathAndQuery: path, template: `${ORIGIN}\0${path}\0GET`, method: 'GET' },
@@ -220,7 +225,10 @@ describe('variant_arm: rotatable lease re-mint + shared cookie-kill quarantine',
     assert.equal(routes.length, 1)
     assert.equal(routes[0]?.detail.template, `${ORIGIN}\0/abmelden\0GET`)
     // Every shared persona is refused the killing route before the wire; an isolated session is not.
-    const replay = { ...hop(null, 'GET', '/abmelden', 'principal_b'), template: `${ORIGIN}\0/abmelden\0GET` }
+    const replay = {
+      ...hop(null, 'GET', '/abmelden', 'principal_b'),
+      template: `${ORIGIN}\0/abmelden\0GET`,
+    }
     const denial = custody.preWireDenial(replay, {}, 400)
     assert.equal(denial?.reasonCode, 'broker_denied')
     assert.match(denial?.message ?? '', /^Quarantined: GET /)
@@ -248,9 +256,15 @@ describe('clean_twin_negative_control: rotation, refresh, fence and disposal', (
       ...{ lease: null, refreshes },
     })
     h.set(300)
-    const healed = await sentinel(custody, keeper, exchange('principal_b', '/api/feed', 401, 290), h, {
-      ...{ lease: null, refreshes },
-    })
+    const healed = await sentinel(
+      custody,
+      keeper,
+      exchange('principal_b', '/api/feed', 401, 290),
+      h,
+      {
+        ...{ lease: null, refreshes },
+      },
+    )
     assert.equal(healed?.kind, 'recovered')
     assert.equal(h.all('broker.session_route_quarantined').length, 0)
     const replay = hop(null, 'GET', '/api/feed', 'principal_b')
@@ -268,7 +282,8 @@ describe('clean_twin_negative_control: rotation, refresh, fence and disposal', (
     await custody.recover(dead, { Cookie: 'sid=principal_a-1' }, STATIC, false, h.host)
     assert.equal(h.all('broker.persona_auth.degraded').length, 1)
     const send = (now: number) =>
-      custody.preWireDenial(hop(null, 'GET', '/api/items', 'principal_a'), {}, now)?.reasonCode ?? null
+      custody.preWireDenial(hop(null, 'GET', '/api/items', 'principal_a'), {}, now)?.reasonCode ??
+      null
     assert.equal(send(300 + 1), 'persona_degraded', 'fenced inside the interval')
     const slot = 300 + INTERVAL
     assert.equal(send(slot), null, 'the ONE half-open probe')
@@ -290,7 +305,11 @@ describe('clean_twin_negative_control: rotation, refresh, fence and disposal', (
     assert.equal(registry.lease(lease.id), null)
     const late = registry.acquire({ ...lease })
     assert.equal(late.id, lease.id, 'the late hop still gets its typed lease')
-    assert.equal(registry.activeProofHandles(RUN, ORIGIN).size, 0, 'but the registry never retains it')
+    assert.equal(
+      registry.activeProofHandles(RUN, ORIGIN).size,
+      0,
+      'but the registry never retains it',
+    )
     registry.pinFixedPair(RUN, 'unisolatable')
     assert.deepEqual(registry.tierOf(RUN), { kind: 'lane_isolated' })
     assert.equal(registry.release(RUN, 'r1:1'), 0)

@@ -6,7 +6,10 @@ import type { PersonaSessionPool } from '../auth/persona-auth-pool.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
-import { type PersonaCredentialCarrier, remintDegradedReason } from './persona-credential-carrier.ts'
+import {
+  type PersonaCredentialCarrier,
+  remintDegradedReason,
+} from './persona-credential-carrier.ts'
 import type { WireSessionCookies } from './persona-death-attribution.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
 
@@ -93,4 +96,3 @@ export function degradedReason(
     }
   }
 }
-

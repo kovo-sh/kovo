@@ -261,7 +261,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
     const recovery = await runPersonaSessionSentinel({
       ...{ keeper: this.personaSessionKeeper(), custody: this.authCustody, exchange, signal },
       // The current lease (a later fixed-pair pin is visible); a disposed run's late hop keeps its acquired lease.
-      lease: shared || !s.personaLease ? null : (this.authCustody.leases.lease(s.personaLease.id) ?? s.personaLease),
+      lease:
+        shared || !s.personaLease
+          ? null
+          : (this.authCustody.leases.lease(s.personaLease.id) ?? s.personaLease),
       callerSignal: s.signal,
       callerRevocation: req.allowSessionDestructive === true,
       // A mutated credential's rejection is the probe's evidence: an auth-mutated hop never re-auths or retries.

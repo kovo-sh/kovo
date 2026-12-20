@@ -54,7 +54,10 @@ export interface PersonaLeaseAcquire {
 export interface PersonaLeaseRegistry {
   tierOf(runKey: string): PersonaIsolationTier
   /** Host fact: the run's persona pair cannot rotate (static credential, or a single-session account). */
-  pinFixedPair(runKey: string, reason: Extract<PersonaIsolationTier, { kind: 'fixed_pair' }>['reason']): void
+  pinFixedPair(
+    runKey: string,
+    reason: Extract<PersonaIsolationTier, { kind: 'fixed_pair' }>['reason'],
+  ): void
   /** Idempotent per (run, lane, persona, round, origin): every hop of one round session shares its lease. */
   acquire(input: PersonaLeaseAcquire): PersonaRoundLease
   /** Round end: release every lease of round session `roundKey` (returns the number released). */
@@ -126,7 +129,8 @@ export function createPersonaLeaseRegistry(): PersonaLeaseRegistry {
     lease: id => (id === null ? null : (leases.get(id) ?? null)),
     activeProofHandles(runKey, origin) {
       const out = new Set<string>()
-      for (const l of ofRun(runKey)) if (l.lane === 'prove' && l.origin === origin) out.add(l.handle)
+      for (const l of ofRun(runKey))
+        if (l.lane === 'prove' && l.origin === origin) out.add(l.handle)
       return out
     },
     disposeRun(runKey) {

@@ -242,7 +242,8 @@ export class PersonaAuthCustody {
     const shared = personaSessionKeeperKey(runKey, handle, null)
     const decision = degradedFenceDecision(this.lifecycle.state(shared), handle, now)
     // The half-open slot is CLAIMED before the send (re-armed now): concurrent sends stay fenced, ONE probe goes out.
-    if (decision.kind === 'half_open_probe') this.lifecycle.fence(shared, { kind: 'rearm_fence', at: now })
+    if (decision.kind === 'half_open_probe')
+      this.lifecycle.fence(shared, { kind: 'rearm_fence', at: now })
     return decision.kind === 'fenced' ? decision.message : null
   }
 
