@@ -1,9 +1,10 @@
 /**
  * Pre-enqueue Proof-GT recall guard (pre-enqueue-proof-gt-replay.mts): a kernel-lane diff replays the local cassette
  * bundle through the BASE commit's `scripts/proof-gt-replay.mts --fail-on-fp` (base-pinned-grader.mts; a real child
- * process: a stub replay script committed in a temp git tree), passes on exit 0, fails closed `proof-gt-replay` on exit 1
- * (the only failure exit the replay names), is `inconclusive` (never a blame) on exit 2 (the replay's top-level catch),
- * a kill signal, spawn error, timeout or infra exit (75 / 76 / 126 / 127), and only
+ * process: a stub replay script committed in a temp git tree), grades its exit through the replay's own declared
+ * vocabulary (PROOF_GT_REPLAY_EXITS): passes on exit 0, fails closed `proof-gt-replay` on exit 1 (decoy FP) and exit 2
+ * (the merged tree's kernel threw), is `inconclusive` (never a blame) on its declared usage / host-fault exits
+ * (64 / 75), an undeclared exit, a kill signal, spawn error, timeout or infra exit (76 / 126 / 127), and only
  * logs `skipped_no_cassettes` when the bundle is absent. A non-kernel diff runs nothing.
  */
 import assert from 'node:assert/strict'
@@ -124,8 +125,9 @@ test('a kernel diff with the bundle runs proof-gt-replay --fail-on-fp and passes
   }
 })
 
-test('a kernel diff fails closed with reason proof-gt-replay on the replay verdict exit 1', () => {
-  for (const exit of [1]) {
+test('a kernel diff fails closed with reason proof-gt-replay on the replay verdict exits 1 and 2', () => {
+  // 1: a decoy FP / broken accounting; 2: the merged tree's own kernel threw (PROOF_GT_REPLAY_EXITS).
+  for (const exit of [1, 2]) {
     const r = run(`kernel-fail-${exit}`, [KERNEL_FILE], { bundle: true, exit })
     assert.ok(r.fail)
     assert.equal(r.fail.reason, 'proof-gt-replay')
@@ -152,7 +154,8 @@ test('a kernel diff fails closed with reason proof-gt-replay on the replay verdi
 
 test('a replay that names no verdict is inconclusive, never a proof-gt-replay blame', () => {
   const cases: { name: string; fault: string; opts: Parameters<typeof run>[2] }[] = [
-    ...[2, 3, 75, 76, 126, 127].map(exit => ({
+    // 64 / 75: the replay's declared usage / host-fault exits; 3: an exit it never declares.
+    ...[3, 64, 75, 76, 126, 127].map(exit => ({
       name: `infra-exit-${exit}`,
       fault: exit === 76 ? 'stranded' : exit === 75 ? 'setup' : exit < 75 ? 'no_verdict' : 'spawn',
       opts: { bundle: true, exit },

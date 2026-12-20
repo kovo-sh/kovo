@@ -6,11 +6,12 @@
  * of in the post-merge sweep, and a branch that rewrites the replay script to exit 0 is still graded by main's copy.
  *
  * - non-kernel diff: nothing runs, no line.
- * - bundle present: exit 0 passes; exit 1 (`--fail-on-fp` / broken accounting: the replay's only verdict exits,
- *   REPLAY_EXITS) fails closed `proof-gt-replay`. Any other end names no verdict (exit 2: the replay's top-level catch
- *   for a runtime throw, OOM; spawn error, ENOBUFS, kill signal, timeout, exit 75 / 76 / 126 / 127, a base grader that
- *   cannot be materialized): it is `inconclusive` via the shared syncGateVerdict (merge-infra-verdict.mts), never a
- *   blame and never a cached red main.
+ * - bundle present: the replay's exit is graded through its own declared vocabulary (PROOF_GT_REPLAY_EXITS in
+ *   scripts/lib/proof-gt-replay-exits.mts): exit 0 passes; exit 1 (`--fail-on-fp` / broken accounting) and exit 2 (the merged
+ *   tree's own kernel threw on a cassette) fail closed `proof-gt-replay`. Any other end names no verdict (its declared
+ *   usage / host-fault exits 64 / 75, OOM, spawn error, ENOBUFS, kill signal, timeout, exit 76 / 126 / 127, a base
+ *   grader that cannot be materialized): it is `inconclusive` via the shared syncGateVerdict (merge-infra-verdict.mts),
+ *   never a blame and never a cached red main.
  * - bundle absent (fresh devbox / node without private cassettes): `status=skipped_no_cassettes`, non-fatal.
  * Every kernel-lane run emits one `PRE_ENQUEUE_PROOF_GT_REPLAY elapsed_ms=<ms> status=<status>` telemetry line.
  */
@@ -21,7 +22,8 @@ import { join } from 'node:path'
 import { runBasePinnedGrader } from './base-pinned-grader.mts'
 import { PROOF_GT_CASSETTES_ENV, PROOF_GT_CASSETTES_REL } from './kovo-paths.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { conclusive, type InfraVerdict, verdictExits } from './merge-infra-verdict.mts'
+import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { PROOF_GT_REPLAY_EXITS } from './proof-gt-replay-exits.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { kernelLaneOf } from './pre-enqueue-static-ratchets.mts'
 
@@ -38,8 +40,6 @@ const REPLAY_SCRIPT = 'scripts/proof-gt-replay.mts'
 const REPLAY_MAX_BUFFER_BYTES = 64 << 20
 const BUNDLE_NAME = 'latest.jsonl.gz'
 const TAIL_LINES = 20
-/** scripts/proof-gt-replay.mts's exit contract: 0 pass, 1 FP / broken accounting; 2 (its top-level catch) is no verdict. */
-const REPLAY_EXITS = verdictExits({ 0: 'pass', 1: 'fail' })
 /**
  * Liveness bound of one replay (~3s offline): a hung replay ends as `inconclusive('timeout')` (re-gate, never a
  * blame) instead of stalling pre-enqueue with no verdict. Same bound as the pre-enqueue typecheck child.
@@ -109,7 +109,7 @@ export function proofGtTreeReplayFailure(
     maxBufferBytes: REPLAY_MAX_BUFFER_BYTES,
     ...(deps.spawn ? { spawn: deps.spawn } : {}),
   })
-  const verdict = syncGateVerdict(r, 'proof-gt-replay', REPLAY_EXITS)
+  const verdict = syncGateVerdict(r, 'proof-gt-replay', PROOF_GT_REPLAY_EXITS)
   if (verdict.kind === 'inconclusive') {
     emit('inconclusive', ` fault=${verdict.fault}`)
     return verdict
@@ -118,7 +118,8 @@ export function proofGtTreeReplayFailure(
     emit('pass')
     return conclusive(null)
   }
-  const how = 'exit 1'
+  // exit 1: a decoy FP / broken accounting; exit 2: the tree's own kernel threw (its message is in the tail).
+  const how = `exit ${r.status}`
   emit('fail', ` ${how.replace(/\s+/g, '_')}`)
   const tail = outputTail(`${r.stdout ?? ''}\n${r.stderr ?? ''}`)
   const first = `${PROOF_GT_REPLAY_TAG} FAIL: node ${REPLAY_SCRIPT}@${base.slice(0, 12)} ${args.join(' ')} -> ${how}`

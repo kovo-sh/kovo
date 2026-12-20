@@ -23,14 +23,25 @@
  * decoy) always prints `ACCOUNTING_BROKEN` and a live-doc caution banner. Bundle provenance (stamps, else snapshot HTTP
  * `Date` headers) heads the live doc, with a STALE banner past `--max-age-hours` (default 6) or when undatable.
  *
- * Exit 0 ok, 1 when `--fail-on-fp` and the gate fails (a decoy confirms or is not explicitly rejected) or when
- * `--fail-on-accounting-broken` and `accountingHealth` is broken, 2 usage / fail-closed cassette error.
+ * Exits (PROOF_GT_REPLAY_EXITS in lib/proof-gt-replay-exits.mts, imported by every caller that grades a tree with this replay): 0 ok, 1 when
+ * `--fail-on-fp` and the gate fails (a decoy confirms or is not explicitly rejected) or when
+ * `--fail-on-accounting-broken` and `accountingHealth` is broken, 2 when the replayed tree's own kernel throws on a
+ * well-formed cassette (ProofGtKernelThrew: a verdict on that tree), 64 usage, 75 host fault (an unreadable /
+ * malformed bundle, a replay process lost or OOM-killed, an unwritable output): no verdict on the tree.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { redact } from '../src/server/redact.ts'
 import { atomicWriteJsonSync } from './lib/atomic-json.mts'
@@ -53,7 +64,9 @@ import {
   PROOF_GT_REPORT_SCHEMA,
   type ProofGtVerdictKind,
 } from './lib/proof-gt-pair-accounting.mts'
-import { replayCassettesParallel } from './lib/proof-gt-replay-worker.mts'
+import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { PROOF_GT_REPLAY_USAGE_EXIT } from './lib/proof-gt-replay-exits.mts'
+import { ProofGtKernelThrew, replayCassettesParallel } from './lib/proof-gt-replay-worker.mts'
 
 const USAGE =
   'Usage: node scripts/proof-gt-replay.mts [--cassettes <path>] [--baseline <prev.json>] [--bucket <reason>] ' +
@@ -498,13 +511,26 @@ async function main(): Promise<number> {
   return 0
 }
 
-try {
-  process.exitCode = await main()
-} catch (error) {
-  // Only CLI argument errors get the usage line: runtime/cassette errors keep their message as the last stderr line.
-  const usage = error instanceof UsageError ? `${USAGE}\n` : ''
-  process.stderr.write(
-    `proof-gt-replay: ${redact(error instanceof Error ? error.message : String(error))}\n${usage}`,
-  )
-  process.exitCode = 2
+/** The top-level catch's exit: only a kernel throw is a verdict; usage and every other throw name none. */
+function errorExit(error: unknown): number {
+  if (error instanceof ProofGtKernelThrew) return 2
+  if (error instanceof UsageError) return PROOF_GT_REPLAY_USAGE_EXIT
+  return INFRA_FAULT_EXIT
+}
+
+const isMain =
+  process.argv[1] !== undefined &&
+  existsSync(process.argv[1]) &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+if (isMain) {
+  try {
+    process.exitCode = await main()
+  } catch (error) {
+    // Only CLI argument errors get the usage line: runtime/cassette errors keep their message as the last stderr line.
+    const usage = error instanceof UsageError ? `${USAGE}\n` : ''
+    process.stderr.write(
+      `proof-gt-replay: ${redact(error instanceof Error ? error.message : String(error))}\n${usage}`,
+    )
+    process.exitCode = errorExit(error)
+  }
 }

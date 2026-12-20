@@ -78,6 +78,7 @@ import { checkFileGate, FILE_CYCLE_BASELINE, fileSccs } from './lib/file-scc.ts'
 import { checkScriptEngineImports } from './lib/check-script-engine-fence.ts'
 import { kernelOriginKindReferences } from './lib/kernel-origin-kind-fence.ts'
 import type { FileGateViolationKind } from './lib/file-scc.ts'
+import { gateExits } from './lib/merge-infra-verdict.mts'
 
 export interface BaselineEdge {
   readonly from: string
@@ -769,6 +770,15 @@ function printReport(r: LayerBoundaryReport): void {
   }
   if (r.wroteFileBaseline) console.log(`wrote ${r.wroteFileBaseline}`)
 }
+
+/**
+ * main()'s exit vocabulary (callers grade this gate through it): 0 pass, 1 a layer violation (an unreadable config
+ * fails closed as one); 2 usage names no verdict.
+ */
+export const LAYER_BOUNDARIES_EXITS = gateExits({
+  verdicts: { 0: 'pass', 1: 'fail' },
+  faults: { usage: 2 },
+})
 
 export function main(): void {
   let opts: ReturnType<typeof parseArgs>

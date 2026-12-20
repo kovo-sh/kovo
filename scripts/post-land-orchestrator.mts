@@ -23,8 +23,9 @@
  * Firing a trigger, in order (each step fail-closed):
  *   1. `remoteVerifyCmd`: `pool-scheduler.mjs pick --job worker-gate --exclude-node local` (never this host), then
  *      `remote-exec` at the firing sha. Only the command's own nonce-framed exit status is a verdict (via
- *      merge-infra-verdict `gateVerdict`; scripts/lib/post-land-pool-verifier.mts): rc 0 passes, any other plain rc
- *      fails; 75 / 124 / 126 / 127 / > 128 name no verdict (transport error). The frame counts only when remote-exec
+ *      merge-infra-verdict `gateVerdict` with the command's declared REMOTE_VERIFY_CMD_EXITS;
+ *      scripts/lib/post-land-pool-verifier.mts): rc 0 passes, any other plain rc fails (recorded `failed` + one
+ *      alert); 75 / 76 / 124 / 126 / 127 / > 128 name no verdict (transport error). The frame counts only when remote-exec
  *      itself exits 0. A `wait` pick (`pool_saturated`, ...) or an unreachable node defers (nothing recorded; the
  *      next hook tick retries). A missing result line or other transport fault is an error (nothing recorded, exit 1).
  *   2. `backlogIds`: `coord-backlog` rows marked `done --sha <sha>` under the backlog lock (rows already done are

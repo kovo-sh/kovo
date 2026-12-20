@@ -9,14 +9,20 @@
  * (with-scratch-worktree.mts links the installed dependencies). The branch never supplies its own checker; only the
  * manifest's exit_commands (the deliverable under test) run the branch's code. A manifest with `exit_commands` on a
  * host whose registry parks `local` runs through the job-done heavy placement (job-done-offload.mts
- * `deliverableExitCmd`; a saturated pool is waited out within the deliverable budget, unplaced = status null = fail
- * closed); everything else runs locally. Every run is bounded by
- * `deliverableTimeoutMs` (the registered pre-enqueue remote budget): a stuck checker / exit command fails the check.
+ * `deliverableExitCmd`; a saturated pool is waited out within the deliverable budget, unplaced = status null = an
+ * infra fault, never a pass); everything else runs locally. Every run is bounded by `deliverableTimeoutMs` (the
+ * registered pre-enqueue remote budget): the checker bounds each exit command itself (a stuck one is its exit-1
+ * verdict); a checker the outer bound kills named no verdict (an infra fault, never a pass).
  * The worker-side `--allow-override` receipt is never honoured here: the override settles earlier (gate-override.mts).
+ * The checker's exit is graded through its declared vocabulary (CUTOVER_MANIFEST_EXITS): only exit 1 (a deliverable
+ * rule failed) fails the branch. Everything else (status null: timed out / unplaced, 75 host fault, 2 usage / checker
+ * throw, a signal, a scratch-checkout failure) is the typed `deliverable-check-infra-fault`: no verdict, never a pass,
+ * retried on the next dispatch instead of blaming the branch.
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { basePinnedGraderArgv } from './base-pinned-grader.mts'
+import { CUTOVER_MANIFEST_EXITS } from './check-cutover-manifest-exits.mts'
 import {
   deliverableCheckRequirement,
   deliverableTimeoutMs,
@@ -24,6 +30,7 @@ import {
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
 import type { JobDoneHeavyRunner } from './job-done-offload.mts'
+import { gateVerdict } from './merge-infra-verdict.mts'
 import { isLocalNodeDisabled, type RunResult } from './post-job-remote-offload.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
@@ -31,6 +38,8 @@ type Env = Record<string, string | undefined>
 type Git = (cwd: string, args: string[]) => { code: number; stdout: string; stderr?: string }
 
 export const DELIVERABLE_CHECK_FAILED_DETAIL = 'deliverable-check-failed'
+/** The checker run named no verdict (host fault, timeout, usage, unplaced): retried, never a branch FAIL or a pass. */
+const DELIVERABLE_CHECK_INFRA_FAULT_DETAIL = 'deliverable-check-infra-fault'
 /** The checker, always read from the base commit (local and placed runs alike), never the branch's copy. */
 const CHECK_SCRIPT = 'scripts/check-cutover-manifest.mts'
 const MAIN_REF = 'refs/heads/main'
@@ -59,6 +68,11 @@ export type HostDeliverableVerdict =
       readonly detail: typeof DELIVERABLE_CHECK_FAILED_DETAIL
       readonly why: string
     }
+  | {
+      readonly ok: false
+      readonly detail: typeof DELIVERABLE_CHECK_INFRA_FAULT_DETAIL
+      readonly why: string
+    }
 
 function localRun(argv: readonly string[], cwd: string, env: Env): RunResult {
   const timeoutMs = deliverableTimeoutMs(env)
@@ -81,7 +95,10 @@ function lastLines(text: string): string {
   return text.trim().split('\n').filter(Boolean).slice(-6).join(' | ')
 }
 
-/** The brief's deliverable verdict on the branch tip (logs `DELIVERABLE_CHECK_FAILED` on any failure). */
+/**
+ * The brief's deliverable verdict on the branch tip (logs `DELIVERABLE_CHECK_FAILED` on a branch verdict,
+ * `DELIVERABLE_CHECK_INFRA_FAULT` when the checker run named none).
+ */
 export function runHostDeliverableGate(
   job: HostDeliverableJob,
   deps: HostDeliverableDeps,
@@ -91,6 +108,13 @@ export function runHostDeliverableGate(
       `[kovo-dispatch] DELIVERABLE_CHECK_FAILED job=${job.stream} branch=${job.branch} ${why}`,
     )
     return { ok: false, detail: DELIVERABLE_CHECK_FAILED_DETAIL, why }
+  }
+  const fault = (why: string): HostDeliverableVerdict => {
+    deps.say(
+      `[kovo-dispatch] DELIVERABLE_CHECK_INFRA_FAULT job=${job.stream} branch=${job.branch} ${why} ` +
+        '(no verdict: retried, never a pass)',
+    )
+    return { ok: false, detail: DELIVERABLE_CHECK_INFRA_FAULT_DETAIL, why }
   }
   if (!job.promptFile) return { ok: true, why: 'no brief' }
   let brief: string
@@ -148,8 +172,12 @@ export function runHostDeliverableGate(
       say: deps.say,
     })
   })
-  if ('failed' in run) return fail(`scratch checkout failed: ${formatWorktreeAddFailure(run)}`)
-  if (run.status !== 0)
-    return fail(`exit=${run.status ?? 'none'} ${lastLines(`${run.stderr}\n${run.stdout}`)}`)
+  if ('failed' in run) return fault(`scratch checkout failed: ${formatWorktreeAddFailure(run)}`)
+  const out = lastLines(`${run.stderr}\n${run.stdout}`)
+  // status null: the checker timed out, died on a signal, or was never placed: no exit, so no verdict.
+  if (run.status === null) return fault(`exit=none ${out}`)
+  const verdict = gateVerdict(run.status, CHECK_SCRIPT, CUTOVER_MANIFEST_EXITS)
+  if (verdict.kind === 'inconclusive') return fault(`exit=${run.status} ${verdict.detail} ${out}`)
+  if (verdict.value === 'fail') return fail(`exit=${run.status} ${out}`)
   return { ok: true, why: lastLines(run.stdout) }
 }

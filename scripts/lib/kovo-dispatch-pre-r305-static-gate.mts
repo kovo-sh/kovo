@@ -25,7 +25,18 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { specId } from './static-check-specs.mts'
 import type { PreEnqueueFailure, PreEnqueueResult } from './pre-enqueue-check.mts'
-import { type ChildExit, childVerdict, closeExit } from './merge-infra-verdict.mts'
+import {
+  type ChildExit,
+  childVerdict,
+  closeExit,
+  gateVerdict,
+  type InfraVerdict,
+  type VerdictExits,
+  verdictExits,
+} from './merge-infra-verdict.mts'
+import { CONTRACT_CHANGE_EXITS } from '../check-contract-change.ts'
+import { LAYER_BOUNDARIES_EXITS } from '../check-layer-boundaries.ts'
+import { VERDICT_FLIP_EXITS } from '../check-verdict-flip.ts'
 import { gateStaticSpecs, kernelLaneOf } from './pre-enqueue-static-ratchets.mts'
 
 type Env = Record<string, string | undefined>
@@ -34,15 +45,20 @@ type Git = (cwd: string, args: string[]) => { code: number; stdout: string }
 type PreEnqueueFailed = Extract<PreEnqueueResult, { ok: false }>
 
 /**
- * Registry spec ids (script basenames) the gate runs, with the failure reason each one reports: layer DAG ratchet,
- * contract-change trailer lint and the verdict-flip trailer guard (DEVEX-FRICTION-FIX b: the kernel lane's most
- * frequent deterministic rejection, otherwise surfaced only after the concurrent review + merged-tree check).
+ * Registry spec ids (script basenames) the gate runs, with the failure reason each one reports and the exit
+ * vocabulary that script declares next to its main(): layer DAG ratchet, contract-change trailer lint and the
+ * verdict-flip trailer guard (DEVEX-FRICTION-FIX b: the kernel lane's most frequent deterministic rejection, otherwise
+ * surfaced only after the concurrent review + merged-tree check). A declared fault exit (usage, a failed git read)
+ * is a `fault`, never a branch `fail`.
  */
-const PRE_R305_STATIC_CHECKS: ReadonlyMap<string, PreR305Reason> = new Map([
-  ['check-layer-boundaries', 'static'],
-  ['check-contract-change', 'contract-change'],
-  ['check-verdict-flip', 'verdict-flip'],
-])
+const PRE_R305_STATIC_CHECKS: ReadonlyMap<string, { reason: PreR305Reason; exits: GateExits }> =
+  new Map([
+    ['check-layer-boundaries', { reason: 'static', exits: LAYER_BOUNDARIES_EXITS }],
+    ['check-contract-change', { reason: 'contract-change', exits: CONTRACT_CHANGE_EXITS }],
+    ['check-verdict-flip', { reason: 'verdict-flip', exits: VERDICT_FLIP_EXITS }],
+  ])
+/** `node --test`'s documented exit contract: 0 every test passed, 1 a test failed; anything else names no verdict. */
+const NODE_TEST_EXITS = verdictExits({ 0: 'pass', 1: 'fail' })
 /** Fast suites the gate runs (each < 3s alone): custody body-read guard. */
 export const PRE_R305_STATIC_SUITES: readonly string[] = [
   'tests/kernel-custody-view-body-read-guard.test.ts',
@@ -60,7 +76,14 @@ export type PreR305StaticVerdict =
   | { readonly kind: 'fail'; readonly failure: PreEnqueueFailure & { reason: PreR305Reason } }
   | { readonly kind: 'fault'; readonly detail: string }
 
-type Step = { label: string; argv: string[]; reason: PreR305Reason; suite: string | null }
+type GateExits = VerdictExits<'pass' | 'fail'>
+type Step = {
+  label: string
+  argv: string[]
+  reason: PreR305Reason
+  suite: string | null
+  exits: GateExits
+}
 type StepExit = { step: Step; exit: ChildExit; output: string }
 export type AsyncSpawn = typeof nodeSpawn
 
@@ -95,6 +118,20 @@ function runStep(step: Step, wt: string, env: Env, spawn: AsyncSpawn): Promise<S
   })
 }
 
+/** A step's exit graded through its callee's declared exit vocabulary (a suite that ran no test names no verdict). */
+function stepVerdict({ step, exit, output }: StepExit): InfraVerdict<'pass' | 'fail'> {
+  const label = `pre-R3-05 static gate: ${step.label}`
+  if (exit.kind !== 'exited') return childVerdict<'pass' | 'fail'>(exit, label, () => null)
+  const suite = step.suite
+  const exits =
+    suite === null
+      ? step.exits
+      : step.exits.reading((_code, v) =>
+          v === 'pass' && tapTestCount(output, suite) === 0 ? null : v,
+        )
+  return gateVerdict(exit.code, label, exits)
+}
+
 /** The gate on the checkout `wt` against `base` (the gate registry's `KOVO_GATE_BASE_REF`). */
 export async function runPreR305StaticGate(
   wt: string,
@@ -118,27 +155,33 @@ export async function runPreR305StaticGate(
   if (registry.kind === 'inconclusive') return { kind: 'fault', detail: registry.detail }
   const steps: Step[] = [
     ...registry.value.flatMap(s => {
-      const reason = PRE_R305_STATIC_CHECKS.get(specId(s))
-      if (!reason || !existsSync(join(wt, s.script))) return []
-      return [{ label: s.label, argv: [s.script, ...s.args], reason, suite: null }]
+      const check = PRE_R305_STATIC_CHECKS.get(specId(s))
+      if (!check || !existsSync(join(wt, s.script))) return []
+      return [{ label: s.label, argv: [s.script, ...s.args], ...check, suite: null }]
     }),
     ...PRE_R305_STATIC_SUITES.filter(t => existsSync(join(wt, t))).map(t => ({
       label: t,
       argv: ['--test', '--test-reporter=tap', t],
       reason: 'fast-test' as const,
       suite: t,
+      exits: NODE_TEST_EXITS,
     })),
   ]
   if (steps.length === 0) return { kind: 'not-applicable', why: 'no gate checks in the tree' }
   const exits = await Promise.all(steps.map(s => runStep(s, wt, stepEnv, spawn)))
   const failed: StepExit[] = []
   for (const e of exits) {
-    // A crash, kill, spawn failure or a suite that ran no test is inconclusive: never a verdict on the branch.
-    const v = childVerdict(e.exit, `pre-R3-05 static gate: ${e.step.label}`, code =>
-      code === 0 && e.step.suite && tapTestCount(e.output, e.step.suite) === 0 ? null : code,
-    )
-    if (v.kind === 'inconclusive') return { kind: 'fault', detail: v.detail }
-    if (v.value !== 0) failed.push(e)
+    // A crash, kill, spawn failure, a declared fault exit or a suite that ran no test is inconclusive: never a
+    // verdict on the branch.
+    const v = stepVerdict(e)
+    if (v.kind === 'inconclusive') {
+      const last = tail(e.output).pop()
+      return {
+        kind: 'fault',
+        detail: last === undefined ? v.detail : `${v.detail}: ${last.trim()}`,
+      }
+    }
+    if (v.value === 'fail') failed.push(e)
   }
   if (failed.length === 0) return { kind: 'pass', steps: steps.length }
   const order: readonly PreR305Reason[] = ['contract-change', 'verdict-flip', 'static', 'fast-test']

@@ -9,7 +9,8 @@
  * `--require`, a cutover-shaped `--stream` slug, nor a Design-Jam authority heading in the brief demands one).
  * Exit 1: one structured line per failed rule (DELIVERABLE_MISSING / DELIVERABLE_NOT_DELETED /
  * DELIVERABLE_ANCHOR_MISSING / DELIVERABLE_SCHEMA_INVALID / DELIVERABLE_EXIT_COMMAND_FAILED).
- * Exit 2: usage error or unreadable brief. `--manifest-b64` carries the manifest's wire JSON (kovo-dispatch job-done's
+ * Exit 2: usage error, unreadable brief, or a throw inside the checker (no verdict; CUTOVER_MANIFEST_EXITS in
+ * lib/check-cutover-manifest-exits.mts is the declared vocabulary every grading caller imports). `--manifest-b64` carries the manifest's wire JSON (kovo-dispatch job-done's
  * host gate, local or offloaded: no brief file ships). `--allow-override` (scripts/worker-self-check.sh only; the host
  * never passes it): a valid uncommitted `.kovo/gate-override.json` (scripts/kovo-gate-override.mts) logs
  * HANDOFF_OVERRIDE_RECORDED and exits 0; an invalid or git-tracked receipt exits 1.
@@ -27,6 +28,7 @@ import {
   manifestFromValue,
   parseDeliverableCheck,
 } from './lib/cutover-manifest-check.mts'
+import { CUTOVER_MANIFEST_SETUP_EXIT } from './lib/check-cutover-manifest-exits.mts'
 import { GATE_OVERRIDE_REL, parseGateOverrideReceipt } from './lib/gate-override.mts'
 
 const USAGE =
@@ -188,12 +190,12 @@ async function runCli(
   const opts = parseArgs(argv)
   if (!opts) {
     err(USAGE)
-    return 2
+    return CUTOVER_MANIFEST_SETUP_EXIT
   }
   const loaded = load(opts.source)
   if (loaded.kind === 'error') {
     err(`${TAG} ${loaded.why}`)
-    return 2
+    return CUTOVER_MANIFEST_SETUP_EXIT
   }
   const code = await verdict(opts, loaded, out, err)
   if (!opts.allowOverride) return code
@@ -210,4 +212,16 @@ function invokedDirectly(): boolean {
   }
 }
 
-if (invokedDirectly()) process.exitCode = await runCli(process.argv.slice(2))
+/** A throw inside the checker names no verdict (exit 2), never node's default exit 1 (a deliverable FAIL). */
+async function runCliFailingClosed(argv: readonly string[]): Promise<number> {
+  try {
+    return await runCli(argv)
+  } catch (e) {
+    process.stderr.write(
+      `${TAG} CHECKER_THREW ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`,
+    )
+    return CUTOVER_MANIFEST_SETUP_EXIT
+  }
+}
+
+if (invokedDirectly()) process.exitCode = await runCliFailingClosed(process.argv.slice(2))

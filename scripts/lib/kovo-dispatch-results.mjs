@@ -702,6 +702,8 @@ export async function runJobDone(argv, deps = {}) {
     Object.assign(result, noCommitsResult(outcome))
   }
   // The brief's `## Deliverable Check` (static rules + exit_commands) on the branch tip, fail closed before any gate.
+  // Its detail is typed: `deliverable-check-failed` (the checker's exit-1 verdict) or `deliverable-check-infra-fault`
+  // (the run named no verdict: not landed, not blamed, re-run on the next dispatch).
   if (result.exit === 0 && job.mode === 'implement' && job.branch && !branchMissing) {
     const gateDeps = { repoRoot: ctx.repoRoot, env, git: deps.git ?? defaultGit, say }
     const verdict = (deps.hostDeliverableGate ?? runHostDeliverableGate)(job, {

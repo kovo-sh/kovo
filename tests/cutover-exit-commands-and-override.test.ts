@@ -803,7 +803,7 @@ describe('runHostDeliverableGate placement', () => {
       /git archive .*node "\$G\/tree\/"'scripts\/check-cutover-manifest\.mts' '--manifest-b64'/s,
     )
     assert.equal(JOB_DONE_HEAVY.deliverableExitCmd.jobKind, 'pre-enqueue-check')
-    assert.match(lines.join('\n'), /DELIVERABLE_CHECK_FAILED .*exit=none/)
+    assert.match(lines.join('\n'), /DELIVERABLE_CHECK_INFRA_FAULT .*exit=none/)
     // No brief block on a cutover-shaped stream is a failure; on an ad-hoc stream it passes.
     const none = brief(f.root, null)
     const deps = {

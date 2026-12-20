@@ -26,6 +26,7 @@
 import type { SpawnSyncOptions } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { CHECK_KERNEL_REVIEW_EXITS } from '../check-kernel-review.ts'
 import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
 import {
   isConcreteReviewId,
@@ -42,11 +43,6 @@ import {
 } from './merge-infra-verdict.mts'
 import { KERNEL_GUARD_SUITES, type KernelFastGuardVerdict } from './pre-enqueue-static-ratchets.mts'
 
-/**
- * scripts/check-kernel-review.ts's exit contract: 0 ok, 1 violation / pending. 2 (usage) and 3 (gate-git.mts: a git
- * read failed) name no verdict: retried once, then the hook throws (R3-05 fails closed, never a pass).
- */
-const RANGE_CHECK_EXITS = [0, 1] as const
 /** `git commit`: 0 written, 1 refused (a hook, nothing to commit); 128 (fatal: index.lock, ENOSPC) names no verdict. */
 const COMMIT_EXITS = verdictExits({ 0: 0, 1: 1 })
 
@@ -246,7 +242,9 @@ function checkReviewRange(
     return syncGateVerdict(
       r,
       label,
-      verdictExitsReading(RANGE_CHECK_EXITS, code => ({
+      // check-kernel-review.ts's declared exits: 2 (usage) / 3 (git read) name no verdict: retried once, then the
+      // hook throws (R3-05 fails closed, never a pass).
+      CHECK_KERNEL_REVIEW_EXITS.reading(code => ({
         passed: code === 0,
         code,
         output: tail(r),

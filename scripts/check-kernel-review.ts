@@ -71,7 +71,13 @@ import {
 import { MALFORMED_COSMETIC_HINT, parseKernelCosmeticTrailer } from './lib/kernel-cosmetic-claim.ts'
 import { parseKernelReviewCli } from './lib/kernel-review-cli.ts'
 import { partitionFormatEquivalentKernelFiles } from './lib/kernel-format-equivalence.ts'
-import { GateGitReadError, gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
+import {
+  GATE_GIT_READ_FAILED_EXIT,
+  GateGitReadError,
+  gateGitRead,
+  runGateFailingClosedOnGitRead,
+} from './lib/gate-git.mts'
+import { gateExits } from './lib/merge-infra-verdict.mts'
 import { partitionEmitEquivalentKernelFiles } from './lib/kernel-emit-equivalence.ts'
 import {
   gitTrailerLines,
@@ -756,19 +762,32 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
   return lines.join('\n')
 }
 
+/**
+ * This gate's exit vocabulary (every mode: range, `--fail-on-pending`, `--range-only`): 0 ok, 1 violation / pending
+ * post-review. 2 (usage, kernel-review-cli.ts) and 3 (gate-git.mts: a verdict-bearing git read failed) name no
+ * verdict; callers grade the exit through this declaration, never a local 0 / nonzero guess.
+ */
+export const CHECK_KERNEL_REVIEW_EXITS = gateExits({
+  verdicts: { 0: 'pass', 1: 'fail' },
+  faults: { usage: 2, gitRead: GATE_GIT_READ_FAILED_EXIT },
+})
+
 export function main(argv: string[] = process.argv.slice(2)): number {
   const args = parseKernelReviewCli(argv, REPO_ROOT, DEFAULT_POST_REVIEW_SCAN_COMMITS)
   if (args.kind === 'exit') return args.code
   const { rootDir, json } = args
   if (args.kind === 'pending') {
     const { pendingMode, since } = args
-    // --range-only: only `<base>..HEAD` obligations (closed in-range) count; without it the scan stays GLOBAL.
-    const scan = scanPostReviews({ rootDir, since })
-    const report = json ? `${JSON.stringify(scan, null, 2)}\n` : `${formatPostReviewReport(scan)}\n`
-    const exitCode = scan.violations.length > 0 ? 1 : pendingMode === 'fail' && !scan.ok ? 1 : 0
-    if (exitCode === 0 || json) process.stdout.write(report)
-    else process.stderr.write(report)
-    return exitCode
+    // A failed git read in the scan is exit 3 (no verdict), never an uncaught throw's exit 1 (a red gate).
+    return runGateFailingClosedOnGitRead('check-kernel-review', json, () => {
+      // --range-only: only `<base>..HEAD` obligations (closed in-range) count; without it the scan stays GLOBAL.
+      const scan = scanPostReviews({ rootDir, since })
+      const report = json ? `${JSON.stringify(scan, null, 2)}\n` : `${formatPostReviewReport(scan)}\n`
+      const exitCode = scan.violations.length > 0 ? 1 : pendingMode === 'fail' && !scan.ok ? 1 : 0
+      if (exitCode === 0 || json) process.stdout.write(report)
+      else process.stderr.write(report)
+      return exitCode
+    })
   }
 
   return runGateFailingClosedOnGitRead('check-kernel-review', json, () => {

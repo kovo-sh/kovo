@@ -48,6 +48,7 @@ import { wallClock } from './post-job-placement.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 import { REVIEW_ID_RE } from './kernel-post-review.ts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { CHECK_KERNEL_REVIEW_EXITS } from '../check-kernel-review.ts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
   conclusive,
@@ -183,10 +184,11 @@ const text = (v: string | Buffer | null | undefined) => (v == null ? '' : String
 /** A setup step's success exit: any other end (a non-zero exit, spawn error, signal, timeout) is its fault detail. */
 const STEP_OK_EXITS = verdictExits({ 0: 0 })
 /**
- * scripts/check-kernel-review.ts's exit contract: 0 ok, 1 violation / pending. 2 (usage) and 3 (gate-git.mts: a git
- * read failed) name no verdict, so the R3-05 range gate is inconclusive (fails closed, never a pass).
+ * scripts/check-kernel-review.ts's declared exits (CHECK_KERNEL_REVIEW_EXITS) read as the exit code: 0 ok, 1
+ * violation / pending. 2 (usage) and 3 (a git read failed) name no verdict, so the R3-05 range gate is inconclusive
+ * (fails closed, never a pass).
  */
-const CHECKER_EXITS = verdictExits({ 0: 0, 1: 1 })
+const CHECKER_EXITS = CHECK_KERNEL_REVIEW_EXITS.reading(code => code)
 /** 0 for a step that succeeded, else the detail of how it ended (a non-zero exit or an infra fault). */
 const exitOf = (r: SpawnResult, label: string): number | string =>
   foldInfraVerdict<number, number | string>(syncGateVerdict(r, label, STEP_OK_EXITS), {

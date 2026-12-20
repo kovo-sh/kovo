@@ -133,16 +133,16 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.equal(rep.cases[0].verdictKind, 'confirmed')
   })
 
-  test('fails closed (exit 2) on malformed JSON and unsupported schema', async t => {
+  test('fails closed (host-fault exit 75, no verdict) on malformed JSON and unsupported schema', async t => {
     const dir = scratch(t)
     const bad = join(dir, 'bad.jsonl')
     writeFileSync(bad, `${JSON.stringify(TP)}\n{not json\n`)
     const v2 = join(dir, 'v2.jsonl')
     writeFileSync(v2, jsonl([{ ...TP, schema: 'proof_gt_cassette_v2' }]))
     const [r1, r2] = await Promise.all([run(t, ['--cassettes', bad]), run(t, ['--cassettes', v2])])
-    assert.equal(r1.status, 2)
+    assert.equal(r1.status, 75)
     assert.match(r1.stderr, /malformed JSON/)
-    assert.equal(r2.status, 2)
+    assert.equal(r2.status, 75)
     assert.match(r2.stderr, /unsupported cassette schema/)
   })
 
@@ -179,7 +179,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.deepEqual(rep.delta.newFpDecoys, [])
     assert.equal(rep.parityExport, undefined)
 
-    assert.equal(raw.status, 2, raw.stdout)
+    assert.equal(raw.status, 64, raw.stdout)
     assert.match(raw.stderr, /Unknown option '--export-parity'/)
     assert.equal(existsSync(parity), false)
   })
@@ -235,7 +235,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.doesNotMatch(r.stdout, /bucket |provable0fp breakdown|armDemand/)
   })
 
-  test('exit 2 stderr: Usage line only on CLI argument errors, never after a runtime/cassette error', async t => {
+  test('usage (64) / host-fault (75) stderr: Usage line only on CLI argument errors, never after a runtime/cassette error', async t => {
     const dir = scratch(t)
     const bad = join(dir, 'bad.jsonl')
     writeFileSync(bad, '{not json\n')
@@ -245,20 +245,20 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
       run(t, ['--cassettes', bad]),
       run(t, ['--cassettes', join(dir, 'absent.jsonl')]),
     ])
-    assert.equal(missing.status, 2, missing.stdout)
+    assert.equal(missing.status, 64, missing.stdout)
     assert.match(
       missing.stderr,
       /^proof-gt-replay: no --cassettes given and default bundle .*empty-default\/latest\.jsonl\.gz does not exist .*sync-proof-gt-cassettes\.sh.*\nUsage: /,
     )
-    assert.equal(unknown.status, 2, unknown.stdout)
+    assert.equal(unknown.status, 64, unknown.stdout)
     assert.match(
       unknown.stderr,
       /Unknown option '--bogus'[^]*\nUsage: node scripts\/proof-gt-replay\.mts /,
     )
-    assert.equal(invalid.status, 2, invalid.stdout)
+    assert.equal(invalid.status, 75, invalid.stdout)
     assert.match(invalid.stderr, /^proof-gt-replay: .*malformed JSON.*\n$/)
     assert.doesNotMatch(invalid.stderr, /Usage:/)
-    assert.equal(unreadable.status, 2, unreadable.stdout)
+    assert.equal(unreadable.status, 75, unreadable.stdout)
     assert.match(unreadable.stderr, /^proof-gt-replay: /)
     assert.doesNotMatch(unreadable.stderr, /Usage:/)
   })
@@ -330,7 +330,7 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.equal(rep.fpP0, 1)
   })
 
-  test('fails closed (exit 2): bad --jobs, replay-process snapshot error, duplicate caseId, truncated gzip', async t => {
+  test('fails closed (64 usage, 75 host fault): bad --jobs, replay-process snapshot error, duplicate caseId, truncated gzip', async t => {
     const dir = scratch(t)
     const path = join(dir, 'cassettes.jsonl')
     const broken = { ...DECOY, caseId: 'broken-snapshot', snapshot: { bogus: 1 } }
@@ -346,13 +346,13 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
       run(t, ['--cassettes', dup, '--jobs', '2']),
       run(t, ['--cassettes', cut, '--write-live-md', join(dir, 'cut.md')]),
     ])
-    assert.equal(r0.status, 2)
+    assert.equal(r0.status, 64)
     assert.match(r0.stderr, /--jobs must be a positive integer/)
-    assert.equal(r.status, 2, r.stdout)
+    assert.equal(r.status, 75, r.stdout)
     assert.match(r.stderr, /broken-snapshot: snapshot is not a valid kernel-input snapshot/)
-    assert.equal(rd.status, 2, rd.stdout)
+    assert.equal(rd.status, 75, rd.stdout)
     assert.match(rd.stderr, /duplicate cassette caseId alpha-tp/)
-    assert.equal(rc.status, 2, rc.stdout)
+    assert.equal(rc.status, 75, rc.stdout)
     assert.match(rc.stderr, /cut\.jsonl\.gz: read failed/)
     assert.equal(existsSync(join(dir, 'cut.md')), false)
   })

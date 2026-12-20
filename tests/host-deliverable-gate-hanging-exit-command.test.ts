@@ -96,7 +96,12 @@ test('a never-exiting exit_command fails the host deliverable gate on the timeou
   const r = gate(brief([{ id: 'stuck', cmd: HANG }]))
   assert.equal(r.verdict.ok, false, JSON.stringify(r))
   assert.match(r.verdict.why, new RegExp(`timed out after ${TIMEOUT_MS}ms`))
-  assert.match(r.lines.join('\n'), /DELIVERABLE_CHECK_FAILED job=feat branch=agents\/feat/)
+  // Same budget inside and out: the checker's exit-1 timeout verdict, or the outer kill (no verdict, an infra fault);
+  // either way never a pass.
+  assert.match(
+    r.lines.join('\n'),
+    /DELIVERABLE_CHECK_(?:FAILED|INFRA_FAULT) job=feat branch=agents\/feat/,
+  )
 })
 
 test('clean twin: a prompt exit_command reading the branch tip still passes under the same bound', () => {
