@@ -103,6 +103,11 @@ import {
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { renderWorkerActivity, type RootActiveWorkerFacts } from './root-worker-activity.ts'
+import {
+  renderTopThrash,
+  type NotFoundOnlyRoute,
+  type ThrashRoute,
+} from './root-route-probe-coverage.ts'
 
 // ---- Root orchestration port ----
 
@@ -158,7 +163,7 @@ export interface RootOrchestrationHost {
   sourceModulesProgress(): SourceModulesProgress
   /** Route families explore rounds observed on the wire that no settled prove named (`SwarmRouteLedger`). */
   unprobedRouteFamilies(): readonly string[]
-  /** Unproved live 2xx ops, strata gaps and untouched source dirs, unclipped (`route-coverage.json`). */
+  /** Unproved 2xx ops, strata gaps, probe coverage, prove thrash, untouched dirs (`route-coverage.json`). */
   routeCoverage(): RouteCoverageFacts
   spendUsd(): number
   elapsedSec(): number
@@ -169,12 +174,18 @@ export type { OracleClassSplit } from './root-finish-telemetry.ts'
 
 /**
  * Untouched-surface names `wait_for_workers` appends while a worker slot is idle (append-only raw facts, complete,
- * never a partition or a gate): open tier-0 obligations as `METHOD /template oracle` and unprobed route families.
+ * never a partition or a gate): open tier-0 obligations as `METHOD /template oracle`, unprobed route families, the
+ * `(route x persona-stratum)` probe coverage (`RouteProbeCoverage`) and the seconds to the run deadline.
  */
 export interface RootIdleSurfaceFacts {
   readonly idleWorkerSlots: number
+  /** Seconds to the run deadline (`null`: no deadline). */
+  readonly remainingWallSec: number | null
   readonly tier0Open: readonly string[]
   readonly unprobedRouteFamilies: readonly string[]
+  readonly unprobedRoutes: readonly string[]
+  readonly notFoundOnlyRoutes: readonly NotFoundOnlyRoute[]
+  readonly thrashRoutes: readonly ThrashRoute[]
 }
 
 /** One `wait_for_workers` result: its raw JSON facts text and the new results it delivered into the Root's turn. */
@@ -471,6 +482,9 @@ export class RootOrchestrator {
       unprobedRouteFamilies: host.unprobedRouteFamilies().length,
       unproved2xxOps: routes.unprovedLive2xxOps.length,
       untestedStrataOps: untestedStrataOpCount(routes),
+      unprobedRoutes: routes.unprobedRoutes.length,
+      notFoundOnlyRoutes: routes.notFoundOnlyRoutes.length,
+      topThrash: renderTopThrash(routes.thrashRoutes),
       routeCoverageFile: this.routeCoverageFile,
     }
   }
@@ -480,12 +494,17 @@ export class RootOrchestrator {
     const { host } = this.o
     const idleWorkerSlots = this.liveMaxChildren().maxChildren - host.activeChildren()
     if (idleWorkerSlots <= 0) return null
+    const { unprobedRoutes, notFoundOnlyRoutes, thrashRoutes } = host.routeCoverage()
     return {
       idleWorkerSlots,
+      remainingWallSec: this.secondsLeft(),
       tier0Open: host
         .openFrontier()
         .tier0Open.map(o => `${o.method} ${o.pathTemplate} ${o.oracleFamily}`),
       unprobedRouteFamilies: host.unprobedRouteFamilies(),
+      unprobedRoutes,
+      notFoundOnlyRoutes,
+      thrashRoutes,
     }
   }
 

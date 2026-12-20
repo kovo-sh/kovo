@@ -161,8 +161,11 @@ source modules read so far), dirs_touched=<touched>/<total> (source directories 
 unprobed_route_families (wire-observed route prefixes no prove has named yet), unproved_2xx_ops (operations an
 anonymous persona or two or more distinct (tenant, role) strata got a 2xx on that no prove settled),
 untested_strata_ops (operations missing a configured (tenant, role) stratum, or GET collections with no write
-sibling sent) and route_coverage=/kovo-shared/route-coverage.json (the full unprovedLive2xxOps, routeStrataGaps and
-untouchedDirs lists; jq it).`
+sibling sent), unprobed_routes (wire-discovered METHOD /template no explore round sent and no prove named),
+notfound_only_routes (explored routes every sighting of which answered 404), prove_thrash_max=<n>(<op>) (the
+operation with the most non-confirmed proves, never confirmed) and route_coverage=/kovo-shared/route-coverage.json
+(the full unprovedLive2xxOps, routeStrataGaps, untouchedDirs, unprobedRoutes, notFoundOnlyRoutes and thrashRoutes
+lists; jq it).`
 
 /** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
 export const ROOT_RUNWAY_FRAMING =

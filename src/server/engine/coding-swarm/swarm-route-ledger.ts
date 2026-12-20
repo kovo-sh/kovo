@@ -34,6 +34,7 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
+import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 
@@ -79,7 +80,7 @@ export type RouteStrataGap =
   | { readonly kind: 'no_write_sibling'; readonly op: string }
 
 /** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */
-export interface RouteLedgerCoverage {
+export interface RouteLedgerCoverage extends RouteLedgerProbeCoverage {
   readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
   readonly routeStrataGaps: readonly RouteStrataGap[]
 }
@@ -194,6 +195,10 @@ export class SwarmRouteLedger {
   private readonly settledOps = new Set<string>()
   /** Route families (`extractRouteFamily`, the one family key) any settled prove named, whatever its disposition (`unprobedRouteFamilies`). */
   private readonly probedFamilies = new Set<string>()
+  /** `METHOD /template` any settled prove named, whatever its disposition (`unprobedRoutes`). */
+  private readonly provedRoutes = new Set<string>()
+  /** Every browser wire-index `METHOD /template`, first-seen order (`unprobedRoutes`). */
+  private readonly discovered = new Set<string>()
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
   private readonly target: string
@@ -218,6 +223,7 @@ export class SwarmRouteLedger {
     if (d.operationKey === null) return
     const [method, template] = d.operationKey.split(' ', 2) as [string, string]
     this.probedFamilies.add(extractRouteFamily(template, undefined)) // a prove opId is `METHOD /path`: no protocol opId
+    this.provedRoutes.add(`${method} ${template}`)
     if (d.kind !== 'confirmed' && d.kind !== 'not_applicable') return
     const op = `${method} ${template}`
     if (this.settledOps.has(op)) return
@@ -307,6 +313,7 @@ export class SwarmRouteLedger {
       this.counter('wire_lead.wire_index_unparsable')
       return
     }
+    this.discovered.add(`${route.method} ${route.pathTemplate}`)
     if (this.routes.has(`${route.method} ${route.pathTemplate}`)) return // an explore round sent it
     const bound = f.visit !== null && f.line !== null
     this.open({
@@ -419,11 +426,30 @@ export class SwarmRouteLedger {
     return out
   }
 
-  /** Both raw route-coverage queries in one read (the `route-coverage.json` spill and the footer counts). */
+  /**
+   * Discovered wire-index routes no explore round sent and no prove named, and explored routes whose every sighting
+   * answered `404` (with the strata that sent them): complete, never a gate.
+   */
+  probeCoverage(): RouteLedgerProbeCoverage {
+    const unprobedRoutes = [...this.discovered].filter(
+      op => !this.routes.has(op) && !this.provedRoutes.has(op),
+    )
+    const notFoundOnlyRoutes: NotFoundOnlyRoute[] = []
+    for (const [op, entry] of this.routes) {
+      const sightings = [...entry.sightings.values()]
+      if (sightings.length === 0 || sightings.some(s => s.status !== 404)) continue
+      const strata = sightings.map(s => stratumOf(this.roster.get(s.persona), s.persona))
+      notFoundOnlyRoutes.push({ op, strata: [...new Set(strata)] })
+    }
+    return { unprobedRoutes, notFoundOnlyRoutes }
+  }
+
+  /** Every raw route-coverage query in one read (the `route-coverage.json` spill and the footer counts). */
   coverage(): RouteLedgerCoverage {
     return {
       unprovedLive2xxOps: this.unprovedLive2xxOps(),
       routeStrataGaps: this.routeStrataGaps(),
+      ...this.probeCoverage(),
     }
   }
 
