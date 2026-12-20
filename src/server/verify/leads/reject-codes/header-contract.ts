@@ -54,6 +54,9 @@ export const HEADER_CONTRACT_REJECT_CODES: OracleRejectCodes = {
     missing_header_contract_arms: 'inconclusive',
     missing_redirect_canary: 'inconclusive',
     missing_cors_canary_origin: 'inconclusive',
+    // A root script page navigated in a round judged on its kovo.http arms: its traffic is outside the kernel's round
+    // transcript, so the round proves nothing either way; resendable in a fresh round without script pages.
+    redirect_http_arms_side_page: 'flash_suppliable',
   },
   refuted: {},
 }
