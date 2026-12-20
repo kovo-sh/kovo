@@ -175,7 +175,7 @@ function liveProveCore() {
     swarmRuntime: { factLog, persistSwarmLead: () => {}, personas: vault },
   } as unknown as V9Option7ExecutionSeam
   const st = { runId, seam, counters, refusals: new Map(), visited: new Set<string>(), bump }
-  const { proveSend } = createSeamSend(st as never, new Set(['alice']), () => {})
+  const { proveSend } = createSeamSend(st as never, new Map([['alice', null]]), () => {})
   const recording = bindRecordedEvidence(factLog, proveSend)
   const core = buildProveHostCore({
     ...proveHostTestPorts(recording.evidence),

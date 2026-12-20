@@ -56,7 +56,11 @@ export function createPostWorkerAdjudicator(
     visited: new Set(),
     bump: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   }
-  const { proveSend } = createSeamSend(st, new Set(personas.map(p => p.id)), () => undefined)
+  const { proveSend } = createSeamSend(
+    st,
+    new Map(personas.map(p => [p.id, p.tenant] as const)),
+    () => undefined,
+  )
   // Every hop also aborts with the handle: a disposed broker never receives a late wire write.
   const send: SeamProveSend = Object.assign(
     (...[persona, req, signal, custody, hold]: Parameters<SeamProveSend>) => {

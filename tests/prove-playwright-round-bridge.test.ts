@@ -556,7 +556,12 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
 
   for (const caller of [
     RUN_SESSION_CALLER,
-    { kind: 'swarm_worker', workerId: 'w3', signal: new AbortController().signal } as const,
+    {
+      kind: 'swarm_worker',
+      workerId: 'w3',
+      signal: new AbortController().signal,
+      lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
+    } as const,
   ]) {
     test(`JAR-KEY (${caller.kind}): a per-hop-leased page hop keys the jar kovo.http and user.loginAs ride`, async () => {
       const { core, state } = roundOf(seamCustody().originQuiesce, caller)

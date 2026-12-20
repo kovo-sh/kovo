@@ -219,7 +219,12 @@ describe('(b) foldExploreRound host notes', () => {
         script: '',
         archive: archive('r2'),
         autoMatrix: auto,
-        caller: { kind: 'swarm_worker', workerId: 'w3', signal: new AbortController().signal },
+        caller: {
+          kind: 'swarm_worker',
+          workerId: 'w3',
+          signal: new AbortController().signal,
+          lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
+        },
       },
       outcome: outcome([ex('member', 'PATCH', '/api/items/2', 200)]),
       personas,

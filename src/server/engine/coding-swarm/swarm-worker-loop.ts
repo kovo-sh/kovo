@@ -44,7 +44,11 @@ import {
   SWARM_WAIT_HEARTBEAT_MAX_MS,
 } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
-import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptInput,
+  ProofScriptOutcome,
+  WorkerTenantLane,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
@@ -64,7 +68,12 @@ import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import { PEAK_CONCURRENCY_COUNTER, SWARM_COORDINATOR_CONVERSATION_ID } from './types.ts'
 import { WorkerActivity, type WorkerLastReject } from './worker-activity.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
-import { withWorkerIdentity } from './seam-worker-identity.ts'
+import {
+  createTenantLanePool,
+  type TenantLanePool,
+  withWorkerIdentity,
+  workerLaneBriefLine,
+} from './seam-worker-identity.ts'
 import type {
   MinimalSwarmRuntime,
   MinimalWorkerStopReason,
@@ -169,6 +178,16 @@ function childFailureDisposition(err: unknown): ChildFailureDisposition {
 }
 
 /** The report summary of a Root-stopped child: the Root's reason, then whatever the child left. */
+/** The child's full Root brief, then its tenant lane line (re-read by every checkpoint reset's opening turn). */
+function workerBriefOf(
+  workerId: string,
+  w: { readonly spec: RootWorkerSpec; readonly lane: WorkerTenantLane },
+): string {
+  const lane = workerLaneBriefLine(w.lane)
+  const brief = renderRootWorkerBrief(workerId, w.spec)
+  return lane === null ? brief : `${brief}\n${lane}`
+}
+
 function stoppedByRootSummary(reason: string, summary: string): string {
   const head = `stopped_by_root (reason: ${reason})`
   return summary === '' ? head : `${head}\n${summary}`
@@ -314,6 +333,8 @@ interface PoolWorker {
   readonly signal: AbortSignal
   /** The Root's `stop_worker` reason (`null`: never stopped by the Root). */
   stopReason: string | null
+  /** Host-isolation M3: the tenant lane this child holds until it settles (stamped on its every send / round). */
+  readonly lane: WorkerTenantLane
   confirmed: number
   summary: string
   done: Promise<void>
@@ -333,9 +354,12 @@ export class SwarmWorkerPool {
   private disposed = false
   /** Board head at the previous `wait()`: `openLeads` reports only leads opened or changed after it. */
   private lastOpenLeadsBoardSeq = 0
+  /** Host-isolation M3: the roster's disjoint tenant pairs; a running child holds one (overflow: `shared_fallback`). */
+  private readonly lanes: TenantLanePool
 
   constructor(o: SwarmWorkerPoolOptions) {
     this.o = o
+    this.lanes = createTenantLanePool(o.rt.personas ?? [])
     this.notePeak(1)
     o.board.listen(e => {
       // A child's own `kovo-board lead` feeds its per-turn `leads_posted` / `reads_since_lead` tail facts.
@@ -380,6 +404,7 @@ export class SwarmWorkerPool {
       controller,
       signal: AbortSignal.any([this.o.signal, controller.signal]),
       stopReason: null,
+      lane: this.lanes.acquire(),
       confirmed: 0,
       summary: '',
       done: Promise.resolve(),
@@ -389,6 +414,7 @@ export class SwarmWorkerPool {
     this.notePeak(1 + this.running.size)
     counter('worker.started')
     counter(`worker.mode_${spec.mode}`)
+    counter(`worker.lane.${w.lane.kind === 'tenant_pair' ? 'tenant_pair' : w.lane.reason}`)
     w.done = this.runWorker(w)
   }
 
@@ -546,6 +572,7 @@ export class SwarmWorkerPool {
           observeWorkerRuntime(o.rt, w.activity, o.counter),
           workerId,
           w.signal,
+          w.lane,
         ),
         llm: this.meteredLlm(w),
         board: o.board,
@@ -553,7 +580,7 @@ export class SwarmWorkerPool {
         workerId,
         area,
         target: o.target,
-        role: { kind: 'child', mode, brief: renderRootWorkerBrief(workerId, w.spec) },
+        role: { kind: 'child', mode, brief: workerBriefOf(workerId, w) },
         activity: w.activity,
         sessionId: `${o.sessionPrefix}:${workerId}`,
         scratchDir,
@@ -635,6 +662,7 @@ export class SwarmWorkerPool {
       proveCalls: w.activity.proveCalls,
     })
     this.running.delete(w)
+    this.lanes.release(w.lane)
     o.counter(`worker.stop.${w.status}`)
     this.unreported.push(this.report(w))
     this.notify('worker_exit')

@@ -147,7 +147,7 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
     },
     v9ProveRoundBroker: { workerId: ASSIGNMENT, broker },
   })
-  const { proveSend } = createSeamSend(st, new Set(), () => {})
+  const { proveSend } = createSeamSend(st, new Map(), () => {})
   const rounds = createSeamRoundCustody(st, proveSend)
   const quiesce = rounds.originQuiesce
   assert.equal(quiesce.kind, 'bound')

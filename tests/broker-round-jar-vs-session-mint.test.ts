@@ -157,7 +157,7 @@ function seamProveSend(
     visited: new Set<string>(),
     bump: () => {},
   }
-  const { proveSend } = createSeamSend(st as never, new Set(handles), () => {})
+  const { proveSend } = createSeamSend(st as never, new Map(handles.map(h => [h, null])), () => {})
   return bindRecordedEvidence(factLog, proveSend as Send)
 }
 

@@ -52,10 +52,12 @@ const RUN = 'run-c93-worker-id'
 const SESSION = 'asg-session'
 const cast = <T>(value: object): T => value as unknown as T
 const LIVE = new AbortController().signal
+const SHARED = { kind: 'shared_fallback', reason: 'no_tenant_pair' } as const
 const worker = (workerId: string): RuntimeRoundCaller => ({
   kind: 'swarm_worker',
   workerId,
   signal: LIVE,
+  lane: SHARED,
 })
 
 const grant: Grant = {
@@ -107,7 +109,7 @@ function seamHarness() {
     visited: new Set(),
     bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
   }
-  const { proveSend } = createSeamSend(st, new Set(), () => {})
+  const { proveSend } = createSeamSend(st, new Map(), () => {})
   const rounds = createSeamRoundCustody(st, proveSend)
   const close = () => (broker.disposeRun(RUN), broker.closeTransport())
   return { broker, st, counters, sent, events, rounds, close }
@@ -153,7 +155,7 @@ describe('C93 M1 per-worker assignment identity', () => {
         ),
       },
     })
-    const [a, b] = [withWorkerIdentity(rt, 'w-1', LIVE), withWorkerIdentity(rt, 'w-2', LIVE)]
+    const [a, b] = [withWorkerIdentity(rt, 'w-1', LIVE, SHARED), withWorkerIdentity(rt, 'w-2', LIVE, SHARED)]
     await Promise.all([
       a.broker.send('anonymous', { method: 'GET', url: `${ORIGIN}/` }),
       b.kernel.runProofScript({ oracle: 'x', script: '', caller: worker('forged') }),

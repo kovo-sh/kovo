@@ -70,7 +70,13 @@ export interface RuntimeHttpRequest {
  */
 export type RuntimeRoundCaller =
   | { readonly kind: 'run_session' }
-  | { readonly kind: 'swarm_worker'; readonly workerId: string; readonly signal: AbortSignal }
+  | {
+      readonly kind: 'swarm_worker'
+      readonly workerId: string
+      readonly signal: AbortSignal
+      /** Host-isolation M3: the disjoint tenant pair this worker holds while it runs (`seam-worker-identity.ts`). */
+      readonly lane: WorkerTenantLane
+    }
   /**
    * The Tier 2 Defense-Attorney's read-only explore round after every worker settled (`post-worker-adjudicator.ts`):
    * the seam send refuses every method but `GET` / `HEAD` before the wire; `signal` is the attorney call's own.
@@ -80,6 +86,21 @@ export type RuntimeRoundCaller =
       readonly leadId: string
       readonly signal: AbortSignal
     }
+
+/**
+ * Host-isolation M3: one swarm worker's tenant lane. `tenant_pair` = a disjoint pair of the operator-configured roster
+ * tenants (`laneIndex` of `laneCount` = floor(tenants / 2)), held by no running sibling; `shared_fallback` = no such
+ * pair for this worker: `no_tenant_pair` (the roster configures < 2 tenants) or `lanes_exhausted` (every pair is held by
+ * a running sibling). The lane count derives from the roster alone (no worker-count cap): overflow degrades to shared.
+ */
+export type WorkerTenantLane =
+  | {
+      readonly kind: 'tenant_pair'
+      readonly laneIndex: number
+      readonly laneCount: number
+      readonly tenants: readonly [string, string]
+    }
+  | { readonly kind: 'shared_fallback'; readonly reason: 'no_tenant_pair' | 'lanes_exhausted' }
 
 export const RUN_SESSION_CALLER: RuntimeRoundCaller = Object.freeze({ kind: 'run_session' })
 
