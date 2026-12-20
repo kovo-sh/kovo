@@ -33,7 +33,9 @@ export function repoMapReconCalls(view: SynthRequestView, shellTool: string): Sy
   return [
     {
       name: shellTool,
-      arguments: { command: `cat > /kovo-scratch/${REPO_MAP_DOC} <<'EOF'\n${JSON.stringify(doc)}\nEOF` },
+      arguments: {
+        command: `cat > /kovo-scratch/${REPO_MAP_DOC} <<'EOF'\n${JSON.stringify(doc)}\nEOF`,
+      },
     },
   ]
 }

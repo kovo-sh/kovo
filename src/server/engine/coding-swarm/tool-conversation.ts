@@ -80,7 +80,9 @@ function bashCommandOf(rawArguments: string): { readonly command: string } | str
 }
 
 /** A tool call's result text, or the sandbox fault that ends the conversation. */
-type ToolOutcome = { readonly kind: 'result'; readonly text: string } | { readonly kind: 'sandbox_fault'; readonly detail: string }
+type ToolOutcome =
+  | { readonly kind: 'result'; readonly text: string }
+  | { readonly kind: 'sandbox_fault'; readonly detail: string }
 
 const result = (text: string): ToolOutcome => ({ kind: 'result', text })
 
