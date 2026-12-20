@@ -753,7 +753,7 @@ function hopVeto(
     const hay = run.hay(issuer)
     // W1.9: the issuer's own request arguments issue handle-shaped values only (never a field name).
     const issues = (t: Presented): boolean =>
-      occursHandle(t.token, t.asKey ? hay.values : hay.all) ||
+      occursHandle(t.token, t.asKey || !isHandleShaped(t.token) ? hay.issuedValues : hay.issuedAll) ||
       (!t.asKey && isHandleShaped(t.token) && occursHandle(t.token, hay.args))
     const matched = (hay.blind ? tokens : tokens.filter(issues)).filter(
       t => (!denial || isHandleShaped(t.token)) && !discharged(t, issuer),
