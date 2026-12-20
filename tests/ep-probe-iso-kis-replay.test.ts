@@ -60,7 +60,9 @@ function replayOf(json: string): Verdict {
 /** The live verdict and its production KIS round trips. */
 function liveAndReplay(input: TenancyCanaryInput): Replayed {
   const v = evaluateTenancyCanary(input)
-  const captured = captureTenancyCanarySnapshot(input, v)
+  // The production tap captures the round's sealed binding ledger beside the input (`v11-claim-adjudicator.ts`).
+  const meta = input.bindingLedger ? { bindingLedger: input.bindingLedger } : {}
+  const captured = captureTenancyCanarySnapshot(input, v, meta)
   return {
     live: { confirmed: v.confirmed, reasonCode: v.confirmed ? null : (v.rejectedBy ?? null) },
     replay: replayOf(JSON.stringify(captured)),

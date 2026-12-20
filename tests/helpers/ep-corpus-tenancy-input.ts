@@ -241,6 +241,7 @@ export function corpusTenancyInput(c: PinnedCorpusCase): TenancyCanaryInput {
     controlExchanges: controls,
     transcript,
     priorRunGrants,
+    ...(pin.bindingLedger ? { bindingLedger: pin.bindingLedger } : {}),
     ...(pin.smuggledFreshTenantAttestation
       ? ({
           freshTenantAttestation: pin.smuggledFreshTenantAttestation,
