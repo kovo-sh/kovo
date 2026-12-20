@@ -78,16 +78,20 @@ export function rawHeaderCustody(
 ): ResponseHeaderCustody {
   let locationCount = 0
   let headerTruncated = false
+  let setCookieLineTruncated = false
   for (let i = 0; i + 1 < rawPairs.length; i += 2) {
-    if (rawPairs[i]!.toLowerCase() === 'location') locationCount += 1
-    if (rawPairs[i + 1]!.length > HEADER_VALUE_CEILING_CHARS) headerTruncated = true
+    const name = rawPairs[i]!.toLowerCase()
+    if (name === 'location') locationCount += 1
+    if (rawPairs[i + 1]!.length <= HEADER_VALUE_CEILING_CHARS) continue
+    headerTruncated = true
+    if (name === 'set-cookie') setCookieLineTruncated = true
   }
   for (const v of Object.values(parsed)) {
     if (v === undefined) continue
     const joined = typeof v === 'string' ? v : v.join(', ')
     if (joined.length > HEADER_VALUE_CEILING_CHARS) headerTruncated = true
   }
-  return { locationCount, headerTruncated }
+  return { locationCount, headerTruncated, setCookieLineTruncated }
 }
 
 /** Capped, decompressed body of one HTTP response (shared by every Layer-1 reader). */

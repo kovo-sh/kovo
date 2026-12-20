@@ -71,6 +71,11 @@ export interface ResponseHeaderCustody {
   locationCount: number
   /** True when any header value exceeds {@link HEADER_VALUE_CEILING_CHARS} (downstream sees it clipped). */
   headerTruncated: boolean
+  /**
+   * DJ-RCP S2 (CE-21): one raw `Set-Cookie` line alone exceeds {@link HEADER_VALUE_CEILING_CHARS} (per wire line, never
+   * the joined multi-line value: many short rotations joined past the ceiling still read every line whole).
+   */
+  setCookieLineTruncated: boolean
 }
 
 /** Lossless wire custody every Layer-1 reader settles beside the decoded body (read by `RequestBroker`). */

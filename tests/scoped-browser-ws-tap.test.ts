@@ -234,7 +234,7 @@ describe('browser_observed WebSocket frame relay tap', () => {
 describe('BrowserWsVisitLedger (per-visit host tap)', () => {
   test('emits one observation per connection on close and settles open sockets on visit teardown', () => {
     const observations: BrowserWsConnectionObservation[] = []
-    const ledger = new BrowserWsVisitLedger(o => observations.push(o))
+    const ledger = new BrowserWsVisitLedger(o => observations.push(o), { kind: 'anonymous' })
     const a = fakePageRoute('wss://app.example/a')
     const b = fakePageRoute('wss://app.example/b')
     relayTappedWebSocket(a.page, ledger)
@@ -268,7 +268,7 @@ describe('BrowserWsVisitLedger (per-visit host tap)', () => {
 
   test('frame digests past the per-visit ceiling are counted, never kept', () => {
     const observations: BrowserWsConnectionObservation[] = []
-    const ledger = new BrowserWsVisitLedger(o => observations.push(o))
+    const ledger = new BrowserWsVisitLedger(o => observations.push(o), { kind: 'anonymous' })
     const { page } = fakePageRoute('wss://app.example/flood')
     relayTappedWebSocket(page, ledger)
     for (let i = 0; i < 2_050; i += 1) page.emitMessage(String(i))
@@ -299,7 +299,7 @@ describe('egress guard wsFrames mode', () => {
 
   test('relay_tap relays an admitted socket through the host tap', async () => {
     const observations: BrowserWsConnectionObservation[] = []
-    const ledger = new BrowserWsVisitLedger(o => observations.push(o))
+    const ledger = new BrowserWsVisitLedger(o => observations.push(o), { kind: 'anonymous' })
     const handler = await routedHandler({ kind: 'relay_tap', tap: ledger })
     const { page, server, connects } = fakePageRoute('wss://app.example/live')
     await handler(page)

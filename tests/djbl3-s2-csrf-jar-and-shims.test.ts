@@ -43,7 +43,7 @@ function jarOf(session: string, key: string, token: StoredCsrfToken): SessionJar
     ...{ jarKey: `jk-${session}`, assignmentKey: 'ak', runId: 'default', assignmentId: 'a1' },
     ...{ role: 'probe', session, scopeRevision: 0, cookies: new Map(), csrfTokens: new Map() },
     ...{ csrfWorkers: null, csrfWorker: null, roundBaseKey: null },
-    ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map() },
+    ...{ browserEchoedCsrfValues: new Map(), secretSlots: new Map(), lineage: { value: 0 } },
     ...{ lifecycle: { kind: 'live' }, lastUsedAt: Date.now() },
   }
   jar.csrfTokens.set(key, token)

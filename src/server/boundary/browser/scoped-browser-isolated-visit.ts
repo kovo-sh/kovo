@@ -29,7 +29,7 @@ import {
   installScopedBrowserEgressGuards,
   postMessageInstrumentationScript,
 } from './scoped-browser-launch-guards.ts'
-import { BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
+import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 import { RunScopedGrantCache } from './browser-run-scoped-grant-cache.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
@@ -456,16 +456,18 @@ export async function runIsolatedVisit(
   const consoleMessages: Array<{ type: 'error' | 'warning'; text: string }> = []
   const xhrWaiters: Array<(rec: BrowserXhrRecord) => void> = []
   // Host WS tap: one secret-free `browser_observed` observation (frame digests, close) per page socket on the run log.
-  const wsTap = new BrowserWsVisitLedger(observation =>
-    secondOrderStorage?.event(
-      req.runId ?? null,
-      'browser.ws.frames_observed',
-      'Browser WebSocket frames observed.',
-      {
-        ...observation,
-        url: redact(observation.url, secrets),
-      },
-    ),
+  const wsTap = new BrowserWsVisitLedger(
+    observation =>
+      secondOrderStorage?.event(
+        req.runId ?? null,
+        'browser.ws.frames_observed',
+        'Browser WebSocket frames observed.',
+        {
+          ...observation,
+          url: redact(observation.url, secrets),
+        },
+      ),
+    browserWsPrincipalOf(req.runId, grant, req.persona),
   )
 
   // Validated before any browser/proxy exists: an over-budget bundle throws `SessionBundleRejectedError` to the caller
