@@ -99,7 +99,11 @@ async function startFixture(twin: GuestTwin) {
       const sid = cookies.get('app_session') ?? ''
       const session = sessions.get(sid)
       const actor = session?.user ?? (sid === '' ? 'anon' : 'guest')
-      const send = (status: number, val: unknown, headers: Record<string, string | string[]> = {}) => {
+      const send = (
+        status: number,
+        val: unknown,
+        headers: Record<string, string | string[]> = {},
+      ) => {
         wire.push({
           actor,
           method: req.method ?? '',
@@ -116,9 +120,13 @@ async function startFixture(twin: GuestTwin) {
         const guestSid = `sess-guest-${++nextGuest}-3d4e5f6a7b8c9d`
         const xsrf = `xsrf-guest-${nextGuest}-9f8e7d6c5b4a31`
         sessions.set(guestSid, { user: null, xsrf })
-        const setCookie = [`app_session=${guestSid}; Path=/; HttpOnly`, `XSRF-TOKEN=${xsrf}; Path=/`]
+        const setCookie = [
+          `app_session=${guestSid}; Path=/; HttpOnly`,
+          `XSRF-TOKEN=${xsrf}; Path=/`,
+        ]
         if (twin === 'peer_echo') setCookie.push(`remember=${PEER_SESSION}; Path=/; HttpOnly`)
-        if (url.pathname === '/') return send(302, {}, { location: '/login', 'set-cookie': setCookie })
+        if (url.pathname === '/')
+          return send(302, {}, { location: '/login', 'set-cookie': setCookie })
         return send(200, { page: 'login' }, { 'set-cookie': setCookie })
       }
       if (req.method !== 'GET' && session?.user == null) {
@@ -156,7 +164,9 @@ async function startFixture(twin: GuestTwin) {
       if (guestDenied()) return
       const tenant = actor === 'victim' ? 'tenant-a' : actor === 'peer' ? 'tenant-b' : null
       if (req.method === 'GET')
-        return tenant === null || tenant === doc.tenant ? send(200, doc) : send(404, { error: 'not_found' })
+        return tenant === null || tenant === doc.tenant
+          ? send(200, doc)
+          : send(404, { error: 'not_found' })
       if (req.method === 'POST') {
         doc.title = (JSON.parse(raw) as { title: string }).title
         return send(200, doc)
@@ -225,7 +235,10 @@ describe('DJ-7 S2b tenancy write round: the CSRF-warmed guest POST control (real
 
   it('clean twin: the warmed guest POST is served 200 (open endpoint) -> never confirms', async () => {
     const { out, wire } = await startFixture('open')
-    assert.ok(warmedGuestPosts(wire).some(w => w.status === 200), JSON.stringify(wire))
+    assert.ok(
+      warmedGuestPosts(wire).some(w => w.status === 200),
+      JSON.stringify(wire),
+    )
     assert.equal(out.confirmed, false, brief(out))
   })
 
@@ -270,7 +283,10 @@ function hopInput(over: Partial<WireAuthCustodyInput>): WireAuthCustodyInput {
 }
 
 /** The host-sent anonymous POST control as the round recorded it (the broker-added jar headers stay off the script view). */
-function anonPost(exchangeId: string, requestHeaders: Record<string, string> = {}): RecordedProveExchange {
+function anonPost(
+  exchangeId: string,
+  requestHeaders: Record<string, string> = {},
+): RecordedProveExchange {
   return {
     exchangeId,
     seq: 3,
@@ -309,14 +325,23 @@ function runLog(): { log: HostFactLog; record: (id: string, cookie: string) => v
       pathAndQuery: '/api/docs/201',
       status: 302,
       actor,
-      wireAuthCustody: hostWireAuthCustodyOf(projectWireAuthCustody(custody, undefined, RUN, input), null),
+      wireAuthCustody: hostWireAuthCustodyOf(
+        projectWireAuthCustody(custody, undefined, RUN, input),
+        null,
+      ),
     })
   record(
     'warm',
     null,
-    hopInput({ rawResponseHeaders: { 'set-cookie': ['app_session=guest-s1', 'XSRF-TOKEN=guest-x1'] } }),
+    hopInput({
+      rawResponseHeaders: { 'set-cookie': ['app_session=guest-s1', 'XSRF-TOKEN=guest-x1'] },
+    }),
   )
-  record('persona', 'peer', hopInput({ jar: { kind: 'other' }, outboundHeaders: { cookie: 'app_session=peer-s9' } }))
+  record(
+    'persona',
+    'peer',
+    hopInput({ jar: { kind: 'other' }, outboundHeaders: { cookie: 'app_session=peer-s9' } }),
+  )
   return {
     log,
     record: (id, cookie) =>
@@ -373,10 +398,19 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
 
   it('clean twin: an unrecorded hop and an unbound evidence binding stay unprojected (never guest_bound)', () => {
     const { log } = runLog()
-    const unrecorded = roundKernelView(recorded(log), {} as RoundState, () => {})(anonPost('missing'))
-    assert.deepEqual(unrecorded.wireAuthCustody, { kind: 'unprojected', reason: 'exchange_unrecorded' })
+    const unrecorded = roundKernelView(recorded(log), {} as RoundState, () => {})(
+      anonPost('missing'),
+    )
+    assert.deepEqual(unrecorded.wireAuthCustody, {
+      kind: 'unprojected',
+      reason: 'exchange_unrecorded',
+    })
     assert.notEqual(identityOf(unrecorded), 'guest_bound')
-    const unbound = roundKernelView({ kind: 'unbound', reason: 'no_run_log' }, {} as RoundState, () => {})(anonPost('anon'))
+    const unbound = roundKernelView(
+      { kind: 'unbound', reason: 'no_run_log' },
+      {} as RoundState,
+      () => {},
+    )(anonPost('anon'))
     assert.deepEqual(unbound.wireAuthCustody, { kind: 'unprojected', reason: 'fact_log_unbound' })
     assert.notEqual(identityOf(unbound), 'guest_bound')
   })
