@@ -26,9 +26,20 @@ test('the operator mirror keeps one provider per operator account on a shared en
     ['Personal account', 'sk-test-personal-account-2222', 'Personal model'],
   ] as const
   for (const [account, key, name] of accounts) {
-    const { providerId } = saveModelProvider({ name: account, endpoint: ENDPOINT, protocol: 'responses', key }, operator)
+    const { providerId } = saveModelProvider(
+      { name: account, endpoint: ENDPOINT, protocol: 'responses', key },
+      operator,
+    )
     await saveModelProfile(
-      { providerId, name, model: 'vendor/model-a', contextWindow: 128_000, inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+      {
+        providerId,
+        name,
+        model: 'vendor/model-a',
+        contextWindow: 128_000,
+        inputCostPerMtok: 0,
+        cachedInputCostPerMtok: 0,
+        outputCostPerMtok: 0,
+      },
       operator,
       { skipConnectionCheck: true },
     )
@@ -36,7 +47,13 @@ test('the operator mirror keeps one provider per operator account on a shared en
 
   const source = await ensureCliRuntimeModelProfiles(scan, () => operator)
   assert.equal(source.kind, 'operator_mirror')
-  assert.deepEqual(scan.modelProviderRows.list().map(p => p.name).sort(), ['Personal account', 'Team account'])
+  assert.deepEqual(
+    scan.modelProviderRows
+      .list()
+      .map(p => p.name)
+      .sort(),
+    ['Personal account', 'Team account'],
+  )
   const keys = new Map(privateModelProfiles(scan).map(p => [p.name, p.key]))
   assert.deepEqual(Object.fromEntries(keys), {
     'Team model': accounts[0][1],

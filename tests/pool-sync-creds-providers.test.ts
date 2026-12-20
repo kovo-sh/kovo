@@ -21,12 +21,16 @@ const REPO_ROOT = resolve(import.meta.dirname, '..')
 const KEY = 'sk-test-pool-sync-provider-key-9999'
 
 function runRemote(dataDir: string, mode: 'apply' | 'check', payload: string) {
-  const child = spawnSync(process.execPath, ['--input-type=module', '-e', REMOTE_CREDS_PROGRAM, dataDir, mode], {
-    cwd: REPO_ROOT,
-    input: payload,
-    encoding: 'utf8',
-    timeout: 60_000,
-  })
+  const child = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', REMOTE_CREDS_PROGRAM, dataDir, mode],
+    {
+      cwd: REPO_ROOT,
+      input: payload,
+      encoding: 'utf8',
+      timeout: 60_000,
+    },
+  )
   assert.equal(child.status, 0, child.stderr)
   assert.equal(child.stdout.includes(KEY), false, 'the remote program never echoes key bytes')
   return parseCredsResult(child.stdout)
@@ -41,10 +45,24 @@ test('pool-sync --with-creds mirrors the provider once and attaches every model 
   const local = new Store(localDir, { autoRecover: false })
   try {
     const endpoint = 'https://api.provider-a.example/v1'
-    const { providerId } = saveModelProvider({ name: 'Provider A', endpoint, protocol: 'responses', key: KEY }, local)
-    for (const [name, model] of [['Primary', 'vendor/model-a'], ['Fallback', 'vendor/model-b']] as const) {
+    const { providerId } = saveModelProvider(
+      { name: 'Provider A', endpoint, protocol: 'responses', key: KEY },
+      local,
+    )
+    for (const [name, model] of [
+      ['Primary', 'vendor/model-a'],
+      ['Fallback', 'vendor/model-b'],
+    ] as const) {
       await saveModelProfile(
-        { providerId, name, model, contextWindow: 128_000, inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+        {
+          providerId,
+          name,
+          model,
+          contextWindow: 128_000,
+          inputCostPerMtok: 0,
+          cachedInputCostPerMtok: 0,
+          outputCostPerMtok: 0,
+        },
         local,
         { skipConnectionCheck: true },
       )
@@ -55,24 +73,40 @@ test('pool-sync --with-creds mirrors the provider once and attaches every model 
 
   const profiles = readLocalProfiles(localDir, { home: root })
   assert.equal(profiles.profiles.length, 2)
-  assert.equal(profiles.profiles[0]!.row.credentialId, profiles.profiles[1]!.row.credentialId, 'one shared key file')
+  assert.equal(
+    profiles.profiles[0]!.row.credentialId,
+    profiles.profiles[1]!.row.credentialId,
+    'one shared key file',
+  )
   const payload = buildCredsPayload(profiles, new Set(profiles.profiles.map(p => p.row.id)))
 
   const applied = runRemote(remoteDir, 'apply', payload)
   assert.equal(applied.error, undefined)
   assert.deepEqual(
     applied.profiles?.map(p => [p.row, p.cred]),
-    [['ok', 'ok'], ['ok', 'ok']],
+    [
+      ['ok', 'ok'],
+      ['ok', 'ok'],
+    ],
   )
   assert.deepEqual(applied.load, { enabledRows: 2, loaded: 2, errors: [] })
 
   const checked = runRemote(remoteDir, 'check', buildCredsPayload(profiles))
-  assert.deepEqual(checked.profiles?.map(p => [p.row, p.cred, p.applied.length]), [['ok', 'ok', 0], ['ok', 'ok', 0]])
+  assert.deepEqual(
+    checked.profiles?.map(p => [p.row, p.cred, p.applied.length]),
+    [
+      ['ok', 'ok', 0],
+      ['ok', 'ok', 0],
+    ],
+  )
 
   const remote = new Store(remoteDir, { autoRecover: false })
   try {
     assert.equal(remote.modelProviderRows.list().length, 1, 'the shared provider is mirrored once')
-    assert.deepEqual(privateModelProfiles(remote).map(p => p.key), [KEY, KEY])
+    assert.deepEqual(
+      privateModelProfiles(remote).map(p => p.key),
+      [KEY, KEY],
+    )
   } finally {
     remote.close()
   }

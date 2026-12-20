@@ -423,14 +423,18 @@ function enabledProfileCredentials(db: DatabaseSync): EnabledProfileCredential[]
       'join model_providers v on v.id = p.provider_id where p.enabled = 1 order by p.priority desc, p.updated_at desc'
     : 'select id, null as provider_id, credential_id, name, model from model_profiles where enabled = 1 ' +
       'order by priority desc, updated_at desc'
-  const text = (value: unknown) => (value === null || value === undefined ? undefined : String(value))
-  return db.prepare(sql).all().map(row => ({
-    id: text(row.id),
-    provider_id: text(row.provider_id) ?? null,
-    credential_id: text(row.credential_id),
-    name: text(row.name),
-    model: text(row.model),
-  }))
+  const text = (value: unknown) =>
+    value === null || value === undefined ? undefined : String(value)
+  return db
+    .prepare(sql)
+    .all()
+    .map(row => ({
+      id: text(row.id),
+      provider_id: text(row.provider_id) ?? null,
+      credential_id: text(row.credential_id),
+      name: text(row.name),
+      model: text(row.model),
+    }))
 }
 
 /**
