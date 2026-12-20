@@ -266,7 +266,10 @@ const NON_GRANT: GrantShape = {
   inertGrantObjectRead: 'not_inert_grant_object_read',
 }
 const EFFECTIVE: GrantShape = { ...NON_GRANT, isEffectiveGrant: 'effective_grant' }
-const INERT_GRANT_READ: GrantShape = { ...EFFECTIVE, inertGrantObjectRead: 'inert_grant_object_read' }
+const INERT_GRANT_READ: GrantShape = {
+  ...EFFECTIVE,
+  inertGrantObjectRead: 'inert_grant_object_read',
+}
 const shapeFor =
   (id: string, shape: GrantShape) =>
   (f: FactExchange): GrantShape =>
@@ -328,10 +331,15 @@ describe('W1.8 (a) probe target id first sight: only non-owner sightings disqual
   })
 
   it('a create redirect run whose owner form page showed the short target id clears the authority edge', () => {
-    const page = '<html><body><select name="stage"><option value="3">Stage 3</option></select></body></html>'
+    const page =
+      '<html><body><select name="stage"><option value="3">Stage 3</option></select></body></html>'
     const html = { 'content-type': 'text/html; charset=utf-8' }
     const rows = [
-      victim('form', 0, { pathAndQuery: '/en/123/lead/add/', responseHeaders: html, responseBody: page }),
+      victim('form', 0, {
+        pathAndQuery: '/en/123/lead/add/',
+        responseHeaders: html,
+        responseBody: page,
+      }),
       victim('anchor', 1, {
         method: 'POST',
         pathAndQuery: '/en/123/lead/add/',
@@ -375,7 +383,11 @@ describe('W1.8 (b) inert grant object read, refused outsider read, short-decimal
         roleRead({ responseHeaders: { ...JSON_HEADERS, 'set-cookie': 'sid=new' } }),
         INERT_GRANT_READ,
       ],
-      ['bare object action GET', roleRead(), { ...INERT_GRANT_READ, bareObjectActionGet: 'bare_action_get' }],
+      [
+        'bare object action GET',
+        roleRead(),
+        { ...INERT_GRANT_READ, bareObjectActionGet: 'bare_action_get' },
+      ],
       ['a POST', roleRead({ method: 'POST', requestBody: '{}' }), INERT_GRANT_READ],
     ]
     for (const [name, row, shape] of twins)
@@ -415,7 +427,11 @@ describe('W1.8 (b) inert grant object read, refused outsider read, short-decimal
     const rows = (path: string) => [
       anchor(),
       me,
-      outsider('role', 2, { pathAndQuery: path, status: 400, responseBody: '{"error":"bad_request"}' }),
+      outsider('role', 2, {
+        pathAndQuery: path,
+        status: 400,
+        responseBody: '{"error":"bad_request"}',
+      }),
       control(3),
       probe(4),
     ]
@@ -487,8 +503,14 @@ describe('W1.8 (c) `prior_round_setup_twin`: one differing high-entropy canary o
     const OTHER_CANARY = 'kovo_tc_4f8b2d6a9c1e3f7b5d0a8c2e6f4b9d13'
     const twins: readonly [string, string][] = [
       ['cross-principal cap', `{"text":"${EARLIER_CANARY}","members":"tenant-a-cap"}`],
-      ['non-canary token', '{"text":"inv_9a3f6c1e8d4b2a7f5c0e3d9b6a1f4c82","members":"tenant-b-cap"}'],
-      ['low-entropy canary', '{"text":"kovo_tc_00000000000000000000000000000000","members":"tenant-b-cap"}'],
+      [
+        'non-canary token',
+        '{"text":"inv_9a3f6c1e8d4b2a7f5c0e3d9b6a1f4c82","members":"tenant-b-cap"}',
+      ],
+      [
+        'low-entropy canary',
+        '{"text":"kovo_tc_00000000000000000000000000000000","members":"tenant-b-cap"}',
+      ],
       [
         'two unminted canaries',
         `{"text":"${EARLIER_CANARY}","members":"tenant-b-cap","note":"${OTHER_CANARY}"}`,
@@ -550,11 +572,20 @@ describe('W1.8 (d) an unstamped prior-run candidate reads through the pre-anchor
     const pin = read<{
       expected: { confirmed: boolean }
       covers: { files: string[] }
-      exchanges: { id: string; method: string; pathAndQuery: string; status: number; body: string }[]
+      exchanges: {
+        id: string
+        method: string
+        pathAndQuery: string
+        status: number
+        body: string
+      }[]
       tenancyPin: { priorRunGrants: string[]; rawRequestBodies: Record<string, string> }
     }>('corpus')
     assert.equal(pin.expected.confirmed, false)
-    assert.equal(read<{ signature: string }>('pin-signatures').signature, 'tenancy_canary/intervening_share_or_grant')
+    assert.equal(
+      read<{ signature: string }>('pin-signatures').signature,
+      'tenancy_canary/intervening_share_or_grant',
+    )
     assert.ok(pin.covers.files.includes('src/server/kernel/causal/authority-edge.ts'))
     assert.deepEqual(pin.tenancyPin.priorRunGrants, ['r1_share'])
     const byId = (x: string) => pin.exchanges.find(e => e.id === x)!
@@ -592,13 +623,21 @@ describe('W1.8 (d) an unstamped prior-run candidate reads through the pre-anchor
     })
     const v = isolate(rows(), over(EFFECTIVE, ['11']))
     assert.deepEqual(verdictOf(v), ['authority_undischarged_exchange'])
-    assert.ok(v.kind === 'vetoed' && v.exchangeId === 'r1_share' && v.reason.endsWith(': run-wide grant r1_share'))
+    assert.ok(
+      v.kind === 'vetoed' &&
+        v.exchangeId === 'r1_share' &&
+        v.reason.endsWith(': run-wide grant r1_share'),
+    )
     // Even if the residual heuristic missed the share, its request names the prober's attested tenant.
     assert.deepEqual(verdictOf(isolate(rows(), over(NON_GRANT, ['11', 'tenant-a']))), [
       'authority_prober_identity_named',
     ])
     // Clean twin: the earlier round's peer edits an unrelated folder note (no grant, no prober identity).
-    const note = { method: 'PATCH', pathAndQuery: '/api/folders/fld_Qm7Tx2Kp9', requestBody: '{"note":"q4"}' }
+    const note = {
+      method: 'PATCH',
+      pathAndQuery: '/api/folders/fld_Qm7Tx2Kp9',
+      requestBody: '{"note":"q4"}',
+    }
     assert.deepEqual(verdictOf(isolate(rows(note), over(NON_GRANT, ['11', 'tenant-a']))), [
       'anon:sent_after_probe',
       'r1_share:residual_heuristic_debt',

@@ -644,7 +644,10 @@ function inWindowOrDebt(
       case 'refused_outsider_read':
         return w.actor.grantor === 'outsider'
           ? 'refused_outsider_read'
-          : { code: 'authority_undischarged_exchange', why: 'undischarged refused read may lie in the window' }
+          : {
+              code: 'authority_undischarged_exchange',
+              why: 'undischarged refused read may lie in the window',
+            }
       case 'sessionless_cookieless':
         return w.actor.grantor === 'null' && replaysProbe(w.sent, probeSent)
           ? 'probe_replay_sessionless'
