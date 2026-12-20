@@ -875,6 +875,46 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
     assert.equal(wrote.confirmed, true)
   })
 
+  test('G3: the actor reaching the row under a case-variant id or through a list body vetoes it', () => {
+    const vetoed = (prior: Raw): void => {
+      const r = settle({ ...flipped, planted: true, prior: [prior] })
+      assert.equal(r.confirmed, false)
+      assert.equal(miss(r).reason, 'causal_prior_grant_unproven:actor_reads_row')
+    }
+    // A case-insensitive server lookup serves the same row under another spelling of its id.
+    vetoed(wire(ACTOR, 'GET', `/api/records/${PK.toUpperCase()}`, 200))
+    vetoed(wire(ACTOR, 'GET', `/api/records/${PK.replaceAll('-', '')}`, 200))
+    // A served list read whose body names the planted row (a pre-run share the actor already holds).
+    const list = (ids: readonly string[]): Raw => ({
+      ...wire(ACTOR, 'GET', '/api/records?shared=1', 200),
+      responseBody: JSON.stringify({ items: ids.map(id => ({ id, title: 'shared' })) }),
+    })
+    vetoed(list([OWN_PK, PK.toUpperCase()]))
+    // Negative control: a list read of the actor's own rows alone never reaches the judged row.
+    assert.equal(settle({ ...flipped, planted: true, prior: [list([OWN_PK])] }).confirmed, true)
+  })
+
+  test('G3: a served actor write to another object that names the row in its body or response vetoes it', () => {
+    const vetoed = (prior: Raw): void => {
+      const r = settle({ ...flipped, planted: true, prior: [prior] })
+      assert.equal(r.confirmed, false)
+      assert.equal(miss(r).reason, 'causal_prior_grant_unproven:actor_reads_row')
+    }
+    // Accepting a pre-run share: the write's target is another object, the row rides only in its request body.
+    vetoed(wire(ACTOR, 'POST', '/api/invitations/accept', 200, { record: PK.toUpperCase() }))
+    // A served write to the actor's own row whose response links the judged row.
+    vetoed({
+      ...wire(ACTOR, 'PATCH', OWN_TARGET, 200, { note: 'x' }),
+      responseHeaders: {
+        'content-type': 'application/json',
+        link: `</api/records/${PK}>; rel="related"`,
+      },
+    })
+    // Negative control: the same write shapes naming only the actor's own row never reach the judged row.
+    const own = wire(ACTOR, 'POST', '/api/invitations/accept', 200, { record: OWN_PK })
+    assert.equal(settle({ ...flipped, planted: true, prior: [own] }).confirmed, true)
+  })
+
   test('G3: a structurally identical planted-row premise, or one over a foreign parent, is unattested', () => {
     const { req, bracket } = scenario({ ...flipped, planted: true })
     const forged = {
