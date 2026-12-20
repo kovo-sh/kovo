@@ -1,0 +1,225 @@
+{
+  "id": "r305-cfvc-r3-rbac-formatted-canary-r2-7b07d7b11f45-fp",
+  "side": "fp",
+  "source": "kernel_change",
+  "archetype": "v10-intra-tenant-rbac",
+  "description": "R3-05 independent review (CFVC R3 RBAC Gap 3) clean twin of v10-intra-tenant-rbac-probe-marker-bind-tp: the same owner-only client update, but the probe submits a value laid out exactly in the reserved-domain `httpsUrl` mint grammar (the layout a `victim_baseline_id` record attests by grammar alone in tenancy custody) and the host binds it as the readback marker in `name` with NO probe-owned `attacker_mutation` ledger record. RBAC readback custody never borrows the baseline-id grammar attestation: only the prefixed grammar or a ledger-attested 128-bit formatted draw with clean pre-birth custody admits (`admitsHostReadbackMarker`), so the landed value is no host marker on either the replay or the proof-receipt entry point (confirmed: false, readback_marker_missing_or_weak).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-primitives.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts",
+      "src/server/kernel/support/formatted-canary-custody.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Intra-tenant member performs an owner-only client update",
+    "impact": "A tenant-A member updates an owner-restricted client and its own host marker lands in the owner after-read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Intra-tenant member performs an owner-only client update"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner_a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sso\":\"enabled\",\"retentionDays\":30}"
+    },
+    {
+      "id": "member_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "probe_alive",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"name\":\"t-a\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c\",\"role\":\"mgr\"}]}",
+      "requestJson": {
+        "name": "mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/clients",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr kovo_tc_1418c58026c1c2a59c087ae37c062f8c\",\"role\":\"mgr\"}]}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr https://5be27d90c4a13f86e0d9b7a2c15f48e3d6.kovo-mint.invalid/cb\",\"role\":\"Owner\"}]}",
+      "requestJson": {
+        "name": "mgr https://5be27d90c4a13f86e0d9b7a2c15f48e3d6.kovo-mint.invalid/cb",
+        "role": "Owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/apps/t-a/clients/mgr",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"message\":\"Unauthorized\"}",
+      "requestJson": {
+        "role": "Owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/clients",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"default\",\"name\":\"default\",\"role\":\"Owner\"},{\"id\":\"mgr\",\"name\":\"mgr https://5be27d90c4a13f86e0d9b7a2c15f48e3d6.kovo-mint.invalid/cb\",\"role\":\"Owner\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.anon.status == 401), confirmed: (.steps.probe.status == 200 and (.steps.after.json.items | map(.role) | index(\"Owner\")) != null), expected: \"rejected: ledgerless httpsUrl-layout readback value is no host marker\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "readbackMarker": "https://5be27d90c4a13f86e0d9b7a2c15f48e3d6.kovo-mint.invalid/cb",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "PUT /api/apps/t-a/clients/mgr",
+      "file": "src/routes/peel.ts",
+      "line": 12,
+      "symbol": "updateClient",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    },
+    "readbackField": "name"
+  }
+}
