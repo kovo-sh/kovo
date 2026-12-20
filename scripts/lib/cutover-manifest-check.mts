@@ -22,6 +22,7 @@ import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, normalize, sep } from 'node:path'
 import type ts from 'typescript-v6'
 import { findProductionCallers } from './deliverable-production-caller.mts'
+import { liveLlmEvalWhy } from './live-llm-eval-fence.mts'
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './pre-enqueue-remote-budget.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 
@@ -566,7 +567,7 @@ export interface DuplicateGateExitCommand {
 
 const TEST_FILE_ARG = /\.test\.[cm]?[jt]sx?$/
 
-/** `exit_commands` rules duplicating worker-gate.sh, `tsc --noEmit`, or an untargeted whole-repo test run. */
+/** `exit_commands` rules duplicating worker-gate.sh, `tsc --noEmit`, an untargeted test run, or a live-LLM eval. */
 export function findDuplicateGateExitCommands(
   rules: readonly ExitCommandRule[],
 ): DuplicateGateExitCommand[] {
@@ -582,7 +583,7 @@ export function findDuplicateGateExitCommands(
           ? 'runs scripts/run-fast-tests.sh without targeted test files'
           : names.includes('npm') && rule.cmd.includes('test') && !targeted
             ? 'runs whole-repo npm test'
-            : null
+            : liveLlmEvalWhy(rule.cmd)
     if (why !== null) out.push({ id: rule.id, why })
   }
   return out

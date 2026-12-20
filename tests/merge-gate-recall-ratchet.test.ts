@@ -1,0 +1,168 @@
+/**
+ * DJ-5 S4 merge-gate recall ratchet + live-LLM fence:
+ *  - `runPreEnqueueRecallRatchet` runs this repo's real base-pinned `$0` graders (Tier 2 replay + gauntlet smoke) with
+ *    no provider credentials reachable, and fails / stays inconclusive / skips exactly as the gate needs (loopback
+ *    stub graders in a scratch git repo: a candidate rewriting its grader is still graded by the base's copy);
+ *  - the static invariant and the Deliverable Check `exit_commands` lint reject live-LLM evals and pass the `$0` ones.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createRepoContext, runInvariants } from '../scripts/check-repo-invariants.mts'
+import {
+  findDuplicateGateExitCommands,
+  type ExitCommandRule,
+} from '../scripts/lib/cutover-manifest-check.mts'
+import {
+  RECALL_RATCHET_BUDGET_MS,
+  recallRatchetFailure,
+  runPreEnqueueRecallRatchet,
+} from '../scripts/lib/pre-enqueue-recall-ratchet.mts'
+import { invariant as fence } from '../scripts/static-invariants/no-live-llm-in-merge-gate.mts'
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '..')
+const scratch = mkdtempSync(join(process.env.KOVO_TMPDIR ?? tmpdir(), 'kovo-recall-ratchet-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+
+const git = (cwd: string, ...args: string[]): string => {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  return r.stdout.trim()
+}
+const write = (root: string, rel: string, body: string): void => {
+  mkdirSync(dirname(join(root, rel)), { recursive: true })
+  writeFileSync(join(root, rel), body)
+}
+/** An env with no provider credential reachable: a grader that tried a live call could not authenticate. */
+function offlineEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { NODE_TEST_CONTEXT: '', KOVO_DATA_DIR: join(scratch, 'no-data') }
+  for (const [k, v] of Object.entries(process.env))
+    if (!/API_KEY|TOKEN|SECRET|NODE_TEST_CONTEXT|KOVO_DATA_DIR/.test(k)) env[k] = v
+  return env
+}
+
+/** A scratch repo whose base commit carries stub graders; the candidate working tree then rewrites them. */
+function stubRepo(
+  name: string,
+  base: { tier2: string; smoke: string },
+): { wt: string; sha: string } {
+  const wt = join(scratch, name)
+  write(wt, 'scripts/eval-tier2-judged-replay.mts', base.tier2)
+  write(wt, 'scripts/flash-gauntlet.mts', base.smoke)
+  write(wt, 'src/app.ts', 'export const a = 1\n')
+  git(wt, 'init', '-q', '-b', 'main')
+  git(wt, 'add', '-A')
+  git(wt, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'base')
+  return { wt, sha: git(wt, 'rev-parse', 'HEAD') }
+}
+const PASS = 'process.exit(0)\n'
+const FAIL = "process.stdout.write('clean twin app-a/case-1 FP=1\\n'); process.exit(1)\n"
+
+test('the real base-pinned $0 graders pass on this tree, offline and inside the budget', () => {
+  const sha = git(REPO, 'rev-parse', 'HEAD')
+  const r = runPreEnqueueRecallRatchet({ repoRoot: REPO, base: sha, env: offlineEnv() })
+  assert.equal(r.kind, 'conclusive', JSON.stringify(r))
+  assert.ok(r.kind === 'conclusive')
+  assert.deepEqual(
+    { ok: r.value.ok, tier2: r.value.tier2ReplayOk, smoke: r.value.gauntletSmokeOk },
+    { ok: true, tier2: true, smoke: true },
+    r.value.detail,
+  )
+  assert.ok(r.value.elapsedMs < RECALL_RATCHET_BUDGET_MS, `${r.value.elapsedMs}ms`)
+})
+
+test('a failing base grader fails closed even when the candidate rewrites it to exit 0', () => {
+  const { wt, sha } = stubRepo('fail', { tier2: FAIL, smoke: PASS })
+  write(wt, 'scripts/eval-tier2-judged-replay.mts', PASS) // the branch's own copy is never the grader
+  const r = runPreEnqueueRecallRatchet({ repoRoot: wt, base: sha, env: offlineEnv() })
+  assert.ok(r.kind === 'conclusive' && !r.value.ok, JSON.stringify(r))
+  assert.equal(r.value.tier2ReplayOk, false)
+  assert.equal(r.value.gauntletSmokeOk, true)
+  assert.match(r.value.detail, /eval-tier2-judged-replay\.mts@\w{12} --json -> exit 1\n.*FP=1/)
+})
+
+test('the tree gate: src change fails typed `static`, non-src diff never spawns, a hang is inconclusive', () => {
+  const { wt, sha } = stubRepo('gate', { tier2: PASS, smoke: FAIL })
+  const lines: string[] = []
+  const deps = { env: offlineEnv(), log: (l: string) => lines.push(l) }
+  const fail = recallRatchetFailure(wt, { main: sha, changedFiles: ['src/app.ts'] }, deps)
+  assert.ok(fail.kind === 'conclusive' && fail.value, JSON.stringify(fail))
+  assert.equal(fail.value.reason, 'static')
+  assert.match(
+    fail.value.firstError,
+    /^PRE_ENQUEUE_RECALL_RATCHET FAIL: node scripts\/flash-gauntlet\.mts@/,
+  )
+  assert.match(lines[0] ?? '', /status=fail tier2_replay=pass gauntlet_smoke=fail/)
+
+  const spawn = () => assert.fail('a diff outside src must not spawn a grader')
+  const skip = recallRatchetFailure(
+    wt,
+    { main: sha, changedFiles: ['docs/x.md'] },
+    { ...deps, spawn },
+  )
+  assert.deepEqual(skip, { kind: 'conclusive', value: null })
+
+  const hung = stubRepo('hung', { tier2: 'setInterval(() => {}, 1000)\n', smoke: PASS })
+  const r = runPreEnqueueRecallRatchet({
+    repoRoot: hung.wt,
+    base: hung.sha,
+    env: offlineEnv(),
+    budgetMs: 1500,
+  })
+  assert.equal(r.kind, 'inconclusive', JSON.stringify(r))
+})
+
+const rule = (id: string, ...cmd: [string, ...string[]]): ExitCommandRule => ({
+  id,
+  cmd,
+  expectExit: 0,
+  stdout: { kind: 'any' },
+  cwd: '.',
+})
+
+test('Deliverable Check exit_commands: live-LLM evals are rejected, $0 smoke / replay pass', () => {
+  const flagged = findDuplicateGateExitCommands([
+    rule('dx', 'node', 'scripts/flash-dx-eval.mts', '--json'),
+    rule('live', 'node', 'scripts/flash-gauntlet.mts', '--mode', 'live'),
+    rule('nomode', 'node', 'scripts/flash-gauntlet.mts', '--json'),
+    rule('smoke', 'node', 'scripts/flash-gauntlet.mts', '--mode', 'smoke', '--json'),
+    rule('replay', 'node', 'scripts/eval-tier2-judged-replay.mts', '--json'),
+    rule('test', 'node', '--test', 'tests/merge-gate-recall-ratchet.test.ts'),
+  ])
+  assert.deepEqual(
+    flagged.map(f => f.id),
+    ['dx', 'live', 'nomode'],
+  )
+  assert.match(flagged[0]!.why, /live-LLM scripts\/flash-dx-eval\.mts/)
+  assert.match(flagged[1]!.why, /--mode live/)
+})
+
+test('no-live-llm-in-merge-gate: fixtures, a live gauntlet in a merge-train script, and the real tree', () => {
+  const tree = (files: Readonly<Record<string, string>>): string => {
+    const root = mkdtempSync(join(scratch, 'fence-'))
+    for (const [rel, body] of Object.entries(files)) write(root, rel, body)
+    return root
+  }
+  const bad = runInvariants([fence], createRepoContext(tree(fence.fixtures.violating)))
+  const msgs = bad.rules.flatMap(r => r.violations)
+  assert.equal(msgs.length, 4, msgs.join('\n'))
+  assert.ok(
+    msgs.some(m =>
+      m.startsWith('scripts/run-fast-tests.sh:3: runs scripts/flash-gauntlet.mts --mode live'),
+    ),
+  )
+  const good = runInvariants([fence], createRepoContext(tree(fence.fixtures.clean)))
+  assert.deepEqual(
+    good.rules.flatMap(r => r.violations),
+    [],
+  )
+  const real = runInvariants([fence], createRepoContext(REPO))
+  assert.deepEqual(
+    real.rules.flatMap(r => r.violations),
+    [],
+  )
+})

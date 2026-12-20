@@ -9,8 +9,9 @@
  *   - Trap-2: the marker in an owner's single-key row AND in a multi-column-key row refuses `row_ambiguous` (two rows),
  *     never adopts the single-key row;
  *   - Trap-3: a multi-column-key row referencing another persona (or both) refuses `owner_fk_foreign`;
- *   - TP-2 / Trap-4: an unreachable sidecar DB is isolated (warning) while the primary's multi-column-key row adopts;
- *     a marker only the sidecar could hold stays `database_unverified`.
+ *   - Trap-4: an unreachable sidecar DB is isolated (warning, never read): the primary's keyable multi-column-key row
+ *     and an absent marker both refuse `database_unverified` (the sidecar may hold the marker too), while a refusal the
+ *     primary already decided (`row_unkeyed`) stands.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -180,19 +181,15 @@ describe('multi-column-key row adoption', () => {
 })
 
 describe('sidecar isolation through the cross-database entry', () => {
-  test('TP-2: the primary multi-column-key row adopts; the unreachable sidecar is a warning', async () => {
-    const outcome = await adopt(['keyedJoin'], true)
-    assert.deepEqual(outcome.rows.map(brief), ['adopted:doc_notes:handle=note-a1:body'])
-    assert.equal(outcome.unreachable.length, 1)
-    assert.ok(outcome.unreachable[0]!.startsWith(`sqlite@ctr-app:${SIDECAR_FILE}: `))
-  })
-
-  test('Trap-4: a marker no reachable DB holds stays database_unverified while the sidecar is unchecked', async () => {
-    const outcome = await adopt(['absent', 'unkeyedJoin'], true)
+  test('Trap-4: an unchecked sidecar vetoes adoption and absence; a decided refusal stands', async () => {
+    const outcome = await adopt(['keyedJoin', 'absent', 'unkeyedJoin'], true)
     assert.deepEqual(outcome.rows.map(brief), [
+      'refused:database_unverified:doc_notes',
       'refused:database_unverified:-',
       'refused:row_unkeyed:doc_tags',
     ])
+    assert.equal(outcome.unreachable.length, 1)
+    assert.ok(outcome.unreachable[0]!.startsWith(`sqlite@ctr-app:${SIDECAR_FILE}: `))
     assert.equal(outcome.adoptedRowsByPersona.size, 0)
   })
 })
