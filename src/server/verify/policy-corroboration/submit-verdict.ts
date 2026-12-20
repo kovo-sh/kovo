@@ -46,7 +46,10 @@ INTENTIONALLY_OPEN_OR_UNSPECIFIED fits a resource with no sibling guard (e.g. a 
 or visibility flag, or self-scoping to the current user; a missing guard on this handler alone is not enough
 until the siblings and shared policies are checked. Cite the executable source lines the label relies on: each
 citation is a repo-relative path (relative to /repos) and a 1-based inclusive line range at the committed
-revision. Comments, docs, OpenAPI text and blank lines never count as evidence.`.replaceAll('\n', ' ')
+revision. Comments, docs, OpenAPI text and blank lines never count as evidence.`.replaceAll(
+  '\n',
+  ' ',
+)
 
 /** The per-call `submit_verdict` schema: `label` offered exactly in `labels` order. */
 export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSchema {
