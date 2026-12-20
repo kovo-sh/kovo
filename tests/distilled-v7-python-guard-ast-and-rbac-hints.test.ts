@@ -10,6 +10,7 @@
  *     `interveningExchangeId` as repair hints.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -457,7 +458,7 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
       exchanges,
       { oracle: 'intra_tenant_rbac', script: '' },
       undefined,
-      mark,
+      markerMintForTest(mark),
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'intervening_role_mutation', `${out.reasonCode}: ${out.hint}`)

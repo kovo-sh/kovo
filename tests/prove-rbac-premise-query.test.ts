@@ -8,6 +8,7 @@
  *     audit-worker zero-egress admission, and a real worker session over the hosted runtime on 127.0.0.1 that sends 0.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -227,7 +228,7 @@ function harness(guardAnchors: ProveGuardAnchorPort, roleWitnesses: ProveRoleWit
       exchanges,
       { oracle: 'intra_tenant_rbac', script: '', ...(guardAnchor ? { guardAnchor } : {}) },
       undefined,
-      MARK,
+      markerMintForTest(MARK),
     )
   }
   const query = (q: Partial<RbacPremiseOperationQuery> & { target: string }) => {

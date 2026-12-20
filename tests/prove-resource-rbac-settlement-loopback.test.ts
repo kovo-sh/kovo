@@ -10,6 +10,7 @@
  *       retired `verify/inline/persona-role-order.ts`.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { rankRole } from '../src/server/core/auth/persona-rank.ts'
@@ -233,7 +234,7 @@ async function settleRound(xs: RecordedProveExchange[]) {
     xs,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    MARK,
+    markerMintForTest(MARK),
   )
   return { out, counters }
 }

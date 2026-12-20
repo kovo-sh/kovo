@@ -10,6 +10,7 @@
  *     a same-resource guarded sibling from ANOTHER file (clean twin: zero cross-file sibling binding).
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -180,7 +181,7 @@ async function settle(opts: {
     opts.exchanges,
     { oracle: 'intra_tenant_rbac', script: '', guardAnchor: STALE },
     undefined,
-    MARK,
+    markerMintForTest(MARK),
   )
   return { out, premise: premise as IntraTenantRbacInput['premise'] | null, counters, kernelCalls }
 }

@@ -42,6 +42,7 @@
         "sameDecodedQuery",
         "unambiguousPeerBody",
         "slotPorts",
+        "admitsHostReadbackMarker",
         "markerSwapControl",
         "stageExit",
         "stageRejected",

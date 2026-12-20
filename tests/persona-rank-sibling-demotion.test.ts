@@ -8,6 +8,7 @@
  *   - an `intervening_role_mutation` rejection keeps its kernel code but coaches an in-round re-witness.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { describe, it } from 'node:test'
 import {
   createPersonaRankPort,
@@ -219,7 +220,7 @@ async function settle(ledger: LiveRoleDenialLedger, exchanges: RecordedProveExch
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    MARK,
+    markerMintForTest(MARK),
   )
   return { out, counters }
 }

@@ -11,6 +11,7 @@
  *     readback selection.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { describe, it } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
@@ -374,7 +375,7 @@ function scenario(alive: 'bound' | 'unbound', factLog: 'recorded' | 'unrecorded'
     round,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    MARK,
+    markerMintForTest(MARK),
   ).then(out => ({ out, counters, sent }))
 }
 

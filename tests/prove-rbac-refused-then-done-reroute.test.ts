@@ -8,6 +8,7 @@
  * refusal by a persona other than the probe's.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { describe, test } from 'node:test'
 import { normalizePathTemplate } from '../src/server/core/url/path-shape.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
@@ -119,7 +120,7 @@ async function settle(exchanges: RecordedProveExchange[]) {
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    CANARY,
+    markerMintForTest(CANARY),
   )
   return { out, counters }
 }

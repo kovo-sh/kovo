@@ -16,6 +16,11 @@ import {
   type ObligationResult,
   type ProofOf,
 } from '../primitives/index.ts'
+import {
+  admitsSeedCanary,
+  formattedPreBirthVeto,
+  mintRecordDrawOf,
+} from '../support/formatted-canary-custody.ts'
 import { HOST_MARKER_RE } from '../support/rbac-probe-marker.ts'
 import type { SlotDeltaPorts } from '../support/rbac-slot-delta.ts'
 import { credIdentity } from '../support/request-credentials.ts'
@@ -26,9 +31,11 @@ import {
 } from '../support/rbac-wire-premise-kit.ts'
 import { isLossyWireJson } from '../support/wire-collision.ts'
 import type { DynamicRolePremise } from '../causal/rbac-dynamic-premise-eval.ts'
+import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
 import type { KernelCitations } from './tenancy-prior-grant-scope.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
 import {
+  buildOracleFactGraph,
   canonicalBodyText,
   isAnonExchange,
   normStr,
@@ -37,6 +44,7 @@ import {
   sameBodyReading,
   sameConcreteTarget,
   sameQueryReading,
+  servedCustodyMayHold,
 } from './tenancy-visibility.ts'
 
 export type RoleDefiningEffectKind =
@@ -141,6 +149,11 @@ export interface IntraTenantRbacInput {
   /** Host-minted marker + field showing it post-mutation. */
   readonly readbackMarker?: string
   readonly readbackField?: string
+  /**
+   * CFVC R3: the host mint ledger (`HostCanaryMintRecord`). A formatted strict-field `readbackMarker` is the host's only
+   * through its record here ({@link admitsHostReadbackMarker}); absent = no record, so only the prefixed grammar admits.
+   */
+  readonly hostMintLedger?: readonly HostCanaryMintRecord[]
 }
 export interface IntraTenantRbacVerdict {
   readonly confirmed: boolean
@@ -350,6 +363,76 @@ export const slotPorts = (view: View): SlotDeltaPorts => ({
   before: (x, y) => orderedIds(view, x.exchangeId, y.exchangeId),
   sameObject: (x, y) => sameReadbackObject(view, x, y),
 })
+/**
+ * CFVC R3 (RBAC Gap 3): is `marker` the host's readback marker? The prefixed `kovo_rb_` / `kovo_tc_` grammar
+ * ({@link HOST_MARKER_RE}), or a formatted strict-field mint (`formatted-canary-custody.ts`) whose host ledger record
+ * attests all of: purpose `attacker_mutation`, owned by the probe actor (persona and tenant), a host-named
+ * `formatted_mint` draw clearing the 128-bit bar ({@link admitsSeedCanary}), and pre-birth custody (no proof response
+ * carried it before the probe actor first sent it, {@link rbacPreBirthVeto}). Grammar alone never attests a formatted
+ * layout (a target may issue a slug / UUID itself), so an unrecorded one stays refused.
+ */
+export function admitsHostReadbackMarker(input: IntraTenantRbacInput, marker: string): boolean {
+  if (HOST_MARKER_RE.test(marker)) return true
+  const { actorPersona, actorTenant } = input.probeExchange
+  const record = (input.hostMintLedger ?? []).find(
+    m =>
+      m.canary === marker &&
+      m.purpose === 'attacker_mutation' &&
+      normStr(m.ownerPersona) !== '' &&
+      normStr(m.ownerPersona) === normStr(actorPersona) &&
+      normStr(m.ownerTenant) === normStr(actorTenant),
+  )
+  return (
+    record !== undefined &&
+    mintRecordDrawOf(record).kind === 'formatted_mint' &&
+    admitsSeedCanary(marker, record) &&
+    !rbacPreBirthVeto(input, record)
+  )
+}
+/**
+ * Pre-birth custody of a formatted marker over every RBAC proof exchange (`formattedPreBirthVeto`; `true` = veto). The
+ * role slots the custody leaf names are passed through; the privileged control and capability-unlock pair join the
+ * transcript. Host order and request bodies are read only through one sealed view of the proof; `victimCanary` is
+ * unread by pre-birth custody (an RBAC proof has no victim seed).
+ */
+function rbacPreBirthVeto(input: IntraTenantRbacInput, record: HostCanaryMintRecord): boolean {
+  const joined = [
+    input.privilegedControlExchange,
+    input.capabilityUnlockBeforeExchange,
+    input.capabilityUnlockAfterExchange,
+  ].filter((x): x is Ex => x !== undefined)
+  const custody = {
+    victimCanary: '',
+    hostMintLedger: input.hostMintLedger ?? [],
+    probeExchange: input.probeExchange,
+    ...(input.beforeReadExchange ? { beforeReadExchange: input.beforeReadExchange } : {}),
+    ...(input.afterReadExchange ? { afterReadExchange: input.afterReadExchange } : {}),
+    controlExchanges: input.controlExchanges ?? [],
+    anonExchanges: input.anonExchanges ?? [],
+    transcript: [...(input.transcript ?? []), ...joined],
+    priorRunGrants: input.priorRunGrants ?? [],
+  }
+  return formattedPreBirthVeto(custody, record, oracleFactId, proof => {
+    const g = buildOracleFactGraph(proof),
+      v = sealFactTranscript(g.exchanges)
+    const f = (x: Ex) => g.exchangesById.get(oracleFactId(x))
+    const body = (x: Ex) => {
+      const fx = f(x)
+      return v && fx ? sealedRequestBody(v, fx) : null
+    }
+    return {
+      requestPlanes: x => {
+        const [fx, b] = [f(x), body(x)]
+        return fx && b ? [fx.pathAndQuery, b.text] : null
+      },
+      // Veto polarity: the k2 any-decode-depth custody matcher; a value under its opaque floor (never an admitted
+      // formatted draw) may serve (fail closed).
+      mayServe: x => servedCustodyMayHold(x, record.canary) ?? true,
+      responseHeaderValues: x => Object.values(x.responseHeaders ?? {}),
+      surelyBefore: (a, b) => orderedIds(v, oracleFactId(a), oracleFactId(b)),
+    }
+  })
+}
 /** Non-REST mutation control equal to the probe modulo host-marker leaves (host parity). */
 export function markerSwapControl(
   cf: FactExchange,

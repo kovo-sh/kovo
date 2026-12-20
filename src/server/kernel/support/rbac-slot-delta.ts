@@ -17,7 +17,6 @@ import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { boundedCanonicalJson, walkJsonLeavesBounded } from './bounded-json-walk.ts'
-import { HOST_MARKER_RE } from './rbac-probe-marker.ts'
 import { principalCredParity } from './request-credentials.ts'
 import { sealFactCustodyView, type FactCustodyView } from './scoped-capability-lattice.ts'
 import { normStr } from './tenant-identity.ts'
@@ -46,6 +45,10 @@ export interface SlotDeltaPorts {
 }
 /** The probe's host marker claim: the marker, the privileged field it lands in, and the probe's sealed JSON body. */
 interface SlotMarkerClaim {
+  /**
+   * A marker the oracle already admitted as the host's (`admitsHostReadbackMarker`: the prefixed grammar, or a
+   * ledger-attested formatted mint); this leaf judges only where it landed.
+   */
   readonly marker: string
   readonly field: string
   readonly submitted: unknown
@@ -188,7 +191,7 @@ export function assessRowCreationSlotDelta(
   ports: SlotDeltaPorts,
 ): SlotDelta {
   const { marker, field } = claim
-  if (!HOST_MARKER_RE.test(marker) || !field || !ownFieldCarries(claim.submitted, field, marker))
+  if (!marker || !field || !ownFieldCarries(claim.submitted, field, marker))
     return refuted('slot_delta_marker_unbound')
   const w = isolatedSlotWindow(facts, probe, before, after, ports)
   if (w.kind === 'refuted') return w

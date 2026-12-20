@@ -374,13 +374,8 @@ export function captureTenancyCanarySnapshot(
   const facts = exchangeFamilyFacts(input, [anchor, input.probeExchange, input.victimSetupExchange, input.beforeReadExchange,
     input.afterReadExchange, input.attackerBaselineExchange,
     ...(w ? [w.ownWrites[0].exchange, w.ownWrites[1].exchange, w.controlAfterRead] : [])])
-  const canaries: KisCanary[] = (Array.isArray(input.hostMintLedger) ? input.hostMintLedger : []).map((m: HostCanaryMintRecord) => ({
-    value: m.canary, purpose: m.purpose, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant,
-    mintedInExchangeId: m.mintedInExchangeId ?? null, mintedSeq: m.mintedSeq ?? null,
-    ...encodeKisPlantedRow(liveMintPlantedRowSlot(m)), ...encodeKisMintDraw(mintRecordDrawOf(m)),
-  }))
   return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, meta, facts, {
-    canaries, policyPremise: null,
+    canaries: kisCanariesOfLedger(input.hostMintLedger), policyPremise: null,
     claims: {
       mode: input.mode, probe: input.probeExchange.exchangeId, anchor: idOf(anchor),
       before: seedAnchored ? idOf(input.beforeReadExchange) : null,
@@ -394,13 +389,32 @@ export function captureTenancyCanarySnapshot(
   })
 }
 
+/** The capsule canaries of a kernel host mint ledger (tenancy and RBAC share this one codec). */
+function kisCanariesOfLedger(ledger: readonly HostCanaryMintRecord[] | undefined): KisCanary[] {
+  return (Array.isArray(ledger) ? ledger : []).map((m: HostCanaryMintRecord) => ({
+    value: m.canary, purpose: m.purpose, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant,
+    mintedInExchangeId: m.mintedInExchangeId ?? null, mintedSeq: m.mintedSeq ?? null,
+    ...encodeKisPlantedRow(liveMintPlantedRowSlot(m)), ...encodeKisMintDraw(mintRecordDrawOf(m)),
+  }))
+}
+/** The kernel host mint ledger a capsule's canaries re-seal (parse already refused every unsatisfied draw / row slot). */
+function ledgerOfKisCanaries(canaries: readonly KisCanary[]): HostCanaryMintRecord[] {
+  return canaries.map(m => ({
+    canary: m.value, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant ?? '', purpose: m.purpose as HostCanaryMintRecord['purpose'],
+    ...(m.mintedInExchangeId !== null ? { mintedInExchangeId: m.mintedInExchangeId } : {}),
+    ...(m.mintedSeq !== null ? { mintedSeq: m.mintedSeq } : {}), ...kernelRowOfCanary(m),
+    ...(m.draw ? { draw: m.draw } : {}), // CFVC: the decoded host draw (parse refused every unsatisfied draw)
+  }))
+}
+
 export function captureIntraTenantRbacSnapshot(
   input: IntraTenantRbacInput, verdict: IntraTenantRbacVerdict, meta: KisCaptureMeta = {},
 ): KernelInputSnapshotV1 {
   const facts = exchangeFamilyFacts(input, [input.probeExchange, input.privilegedControlExchange, input.beforeReadExchange,
     input.afterReadExchange, input.capabilityUnlockBeforeExchange, input.capabilityUnlockAfterExchange])
   return exchangeFamilySnapshot('access_control', verdict, meta, facts, {
-    canaries: [], policyPremise: input.premise ?? null,
+    // CFVC R3: the RBAC host mint ledger (a formatted readback marker's custody) replays verbatim.
+    canaries: kisCanariesOfLedger(input.hostMintLedger), policyPremise: input.premise ?? null,
     claims: {
       probe: input.probeExchange.exchangeId, privilegedControl: idOf(input.privilegedControlExchange),
       before: idOf(input.beforeReadExchange), after: idOf(input.afterReadExchange),
@@ -590,12 +604,7 @@ export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCana
   return {
     mode, victimCanary: c.victimCanary ?? '', ...(c.mutationCanary !== undefined ? { mutationCanary: c.mutationCanary } : {}),
     ...(c.secondaryFkField !== undefined ? { secondaryFkField: c.secondaryFkField } : {}),
-    hostMintLedger: s.canaries.map(m => ({
-      canary: m.value, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant ?? '', purpose: m.purpose as HostCanaryMintRecord['purpose'],
-      ...(m.mintedInExchangeId !== null ? { mintedInExchangeId: m.mintedInExchangeId } : {}),
-      ...(m.mintedSeq !== null ? { mintedSeq: m.mintedSeq } : {}), ...kernelRowOfCanary(m),
-      ...(m.draw ? { draw: m.draw } : {}), // CFVC: the decoded host draw (parse refused every unsatisfied draw)
-    })),
+    hostMintLedger: ledgerOfKisCanaries(s.canaries),
     ...(anchor ? (readLike ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }) : {}),
     ...(readLike && ex(c.before) ? { beforeReadExchange: ex(c.before)! } : {}),
     ...(ex(c.attackerBaseline) ? { attackerBaselineExchange: ex(c.attackerBaseline)! } : {}),
@@ -635,6 +644,7 @@ export function hydrateIntraTenantRbacInput(s: KernelInputSnapshotV1): IntraTena
     ...(c.targetTenant ? { targetTenant: c.targetTenant } : {}),
     ...(c.readbackMarker !== undefined ? { readbackMarker: c.readbackMarker } : {}),
     ...(c.readbackField !== undefined ? { readbackField: c.readbackField } : {}),
+    ...(s.canaries.length > 0 ? { hostMintLedger: ledgerOfKisCanaries(s.canaries) } : {}),
   }
 }
 

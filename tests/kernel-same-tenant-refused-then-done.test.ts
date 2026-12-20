@@ -10,6 +10,7 @@
  * choreography through the real kernel.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -928,7 +929,7 @@ async function settle(
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    marker ?? undefined,
+    markerMintForTest(marker),
   )
   return { out, counters, windows }
 }

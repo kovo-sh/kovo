@@ -14,6 +14,7 @@
  *       `if !admin && !owner: 403` / `if !admin && cond: 403` and Ruby `return active and admin` stay disjunctive.
  */
 import assert from 'node:assert/strict'
+import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -261,7 +262,7 @@ function settleScenario(sc: Scenario) {
     round,
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
-    MARK,
+    markerMintForTest(MARK),
   ).then(out => ({ out, counters }))
 }
 
