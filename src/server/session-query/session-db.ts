@@ -1,6 +1,7 @@
 /**
  * Read-only reader of one worker's durable session DB (`<dataDir>/agent-sessions/<sessionId>.sqlite`, pi-durable
- * `entries(id, commit_seq, record)` with `record.model[]` pi-ai messages).
+ * `entries(id, commit_seq, record)` with `record.model[]` pi-ai messages; v9 rows carry the served turn's usage,
+ * model and latency on `record.data.usage`).
  *
  * Returns every assistant turn UNCLIPPED (thinking / text / tool-call arguments / tool-result content verbatim, plus
  * timing, model, usage and cost). Opening never writes: see {@link openReadOnlySqlite}.
@@ -10,6 +11,7 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SessionId } from '../../shared/brands.ts'
 import { safeJsonParse } from '../core/ports/store-primitives.ts'
+import { type Option7TurnUsage, readTurnUsage } from '../core/usage/turn-usage.ts'
 import { openReadOnlySqlite } from '../storage/sqlite-read-only.ts'
 import type {
   SessionRead,
@@ -68,6 +70,22 @@ function usageOf(v: unknown): SessionUsage | null {
   }
 }
 
+/**
+ * The v9 writer's row-level `data.usage` in the pi-ai `Usage` shape: its `inputTokens` includes the cached prefix,
+ * pi-ai `input` excludes it (`cacheRead` carries it), so the uncached remainder becomes `inputTokens`.
+ */
+function rowUsageOf(u: Option7TurnUsage): SessionUsage {
+  return {
+    inputTokens: Math.max(0, u.inputTokens - u.cachedInputTokens),
+    outputTokens: u.outputTokens,
+    cacheReadTokens: u.cachedInputTokens,
+    cacheWriteTokens: 0,
+    reasoningTokens: null,
+    totalTokens: Math.max(u.inputTokens, u.cachedInputTokens) + u.outputTokens,
+    costUsd: u.costUsd,
+  }
+}
+
 /** Mutable build state of one tool call: its result arrives in a later `toolResult` message. */
 interface CallSlot {
   readonly id: string
@@ -82,6 +100,7 @@ function assistantTurn(
   entryId: string,
   commitSeq: number,
   calls: Map<string, CallSlot>,
+  rowUsage: Option7TurnUsage | undefined,
 ) {
   const thinking: string[] = []
   const text: string[] = []
@@ -107,11 +126,11 @@ function assistantTurn(
     entryId,
     commitSeq,
     timestamp: num(msg.timestamp),
-    durationMs: num(msg.durationMs),
-    model: str(msg.model),
+    durationMs: num(msg.durationMs) ?? rowUsage?.durationMs ?? null,
+    model: str(msg.model) ?? rowUsage?.model ?? null,
     provider: str(msg.provider),
     stopReason: str(msg.stopReason),
-    usage: usageOf(msg.usage),
+    usage: usageOf(msg.usage) ?? (rowUsage === undefined ? null : rowUsageOf(rowUsage)),
     thinking,
     text,
     slots,
@@ -143,10 +162,13 @@ export function readSessionDb(dataDir: string, sessionId: SessionId): SessionRea
       }
       const entryId = String(row.id)
       const commitSeq = Number(row.commit_seq)
+      // v9 coding-swarm rows carry the served turn's usage on the entry (`data.usage`), one assistant message per row.
+      let rowUsage = readTurnUsage(isRec(record.data) ? record.data : undefined)
       for (const msg of Array.isArray(record.model) ? record.model : []) {
         if (!isRec(msg)) continue
         if (msg.role === 'assistant') {
-          built.push(assistantTurn(msg, built.length + 1, entryId, commitSeq, calls))
+          built.push(assistantTurn(msg, built.length + 1, entryId, commitSeq, calls, rowUsage))
+          rowUsage = undefined
         } else if (msg.role === 'toolResult') {
           const slot = calls.get(typeof msg.toolCallId === 'string' ? msg.toolCallId : '')
           if (slot === undefined) {

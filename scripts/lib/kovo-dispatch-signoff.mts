@@ -6,7 +6,12 @@
  *
  * Both fields are declared together or not at all (a room without a milestone has no ledger key); a non-string or
  * blank value fails the parse closed (the preflight reports it as `DAG_INVALID` / `ARGV_INVALID`).
+ *
+ * A brief whose heading cites a Design-Jam authority (`` `DESIGN-JAM-<ID>: <opt>` ``, `designJamAuthority`) MUST
+ * declare the pair: otherwise the jam never learns its implement branches landed. The parse fails closed with
+ * `SIGNOFF_ORIGIN_MISSING` (exit 2, pre-spawn); briefs without that heading stay ad-hoc and never need it.
  */
+import { designJamAuthority } from './cutover-manifest-check.mts'
 import {
   markSignoffDue,
   pendingSignoffsPath,
@@ -20,6 +25,11 @@ export const ORIGIN_ROOM_FLAG = '--origin-room'
 export const MILESTONE_ID_FLAG = '--milestone-id'
 export const SIGNOFF_ORIGIN_KEYS = ['originRoom', 'milestoneId'] as const
 const PRE = '[kovo-dispatch]'
+export const SIGNOFF_ORIGIN_MISSING = 'SIGNOFF_ORIGIN_MISSING'
+export const SIGNOFF_ORIGIN_FIX_HINT =
+  `A brief citing a \`DESIGN-JAM-<ID>: <opt>\` heading serves a jam milestone: pass ${ORIGIN_ROOM_FLAG} <room> ` +
+  `${MILESTONE_ID_FLAG} <milestone> (single --stream job), or set "originRoom" + "milestoneId" on the --dag ` +
+  'manifest object (every job) or on the job itself.'
 
 type UsageErrorCtor = new (message: string) => Error
 export type SignoffOriginFields =
@@ -47,6 +57,39 @@ export function signoffOriginFields(
     if (blank(v)) throw new UsageError(`${where}: ${key} must be a non-empty string`)
   }
   return { originRoom: String(originRoom).trim(), milestoneId: String(milestoneId).trim() }
+}
+
+/**
+ * Fail closed (`SIGNOFF_ORIGIN_MISSING`) when a job's brief cites a Design-Jam authority heading but the job carries
+ * no `originRoom` + `milestoneId` pair. An unreadable brief is skipped here: the preflight reports it as
+ * `PROMPT_FILE_UNREADABLE` (and the plan re-reads it fail-closed).
+ */
+export function assertJamSignoffOrigin(
+  jobs: readonly {
+    readonly stream: string
+    readonly promptFile: string
+    readonly originRoom?: string
+    readonly milestoneId?: string
+  }[],
+  { readFile, UsageError }: { readFile: (path: string) => string; UsageError: UsageErrorCtor },
+): void {
+  const missing: string[] = []
+  for (const j of jobs) {
+    if (j.originRoom !== undefined && j.milestoneId !== undefined) continue
+    let brief: string
+    try {
+      brief = readFile(j.promptFile)
+    } catch {
+      continue // PROMPT_FILE_UNREADABLE owns this bounce (kovo-dispatch-preflight.mts)
+    }
+    const authority = designJamAuthority(brief)
+    if (authority !== null) missing.push(`${j.stream} (\`${authority}\`)`)
+  }
+  if (!missing.length) return
+  const message =
+    `${SIGNOFF_ORIGIN_MISSING}: Design-Jam brief(s) dispatched without originRoom/milestoneId: ` +
+    `${missing.join(', ')} (declare ${ORIGIN_ROOM_FLAG} + ${MILESTONE_ID_FLAG}, or DAG "originRoom" + "milestoneId")`
+  throw Object.assign(new UsageError(message), { code: SIGNOFF_ORIGIN_MISSING })
 }
 
 interface DagJobNode {

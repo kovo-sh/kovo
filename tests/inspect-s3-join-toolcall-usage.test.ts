@@ -34,9 +34,9 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import {
   createV9DurableTranscriptWriter,
-  readTurnUsage,
   turnUsageMetadata,
 } from '../src/server/engine/live-transcript-writer.ts'
+import { readTurnUsage } from '../src/server/core/usage/turn-usage.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 

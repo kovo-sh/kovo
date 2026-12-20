@@ -136,6 +136,7 @@ const stub = (citations: readonly SpanCitation[], cases: string[] = []): Tier2At
         args: {
           violationCase: 'Rotation may be admin-only.',
           steelmanDefense: 'Members may rotate.',
+          platformGlobalAuthority: 'none',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
           citations,
         },
@@ -213,6 +214,7 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
       args: {
         violationCase: 'Rotation may be admin-only.',
         steelmanDefense: 'Rotation may be open to members.',
+        platformGlobalAuthority: 'none',
         label: 'INSUFFICIENT_EVIDENCE',
         citations,
       },
@@ -276,6 +278,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
   // Provider serializers may emit keys alphabetically (citations, label, steelmanDefense): never a malformed reply.
   const alphabetical = JSON.stringify({
     citations: [CITE],
+    platformGlobalAuthority: 'none',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     violationCase: 'Rotation may be admin-only.',
     steelmanDefense: 'Members may rotate.',
@@ -296,12 +299,14 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
       JSON.stringify({
         violationCase: 'v',
         steelmanDefense: 'x',
+        platformGlobalAuthority: 'none',
         label: 'VIOLATED',
         citations: [CITE],
       }),
       JSON.stringify({
         violationCase: 'Rotation may be admin-only.',
         steelmanDefense: 'x',
+        platformGlobalAuthority: 'none',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [{ file: 'src/keys.js', line: 3 }],
       }),
@@ -326,6 +331,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
       JSON.stringify({
         violationCase: 'Rotation may be admin-only.',
         steelmanDefense: '  ',
+        platformGlobalAuthority: 'none',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [CITE],
       }),
@@ -333,6 +339,7 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
       JSON.stringify({
         violationCase: 'Rotation may be admin-only.',
         steelmanDefense: 'x',
+        platformGlobalAuthority: 'none',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: [CITE],
         severity: 'high',
@@ -347,6 +354,29 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     assert.deepEqual(settled.detail.outcomes, { 'abstain.malformed_reply': 1 })
     assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
   }
+  // A conviction that holds a checked platform-global authority contradicts itself: rejected, never judged.
+  {
+    const { storage, runId, session, events } = await fixture(t)
+    const toolResults: string[] = []
+    const script = [
+      JSON.stringify({
+        violationCase: 'Rotation may be admin-only.',
+        steelmanDefense: 'The platform admin flag is checked on this branch.',
+        platformGlobalAuthority: 'checked_and_held',
+        label: 'EXPLICIT_RESTRICTION_VIOLATED',
+        citations: [CITE],
+      }),
+    ]
+    await startTier2JudgedPass(session, scriptedLoop(script, toolResults))
+    assert.equal(toolResults.length, 1)
+    assert.match(
+      toolResults[0]!,
+      /^submit_verdict rejected \(restriction_contradicts_platform_global_authority: /,
+    )
+    const settled = events.find(e => e.kind === 'policy.tier2_judged.settled')!
+    assert.deepEqual(settled.detail.outcomes, { 'abstain.attorney_failed': 1 })
+    assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
+  }
 })
 
 test('decodeSubmitVerdict: key order is never read; steelman, label allowlist and citation shape still fail closed', () => {
@@ -357,6 +387,7 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
   ] as const
   const ok = decodeSubmitVerdict(
     {
+      platformGlobalAuthority: 'none',
       label: 'INSUFFICIENT_EVIDENCE',
       citations: [CITE],
       violationCase: 'v',
@@ -377,19 +408,27 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
     reasonOf({
       violationCase: 'v',
       steelmanDefense: '',
+      platformGlobalAuthority: 'none',
       label: 'INSUFFICIENT_EVIDENCE',
       citations: [CITE],
     }),
     'steelman_not_string',
   )
   assert.equal(
-    reasonOf({ violationCase: 'v', steelmanDefense: 'x', label: 'NOPE', citations: [CITE] }),
+    reasonOf({
+      violationCase: 'v',
+      steelmanDefense: 'x',
+      platformGlobalAuthority: 'none',
+      label: 'NOPE',
+      citations: [CITE],
+    }),
     'label_not_offered',
   )
   assert.equal(
     reasonOf({
       violationCase: 'v',
       steelmanDefense: 'x',
+      platformGlobalAuthority: 'none',
       label: 'INSUFFICIENT_EVIDENCE',
       citations: [{ path: 'a' }],
     }),

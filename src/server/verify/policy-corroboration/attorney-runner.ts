@@ -209,14 +209,24 @@ async function judge(
   if (invocation.kind === 'failed') outcome = { kind: 'failed', detail: invocation.detail }
   else {
     const parse = decodeSubmitVerdict(invocation.args, p.brief.labels)
-    outcome =
-      parse.kind === 'malformed'
-        ? { kind: 'malformed', parse }
-        : {
-            kind: 'replied',
-            reply: parse.reply,
-            checks: verifyCitedSpans(pass.liveness, pass.repo, parse.reply.citations),
-          }
+    switch (parse.kind) {
+      case 'malformed':
+        outcome = { kind: 'malformed', parse }
+        break
+      case 'authority_rejected':
+        // The last call contradicted its own platform-global authority fact: no verdict was submitted.
+        outcome = { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
+        break
+      case 'parsed':
+        outcome = {
+          kind: 'replied',
+          reply: parse.reply,
+          checks: verifyCitedSpans(pass.liveness, pass.repo, parse.reply.citations),
+        }
+        break
+      default:
+        return assertNever(parse, 'SubmitVerdictDecode')
+    }
   }
   const operation = `${p.lead.method.toUpperCase()} ${p.lead.pathTemplate}`
   const verdict = settleTier2Assessment({ operation, packetSha256, outcome })

@@ -339,6 +339,7 @@ export function stubAttorney(citations: readonly SpanCitation[]): AttorneyPort {
         violationCase: 'Offline replay stub: the cited source may restrict this access.',
         steelmanDefense:
           'Offline replay stub: the observed access may be intended by the cited source.',
+        platformGlobalAuthority: 'none',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: citations.map(c => ({ ...c })),
       },

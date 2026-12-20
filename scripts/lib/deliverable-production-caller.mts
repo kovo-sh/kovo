@@ -1,6 +1,7 @@
 /**
- * deliverable-production-caller.mts — the `production_caller` `## Deliverable Check` rule's caller search
- * (scripts/lib/cutover-manifest-check.mts owns the schema, the export check and the failure line).
+ * deliverable-production-caller.mts — the `production_caller` / `member_caller` `## Deliverable Check` rules' caller
+ * search plus the declaration AST helpers (`exportedNames`, `findContainer`) every rule reads
+ * (scripts/lib/cutover-manifest-check.mts owns the schema, rule evaluation and the failure line).
  *
  * A production caller is a non-test source file matching the rule's `callerGlob` that (1) imports `export` from
  * `file` — static `import { x }` / `import x` / `import * as ns`, or dynamic `await import('...')` destructured or
@@ -9,11 +10,16 @@
  * references never count. Test files (`tests/` / `__tests__/` segments, `*.test.*` / `*.spec.*`) are reported
  * separately so a symbol wired only in tests fails with an actionable diagnostic. Pure TypeScript AST per file
  * (`createSourceFile`, no program / type checker).
+ *
+ * A member caller (`member_caller`) is a non-test `callerGlob` file (the declaring file excluded) that READS the
+ * member through a property access: `x.name` / `x?.name` (not as an assignment target), `x['name']`, or a destructuring
+ * `{ name } = x` / `({ name }) =>`. Without a type checker the receiver type is not resolved: a same-named member of
+ * another type counts too, so the brief lint pairs it with the whole-manifest DELIVERABLE_VACUOUS_ON_BASE check.
  */
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, sep } from 'node:path'
 import type ts from 'typescript-v6'
-import type { ProductionCallerRule } from './cutover-manifest-check.mts'
+import type { CallerRule, ProductionCallerRule } from './cutover-manifest-check.mts'
 
 type TsApi = typeof ts
 type Unwrap = (e: ts.Expression) => ts.Expression
@@ -22,13 +28,123 @@ export type ProductionCallerSearch =
   | { readonly kind: 'no-files' }
   | {
       readonly kind: 'scanned'
-      /** Non-test files matched by `callerGlob` (the exporting file excluded). */
+      /** Non-test files matched by `callerGlob` (the declaring file excluded). */
       readonly scanned: number
       /** `path:line` of the first value reference in each production caller. */
       readonly callers: readonly string[]
       /** `path:line` of test files matched by `callerGlob` that reference the export (diagnostic only). */
       readonly testOnlyCallers: readonly string[]
     }
+
+function propName(api: TsApi, name: ts.PropertyName | ts.BindingName | undefined): string | null {
+  if (!name) return null
+  if (api.isIdentifier(name) || api.isPrivateIdentifier(name)) return name.text
+  if (
+    api.isStringLiteral(name) ||
+    api.isNumericLiteral(name) ||
+    api.isNoSubstitutionTemplateLiteral(name)
+  )
+    return name.text
+  return null
+}
+
+/** Type-literal members reachable from a type node (literal, intersection, parenthesized). */
+function typeMembers(api: TsApi, t: ts.TypeNode): ts.TypeElement[] {
+  if (api.isTypeLiteralNode(t)) return [...t.members]
+  if (api.isIntersectionTypeNode(t)) return t.types.flatMap(x => typeMembers(api, x))
+  if (api.isParenthesizedTypeNode(t)) return typeMembers(api, t.type)
+  return []
+}
+
+type ContainerMembers = { readonly names: Set<string>; readonly callSignatures: number }
+
+/** Every top-level interface / type alias / class / object-literal const named `container` (merged). */
+export function findContainer(
+  api: TsApi,
+  unwrap: Unwrap,
+  sf: ts.SourceFile,
+  container: string,
+): ContainerMembers | null {
+  let found = false
+  const names = new Set<string>()
+  let callSignatures = 0
+  const addTypeElements = (els: readonly ts.TypeElement[]): void => {
+    for (const el of els) {
+      if (api.isCallSignatureDeclaration(el)) callSignatures += 1
+      const n = propName(api, el.name)
+      if (n !== null) names.add(n)
+    }
+  }
+  const visit = (node: ts.Node): void => {
+    if (api.isInterfaceDeclaration(node) && node.name.text === container) {
+      found = true
+      addTypeElements(node.members)
+    } else if (api.isTypeAliasDeclaration(node) && node.name.text === container) {
+      found = true
+      addTypeElements(typeMembers(api, node.type))
+    } else if (api.isClassDeclaration(node) && node.name?.text === container) {
+      found = true
+      for (const m of node.members) {
+        const n = propName(api, m.name)
+        if (n !== null) names.add(n)
+      }
+    } else if (
+      api.isVariableDeclaration(node) &&
+      api.isIdentifier(node.name) &&
+      node.name.text === container
+    ) {
+      const init = node.initializer && unwrap(node.initializer)
+      if (init && api.isObjectLiteralExpression(init)) {
+        found = true
+        for (const p of init.properties) {
+          const n = propName(api, p.name)
+          if (n !== null) names.add(n)
+        }
+      }
+    }
+    api.forEachChild(node, visit)
+  }
+  visit(sf)
+  return found ? { names, callSignatures } : null
+}
+
+function hasModifier(api: TsApi, node: ts.Node, kind: ts.SyntaxKind): boolean {
+  return api.canHaveModifiers(node) && (api.getModifiers(node) ?? []).some(m => m.kind === kind)
+}
+
+export function exportedNames(api: TsApi, sf: ts.SourceFile): Set<string> {
+  const out = new Set<string>()
+  for (const st of sf.statements) {
+    if (api.isExportDeclaration(st)) {
+      if (st.exportClause && api.isNamedExports(st.exportClause))
+        for (const el of st.exportClause.elements) out.add(el.name.text)
+      else if (st.exportClause && api.isNamespaceExport(st.exportClause))
+        out.add(st.exportClause.name.text)
+      continue
+    }
+    if (api.isExportAssignment(st)) {
+      out.add('default')
+      continue
+    }
+    if (!hasModifier(api, st, api.SyntaxKind.ExportKeyword)) continue
+    if (hasModifier(api, st, api.SyntaxKind.DefaultKeyword)) out.add('default')
+    if (api.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations)
+        if (api.isIdentifier(d.name)) out.add(d.name.text)
+    } else if (
+      api.isFunctionDeclaration(st) ||
+      api.isClassDeclaration(st) ||
+      api.isInterfaceDeclaration(st) ||
+      api.isTypeAliasDeclaration(st) ||
+      api.isEnumDeclaration(st) ||
+      api.isModuleDeclaration(st)
+    ) {
+      const n = st.name && propName(api, st.name)
+      if (n) out.add(n)
+    }
+  }
+  return out
+}
 
 const SOURCE_EXT = /\.(?:[cm]?[jt]sx?)$/
 const TEST_BASENAME = /\.(?:test|spec)\.[cm]?[jt]sx?$/
@@ -162,12 +278,68 @@ function firstReference(
   return at === null ? null : sf.getLineAndCharacterOfPosition(at.getStart(sf)).line + 1
 }
 
-/** Scan every source file `rule.callerGlob` matches in `repo` for production (and test-only) callers. */
+/** True when `node` is the target of a plain / compound assignment (a write, never a read). */
+function isAssignmentTarget(api: TsApi, node: ts.Node): boolean {
+  const p = node.parent
+  return (
+    api.isBinaryExpression(p) &&
+    p.left === node &&
+    p.operatorToken.kind >= api.SyntaxKind.FirstAssignment &&
+    p.operatorToken.kind <= api.SyntaxKind.LastAssignment
+  )
+}
+
+/** 1-based line of the first read of member `name` (`x.name`, `x?.name`, `x['name']`, `{ name } = x`), or null. */
+function firstMemberRead(api: TsApi, sf: ts.SourceFile, name: string): number | null {
+  let hit: ts.Node | null = null
+  const isRead = (node: ts.Node): boolean => {
+    if (api.isPropertyAccessExpression(node))
+      return node.name.text === name && !isAssignmentTarget(api, node)
+    if (api.isElementAccessExpression(node))
+      return (
+        api.isStringLiteralLike(node.argumentExpression) &&
+        node.argumentExpression.text === name &&
+        !isAssignmentTarget(api, node)
+      )
+    if (api.isBindingElement(node) && api.isObjectBindingPattern(node.parent))
+      return propName(api, node.propertyName ?? node.name) === name
+    return false
+  }
+  const visit = (node: ts.Node): void => {
+    if (hit || api.isImportDeclaration(node)) return
+    if (isRead(node)) {
+      hit = node
+      return
+    }
+    api.forEachChild(node, visit)
+  }
+  visit(sf)
+  const at = hit as ts.Node | null
+  return at === null ? null : sf.getLineAndCharacterOfPosition(at.getStart(sf)).line + 1
+}
+
+/** 1-based line of `sf`'s first reference the caller rule counts (0 = a direct dynamic-import access), or null. */
+function firstCallerLine(
+  api: TsApi,
+  unwrap: Unwrap,
+  sf: ts.SourceFile,
+  rel: string,
+  rule: CallerRule,
+): number | null {
+  if (rule.kind === 'member_caller') return firstMemberRead(api, sf, rule.name)
+  const b = importBindings(api, unwrap, sf, rel, rule)
+  if (b.direct > 0) return 0
+  if (b.locals.size === 0 && b.namespaces.size === 0) return null
+  return firstReference(api, sf, b, rule.export)
+}
+
+/** Scan every source file `rule.callerGlob` matches in `repo` (the declaring file excluded) for production (and
+ * test-only) callers of a `production_caller` export / `member_caller` member. */
 export function findProductionCallers(
   api: TsApi,
   unwrap: Unwrap,
   repo: string,
-  rule: ProductionCallerRule,
+  rule: CallerRule,
 ): ProductionCallerSearch {
   const files = globSync(rule.callerGlob, {
     cwd: repo,
@@ -193,9 +365,7 @@ export function findProductionCallers(
       api.ScriptTarget.Latest,
       true,
     )
-    const b = importBindings(api, unwrap, sf, rel, rule)
-    if (b.direct === 0 && b.locals.size === 0 && b.namespaces.size === 0) continue
-    const line = b.direct > 0 ? 0 : firstReference(api, sf, b, rule.export)
+    const line = firstCallerLine(api, unwrap, sf, rel, rule)
     if (line === null) continue
     ;(isTestPath(rel) ? testOnlyCallers : callers).push(line > 0 ? `${rel}:${line}` : rel)
   }

@@ -16,7 +16,9 @@
  * awaiting a fix-forward (the `kernel-<id>` review in `<gate state>/post-merge-reviews.jsonl`) gets a
  * `review_started` row and a detached child (`run`, below; output appended to its review log, own process group) in its
  * own `kovo-pmr-` systemd scope (post-merge-review-spawn.mts); a spawn failure is a replayable `transport_failed` row.
- * Format-equivalent / `Kernel-cosmetic:` / reviewed commits never carry a pending ID, so they never dispatch.
+ * Format-equivalent / `Kernel-cosmetic:` / reviewed commits never carry a pending ID, so they never dispatch. An ID a
+ * covering `Supersedes-post-review:` folds into a later review (kernel-post-review-supersession.mts) never dispatches
+ * on its own (`superseded`): it stays open in the scan until that review closes.
  * One dispatcher at a time: `<state>/kernel-post-merge-review.lock` (a live holder = `busy`; the next landing retries).
  *
  * Child: the pre-round FP fuzz at the landing commit M that brought the pending commit onto main's first-parent line
@@ -40,6 +42,8 @@
  *     reviewer over unfixed code. Its `Post-review: pending` id stays open (release cuts stay
  *     blocked) until a `Closes-post-review: <id>` + `Reviewed-by:` closer lands, i.e. `kernel-review-loop.mjs
  *     --review-id <id>` approving a worktree at a main tip that carries the fix-forwards;
+ *     A reviewer-typed P0 over a range the host proves format-/emit-equivalent file by file settles as a P1 advisory
+ *     (kernel-post-review-cosmetic-findings.mts): formatting-only findings never open a `p0` fix-forward row;
  *   - ADVISORY (final-round P1-only: `pre_existing_monotone` / `hardening_advisory` / repro-unverified):
  *     `review_done { verdict: R305_ADVISORY }` + an id-less `findings_filed` (settled once, never re-run) and one
  *     non-cascading p1 coord-backlog row; a rejection's P1s ride the same row. No P0, no fix-forward;
@@ -135,6 +139,12 @@ import {
   type ReviewResult,
   hostFuzzRejection,
 } from './kernel-post-merge-review-result.mts'
+import { type Git, landingRange } from './kernel-post-review-supersession.mts'
+import type { PostReviewScanResult } from './kernel-post-review-scan.ts'
+import {
+  demoteCosmeticOnlyP0s,
+  proveCosmeticRange,
+} from './kernel-post-review-cosmetic-findings.mts'
 import {
   type ReviewSpawnFailure,
   type ScopeProbe,
@@ -145,11 +155,8 @@ import {
 const SCRIPTS_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 const SELF = fileURLToPath(import.meta.url)
 const LOCK_FILE = 'kernel-post-merge-review.lock'
-/** Every main tip's merge-gate PASS stamp (merge-batch-landing.mts / merge-stream.sh `fast_forward_base`). */
-const MERGE_GATE_NOTES = 'refs/notes/merge-gate'
 
 type Say = (line: string) => void
-type Git = (args: readonly string[]) => { ok: boolean; out: string }
 const gitIn =
   (cwd: string): Git =>
   args => {
@@ -170,6 +177,8 @@ export type KernelPostReviewOutcome =
       readonly kind: 'in_flight' | 'approved' | 'awaiting_fix' | 'findings_filed' | 'not_landed'
       readonly id: string
     }
+  /** `Supersedes-post-review:` (kernel-post-review-supersession.mts): folded into the open review(s) `by`. */
+  | { readonly kind: 'superseded'; readonly id: string; readonly by: readonly string[] }
   /** Reviewer auth outage (post-merge-review-health.json): one probe review is in flight, the rest wait for it. */
   | { readonly kind: 'deferred_auth_outage'; readonly id: string }
   /** R305-OPUS-ONLY `wait` (kernel-review-route.mts): no row, the next landing re-decides. Never settled. */
@@ -182,56 +191,6 @@ export type KernelPostReviewOutcome =
       readonly detail: string
     }
   | { readonly kind: 'error'; readonly id: string | null; readonly detail: string }
-
-/**
- * The review range of the landing that brought `pending` onto `landing`'s first-parent line.
- *   - Merge landing: M = the OLDEST first-parent commit of `landing` that contains `pending` (the ancestry path
- *     without `--first-parent`, intersected with the first-parent line: `--first-parent --ancestry-path` prunes the
- *     merge's second-parent edge and lists nothing); the range is `M^1..M`.
- *   - Fast-forward landing (`pending` itself is on the first-parent line): the branch's own commits, from the newest
- *     first-parent ancestor of `pending` that was a main tip (it carries the `refs/notes/merge-gate` PASS stamp every
- *     main tip gets; .githooks/reference-transaction) to `pending`. A branch that synced main in reaches back to its
- *     fork point: the range only widens, never drops a branch commit.
- * Fails closed when neither shape is found.
- */
-function landingRange(
-  git: Git,
-  pending: string,
-  landing: string,
-): { base: string; head: string } | string {
-  const span = `${pending.slice(0, 12)}..${landing.slice(0, 12)}`
-  const firstParent = git(['rev-list', '--first-parent', landing])
-  if (!firstParent.ok) return `git rev-list --first-parent ${landing.slice(0, 12)} failed`
-  const line = firstParent.out.split('\n').filter(Boolean)
-  const fullPending = git(['rev-parse', '--verify', `${pending}^{commit}`])
-  if (!fullPending.ok) return `cannot resolve pending commit ${pending.slice(0, 12)}`
-  const at = line.indexOf(fullPending.out)
-  if (at >= 0) {
-    const notes = git(['notes', `--ref=${MERGE_GATE_NOTES}`, 'list'])
-    if (!notes.ok) return `git notes --ref=${MERGE_GATE_NOTES} list failed`
-    const stamped = new Set(
-      notes.out
-        .split('\n')
-        .map(l => l.split(' ')[1])
-        .filter(Boolean),
-    )
-    const previous = line.slice(at + 1).find(c => stamped.has(c))
-    if (!previous)
-      return `fast-forward landing of ${pending.slice(0, 12)}: no earlier stamped main tip bounds the branch`
-    return { base: previous, head: fullPending.out }
-  }
-  const ancestry = git(['rev-list', '--ancestry-path', `${pending}..${landing}`])
-  if (!ancestry.ok) return `git rev-list --ancestry-path ${span} failed`
-  const descendants = new Set(ancestry.out.split('\n').filter(Boolean))
-  const head = line.filter(c => descendants.has(c)).at(-1)
-  if (!head)
-    return `no first-parent commit of ${landing.slice(0, 12)} contains ${pending.slice(0, 12)}`
-  const base = git(['rev-parse', '--verify', `${head}^1`])
-  const second = git(['rev-parse', '--verify', '--quiet', `${head}^2`])
-  if (!base.ok || !second.ok)
-    return `landing commit ${head.slice(0, 12)} is not a merge of the pending branch`
-  return { base: base.out, head }
-}
 
 /**
  * Why one ID must not dispatch, from its review state machine (post-merge-review-state.mts): an attempt in flight
@@ -269,7 +228,7 @@ export async function dispatchKernelPostReviews(
 ): Promise<KernelPostReviewOutcome[]> {
   const env = o.env ?? process.env
   const say = o.say ?? (l => void process.stderr.write(`${l}\n`))
-  let scan: { violations: string[]; open: Array<{ reviewId: string; commit: string }> }
+  let scan: Pick<PostReviewScanResult, 'violations' | 'open'>
   try {
     const checker = (await import(
       pathToFileURL(join(SCRIPTS_DIR, 'check-kernel-review.ts')).href
@@ -315,7 +274,12 @@ export async function dispatchKernelPostReviews(
       )
     // `records` is this pass's snapshot: an id dispatched earlier in the pass (one id on several commits) is in flight.
     const claimed = new Set<string>()
-    for (const { reviewId: id, commit } of scan.open) {
+    for (const { reviewId: id, commit, supersession } of scan.open) {
+      // A covered superseding review reviews this id's kernel files in ONE tip-diff review; it closes with it.
+      if (supersession.kind === 'pending') {
+        out.push({ kind: 'superseded', id, by: supersession.by })
+        continue
+      }
       if (!git(['merge-base', '--is-ancestor', commit, o.landingSha]).ok) {
         out.push({ kind: 'not_landed', id })
         continue
@@ -654,7 +618,13 @@ async function runKernelPostMergeReview(
   }
   if (early.value) return skipped(early.value, '(no review run)')
   try {
-    const result = await reviewOnce({ ...o, priorGateFailures: started?.priorGateFailures ?? [] })
+    const reviewed = await reviewOnce({ ...o, priorGateFailures: started?.priorGateFailures ?? [] })
+    // Reviewer P0s over a host-proven format/emit-equivalent range settle as P1 advisories, never p0 churn.
+    const cosmetic = demoteCosmeticOnlyP0s(reviewed, () =>
+      proveCosmeticRange(o.repoDir, o.base, o.head),
+    )
+    if (cosmetic.demoted) say('R305_POST_MERGE_COSMETIC_DEMOTED', `p0_to_p1=${cosmetic.demoted}`)
+    const result = cosmetic.result
     if (result.kind === 'error') return error(result.reason, result.errorClass, result.gateFailures)
     const status = result.kind === 'approved' ? 'approved' : 'exhausted'
     const source = result.source

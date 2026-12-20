@@ -103,6 +103,7 @@ const violation = {
   args: {
     violationCase: 'Key rotation may be admin-only.',
     steelmanDefense: 'Members may be intended to rotate keys.',
+    platformGlobalAuthority: 'none',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: [{ path: 'src/keys.js', startLine: 2, endLine: 2 }],
   },
@@ -408,7 +409,7 @@ const rotateLead = {
   pathTemplate: '/api/orgs/{id}/api-keys/rotate',
 } as StoredVerificationLead
 
-test('6. observed denials: actor + lower-rank peers, one per route, neutral claim tokens, P2 byte-identity', () => {
+test('6. observed denials: actor + equal-or-higher-rank peers, one per route, neutral claim tokens, P2 byte-identity', () => {
   const denialsOf = observedDenialIndexOf({ rows: BROKER_ROWS, routes: ROUTES, personas: PERSONAS })
   const facts = denialsOf(rotateLead)
   assert.deepEqual(
@@ -445,16 +446,49 @@ test('6. observed denials: actor + lower-rank peers, one per route, neutral clai
   const doc = docOf(base, facts)
   assert.equal(
     doc.observedDenials.length,
-    3,
-    'one refusal per route and persona; a lower-ranked same-tenant peer refusal is shown with its own party',
+    2,
+    'one refusal per route and persona; a lower-ranked same-tenant peer refusal never reaches the case file',
   )
   const actorParty = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
   for (const d of doc.observedDenials) {
     assert.equal(d.refused.party.tenant, actorParty.tenant)
-    assert.ok(Number(d.refused.party.rank) <= Number(actorParty.rank))
+    assert.ok(Number(d.refused.party.rank) >= Number(actorParty.rank))
+    assert.notEqual(d.refused.party.role, 'viewer', 'a member never inherits a viewer refusal')
   }
-  const peer = doc.observedDenials.find(d => d.refused.party.persona !== actorParty.persona)!
-  assert.equal(peer.refused.party.role, 'viewer')
+
+  // Monotonic RBAC: an actor inherits only refusals of itself or of an equal-or-higher-ranked same-tenant peer (a
+  // refused owner binds a viewer a fortiori; a refused viewer says nothing about an owner), never another tenant's.
+  const ranks = ['viewer', 'member', 'editor', 'admin', 'owner'] as const
+  const refusalOf = (role: string, tenantRef = 'tenant-a'): ObservedDenialFact => {
+    const path = `/api/orgs/org-a/${role}-area`
+    return {
+      method: 'GET',
+      routeTemplate: `/api/orgs/{orgId}/${role}-area`,
+      refused: { persona: { handle: `${role}_${tenantRef}`, tenantRef, role }, path, status: 403 },
+      served: { persona: { handle: 'root_a', tenantRef, role: 'owner' }, path, status: 200 },
+    }
+  }
+  const ladder = [...ranks.map(r => refusalOf(r)), refusalOf('owner', 'tenant-b')]
+  const refusedRolesOf = (role: (typeof ranks)[number]): string[] => {
+    const acting: KernelInputSnapshotV1 = {
+      ...base,
+      facts: base.facts.map(f =>
+        f.exchangeId === base.claims.probe
+          ? { ...f, actorPersona: `${role}_tenant-a`, actorRole: role, actorTenant: 'tenant-a' }
+          : f,
+      ),
+    }
+    return docOf(acting, ladder)
+      .observedDenials.map(d => d.refused.party.role)
+      .sort()
+  }
+  assert.deepEqual(refusedRolesOf('owner'), ['owner'], 'an owner inherits 0 lower-rank refusals')
+  assert.deepEqual(refusedRolesOf('member'), ['admin', 'editor', 'member', 'owner'])
+  assert.deepEqual(
+    refusedRolesOf('viewer'),
+    [...ranks].sort(),
+    'a viewer inherits member / editor / admin / owner refusals',
+  )
   const owner = doc.exchanges.find(x => x.party.role === 'owner')!.party
   const del = doc.observedDenials.find(d => d.operation.startsWith('DELETE '))!
   assert.deepEqual(del.served, {

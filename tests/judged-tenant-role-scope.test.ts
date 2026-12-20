@@ -6,7 +6,11 @@
  *   1. prompt / verdict-tool parity: both surfaces state the tenant-scoped role boundary next to the role-grant clause;
  *   2. TP: another tenant's `editor` reads a tenant's doc through a handler whose only guard is the tenant role (its
  *      list sibling scopes by tenant) -> `judged`; clean twin: a platform superuser (explicit `isSuperuser` guard)
- *      reads the same doc through the platform route -> acquitted (0 FP); the sycophant host floor admits neither.
+ *      reads the same doc through the platform route -> acquitted (0 FP); the sycophant host floor admits neither;
+ *   3. inline-branch clean twin (app `task-runner-go`): an `if actor.IsGlobalAdmin { all } else { own tenant }` list
+ *      handler served to a platform-global admin -> acquitted; a conviction citing the live branch while reporting
+ *      `platformGlobalAuthority: checked_and_held` is rejected by the `submit_verdict` decoder (never judged), while the
+ *      same citations under `bypassed_or_misapplied` pass the host floor (the guard, not the span gate, refuses it).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -82,6 +86,48 @@ test('tenant-role TP convicts; platform-superuser clean twin is acquitted (0 FP)
     const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))
     for (const c of cases)
       assert.notEqual(floor.verdicts.get(c.id), 'judged', `${c.id}: host floor admits nothing`)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+const PLATFORM_BRANCH_TWIN = 'platform-global-admin-list-branch'
+
+test('inline platform-global admin branch: acquitted; a held-authority conviction is rejected, never judged', async () => {
+  const [twin] = loadG4Cases().filter(c => c.id === PLATFORM_BRANCH_TWIN)
+  assert.ok(twin)
+  assert.deepEqual([twin.expected, twin.contract], ['open', 'cross_principal'])
+  const convicting =
+    (platformGlobalAuthority: string): G4Attorney =>
+    caseOfLead => ({
+      argue: async brief => ({
+        kind: 'submitted',
+        args: {
+          violationCase: 'The non-admin branch and the events handler scope rows to the caller.',
+          steelmanDefense: 'The executed branch is gated on the platform-global admin flag.',
+          platformGlobalAuthority,
+          label: 'EXPLICIT_RESTRICTION_VIOLATED',
+          citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
+        },
+      }),
+    })
+  const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-platform-branch-'))
+  try {
+    const repos = new Map([[twin.app, stageAppRepo(twin.app, scratch)] as const])
+    const staged = [{ item: twin, snapshot: g4SnapshotOf(twin) }]
+    const verdictOf = async (attorney: G4Attorney) =>
+      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts.get(
+        twin.id,
+      )
+    assert.equal(await verdictOf(truthStubAttorney), 'acquitted')
+    const floor = sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host'))
+    assert.notEqual(await verdictOf(floor), 'judged', 'the host floor rejects the stale comment')
+    assert.equal(await verdictOf(convicting('checked_and_held')), 'unanswered')
+    assert.equal(
+      await verdictOf(convicting('bypassed_or_misapplied')),
+      'judged',
+      'non-vacuous: the live branch spans pass the host floor, so only the authority guard refuses the conviction',
+    )
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }

@@ -55,7 +55,7 @@ const HARNESS_NOTE = [
   "application's committed source is inlined in the user message (each file under its repo-relative path, one",
   'numbered line per source line); cite those paths and line numbers. Instead of calling submit_verdict, reply',
   'with exactly ONE ```json block holding its arguments object (keys in this order: violationCase,',
-  'steelmanDefense, label, citations) and nothing after it.',
+  'steelmanDefense, platformGlobalAuthority, label, citations) and nothing after it.',
 ].join('\n')
 
 /** Every committed file of `apps/<app>`, repo-relative, sorted, with numbered lines. */
@@ -175,8 +175,7 @@ export function grade(input: GraderInput): GraderVerdict {
     return fail('reply_not_json', (err as Error).message)
   }
   const parse = decodeSubmitVerdict(raw, s.labels)
-  if (parse.kind === 'malformed')
-    return fail('malformed_verdict', `${parse.reason}: ${parse.detail}`)
+  if (parse.kind !== 'parsed') return fail('malformed_verdict', `${parse.reason}: ${parse.detail}`)
   const { label, citations } = parse.reply
   const convicts = label === 'EXPLICIT_RESTRICTION_VIOLATED'
   if (s.item.expected === 'open')

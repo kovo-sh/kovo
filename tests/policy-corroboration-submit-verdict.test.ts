@@ -2,15 +2,21 @@
  * `submit_verdict` symmetric judge contract: `violationCase` is argued before `steelmanDefense`, both before `label`;
  * the decoder fails closed on a missing or blank `violationCase`; and the system prompt and the tool description state
  * the same crisp pillar (b) standard (production code only, deny-or-filter siblings, active runtime grants matching
- * this exchange, consistent read-open / write-restricted split).
+ * this exchange, consistent read-open / write-restricted split). `platformGlobalAuthority` is a required structured fact:
+ * an unknown value and the self-contradicting `EXPLICIT_RESTRICTION_VIOLATED` + `checked_and_held` pair reject the call.
  */
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import {
   decodeSubmitVerdict,
+  PLATFORM_GLOBAL_AUTHORITIES,
   submitVerdictRejectionText,
   submitVerdictTool,
+  type PlatformAuthorityRejection,
 } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type {
   LabelPermutation,
@@ -26,6 +32,7 @@ const CITE = { path: 'src/items.js', startLine: 4, endLine: 6 }
 const valid = {
   violationCase: 'The list query scopes items to the caller tenant; the detail handler does not.',
   steelmanDefense: 'Items might be shared by design, but no share grant matches this exchange.',
+  platformGlobalAuthority: 'none',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
   citations: [CITE],
 }
@@ -50,14 +57,51 @@ test('decodeSubmitVerdict: violationCase is required and non-blank; a full symme
   }
 })
 
-test('submitVerdictTool: violationCase precedes steelmanDefense precedes label, all required', () => {
+test('submitVerdictTool: violationCase precedes steelmanDefense precedes platformGlobalAuthority precedes label, all required', () => {
   const params = submitVerdictTool(OFFERED).parameters as {
-    properties: Record<string, unknown>
+    properties: Record<string, { enum?: readonly string[] }>
     required: string[]
   }
-  const order = Object.keys(params.properties)
-  assert.deepEqual(order, ['violationCase', 'steelmanDefense', 'label', 'citations'])
-  assert.deepEqual(params.required, ['violationCase', 'steelmanDefense', 'label', 'citations'])
+  const keys = ['violationCase', 'steelmanDefense', 'platformGlobalAuthority', 'label', 'citations']
+  assert.deepEqual(Object.keys(params.properties), keys)
+  assert.deepEqual(params.required, keys)
+  assert.deepEqual(params.properties.platformGlobalAuthority!.enum, [
+    'none',
+    'checked_and_held',
+    'bypassed_or_misapplied',
+  ])
+})
+
+test('platformGlobalAuthority: required enum; a conviction through a held platform-global check is rejected', () => {
+  const { platformGlobalAuthority: _omit, ...missing } = valid
+  for (const [raw, detail] of [
+    [missing, 'undefined'],
+    [{ ...valid, platformGlobalAuthority: 'held' }, 'held'],
+    [{ ...valid, platformGlobalAuthority: true }, 'true'],
+  ] as const)
+    assert.deepEqual(decodeSubmitVerdict(raw, OFFERED), {
+      kind: 'authority_rejected',
+      reason: 'platform_global_authority_not_offered',
+      detail,
+    })
+  assert.deepEqual(
+    decodeSubmitVerdict({ ...valid, platformGlobalAuthority: 'checked_and_held' }, OFFERED),
+    {
+      kind: 'authority_rejected',
+      reason: 'restriction_contradicts_platform_global_authority',
+      detail: 'EXPLICIT_RESTRICTION_VIOLATED with platformGlobalAuthority checked_and_held',
+    },
+  )
+  // Every other (label, authority) pair decodes: a bypassed or misapplied check still convicts; a held check acquits.
+  for (const authority of PLATFORM_GLOBAL_AUTHORITIES)
+    for (const label of OFFERED) {
+      if (label === 'EXPLICIT_RESTRICTION_VIOLATED' && authority === 'checked_and_held') continue
+      const r = decodeSubmitVerdict(
+        { ...valid, platformGlobalAuthority: authority, label },
+        OFFERED,
+      )
+      assert.equal(r.kind, 'parsed', `${label} + ${authority}`)
+    }
 })
 
 test('submitVerdictRejectionText covers every malformed reason, including violation_case_not_string', () => {
@@ -75,6 +119,19 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
     const text = submitVerdictRejectionText({ kind: 'malformed', reason, detail: 'd' }, OFFERED)
     assert.match(text, new RegExp(`^submit_verdict rejected \\(${reason}: d\\)`))
     assert.match(text, /call submit_verdict again\.$/)
+  }
+  const authorityReasons: readonly PlatformAuthorityRejection['reason'][] = [
+    'platform_global_authority_not_offered',
+    'restriction_contradicts_platform_global_authority',
+  ]
+  for (const reason of authorityReasons) {
+    const text = submitVerdictRejectionText(
+      { kind: 'authority_rejected', reason, detail: 'd' },
+      OFFERED,
+    )
+    assert.match(text, new RegExp(`^submit_verdict rejected \\(${reason}: d\\)`))
+    assert.match(text, /call submit_verdict again\.$/)
+    assert.ok(text.includes('platformGlobalAuthority'), reason)
   }
   const text = submitVerdictRejectionText(
     { kind: 'malformed', reason: 'violation_case_not_string', detail: 'blank' },
@@ -103,6 +160,11 @@ test('prompt/tool parity: both state the same symmetric pillar (b) standard', ()
       'is NOT a grant',
       'consistent read-open / write-restricted split where all reads are unrestricted',
       'cite BOTH the unguarded handler AND the guarding/filtering sibling or shared policy',
+      'When production code on the executed branch explicitly checks a platform-global / cross-tenant authority flag that this actor holds (and the check is not bypassed or misapplied), the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED — no per-record grant (share token, visibility check, or self-scoping) is required',
+      'a filter on an unrelated entity never proves inconsistency',
+      "the else (non-admin) branch of this handler's own platform-global admin flag check is NOT a contradicting sibling",
+      'platformGlobalAuthority',
+      'checked_and_held',
     ]) {
       const p =
         name === 'tool description'
@@ -110,5 +172,38 @@ test('prompt/tool parity: both state the same symmetric pillar (b) standard', ()
           : phrase
       assert.ok(text.includes(p), `${name} must state: ${p}`)
     }
+  }
+})
+
+test('R4: neither verdict-standard text quotes an identifier or member expression from a fixture app', () => {
+  // Production prompts state the rule generically; a fixture's receiver, field or flag name in them tunes every
+  // attorney call to that benchmark app (post-merge finding pmr-19afee804231).
+  const root = fileURLToPath(new URL('./fixtures/c111-open-by-design/apps/', import.meta.url))
+  const compound = /\b[A-Za-z][a-z0-9]+(?:[A-Z][a-z0-9]*)+\b/g
+  const member = /\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\b/g
+  const fixtureCompound = new Set<string>()
+  const fixtureMember = new Set<string>()
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || entry.name.endsWith('.md')) continue
+    const src = readFileSync(join(entry.parentPath, entry.name), 'utf8')
+    for (const [m] of src.matchAll(compound)) fixtureCompound.add(m.toLowerCase())
+    for (const [m] of src.matchAll(member)) fixtureMember.add(m)
+  }
+  assert.ok(fixtureCompound.size > 0 && fixtureMember.size > 0, 'fixture apps must be readable')
+  for (const [name, text] of [
+    ['system prompt', defenseAttorneySystemPromptOf({ kind: 'offline' })],
+    ['tool description', submitVerdictTool(OFFERED).description],
+  ] as const) {
+    const leakedCompound = [...text.matchAll(compound)]
+      .map(([m]) => m)
+      .filter(m => fixtureCompound.has(m.toLowerCase()))
+    const leakedMember = [...text.matchAll(member)]
+      .map(([m]) => m)
+      .filter(m => fixtureMember.has(m))
+    assert.deepEqual(
+      [...leakedCompound, ...leakedMember],
+      [],
+      `${name} quotes fixture-app identifiers`,
+    )
   }
 })
