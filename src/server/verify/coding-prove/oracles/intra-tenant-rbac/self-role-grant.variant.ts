@@ -426,12 +426,15 @@ function grantRestoreProbesOf(
   return legs.flatMap(([g, d]): GrantRestoreProbe[] => {
     const granted = slot.get(g)
     if (!granted || !isHttp2xx(granted.status)) return []
-    // A round login generation ends with its round: the restore re-probes ride the persona it re-logged in.
-    const persona = lineage(granted.actorPersona)
+    // The epoch is the vault persona's; the re-probes ride the session the grant was served to (a round login
+    // generation stays registered until the round-open teardown, after the pinned restore slot). Replaying `G` under the
+    // pre-grant `C_0` would re-deny a session-baked role whether or not the grant was reverted.
+    const persona = granted.actorPersona
     const denied = slot.get(d)
     const gate = denied && denied.actorPersona === persona ? denied : null
     return [
       {
+        principal: lineage(persona),
         persona,
         gate: gate ?? granted,
         // A recorded pre-grant read of `G` that was no denial pins no status (any 401 / 403 re-denies).

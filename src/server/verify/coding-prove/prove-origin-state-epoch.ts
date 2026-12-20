@@ -205,7 +205,7 @@ export class OriginStateEpochLedger {
     reprobe: GrantRestoreReprobe,
   ): void {
     if (probes.length === 0) return
-    const tickets = probes.map(p => this.beginRestore(origin, p.persona, p.grantExchangeId))
+    const tickets = probes.map(p => this.beginRestore(origin, p.principal, p.grantExchangeId))
     const failed = (leg: string) => (err: unknown) => {
       this.onCounter(`coding_prove.self_grant.restore_${leg}_failed.${errorCodeOf(err)}`)
       return null
@@ -250,8 +250,15 @@ export class OriginStateEpochLedger {
   }
 }
 
-/** One principal's restore custody leg: `G` replayed as the principal, then an id-free self read as the principal. */
+/**
+ * One principal's restore custody leg: `G` replayed as the session the grant was served to, then an id-free self read
+ * as that session. `principal` keys the epoch (a round login generation's vault persona); `persona` is the session
+ * that read the grant (the generation itself): a session-baked role is only ever re-denied on the session it rides.
+ */
 export interface GrantRestoreProbe {
+  /** The epoch's principal: the vault persona whose `(origin, principal)` epoch the grant opened. */
+  readonly principal: string
+  /** The session the wire served the grant to; every restore re-probe rides it (never the pre-grant `C_0`). */
   readonly persona: string
   /** The principal's post-write read of `G` the wire served 2xx (the grant the epoch cites). */
   readonly grantExchangeId: string
