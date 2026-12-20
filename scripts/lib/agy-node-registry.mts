@@ -498,14 +498,21 @@ export function agyPlacementLine(
 // refresh: probe every pool node (local via sh, remote via BatchMode ssh) and rewrite agy-nodes.json
 // ---------------------------------------------------------------------------------------------
 
-type RefreshDeps = { env?: Env; execCmd?: ExecCmd; now?: () => Date; nodes?: PoolNodeConfig[] }
+/** `signal`: an aborted refresh (the auto-refresh timeout) never writes, so a late finish cannot clobber a newer one. */
+type RefreshDeps = {
+  env?: Env
+  execCmd?: ExecCmd
+  now?: () => Date
+  nodes?: PoolNodeConfig[]
+  signal?: AbortSignal
+}
 
 /**
  * An ssh failure records the node offline. A failed quota refresh keeps the node online with unknown quota.
  */
 export async function probeAgyNode(
   node: PoolNodeConfig,
-  d: Required<Omit<RefreshDeps, 'nodes'>>,
+  d: Required<Omit<RefreshDeps, 'nodes' | 'signal'>>,
   prior: AgyNodeRecord | undefined,
 ): Promise<AgyNodeRecord> {
   const stateExpr = node.local
@@ -566,6 +573,7 @@ export async function refreshAgyNodes(deps: RefreshDeps = {}): Promise<AgyNodeRe
         }
       : r,
   )
+  deps.signal?.throwIfAborted() // checked synchronously right before the write: no await between check and rename
   mkdirSync(dir, { recursive: true })
   writeJsonAtomic(join(dir, AGY_NODES_FILE), { updatedAt: now.toISOString(), nodes: records })
   return records
