@@ -308,11 +308,11 @@ function seedCreateOf(
 function entityTenantOf(
   claim: CausalDeltaClaim,
   createDoc: CodecDocument,
-  victimTenant: string,
+  ownerTenant: string,
   actorTenant: string,
 ): Pick<CrossTenantDeltaRequest, 'entityTenant'> {
   const reads = ownerReadDocs(claim)
-  const bound = handleReadings(victimTenant).flatMap(handle => {
+  const bound = handleReadings(ownerTenant).flatMap(handle => {
     const r = deriveEntityPath(createDoc, handle, reads)
     return r.ok ? [{ tenantPath: r.entityPath, victimTenant: handle }] : []
   })

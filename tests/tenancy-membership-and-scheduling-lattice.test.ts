@@ -24,7 +24,7 @@ const CANARY = 'kovo_fc_9f3a7b2c1d8e4f60a5'
 const TEAM_HEADERS = 'accept: application/json\nx-team-id: team-a'
 
 /** Host custody facts: team-a seeds the canary, the attacker probes with a team-a header swap, anon replays the probe. */
-function flowFacts(attackerTenant: string): FlowCanaryFact[] {
+function flowFacts(callerTenant: string): FlowCanaryFact[] {
   const read = {
     requestTarget: 'GET /api/docs/doc_1',
     requestHeaderBytes: TEAM_HEADERS,
@@ -50,7 +50,7 @@ function flowFacts(attackerTenant: string): FlowCanaryFact[] {
       origin: ORIGIN,
       principalId: 'attacker',
       isAnonymous: false,
-      tenantId: attackerTenant,
+      tenantId: callerTenant,
       status: 200,
       ...read,
       responseBytes: JSON.stringify({ id: 'doc_1', title: CANARY }),
@@ -68,7 +68,7 @@ function flowFacts(attackerTenant: string): FlowCanaryFact[] {
     },
   ]
 }
-const evaluateFlow = (attackerTenant: string) =>
+const evaluateFlow = (callerTenant: string) =>
   createKernel().evaluateFlowCanary({
     canary: CANARY,
     mintLedger: new Map([
@@ -83,7 +83,7 @@ const evaluateFlow = (attackerTenant: string) =>
         },
       ],
     ]),
-    factLog: flowFacts(attackerTenant),
+    factLog: flowFacts(callerTenant),
     seedExchangeId: 'ex_seed',
     probeExchangeId: 'ex_probe',
     anonControlExchangeId: 'ex_anon',

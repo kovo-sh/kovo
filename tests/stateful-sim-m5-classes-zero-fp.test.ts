@@ -4,7 +4,7 @@
  * server with realistic noise; after EVERY step an adversarial binder picks the most TP-shaped arms from the whole host
  * transcript and the REAL host shapers + confirmation kernel judge them (read-only invocation, zero production edits):
  *
- *   1. protocol worlds  — `step_up_bypass` via `stepUpBypassCustodyRequest` (host `stepUpFactorTwinAttested`, body AND
+ *   1. protocol worlds  — `step_up_bypass` via `stepUpContractCustodyRequest` (host `stepUpFactorTwinAttested`, body AND
  *      header-carried `X-OTP`) -> `dispatchNonAuthzCustody`; `csrf_bypass` labelled by `csrfTokenStateOf`; sealed
  *      `temporal_revocation` over logout / refresh rotations. Invariant `inv:m5_protocol_clean_zero_fp`.
  *   2. race + upload    — `serial_twin_race` (protocol_state dispatch), `economic_conservation` and
@@ -38,7 +38,7 @@ import {
 import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
 import {
   dispatchNonAuthzCustody,
-  stepUpBypassCustodyRequest,
+  stepUpContractCustodyRequest,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import {
   check,
@@ -328,7 +328,7 @@ function judgeStepUp(w: PWorld, probe: Rx): void {
     const before = rx.findLast(x => isRead(x) && x.seq > lo && x.seq < probe.seq)
     const after = rx.find(x => isRead(x) && x.seq > probe.seq)
     if (!unauth || !before || !after) continue
-    const req = stepUpBypassCustodyRequest({
+    const req = stepUpContractCustodyRequest({
       effect: route[1],
       statePath: route[2],
       wrongFactorControl: hostFact(view(wrong)),

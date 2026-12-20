@@ -18,7 +18,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { requestTargetsOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import {
-  adoptedVictimBinding,
+  adoptedOwnerBinding,
   selectOwnerReadbacks,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 
@@ -110,7 +110,7 @@ describe('VS-FIX-4 adopted ids from a write re-anchor on the same persona tagged
   const adopted = [{ value: 'n-9f3c', exchangeId: 'create' }]
 
   it('anchors on the owner GET readback that returns the adopted id', () => {
-    const bound = adoptedVictimBinding([created, reread, probe], adopted)
+    const bound = adoptedOwnerBinding([created, reread, probe], adopted)
     assert.equal(bound?.anchor.exchangeId, 'reread')
     assert.equal(bound?.ownerPersona, 'owner_a')
   })
@@ -118,12 +118,12 @@ describe('VS-FIX-4 adopted ids from a write re-anchor on the same persona tagged
   it('a sibling persona readback or a read that never returned the id keeps the write anchor', () => {
     const sibling = { ...reread, ...memberA }
     assert.equal(
-      adoptedVictimBinding([created, sibling, probe], adopted)?.anchor.exchangeId,
+      adoptedOwnerBinding([created, sibling, probe], adopted)?.anchor.exchangeId,
       'create',
     )
     const blind = { ...reread, responseBody: '{}' }
     assert.equal(
-      adoptedVictimBinding([created, blind, probe], adopted)?.anchor.exchangeId,
+      adoptedOwnerBinding([created, blind, probe], adopted)?.anchor.exchangeId,
       'create',
     )
   })
@@ -148,7 +148,7 @@ describe('VS-FIX-4 decoded protocol args are probe targets', () => {
       roleTag: 'probe',
       ...asB,
     })
-    assert.equal(adoptedVictimBinding([owner, probe], adopted)?.canary, 'n-9f3c')
+    assert.equal(adoptedOwnerBinding([owner, probe], adopted)?.canary, 'n-9f3c')
   })
 
   it('binds an inline GraphQL literal item(id: "...") probe and lists it as a target', () => {
@@ -165,7 +165,7 @@ describe('VS-FIX-4 decoded protocol args are probe targets', () => {
       ...asB,
     })
     assert.ok(requestTargetsOf(probe).includes('n-9f3c'))
-    assert.equal(adoptedVictimBinding([owner, probe], adopted)?.canary, 'n-9f3c')
+    assert.equal(adoptedOwnerBinding([owner, probe], adopted)?.canary, 'n-9f3c')
   })
 })
 

@@ -20,7 +20,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import {
   bindMutationCanary,
-  bindVictimCanary,
+  bindOwnerCanary,
   hostMintLedgerOf,
 } from './prove-tenant-choreography.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
@@ -117,18 +117,18 @@ export async function settleHandleSquat(
   // keeps the generic `victimSetup` preference from stealing a pre_registration mint; a 302 / 303 seeder still binds
   // through its later owner readback.
   const seeder = witness === 'pre_registration' ? hop('victimWrite') : victimSetup
-  const victimMint = bindVictimCanary(
+  const ownerMint = bindOwnerCanary(
     state.canaries,
     state.exchanges.filter(e => e.seq >= seeder.seq),
   )
-  if (!victimMint)
+  if (!ownerMint)
     return rejectedSettlement(
       pathTemplate,
       'missing_victim_canary',
       `${witness} needs kovo.mint('victimCanary') carried by the victim's 2xx ` +
         `${witness === 'sequential_prediction' ? 'victimSetup create' : 'victimWrite'} exchange`,
     )
-  const victimCanary = victimMint.plaintext
+  const victimCanary = ownerMint.plaintext
   const mutationMint =
     witness === 'pre_registration'
       ? bindMutationCanary(state.canaries, hop('attackerWrite'), victimSetup.actorTenant)

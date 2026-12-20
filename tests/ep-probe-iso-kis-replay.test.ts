@@ -283,13 +283,13 @@ const spreadOf = (c: PinnedCorpusCase): TenancyCanaryInput => spreadHostOrder(co
 /** A genuine causal grant: the prober joins the victim tenant (always a grant reaching the proof window). */
 function selfJoin(input: TenancyCanaryInput, over: Partial<TenancyCanaryExchange> = {}) {
   const probe = input.probeExchange
-  const victimTenant = (input.victimSetupExchange ?? input.beforeReadExchange)?.actorTenant
+  const ownerTenant = (input.victimSetupExchange ?? input.beforeReadExchange)?.actorTenant
   return hop('ep_join', {
     actorPersona: probe.actorPersona,
     actorTenant: probe.actorTenant,
     actorRole: probe.actorRole ?? null,
     method: 'POST',
-    path: `/api/orgs/${victimTenant ?? 'tenant-a'}/join`,
+    path: `/api/orgs/${ownerTenant ?? 'tenant-a'}/join`,
     requestHeaders: { ...probe.requestHeaders, ...JSON_HDR },
     requestBody: {},
     ...jsonBody({ ok: true }),

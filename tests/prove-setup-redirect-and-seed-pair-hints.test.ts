@@ -12,7 +12,7 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
-  missingVictimCanaryDiagnostic,
+  missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 
@@ -119,13 +119,13 @@ describe('a) a 3xx-only owner setup gets the PRG / redirect line', () => {
   it('every setup 3xx -> redirect line; any 4xx / 5xx setup keeps the generic rejection', () => {
     for (const status of [301, 302, 303, 307, 308]) {
       const setup = ex({ roleTag: 'victimSetup', status, usedHandles: ['h1'] })
-      const out = missingVictimCanaryDiagnostic(seed, [setup], 'write')
+      const out = missingOwnerCanaryDiagnostic(seed, [setup], 'write')
       assert.equal(out.reasonCode, 'setup_rejected_non2xx', String(status))
       assert.match(out.hint, new RegExp(`^org_a setup returned HTTP ${status} \\(PRG/redirect`))
       assert.equal(out.hint.split('\n').length, 1, 'one line')
       assert.doesNotMatch(out.hint, /until it returns 2xx/)
     }
-    const mixed = missingVictimCanaryDiagnostic(
+    const mixed = missingOwnerCanaryDiagnostic(
       seed,
       [
         ex({ exchangeId: 'a', roleTag: 'victimSetup', status: 302, usedHandles: ['h1'] }),
@@ -160,24 +160,24 @@ describe('a) a 3xx-only owner setup gets the PRG / redirect line', () => {
 
 describe('b) delete without a victimCanary names the missing seed-pair half; write needs no canary', () => {
   it('mutation-only mint and GET-tagged setup each get one line; read / write modes and victim mints stay silent', () => {
-    const del = missingVictimCanaryDiagnostic(mutationOnly, [ex({})], 'delete')
+    const del = missingOwnerCanaryDiagnostic(mutationOnly, [ex({})], 'delete')
     assert.equal(del.reasonCode, 'missing_host_victim_canary')
     assert.match(del.hint, PAIR_LINE)
     assert.match(del.hint, /; mutationCanary was minted without victimCanary\.\n/)
-    const write = missingVictimCanaryDiagnostic(mutationOnly, [ex({})], 'write')
+    const write = missingOwnerCanaryDiagnostic(mutationOnly, [ex({})], 'write')
     assert.equal(write.reasonCode, 'missing_host_victim_canary')
     assert.doesNotMatch(write.hint, /requires BOTH|kovo\.mint\('victimCanary'\)/)
     assert.match(write.hint, /^Recipe \(no canary\): /m)
     const getSetup = [ex({ method: 'GET', roleTag: 'victimSetup', status: 200 })]
-    const read = missingVictimCanaryDiagnostic([], getSetup, 'delete')
+    const read = missingOwnerCanaryDiagnostic([], getSetup, 'delete')
     assert.match(read.hint, PAIR_LINE)
     assert.match(read.hint, /; victimSetup #1 \[victimSetup\] HTTP 200 is a read, never a seed\.\n/)
     assert.doesNotMatch(
-      missingVictimCanaryDiagnostic(mutationOnly, getSetup, 'read').hint,
+      missingOwnerCanaryDiagnostic(mutationOnly, getSetup, 'read').hint,
       PAIR_LINE,
     )
-    assert.doesNotMatch(missingVictimCanaryDiagnostic([], [ex({})], 'delete').hint, PAIR_LINE)
-    const withVictim = missingVictimCanaryDiagnostic([...seed, ...mutationOnly], [ex({})], 'delete')
+    assert.doesNotMatch(missingOwnerCanaryDiagnostic([], [ex({})], 'delete').hint, PAIR_LINE)
+    const withVictim = missingOwnerCanaryDiagnostic([...seed, ...mutationOnly], [ex({})], 'delete')
     assert.doesNotMatch(withVictim.hint, PAIR_LINE)
   })
 

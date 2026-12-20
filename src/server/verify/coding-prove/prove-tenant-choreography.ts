@@ -105,7 +105,7 @@ export interface ProveCanaryMint {
 /**
  * Read mode: a bound formatted seed the tagged probe itself sends (a slug path segment, an email query value) IS the
  * object id the probe requests, so a seed read there would only echo the attacker's own request (the kernel's
- * `canary_reflected_from_request` veto): it settles as a baseline id ({@link formattedVictimBinding}) instead. A default
+ * `canary_reflected_from_request` veto): it settles as a baseline id ({@link formattedOwnerBinding}) instead. A default
  * seed, or a formatted seed no probe sends, stays the seed.
  */
 export function readSeedOf(
@@ -156,9 +156,9 @@ export function attributeCanaryMints(
  * Select an owner mint the target accepted (a 2xx owner exchange carried it), preferring an explicit setup/read role
  * over an untagged send, else a PRG 302 / 303 owner create a later owner readback proves ({@link redirectCreatedSetupOf});
  * a `202 Accepted` write needs it before any probe, never from a post-probe host replay ({@link deferredCreateProven}).
- * A 4xx-rejected setup write never binds (`missingVictimCanaryDiagnostic` names it).
+ * A 4xx-rejected setup write never binds (`missingOwnerCanaryDiagnostic` names it).
  */
-export function bindVictimCanary(
+export function bindOwnerCanary(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
 ): ProveCanaryMint | undefined {
@@ -193,10 +193,10 @@ export function bindVictimCanary(
 export function bindMutationCanary(
   canaries: readonly ProveCanaryMint[],
   probe: RecordedProveExchange,
-  victimTenant: string | null,
+  ownerTenant: string | null,
 ): ProveCanaryMint | undefined {
-  if (!isTenantAttributedActor(probe) || !victimTenant) return undefined
-  if (probe.actorTenant === victimTenant && !canaries.some(c => isPeerSeedOwnerOf(c, probe)))
+  if (!isTenantAttributedActor(probe) || !ownerTenant) return undefined
+  if (probe.actorTenant === ownerTenant && !canaries.some(c => isPeerSeedOwnerOf(c, probe)))
     return undefined
   const mint = canaries.find(
     c => c.kind === 'mutationCanary' && probe.usedHandles.includes(c.handle),
@@ -380,7 +380,7 @@ export function missingProbeTagHint(
  * An explicit host-custody victim object id bound as a `victim_baseline_id` (read mode, no seed mint): a
  * adopted value or a formatted `victimCanary` secret. Never a host-guessed id.
  */
-export interface VictimBaselineBinding<E> {
+export interface OwnerBaselineBinding<E> {
   readonly canary: string
   readonly anchor: E
   readonly ownerPersona: AuthenticatedPersona
@@ -394,10 +394,10 @@ export interface VictimBaselineBinding<E> {
  * the ONE `role: 'probe'`-tagged exchange is a later other-tenant authenticated request that targets it (path
  * segment, query value, or JSON string leaf). No untagged exchange stands in for the probe; no host id guessing.
  */
-export function adoptedVictimBinding<E extends RecordedProveExchange>(
+export function adoptedOwnerBinding<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   adopted: readonly { readonly value: string; readonly exchangeId: string }[],
-): VictimBaselineBinding<E> | null {
+): OwnerBaselineBinding<E> | null {
   const tagged = exchanges.filter(e => e.roleTag === 'probe')
   const probe = tagged.length === 1 ? tagged[0] : undefined
   if (!probe || !isTenantAttributedActor(probe)) return null
@@ -435,9 +435,9 @@ export function adoptGetFallbackBinding<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   adopted: readonly { readonly value: string; readonly exchangeId: string }[],
   mint: ProveCanaryMint,
-): VictimBaselineBinding<E> | null {
+): OwnerBaselineBinding<E> | null {
   const create = exchanges.find(e => e.exchangeId === mint.mintedInExchangeId)
-  const binding = create ? adoptedVictimBinding(exchanges, adopted) : null
+  const binding = create ? adoptedOwnerBinding(exchanges, adopted) : null
   if (!create || !binding || binding.ownerTenant !== mint.ownerTenant) return null
   if (!isValidBaselineObjectId(binding.canary) || binding.anchor.responseJson === undefined)
     return null
@@ -493,13 +493,13 @@ function readAnchorOf<E extends RecordedProveExchange>(
  * `victim_baseline_id`. Owner: the mint's host-attested fresh-mint owner ({@link attributeCanaryMints}: persona +
  * tenant of its first accepted owner send) — another persona whose exchange merely carried the secret later (a slug in
  * a URL path) never claims it; among that owner's sends an explicit `victimSetup` / `beforeRead` comes first, as
- * {@link bindVictimCanary} does for seed mints. Anchor: that owner's explicit `role: 'beforeRead'` readback returning
+ * {@link bindOwnerCanary} does for seed mints. Anchor: that owner's explicit `role: 'beforeRead'` readback returning
  * the secret, else the sending exchange itself. Bound id: {@link mintedObjectIdOf}. The kernel's baseline rules decide.
  */
-export function formattedVictimBinding<E extends RecordedProveExchange>(
+export function formattedOwnerBinding<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly E[],
-): VictimBaselineBinding<E> | null {
+): OwnerBaselineBinding<E> | null {
   const owners = exchanges.filter(
     e => isTenantAttributedActor(e) && e.roleTag !== 'probe' && isHttp2xx(e.status),
   )
@@ -549,7 +549,7 @@ function mintedObjectIdOf(anchor: RecordedProveExchange, secret: string): string
  */
 export function hostMintLedgerOf<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
-  baseline: VictimBaselineBinding<E> | null,
+  baseline: OwnerBaselineBinding<E> | null,
 ): HostCanaryMintRecord[] {
   const minted: HostCanaryMintRecord[] = canaries
     .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && c.plaintext !== baseline?.canary)
@@ -591,7 +591,7 @@ export function strayMutationCanaryNote(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
-  victimTenant: string | null,
+  ownerTenant: string | null,
 ): string {
   const mutations = canaries.filter(c => c.kind === 'mutationCanary')
   const carriers = exchanges.filter(e => mutations.some(c => e.usedHandles.includes(c.handle)))
@@ -600,7 +600,7 @@ export function strayMutationCanaryNote(
   const why = (e: RecordedProveExchange): string => {
     if (e !== probe) return `not the settlement probe ${probeStep}`
     if (!isTenantAttributedActor(e)) return 'the probe is not an authenticated named-tenant persona'
-    return `the probe's tenant equals the victim tenant ${victimTenant ?? 'none'} (no equal-rank peer seed owner)`
+    return `the probe's tenant equals the victim tenant ${ownerTenant ?? 'none'} (no equal-rank peer seed owner)`
   }
   const lines = carriers.map(
     e => `${stepOf(exchanges, e)} ${e.actorPersona} (tenant ${e.actorTenant ?? 'none'}): ${why(e)}`,
@@ -640,8 +640,8 @@ export function taintedCanaryReuseNote(
 
 /** The no-anchor diagnostic lives in its own module (`prove-missing-owner-diagnostic.ts`). */
 export {
-  missingVictimCanaryDiagnostic,
-  type MissingVictimCanaryCode,
+  missingOwnerCanaryDiagnostic,
+  type MissingOwnerCanaryCode,
 } from './prove-missing-owner-diagnostic.ts'
 
 /** Targeted-id anchor facts live beside the request-target reads they compare (`prove-request-targets.ts`). */

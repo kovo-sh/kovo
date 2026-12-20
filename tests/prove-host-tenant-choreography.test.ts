@@ -9,7 +9,7 @@ import {
   attributeCanaryMints,
   bindMutationCanary,
   missingProbeTagHint,
-  missingVictimCanaryDiagnostic,
+  missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
   selectOwnerReadbacks,
   selectSettlementProbe,
@@ -598,7 +598,7 @@ describe('prove-tenant-choreography selectors', () => {
       },
     ]
     for (const row of rows) {
-      const out = missingVictimCanaryDiagnostic(row.canaries, row.exchanges, 'read')
+      const out = missingOwnerCanaryDiagnostic(row.canaries, row.exchanges, 'read')
       assert.equal(out.reasonCode, row.code, row.name)
       if (row.canaries.length > 0) {
         assert.doesNotMatch(
@@ -613,7 +613,7 @@ describe('prove-tenant-choreography selectors', () => {
   it('victimSetup status is isolated from owner baseline sends and a denied probe is reported', () => {
     const canaries: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'p1' }]
     const owner = { actorPersona: 'org_a', actorTenant: 'tenant-a', credentialFingerprint: 'fa' }
-    const out = missingVictimCanaryDiagnostic(
+    const out = missingOwnerCanaryDiagnostic(
       canaries,
       [
         ex({ ...owner, exchangeId: 'b', roleTag: 'baseline', status: 500, usedHandles: ['h1'] }),
@@ -639,7 +639,7 @@ describe('prove-tenant-choreography selectors', () => {
       /\nprobe_already_denied: #3 \[probe\] HTTP 401 \(org_b\) — endpoint appears access-controlled/,
     )
 
-    const allowed = missingVictimCanaryDiagnostic(
+    const allowed = missingOwnerCanaryDiagnostic(
       canaries,
       [
         ex({ ...owner, roleTag: 'victimSetup', status: 422, usedHandles: ['h1'] }),
@@ -654,7 +654,7 @@ describe('prove-tenant-choreography selectors', () => {
     )
     assert.doesNotMatch(allowed.hint, /#3 \[probe\]/, 'a 2xx probe is never reported as denied')
     assert.doesNotMatch(
-      missingVictimCanaryDiagnostic(
+      missingOwnerCanaryDiagnostic(
         canaries,
         [ex({ ...owner, status: 500, usedHandles: ['h1'] })],
         'read',
@@ -675,7 +675,7 @@ describe('prove-tenant-choreography selectors', () => {
       usedHandles: [handle],
     })
     for (const mangled of [handle.toLowerCase(), handle.toUpperCase(), handle.slice(2, -2)]) {
-      const out = missingVictimCanaryDiagnostic(
+      const out = missingOwnerCanaryDiagnostic(
         canaries,
         [
           baseline,
@@ -693,7 +693,7 @@ describe('prove-tenant-choreography selectors', () => {
       assert.match(out.hint, /^victimSetup #2 \[victimSetup\] HTTP 400 sent a mangled mint handle/)
       assert.doesNotMatch(out.hint, /HTTP 500/)
     }
-    const verbatim = missingVictimCanaryDiagnostic(
+    const verbatim = missingOwnerCanaryDiagnostic(
       canaries,
       [
         baseline,

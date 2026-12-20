@@ -33,7 +33,7 @@ import { tenancyControlExchanges } from './prove-tenancy-control-pool.ts'
 import {
   hostMintLedgerOf,
   type ProveCanaryMint,
-  type VictimBaselineBinding,
+  type OwnerBaselineBinding,
 } from './prove-tenant-choreography.ts'
 
 /** The settlement's bound round facts (every member required: an absent fact is an explicit `undefined` / `null`). */
@@ -46,7 +46,7 @@ export interface TenancyKernelRoundFacts {
   readonly victimTenant: string | null
   readonly victimSetup: RecordedRoundExchange | undefined
   /** The no-mint baseline id binding (exclusive with `victimMint`). */
-  readonly baseline: VictimBaselineBinding<RecordedRoundExchange> | null
+  readonly baseline: OwnerBaselineBinding<RecordedRoundExchange> | null
   readonly grantSeed: ProveCanaryMint | null
   readonly mutationMint: ProveCanaryMint | undefined
   readonly beforeRead: RecordedRoundExchange | undefined
@@ -117,13 +117,13 @@ export function tenancyKernelInputOf(
   state: RoundState,
   facts: TenancyKernelRoundFacts,
 ): TenancyKernelInput {
-  const { mode, probe, victimMint, victimTenant, victimSetup, beforeRead, afterRead } = facts
+  const { mode, probe, victimMint: ownerMint, victimTenant: ownerTenant, victimSetup, beforeRead, afterRead } = facts
   const { mutationMint, grantSeed, baseline } = facts
   const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
   const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
   const controlExchanges = tenancyControlExchanges(state.exchanges, {
     probeTenant: probe.actorTenant,
-    victimTenant,
+    victimTenant: ownerTenant,
     victimSetupExchangeId: victimSetup?.exchangeId,
   })
   // Every grant-attested persona seed rides along as `grant_seed` (live-seam parity): never a server-issued handle.
@@ -149,10 +149,10 @@ export function tenancyKernelInputOf(
   // mint, the probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
   const kernelAnchor = mode === 'read' ? victimSetup : beforeRead
   const peerIsolation =
-    victimMint !== undefined &&
+    ownerMint !== undefined &&
     kernelAnchor !== undefined &&
     normStr(probe.actorTenant) !== '' &&
-    normStr(probe.actorTenant) === normStr(victimTenant) &&
+    normStr(probe.actorTenant) === normStr(ownerTenant) &&
     normStr(kernelAnchor.actorPersona) !== normStr(probe.actorPersona) &&
     assessPeerTier(kernelAnchor.actorRole, probe.actorRole)
   if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')

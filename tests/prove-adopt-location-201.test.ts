@@ -13,7 +13,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { adoptedVictimBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { adoptedOwnerBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 
 const ORIGIN = 'http://app.test'
 const TENANTS: Readonly<Record<string, string>> = { org_a: 'tenant-a', org_b: 'tenant-b' }
@@ -203,7 +203,7 @@ describe('empty-body 201 + Location re-anchors on the owner GET readback', () =>
   const adopted = [{ value: '9f8e7d6c5b4a', exchangeId: 'create' }]
 
   test("the owner's untagged GET of the Location path echoing the id becomes the baseline anchor", () => {
-    const bound = adoptedVictimBinding([create, read({ exchangeId: 'readback' }), probe], adopted)
+    const bound = adoptedOwnerBinding([create, read({ exchangeId: 'readback' }), probe], adopted)
     assert.equal(bound?.canary, '9f8e7d6c5b4a')
     assert.equal(bound?.anchor.exchangeId, 'readback')
     assert.equal(bound?.ownerTenant, 'tenant-a')
@@ -218,12 +218,12 @@ describe('empty-body 201 + Location re-anchors on the owner GET readback', () =>
       read({ exchangeId: 'failed', status: 404 }),
     ]
     for (const decoy of decoys) {
-      const bound = adoptedVictimBinding([create, decoy, probe], adopted)
+      const bound = adoptedOwnerBinding([create, decoy, probe], adopted)
       assert.equal(bound?.anchor.exchangeId, 'create', decoy.exchangeId)
     }
     // A clipped Location names nothing to read back: the write source stays the anchor.
     const clipped = created({ headerCustody: { locationCount: 1, headerTruncated: true } })
-    const bound = adoptedVictimBinding([clipped, read({ exchangeId: 'readback' }), probe], adopted)
+    const bound = adoptedOwnerBinding([clipped, read({ exchangeId: 'readback' }), probe], adopted)
     assert.equal(bound?.anchor.exchangeId, 'create')
   })
 })

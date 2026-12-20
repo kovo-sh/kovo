@@ -1,7 +1,7 @@
 /**
  * BH76 (@kernel): `step_up_bypass` completion-order straddle. Seq is completion-ordered, so an uncited DELETE that
  * the server applied before the after-readback but whose response completed later sits outside the seq window; only
- * host wall-clock spans can veto it. The host shaper (`stepUpBypassCustodyRequest`) must forward each fact's span so
+ * host wall-clock spans can veto it. The host shaper (`stepUpContractCustodyRequest`) must forward each fact's span so
  * the kernel window veto runs. The same choreography with the stray write fully outside the window still confirms.
  */
 import assert from 'node:assert/strict'
@@ -9,7 +9,7 @@ import { describe, it } from 'node:test'
 import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
 import {
   dispatchNonAuthzCustody,
-  stepUpBypassCustodyRequest,
+  stepUpContractCustodyRequest,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -60,7 +60,7 @@ function choreography(straySeq: number, stray: readonly [number, number]) {
   const after = fact(50, 'GET', ITEM, 'alice', 404, [80, 100], null, { error: 'not_found' })
   // Seq is completion order: the uncited DELETE's seq sits outside (before, after) while its span is `stray`.
   const del = fact(straySeq, 'DELETE', ITEM, 'alice', 204, stray, null, null)
-  const req = stepUpBypassCustodyRequest({
+  const req = stepUpContractCustodyRequest({
     effect: 'resource_deletion',
     statePath: ['item', 'id'],
     wrongFactorControl: wrong,

@@ -150,15 +150,15 @@ async function reanchorOutcome(
   policy: Extract<FreshReanchorPolicy, { kind: 'enabled' }>,
   settle: SubRoundSettle,
 ): Promise<FreshReanchorOutcome> {
-  const { probe, victimMint, victimSetup: create } = claim
+  const { probe, victimMint: ownerMint, victimSetup: create } = claim
   const ineligible = (reason: FreshReanchorIneligible) => ({ kind: 'ineligible', reason }) as const
   const shape = reanchorShapeOf(claim)
   if (typeof shape === 'string') return ineligible(shape)
-  if (!victimMint || !create || victimMint.mintedInExchangeId !== create.exchangeId)
+  if (!ownerMint || !create || ownerMint.mintedInExchangeId !== create.exchangeId)
     return ineligible('no_victim_canary_create')
   if (!isHttp2xx(create.status) || decodedRequestOf(create).isReadOperation)
     return ineligible('no_victim_canary_create')
-  if (create.usedHandles.some(h => h !== victimMint.handle))
+  if (create.usedHandles.some(h => h !== ownerMint.handle))
     return ineligible('create_carries_other_mints')
   const source = newIdSourceOf(state, create, probe)
   if (source === null) return ineligible('no_custody_new_id')
@@ -177,12 +177,12 @@ async function reanchorOutcome(
   return withSubRound<FreshReanchorOutcome>(state, [], async sub => {
     const mint = roundMintApi(core, sub, policy.usedPlaintexts, claim.mode)
     // The fresh victim canary keeps the bound mint's own format: a strict field that took it takes the fresh one.
-    const handle = mint('victimCanary', formatOptOf(victimMint))
+    const handle = mint('victimCanary', formatOptOf(ownerMint))
     if (typeof handle !== 'string') throw new Error('victimCanary mint returned no round handle')
     // A write's fresh mutation canary, in the bound mint's own format (identity swap for read / delete).
     const swapMutation = freshMutationSwap(shape, mint)
     // Raw and percent-encoded spellings alike (an email's `%40` in a form-urlencoded create): `wireSwapMint`.
-    const swap = (t: string): string => wireSwapMint(t, victimMint.plaintext, handle)
+    const swap = (t: string): string => wireSwapMint(t, ownerMint.plaintext, handle)
     const body = replayBodyOf(create, swap)
     core.onCounter?.('coding_prove.tenancy.fresh_reanchor.attempted')
     const replay = await dispatchExchange(core, sub, create.actorPersona, {

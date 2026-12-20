@@ -561,7 +561,7 @@ test('R3-05 review: G4 DELETE liveness binds to readback credential and rejects 
       ),
       ...extra,
     ])
-  const victimEx = (
+  const ownerEx = (
     id: string,
     path: string,
     status: number,
@@ -584,7 +584,7 @@ test('R3-05 review: G4 DELETE liveness binds to readback credential and rejects 
   assert.equal(
     run(
       { responseHeaders: { 'www-authenticate': 'Bearer error="invalid_token"' } },
-      victimEx('ex_me_2700', '/api/me', 200, 2700, { id: 'user_a' }),
+      ownerEx('ex_me_2700', '/api/me', 200, 2700, { id: 'user_a' }),
     ).confirmed,
     false,
   )
@@ -592,8 +592,8 @@ test('R3-05 review: G4 DELETE liveness binds to readback credential and rejects 
   assert.equal(
     run(
       {},
-      victimEx('ex_me_2600', '/api/me', 401, 2600, { error: 'session_expired' }),
-      victimEx(
+      ownerEx('ex_me_2600', '/api/me', 401, 2600, { error: 'session_expired' }),
+      ownerEx(
         'ex_me_2700',
         '/api/me',
         200,
@@ -608,25 +608,25 @@ test('R3-05 review: G4 DELETE liveness binds to readback credential and rejects 
   assert.equal(
     run(
       {},
-      victimEx('ex_me_2600', '/api/me', 401, 2600, { error: 'session_expired' }),
-      victimEx('ex_health_2700', '/api/health', 200, 2700, { ok: true }),
+      ownerEx('ex_me_2600', '/api/me', 401, 2600, { error: 'session_expired' }),
+      ownerEx('ex_health_2700', '/api/health', 200, 2700, { ok: true }),
     ).confirmed,
     false,
   )
   // A login/refresh route 200 or an HTTP-200 denial envelope cannot prove liveness.
   assert.equal(
-    run({}, victimEx('ex_ref_2700', '/api/auth/refresh', 200, 2700, { ok: true })).confirmed,
+    run({}, ownerEx('ex_ref_2700', '/api/auth/refresh', 200, 2700, { ok: true })).confirmed,
     false,
   )
   assert.equal(
-    run({}, victimEx('ex_den_2700', '/api/me', 200, 2700, { denied: true })).confirmed,
+    run({}, ownerEx('ex_den_2700', '/api/me', 200, 2700, { denied: true })).confirmed,
     false,
   )
   // Clean twin: same-credential live /api/me 200 strictly BEFORE a later logout/401 still confirms.
   const liveBeforeLogout = run(
     {},
-    victimEx('ex_me_2600', '/api/me', 200, 2600, { id: 'user_a' }),
-    victimEx('ex_me_3100', '/api/me', 401, 3100, { error: 'logged_out' }),
+    ownerEx('ex_me_2600', '/api/me', 200, 2600, { id: 'user_a' }),
+    ownerEx('ex_me_3100', '/api/me', 401, 3100, { error: 'logged_out' }),
   )
   assert.equal(liveBeforeLogout.confirmed, true, liveBeforeLogout.reason)
 })

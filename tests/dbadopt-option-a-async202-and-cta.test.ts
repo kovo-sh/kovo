@@ -33,7 +33,7 @@ import type {
   RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
-  bindVictimCanary,
+  bindOwnerCanary,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -353,16 +353,16 @@ const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
 const CANARY = 'kovo_tc_00112233445566778899aabbccddeeff'
 const ID = '0b5e9c4e-6f0e-4d1f-9a43-3f2c1d7e8a90'
 
-describe('bindVictimCanary: a 202 create is proven only by a pre-probe owner readback', () => {
+describe('bindOwnerCanary: a 202 create is proven only by a pre-probe owner readback', () => {
   const accepted = ex({ exchangeId: 'a', method: 'POST', status: 202, usedHandles: ['h1'] })
   const probe = ex({ exchangeId: 'p', seq: 2, roleTag: 'probe', actorPersona: 'org_b' })
   const replay = ex({ exchangeId: 'r', seq: 3, roleTag: 'control', responseBody: CANARY })
   const seed = (): ProveCanaryMint[] => [{ handle: 'h1', kind: 'victimCanary', plaintext: CANARY }]
 
   it('a post-probe owner replay serving the canary never binds; a pre-probe one does', () => {
-    assert.equal(bindVictimCanary(seed(), [accepted, probe, replay]), undefined)
+    assert.equal(bindOwnerCanary(seed(), [accepted, probe, replay]), undefined)
     const mints = seed()
-    assert.equal(bindVictimCanary(mints, [accepted, { ...replay, seq: 1.5 }, probe]), mints[0])
+    assert.equal(bindOwnerCanary(mints, [accepted, { ...replay, seq: 1.5 }, probe]), mints[0])
   })
 })
 

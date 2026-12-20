@@ -25,7 +25,7 @@ import type { RoundCredentialCustody } from './prove-round-credential-custody.ts
 import type { RoundState } from './prove-round-state.ts'
 import type { SecondaryFkSettlementPlan } from './prove-secondary-fk-settlement.ts'
 import {
-  bindVictimCanary,
+  bindOwnerCanary,
   hostMintLedgerOf,
   type ProveCanaryMint,
 } from './prove-tenant-choreography.ts'
@@ -107,21 +107,21 @@ export function planDerivedCopySettlement(args: {
   readonly toKernel: (ex: RecordedProveExchange) => TenancyCanaryExchange
 }): SecondaryFkSettlementPlan | DerivedCopyBindingRejection {
   const { exchanges, canaries, toKernel } = args
-  const seed = bindVictimCanary(canaries, exchanges)
+  const seed = bindOwnerCanary(canaries, exchanges)
   if (!seed?.ownerTenant || !seed.mintedInExchangeId) {
     return {
       reasonCode: 'missing_victim_canary',
       hint: "Seed O_b as principal_b with kovo.mint('victimCanary') in the create body (kovo.bind({ victimSetup: res })).",
     }
   }
-  const victimTenant = norm(seed.ownerTenant)
+  const ownerTenant = norm(seed.ownerTenant)
   const probe = uniqueTagged(exchanges, 'probe')
   if (isRejection(probe)) return probe
   if (
     !probe ||
     probe.credentialFingerprint === null ||
     !isNamedTenant(probe.actorTenant) ||
-    norm(probe.actorTenant) === victimTenant
+    norm(probe.actorTenant) === ownerTenant
   ) {
     return {
       reasonCode: 'missing_cross_tenant_probe',

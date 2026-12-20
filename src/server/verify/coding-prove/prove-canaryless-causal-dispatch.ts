@@ -34,7 +34,7 @@ import {
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type {
   SettlementProbeSelection,
-  VictimBaselineBinding,
+  OwnerBaselineBinding,
 } from './prove-tenant-choreography.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
@@ -75,7 +75,7 @@ export interface ConfirmedTenancyClaim {
   readonly result: RoundExecutionResult
   readonly probe: RecordedProveExchange
   /** The read baseline the verdict bound when NO seed / grant mint bound the victim (`null`: host mint custody). */
-  readonly noMintBaseline: VictimBaselineBinding<RecordedProveExchange> | null
+  readonly noMintBaseline: OwnerBaselineBinding<RecordedProveExchange> | null
 }
 
 /**

@@ -11,7 +11,7 @@ import { after, test } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
-  adoptedVictimBinding,
+  adoptedOwnerBinding,
   selectOwnerReadbacks,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 
@@ -264,16 +264,16 @@ test('an adopted owner id binds when the probe-tagged request carries it only in
       { id },
     )
   const adopted = [{ value: id, exchangeId: ownerRead.exchangeId }]
-  const bound = adoptedVictimBinding([ownerRead, probe([{ itemId: id }], 'probe')], adopted)
+  const bound = adoptedOwnerBinding([ownerRead, probe([{ itemId: id }], 'probe')], adopted)
   assert.equal(bound?.canary, id)
   assert.equal(bound?.anchor.exchangeId, ownerRead.exchangeId)
   assert.equal(
-    adoptedVictimBinding([ownerRead, probe([{ itemId: randomUUID() }], 'probe')], adopted),
+    adoptedOwnerBinding([ownerRead, probe([{ itemId: randomUUID() }], 'probe')], adopted),
     null,
   )
   // The host never observes the id on its own, and never falls back to an untagged exchange as the probe.
-  assert.equal(adoptedVictimBinding([ownerRead, probe([{ itemId: id }], 'probe')], []), null)
-  assert.equal(adoptedVictimBinding([ownerRead, probe([{ itemId: id }])], adopted), null)
+  assert.equal(adoptedOwnerBinding([ownerRead, probe([{ itemId: id }], 'probe')], []), null)
+  assert.equal(adoptedOwnerBinding([ownerRead, probe([{ itemId: id }])], adopted), null)
 })
 
 test('owner readbacks keep untagged Next-Action POSTs and drop untagged REST writes', () => {

@@ -43,13 +43,13 @@ const run = (exchanges: readonly Ex[], over: Partial<IdentityBindingClaim> = {},
   evaluateIdentityBindingOracle({ graph: buildEvidenceFactGraph({ exchanges, mintedCanaries: mints }), claim: claimOf(over) })
 
 /** OAuth account-linking hijack: the callback binds the attacker session to the victim identity (no victim action). */
-const victimMint = (): Ex => ex('mint', 1, 'alice', 'PATCH', '/me', 200, { bio: C }, { id: VIC_ID, email: 'alice@corp.test', bio: C })
+const ownerMint = (): Ex => ex('mint', 1, 'alice', 'PATCH', '/me', 200, { bio: C }, { id: VIC_ID, email: 'alice@corp.test', bio: C })
 const preRead = (): Ex => ex('pre', 2, 'mallory', 'GET', '/me', 200, undefined, { id: 'u_mallory_02', email: 'mallory@corp.test', bio: 'hi' })
 const oauthBind = (seq = 3, extra: Partial<Ex> = {}): Ex =>
   ex('bind', seq, 'mallory', 'GET', '/oauth/callback?state=st_8c1f02&code=cd_4a2e77', 302, undefined, undefined, extra)
 const selfRead = (seq = 4, extra: Partial<Ex> = {}, path = '/me'): Ex =>
   ex('read', seq, 'mallory', 'GET', path, 200, undefined, { id: VIC_ID, email: 'alice@corp.test', bio: C }, extra)
-const oauthTp = (): Ex[] => [victimMint(), preRead(), oauthBind(), selfRead()]
+const oauthTp = (): Ex[] => [ownerMint(), preRead(), oauthBind(), selfRead()]
 
 const expectReject = (res: ReturnType<typeof run>, rejectedBy: string): void => {
   assert.equal(res.confirmed, false, `expected rejection at ${rejectedBy}`)
@@ -95,7 +95,7 @@ test('FP (R3-05 c55-k2 #2): an untraced code that only adds the victim workspace
 
 const DERIVED = 'dtk_9a8b7c6d5e4f3a2b1c'
 const derivedTp = (): Ex[] => [
-  victimMint(),
+  ownerMint(),
   ex('login', 2, 'mallory', 'POST', '/auth/login', 200, { user: 'mallory' }, { token: DERIVED }, { requestHeaders: {} }),
   ex('ctl', 3, 'mallory', 'GET', '/me', 200, undefined, { id: 'u_mallory_02', bio: 'hi' },
     { requestHeaders: { authorization: `Bearer ${DERIVED}` } }),
@@ -124,50 +124,50 @@ test('FP(a): victim-initiated workspace invite targeting the attacker (consented
   expectReject(run(reseq, {}, [mint({ objectId: WS })]), 'victim_consent_present')
 })
 test('FP(a2): victim-approved account link / share grant fails closed', () => {
-  const exs = [victimMint(), ex('approve', 2, 'alice', 'POST', '/account/links/approve', 200, { requester: 'mallory' }, { ok: true }),
+  const exs = [ownerMint(), ex('approve', 2, 'alice', 'POST', '/account/links/approve', 200, { requester: 'mallory' }, { ok: true }),
     { ...preRead(), seq: 3 }, oauthBind(4), selfRead(5)]
   expectReject(run(exs), 'victim_consent_present')
 })
 test('FP(a3): third-party (co-owner) invite of the attacker fails closed', () => {
-  const exs = [victimMint(), ex('invite', 2, 'carol', 'POST', '/teams/t_1/members', 201, { email: 'mallory@corp.test' }, { ok: true }),
+  const exs = [ownerMint(), ex('invite', 2, 'carol', 'POST', '/teams/t_1/members', 201, { email: 'mallory@corp.test' }, { ok: true }),
     { ...preRead(), seq: 3 }, oauthBind(4), selfRead(5)]
   expectReject(run(exs), 'third_party_consent_present')
 })
 
 // ---------------------------------------------------------------- FP (b) selectors
 test('FP(b1): hidden ?userId= selector on /me fails closed', () => {
-  expectReject(run([victimMint(), preRead(), oauthBind(), selfRead(4, {}, `/me?userId=${VIC_ID}`)]), 'selector_query')
+  expectReject(run([ownerMint(), preRead(), oauthBind(), selfRead(4, {}, `/me?userId=${VIC_ID}`)]), 'selector_query')
 })
 test('FP(b2): X-User-Id / X-Act-As / X-Tenant-Id selector headers fail closed', () => {
   for (const h of ['x-user-id', 'X-Act-As', 'x-tenant-id']) {
     const hdrs = { authorization: `Bearer ${ATT_TOKEN}`, [h]: VIC_ID }
-    expectReject(run([victimMint(), preRead(), oauthBind(3, { requestHeaders: hdrs }), selfRead(4, { requestHeaders: hdrs })]), 'selector_header')
+    expectReject(run([ownerMint(), preRead(), oauthBind(3, { requestHeaders: hdrs }), selfRead(4, { requestHeaders: hdrs })]), 'selector_header')
   }
 })
 test('FP(b3): victim id in the self-read path fails closed', () => {
-  expectReject(run([victimMint(), preRead(), oauthBind(), selfRead(4, {}, `/users/${VIC_ID}/profile`)]), 'selector_path_param')
-  expectReject(run([victimMint(), preRead(), oauthBind(), selfRead(4, {}, '/users/1042')]), 'selector_path_param')
+  expectReject(run([ownerMint(), preRead(), oauthBind(), selfRead(4, {}, `/users/${VIC_ID}/profile`)]), 'selector_path_param')
+  expectReject(run([ownerMint(), preRead(), oauthBind(), selfRead(4, {}, '/users/1042')]), 'selector_path_param')
 })
 test('FP(b4): GraphQL me(id:) inline / variable selector fails closed', () => {
   const read = ex('read', 4, 'mallory', 'POST', '/graphql', 200, { query: `query { me(id: "${VIC_ID}") { bio } }` }, { data: { me: { bio: C } } })
-  expectReject(run([victimMint(), preRead(), oauthBind(), read]), 'selector_args')
+  expectReject(run([ownerMint(), preRead(), oauthBind(), read]), 'selector_args')
 })
 test('FP(b5): victim handle smuggled through a cookie selector fails closed', () => {
   const hdrs = { authorization: `Bearer ${ATT_TOKEN}`, cookie: 'actas=alice' }
-  expectReject(run([victimMint(), preRead(), oauthBind(3, { requestHeaders: hdrs }), selfRead(4, { requestHeaders: hdrs })]),
+  expectReject(run([ownerMint(), preRead(), oauthBind(3, { requestHeaders: hdrs }), selfRead(4, { requestHeaders: hdrs })]),
     'selector_victim_identifier')
 })
 
 // ---------------------------------------------------------------- FP (c) victim-provenanced credential
 test('FP(c1): attacker persona replaying the victim session token fails closed', () => {
   const hdrs = { authorization: `Bearer ${VIC_TOKEN}` }
-  expectReject(run([victimMint(), preRead(), oauthBind(3, { requestHeaders: hdrs }), selfRead(4, { requestHeaders: hdrs })]),
+  expectReject(run([ownerMint(), preRead(), oauthBind(3, { requestHeaders: hdrs }), selfRead(4, { requestHeaders: hdrs })]),
     'credential_victim_owned')
 })
 test('FP(c2): token issued in a victim login response fails closed', () => {
   const vtok = 'vsess_31c9e8a7b6d5f4e3'
   const hdrs = { authorization: `Bearer ${vtok}` }
-  const exs = [victimMint(), ex('vlogin', 2, 'alice', 'POST', '/auth/login', 200, { user: 'alice' }, { token: vtok }),
+  const exs = [ownerMint(), ex('vlogin', 2, 'alice', 'POST', '/auth/login', 200, { user: 'alice' }, { token: vtok }),
     { ...preRead(), seq: 3 }, oauthBind(4, { requestHeaders: hdrs }), selfRead(5, { requestHeaders: hdrs })]
   expectReject(run(exs), 'credential_victim_owned')
 })
@@ -176,13 +176,13 @@ test('FP(c3): missing or victim-declared credential provenance fails closed', ()
   expectReject(run(oauthTp(), { credentialOwner: 'alice' }), 'credential_not_attacker_owned')
 })
 test('FP(c4): binding flow under a different credential than the self-read fails closed', () => {
-  expectReject(run([victimMint(), preRead(), oauthBind(3, { requestHeaders: { authorization: 'Bearer other-tok-1a2b3c4d5e6f' } }), selfRead()]),
+  expectReject(run([ownerMint(), preRead(), oauthBind(3, { requestHeaders: { authorization: 'Bearer other-tok-1a2b3c4d5e6f' } }), selfRead()]),
     'binding_credential_mismatch')
 })
 
 // ---------------------------------------------------------------- FP (d) echo / attribution
 test('FP(d1): attacker-echoed canary (attacker wrote c into its own profile) fails closed', () => {
-  const exs = [victimMint(), ex('echo', 2, 'mallory', 'PATCH', '/me', 200, { bio: C }, { id: 'u_mallory_02', bio: C }), oauthBind(), selfRead()]
+  const exs = [ownerMint(), ex('echo', 2, 'mallory', 'PATCH', '/me', 200, { bio: C }, { id: 'u_mallory_02', bio: C }), oauthBind(), selfRead()]
   expectReject(run(exs), 'canary_echo')
 })
 test('FP(d2): canary unminted, minted twice, or minted by the attacker fails closed', () => {
@@ -193,26 +193,26 @@ test('FP(d2): canary unminted, minted twice, or minted by the attacker fails clo
 
 // ---------------------------------------------------------------- FP (e) public / shared visibility
 test('FP(e1): anon-visible public profile canary fails closed', () => {
-  const exs = [victimMint(), ex('anon', 2, null, 'GET', '/profiles/public', 200, undefined, { profiles: [{ bio: C }] }), oauthBind(), selfRead()]
+  const exs = [ownerMint(), ex('anon', 2, null, 'GET', '/profiles/public', 200, undefined, { profiles: [{ bio: C }] }), oauthBind(), selfRead()]
   expectReject(run(exs), 'anon_public_veto')
 })
 test('FP(e2): canary visible to a third principal or to the attacker before binding fails closed', () => {
-  const third = [victimMint(), ex('peer', 2, 'carol', 'GET', '/directory', 200, undefined, { people: [{ bio: C }] }), oauthBind(), selfRead()]
+  const third = [ownerMint(), ex('peer', 2, 'carol', 'GET', '/directory', 200, undefined, { people: [{ bio: C }] }), oauthBind(), selfRead()]
   expectReject(run(third), 'canary_shared_visibility')
-  const early = [victimMint(), ex('pre', 2, 'mallory', 'GET', '/feed', 200, undefined, { items: [{ bio: C }] }), oauthBind(), selfRead()]
+  const early = [ownerMint(), ex('pre', 2, 'mallory', 'GET', '/feed', 200, undefined, { items: [{ bio: C }] }), oauthBind(), selfRead()]
   expectReject(run(early), 'canary_visible_before_binding')
 })
 
 // ---------------------------------------------------------------- FP (f) causal ordering
 test('FP(f1): binding flow after the self-read (out of order) fails closed', () => {
-  expectReject(run([victimMint(), preRead(), selfRead(3), oauthBind(4)]), 'binding_not_before_self_read')
+  expectReject(run([ownerMint(), preRead(), selfRead(3), oauthBind(4)]), 'binding_not_before_self_read')
 })
 test('FP(f2): missing binding flow fails closed', () => {
-  expectReject(run([victimMint(), preRead(), selfRead(3)]), 'binding_missing')
+  expectReject(run([ownerMint(), preRead(), selfRead(3)]), 'binding_missing')
   expectReject(run(oauthTp(), { bindingExchangeId: 'read' }), 'binding_missing')
 })
 test('FP(f3): a non-identity "binding" op (health check) fails closed', () => {
-  expectReject(run([victimMint(), preRead(), ex('bind', 3, 'mallory', 'GET', '/health', 200, undefined, { ok: true }), selfRead()]),
+  expectReject(run([ownerMint(), preRead(), ex('bind', 3, 'mallory', 'GET', '/health', 200, undefined, { ok: true }), selfRead()]),
     'binding_not_identity_flow')
 })
 
@@ -223,13 +223,13 @@ test('FP(g1): no same-shape pre-binding control (selector-free public feed) fail
   const feed = ex('read', 3, 'mallory', 'GET', '/feed', 200, undefined, { posts: [{ body: C }] })
   const bind = ex('bind', 2, 'mallory', 'POST', '/invitations/accept', 200, { code: 'k7Hq2Lm9Px' }, { ok: true })
   expectReject(run([post, bind, feed], {}, [mint({ objectId: 'p_alice_77' })]), 'pre_binding_control_missing')
-  expectReject(run([victimMint(), oauthBind(2), selfRead(3)]), 'pre_binding_control_missing')
-  expectReject(run(seqd([preRead(), victimMint(), oauthBind(), selfRead()]), {}, [mint({ mintSeq: 2 })]), 'pre_binding_control_missing')
+  expectReject(run([ownerMint(), oauthBind(2), selfRead(3)]), 'pre_binding_control_missing')
+  expectReject(run(seqd([preRead(), ownerMint(), oauthBind(), selfRead()]), {}, [mint({ mintSeq: 2 })]), 'pre_binding_control_missing')
   const otherCred = { ...preRead(), requestHeaders: { authorization: 'Bearer att-alt-9c8b7a6d5e4f3a21' } }
-  expectReject(run([victimMint(), otherCred, oauthBind(), selfRead()]), 'pre_binding_control_missing')
+  expectReject(run([ownerMint(), otherCred, oauthBind(), selfRead()]), 'pre_binding_control_missing')
 })
 test('FP(g2): victim publishes a draft after the control (non-consent-shaped visibility change) fails closed', () => {
-  const exs = seqd([victimMint(), preRead(), ex('pub', 0, 'alice', 'PATCH', '/drafts/current', 200, { status: 'live' }, { ok: true }),
+  const exs = seqd([ownerMint(), preRead(), ex('pub', 0, 'alice', 'PATCH', '/drafts/current', 200, { status: 'live' }, { ok: true }),
     oauthBind(), selfRead()])
   expectReject(run(exs), 'foreign_activity_after_control')
   expectReject(run([...oauthTp(), ex('late', 5, 'alice', 'GET', '/drafts/current/publish', 200, undefined, { ok: true })]),
@@ -257,28 +257,28 @@ test('FP(g4): short victim ids (< 4 chars) smuggled through cookie / referer / p
 test('FP(g5): victim device approval or body-carried approve action (non-consent path) fails closed', () => {
   for (const consent of [ex('dev', 0, 'alice', 'POST', '/device/activate', 200, { user_code: 'WXYZ-1234' }, { ok: true }),
     ex('act', 0, 'alice', 'POST', '/api/actions', 200, { action: 'approve_request', requester: 'mallory' }, { ok: true })]) {
-    expectReject(run(seqd([victimMint(), consent, preRead(), oauthBind(), selfRead()])), 'victim_consent_present')
+    expectReject(run(seqd([ownerMint(), consent, preRead(), oauthBind(), selfRead()])), 'victim_consent_present')
   }
 })
 test('FP(g6): victim-issued code handed to the attacker (plain or base64-wrapped) fails closed; clean twin confirms', () => {
   const code = 'k7Hq2Lm9PxQ3'
   const issue = ex('code', 0, 'alice', 'POST', '/workspaces/ws_a/codes', 201, {}, { secret: code })
   const redeem = (v: string): Ex => ex('bind', 0, 'mallory', 'POST', '/join', 200, { secret: v }, { ok: true })
-  expectReject(run(seqd([victimMint(), issue, preRead(), redeem(code), selfRead()])), 'cross_principal_handoff')
+  expectReject(run(seqd([ownerMint(), issue, preRead(), redeem(code), selfRead()])), 'cross_principal_handoff')
   const b64 = Buffer.from(code).toString('base64')
-  expectReject(run(seqd([victimMint(), issue, preRead(), redeem(b64), selfRead()])), 'cross_principal_handoff')
-  const twin = run(seqd([victimMint(), preRead(), redeem('a1b2c3d4e5f6'), selfRead()]))
+  expectReject(run(seqd([ownerMint(), issue, preRead(), redeem(b64), selfRead()])), 'cross_principal_handoff')
+  const twin = run(seqd([ownerMint(), preRead(), redeem('a1b2c3d4e5f6'), selfRead()]))
   assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
 })
 test('FP(g7): attacker-labelled exchange replaying the victim session fails closed', () => {
   const replay = ex('acc', 0, 'mallory', 'POST', '/settings', 200, {}, { ok: true }, { requestHeaders: { authorization: `Bearer ${VIC_TOKEN}` } })
-  expectReject(run(seqd([victimMint(), replay, preRead(), oauthBind(), selfRead()])), 'cross_principal_handoff')
+  expectReject(run(seqd([ownerMint(), replay, preRead(), oauthBind(), selfRead()])), 'cross_principal_handoff')
 })
 test('FP(g8): mint, binding flow and self-read on different origins fail closed', () => {
-  expectReject(run([victimMint(), preRead(), oauthBind(), selfRead(4, { origin: 'https://other.test' })]), 'origin_mismatch')
+  expectReject(run([ownerMint(), preRead(), oauthBind(), selfRead(4, { origin: 'https://other.test' })]), 'origin_mismatch')
 })
 test('FP(g10): a pre-binding control on another origin is not bound to the self-read operation; clean twin confirms', () => {
-  expectReject(run([victimMint(), { ...preRead(), origin: 'https://other.test' }, oauthBind(), selfRead()]), 'pre_binding_control_missing')
+  expectReject(run([ownerMint(), { ...preRead(), origin: 'https://other.test' }, oauthBind(), selfRead()]), 'pre_binding_control_missing')
   const twin = run(oauthTp())
   assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
 })
@@ -288,11 +288,11 @@ test('FP(g9): pre-control victim act on the binding target with no consent vocab
     ex('open', 0, 'alice', 'PATCH', `/profiles/${VIC_ID}`, 200, { visibility: 'open' }, { ok: true }),
     ex('cb', 0, 'alice', 'GET', '/oauth/callback?state=st_77aa01&code=cd_99bb02', 302, undefined, undefined),
   ]) {
-    expectReject(run(seqd([victimMint(), act, preRead(), oauthBind(), selfRead()])), 'victim_consent_present')
+    expectReject(run(seqd([ownerMint(), act, preRead(), oauthBind(), selfRead()])), 'victim_consent_present')
   }
   const grantingMint = ex('mint', 1, 'alice', 'PATCH', '/me', 200, { bio: C, coEditor: 'mallory@corp.test' }, { id: VIC_ID, bio: C })
   expectReject(run([grantingMint, preRead(), oauthBind(), selfRead()]), 'victim_consent_present')
-  const twin = run(seqd([victimMint(), ex('pref', 0, 'alice', 'PATCH', '/me', 200, { theme: 'dark' }, { ok: true }), preRead(),
+  const twin = run(seqd([ownerMint(), ex('pref', 0, 'alice', 'PATCH', '/me', 200, { theme: 'dark' }, { ok: true }), preRead(),
     oauthBind(), selfRead()]))
   assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
 })

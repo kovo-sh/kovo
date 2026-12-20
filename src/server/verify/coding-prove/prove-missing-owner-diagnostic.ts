@@ -20,7 +20,7 @@ import { findHandleSpans } from './prove-sandbox-api.ts'
 import type { ProveCanaryMint, TenancyHintMode } from './prove-tenant-choreography.ts'
 
 /** Distinct no-anchor settlement codes: each names the one hop that broke, never "re-mint" when a mint exists. */
-export type MissingVictimCanaryCode =
+export type MissingOwnerCanaryCode =
   | 'victim_canary_handle_not_transmitted'
   | 'setup_rejected_non2xx'
   | 'victim_owner_not_tenant_attributed'
@@ -99,11 +99,11 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
  *     `adoptRecordedValue`, never host id observation.
  * Every hint appends `probe_already_denied` when the round's `probe` already answered 401 / 403.
  */
-export function missingVictimCanaryDiagnostic(
+export function missingOwnerCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
   mode: TenancyHintMode,
-): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
+): { readonly reasonCode: MissingOwnerCanaryCode; readonly hint: string } {
   const missing = missingVictimHop(canaries, exchanges, mode)
   return { ...missing, hint: `${missing.hint}${probeDeniedNote(exchanges)}` }
 }
@@ -112,7 +112,7 @@ function missingVictimHop(
   canaries: readonly ProveCanaryMint[],
   exchanges: readonly RecordedProveExchange[],
   mode: TenancyHintMode,
-): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
+): { readonly reasonCode: MissingOwnerCanaryCode; readonly hint: string } {
   const victims = canaries.filter(c => c.kind === 'victimCanary')
   const seeds = victims.filter(isSeedVictimMint)
   const carriesSeed = (e: RecordedProveExchange) =>

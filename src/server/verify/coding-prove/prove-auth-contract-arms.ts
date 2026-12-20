@@ -349,7 +349,7 @@ function bareAblationRequest(probe: RecordedProveExchange, control: RecordedProv
  * probe to `state.exchanges` (see the module doc). Requires a script-authored auth-denied `control` on the probe's
  * operation; the explicit client-supplied-identity mode is exempt from wrong-value replays only.
  */
-export async function ensureAuthBypassCausalArms(
+export async function ensureAuthContractCausalArms(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,

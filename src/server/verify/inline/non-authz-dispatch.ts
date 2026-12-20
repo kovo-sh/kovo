@@ -317,7 +317,7 @@ function stepUpArmOf(
  * Shape the 5-arm `step_up_bypass` request (protocol-state family) from host-recorded exchanges; `null` = the factor
  * tags are unattested (the wrong-factor control is not the probe's factor twin), so nothing reaches the kernel.
  */
-export function stepUpBypassCustodyRequest(a: StepUpCustodyArms): NonAuthzCustodyRequest | null {
+export function stepUpContractCustodyRequest(a: StepUpCustodyArms): NonAuthzCustodyRequest | null {
   if (!stepUpFactorTwinAttested(a.wrongFactorControl, a.factorlessProbe)) return null
   const fp = a.credentialFingerprintOf
   return {

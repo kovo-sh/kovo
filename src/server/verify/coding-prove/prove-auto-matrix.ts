@@ -48,7 +48,7 @@ import {
   runPlantedReadRow,
   type PlantedMatrixCellStatus,
 } from './prove-planted-matrix.ts'
-import type { MissingVictimCanaryCode } from './prove-tenant-choreography.ts'
+import type { MissingOwnerCanaryCode } from './prove-tenant-choreography.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { parentCollectionOf } from './prove-causal-arm-broker.ts'
@@ -495,8 +495,8 @@ const skipped = (core: ProveHostCore, reason: AutoMatrixSkipReason): AutoMatrixS
   return { kind: 'skipped' }
 }
 
-/** The tenancy reject a round gets when no victim anchor bound (`missingVictimCanaryDiagnostic`). */
-const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingVictimCanaryCode
+/** The tenancy reject a round gets when no victim anchor bound (`missingOwnerCanaryDiagnostic`). */
+const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingOwnerCanaryCode
 const PLANTED_ANCHOR_NOTE_LABEL = 'auto_matrix_planted'
 
 /**

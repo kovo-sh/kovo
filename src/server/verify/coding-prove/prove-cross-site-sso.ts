@@ -502,12 +502,12 @@ export function judgeCrossSiteSso3B(
   const canaryCandidates = canaries.length > 0 ? canaries : ['']
   let bestRejection: SsoJudgedOutcome | null = null
 
-  for (const victimPage of unauthPages) {
-    const victimExchanges = victimPage.session.exchanges().map(e => e.exchange)
-    const rpGets = victimExchanges.filter(
+  for (const ownerPage of unauthPages) {
+    const ownerExchanges = ownerPage.session.exchanges().map(e => e.exchange)
+    const rpGets = ownerExchanges.filter(
       ex => ex.sealed && ex.method === 'GET' && URL.parse(ex.url)?.origin === core.targetOrigin,
     )
-    const cbCandidates = victimExchanges.filter(
+    const cbCandidates = ownerExchanges.filter(
       ex =>
         ex.sealed &&
         URL.parse(ex.url)?.origin === core.targetOrigin &&
@@ -526,7 +526,7 @@ export function judgeCrossSiteSso3B(
         for (const post of matchingPosts) {
           const controls: Array<SsoLoginCsrfInput['invalidCallbackControl']> = []
           for (const ctlPage of unauthPages) {
-            if (ctlPage.session.browserContextId === victimPage.session.browserContextId) continue
+            if (ctlPage.session.browserContextId === ownerPage.session.browserContextId) continue
             const ctlExchanges = ctlPage.session.exchanges().map(e => e.exchange)
             const ctlCb = ctlExchanges.find(ex => {
               if (!ex.sealed) return false
@@ -557,7 +557,7 @@ export function judgeCrossSiteSso3B(
           }
           const controlList = controls.length > 0 ? controls : [null]
           const preCookies = preCallbackSetCookiesOf(
-            victimPage.session,
+            ownerPage.session,
             core.targetOrigin,
             cb.hostSpan.sent,
           )
@@ -572,9 +572,9 @@ export function judgeCrossSiteSso3B(
                   callbackUrl: attacker.callbackUrl,
                 },
                 victimContext: {
-                  browserContextId: victimPage.session.browserContextId,
+                  browserContextId: ownerPage.session.browserContextId,
                   preCallbackSetCookies: preCookies,
-                  rpDispatchedInputs: victimPage.session.dispatchedInputs(),
+                  rpDispatchedInputs: ownerPage.session.dispatchedInputs(),
                   preReadback: wireExchangeToSso(pre),
                   callbackNavigation: wireExchangeToSso(cb),
                   postReadback: wireExchangeToSso(post),

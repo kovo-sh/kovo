@@ -200,7 +200,7 @@ function bindingProbeOf(
  * no owner readback exists; a same-tenant readback only the probe's tier refuses is `tier_refused`; an owner readback of
  * a marker without `DbPlant` custody (and nothing bound) is `unattested_read_seed`.
  */
-export function grantSeedVictimMint(
+export function grantSeedOwnerMint(
   personas: Iterable<CodingProvePersonaInfo>,
   exchanges: readonly RecordedProveExchange[],
   runSends: readonly MarkerSendRecord[],

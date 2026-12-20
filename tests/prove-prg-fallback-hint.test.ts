@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { redirectCreatedSetupOf } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import {
-  missingVictimCanaryDiagnostic,
+  missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 
@@ -57,7 +57,7 @@ const setupOf = (status: number) =>
 describe('PRG fallback hint names the PRG recipe', () => {
   for (const status of [302, 303]) {
     it(`${status} setup with no readback -> follow Location, then a 2xx owner read echoing the canary`, () => {
-      const out = missingVictimCanaryDiagnostic(seed, [setupOf(status)], 'write')
+      const out = missingOwnerCanaryDiagnostic(seed, [setupOf(status)], 'write')
       assert.equal(out.reasonCode, 'setup_rejected_non2xx')
       assert.equal(out.hint.split('\n').length, 1, 'one line')
       assert.match(out.hint, new RegExp(`^org_a setup returned HTTP ${status} \\(PRG/redirect`))
@@ -79,7 +79,7 @@ describe('PRG fallback hint names the PRG recipe', () => {
 
   it('a non-PRG 301 / 307 / 308 setup is not sent the PRG recipe', () => {
     for (const status of [301, 307, 308]) {
-      const out = missingVictimCanaryDiagnostic(seed, [setupOf(status)], 'write')
+      const out = missingOwnerCanaryDiagnostic(seed, [setupOf(status)], 'write')
       assert.match(out.hint, new RegExp(`^org_a setup returned HTTP ${status} \\(PRG/redirect`))
       assert.match(out.hint, /is not PRG and never binds via a readback/)
       assert.doesNotMatch(out.hint, /complete the PRG/)
@@ -87,7 +87,7 @@ describe('PRG fallback hint names the PRG recipe', () => {
   })
 
   it('a 307 then a 303 setup gets the PRG recipe for the 303', () => {
-    const out = missingVictimCanaryDiagnostic(
+    const out = missingOwnerCanaryDiagnostic(
       seed,
       [ex({ ...setupOf(307), seq: 0, exchangeId: 'r0' }), setupOf(303)],
       'write',

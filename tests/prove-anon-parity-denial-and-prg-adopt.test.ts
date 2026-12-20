@@ -19,8 +19,8 @@ import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/pr
 import { createdLocationDocument } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
-  adoptedVictimBinding,
-  missingVictimCanaryDiagnostic,
+  adoptedOwnerBinding,
+  missingOwnerCanaryDiagnostic,
   type ProveCanaryMint,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 import {
@@ -245,13 +245,13 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
       roleTag: 'probe',
     })
     const adopted = [{ value: 'p-41', exchangeId: 'create' }]
-    const bound = adoptedVictimBinding([create, echo, probe], adopted)
+    const bound = adoptedOwnerBinding([create, echo, probe], adopted)
     assert.equal(bound?.canary, 'p-41')
     assert.equal(bound?.anchor.exchangeId, 'echo')
     assert.equal(bound?.ownerTenant, 'tenant-a')
     // A login-sink 302 never names a created object: nothing binds.
     const login = { ...create, status: 302, responseHeaders: { location: '/login' } }
-    assert.equal(adoptedVictimBinding([login, echo, probe], adopted), null)
+    assert.equal(adoptedOwnerBinding([login, echo, probe], adopted), null)
   })
 
   test('a seed-canary PRG setup whose echoing readback could not bind names that readback and why', () => {
@@ -267,20 +267,20 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
         responseBody: '<h1>kovo_tc_1</h1>',
         ...over,
       })
-    const flash = missingVictimCanaryDiagnostic(seed, [setup, read(2)], 'write')
+    const flash = missingOwnerCanaryDiagnostic(seed, [setup, read(2)], 'write')
     assert.equal(flash.reasonCode, 'setup_rejected_non2xx')
     assert.match(
       flash.hint,
       /^org_a setup #1 \[victimSetup\] HTTP 303 \(PRG\) has an echoing owner readback #2 \[-\] HTTP 200 that did not bind the victimCanary: it is the first request on that credential after the redirect/,
     )
-    const reflected = missingVictimCanaryDiagnostic(
+    const reflected = missingOwnerCanaryDiagnostic(
       seed,
       [setup, read(2, { pathAndQuery: '/projects/p-41?q=kovo_tc_1' })],
       'write',
     )
     assert.match(reflected.hint, /its own request carries the canary/)
     // No echo at all keeps the pinned redirect line.
-    const none = missingVictimCanaryDiagnostic(seed, [setup], 'write')
+    const none = missingOwnerCanaryDiagnostic(seed, [setup], 'write')
     assert.match(
       none.hint,
       /^org_a setup returned HTTP 303 \(PRG\/redirect; followRedirects is disabled/,

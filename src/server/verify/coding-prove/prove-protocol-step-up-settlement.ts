@@ -1,7 +1,7 @@
 /**
  * Prove-host `step_up_bypass` settlement shaping (`layer: verify`) behind `oracles/protocol-state/step-up-contract.variant.ts`:
  * one exhaustive switch over every kernel step-up effect. In-session effects shape the 5-arm request through the shared
- * custody adapter (`stepUpBypassCustodyRequest`, host-attested factor twin), or, for a `factor_removal` round binding
+ * custody adapter (`stepUpContractCustodyRequest`, host-attested factor twin), or, for a `factor_removal` round binding
  * `guardedFactorless` instead of `wrongFactor`, the two-stage `kovo.jar()` consequence (`shapeFactorRemovalJar`,
  * `factorRemovalJarCustodyRequest`); `session_elevation` shapes the 7-arm login
  * elevation request only when `sealAuthJarTransition` attests a fresh `kovo.jar()` wire credential transition from
@@ -21,7 +21,7 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import {
   factorRemovalJarCustodyRequest,
-  stepUpBypassCustodyRequest,
+  stepUpContractCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
 import {
@@ -190,7 +190,7 @@ function shapeInSessionStepUp(
   }
   if (!wrong || !unauth || !before || !probe || !after) return null
   if (param.kind === 'absent') return malformedStepUpEffect(params, '')
-  const request = stepUpBypassCustodyRequest({
+  const request = stepUpContractCustodyRequest({
     effect: param.effect,
     statePath: params.statePath(),
     wrongFactorControl: wrong,
