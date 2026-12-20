@@ -177,7 +177,10 @@ describe('1. short-id foreign sightings stay on URL / id-key planes', () => {
     // The k2 PRG leg (sole PRG authority) reads any whole integer token, equal JSON scalar or equal header value as a
     // sighting of integer id 8 and refuses; a refused PRG is final, so the legacy HTML victim-seed binding's short-id
     // planes no longer re-bind it (they did before OB-R6: fail closed, a recall gap of the k2 leg, never an FP).
-    assert.equal(verdictOf(shortIdRound(proberSaw({ html: page('You have 8 open accounts') }))), UNBOUND)
+    assert.equal(
+      verdictOf(shortIdRound(proberSaw({ html: page('You have 8 open accounts') }))),
+      UNBOUND,
+    )
     const counts = { count: 8, page: 8, total: 8, label: 'Page 8 of 8' }
     assert.equal(verdictOf(shortIdRound(proberSaw({ json: counts }))), UNBOUND)
     const sized = proberSaw({ html: 'all good', headers: { 'content-length': '8', 'x-page': '8' } })
