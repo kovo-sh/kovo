@@ -50,7 +50,8 @@ export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): ProveH
 /**
  * Structural reason code of a send failure: a typed egress-isolation denial (`egress_denied:<code>`, from a gateway
  * `EgressDeniedError` or a broker / seam refusal carrying it), else the error's own string `code`
- * (`BROKER_THROTTLED`, socket codes), else a
+ * (`BROKER_THROTTLED`, socket codes, an egress run-limit refusal's typed `run_duration_limit` / `run_budget_limit` /
+ * `run_aborted` from `engine/run-limit-error.ts`), else a
  * structured broker refusal's code (`{ ok: false, error: 'BROKER_CIRCUIT_OPEN' | ... }`: the seam bridge's
  * `SeamBrokerRefusal`, the shape `readBrokerRefusalCode` reads), else a socket code on its `cause` chain (`fetch
  * failed` over a reset), and only then the generic `transport_error`, so neither a broker refusal nor a mid-flight
