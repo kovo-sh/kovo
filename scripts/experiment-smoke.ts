@@ -137,7 +137,6 @@ export {
   type SmokeOptions,
 } from './experiment-smoke-options.ts'
 
-
 type MicroRunResult = MicroRunObservation & {
   /** The cell's `/surface/` projection; `null` when the cell failed before projecting. */
   surface: ProjectCodingSurfaceResult | null
