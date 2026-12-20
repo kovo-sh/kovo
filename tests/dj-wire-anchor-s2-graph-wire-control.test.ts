@@ -301,6 +301,10 @@ test('small-int clean twin: a probe integer outside the canary record (count met
   const counted = { id: 7, title: CANARY, stats: { count: 4, rank: 4 } }
   const arms = smallIntArms().map(a => (a.id === 'prb' ? { ...a, response: counted } : a))
   assertRejectedAt(run(arms, '4'), 'victim_anchor_public_or_shared', SMALL_INT, 'count metadata')
+  // Near miss (F3b): the same count metadata, but the canary record itself is object 4: the probe binds it.
+  const own4 = { id: 4, title: CANARY, stats: { count: 4, rank: 4 } }
+  const near = smallIntArms().map(a => (a.id === 'prb' ? { ...a, response: own4 } : a))
+  assertBound(run(near, '4'), 'near miss: the canary record is object 4')
 })
 
 test('small-int clean twin: a probe integer in a sibling record of the canary never binds', () => {

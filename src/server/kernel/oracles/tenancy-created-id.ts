@@ -39,7 +39,8 @@ import {
 import { runPool, sealedRun, type SealedRun } from '../support/tenancy-sealed-run.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { plantedRowSlot, type CompoundSwapPorts } from '../support/planted-row-target.ts'
+import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
+import { plantedCustodyPk } from './tenancy-created-id-html-read-dbplant.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import { PRG_ARM_LISTS } from '../support/object-binding-prg-legs.ts'
 import { prgNodeBinding, type PrgRunInput } from '../support/tenancy-prg-node-binding.ts'
@@ -611,12 +612,6 @@ function formWriteBinding(
 }
 /** The `tenancy_canary` input fields the W10 created-object binding reads (the raw transcript plus the PRG run). */
 type CreatedBindingInput = PrgBindingInput & PlantedReadInput
-/** DJ-WIRE-ANCHOR S3: the canary's ONE mint record's host `custody` {@link plantedRowSlot} pk (a read `victim_seed`). */
-function plantedCustodyPk(w: CreatedBindingInput): string | null {
-  const mints = (w.hostMintLedger ?? []).filter(m => m.canary === w.victimCanary)
-  const slot = mints.length === 1 ? plantedRowSlot(mints[0]!, w.mode) : null
-  return slot?.kind === 'custody' ? slot.pk : null
-}
 /** The k2 PRG run's sealed-transcript port over this oracle's own primitives (`tenancy-location-id.ts`). */
 const PRG_SEAL = { sealFactTranscript, factPrincipalKey, sealedAddressRequest }
 
