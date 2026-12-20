@@ -238,7 +238,14 @@ function gitPorcelain(git: GitRun) {
    */
   const revertLog = (head: string): MainlineCommit[] => {
     const marks = [`--grep=${GIT_REVERT_MARK}`, `--grep=${REVERT_OF_TRAILER_KEY}`]
-    const out = must(['log', '--fixed-strings', ...marks, '--format=%H%x1f%P%x1f%B%x1e', head, '--'])
+    const out = must([
+      'log',
+      '--fixed-strings',
+      ...marks,
+      '--format=%H%x1f%P%x1f%B%x1e',
+      head,
+      '--',
+    ])
     return out.split('\x1e').flatMap(rec => {
       const [sha = '', parents = '', body = ''] = (rec.startsWith('\n') ? rec.slice(1) : rec).split(
         '\x1f',
@@ -265,7 +272,8 @@ function gitPorcelain(git: GitRun) {
    * Per-file change `from` -> `to`, keyed by its `diff --git` header: zero-context hunks with the `index` and `@@`
    * position lines dropped, so the same edit reads the same wherever later commits moved it.
    */
-  const fileChanges = (from: string, to: string): ReadonlyMap<string, string> => changes(`${from} ${to}`)
+  const fileChanges = (from: string, to: string): ReadonlyMap<string, string> =>
+    changes(`${from} ${to}`)
   const changes = memo((pair: string): ReadonlyMap<string, string> => {
     const [from = '', to = ''] = pair.split(' ')
     const args = [
