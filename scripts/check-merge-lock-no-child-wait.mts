@@ -13,7 +13,8 @@
  *                   (`withMergeLock(dir, run)` -> `run`; `withQueue(file, mutate)` -> each `mutate`).
  *                   Injected acquires count too: an acquire stored in a property (`{ acquireQueueLock }`,
  *                   `acquireLock: () => io.acquireQueueLock(p, 0)`), a binding default (`acquire = acquireQueueLock`)
- *                   or returned by a forwarder (`waitForFlock`) makes a call through it an acquire (fixed point).
+ *                   or returned by a forwarder (`waitForFlock`, or inside a returned acquire-result object such as
+ *                   `acquireConsumerFlock`'s `{ kind: 'acquired', lock }`) makes a call through it an acquire (fixed point).
  *                   Zero locked sections fails closed (MERGE_LOCK_NO_ROOTS): the guard would check nothing.
  *   reachable       every function, method, arrow or function-valued property any reachable body references
  *                   (nested functions included: over-approximate, fail closed).
@@ -365,6 +366,13 @@ function checkMergeLockNoChildWait(root: string): {
     if (ts.isConditionalExpression(e))
       return yieldsLock(e.whenTrue, seen) || yieldsLock(e.whenFalse, seen)
     if (ts.isBinaryExpression(e)) return yieldsLock(e.left, seen) || yieldsLock(e.right, seen)
+    // An acquire result ADT (`{ kind: 'acquired', lock }`, merge-train-consumer-flock.mts) carries the held lock.
+    if (ts.isObjectLiteralExpression(e))
+      return e.properties.some(
+        p =>
+          (ts.isPropertyAssignment(p) && yieldsLock(p.initializer, seen)) ||
+          (ts.isShorthandPropertyAssignment(p) && yieldsLock(p.name, seen)),
+      )
     if (!ts.isIdentifier(e)) return false
     return (symbolOf(e)?.declarations ?? []).some(
       d => ts.isVariableDeclaration(d) && !!d.initializer && yieldsLock(d.initializer, seen),

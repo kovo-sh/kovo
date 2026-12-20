@@ -17,7 +17,8 @@
  *             consumer flock. `--cleanup-worktrees` without `--branches` on a busy queue is a usage error (exit 2).
  *
  * Legacy `--once` pass (empty queue):
- *   1. Acquire `<gate state dir>/merge-queue.lock` (non-blocking; lib/kovo-state-dir.mts `gate`).
+ *   1. Acquire `<gate state dir>/merge-queue.lock` (non-blocking; lib/kovo-state-dir.mts `gate`) through
+ *      lib/merge-train-consumer-flock.mts: a waiting `--fast-lane` -> `YIELD_FAST_LANE`, exit 0, flock untaken.
  *   2. `main-red.lock` present -> `BLOCKED_RED_LOCK`, exit 0, no merge attempted.
  *   3. Discover local `agents/*` branches (or `--branches`) ahead of base; skip `dirty` / `in_progress`
  *      worktrees, branches whose rework brief (stamped with the GATED sha) still matches their head SHA, branches
@@ -47,7 +48,7 @@
  *   --interval <s>        `--daemon` fallback poll interval when no queue-file change arrives (default 60)
  *   --remote-gate <mode>  auto (default) | local | <host>. Env default: KOVO_MERGE_REMOTE_GATE.
  *
- * Exit codes: 0 idle / merged / BLOCKED_RED_LOCK / LOCK_BUSY (`--once`); 1 a cycle failed, `--drain` found the
+ * Exit codes: 0 idle / merged / BLOCKED_RED_LOCK / LOCK_BUSY / YIELD_FAST_LANE (`--once`); 1 a cycle failed, `--drain` found the
  * consumer lock busy, or (`--once` only) a branch failed; `--drain` settles failed tickets and still exits 0;
  * 2 usage error.
  */
@@ -73,9 +74,8 @@ import { runConsumeCycle, runQueuedDaemon, spawnGroup } from './lib/merge-queue-
 import { formatMergeLogClockLine } from './lib/merge-log-clock.mts'
 import { liveStandingConsumer } from './lib/merge-train-standing-consumer.mts'
 import { queueLockTokenEnv, withoutMergeLockLease } from './lib/kovo-dispatch-merge-lock.mjs'
-import {
-  acquireQueueLock, queuePath, queueStandingConsumerPath, readQueue, runRollingTrain, trainPush,
-} from './lib/merge-train-queue.mjs'
+import { queuePath, queueStandingConsumerPath, readQueue, runRollingTrain, trainPush } from './lib/merge-train-queue.mjs'
+import { acquireConsumerFlock, consumerFlockPath, yieldFastLaneLine } from './lib/merge-train-consumer-flock.mts'
 import { attemptRedRevert, defaultRedRevertDeps } from './lib/merge-train-red-revert.mts'
 import { readRedRevertRecord, redRevertStatusLine } from './lib/merge-train-red-revert-record.mts'
 import { ciRedStatusLines, collectCiRedStatus } from './lib/ci-red-status.mts'
@@ -100,7 +100,6 @@ import { lastClaimStatusLine } from './lib/merge-train-priority.mts'
 import { docsLaneStatusLine, openDocsLaneTickets } from './lib/merge-batch-docs-lane.mts'
 import { forceLandStatusLines, readForceLandRows } from './lib/merge-train-force-land.mts'
 import { livenessStatusLine, readLivenessStatus } from './merge-train-liveness.mts'
-export { acquireQueueLock }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const BRIEF_SCHEMA = 'kovo.merge-queue.rework-brief/v1'
@@ -213,7 +212,7 @@ function paths() {
   const dir = resolveKovoStatePath('gate') // the one merge-train state resolver
   return {
     dir,
-    queueLock: join(dir, 'merge-queue.lock'),
+    queueLock: consumerFlockPath(dir),
     redLock: join(dir, 'main-red.lock'),
     // Keyed by the queue this daemon drains (queuePath()), not the gate dir: the waiters of that queue read it.
     standing: queueStandingConsumerPath(),
@@ -784,15 +783,19 @@ async function handleFailures(opts, ctx, summary, output, trainLog, entries) {
 export async function runPass(opts) {
   const p = paths()
   const startedAt = new Date().toISOString()
-  const lock = acquireQueueLock(p.queueLock, 0)
-  if (!lock) {
+  const acquired = acquireConsumerFlock(p.queueLock, p.redLock) // a waiting `--fast-lane` takes the flock first
+  if (acquired.kind === 'yield_fast_lane') {
+    log(yieldFastLaneLine(acquired.fastLane))
+    return { status: 'YIELD_FAST_LANE', ok: true, startedAt, lockFile: p.queueLock, fastLane: acquired.fastLane }
+  }
+  if (acquired.kind === 'busy') {
     log(`LOCK_BUSY — another merge-queue pass holds ${p.queueLock}; skipping`)
     return { status: 'LOCK_BUSY', ok: true, startedAt, lockFile: p.queueLock }
   }
   try {
-    return await runLockedPass(opts, startedAt, lock.lease)
+    return await runLockedPass(opts, startedAt, acquired.lock.lease)
   } finally {
-    lock.release()
+    acquired.lock.release()
   }
 }
 
@@ -1081,12 +1084,16 @@ export async function main(argv) {
   const p = paths()
   if (opts.mode === 'fast-lane') {
     const persist = (record) => persistState(opts, readJson(p.state) || {}, { last_pass: record })
-    const io = { lockPath: p.queueLock, redLock: p.redLock, stateDir: p.dir, acquireQueueLock, log, persist }
+    const io = { lockPath: p.queueLock, redLock: p.redLock, stateDir: p.dir, log, persist }
     log(formatMergeLogClockLine(Date.now())) // dates this pass's lines in an appended docs-lane log
     return runFastLane(opts.branches, defaultFastLaneDeps(opts, io))
   }
   const revertIo = { lockFile: p.redLock, stateDir: p.dir, queueFile: queuePath(), env: process.env, log,
-    acquireLock: () => acquireQueueLock(p.queueLock, 0) }
+    acquireLock: () => {
+      const acquired = acquireConsumerFlock(p.queueLock, p.redLock)
+      if (acquired.kind === 'yield_fast_lane') log(yieldFastLaneLine(acquired.fastLane))
+      return acquired.kind === 'acquired' ? acquired.lock : null
+    } }
   const onRedLock = async (abortSignal) => (await attemptRedRevert(
     await defaultRedRevertDeps({ ...opts, push: trainPush(opts) }, { ...revertIo, abortSignal })))?.outcome === 'REVERTED'
   const daemonDeps = { lockPath: p.queueLock, redLock: p.redLock, standingFile: p.standing, log, onRedLock, runCycle: runConsumeCycle }
