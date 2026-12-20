@@ -28,7 +28,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isEmptyImplementBranch } from './empty-implement-branch.mts'
 import { OPERATOR_PARKED_STATUSES } from './merge-status.mts'
-import { repairClaimPath } from './kovo-dispatch-repair-claim.mts'
+import { flockHeld, repairClaimPath } from './kovo-dispatch-repair-claim.mts'
+import { foldInfraVerdict } from './merge-infra-verdict.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import {
   liveDispatchOwners,
@@ -552,14 +553,13 @@ export function readConsumerTable(): ConsumerProcessRow[] {
   return rows.filter(p => p.pid !== process.pid)
 }
 
-/** Production deps (real fs/ps/git); `acquireLock` is the queue flock probe (released immediately). */
+/** Production deps (real fs/ps/git); every lock probe is read-only (`flockHeld`). */
 export function defaultSilentFailureDeps(o: {
   stateDir: string
   repo: string
   base: string
   entries: readonly QueueEntryView[]
   queueLock: { held: boolean; ownerPid: number | null }
-  acquireLock: (lockPath: string, waitSeconds: number) => { release(): void } | null
 }): SilentFailureDeps {
   return {
     ...o,
@@ -574,11 +574,12 @@ export function defaultSilentFailureDeps(o: {
     },
     consumerTable: readConsumerTable,
     dispatchTable: () => readProcessTable(),
-    claimHeld: stream => {
-      const lock = o.acquireLock(repairClaimPath(stream), 0)
-      if (!lock) return true
-      lock.release()
-      return false
-    },
+    // Read-only /proc/locks probe: never takes the repair claim it checks (a probe-acquire rewrote the holder's
+    // `.owner` and refused a concurrent wait=0 claim). An unreadable lock table reads as held (never "unowned").
+    claimHeld: stream =>
+      foldInfraVerdict(flockHeld(repairClaimPath(stream)), {
+        conclusive: (busy: boolean) => busy,
+        inconclusive: () => true,
+      }),
   }
 }

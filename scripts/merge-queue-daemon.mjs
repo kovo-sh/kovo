@@ -85,6 +85,8 @@ import { kernelReviewRouteStatusLines } from './lib/kernel-review-route.mts'
 import { resolveStateDir as gateStateDir } from './lib/post-merge-review-ledger.mts'
 import { p0RetryRows, p0RetryStatusLines, startP0UnownedRetryTimer } from './lib/post-merge-p0-retry-timer.mts'
 import { pidAlive } from './lib/pid-claim.mts'
+import { flockHeld } from './lib/kovo-dispatch-repair-claim.mts'
+import { foldInfraVerdict } from './lib/merge-infra-verdict.mts'
 import { readFileTextOrNull } from './lib/file-lock.mts'
 import { startAutoReplay } from './lib/post-merge-review.mts'
 import { collectFlakyStatus, flakyStatusLines } from './lib/flaky-test-ledger.mts'
@@ -931,17 +933,20 @@ export function collectStatus(opts) {
   const p = paths()
   const state = readJson(p.state) || {}
   const found = discoverBranches(opts)
-  let lockHolder = null
-  const probe = acquireQueueLock(p.queueLock, 0)
-  if (probe) probe.release()
+  // Read-only /proc/locks probe: status never takes the consumer lock it reports (a probe-acquire made a concurrent
+  // runPass LOCK_BUSY and deferred red-revert). An unreadable lock table reads as held by an unknown owner.
   // The `.owner` nonce is the holder's hand-off lease (queueLockTokenEnv): never published in status.
-  else lockHolder = readFileTextOrNull(`${p.queueLock}.owner`)?.replace(/^nonce=.*\n?/m, '').trim() ?? 'unknown'
+  const lockHolder = foldInfraVerdict(flockHeld(p.queueLock), {
+    conclusive: (busy) =>
+      busy ? (readFileTextOrNull(`${p.queueLock}.owner`)?.replace(/^nonce=.*\n?/m, '').trim() ?? 'unknown') : null,
+    inconclusive: (_fault, detail) => `unknown(${detail})`,
+  })
   const ownerPid = Number(/^pid=(\d+)$/m.exec(lockHolder ?? '')?.[1]) || null
   const queueLock = { held: lockHolder !== null, ownerPid }
   const queueDoc = readQueue()
   const entries = queueDoc.entries
   const silent = collectSilentFailures(defaultSilentFailureDeps({
-    stateDir: p.dir, repo: opts.repo, base: opts.base, entries, queueLock, acquireLock: acquireQueueLock,
+    stateDir: p.dir, repo: opts.repo, base: opts.base, entries, queueLock,
   }))
   const stall = collectTrainStall(opts.repo, entries, heldBranches(queueDoc))
   return {
