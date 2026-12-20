@@ -8,11 +8,9 @@
  */
 import assert from 'node:assert/strict'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
-import { camGuardAnchorPortOf } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import type { IntraTenantRbacExchange, IntraTenantRbacInput } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
@@ -22,6 +20,7 @@ import {
   type ProveRoleWitnessPort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
+import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
@@ -40,30 +39,26 @@ const personas = [
   { id: 'member', tenant: 'tenant-a', role: 'member' },
 ]
 
-/** Unguarded `POST /api/admin/settings` beside same-file `requireAdmin` siblings (host auto-resolved guard premise). */
-function adminRepo(t: TestContext): string {
-  const root = mkdtempSync(join(tmpdir(), 'bh83-rbac-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const rel = 'src/routes/admin.ts'
-  mkdirSync(join(root, dirname(rel)), { recursive: true })
-  writeFileSync(
-    join(root, rel),
-    [
-      `import { Router } from 'express'`,
-      `export const router = Router()`,
-      `function requireAdmin(req, res, next) {`,
-      `  if (req.user.role !== 'admin') return res.status(403).json({ error: 'forbidden' })`,
-      `  next()`,
-      `}`,
-      ...['listUsers', 'deleteUser', 'updateSettings'].map(
-        n => `export async function ${n}(req, res) { res.json({ ok: true }) }`,
-      ),
-      `router.get('/api/admin/users', requireAdmin, listUsers)`,
-      `router.delete('/api/admin/users/:id', requireAdmin, deleteUser)`,
-      `router.post('${SETTINGS}', updateSettings)`,
-    ].join('\n'),
-  )
-  return root
+/**
+ * Unguarded `POST /api/admin/settings` beside same-file admin-guarded siblings: the host auto-resolved guard premise,
+ * as a typed `ProveGuardAnchorPort` stub (the static AST guard verifier is retired).
+ */
+const AUTO_GUARD: ProveGuardAnchorPort = {
+  kind: 'mounted',
+  verify: () => ({ verified: false, reason: 'test_unused' }),
+  resolve: () => ({
+    kind: 'resolved',
+    anchor: 'src/routes/admin.ts:10',
+    verdict: {
+      verified: true,
+      file: 'src/routes/admin.ts',
+      line: 10,
+      symbol: 'router.get /api/admin/users',
+      requiredRole: 'admin',
+      guardPattern: 'requireAdmin (admin)',
+    },
+  }),
+  list: () => [],
 }
 
 type Span = readonly [number, number] | null
@@ -166,7 +161,7 @@ interface SettleOpts {
   readonly onKernelInput?: (input: IntraTenantRbacInput) => void
 }
 
-async function settle(t: TestContext, hops: readonly Hop[], opts: SettleOpts = {}) {
+async function settle(hops: readonly Hop[], opts: SettleOpts = {}) {
   const spans = new Map(hops.map(h => [h.id, h.span]))
   const hostOrder = (id: string): HostOrderFields => {
     const s = spans.get(id)
@@ -182,7 +177,7 @@ async function settle(t: TestContext, hops: readonly Hop[], opts: SettleOpts = {
       ensureAnonControl: async () => undefined,
       guardAnchors: opts.roleWitnesses
         ? { kind: 'unavailable', reason: 'test_no_repo' }
-        : camGuardAnchorPortOf(adminRepo(t), () => undefined),
+        : AUTO_GUARD,
       scriptGuardAnchor: null,
       kernelSnapshots: opts.onKernelInput
         ? {
@@ -212,18 +207,18 @@ async function settle(t: TestContext, hops: readonly Hop[], opts: SettleOpts = {
 }
 
 describe('BH83 intra_tenant_rbac: completion-order straddle of the readback window', () => {
-  it('clean TP: no concurrent owner write -> confirmed', async t => {
-    const out = await settle(t, ARMS)
+  it('clean TP: no concurrent owner write -> confirmed', async () => {
+    const out = await settle(ARMS)
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
   })
 
-  it('owner write wholly after the after-read -> still confirmed', async t => {
-    const out = await settle(t, [...ARMS, write('late', 'owner', 200, 'owner-tweak', [91, 120])])
+  it('owner write wholly after the after-read -> still confirmed', async () => {
+    const out = await settle([...ARMS, write('late', 'owner', 200, 'owner-tweak', [91, 120])])
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
   })
 
-  it('owner write committed before the after-read is served but completing after it -> rejected', async t => {
-    const out = await settle(t, [
+  it('owner write committed before the after-read is served but completing after it -> rejected', async () => {
+    const out = await settle([
       ...ARMS,
       write('straddle', 'owner', 200, 'owner-tweak', [75, 130]),
     ])
@@ -231,27 +226,27 @@ describe('BH83 intra_tenant_rbac: completion-order straddle of the readback wind
     assert.equal(out.reasonCode, 'intervening_role_mutation', `${out.reasonCode}: ${out.hint}`)
   })
 
-  it('owner write straddling the before-read (completes before it, spans it) -> rejected', async t => {
+  it('owner write straddling the before-read (completes before it, spans it) -> rejected', async () => {
     const straddle = write('straddle', 'owner', 200, 'owner-reset', [15, 29])
-    const out = await settle(t, [ARMS[0]!, straddle, ...ARMS.slice(1)])
+    const out = await settle([ARMS[0]!, straddle, ...ARMS.slice(1)])
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'intervening_role_mutation', `${out.reasonCode}: ${out.hint}`)
   })
 
-  it('after-read overlapping the probe (seq-ordered, completes later) -> readback sequence fails closed', async t => {
+  it('after-read overlapping the probe (seq-ordered, completes later) -> readback sequence fails closed', async () => {
     const hops = ARMS.map(h => (h.id === 'after' ? { ...h, span: [45, 90] as const } : h))
-    const out = await settle(t, hops)
+    const out = await settle(hops)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'readback_sequence_invalid', `${out.reasonCode}: ${out.hint}`)
   })
 
-  it('timed window, unstamped concurrent owner write after the after-read -> fails closed', async t => {
-    const out = await settle(t, [...ARMS, write('straddle', 'owner', 200, 'owner-tweak', null)])
+  it('timed window, unstamped concurrent owner write after the after-read -> fails closed', async () => {
+    const out = await settle([...ARMS, write('straddle', 'owner', 200, 'owner-tweak', null)])
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'intervening_role_mutation', `${out.reasonCode}: ${out.hint}`)
   })
 
-  it('pre-round ledger witnesses (owner read, member denial, member alive read) never count as intervening mutations', async t => {
+  it('pre-round ledger witnesses (owner read, member denial, member alive read) never count as intervening mutations', async () => {
     // Host-recorded before the round: each witness gets its own pre-round span from the ledger's dispatch order
     // (sent = 2*sentAfter+1, done = 2*seq), all below every round stamp, so the kernel places them before the stamped
     // readback window and orders the alive read after the denial (unstamped would fail closed as may-overlap).
@@ -287,7 +282,7 @@ describe('BH83 intra_tenant_rbac: completion-order straddle of the readback wind
       responseBody: JSON.stringify({ id: 'usr-member-3', email: 'member@example.test' }),
     })
     let input: IntraTenantRbacInput | undefined
-    const out = await settle(t, ARMS, {
+    const out = await settle(ARMS, {
       path: `${entity}/settings`,
       roleWitnesses: createRoleWitnessPort(ledger),
       onKernelInput: i => void (input = i),

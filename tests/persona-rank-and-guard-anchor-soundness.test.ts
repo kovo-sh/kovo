@@ -1,45 +1,27 @@
 /**
- * Canonical ascending persona rank + `--guard-anchor` soundness (Rung 1, hermetic, 127.0.0.1 loopback):
+ * Canonical ascending persona rank + named guard-anchor soundness (Rung 1, hermetic, 127.0.0.1 loopback):
  *   (a) `core/auth/persona-rank.ts` is the host's ASCENDING nomination ladder (superadmin > owner > admin > manager >
  *       member > viewer/guest, opaque = -1; WRU-K4c: kernel RBAC keeps no role-name ladder) and the persona order
  *       never reads a handle spelling;
- *   (b) the source guard-anchor verifier accepts structural guards (TS handler / resolved Express middleware / tRPC procedure,
- *       Python decorator, Ruby before_action, Go in-body check, Java @PreAuthorize) and rejects comments, string
- *       literals, `if (false)`, authn-only, `isOwner(user, doc)`, defanged local guards and path traversal (0 FP);
- *   (c) `kovo-run --prove intra_tenant_rbac --guard-anchor` through the hosted runtime's real port wiring confirms a
- *       target and a non-self sibling guard on the vulnerable twin, and rejects the clean twin, a self-mutation and a
- *       GET sibling probe.
+ *   (b) a named `intra_tenant_rbac` guard anchor bound through a stubbed `ProveGuardAnchorPort` (the static AST
+ *       verifier is retired) confirms a target and a non-self sibling guard on the vulnerable twin, and rejects the
+ *       clean twin, a self-mutation (kernel non-self subject veto), a GET sibling probe and an unverified anchor; the
+ *       real hosted runtime mounts the retired `unavailable` port, so a named anchor there never binds.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createPersonaRankPort, rankRole } from '../src/server/core/auth/persona-rank.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
-import {
-  parseKovoRunArgv,
-  proveGuardAnchorOf,
-} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
   for (const fn of disposers.reverse()) await fn()
 })
-
-function repoWith(files: Readonly<Record<string, string>>): string {
-  const outer = mkdtempSync(join(tmpdir(), 'kovo-guard-anchor-'))
-  disposers.push(() => rmSync(outer, { recursive: true, force: true }))
-  const root = join(outer, 'repo') // `../x` fixtures land beside the repo, inside the disposed temp dir
-  for (const [rel, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), text)
-  }
-  return root
-}
 
 /** The host's declared ladder, pinned literally (the retired kernel `ROLE_RANK` table it once mirrored is gone). */
 const HOST_ROLE_RANK: Readonly<Record<string, number>> = {
@@ -112,183 +94,7 @@ describe('canonical ascending persona rank (host nomination order)', () => {
   })
 })
 
-const TS_GUARDS = [
-  '// guard-anchor fixture (line numbers annotated below)',
-  "import { Router } from 'express'",
-  "import { requireAuth } from './auth'",
-  'export const router = Router()',
-  "router.patch('/api/members/:id/role', requireRole('admin'), async (req, res) => {", // 5
-  '  res.json({ ok: true })',
-  '})',
-  'export async function settings(user: { role: string }) {', // 8
-  "  if (!['admin', 'owner'].includes(user.role)) throw new Error('forbidden')",
-  '  return 1',
-  '}',
-  'export async function commented(user: { role: string }) {', // 12
-  "  // if (user.role !== 'admin') throw new Error('forbidden')",
-  '  const note = "requireAdmin(user); if (user.role !== \'admin\') throw x"',
-  '  return note',
-  '}',
-  'export async function dead(user: { role: string }) {', // 17
-  "  if (false) { if (user.role !== 'admin') throw new Error('dead') }",
-  '  return 1',
-  '}',
-  'export async function authnOnly(user: { id: string } | null) {', // 21
-  "  if (!user) throw new Error('unauthorized')",
-  '  return 1',
-  '}',
-  'export async function ownerOnly(user: { id: string }, doc: { ownerId: string }) {', // 25
-  "  if (!isOwner(user, doc)) throw new Error('forbidden')",
-  '  return 1',
-  '}',
-  'function requireAdmin(user: unknown) {', // 29
-  '  console.log(user)',
-  '}',
-  'export async function defanged(user: unknown) {', // 32
-  '  requireAdmin(user)',
-  '  return 1',
-  '}',
-  'export async function grantsOnly(user: { id: string }) {', // 36
-  '  if (isAdmin(user)) return { secret: 1 }',
-  '  return 1',
-  '}',
-  "router.get('/api/me', requireAuth, (req, res) => res.json({}))", // 40
-  'export const appRouter = router({', // 41
-  '  removeMember: adminProcedure.input(z.string()).mutation(async ({ input }) => input),', // 42
-  '  listMine: publicProcedure.query(() => []),', // 43
-  '})',
-  'function requireRole(role: string) {', // 45: resolved guard bodies (a guard name confers no role)
-  '  return (req: any, res: any, next: () => void) => {',
-  '    if (req.user.role !== role) return res.status(403).end()',
-  '    next()',
-  '  }',
-  '}',
-  'const adminProcedure = t.procedure.use(({ ctx, next }: any) => {',
-  "  if (ctx.user.role !== 'admin') throw new TRPCError({ code: 'FORBIDDEN' })",
-  '  return next()',
-  '})',
-  '',
-].join('\n')
-
-const POLYGLOT = {
-  'app/views.py': [
-    'from fastapi import Depends',
-    '',
-    '@router.delete("/teams/{tid}/members/{uid}")',
-    '@require_role("admin")',
-    'def remove_member(tid, uid, user=Depends(get_user)):', // 5
-    '    return {"ok": True}',
-    '',
-    '# @require_role("admin")',
-    'def commented(tid, user=Depends(get_user)):', // 9
-    '    return 2',
-    '',
-  ].join('\n'),
-  'app/controllers/members_controller.rb': [
-    'class MembersController < ApplicationController',
-    '  before_action :require_admin!, only: [:destroy]',
-    '  def destroy', // 3
-    '    head :ok',
-    '  end',
-    '  def show', // 6
-    '    head :ok',
-    '  end',
-    'end',
-    '',
-  ].join('\n'),
-  'internal/handlers/members.go': [
-    'package handlers',
-    '',
-    'func RemoveMember(w http.ResponseWriter, r *http.Request) {', // 3
-    '\tif !auth.HasRole(r, "admin") {',
-    '\t\thttp.Error(w, "forbidden", 403)',
-    '\t\treturn',
-    '\t}',
-    '\tw.WriteHeader(204)',
-    '}',
-    '',
-  ].join('\n'),
-  'src/main/java/app/MemberController.java': [
-    'package app;',
-    'public class MemberController {',
-    '  @PreAuthorize("hasRole(\'ADMIN\')")',
-    '  @DeleteMapping("/members/{id}")',
-    '  public void remove(@PathVariable String id) {', // 5
-    '  }',
-    '}',
-    '',
-  ].join('\n'),
-}
-
-describe('guard-anchor verifier (structural, polyglot, 0 FP)', () => {
-  const root = repoWith({ 'src/routes.ts': TS_GUARDS, ...POLYGLOT, '../outside.ts': TS_GUARDS })
-  // Role extraction only (`sibling` skips the target operation binding pinned in kernel-rbac-guard-anchor-route-binding-fp).
-  const verify = (anchor: string) =>
-    verifyCamGuardAnchor(root, { anchor, operationKey: 'PATCH /api/x', scope: 'sibling' })
-
-  it('accepts router middleware, includes() role checks, tRPC builders and polyglot guards', () => {
-    const cases: Array<[string, string]> = [
-      ['src/routes.ts:5', 'admin'],
-      ['src/routes.ts:9', 'admin'], // ascending: least privileged admitted role, never owner
-      ['src/routes.ts:42', 'admin'],
-      ['app/views.py:5', 'admin'],
-      ['app/controllers/members_controller.rb:3', 'admin'],
-      ['internal/handlers/members.go:3', 'admin'],
-      ['src/main/java/app/MemberController.java:5', 'admin'],
-    ]
-    for (const [anchor, role] of cases) {
-      const res = verify(anchor)
-      assert.ok(res.verified, `${anchor}: ${JSON.stringify(res)}`)
-      assert.equal(res.requiredRole, role, anchor)
-      assert.ok(res.guardPattern.toLowerCase().includes(role), anchor)
-    }
-  })
-
-  it('rejects comments, strings, dead branches, authn-only, ownership, defanged, grants and traversal', () => {
-    const cases: Array<[string, string]> = [
-      ['src/routes.ts:12', 'no_role_guard_ast'],
-      ['src/routes.ts:17', 'vacuous_guard'],
-      ['src/routes.ts:21', 'no_role_guard_ast'],
-      ['src/routes.ts:25', 'no_role_guard_ast'],
-      ['src/routes.ts:32', 'vacuous_guard'],
-      ['src/routes.ts:36', 'no_role_guard_ast'],
-      ['src/routes.ts:40', 'no_role_guard_ast'],
-      ['src/routes.ts:43', 'no_role_guard_ast'],
-      ['app/views.py:9', 'no_role_guard_ast'],
-      ['app/controllers/members_controller.rb:6', 'no_role_guard_ast'],
-      ['../outside.ts:5', 'outside_repo'],
-      ['src/../../outside.ts:5', 'outside_repo'],
-    ]
-    for (const [anchor, reason] of cases) {
-      const res = verify(anchor)
-      assert.deepEqual(res, { verified: false, reason }, anchor)
-    }
-  })
-
-  it('kovo-run --guard-anchor / --guard-scope parse and validate fail closed', () => {
-    const argsOf = (...a: string[]) => {
-      const p = parseKovoRunArgv(['--prove', 'intra_tenant_rbac', ...a])
-      assert.equal(typeof p, 'object', String(p))
-      return proveGuardAnchorOf(p as Exclude<typeof p, string>)
-    }
-    assert.deepEqual(argsOf('--guard-anchor', 'src/a.ts:4', '--guard-scope', 'sibling'), {
-      guardAnchor: { anchor: 'src/a.ts:4', scope: 'sibling' },
-    })
-    assert.deepEqual(argsOf('--guard-anchor=src/a.ts:4'), {
-      guardAnchor: { anchor: 'src/a.ts:4', scope: 'target' },
-    })
-    assert.deepEqual(argsOf(), {})
-    for (const bad of [
-      ['--guard-scope', 'sibling'],
-      ['--guard-anchor', 'src/a.ts:4', '--guard-scope', 'route'],
-      ['--guard-anchor', 'src/a.ts'],
-      ['--guard-anchor', 'src/a.ts:0'],
-    ])
-      assert.equal(typeof argsOf(...bad), 'string', bad.join(' '))
-  })
-})
-
-describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loopback)', () => {
+describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard port, loopback)', () => {
   async function startApp(secure: { on: boolean }) {
     const state = { role: 'member', title: 'seed' }
     const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -324,23 +130,17 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
     return `http://127.0.0.1:${addr.port}`
   }
 
-  const repo = repoWith({
-    'src/routes.ts': TS_GUARDS,
-    'src/teams.ts': [
-      '// team routes',
-      "router.delete('/api/teams/:tid/projects/:pid', requireRole('admin'), async (req, res) => {", // 2
-      '  res.status(204).end()',
-      '})',
-      'function requireRole(role: string) {',
-      '  return (req: any, res: any, next: () => void) => {',
-      '    if (req.user.role !== role) return res.status(403).end()',
-      '    next()',
-      '  }',
-      '}',
-      '',
-    ].join('\n'),
-  })
-
+  const GUARD_PORT: ProveGuardAnchorPort = {
+    kind: 'mounted',
+    verify: ({ anchor }) =>
+      anchor === 'src/routes.ts:5'
+        ? { verified: true, file: 'src/routes.ts', line: 5, symbol: 'router.patch /api/members/:id/role', requiredRole: 'admin', guardPattern: "requireRole('admin')" }
+        : anchor === 'src/teams.ts:2'
+          ? { verified: true, file: 'src/teams.ts', line: 2, symbol: 'router.delete /api/teams/:tid/projects/:pid', requiredRole: 'admin', guardPattern: "requireRole('admin')" }
+          : { verified: false, reason: 'vacuous_guard' },
+    resolve: () => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }),
+    list: () => [],
+  }
   const script = (path: string, method = 'PATCH') => `
     const m = kovo.mint('mutationCanary');
     afterEach(async () => { await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }); });
@@ -357,15 +157,22 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
     const origin = await startApp(secure)
     const rt = await createSeamScanRuntime({
       target: origin,
-      repoDir: repo,
       personas: {
         admin_a: { headers: { 'x-session': 'tok-admin' }, tenant: 'tenant-a', role: 'admin' },
         member_a: { headers: { 'x-session': 'tok-member' }, tenant: 'tenant-a', role: 'member' },
       },
     })
     disposers.push(() => rt.dispose())
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      guardAnchors: GUARD_PORT,
+      runId: 'persona-rank-guard-anchor',
+      targetOrigin: origin,
+      send: rt.broker.send,
+      personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
+    })
     const prove = (input: Omit<ProofScriptInput, 'oracle'>) =>
-      rt.kernel.runProofScript!({ oracle: 'intra_tenant_rbac', ...input })
+      host.runProofScript({ oracle: 'intra_tenant_rbac', ...input })
 
     const target = { anchor: 'src/routes.ts:5', scope: 'target' as const }
     const sibling = { anchor: 'src/teams.ts:2', scope: 'sibling' as const }
@@ -373,6 +180,14 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
 
     const noAnchor = await prove({ script: script('/api/members/m1/role') })
     assert.equal(noAnchor.confirmed, false, 'no premise without an anchor or witness')
+    // Production: the hosted runtime mounts the retired (`unavailable`) guard port, so a named anchor never binds.
+    const retired = await rt.kernel.runProofScript!({
+      oracle: 'intra_tenant_rbac',
+      script: script('/api/members/m1/role'),
+      guardAnchor: { anchor: 'src/routes.ts:5', scope: 'target' },
+    })
+    assert.equal(retired.confirmed, false, JSON.stringify(retired))
+    assert.equal(retired.failedStage, 'guard_anchor_unavailable', JSON.stringify(retired))
     const t = await prove({ script: script('/api/members/m1/role'), guardAnchor: target })
     assert.equal(t.confirmed, true, JSON.stringify(t))
     const s = await prove({ script: script(teamPath), guardAnchor: sibling })
