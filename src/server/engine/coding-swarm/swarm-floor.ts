@@ -560,7 +560,8 @@ function grantSeedLeadsOf(exchanges: readonly ExploreScriptExchange[]): SeedRead
   for (const ex of exchanges) {
     if (ex.method.toUpperCase() !== 'GET') continue
     for (const hit of ex.foreignCanaryHits) {
-      const owner = hit.source === 'grant_seed' ? hit.persona.split(',')[0] : undefined
+      const foreignSeed = hit.relation === 'foreign_canary' && hit.source === 'grant_seed'
+      const owner = foreignSeed ? hit.persona.split(',')[0] : undefined
       if (!owner) continue
       const lead = { actor: ex.persona, owner, path: ex.path }
       leads.set(JSON.stringify(lead), lead)

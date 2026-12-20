@@ -97,6 +97,7 @@ export type WireAnomalyKind =
   | RouteLedgerFactKind
   | 'foreign_canary'
   | 'redirect_canary'
+  | 'vertical_canary'
   | 'unexplored_template'
   | 'wire_leak_unconfirmed'
 
@@ -501,10 +502,12 @@ export class SwarmRouteLedger {
     const origin = { kind: 'round', workerId: fold.workerId, roundId: fold.roundId } as const
     const actor = `actor=${ex.persona}${this.authTag(ex.persona)} status=${ex.status}`
     const exchangeIds = [ex.exchangeId]
-    if (ex.foreignCanaryHits.length > 0) {
-      const owners = [...new Set(ex.foreignCanaryHits.map(h => `${h.persona}(${h.source})`))].sort()
-      const detail = `${actor} foreign_canary_owners=${owners.join(',')}`
-      this.open({ kind: 'foreign_canary', method, pathTemplate, exchangeIds, origin, detail })
+    for (const kind of ['foreign_canary', 'vertical_canary'] as const) {
+      const hits = ex.foreignCanaryHits.filter(h => h.relation === kind)
+      if (hits.length === 0) continue
+      const owners = [...new Set(hits.map(h => `${h.persona}(${h.source})`))].sort()
+      const detail = `${actor} ${kind}_owners=${owners.join(',')}`
+      this.open({ kind, method, pathTemplate, exchangeIds, origin, detail })
     }
     if (ex.redirectCanaryOrigin !== undefined) {
       const detail = `${actor} redirect_canary_origin=${ex.redirectCanaryOrigin}`

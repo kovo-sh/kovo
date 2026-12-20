@@ -59,7 +59,7 @@ const reply = (
 /** A worker activity holding one open structural signal (another persona's canary in `GET /api/docs/7`). */
 function signalledActivity(): WorkerActivity {
   const a = new WorkerActivity()
-  const hit = { source: 'round_mint', persona: 'bob', offset: 0, snippet: '' } as const
+  const hit = { relation: 'foreign_canary', source: 'round_mint', persona: 'bob', offset: 0, snippet: '' } as const
   a.noteRoundSignals('r1', [{ method: 'GET', path: '/api/docs/7', foreignCanaryHits: [hit] }])
   return a
 }

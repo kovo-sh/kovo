@@ -32,6 +32,7 @@ const ALICE: OwnedPersonaCanary = {
   handle: HANDLE,
   plaintext: CANARY,
   ownerPersona: 'alice',
+  outrankedBy: new Set(),
 }
 const BODY_BYTES = 3200
 const HIT_OFFSET = 1946
@@ -117,13 +118,14 @@ describe('explore foreign-canary full-body flag', () => {
     const owned = ownedPersonaCanariesOf([
       { handle: HANDLE, plaintext: CANARY },
       { handle: '$mint_2', plaintext: 'kovo_tc_other', ownerPersona: 'carol' },
-    ])
+    ], [])
     assert.deepEqual(owned, [
       {
         source: 'round_mint',
         handle: '$mint_2',
         plaintext: 'kovo_tc_other',
         ownerPersona: 'carol',
+        outrankedBy: new Set(),
       },
     ])
     assert.deepEqual(summarize(exchange(), owned).foreignCanaryHits, [])

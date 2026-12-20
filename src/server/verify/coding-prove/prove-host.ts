@@ -534,7 +534,7 @@ export class CodingProveHost {
           consoleSnapshot: () => state.console.snapshot(),
           redirectCanaryOrigins: () => mintedRedirectCanaryOrigins(state.mints.values()),
           personaCanaries: () => [
-            ...ownedPersonaCanariesOf(state.canaries),
+            ...ownedPersonaCanariesOf(state.canaries, this.core.personaMap.values()),
             ...ownedPlantedCanariesOf(this.core.personaMap.values()),
           ],
           scrub: t => scrubMintedSecretsFromBody(t, state),

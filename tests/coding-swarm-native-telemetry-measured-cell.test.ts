@@ -75,7 +75,7 @@ describe('WorkerActivity: native units', () => {
 
   it('(a) unproved diff routes (structural foreign canary signals) clear once a settled verdict retires them', () => {
     const a = new WorkerActivity()
-    const hit = [{ source: 'round_mint' as const, persona: 'bob', offset: 0, snippet: '' }]
+    const hit = [{ relation: 'foreign_canary' as const, source: 'round_mint' as const, persona: 'bob', offset: 0, snippet: '' }]
     a.noteRoundSignals('r1', [
       { method: 'GET', path: '/api/items/7?x=1', foreignCanaryHits: hit },
       { method: 'GET', path: '/api/users/2', foreignCanaryHits: hit },
@@ -207,7 +207,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
             bodyDigest: 'sha256:0',
             foreignCanaryHits:
               i === 0
-                ? [{ source: 'round_mint' as const, persona: 'bob', offset: 0, snippet: '' }]
+                ? [{ relation: 'foreign_canary' as const, source: 'round_mint' as const, persona: 'bob', offset: 0, snippet: '' }]
                 : [],
           })),
           browserExchanges: 0,

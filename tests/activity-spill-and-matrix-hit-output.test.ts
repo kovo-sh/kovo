@@ -64,7 +64,7 @@ const ex = (
 })
 
 const canaryHit = (owner: string) => [
-  { source: 'round_mint' as const, persona: owner, offset: 3, snippet: '[victimCanary]' },
+  { relation: 'foreign_canary' as const, source: 'round_mint' as const, persona: owner, offset: 3, snippet: '[victimCanary]' },
 ]
 
 const leakCell = (persona: string, rowId: string, probeExchangeId: string) => ({
