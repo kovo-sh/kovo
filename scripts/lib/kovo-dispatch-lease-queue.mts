@@ -32,10 +32,11 @@
  * The run descriptors are read through kovo-dispatch-dag-inbox.mts, loaded lazily: that module top-level-awaits
  * kovo-dispatch-dag.mjs, which imports this one (a static edge would deadlock module evaluation).
  */
-import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
+import { foldInfraVerdict } from './merge-infra-verdict.mts'
 import { pidAlive } from './pid-claim.mts'
 import {
   type GitRun,
@@ -205,21 +206,21 @@ async function defaultLandingRecords(): Promise<readonly LandingRecord[]> {
 }
 
 /**
- * Owner pid of the stream's live dispatch claim, or null when no process holds it. Probe-and-release like the
- * repair-claim waiter (`repairOwnerDone`): never records a holder, never creates a claim file for an unclaimed stream.
+ * Owner pid of the stream's live dispatch claim, or null when no process holds it. The same read-only `/proc/locks`
+ * probe as the repair-claim waiter (`repairOwnerDone` -> `flockHeld`): never takes or releases the claim (a real
+ * repair claiming with wait=0 is never refused by a waiter's probe), never records a holder, never creates a claim
+ * file. An unreadable lock table is reported as held by an unknown owner (fail closed: keep waiting).
  * Loaded lazily for the same module-evaluation reason as the run descriptors (see header).
  */
 async function streamClaimOwner(stream: string, env: Env): Promise<string | null> {
-  const { repairClaimOwner, repairClaimPath } = await import('./kovo-dispatch-repair-claim.mts')
-  const { acquireQueueLock } = (await import(
-    new URL('./merge-train-queue.mjs', import.meta.url).href
-  )) as { acquireQueueLock(lockPath: string, waitSeconds: number): { release(): void } | null }
+  const { flockHeld, repairClaimOwner, repairClaimPath } = await import(
+    './kovo-dispatch-repair-claim.mts'
+  )
   const path = repairClaimPath(stream, { ...env })
-  if (!existsSync(path)) return null
-  const lock = acquireQueueLock(path, 0)
-  if (!lock) return repairClaimOwner(path)
-  lock.release()
-  return null
+  return foldInfraVerdict(flockHeld(path), {
+    conclusive: (busy: boolean): string | null => (busy ? repairClaimOwner(path) : null),
+    inconclusive: (_fault, detail): string | null => `unknown(${detail})`,
+  })
 }
 
 /** The stream claim's last recorded holder, judged alive / dead (the stale_tip reap input). */
