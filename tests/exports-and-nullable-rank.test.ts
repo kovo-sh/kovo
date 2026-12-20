@@ -63,13 +63,22 @@ function ledgerAlerts(actor: string, hits: readonly ForeignCanaryHit[]): WireAno
     bodyDigest: 'sha256:0',
     foreignCanaryHits: hits,
   }
-  ledger.foldExplore({ workerId: 'w1', roundId: 'r1', personaCount: 2, plane: dir, exchanges: [row] })
+  ledger.foldExplore({
+    workerId: 'w1',
+    roundId: 'r1',
+    personaCount: 2,
+    plane: dir,
+    exchanges: [row],
+  })
   return board
 }
 
 describe('verticalCanaryHitsOf / actorPrivilege', () => {
   it('a lower-role read of a higher-role seed is a vertical hit carrying the reader tier', () => {
-    const seeds = ownedPlantedCanariesOf([persona('admin_a', 'admin', [SEED]), persona('viewer_a', 'viewer')])
+    const seeds = ownedPlantedCanariesOf([
+      persona('admin_a', 'admin', [SEED]),
+      persona('viewer_a', 'viewer'),
+    ])
     const ex = exchange('viewer_a')
     const hits = foreignCanaryHitsOf(ex, ex.responseBody, seeds)
     const vertical = verticalCanaryHitsOf(hits)
@@ -82,11 +91,17 @@ describe('verticalCanaryHitsOf / actorPrivilege', () => {
       alerts.map(a => a.kind),
       ['vertical_canary'],
     )
-    assert.match(alerts[0]!.detail, /vertical_canary_owners=admin_a\(grant_seed\) actor_privilege=low$/)
+    assert.match(
+      alerts[0]!.detail,
+      /vertical_canary_owners=admin_a\(grant_seed\) actor_privilege=low$/,
+    )
   })
 
   it('clean twin: an outranking admin reading a subordinate seed raises 0 hits and 0 alerts', () => {
-    const seeds = ownedPlantedCanariesOf([persona('member_a', 'member', [SEED]), persona('admin_a', 'admin')])
+    const seeds = ownedPlantedCanariesOf([
+      persona('member_a', 'member', [SEED]),
+      persona('admin_a', 'admin'),
+    ])
     const ex = exchange('admin_a')
     const hits = foreignCanaryHitsOf(ex, ex.responseBody, seeds)
     assert.deepEqual(hits, [])

@@ -521,7 +521,10 @@ export class SwarmRouteLedger {
     const vertical = verticalCanaryHitsOf(ex.foreignCanaryHits)
     const tiers = [...new Set(vertical.map(h => h.actorPrivilege))].sort().join(',')
     for (const kind of ['foreign_canary', 'vertical_canary'] as const) {
-      const hits = kind === 'vertical_canary' ? vertical : ex.foreignCanaryHits.filter(h => h.relation === kind)
+      const hits =
+        kind === 'vertical_canary'
+          ? vertical
+          : ex.foreignCanaryHits.filter(h => h.relation === kind)
       if (hits.length === 0) continue
       const owners = [...new Set(hits.map(h => `${h.persona}(${h.source})`))].sort()
       const tier = kind === 'vertical_canary' ? ` actor_privilege=${tiers}` : ''
