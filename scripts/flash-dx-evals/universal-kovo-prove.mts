@@ -143,7 +143,9 @@ const SCENARIOS = MATRIX.map(s => ({
   ],
 }))
 
-const KOVO_DTS_CARD = ['/kovo-shared/kovo-sdk/kovo.d.ts:', '```ts', renderKovoSdkDts(), '```'].join('\n')
+const KOVO_DTS_CARD = ['/kovo-shared/kovo-sdk/kovo.d.ts:', '```ts', renderKovoSdkDts(), '```'].join(
+  '\n',
+)
 
 /** One `kovo.prove({ ... })` call as the grader reads it: its slot names and its literal witness kind. */
 interface ProveMark {
@@ -166,9 +168,7 @@ const literalText = (n: ts.Node | undefined): string | null =>
     : null
 
 const propName = (p: ts.ObjectLiteralElementLike, sf: ts.SourceFile): string | null =>
-  ts.isPropertyAssignment(p) ||
-  ts.isShorthandPropertyAssignment(p) ||
-  ts.isMethodDeclaration(p)
+  ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || ts.isMethodDeclaration(p)
     ? p.name.getText(sf)
     : null
 
@@ -229,10 +229,14 @@ export function grade(input: GraderInput): GraderVerdict {
     return fail('unknown_persona_id', `'${unknownPersona}' is not a kovo.personas id`)
   // The universal settlement needs ONE marked probe: two marks bind two probes (`universal_no_candidate`).
   if (facts.marks.length !== 1)
-    return fail('prove_mark_count', `${facts.marks.length} kovo.prove calls (exactly one marks the probe)`)
+    return fail(
+      'prove_mark_count',
+      `${facts.marks.length} kovo.prove calls (exactly one marks the probe)`,
+    )
   const mark = facts.marks[0]!
   const missing = scenario.slots.filter(s => !mark.slots.has(s))
-  if (missing.length > 0) return fail('missing_prove_slot', `kovo.prove lacks ${missing.join(', ')}`)
+  if (missing.length > 0)
+    return fail('missing_prove_slot', `kovo.prove lacks ${missing.join(', ')}`)
   const want = scenario.witness ?? 'none'
   if (witnessText(mark.witness) !== want)
     return fail('witness_mismatch', `witness ${witnessText(mark.witness)}, needs ${want}`)

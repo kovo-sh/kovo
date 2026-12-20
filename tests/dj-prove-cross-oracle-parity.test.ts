@@ -37,11 +37,18 @@ import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 /** Worker threads import this file for `replayCrossOracleChunk` only: off the main thread nothing registers. */
-const test: typeof nodeTest = isMainThread ? nodeTest : ((() => undefined) as unknown as typeof nodeTest)
+const test: typeof nodeTest = isMainThread
+  ? nodeTest
+  : ((() => undefined) as unknown as typeof nodeTest)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const CORPUS_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'tests', 'parity', 'corpus')
+const CORPUS_DIR = join(
+  resolve(dirname(fileURLToPath(import.meta.url)), '..'),
+  'tests',
+  'parity',
+  'corpus',
+)
 const ORIGIN = 'http://127.0.0.1:4410'
 const ANON = 'anonymous'
 const CHUNK_SIZE = 250
@@ -72,7 +79,9 @@ interface CorpusFixture {
   readonly exchanges: readonly CorpusExchange[]
 }
 
-type Variant = { readonly kind: 'none' } | { readonly kind: 'declared'; readonly of: ProveWitnessKind }
+type Variant =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'declared'; readonly of: ProveWitnessKind }
 const variantName = (v: Variant): string => (v.kind === 'none' ? 'unwitnessed' : `witness:${v.of}`)
 
 /** Every probe shape a replayed round can seal (one bound probe: read / write, authenticated or not). */
@@ -194,7 +203,10 @@ async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundRow> {
       // Fail closed: a request the recorded transcript never answered is a transport error, never a fabricated reply.
       if (q === undefined) throw new Error(`unrecorded ${actor} ${req.method} ${pathAndQuery}`)
       const e = q.list[q.at++ % q.list.length]!
-      const respHeaders = { 'content-type': e.mediaType ?? 'application/json', ...e.responseHeaders }
+      const respHeaders = {
+        'content-type': e.mediaType ?? 'application/json',
+        ...e.responseHeaders,
+      }
       const exchangeId = `dj-prove-parity:${fx.id}:x${++seq}`
       const persona = actor === ANON ? {} : { persona: actor }
       factLog.recordBrokerExchange(
