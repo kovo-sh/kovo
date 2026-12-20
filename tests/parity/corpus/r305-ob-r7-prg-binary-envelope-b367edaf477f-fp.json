@@ -1,0 +1,177 @@
+{
+  "id": "r305-ob-r7-prg-binary-envelope-b367edaf477f-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-r7-prg-binary-create-names-id-as-varint",
+  "description": "OB-R7-1 P0 b367edaf477f rejecting near-miss for the PRG create's own id custody (`freshPrgMint` / `requestRawMentionsId`, `object-binding-controls.ts` + `object-binding-prg-mention.ts`, bound through `prgObjectLeg` / `prgNodeBinding`). The victim's create `POST /notes/add/` sends an `application/x-protobuf` body and answers `302 Location: /notes/77/`; the owner reads the show page twice on the create's credential, the anonymous reads are refused and tenant-B reads `/notes/77/` and is served the victim canary. The create's own binary body names `77` as a protobuf varint (one byte, `M`), so the client supplied the id: no fresh owner mint, no PRG binding, and the canary rejects with `victim_object_binding_missing`. OB-R7-1 read EVERY undecidable body as whole ASCII tokens, so an id spelled in no ASCII token read `absent` and this create bound (confirmed). Only a declared form envelope (multipart / urlencoded) is now token-read; any other undecidable body is unreadable.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-controls.ts",
+      "src/server/kernel/support/object-binding-prg-mention.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A PRG create whose own binary body names the id never binds",
+    "impact": "An id the create request itself supplied is no fresh owner mint, so a cross-tenant read of it is no proven victim-object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A PRG create whose own binary body names the id never binds"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/notes/77/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-protobuf"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "\n(kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9\u0010M"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
