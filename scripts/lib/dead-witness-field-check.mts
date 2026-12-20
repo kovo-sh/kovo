@@ -10,6 +10,7 @@
  *    a function, `Map`, `Set` or mutable record (the silent `if (!deps.x) return` seam of `seam-port-adts.md`).
  */
 import ts from 'typescript-v6'
+import { unwrapExpression as strip } from './ts-unwrap-expression.mts'
 
 export type DeadWitnessKind =
   | 'DEAD_WITNESS_FIELD'
@@ -34,7 +35,13 @@ export interface SourceView {
 
 const WITNESS_NAME = /Witness|Custody/
 const CONTROL_HOST_NAME = /(?:State|Deps|Port)$/
-const MUTABLE_CONTAINERS: ReadonlySet<string> = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Record'])
+const MUTABLE_CONTAINERS: ReadonlySet<string> = new Set([
+  'Map',
+  'Set',
+  'WeakMap',
+  'WeakSet',
+  'Record',
+])
 const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
@@ -49,15 +56,9 @@ const lineOf = (sf: ts.SourceFile, n: ts.Node): number =>
   sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
 
 const nameText = (n: ts.PropertyName | ts.BindingName | undefined): string | null =>
-  n !== undefined && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isPrivateIdentifier(n)) ? n.text : null
-
-function strip(e: ts.Expression): ts.Expression {
-  for (;;) {
-    if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e)) e = e.expression
-    else if (ts.isNonNullExpression(e) || ts.isTypeAssertionExpression(e)) e = e.expression
-    else return e
-  }
-}
+  n !== undefined && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isPrivateIdentifier(n))
+    ? n.text
+    : null
 
 function walk(n: ts.Node, visit: (n: ts.Node) => void): void {
   visit(n)
@@ -92,16 +93,22 @@ function returnedObjects(body: ts.ConciseBody): ts.ObjectLiteralExpression[] {
 }
 
 const isExported = (n: ts.Node): boolean =>
-  ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+  ts.canHaveModifiers(n) &&
+  (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
 
 function witnessProps(rel: string, sf: ts.SourceFile): WitnessProp[] {
   const fns: [string, ts.ConciseBody][] = []
   for (const st of sf.statements) {
-    if (ts.isFunctionDeclaration(st) && isExported(st) && st.name && st.body) fns.push([st.name.text, st.body])
+    if (ts.isFunctionDeclaration(st) && isExported(st) && st.name && st.body)
+      fns.push([st.name.text, st.body])
     if (ts.isVariableStatement(st) && isExported(st))
       for (const d of st.declarationList.declarations) {
         const init = d.initializer && strip(d.initializer)
-        if (ts.isIdentifier(d.name) && init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)))
+        if (
+          ts.isIdentifier(d.name) &&
+          init &&
+          (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
+        )
           fns.push([d.name.text, init.body])
       }
   }
@@ -126,19 +133,31 @@ function readNames(sf: ts.SourceFile, wanted: ReadonlySet<string>, into: Set<str
       name = n.argumentExpression.text
     else if (ts.isBindingElement(n) && ts.isObjectBindingPattern(n.parent))
       name = nameText(n.propertyName ?? n.name)
-    else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.InKeyword && ts.isStringLiteral(n.left))
+    else if (
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+      ts.isStringLiteral(n.left)
+    )
       name = n.left.text
-    else if (ts.isShorthandPropertyAssignment(n) && ts.isObjectLiteralExpression(n.parent) && isAssignTarget(n.parent))
+    else if (
+      ts.isShorthandPropertyAssignment(n) &&
+      ts.isObjectLiteralExpression(n.parent) &&
+      isAssignTarget(n.parent)
+    )
       name = n.name.text
     if (name !== null && wanted.has(name)) into.add(name)
   })
 }
 
 const isAssignTarget = (o: ts.ObjectLiteralExpression): boolean =>
-  ts.isBinaryExpression(o.parent) && o.parent.left === o && o.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  ts.isBinaryExpression(o.parent) &&
+  o.parent.left === o &&
+  o.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
 
 function deadWitnessFields(view: SourceView, server: readonly string[]): DeadWitnessFinding[] {
-  const props = server.filter(rel => WITNESS_NAME.test(view.read(rel))).flatMap(rel => witnessProps(rel, view.sourceFile(rel)))
+  const props = server
+    .filter(rel => WITNESS_NAME.test(view.read(rel)))
+    .flatMap(rel => witnessProps(rel, view.sourceFile(rel)))
   if (props.length === 0) return []
   const wanted = new Set(props.map(p => p.prop))
   const read = new Set<string>()
@@ -170,7 +189,8 @@ function closedAliases(sf: ts.SourceFile): ReadonlyMap<string, ReadonlySet<strin
   const memo = new Map<string, ReadonlySet<string> | null>()
   const expand = (t: ts.TypeNode, seen: ReadonlySet<string>): ReadonlySet<string> | null => {
     if (ts.isParenthesizedTypeNode(t)) return expand(t.type, seen)
-    if (ts.isLiteralTypeNode(t)) return ts.isStringLiteral(t.literal) ? new Set([t.literal.text]) : null
+    if (ts.isLiteralTypeNode(t))
+      return ts.isStringLiteral(t.literal) ? new Set([t.literal.text]) : null
     if (ts.isUnionTypeNode(t)) {
       const acc = new Set<string>()
       for (const m of t.types) {
@@ -204,9 +224,17 @@ function declarationCounts(sf: ts.SourceFile): ReadonlyMap<string, number> {
   const counts = new Map<string, number>()
   walk(sf, n => {
     const named =
-      ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n) || ts.isFunctionDeclaration(n) ||
-      ts.isClassDeclaration(n) || ts.isImportSpecifier(n) || ts.isImportClause(n) || ts.isNamespaceImport(n) ||
-      ts.isImportEqualsDeclaration(n) || ts.isEnumDeclaration(n) || ts.isFunctionExpression(n)
+      ts.isVariableDeclaration(n) ||
+      ts.isParameter(n) ||
+      ts.isBindingElement(n) ||
+      ts.isFunctionDeclaration(n) ||
+      ts.isClassDeclaration(n) ||
+      ts.isImportSpecifier(n) ||
+      ts.isImportClause(n) ||
+      ts.isNamespaceImport(n) ||
+      ts.isImportEqualsDeclaration(n) ||
+      ts.isEnumDeclaration(n) ||
+      ts.isFunctionExpression(n)
     const name = named ? (n as { name?: ts.Node }).name : undefined
     if (name && ts.isIdentifier(name)) counts.set(name.text, (counts.get(name.text) ?? 0) + 1)
   })
@@ -219,7 +247,14 @@ function unreachableLiterals(rel: string, sf: ts.SourceFile): DeadWitnessFinding
   const counts = declarationCounts(sf)
   const typed = new Map<string, readonly [string, ReadonlySet<string>]>()
   const bind = (name: ts.Node | undefined, t: ts.TypeNode | undefined): void => {
-    if (!name || !ts.isIdentifier(name) || !t || !ts.isTypeReferenceNode(t) || !ts.isIdentifier(t.typeName)) return
+    if (
+      !name ||
+      !ts.isIdentifier(name) ||
+      !t ||
+      !ts.isTypeReferenceNode(t) ||
+      !ts.isIdentifier(t.typeName)
+    )
+      return
     const lits = aliases.get(t.typeName.text)
     if (lits && counts.get(name.text) === 1) typed.set(name.text, [t.typeName.text, lits])
   }
@@ -228,9 +263,16 @@ function unreachableLiterals(rel: string, sf: ts.SourceFile): DeadWitnessFinding
     else if (ts.isFunctionDeclaration(n)) bind(n.name, n.type)
   })
   if (typed.size === 0) return []
-  const subject = (e: ts.Expression): readonly [string, readonly [string, ReadonlySet<string>]] | null => {
+  const subject = (
+    e: ts.Expression,
+  ): readonly [string, readonly [string, ReadonlySet<string>]] | null => {
     let s = strip(e)
-    if (ts.isCallExpression(s) && ts.isIdentifier(s.expression) && s.expression.text === 'String' && s.arguments.length === 1)
+    if (
+      ts.isCallExpression(s) &&
+      ts.isIdentifier(s.expression) &&
+      s.expression.text === 'String' &&
+      s.arguments.length === 1
+    )
       s = strip(s.arguments[0]!)
     if (ts.isCallExpression(s)) s = strip(s.expression)
     if (!ts.isIdentifier(s)) return null
@@ -251,7 +293,10 @@ function unreachableLiterals(rel: string, sf: ts.SourceFile): DeadWitnessFinding
   }
   walk(sf, n => {
     if (ts.isBinaryExpression(n) && EQUALITY.has(n.operatorToken.kind)) {
-      for (const [a, b] of [[n.left, n.right], [n.right, n.left]] as const) {
+      for (const [a, b] of [
+        [n.left, n.right],
+        [n.right, n.left],
+      ] as const) {
         const lit = strip(b)
         const sub = ts.isStringLiteralLike(lit) ? subject(a) : null
         if (sub && ts.isStringLiteralLike(lit)) flag(n, sub, lit.text)
@@ -272,9 +317,16 @@ function unreachableLiterals(rel: string, sf: ts.SourceFile): DeadWitnessFinding
 function controlShape(t: ts.TypeNode): string | null {
   if (ts.isParenthesizedTypeNode(t)) return controlShape(t.type)
   if (ts.isFunctionTypeNode(t)) return 'function'
-  if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && MUTABLE_CONTAINERS.has(t.typeName.text))
+  if (
+    ts.isTypeReferenceNode(t) &&
+    ts.isIdentifier(t.typeName) &&
+    MUTABLE_CONTAINERS.has(t.typeName.text)
+  )
     return t.typeName.text
-  if (ts.isTypeLiteralNode(t) && t.members.some(m => ts.isIndexSignatureDeclaration(m) && !m.modifiers?.length))
+  if (
+    ts.isTypeLiteralNode(t) &&
+    t.members.some(m => ts.isIndexSignatureDeclaration(m) && !m.modifiers?.length)
+  )
     return 'mutable record'
   if (ts.isUnionTypeNode(t)) {
     for (const m of t.types) {
@@ -291,7 +343,11 @@ function optionalControls(rel: string, sf: ts.SourceFile): DeadWitnessFinding[] 
     if (!CONTROL_HOST_NAME.test(host)) return
     for (const m of members) {
       if (!m.questionToken) continue
-      const shape = ts.isMethodSignature(m) ? 'function' : ts.isPropertySignature(m) && m.type ? controlShape(m.type) : null
+      const shape = ts.isMethodSignature(m)
+        ? 'function'
+        : ts.isPropertySignature(m) && m.type
+          ? controlShape(m.type)
+          : null
       if (shape !== null)
         out.push({
           kind: 'OPTIONAL_CONTROL_FIELD',
@@ -304,7 +360,8 @@ function optionalControls(rel: string, sf: ts.SourceFile): DeadWitnessFinding[] 
   }
   walk(sf, n => {
     if (ts.isInterfaceDeclaration(n)) scan(n.name.text, n.members)
-    else if (ts.isTypeAliasDeclaration(n) && ts.isTypeLiteralNode(n.type)) scan(n.name.text, n.type.members)
+    else if (ts.isTypeAliasDeclaration(n) && ts.isTypeLiteralNode(n.type))
+      scan(n.name.text, n.type.members)
   })
   return out
 }

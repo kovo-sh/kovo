@@ -13,11 +13,12 @@
  * baseline JSON): an unpinned hit fails; a pin whose file still exists but whose hit is gone fails until the pin is
  * dropped in the same diff (a pin whose file was deleted is tolerated so concurrent deletions never bounce).
  */
-import {
-  deadWitnessFindings,
-  type DeadWitnessFinding,
-} from '../lib/dead-witness-field-check.mts'
-import type { FixtureFiles, RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { deadWitnessFindings, type DeadWitnessFinding } from '../lib/dead-witness-field-check.mts'
+import type {
+  FixtureFiles,
+  RepoInvariant,
+  RepoInvariantContext,
+} from '../check-repo-invariants.mts'
 
 /** Shrink-only fingerprints of the hits on main when the rule landed (pay down by fixing, then delete the pin). */
 const LEGACY_DEBT: readonly string[] = [
@@ -56,7 +57,9 @@ function deadWitnessViolations(
   }
   for (const key of LEGACY_DEBT)
     if (!live.has(key) && exists(fileOfKey(key)))
-      out.push(`stale pin: '${key}' no longer fires; drop it from LEGACY_DEBT (shrink-only) in the same diff`)
+      out.push(
+        `stale pin: '${key}' no longer fires; drop it from LEGACY_DEBT (shrink-only) in the same diff`,
+      )
   return out
 }
 
@@ -73,14 +76,15 @@ const CLEAN: FixtureFiles = {
   // Discriminated union handled only on its own members (exhaustive switch, no widening).
   'src/server/verify/verdict.ts':
     "type Verdict = 'confirmed' | 'rejected'\n" +
-    'export function label(v: Verdict): string {\n  switch (v) {\n    case \'confirmed\':\n      return \'c\'\n' +
+    "export function label(v: Verdict): string {\n  switch (v) {\n    case 'confirmed':\n      return 'c'\n" +
     "    case 'rejected':\n      return 'r'\n  }\n}\nexport const open = (s: string) => s === 'other'\n",
   // Required port members; optional plain data and readonly containers are fine.
   'src/server/core/ports/probe-port.ts':
     'export interface ProbePort {\n  send(req: string): Promise<string>\n  readonly seen: ReadonlySet<string>\n' +
     '  readonly label?: string\n}\nexport interface ProbeState {\n  readonly byId: Map<string, number>\n}\n',
   // Test files are out of scope.
-  'src/server/core/ports/probe-port.test.ts': 'export interface FakeDeps {\n  onTick?: () => void\n}\n',
+  'src/server/core/ports/probe-port.test.ts':
+    'export interface FakeDeps {\n  onTick?: () => void\n}\n',
 }
 
 export const invariant: RepoInvariant = {
