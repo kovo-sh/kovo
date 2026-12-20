@@ -373,10 +373,9 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
       appended(seen, 1),
       / proves_run=1 \(authz=1 non_authz=0\) confirmed=1 \(authz=1 non_authz=0\) /,
     )
-    assert.match(
-      appended(seen, 2),
-      / proves_run=2 \(authz=1 non_authz=1\) confirmed=1 \(authz=1 non_authz=0\) /,
-    )
+    // Delta footer: the second footer carries only the changed prove tally (confirmed is unchanged).
+    assert.match(appended(seen, 2), / proves_run=2 \(authz=1 non_authz=1\)/)
+    assert.doesNotMatch(appended(seen, 2), / confirmed=/)
     assert.equal(result.confirmedCount, 1)
     assert.equal(result.nonAuthzConfirmedCount, 0)
     assertKvPrefix(seen)
@@ -409,12 +408,13 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
       3,
       'two proves, then the accepted finish (no reflection, no tier-0 hold)',
     )
+    // The session's first footer is full; the next carries only changed facts (DJ-BL5 delta footer).
+    const first = appended(seen, 1)
+    assert.match(first, / active_children=0 idle_worker_slots=0 max_children=0 proves_run=1 /)
+    assert.match(first, / tier0_open=11 source_modules=2\/2/)
     const footer = appended(seen, 2)
-    assert.match(
-      footer,
-      / active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 \(authz=1 non_authz=1\) /,
-    )
-    assert.match(footer, / tier0_open=11 source_modules=2\/2/)
+    assert.match(footer, / proves_run=2 \(authz=1 non_authz=1\)/)
+    assert.doesNotMatch(footer, /active_children=|tier0_open=/)
     assert.equal(footer.includes('unprobed_sink_leads'), false)
     assert.doesNotMatch(footer, EXIT_NUDGE)
     for (const gone of [

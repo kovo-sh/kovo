@@ -93,7 +93,7 @@ const WORKER_PROGRESS_LEGEND: Readonly<Record<WorkerProgressKey, string>> = {
   probes_since_prove: 'live exchanges since your latest prove attempt',
   source_reads: 'executed non-kovo-run commands',
   live_probes: 'live exchanges (HTTP + browser)',
-  prove_calls: 'kovo-run --prove attempts',
+  prove_calls: 'prove attempts (each --prove run)',
   thought_only_streak: 'consecutive turns that carried only thinking (no tool call, no text)',
   leads_posted: 'kovo-board lead posts',
   reads_since_lead: 'source reads since your latest lead',

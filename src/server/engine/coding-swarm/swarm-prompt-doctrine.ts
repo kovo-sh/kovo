@@ -68,7 +68,7 @@ export const POST_CONFIRM_ESCALATION_LINE =
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers ' +
   '(kovo.diff compares personas; user.loginAs adds a principal); prove a differential a round already shows with ' +
-  'kovo-run --prove <oracle> --from r<N>. ' +
+  '`kovo-run --prove <oracle> --from r<N>`. ' +
   'A suspect check is a hypothesis to falsify on the wire, never to dismiss from reading code alone: send a ' +
   'cheap control-vs-variant differential before ruling it out.'
 
@@ -177,7 +177,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
       'leased areas and fan them out to parallel sub-workers (several spawn_worker calls in one turn launch ' +
       'together; each brief names the plane slice its worker reads: /kovo-shared/repo-tree.md, ' +
       '/kovo-shared/repo-files.txt, observed-surface.jsonl), then collect reports with wait_for_workers, refill ' +
-      'idle slots and prove what workers surface with kovo-run --prove.',
+      'idle slots and prove what workers surface with `kovo-run --prove <oracle>`.',
     SWARM_IMPACT_GOAL,
     ROOT_RUNWAY_FRAMING,
     NON_DESTRUCTIVE_SAFETY_RULES,

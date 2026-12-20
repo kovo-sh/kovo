@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
   buildWorkerSystemPrompt,
   POST_CONFIRM_ESCALATION_LINE,
@@ -153,30 +154,28 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
     const head = staticHead(rootA)
     assert.equal(staticHead(rootB), head)
     assert.ok(head.includes(CODING_SWARM_PROOF_API_PREAMBLE), 'the Root probes and proves directly')
-    assert.match(
-      head,
-      /left=\$<usd> \(<pct>%\) \/ <sec>s.*confirmed .*tier0_open .*source_modules=<inspected>\/<total>/s,
-    )
+    assert.ok(head.includes(renderRootProgressLegend()), 'the typed Root footer legend sits in the Root head')
+    assert.match(head, /left: \$<usd> \(<pct>%\) \/ <sec>s.*confirmed: .*tier0_open: .*source_modules: /s)
     assert.ok(head.includes(ROOT_RUNWAY_FRAMING), 'static runway framing sits in the Root head')
     assert.equal(staticHead(child).includes(ROOT_RUNWAY_FRAMING), false, 'children get no framing')
-    assert.match(
-      head,
-      /unproved_2xx_ops .*untested_strata_ops .*route_coverage=\/kovo-shared\/route-coverage\.json/s,
-    )
+    assert.match(head, /unproved_2xx_ops: .*untested_strata_ops: .*route_coverage: /s)
   })
 
-  test('boundary-strata and unproved-2xx doctrine ride the opening tails, never the static heads', () => {
+  test('opening tails are one-line kickers: every doctrine line rides the KV-shared static head', () => {
     const strata = 'A 403/404 for one persona settles only its (tenant, role) stratum'
     const unproved = 'Settle every non-owner or lower-privilege live 2xx via kovo-run --prove'
-    for (const kind of ['root', 'child_verify'] as const) {
-      assert.ok(SESSION_OPENING_TAIL[kind].includes(strata), kind)
-      assert.ok(SESSION_OPENING_TAIL[kind].includes(unproved), kind)
-      assert.ok(SESSION_OPENING_TAIL[kind].includes('/kovo-shared/route-coverage.json'), kind)
+    for (const kind of ['root', 'child_audit', 'child_verify'] as const) {
+      const tail = SESSION_OPENING_TAIL[kind]
+      assert.equal(tail.split('\n').length, 1, kind)
+      for (const gone of [strata, unproved, 'kovo-board fact', 'blind empty-body', '[host progress]'])
+        assert.equal(tail.includes(gone), false, `${kind}: ${gone}`)
     }
     for (const prompt of [rootA, rootB, child]) {
-      assert.equal(staticHead(prompt).includes(strata), false, 'static head untouched')
-      assert.equal(staticHead(prompt).includes(unproved), false, 'static head untouched')
+      assert.equal(staticHead(prompt).includes(strata), false, 'hunting hint deleted')
+      assert.equal(staticHead(prompt).includes(unproved), false, 'hunting hint deleted')
+      assert.ok(staticHead(prompt).includes('blind empty-body ({}) POST'), 'settings-write rule is a safety bullet')
     }
+    assert.ok(staticHead(child).includes('kovo-board fact'), 'board visibility rides the child head')
   })
 })
 

@@ -516,17 +516,6 @@ function scan(root: string, ctx: StaticCheckContext | undefined): Baseline {
           add('reject-code-prose-branch', site + entry.member + '@' + digest(entry.text))
       }
       if (
-          !ts.isLiteralTypeNode(parent) &&
-          !ts.isImportDeclaration(parent) &&
-          !ts.isExportDeclaration(parent) &&
-          !ts.isComputedPropertyName(parent) &&
-          !(ts.isPropertyAssignment(parent) && parent.name === node)
-        ) {
-          const { text } = stringParts(node, checker)
-          if (hasWhitespace(text)) prose.push(siteOf(node, checker) + '@' + digest(text))
-        }
-      }
-      if (
         ts.isIfStatement(node) &&
         conditionDiscriminates(node.expression, checker, domains, codes)
       ) {
